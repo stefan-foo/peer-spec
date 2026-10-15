@@ -95,6 +95,11 @@ describe("row details", () => {
   it("words each attention state with a short label", () => {
     expect(attentionBadge("Question").label).toBe("Question");
     expect(attentionBadge("Review").label).toBe("Review");
+    expect(attentionBadge("AgentRequest")).toMatchObject({
+      icon: "agent",
+      label: "Agent request",
+      tone: "accent",
+    });
     expect(attentionBadge("RunFailed")).toMatchObject({ label: "Failed", tone: "error" });
     expect(attentionBadge("QueuePaused")).toMatchObject({ label: "Paused", tone: "warning" });
   });

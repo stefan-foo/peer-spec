@@ -70,4 +70,13 @@ impl crate::Workbench {
                 replica::Authority::Replica { .. }
             ))
     }
+
+    /// Sends this device's newly recorded outcome of `message_id` to the members of the shares it
+    /// hosts now (`agent-requests`). In a replica the outbox follower reports it to the host
+    /// instead, after the change notice.
+    pub(crate) fn relay_agent_outcome(&self, message_id: &str) {
+        self.core
+            .shares
+            .agent_outcome_recorded(&self.core, message_id);
+    }
 }

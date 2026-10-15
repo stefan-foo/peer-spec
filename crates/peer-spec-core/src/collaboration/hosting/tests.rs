@@ -1317,3 +1317,87 @@ fn the_host_types_only_in_a_disclosed_discussion() {
     app.set_typing(specification_id, None).unwrap();
     assert_eq!(typing(), None);
 }
+
+/// SPEC-018 REQ-115.1, T9: the host refuses a message for an agent its owner has not introduced
+/// in that discussion, records whose agent a message asks without changing its durable record,
+/// and accepts an outcome only from the agent's owner.
+#[test]
+fn the_host_checks_introductions_and_takes_outcomes_only_from_the_owner() {
+    let fixture = Fixture::new();
+    fixture.share(false);
+    let ana = fixture.member(MemberRole::Commenter);
+    let mut bo = fixture.member(MemberRole::Commenter);
+    bo.label = "Bo".into();
+    let conversation = new_id();
+    let addressed = |owner: &KeyPin| json!({"action": "Ask", "agent_owner": owner.to_string()});
+    let created = fixture.run(
+        &ana,
+        &fixture.command(
+            CommandKind::CreateDiscussion,
+            json!({"conversation": conversation, "space": "Specification", "scope": "Global",
+                   "message": new_id(), "body": "@Bo's agent?", "addressed": addressed(&bo.pin)}),
+        ),
+    );
+    assert_eq!(failure(&created), Some(ErrorCategory::AgentNotIntroduced));
+    let introduced = new_id();
+    let created = fixture.run(
+        &ana,
+        &fixture.command(
+            CommandKind::CreateDiscussion,
+            json!({"conversation": conversation, "space": "Specification", "scope": "Global",
+                   "message": introduced, "body": "Asking my agent", "addressed": addressed(&ana.pin)}),
+        ),
+    );
+    assert_eq!(created.state, ReceiptState::Committed, "{created:?}");
+    let records = fixture.records();
+    let posted = records.last().unwrap();
+    assert!(
+        !posted.body.contains_key("addressed"),
+        "the durable record is unchanged"
+    );
+    let notes = fixture.active().authority.agent_notes(&records);
+    assert_eq!(notes.len(), 1);
+    assert_eq!(
+        notes[0].addressed.as_ref().unwrap().agent_owner,
+        ana.pin.to_string()
+    );
+
+    let request = new_id();
+    let post = fixture.command(
+        CommandKind::PostMessage,
+        json!({"conversation": conversation, "message": request, "body": "Why?",
+               "addressed": addressed(&ana.pin)}),
+    );
+    assert_eq!(fixture.run(&bo, &post).state, ReceiptState::Committed);
+    let report = |outcome: &str| {
+        fixture.command(
+            CommandKind::ReportAgentOutcome,
+            json!({"message": request, "outcome": outcome}),
+        )
+    };
+    assert_eq!(
+        failure(&fixture.run(&bo, &report("Approved"))),
+        Some(ErrorCategory::RoleDenied)
+    );
+    assert_eq!(
+        fixture.run(&ana, &report("Declined")).state,
+        ReceiptState::Committed
+    );
+    let messages = fixture.app().list_messages(&conversation, 0).unwrap();
+    let state = messages
+        .iter()
+        .find(|message| message.id == request)
+        .and_then(|message| message.agent_request.clone())
+        .unwrap();
+    assert_eq!(state.agent_owner.label, "Ana");
+    assert_eq!(
+        state.state,
+        crate::conversations::AgentRequestState::Declined
+    );
+    let outcomes = fixture.active().authority.agent_outcomes();
+    assert_eq!(outcomes.len(), 1);
+    assert_eq!(
+        outcomes[0].outcome.as_ref().unwrap().agent_owner,
+        ana.pin.to_string()
+    );
+}

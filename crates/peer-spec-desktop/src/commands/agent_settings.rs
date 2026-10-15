@@ -9,6 +9,7 @@ use peer_spec_core::agent::{
     AgentConfiguration, AgentSwitches, ClaudeCodeCommands, ClaudeCodeSettings, CodexSettings,
     ContainmentStatus, ProviderState,
 };
+use peer_spec_core::conversations::{AgentTalkPolicy, AgentTalkSettings};
 use peer_spec_core::preferences::{
     InlineChatDefaults, ModelDefault, ModelPickerState, ModelVisibility,
 };
@@ -57,6 +58,42 @@ pub async fn save_agent_switches(
     let workbench = workbench(&launched)?;
     submit(Lane::Mutation, move |_| {
         workbench.save_agent_switches(switches)
+    })
+    .await
+}
+
+/// "Let others talk to my agent" and the per-person overrides (SPEC-018 REQ-115.3).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn agent_talk_settings(
+    launched: State<'_, LaunchedWorkbench>,
+) -> Result<AgentTalkSettings, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| workbench.agent_talk_settings()).await
+}
+
+/// Saves "Let others talk to my agent"; requests already waiting stay waiting.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn set_agent_talk_policy(
+    launched: State<'_, LaunchedWorkbench>,
+    policy: AgentTalkPolicy,
+) -> Result<AgentTalkSettings, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.set_agent_talk_policy(policy)
+    })
+    .await
+}
+
+/// Saves one person's choice by device key pin (`null`: follow "Let others talk to my agent").
+#[tauri::command(rename_all = "snake_case")]
+pub async fn set_agent_talk_override(
+    launched: State<'_, LaunchedWorkbench>,
+    pin: String,
+    policy: Option<AgentTalkPolicy>,
+) -> Result<AgentTalkSettings, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.set_agent_talk_override(&pin, policy)
     })
     .await
 }

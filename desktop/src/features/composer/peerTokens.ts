@@ -6,12 +6,23 @@
  * This module only holds what the composer shows for one. The agent token is presentation only:
  * whether an agent runs comes from the tag at submission, never from the text.
  */
-import type { LocatedPeerToken, PeerTokenKind } from "../../generated/bindings";
+import type { LocatedPeerToken, PeerTokenKind, PersonRef } from "../../generated/bindings";
 
-/** What a token names: a person's agent or a person, by key pin. */
+/**
+ * What a token names: a person's agent or a person, by key pin. `person` is the local person the
+ * pin names when the composer knows them (a located token's, or the person chosen from the list);
+ * it is how another person's agent token tells whose agent is tagged.
+ */
 export interface PeerToken {
   kind: PeerTokenKind;
   pin: string;
+  person?: PersonRef | null;
+}
+
+/** The other person whose agent a token names (REQ-115.2); absent for any other token, your own agent included. */
+export function otherAgentOwner(token: PeerToken | undefined): PersonRef | undefined {
+  if (token?.kind !== "agent" || token.person == null || token.person.is_self) return undefined;
+  return token.person;
 }
 
 /** Whether `text` may hold a token, so the core is asked to locate them only then. */

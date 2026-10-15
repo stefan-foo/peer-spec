@@ -3,7 +3,7 @@ import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useStat
 import { entityKeys } from "../../app/entityCache";
 import { useWorkbenchData } from "../../app/workbenchData";
 import { Button, Icon, IconButton, InlineNotice, useFocusAfterBusy } from "../../components";
-import type { Draft, FollowUp, Message, SubmitReceipt } from "../../generated/bindings";
+import type { Draft, FollowUp, Message, PersonRef, SubmitReceipt } from "../../generated/bindings";
 import { discoverSkills } from "../../ipc/composer";
 import { AgentRunArea } from "../agent/AgentRunArea";
 import { useActivityPresenter } from "../editing/ActivityPresenter";
@@ -28,11 +28,15 @@ import {
   steersTurn,
 } from "./composerAdvice";
 import { isCollaborating } from "../collaboration/collaborationModel";
+import { presentPerson } from "../collaboration/presenceModel";
+import { usePresence } from "../collaboration/usePresence";
 import { type Sharing, useSharing } from "../collaboration/useSharing";
 import {
   type Addressed,
   chooseAgent,
+  agentTokenOwner,
   chooseCommand,
+  chooseOtherAgent,
   choosePerson,
   hasAgentToken,
   selectAction,
@@ -44,11 +48,11 @@ import {
   bringsAgentIn,
   isTagStale,
   sendLabel,
-  tagOfMode,
+  tagOfDraft,
   transcriptEvidence,
 } from "./agentTag";
 import { AgentTagBar } from "./AgentTagBar";
-import { type CompletionItem, addressingSource, commandSource } from "./completion";
+import { type CompletionItem, addressingSource, commandSource, taggedAgentOf } from "./completion";
 import { addressablePeople, useAddressablePeople } from "./addressablePeople";
 import { draftOwner } from "./composerSession";
 import { ComposerOptions } from "./ComposerOptions";
@@ -79,6 +83,7 @@ const tagShortcuts: Readonly<Record<string, "toggle" | AgentAction>> = {
 };
 
 const noMessages: ReadonlyArray<Message> = [];
+const noPeople: ReadonlyArray<PersonRef> = [];
 
 /**
  * The composer of one discussion or of a new one (`conversations-review.md` §6): the notices, the
@@ -149,7 +154,7 @@ export function Composer({
         : isCollaborating(sharingRead.share, sharingRead.replica)
           ? "shared"
           : "solo";
-  const tag = tagOfMode(snapshot.mode, snapshot.untaggedAction);
+  const tag = tagOfDraft(snapshot.mode, snapshot.untaggedAction, snapshot.requestOwner);
   const messages = transcript ?? noMessages;
   const evidence = useMemo(() => transcriptEvidence(messages), [messages]);
   const stale = isTagStale(tag, audience ?? "solo", evidence, snapshot.tagAcknowledged);
@@ -160,6 +165,11 @@ export function Composer({
     [audience, messages, replica],
   );
   const { people, failure: peopleFailure } = useAddressablePeople(peopleShown);
+  // Other people's agents introduced in the discussion (REQ-115.1), greyed out while their owner is away (REQ-115.6).
+  const introducedShown = audience === "shared" ? snapshot.introducedAgents : noPeople;
+  const { people: introducedAgents, failure: agentsFailure } = useAddressablePeople(introducedShown, "agent");
+  const presence = usePresence(audience === "shared" ? specificationId : null);
+  const taggedAgent = taggedAgentOf(agentTokenOwner(snapshot.projection));
   const activeRunId = snapshot.activeRunId;
   useTypingReport(specificationId, conversationId, snapshot.projection.text, audience === "shared");
 
@@ -220,8 +230,19 @@ export function Composer({
   const showsAgentControls = starting || snapshot.mode !== "comment" || activeRunId !== null;
   // `@` and `/` change the tag; the start composer always addresses the agent and has no tag.
   const sources = useMemo(
-    () => (starting ? [] : [addressingSource(people, agentTokenPresent), commandSource]),
-    [starting, people, agentTokenPresent],
+    () =>
+      starting
+        ? []
+        : [
+            addressingSource(
+              people,
+              introducedAgents,
+              taggedAgent,
+              (person) => presentPerson(presence, { isSelf: false, pin: person.pin }) === null,
+            ),
+            commandSource,
+          ],
+    [starting, people, introducedAgents, taggedAgent, presence],
   );
 
   // The runs whose notices can change the discussion's context reading, and its selected model's provider.
@@ -283,6 +304,8 @@ export function Composer({
       switch (item.kind) {
         case "agent":
           return chooseAgent(state, start, end);
+        case "otherAgent":
+          return chooseOtherAgent(state, start, end, item.token, item.person);
         case "person":
           return choosePerson(state, start, end, item.token);
         case "command":
@@ -378,6 +401,7 @@ export function Composer({
         </InlineNotice>
       )}
       {peopleFailure !== null && <InlineNotice>{peopleFailure}</InlineNotice>}
+      {agentsFailure !== null && <InlineNotice>{agentsFailure}</InlineNotice>}
       {(snapshot.failure !== null || pasteFailure !== null) && (
         <InlineNotice
           onDismiss={() => {

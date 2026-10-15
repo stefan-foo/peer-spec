@@ -287,6 +287,18 @@ impl Shares {
         true
     }
 
+    /// Sends this device's newly recorded outcome of `message_id` (approved, declined, steered)
+    /// to the members of every hosted session that discloses the message (`agent-requests`).
+    pub(crate) fn agent_outcome_recorded(&self, core: &CoreState, message_id: &str) {
+        let Some(message) = disclosure::wire_id(message_id) else {
+            return;
+        };
+        let shares: Vec<Arc<ActiveShare>> = lock(&self.active).values().cloned().collect();
+        for share in shares {
+            share.authority.announce_notes(core, message);
+        }
+    }
+
     /// Whether this device hosts `specification_id` now.
     pub(crate) fn hosts_now(&self, specification_id: &str) -> bool {
         self.live(specification_id).is_some()
@@ -635,6 +647,7 @@ impl Workbench {
         };
         let authority = Arc::new(ShareAuthority::new(
             &self.core,
+            device.identity.pin(),
             scope.clone(),
             session,
             epoch,
@@ -775,6 +788,7 @@ impl Workbench {
         };
         let authority = Arc::new(ShareAuthority::new(
             &self.core,
+            device.identity.pin(),
             scope,
             stored.session,
             stored.epoch,
@@ -1455,6 +1469,7 @@ impl Workbench {
             Some(share) => Arc::clone(&share.authority),
             None => Arc::new(ShareAuthority::new(
                 &self.core,
+                shares.device(self)?.identity.pin(),
                 ShareScope {
                     specification_id: specification_id.to_owned(),
                     project_id: None,
@@ -1537,7 +1552,10 @@ fn load_access(
 }
 
 /// The name of a paired device: its known-person label, else its recorded person's.
-fn known_label(connection: &Connection, pin: &KeyPin) -> Result<Option<String>, WorkbenchError> {
+pub(crate) fn known_label(
+    connection: &Connection,
+    pin: &KeyPin,
+) -> Result<Option<String>, WorkbenchError> {
     let pin = pin.to_string();
     let known: Option<String> = connection
         .query_row(

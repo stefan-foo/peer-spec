@@ -48,6 +48,9 @@ impl Replica {
         let root = crate::test_support::non_repository_temp_dir()
             .join(format!("peer-replica-{}", uuid::Uuid::new_v4()));
         let app = Workbench::new(root.to_str().unwrap()).unwrap();
+        // Sending a message again reads the device key, as after a real join.
+        crate::collaboration::identity::DeviceIdentity::load_or_create(app.data_directory())
+            .unwrap();
         let target = LinkTarget {
             session: uuid(),
             epoch: uuid(),
@@ -194,7 +197,12 @@ impl Replica {
     }
 
     fn follow(&self) -> bool {
-        follow_once(&self.app.core, self.target().session).unwrap()
+        follow_once(
+            &self.app.core,
+            self.target().session,
+            KeyPin::parse(OWN_PIN).unwrap(),
+        )
+        .unwrap()
     }
 
     fn outbox(&self) -> Vec<crate::collaboration::protocol::command::CommandEnvelope> {
@@ -1294,4 +1302,130 @@ fn a_received_agent_turn_counts_on_locally_and_its_newer_age_is_no_change() {
     assert!(replica.sink.status.set_presence(vec![host(None)]).is_some());
     let status = replica.sink.status.presence_status().unwrap();
     assert_eq!(status.people[0].activity, None);
+}
+
+fn agent_note(
+    message: WireUuid,
+    addressed: Option<&str>,
+    outcome: Option<(crate::collaboration::share::AgentOutcome, &str)>,
+) -> crate::collaboration::share::AgentNote {
+    use crate::collaboration::share::{AgentNote, WireAddressed, WireAgentAction, WireOutcome};
+    AgentNote {
+        message,
+        addressed: addressed.map(|pin| WireAddressed {
+            action: WireAgentAction::Ask,
+            agent_owner: pin.into(),
+        }),
+        outcome: outcome.map(|(outcome, pin)| WireOutcome {
+            outcome,
+            agent_owner: pin.into(),
+        }),
+    }
+}
+
+/// SPEC-018 T9: the host's notes introduce its agent and carry outcomes; a request for it goes
+/// out with `addressed` by key pin, and the own agent's outcome is reported once.
+#[test]
+fn agent_notes_introduce_agents_and_requests_and_outcomes_travel_by_pin() {
+    use crate::collaboration::share::AgentOutcome;
+    use crate::conversations::AgentRequestState;
+    let mut replica = Replica::new("commenter");
+    replica.joined();
+    let (conversation, host_message) = replica.host_discussion();
+    let local = conversation.to_string();
+    replica
+        .sink
+        .agent_notes(&[agent_note(host_message, Some(HOST_PIN), None)]);
+    let introduced = replica
+        .app
+        .conversation_snapshot(&local)
+        .unwrap()
+        .introduced_agents;
+    assert_eq!(introduced.len(), 1);
+    assert_eq!(introduced[0].label, "Ana");
+
+    let draft = replica
+        .app
+        .start_reply_draft(&local, &uuid().to_string())
+        .unwrap();
+    let draft = replica
+        .app
+        .save_draft(&draft.id, draft.revision, &draft.title, "Ana's agent, why?")
+        .unwrap();
+    let posted = replica
+        .app
+        .submit_and_act(crate::agent::SubmitRequest {
+            draft_id: draft.id.clone(),
+            draft_revision: draft.revision,
+            submission_id: uuid().to_string(),
+            content_digest: files::digest(draft.body.as_bytes()),
+            mode: crate::agent::SubmitMode::Post,
+            choice: None,
+            refinement_id: None,
+            request_for: Some(crate::agent::AgentRequestFor {
+                person_id: introduced[0].id.clone(),
+                action: crate::conversations::AddressedAction::Ask,
+            }),
+        })
+        .unwrap();
+    assert!(replica.follow());
+    let sent = replica.outbox().pop().unwrap();
+    assert_eq!(sent.kind, CommandKind::PostMessage);
+    assert_eq!(sent.input["addressed"]["agent_owner"], HOST_PIN);
+    assert_eq!(sent.input["addressed"]["action"], "Ask");
+
+    let request = WireUuid::parse(&posted.message_id).unwrap();
+    replica.sink.agent_notes(&[agent_note(
+        request,
+        Some(HOST_PIN),
+        Some((AgentOutcome::Declined, HOST_PIN)),
+    )]);
+    let state = |replica: &Replica, message: &str| {
+        replica
+            .app
+            .list_messages(&local, 0)
+            .unwrap()
+            .into_iter()
+            .find(|listed| listed.id == message)
+            .and_then(|listed| listed.agent_request)
+            .map(|request| request.state)
+    };
+    assert_eq!(
+        state(&replica, &posted.message_id),
+        Some(AgentRequestState::Declined)
+    );
+
+    // The host asks this person's agent; declining it here is reported once.
+    let asked = uuid();
+    let record = replica.record(
+        KnownEventKind::MessagePosted,
+        Actor::Host,
+        MessagePostedBody {
+            conversation,
+            message: asked,
+            body: "Your agent, please".into(),
+            agent: None,
+        },
+    );
+    replica.sink.apply(&[record]).unwrap();
+    replica
+        .sink
+        .agent_notes(&[agent_note(asked, Some(OWN_PIN), None)]);
+    assert_eq!(
+        state(&replica, &asked.to_string()),
+        Some(AgentRequestState::Waiting)
+    );
+    replica
+        .app
+        .decline_agent_request(&asked.to_string())
+        .unwrap();
+    assert!(replica.follow());
+    let reports: Vec<_> = replica
+        .outbox()
+        .into_iter()
+        .filter(|command| command.kind == CommandKind::ReportAgentOutcome)
+        .collect();
+    assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0].input["outcome"], "Declined");
+    assert!(!replica.follow(), "an outcome is reported once");
 }

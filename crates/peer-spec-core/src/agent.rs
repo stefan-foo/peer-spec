@@ -23,6 +23,7 @@ mod questions;
 mod reconciliation;
 pub mod refinement;
 pub(crate) mod repository;
+mod requests;
 mod review_comments;
 pub(crate) mod run_summaries;
 mod runner;
@@ -76,6 +77,8 @@ pub use providers::{
     UsageCapabilities, UsageSupport,
 };
 pub(crate) use questions::AWAITING_ANSWER;
+pub(crate) use requests::steerable_after_ordinal;
+pub use requests::{AgentRequestReceipt, SteerWithMessage};
 pub use run_summaries::AgentRunSummary;
 pub(crate) use run_summaries::{
     ACTIVE_RUN, DISCUSSION_TURN, ENDED_WITHOUT_RESULT, WORKER_RUN, discussion_turn_id,
@@ -92,7 +95,9 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
-pub use submission::{SubmitAction, SubmitMode, SubmitReceipt, SubmitRequest, TurnStartReason};
+pub use submission::{
+    AgentRequestFor, SubmitAction, SubmitMode, SubmitReceipt, SubmitRequest, TurnStartReason,
+};
 pub use types::*;
 pub use usage::{
     ContextObservation, ContextScope, ContextState, ContextUsage, TokenCounts, UsageGap,

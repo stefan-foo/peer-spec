@@ -220,9 +220,9 @@ struct LocalCheckout {
 }
 
 impl Workbench {
-    /// A handle on this workbench for a replica thread: it shares the state and never stops
-    /// anything when dropped.
-    fn replica_handle(&self) -> Workbench {
+    /// A handle on this workbench for a collaboration thread (a replica's or a share's): it
+    /// shares the state and never stops anything when dropped.
+    pub(in crate::collaboration) fn thread_handle(&self) -> Workbench {
         Workbench {
             core: std::sync::Arc::clone(&self.core),
             agents: std::sync::Arc::clone(&self.agents),
@@ -413,7 +413,9 @@ impl Workbench {
     /// message never sent to a host and with `Conflict` for any other message, a Viewer's, or one
     /// of a replica that no longer takes changes.
     pub fn retry_message(&self, message_id: &str) -> Result<(), WorkbenchError> {
-        outbox::retry_message(&self.core, message_id)
+        outbox::retry_message(&self.core, message_id, || {
+            Ok(join::device_identity(self, false)?.pin())
+        })
     }
 
     /// The present people of a connected replica with their code context, host first (D16);

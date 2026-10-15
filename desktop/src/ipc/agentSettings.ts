@@ -1,6 +1,8 @@
 import type {
   AgentConfiguration,
   AgentSwitches,
+  AgentTalkPolicy,
+  AgentTalkSettings,
   ClaudeCodeCommands,
   ClaudeCodeSettings,
   ModelDefault,
@@ -160,4 +162,25 @@ export function saveDiagramRepairDefaults(defaults: ModelDefault): Promise<null>
 /** Resolves the repair model in the core; `null` requires setup and starts no provider. */
 export function effectiveDiagramRepairDefaults(): Promise<InlineChatDefaults | null> {
   return call("effective_diagram_repair_defaults");
+}
+
+/** `agent_talk_settings`: "Let others talk to my agent" and the per-person overrides (SPEC-018 REQ-115.4). */
+export function agentTalkSettings(): Promise<AgentTalkSettings> {
+  return call("agent_talk_settings");
+}
+
+/** `set_agent_talk_policy`: saves the global choice; returns the settings as saved. */
+export function setAgentTalkPolicy(policy: AgentTalkPolicy): Promise<AgentTalkSettings> {
+  return call("set_agent_talk_policy", { policy });
+}
+
+/**
+ * `set_agent_talk_override`: saves one person's choice by device key pin, or clears it with `null`
+ * so the person follows the global choice again; returns the settings as saved.
+ */
+export function setAgentTalkOverride(
+  pin: string,
+  policy: AgentTalkPolicy | null,
+): Promise<AgentTalkSettings> {
+  return call("set_agent_talk_override", { pin, policy });
 }

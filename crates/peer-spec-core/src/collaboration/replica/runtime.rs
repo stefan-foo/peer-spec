@@ -111,6 +111,11 @@ impl LiveStatus {
         })
     }
 
+    /// This device's key pin in the session.
+    pub(super) fn own_pin(&self) -> KeyPin {
+        self.identities.own_pin
+    }
+
     /// Moves the presence version; returns the new one.
     fn presence_changed(&self) -> u64 {
         self.presence_version.fetch_add(1, Ordering::SeqCst) + 1

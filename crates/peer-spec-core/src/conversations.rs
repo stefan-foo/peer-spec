@@ -5,6 +5,7 @@ use crate::{ChangeKind, Workbench, WorkbenchError, WriterSection};
 use rusqlite::{Connection, OptionalExtension, params};
 mod actor;
 mod addressed;
+pub(crate) mod agent_requests;
 pub(crate) mod deletion;
 mod drafts;
 mod export;
@@ -17,6 +18,11 @@ mod summaries;
 pub use actor::Actor;
 pub use addressed::{AddressedAction, MessageAddressed};
 pub(crate) use addressed::{mark_sent_to_own_agent, upgrade_to_29};
+pub(crate) use agent_requests::upgrade_to_30;
+pub use agent_requests::{
+    AgentRequestOutcome, AgentRequestState, AgentTalkOverride, AgentTalkPolicy, AgentTalkSettings,
+    MessageAgentRequest,
+};
 pub use deletion::{DiscussionDeletionPreview, DraftDeletionPreview};
 pub(crate) use drafts::{TransientDraft, TransientInlineAnchor, append_to_reply};
 pub use inbox::{
@@ -438,6 +444,9 @@ pub struct Message {
     /// The agent the message was sent to and how; `None` for a plain message, agent output and
     /// messages of builds before SPEC-018 that no run evidence marks.
     pub addressed: Option<MessageAddressed>,
+    /// The message's request to another person's agent, or its steer of one, and where it
+    /// stands (SPEC-018 REQ-115.3, .7); `None` otherwise.
+    pub agent_request: Option<MessageAgentRequest>,
     pub recorded_at: String,
 }
 
@@ -1504,10 +1513,11 @@ fn conversation_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Conversation> {
 }
 /// The columns [`message_row`] maps, over `messages m`, one of its versions `v`, that version's
 /// person `p` and the owner `a` of the agent the message addressed ([`PERSON_JOIN`]).
-pub(super) const MESSAGE_COLUMNS: &str = "m.id,m.conversation_id,m.ordinal,v.version,v.body,v.actor,v.recorded_at,p.id,p.label,p.is_self,p.pin,m.sync,m.addressed_action,a.id,a.label,a.is_self,a.pin";
-/// Joins the person of message version `v` as `p` and the addressed agent's owner as `a`.
-pub(super) const PERSON_JOIN: &str =
-    "JOIN people p ON p.id=v.person_id LEFT JOIN people a ON a.id=m.addressed_agent_owner";
+pub(super) const MESSAGE_COLUMNS: &str = "m.id,m.conversation_id,m.ordinal,v.version,v.body,v.actor,v.recorded_at,p.id,p.label,p.is_self,p.pin,m.sync,m.addressed_action,a.id,a.label,a.is_self,a.pin,o.outcome,op.id,op.label,op.is_self,op.pin";
+/// Joins the person of message version `v` as `p`, the addressed agent's owner as `a` and the
+/// owner's outcome `o` with its owner `op`.
+pub(super) const PERSON_JOIN: &str = "JOIN people p ON p.id=v.person_id LEFT JOIN people a ON a.id=m.addressed_agent_owner
+     LEFT JOIN message_agent_outcomes o ON o.message_id=m.id LEFT JOIN people op ON op.id=o.agent_owner";
 
 /// Maps [`MESSAGE_COLUMNS`], rendering the body's tokens for `tokens`' reader.
 fn message_row(
@@ -1515,6 +1525,14 @@ fn message_row(
 ) -> impl Fn(&rusqlite::Row<'_>) -> rusqlite::Result<Message> + '_ {
     move |r| {
         let body: String = r.get(4)?;
+        let person = crate::people::person_ref(r, 7)?;
+        let addressed = addressed::addressed(r, 12)?;
+        let agent_request = agent_requests::request(
+            r,
+            17,
+            addressed.as_ref().map(|addressed| &addressed.agent_owner),
+            &person,
+        )?;
         Ok(Message {
             id: r.get(0)?,
             conversation_id: r.get(1)?,
@@ -1525,9 +1543,10 @@ fn message_row(
             actor: r.get(5)?,
             author: r.get(5)?,
             recorded_at: r.get(6)?,
-            person: crate::people::person_ref(r, 7)?,
+            person,
             sync: r.get(11)?,
-            addressed: addressed::addressed(r, 12)?,
+            addressed,
+            agent_request,
         })
     }
 }

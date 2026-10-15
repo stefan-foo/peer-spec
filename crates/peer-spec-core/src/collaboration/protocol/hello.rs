@@ -58,6 +58,10 @@ pub const PRESENCE: &str = "presence";
 /// Agent activity and typing in presence (optional; SPEC-018 design §8). Without it neither
 /// side sends them to the other.
 pub const PRESENCE_ACTIVITY: &str = "presence-activity";
+/// Requests to another person's agent and their owner's outcome (optional; SPEC-018 design §5,
+/// §8): the `addressed` field of `PostMessage` / `CreateDiscussion`, the `ReportAgentOutcome`
+/// command and the host's `AgentNotes`. Without it neither side sends them to the other.
+pub const AGENT_REQUESTS: &str = "agent-requests";
 
 /// A capability name: 1 to 64 bytes of `[a-z0-9-]`.
 // Provisional until P0 freezes the field tables (SPEC-009 D5): the names above and their syntax.
@@ -187,7 +191,7 @@ impl Hello {
             min_minor: 0,
             max_minor: PROTOCOL_MINOR,
             required: names(&[DURABLE_REVIEW, VERIFIED_OBJECTS, ROLE_ENFORCEMENT]),
-            optional: names(&[PRESENCE, PRESENCE_ACTIVITY]),
+            optional: names(&[PRESENCE, PRESENCE_ACTIVITY, AGENT_REQUESTS]),
             limits: ReceiveLimits::PROTOCOL,
         }
     }

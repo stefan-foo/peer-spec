@@ -1,8 +1,9 @@
-import { type Addressed, addressEdit, leadWithAgentToken } from "./agentAddressing";
-import { type AgentAction, type AgentTag, modeOfTag, tagOfMode } from "./agentTag";
+import { type Addressed, addressEdit, agentTokenOwner, leadWithAgentToken } from "./agentAddressing";
+import { type AgentAction, type AgentTag, modeOfTag, tagOfDraft } from "./agentTag";
 import type {
   AgentActionIntent,
   AgentChoice,
+  AgentRequestFor,
   AgentRun,
   ComposerPreferences,
   ComposerState,
@@ -20,6 +21,7 @@ import type {
   LocatedSkillMention,
   Message,
   PeerTokenKind,
+  PersonRef,
   SubmitMode,
   SubmitReceipt,
   SubmitRequest,
@@ -144,8 +146,19 @@ export interface ComposerSnapshot {
   draft: Draft;
   projection: Projection;
   mode: DiscussionComposerMode;
-  /** The Ask / Edit choice a plain draft shows greyed and tagging restores (the tag of `mode` otherwise). */
+  /**
+   * The Ask / Edit choice a plain draft shows greyed and tagging restores (the tag of `mode` otherwise);
+   * the action of a request for another person's agent.
+   */
   untaggedAction: AgentAction;
+  /**
+   * Whose agent the next message is a request for (REQ-115.2); `null` when it is for your own agent or
+   * plain. Such a message is stored and posted as a plain one (`mode` `comment`), so the tag outlives the
+   * stored mode: it stays after sending and leaves with ✕, a deleted token or tagging another agent.
+   */
+  requestOwner: PersonRef | null;
+  /** Other people whose agents are introduced in the discussion, the only ones that can be tagged (REQ-115.1). */
+  introducedAgents: ReadonlyArray<PersonRef>;
   /**
    * The newest transcript ordinal when the person last sent, removed or toggled the tag; a newer
    * message of another person dims the tag (`isTagStale`). Not saved.
@@ -191,6 +204,8 @@ interface FrozenSubmission {
   /** Steer now: the follow-up is handed to the running turn at once. */
   steer: boolean;
   choice: AgentChoice | null;
+  /** The message is a `Post` marked for another person's agent (REQ-115.2). */
+  requestFor: AgentRequestFor | null;
   /** What the core keys a retry on; absent until the first call to the core. */
   identity: { id: string; revision: number; digest: string } | null;
 }
@@ -292,6 +307,8 @@ export class ComposerSession {
       projection: { text: draft.body, mentions: [] },
       mode: draft.composer_preferences.mode,
       untaggedAction: "ask",
+      requestOwner: null,
+      introducedAgents: [],
       tagAcknowledged: null,
       model: draft.composer_preferences.model,
       state: null,
@@ -346,11 +363,17 @@ export class ComposerSession {
     }
     if (this.current.loaded) return;
     const typed = this.current.projection.text !== body;
+    const projection = typed ? this.current.projection : projectBody(body, located, peers);
+    const taggedAgent = agentTokenOwner(projection);
     this.patch({
       loaded: true,
       failure,
       // Text typed before the mentions were located stays as it is.
-      ...(typed ? {} : { projection: projectBody(body, located, peers) }),
+      ...(typed ? {} : { projection }),
+      // A saved draft that tags another person's agent keeps the tag (the text holds its token).
+      ...(taggedAgent === null || taggedAgent === "own" || this.current.requestOwner !== null
+        ? {}
+        : { requestOwner: taggedAgent }),
     });
     this.requestState();
   }
@@ -402,9 +425,9 @@ export class ComposerSession {
     return this.agentTokenRead;
   }
 
-  /** The draft's agent tag, as its mode stores it. */
+  /** The draft's agent tag: its mode's, or another person's agent held beside it. */
   get tag(): AgentTag {
-    return tagOfMode(this.current.mode, this.current.untaggedAction);
+    return tagOfDraft(this.current.mode, this.current.untaggedAction, this.current.requestOwner);
   }
 
   /**
@@ -440,6 +463,8 @@ export class ComposerSession {
 
   private applyTag(tag: AgentTag): void {
     if (tag.action !== this.current.untaggedAction) this.patch({ untaggedAction: tag.action });
+    const requestOwner = tag.tagged ? (tag.owner ?? null) : null;
+    if (requestOwner?.id !== this.current.requestOwner?.id) this.patch({ requestOwner });
     this.setMode(modeOfTag(tag));
   }
 
@@ -455,7 +480,10 @@ export class ComposerSession {
   }
 
   setMode(mode: DiscussionComposerMode): void {
-    if (this.current.posting || this.current.submissionPending || mode === this.current.mode) return;
+    if (this.current.posting || this.current.submissionPending) return;
+    // Your own agent chosen directly replaces another person's.
+    if (mode !== "comment" && this.current.requestOwner !== null) this.patch({ requestOwner: null });
+    if (mode === this.current.mode) return;
     this.patch({ mode });
     this.scheduleSave();
     this.requestState();
@@ -627,6 +655,7 @@ export class ComposerSession {
         stateFailure: null,
         activeRunId: discussion?.active_run_id ?? null,
         latestRunId: discussion?.latest_run_id ?? null,
+        introducedAgents: discussion?.introduced_agents ?? [],
         messageVersion: discussion?.conversation.message_version ?? null,
         latestHuman,
       });
@@ -692,8 +721,10 @@ export class ComposerSession {
     // While the discussion's own turn is in progress the message is its follow-up, handed to it at
     // once when asked to steer; the core submits it now if the turn has just ended.
     const duringTurn = steersTurn(this.current);
+    const { requestOwner, untaggedAction } = this.current;
     return {
       mode: submitModeOf(mode),
+      requestFor: requestOwner === null ? null : { person_id: requestOwner.id, action: untaggedAction },
       followUp: duringTurn ? followUpModeOf(mode) : null,
       steer: duringTurn && kind === "steer",
       choice:
@@ -740,6 +771,7 @@ export class ComposerSession {
         mode: frozen.mode,
         choice: frozen.choice,
         refinement_id: null,
+        request_for: frozen.requestFor,
       };
       const outcome =
         frozen.followUp === null

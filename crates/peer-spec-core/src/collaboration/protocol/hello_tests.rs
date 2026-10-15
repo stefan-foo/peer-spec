@@ -5,7 +5,7 @@ use crate::collaboration::protocol::frame::{Frame, FrameLimits};
 const LOCAL_HELLO: &str = concat!(
     r#"{"major":1,"min_minor":0,"max_minor":0,"#,
     r#""required":["durable-review","verified-objects","role-enforcement"],"#,
-    r#""optional":["presence","presence-activity"],"#,
+    r#""optional":["presence","presence-activity","agent-requests"],"#,
     r#""limits":{"control_frame_bytes":262144,"event_batch_events":128,"object_credits":8,"#,
     r#""presence_frame_bytes":8192}}"#
 );
@@ -44,15 +44,16 @@ fn ignores_unknown_optional_fields_and_capabilities() {
             r#""presence_frame_bytes":8192,"future_limit":9"#,
         )
         .replace(
-            r#"["presence","presence-activity"]"#,
-            r#"["presence","presence-activity","future-thing"]"#,
+            r#"["presence","presence-activity","agent-requests"]"#,
+            r#"["presence","presence-activity","agent-requests","future-thing"]"#,
         );
     let peer = decode(&later).unwrap();
     let negotiated = negotiate(&Hello::local(), &peer).unwrap();
     assert!(negotiated.has(PRESENCE));
     assert!(negotiated.has(PRESENCE_ACTIVITY));
+    assert!(negotiated.has(AGENT_REQUESTS));
     assert!(!negotiated.has("future-thing"));
-    assert_eq!(negotiated.capabilities.len(), 5);
+    assert_eq!(negotiated.capabilities.len(), 6);
 }
 
 #[test]
@@ -81,15 +82,15 @@ fn refuses_malformed_hellos() {
     );
     assert_eq!(
         decode(&LOCAL_HELLO.replace(
-            r#"["presence","presence-activity"]"#,
-            r#"["presence","presence-activity","durable-review"]"#
+            r#"["presence","presence-activity","agent-requests"]"#,
+            r#"["presence","presence-activity","agent-requests","durable-review"]"#
         )),
         Err(DecodeError::Inconsistent)
     );
     assert_eq!(
         decode(&LOCAL_HELLO.replace(
-            r#"["presence","presence-activity"]"#,
-            r#"["Presence","presence-activity"]"#
+            r#"["presence","presence-activity","agent-requests"]"#,
+            r#"["Presence","presence-activity","agent-requests"]"#
         )),
         Err(DecodeError::Schema)
     );
@@ -110,7 +111,7 @@ fn refuses_malformed_hellos() {
         .collect();
     assert_eq!(
         decode(&LOCAL_HELLO.replace(
-            r#"["presence","presence-activity"]"#,
+            r#"["presence","presence-activity","agent-requests"]"#,
             &format!("[{}]", names.join(","))
         )),
         Err(DecodeError::TooManyItems {

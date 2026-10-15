@@ -98,6 +98,13 @@ pub struct PersonRef {
     pub pin: Option<String>,
 }
 
+impl PersonRef {
+    /// The stored identity of this person, which the store produced.
+    pub(crate) fn person_id(&self) -> PersonId {
+        PersonId(self.id.clone())
+    }
+}
+
 /// The person using this device.
 #[cfg_attr(
     not(test),

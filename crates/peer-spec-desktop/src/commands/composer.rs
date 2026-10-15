@@ -7,8 +7,8 @@
 
 use peer_spec_core::agent::skills::{AgentSkill, SkillCatalog};
 use peer_spec_core::agent::{
-    AgentConfiguration, AgentSetup, ComposerState, FollowUpDelivery, FollowUpList, FollowUpReceipt,
-    FollowUpRequest, SubmitReceipt, SubmitRequest,
+    AgentConfiguration, AgentRequestReceipt, AgentSetup, ComposerState, FollowUpDelivery,
+    FollowUpList, FollowUpReceipt, FollowUpRequest, SteerWithMessage, SubmitReceipt, SubmitRequest,
 };
 use peer_spec_core::anchors::{AnchorKind, Utf16Range};
 use peer_spec_core::conversations::{ComposerPreferences, DiscussionOwner, Draft};
@@ -269,6 +269,47 @@ pub async fn send_follow_up_now(
     let workbench = workbench(&launched)?;
     submit(Lane::Mutation, move |_| {
         workbench.send_follow_up_now(&follow_up_id, expected_version)
+    })
+    .await
+}
+
+/// Approves another person's request for this device's agent: the agent starts on their message,
+/// or keeps it as a follow-up while it cooks in that discussion (SPEC-018 REQ-115.3).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn approve_agent_request(
+    launched: State<'_, LaunchedWorkbench>,
+    message_id: String,
+) -> Result<AgentRequestReceipt, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.approve_agent_request(&message_id)
+    })
+    .await
+}
+
+/// Declines another person's request for this device's agent; nothing runs.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn decline_agent_request(
+    launched: State<'_, LaunchedWorkbench>,
+    message_id: String,
+) -> Result<(), WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.decline_agent_request(&message_id)
+    })
+    .await
+}
+
+/// "Steer my agent": hands another person's message to this device's running turn in its
+/// discussion, or keeps it as a follow-up and says why (SPEC-018 REQ-115.7).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn steer_agent_with_message(
+    launched: State<'_, LaunchedWorkbench>,
+    message_id: String,
+) -> Result<SteerWithMessage, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.steer_agent_with_message(&message_id)
     })
     .await
 }

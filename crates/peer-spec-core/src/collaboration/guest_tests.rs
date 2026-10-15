@@ -4,10 +4,14 @@
 //! stalled guest, and removed access.
 use super::*;
 use crate::collaboration::host::{HostConfig, HostSession, HostTimings};
+use crate::collaboration::protocol::ControlMessage;
 use crate::collaboration::protocol::command::{CommandEnvelope, CommandKind, ReceiptState};
 use crate::collaboration::protocol::hello::ProtocolVersion;
 use crate::collaboration::protocol::scalar::Sequence;
-use crate::collaboration::share::{ActivityRecord, PresenceEntry};
+use crate::collaboration::share::{
+    ActivityRecord, AgentNote, AgentOutcome, MAX_AGENT_NOTES, PresenceEntry, WireAddressed,
+    WireAgentAction, WireOutcome,
+};
 use crate::collaboration::test_fixture::{FakeAuthority, FakeSink, Installation, record_digest};
 use crate::collaboration::trust::{KnownPeople, MemberRole};
 use std::net::IpAddr;
@@ -537,4 +541,123 @@ fn agent_activity_is_relayed_both_ways_and_ends_with_the_connection() {
             .any(|entry| entry.member == Some(target.member)))
         .then_some(())
     });
+}
+
+fn note(message: WireUuid, outcome: Option<AgentOutcome>) -> AgentNote {
+    AgentNote {
+        message,
+        addressed: Some(WireAddressed {
+            action: WireAgentAction::Ask,
+            agent_owner: "ab".repeat(32),
+        }),
+        outcome: outcome.map(|outcome| WireOutcome {
+            outcome,
+            agent_owner: "ab".repeat(32),
+        }),
+    }
+}
+
+/// SPEC-018 T9: a capable member gets the host's agent notes after the batch that holds their
+/// messages and when an outcome changes; a message's `addressed` reaches a capable host as sent.
+#[test]
+fn agent_notes_follow_their_batch_and_reach_members_when_an_outcome_changes() {
+    let host = host();
+    let message = WireUuid(uuid::Uuid::new_v4());
+    host.authority.set_notes(vec![note(message, None)]);
+    let guest = Guest::new();
+    let target = guest.target(&host, "Bob", MemberRole::Commenter);
+    let sink = Arc::new(FakeSink::default());
+    let link = guest.link(&target, &sink);
+    wait_until(|| sink.states().contains(&LinkState::Connected).then_some(()));
+    host.authority.commit(0);
+    wait_until(|| applied_count(&sink, 1));
+    wait_until(|| sink.notes().contains(&note(message, None)).then_some(()));
+
+    let decided = note(message, Some(AgentOutcome::Declined));
+    host.session
+        .commit_notifier()
+        .queue_agent_notes(&AgentNotes {
+            notes: vec![decided.clone()],
+        });
+    wait_until(|| sink.notes().contains(&decided).then_some(()));
+
+    let mut posted = command(&target);
+    posted.input.insert(
+        "addressed".into(),
+        serde_json::json!({"action": "Ask", "agent_owner": "ab".repeat(32)}),
+    );
+    sink.submit(posted.clone());
+    link.wake();
+    wait_until(|| sink.receipts().pop());
+    assert!(
+        host.authority
+            .commands()
+            .iter()
+            .any(|command| command.op == posted.op && command.input.contains_key("addressed"))
+    );
+    link.stop();
+}
+
+/// Without `agent-requests` a host never sees the new field or command; notes are bounded and
+/// name owners by canonical pin.
+#[test]
+fn a_host_without_agent_requests_gets_no_addressed_field_and_no_outcome_report() {
+    let target = LinkTarget {
+        session: WireUuid(uuid::Uuid::new_v4()),
+        epoch: WireUuid(uuid::Uuid::new_v4()),
+        member: WireUuid(uuid::Uuid::new_v4()),
+        host_pin: "ab".repeat(32),
+        host_name: "Alice".into(),
+        data_address: "127.0.0.1:1".parse().unwrap(),
+        role: "commenter".into(),
+    };
+    let mut posted = command(&target);
+    posted
+        .input
+        .insert("addressed".into(), serde_json::json!({}));
+    assert!(
+        !for_host(&posted, false)
+            .unwrap()
+            .input
+            .contains_key("addressed")
+    );
+    assert_eq!(for_host(&posted, true).unwrap(), posted);
+    let mut report = command(&target);
+    report.kind = CommandKind::ReportAgentOutcome;
+    assert_eq!(for_host(&report, false), None);
+
+    let negotiated =
+        crate::collaboration::protocol::hello::negotiate(&Hello::local(), &Hello::local()).unwrap();
+    let limits = FrameLimits::negotiated(ConnectionPath::Control, &negotiated);
+    let message = WireUuid(uuid::Uuid::new_v4());
+    let notes = AgentNotes {
+        notes: vec![note(message, Some(AgentOutcome::Steered))],
+    };
+    let mut out = Vec::new();
+    notes.encode(&limits, &mut out).unwrap();
+    assert_eq!(AgentNotes::decode_payload(&out[5..]), Ok(notes));
+    let upper = AgentNotes {
+        notes: vec![AgentNote {
+            message,
+            addressed: None,
+            outcome: Some(WireOutcome {
+                outcome: AgentOutcome::Approved,
+                agent_owner: "AB".repeat(32),
+            }),
+        }],
+    };
+    let empty = AgentNotes {
+        notes: vec![AgentNote {
+            message,
+            addressed: None,
+            outcome: None,
+        }],
+    };
+    let too_many = AgentNotes {
+        notes: vec![note(message, None); MAX_AGENT_NOTES + 1],
+    };
+    for invalid in [upper, empty, too_many] {
+        let payload = serde_json::to_vec(&invalid).unwrap();
+        assert!(AgentNotes::decode_payload(&payload).is_err());
+    }
 }

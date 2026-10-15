@@ -72,6 +72,7 @@ export function SkillPopup({
                 id={`${id}-${String(index)}`}
                 role="option"
                 aria-selected={index === selectedIndex}
+                aria-disabled={shown.unavailable === null ? undefined : true}
                 className="skill-popup-row"
                 title={shown.title}
                 onClick={() => {

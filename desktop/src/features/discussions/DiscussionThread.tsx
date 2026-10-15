@@ -46,6 +46,7 @@ import {
 import { useTetheredQuote } from "./tetherEnds";
 import { EditMessageDialog } from "./EditMessageDialog";
 import { ThreadBar, type ThreadPanelControls } from "./ThreadBar";
+import { AgentRequestActions } from "./AgentRequestActions";
 import { PeerActivityLines } from "./PeerActivityLines";
 import { ThreadComposer } from "./ThreadComposer";
 import { ThreadParticipants } from "./ThreadParticipants";
@@ -137,6 +138,8 @@ export function DiscussionThread({
   );
 
   const [actionFailure, setActionFailure] = useState<string | null>(null);
+  // What an action on another person's message did that is not a failure (e.g. kept as a follow-up).
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
   const reportReadingFailure = useCallback((message: string) => {
     setActionFailure(message);
   }, []);
@@ -179,6 +182,7 @@ export function DiscussionThread({
   if (stateFor !== selectedId) {
     setStateFor(selectedId);
     setActionFailure(null);
+    setActionNotice(null);
     setRenaming(null);
     setEditing(false);
     setDeleting(false);
@@ -628,7 +632,7 @@ export function DiscussionThread({
           }
         />
       )}
-      {(state.failure !== null || actionFailure !== null) && (
+      {(state.failure !== null || actionFailure !== null || actionNotice !== null) && (
         <div className="discussion-thread-notices">
           {state.failure !== null && (
             <InlineNotice title="Couldn’t load the discussion">{state.failure}</InlineNotice>
@@ -640,6 +644,16 @@ export function DiscussionThread({
               }}
             >
               {actionFailure}
+            </InlineNotice>
+          )}
+          {actionNotice !== null && (
+            <InlineNotice
+              severity="information"
+              onDismiss={() => {
+                setActionNotice(null);
+              }}
+            >
+              {actionNotice}
             </InlineNotice>
           )}
         </div>
@@ -681,6 +695,17 @@ export function DiscussionThread({
       </div>
       {shared && (
         <PeerActivityLines specificationId={specificationId} conversationId={selectedId} sharing={sharing} />
+      )}
+      {transcript !== null && (
+        <AgentRequestActions
+          messages={transcript.messages}
+          steerableAfter={transcript.snapshot.steerable_after_ordinal}
+          onChanged={state.reload}
+          onOutcome={(outcome) => {
+            setActionFailure(outcome.failure);
+            setActionNotice(outcome.notice);
+          }}
+        />
       )}
       {unsent.length > 0 && (
         <ul className="discussion-unsent" aria-label="Messages not sent">

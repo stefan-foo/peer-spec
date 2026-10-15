@@ -28,6 +28,9 @@ wire_names! {
         LimitExceeded,
         StorageUnavailable,
         ReachabilityFailed,
+        /// A message tagged another person's agent in a discussion where its owner has not
+        /// introduced it (SPEC-018 REQ-115.1; `agent-requests` only).
+        AgentNotIntroduced,
     }
 }
 

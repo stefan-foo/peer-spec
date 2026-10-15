@@ -155,6 +155,7 @@ describe("Needs you, Working and project discussions", () => {
   it("names the one action that resolves each kind of item", () => {
     expect(resolvingAction("Question")).toBe("Answer");
     expect(resolvingAction("Review")).toBe("Review");
+    expect(resolvingAction("AgentRequest")).toBe("Open");
     expect(resolvingAction("RunFailed")).toBe("Open");
     expect(resolvingAction("QueuePaused")).toBe("Open");
   });

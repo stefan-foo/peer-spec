@@ -115,6 +115,9 @@ pub enum DiscussionAttention {
     /// A question of a turn in progress waits for the person's answer (a live, unanswered
     /// clarification request of any of the discussion's runs).
     Question,
+    /// Another person asked the person's agent, and it waits for Approve or Decline (SPEC-018
+    /// REQ-115.3, `agent_requests::PENDING_FOR_OWN_AGENT`).
+    AgentRequest,
     /// A suggestion waits for review: pending or conflicted, and not revised by a later version.
     Review,
     /// The discussion's newest own run failed, or its owner stopped before a confirmed outcome
@@ -130,6 +133,7 @@ impl DiscussionAttention {
     fn from_stored(text: &str) -> Option<Self> {
         Some(match text {
             "Question" => Self::Question,
+            "AgentRequest" => Self::AgentRequest,
             "Review" => Self::Review,
             "RunFailed" => Self::RunFailed,
             "QueuePaused" => Self::QueuePaused,
@@ -170,18 +174,21 @@ static STATE_RULES: std::sync::LazyLock<[String; 5]> = std::sync::LazyLock::new(
 });
 
 /// SQL predicate for a discussion `c` that needs the person ([`DiscussionGroup::NeedsInput`]): a
-/// waiting question, a failed run or a queue pause it holds. The inbox group, the bell's and the
+/// waiting question, a request for the person's agent, a failed run or a queue pause it holds. The inbox group, the bell's and the
 /// inbox's waiting counts and the navigator's specification marks all derive from this one rule.
 pub(super) static NEEDS_YOU: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     let [question, _, failed, paused, _] = &*STATE_RULES;
-    format!("({question} OR {failed} OR {paused})")
+    let request = super::agent_requests::PENDING_FOR_OWN_AGENT;
+    format!("({question} OR {request} OR {failed} OR {paused})")
 });
 
 /// Attention keeps its existing priority, independently of the exclusive inbox group.
 static ATTENTION: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     let [question, review, failed, paused, _] = &*STATE_RULES;
+    let request = super::agent_requests::PENDING_FOR_OWN_AGENT;
     format!(
-        "CASE WHEN {question} THEN 'Question' WHEN {review} THEN 'Review'
+        "CASE WHEN {question} THEN 'Question' WHEN {request} THEN 'AgentRequest'
+             WHEN {review} THEN 'Review'
              WHEN {failed} THEN 'RunFailed' WHEN {paused} THEN 'QueuePaused' END"
     )
 });

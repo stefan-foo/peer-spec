@@ -5,18 +5,18 @@
 //! Plain messages, agent output and messages of older builds carry neither. This is the one
 //! source of the "Asked agent" / "Edit by ‹Name›'s agent" labels: own messages are marked where a
 //! posted message is acted on (`agent::submission`, follow-ups and steering), and peers' marks
-//! arrive with their messages (T8, `presence-activity`). The owner is a local person (`self` for
-//! your own agent, D18 keeps room for another person's), which interfaces read as a [`PersonRef`]
-//! with its key pin; the message text's token carries the pin itself (`peer_tokens`).
+//! arrive with the host's notes (T9, `agent-requests`; `agent_requests::mark_request`). The owner
+//! is a local person (`self` for your own agent, or another person's for a request to their
+//! agent, D18), which interfaces read as a [`PersonRef`] with its key pin; the message text's
+//! token carries the pin itself (`peer_tokens`).
 use crate::WorkbenchError;
 use crate::agent::AgentActionIntent;
 use crate::people::{PersonId, PersonRef};
 use rusqlite::{Connection, params};
 
 /// What a message asked its agent to do.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[cfg_attr(test, derive(serde::Deserialize))]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum AddressedAction {
     /// Answer (submitted as `Ask`).
@@ -26,7 +26,7 @@ pub enum AddressedAction {
 }
 
 impl AddressedAction {
-    fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Ask => "ask",
             Self::Edit => "edit",

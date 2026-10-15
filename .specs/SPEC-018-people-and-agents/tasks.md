@@ -498,6 +498,95 @@ owner's Approve / Decline and Steer actions, the composer tag target, Settings �
     agent that is not introduced.
 - Covers REQ-115.
 
+Done 2026-10-15 (core, wire, desktop; macOS/FFI best effort):
+
+- Wire (capability `agent-requests`, optional, golden Hello `["presence","presence-activity","agent-requests"]`):
+  T8's deferred `addressed` uses option (a). Durable `MessagePosted` bytes are unchanged (REQ-122.2). Guest → host:
+  an optional `addressed: { action: Ask|Edit, agent_owner: <key pin> }` on `PostMessage` and `CreateDiscussion`
+  inputs, and a new command `ReportAgentOutcome { message, outcome: Approved|Declined|Steered }` (Commenter). The
+  guest link sends both only when the host negotiated the capability (`share::for_host`: the field is removed, the
+  command is settled locally as failed `IncompatibleProtocol`). Host → guest: a non-durable control frame
+  `AgentNotes` (`FrameKind` 0x0b, at most 128 notes `{ message, addressed?, outcome? }`, owners by canonical
+  lowercase pin) sent only on control paths that negotiated the capability: after each delivered batch for its
+  messages, once after Resume (every outcome the session discloses), and when an outcome changes (queued per member
+  through `CommitNotifier::queue_agent_notes`). New `ErrorCategory::AgentNotIntroduced`. A guest skips a note for a
+  message or person it does not hold; a resume brings outcomes again.
+- Host (`hosting/authority.rs`): `post` resolves `agent_owner` (the host's own pin is `self`, else `people` by pin)
+  and refuses `AgentNotIntroduced` unless the author is the owner or the owner introduced the agent in that
+  discussion; then marks the message (`messages.addressed_*`). `ReportAgentOutcome` needs a disclosed human message
+  by someone else without another owner's outcome, and Approve/Decline only from the addressed owner
+  (`agent_requests::may_record_outcome`), else `RoleDenied`; the outcome is announced after the commit. The host's
+  own outcomes are relayed through `Workbench::relay_agent_outcome` → `Shares::agent_outcome_recorded`.
+- Replica: the sink applies notes in one writer transaction (`mark_request`, `record_outcome`; an own outcome is
+  marked received so it is not reported back). The outbox sends `addressed` for the person's human messages (own
+  agent by this device's pin) and reports the own agent's outcomes (`outcome:<message>:<outcome>` keys);
+  `retry_message` reads the device key only for a message it sends again.
+- Schema 30 (`conversations/agent_requests.rs` `upgrade_to_30`, transactional, only new tables and a nullable
+  column): `message_agent_outcomes(message_id, agent_owner, outcome)`, `agent_talk_settings` (one row,
+  `ask_each_time`), `people.agent_talk` (nullable; never on `self`). A schema 29 build refuses the upgraded store.
+  **Merge note:** T7 (feature/SPEC-018-core2) also takes schema 30 (`conversations/visibility.rs`); at merge this
+  upgrade becomes `upgrade_to_31`, placed after visibility in `storage.rs` `UPGRADES`, with the storage tests'
+  `inspect_for(.., 29)` and the doc comments renumbered (30 → 31, 29 → 30).
+- Owner side (`agent/requests.rs`): a request is pending while it is addressed to `self`, by another person, without
+  an outcome; derived and durable (not held in memory as design §5 said), so it survives a restart. It is part of
+  the one "needs you" rule (`PENDING_FOR_OWN_AGENT` in `summaries::NEEDS_YOU`) and shows as
+  `DiscussionAttention::AgentRequest`, so Home and the toolbar count it. `approve_agent_request` admits the turn
+  through `submit_and_act`'s admission (`admit_turn`) with the owner's composer model for that discussion, or, while
+  the discussion's turn runs, keeps it as a follow-up "From ‹Name›: …" (REQ-115.7; never steers by itself);
+  `decline_agent_request` records the outcome. "Without asking" (global `agent_talk_settings`, per-person
+  `people.agent_talk` by key pin, every specification) is applied by
+  `answer_agent_requests_without_asking`, called by the host's share runtime after a discussion change and by the
+  replica's outbox follower before each pass; the default runs nothing on receipt. `steer_agent_with_message`
+  sends another person's later message (after the running turn's trigger, `ConversationSnapshot
+  .steerable_after_ordinal`) through Steer now, prefixed "From ‹Name›: …"; when the turn takes no messages it is
+  kept as a follow-up with the reason (SCN-366). Only a steer that reached the turn records `steered`. No `answered`
+  outcome: the answer is the agent's message.
+- Local submission: `SubmitRequest.request_for: { person_id, action } | null` (Post only) marks the posted message
+  for that person's agent; refused for your own person and for an agent not introduced in the discussion
+  (`ConversationSnapshot.introduced_agents`). Private ("Only me", T7) discussions are never disclosed, so no other
+  person's message, introduction or request can exist there.
+- Interface contract (bindings): `SubmitRequest.request_for`, `AgentRequestFor`, `ConversationSnapshot
+  .introduced_agents` / `.steerable_after_ordinal`, `Message.agent_request: { agent_owner, state:
+  Waiting|Approved|Declined|Steered }`, `DiscussionAttention::AgentRequest`, `SettingsArea::AgentTalk`,
+  `AgentRequestReceipt`, `SteerWithMessage`, `AgentTalkPolicy`, `AgentTalkSettings`. Desktop commands
+  `approve_agent_request`, `decline_agent_request`, `steer_agent_with_message`, `agent_talk_settings`,
+  `set_agent_talk_policy`, `set_agent_talk_override` (permissions `allow-…`). FFI: `DiscussionAttention
+  ::AgentRequest`, `SettingsArea::AgentTalk`; `request_for` is always `None` (not offered on macOS yet).
+- REQ-115.9: only an agent whose owner's introduction reached this device is offered, which needs the capability
+  on the whole path, so a peer without it is never a tag target.
+- Desktop: `ipc/composer.ts` (`approveAgentRequest`, `declineAgentRequest`, `steerAgentWithMessage`),
+  `ipc/agentSettings.ts` (`agentTalkSettings`, `setAgentTalkPolicy`, `setAgentTalkOverride`). Composer: `AgentTag`
+  gains an optional `owner`; the `@` list offers "‹Name›'s agent" for each introduced agent after "Agent", greyed
+  with the tooltip "‹Name› is offline" when presence does not show its owner (SCN-349); the token is the existing
+  `peer-agent:<pin>`; one agent tag per message; the send button reads "Ask ‹Name›'s agent" / "Edit with ‹Name›'s
+  agent"; it sends `Post` with `request_for` and the tag stays on. A reloaded draft restores another person's agent
+  tag as Ask. Transcript: status lines in the bubble ("Waiting for ‹Owner›", "Declined", "‹Owner› steered their
+  agent with your/this message", "You steered your agent with this message"; `transcriptMarkup.ts` gained the status
+  paragraph); Approve / Decline (owner only) and "Steer my agent" are rows under the transcript
+  (`AgentRequestActions.tsx`), because the renderer allows no buttons and has no action message; a steer kept as a
+  follow-up shows its reason as a notice. `useTranscript` also compares `agent_request.state`. Attention "Agent
+  request" (Home "Open", row "Waiting for your approval"). Settings › Agent › Other people: "Let others talk to my
+  agent". A new small `PersonCard` (no person card existed) opens from another person's avatar in the thread
+  participants and has "Talk to my agent without asking" (the global value saves `null`). Not done: "Steer my
+  agent" in the owner's composer status.
+- Tests: `agent/requests_tests.rs` (SCN-371 introduction and refusals, SCN-348 waiting/attention/approve, decline,
+  SCN-372 per-person "Without asking", SCN-374 follow-up while cooking, SCN-366 unsteerable turn, SCN-365 refusals),
+  `conversations/agent_requests_tests.rs` (introduction, who may record outcomes, policy and override),
+  `hosting/tests.rs` (`the_host_checks_introductions_and_takes_outcomes_only_from_the_owner`: refusal, unchanged
+  durable record, notes, owner-only outcome; SCN-373 at the host: nothing runs there), `guest_tests.rs` (notes after
+  the batch and on change, `addressed` reaches a capable host; `for_host` and the `AgentNotes` bounds),
+  `replica/tests.rs` (`agent_notes_introduce_agents_and_requests_and_outcomes_travel_by_pin`),
+  `storage/tests.rs` (`schema_29_upgrade_keeps_rows_and_asks_each_time`), golden Hello; vitest
+  `otherAgentTag.test.ts`, `agentRequestModel.test.ts`, `AgentRequestActions.test.ts`, `agentTalk.test.ts`, and
+  extended composerSession, discussionModel, homeModel, rowAgentStatus tests. Not covered: an actual steer into a
+  live provider turn (needs a running provider session); two real apps over the network.
+- Validation run on Windows: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- storage hello conversations
+  agent:: collaboration wire people review creation` (898 passed, 21 ignored), `--test conversations --test
+  project_trust` (23 passed); bindings regenerated (`-p peer-spec-desktop bindings`, 2 passed); `-p peer-spec-ffi
+  --lib --no-run` compiles; from `desktop/`, `npm run typecheck`, `npx vitest run` (159 files, 860 tests), eslint and
+  prettier on the changed files. Not run: clippy, e2e, a visual check in the rebuilt app, macOS suites
+  (`./scripts/build-app.sh`; the FFI wiring is unvalidated there).
+
 ### T10 — Change cards (M)
 
 Owner: `transcriptMarkup.ts`, the proposal summary DTO (a bounded excerpt, if missing), the review command wiring.

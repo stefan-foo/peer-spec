@@ -313,7 +313,10 @@ fn require_collaboration(workbench: &Workbench) -> Result<(), WorkbenchError> {
 }
 
 /// The user key of the data directory: created on the first Join (protocol §2.1).
-fn device_identity(workbench: &Workbench, create: bool) -> Result<DeviceIdentity, WorkbenchError> {
+pub(super) fn device_identity(
+    workbench: &Workbench,
+    create: bool,
+) -> Result<DeviceIdentity, WorkbenchError> {
     let data_directory = workbench.data_directory();
     let identity = if create {
         Some(DeviceIdentity::load_or_create(data_directory))
@@ -368,7 +371,7 @@ pub(super) fn start_live(
     let link = ReplicaLink::start(workbench, identity, target, &known, sink).map_err(|error| {
         WorkbenchError::Unavailable(format!("The share could not connect: {error}"))
     })?;
-    let follower = match Follower::start(workbench, session) {
+    let follower = match Follower::start(workbench, session, identity.pin()) {
         Ok(follower) => follower,
         Err(error) => {
             link.stop();
@@ -641,7 +644,7 @@ impl Workbench {
         }
         let id = JoinId(uuid::Uuid::new_v4().to_string());
         let slot = Arc::new(JoinSlot::new(Instant::now()));
-        let handle = self.replica_handle();
+        let handle = self.thread_handle();
         let thread_slot = Arc::clone(&slot);
         let thread = std::thread::Builder::new()
             .name("peerspec-replica-join".into())
