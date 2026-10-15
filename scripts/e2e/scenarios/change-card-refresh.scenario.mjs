@@ -48,10 +48,14 @@ export async function run(app) {
     const card = await changeCard(window);
     return card !== null && card.buttons.includes("Refresh") ? card : null;
   }, { timeout: 30_000 });
-  await window.screenshot("01-stale-card");
   must(stale.actionRows === 1 && stale.clipped === 0, `The stale card has ${String(stale.actionRows)} action rows, ${String(stale.clipped)} clipped.`);
-  // Recorded, not asserted: at the panel's default width the five controls wrap onto two lines.
+  // At the panel's default width the five controls may wrap; Show in document and Open in review then move
+  // to the next line together, at its end, rather than one at a time.
   console.log(`stale card: its buttons sit on ${String(stale.buttonTops)} line(s)`);
+  // The card is drawn again while the preview is re-read, so the facts are taken once it is there.
+  const end = await window.waitUntil("the change card's action row", async () => (await onCardDocument(window, endGroupFacts))?.value ?? null);
+  must(end !== null && end.tops === 1 && end.atEnd && end.decisionsAtStart, `The card's decisions do not start the row, or Show in document and Open in review are split or not at its end: ${JSON.stringify(end)}.`);
+  await window.screenshot("01-stale-card");
   const order = stale.buttons.filter((text) => ["Accept", "Reject", "Refresh", "Open in review"].includes(text));
   must(JSON.stringify(order) === JSON.stringify(["Accept", "Reject", "Refresh", "Open in review"]), `The stale card's actions read ${JSON.stringify(stale.buttons)}.`);
   must(await acceptDisabled(window), "Accept is enabled although the preview is not current.");
@@ -83,6 +87,20 @@ async function onCardDocument(window, expression) {
   const inFrame = await window.evaluateInFrame(THREAD_FRAME, `document.querySelector(${JSON.stringify(CARD)}) === null ? null : (${expression})`);
   return inFrame === null ? null : { value: inFrame, frame: true };
 }
+
+/** The card's end group (Show in document, Open in review): on how many lines its controls sit and whether it ends the row. */
+const endGroupFacts = `(() => {
+  const group = document.querySelector(${JSON.stringify(`${CARD} .proposal-decisions-end`)});
+  if (group === null) return { tops: 0, atEnd: false, decisionsAtStart: false };
+  const row = group.parentElement.getBoundingClientRect();
+  const first = group.parentElement.querySelector("button");
+  const tops = new Set([...group.children].map((child) => Math.round(child.getBoundingClientRect().top)));
+  return {
+    tops: tops.size,
+    atEnd: Math.abs(group.getBoundingClientRect().right - row.right) <= 1,
+    decisionsAtStart: first !== null && Math.abs(first.getBoundingClientRect().left - row.left) <= 1,
+  };
+})()`;
 
 /** Whether the change card's Accept button is disabled, or null while the card has none. */
 const acceptDisabled = async (window) => (await onCardDocument(window, `(() => {
