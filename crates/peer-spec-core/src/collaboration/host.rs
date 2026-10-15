@@ -179,6 +179,9 @@ pub struct HostTimings {
     /// A member whose presence path received no frame for this long is hidden from presence
     /// until its next frame (protocol §6: 2 s heartbeat, 6 s expiry).
     pub presence_expiry: Duration,
+    /// How long a request whose pairing lifetime passed stays listed as expired before it
+    /// leaves, so the host app can say so (SPEC-018 REQ-111.7).
+    pub expired_shown: Duration,
 }
 
 impl Default for HostTimings {
@@ -190,6 +193,7 @@ impl Default for HostTimings {
             attach_window: super::group::GROUP_ATTACH_WINDOW,
             idle: Duration::from_secs(10),
             presence_expiry: Duration::from_secs(6),
+            expired_shown: Duration::from_secs(5),
         }
     }
 }
@@ -313,6 +317,11 @@ pub struct PendingRequest {
     pub host_code_shown: bool,
     /// The guest reported showing the code.
     pub guest_code_shown: bool,
+    /// Wall-clock time the request arrived, in milliseconds since the Unix epoch.
+    pub arrived_at_ms: u64,
+    /// The pairing lifetime passed: the guest was told, Admit and Decline are refused, and the
+    /// request leaves after [`HostTimings::expired_shown`].
+    pub expired: bool,
 }
 
 /// A current member, as the host records it.
@@ -334,6 +343,8 @@ pub enum HostEvent {
     RequestPending { request: RequestId },
     /// A pending request left without a decision (guest cancelled, disconnected or timed out).
     RequestWithdrawn { request: RequestId },
+    /// A pending request's pairing lifetime passed; it is listed as expired until withdrawn.
+    RequestExpired { request: RequestId },
     /// A known person joined directly with its role for this specification (D9, D10).
     Joined {
         member: WireUuid,
@@ -607,13 +618,14 @@ impl HostSession {
             .map_err(HostError::Invitation)
     }
 
-    /// Requests waiting for Admit or Decline, oldest first.
+    /// Requests waiting for Admit or Decline, oldest first, and those that expired a moment ago
+    /// (`expired`), which refuse both.
     pub fn pending(&self) -> Vec<PendingRequest> {
         self.shared
             .state()
             .pending
             .iter()
-            .filter(|pending| pending.is_open())
+            .filter(|pending| pending.ready && pending.decision.is_none())
             .map(Pending::summary)
             .collect()
     }
@@ -1297,7 +1309,7 @@ impl Shared {
         let open = state
             .pending
             .iter()
-            .filter(|pending| pending.decision.is_none())
+            .filter(|pending| pending.decision.is_none() && !pending.expired)
             .count();
         if open >= MAX_PENDING_REQUESTS {
             return Err(DenyReason::PendingLimit);
@@ -1341,6 +1353,8 @@ impl Shared {
             host_code_shown: false,
             guest_code_shown: false,
             decision: None,
+            arrived_at_ms: wall_clock_ms(),
+            expired: false,
         });
         Ok(RequestDecision::Offer {
             request: id,
@@ -1401,6 +1415,22 @@ impl Shared {
             .iter()
             .find(|pending| pending.id == request)
             .and_then(|pending| pending.decision)
+    }
+
+    /// Marks a listed request whose pairing lifetime passed as expired, unless a decision came at
+    /// the last moment: that decision is returned and still wins.
+    fn expire(&self, request: RequestId) -> Option<AdmissionResult> {
+        let mut state = self.state();
+        let pending = state
+            .pending
+            .iter_mut()
+            .find(|pending| pending.id == request)?;
+        if pending.decision.is_some() || !pending.ready {
+            return pending.decision;
+        }
+        pending.expired = true;
+        self.push_event(&mut state, HostEvent::RequestExpired { request });
+        None
     }
 
     /// Ends a request whose connection is ending. Returns its decision if one was made, so the
@@ -1810,11 +1840,14 @@ struct Pending {
     host_code_shown: bool,
     guest_code_shown: bool,
     decision: Option<AdmissionResult>,
+    arrived_at_ms: u64,
+    /// The pairing lifetime passed; listed until the worker ends the request.
+    expired: bool,
 }
 
 impl Pending {
     fn is_open(&self) -> bool {
-        self.ready && self.decision.is_none()
+        self.ready && self.decision.is_none() && !self.expired
     }
 
     fn summary(&self) -> PendingRequest {
@@ -1826,6 +1859,8 @@ impl Pending {
             needs_code: self.needs_code,
             host_code_shown: self.host_code_shown,
             guest_code_shown: self.guest_code_shown,
+            arrived_at_ms: self.arrived_at_ms,
+            expired: self.expired,
         }
     }
 }
@@ -2193,10 +2228,22 @@ impl Worker {
             }
         }
         // The lifetime passed: a decision made at the last moment still wins.
-        let result = guard
-            .finish()
-            .unwrap_or(AdmissionResult::refused(AdmissionState::Expired));
-        connection.send(&result, deadline())?;
+        if let Some(result) = self.shared.expire(request_id) {
+            connection.send(&result, deadline())?;
+            return Ok(());
+        }
+        connection.send(
+            &AdmissionResult::refused(AdmissionState::Expired),
+            deadline(),
+        )?;
+        drop(connection);
+        // The request stays listed as expired for a moment (REQ-111.7); the worker keeps its
+        // enrollment slot meanwhile.
+        let shown = Instant::now() + timings.expired_shown;
+        while Instant::now() < shown && !self.shared.stopping.load(Ordering::SeqCst) {
+            std::thread::sleep(POLL_SLICE);
+        }
+        let _undecided = guard.finish();
         Ok(())
     }
 

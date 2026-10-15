@@ -1,44 +1,42 @@
-import type { ProposalDetail, ProposalDiffRow } from "../../generated/bindings";
+import type { ProposalDiffRow, ProposalPresentation } from "../../generated/bindings";
 import { entryKindLabel, reviewEntries } from "./reviewEntries";
 
-/** A change card shows at most this many changed lines (REQ-120.4, design §9); larger changes are reviewed in full. */
-export const changeCardExcerptLimit = 6;
-
-/** What a change card shows of a suggestion, from the core's preview rows alone. */
+/** What a change card shows of a suggestion, from the core's overview (`ProposalPresentation.overview`). */
 export interface ChangeCardModel {
   /** The first affected file's path. */
   file: string;
+  /** The innermost heading above the first change, `null` without one. */
+  section: string | null;
+  /** Every heading above the first change, outermost first, for the section's tooltip. */
+  sectionPath: string;
   /** Other affected files, reviewed through Open in review. */
   otherFiles: number;
-  /** "New file", "Deleted file" or a rename, for a file without line rows; `null` for a modified one. */
+  /** "New file", "Deleted file" or a rename for a whole-file change; `null` for a modified one. */
   kind: string | null;
-  /** The first changed rows of the first file, removed and added only, at most {@link changeCardExcerptLimit}. */
+  /** The core's bounded first rows of the first file. */
   excerpt: ProposalDiffRow[];
-  /** Removed and added rows of every file's preview blocks. */
+  /** The core's line counts over every file. */
   removed: number;
   added: number;
 }
 
-function changedRows(rows: readonly ProposalDiffRow[]): ProposalDiffRow[] {
-  return rows.filter((row) => row.kind === "Removed" || row.kind === "Added");
-}
-
 /**
- * The change card of a suggestion (SPEC-018 REQ-120): its first file, that file's first changed
- * lines and the "+n −m" count. The core computes the rows (`ProposalBlock.rows`); this only picks
- * and trims them for display. `null` for a suggestion without files.
+ * The change card of a suggestion (SPEC-018 REQ-120): "file · section", the first lines and the
+ * "+n −m" count, all from the core's overview; only the kind label and the other-file count are
+ * named here from the review entries. `null` for a suggestion without files.
  */
-export function changeCardModel(detail: ProposalDetail): ChangeCardModel | null {
-  const entries = reviewEntries(detail);
-  const [first, ...others] = entries;
-  if (first === undefined) return null;
-  const all = entries.flatMap((entry) => changedRows(entry.file.blocks.flatMap((b) => b.rows)));
+export function changeCardModel(presentation: ProposalPresentation): ChangeCardModel | null {
+  const { overview } = presentation;
+  const [first, ...others] = reviewEntries(presentation.detail);
+  if (overview === null || first === undefined) return null;
   return {
-    file: first.path,
+    file: overview.relative_path,
+    section: overview.section.at(-1) ?? null,
+    sectionPath: overview.section.join(" › "),
     otherFiles: others.length,
     kind: entryKindLabel(first),
-    excerpt: changedRows(first.file.blocks.flatMap((block) => block.rows)).slice(0, changeCardExcerptLimit),
-    removed: all.filter((row) => row.kind === "Removed").length,
-    added: all.filter((row) => row.kind === "Added").length,
+    excerpt: overview.excerpt,
+    removed: overview.removed,
+    added: overview.added,
   };
 }

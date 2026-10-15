@@ -2,11 +2,11 @@ import { useSyncExternalStore } from "react";
 
 /**
  * One clock for every relative time in the window (discussion lists, transcript days, the
- * notification inbox): a single timer, started by the first subscriber and stopped with the last,
- * fires at each minute boundary, so local midnight is one of its ticks. Views read the minute and
- * never run timers of their own.
+ * notification inbox): a single timer per period, started by the first subscriber and stopped with
+ * the last, fires at each period boundary, so local midnight is one of the minute clock's ticks.
+ * Views read a clock and never run timers of their own.
  */
-const minuteClock = (() => {
+function sharedClock(period: number) {
   let now = Date.now();
   let timer: ReturnType<typeof setTimeout> | null = null;
   const listeners = new Set<() => void>();
@@ -17,7 +17,7 @@ const minuteClock = (() => {
         for (const listener of [...listeners]) listener();
         schedule();
       },
-      60_000 - (Date.now() % 60_000),
+      period - (Date.now() % period),
     );
   };
   return {
@@ -37,10 +37,22 @@ const minuteClock = (() => {
     },
     read: (): number => now,
   };
-})();
+}
+
+const minuteClock = sharedClock(60_000);
+const secondClock = sharedClock(1_000);
 
 /** The current time, updated once a minute, for relative times. */
 export function useMinuteClock(): Date {
   const now = useSyncExternalStore(minuteClock.subscribe, minuteClock.read);
+  return new Date(now);
+}
+
+/**
+ * The current time, updated every second, for the few short-lived ages counted in seconds (a join
+ * request's "40 s ago"); it ticks only while such a view is shown.
+ */
+export function useSecondClock(): Date {
+  const now = useSyncExternalStore(secondClock.subscribe, secondClock.read);
   return new Date(now);
 }

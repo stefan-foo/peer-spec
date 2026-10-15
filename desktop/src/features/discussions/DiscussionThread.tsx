@@ -34,7 +34,7 @@ import { CreationProposals } from "../review/CreationProposals";
 import { useTranscriptSuggestions } from "../review/ProposalSuggestions";
 import { DeleteDiscussionDialog } from "./DeleteDiscussionDialog";
 import { useDiscussions } from "./DiscussionsContext";
-import { canDecideSuggestions, isCollaborating } from "../collaboration/collaborationModel";
+import { isCollaborating } from "../collaboration/collaborationModel";
 import { useOwnKeyPin, useSharing } from "../collaboration/useSharing";
 import {
   type Attachment,
@@ -235,7 +235,6 @@ export function DiscussionThread({
             toggleResolved(conversation);
           },
         },
-    canDecideSuggestions(replica),
   );
   const now = useMinuteClock();
   const day = startOfLocalDay(now.getTime());

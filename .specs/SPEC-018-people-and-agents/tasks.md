@@ -242,6 +242,27 @@ Desktop part done 2026-10-15 (no Rust or generated bindings changed; one capabil
   between the two apps, so `share-join` joins by link and the nearby path of SCN-339 is covered by unit tests only.
   `docs/features/collaboration.md` is left for T12.
 
+Core part done 2026-10-15 (arrival time and expiry; closes the two missing core pieces above):
+
+- `PendingRequest` (host session) and `ShareRequest` gain `arrived_at_ms` (the host's wall clock at arrival) and
+  `expired`. When the pairing lifetime passes without a decision, the host marks the request expired and pushes the
+  new `HostEvent::RequestExpired` (so `ShareChanged` is published). It tells the guest `Expired`. The request stays
+  listed for `HostTimings::expired_shown` (5 s; the worker keeps its enrollment slot meanwhile), then leaves with
+  `RequestWithdrawn`. A decision made at the last moment still wins.
+- An expired request refuses Admit, Decline and Show code (`AdmitError::NotPending`). It does not count towards the
+  pending limit or `pending_join_counts`, so the badge drops at once.
+- Desktop: `RequestRow` reads "New device · nearby · 40 s ago" (`requestAge`, from `arrived_at_ms` with the new
+  shared `useSecondClock`) and "· Expired" with Admit, Decline, the role pop-up and Show code disabled. Only the
+  core's `expired` decides expiry; the age never does. `askingRequests` leaves expired requests out of the Share
+  button badge and tooltip, the toasts and Home.
+- No schema change. FFI does not map `ShareRequest`.
+- Validated: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib` with filters `collaboration::` (210 passed, including
+  the new `an_expired_request_is_listed_as_expired_before_it_leaves`), plus
+  `-p peer-spec-desktop bindings` (bindings regenerated). From `desktop/`: `npm run typecheck`, and `npx vitest run`
+  over review, collaboration, discussions, components, projects and home (318 passed; new tests: `requestAge`,
+  `askingRequests`, and the Share dialog's expired row for SCN-337). Eslint and prettier ran on the changed files.
+- Not run: e2e (`share-join` has no expiry step), the rebuilt app, macOS suites.
+
 ### T5 — Transcript layout B and agent naming (M)
 
 Owner: `features/discussions/transcriptMarkup.ts`, `discussionModel.ts`, `renderer/reader.css`, `theme/tokens.css`,
@@ -506,6 +527,34 @@ Done 2026-10-15 (desktop; no Rust, generated bindings or `renderer/protocol.json
   new: `changeCardModel.test.ts`, the change card block in `SuggestionCard.test.ts`, `canDecideSuggestions`),
   `npm run typecheck`, `npx eslint` and `npx prettier --check` on the changed files. Not run: e2e and a visual check
   of the card in light and dark in the rebuilt app, macOS suites.
+
+Core part done 2026-10-15 (closes the missing core pieces 1 to 4 above):
+
+- `ProposalPresentation.overview: Option<ProposalOverview>` (`review/presentation.rs` `overview`) has these fields:
+  - `relative_path`: the first file; a rename appears once, by its new path.
+  - `section`: the heading path of the first change of a modified Markdown file, read from its before source by
+    `reader::heading_path` (the document's Markdown options, now the `DOCUMENT_MARKDOWN` constant).
+  - `added` and `removed`: counts over every file, from the block rows (a block holds all its changed rows), every
+    line of an added or deleted file, and nothing for a rename.
+  - `excerpt`: at most `MAXIMUM_EXCERPT_ROWS` (6) rows: a modified file's changed rows, or the first lines of an added
+    (`Added`), deleted (`Removed`) or renamed (`Context`) file (`source_diff::whole_file_rows`).
+- `ProposalPresentation.may_decide`: `collaboration::replica::decides_proposals`, true on this device's own
+  specification and for a replica's Editor only. This is the existing `submit_edit` rule. The decision commands still
+  revalidate.
+- Desktop: `canDecideSuggestions` is deleted. `ChangeCard` shows Accept and Reject from `may_decide`. The header reads
+  "file · section", with the innermost heading and the full path as its tooltip. The counts and excerpt come from
+  the core (`changeCardModel(presentation)`); only the kind label and the other-file count still come from the review
+  entries. `canDecide` is gone from `SuggestionCard` and `useTranscriptSuggestions`.
+- FFI maps `overview` and `may_decide` (unvalidated on macOS).
+- Validated (`pwsh scripts/test-core.ps1`): `-p peer-spec-core --lib` with filters `review::`, `reader::`,
+  `source_diff` and `wire::` (153 passed), and `collaboration::` (210 passed). New tests:
+  - `the_overview_names_the_first_changes_section_and_counts_every_file`
+  - `whole_file_changes_have_a_bounded_excerpt_and_a_rename_counts_once`
+  - `only_an_editor_decides_proposals_of_a_joined_specification` (SCN-360 core rule)
+  - the real-proposal presentation test, extended
+- Also validated: `-p peer-spec-ffi conversations` (the crate compiles) and `-p peer-spec-desktop bindings`. Desktop
+  checks are as for T4 above (`changeCardModel.test.ts` and the section test in `SuggestionCard.test.ts`).
+- Not run: e2e, a visual check of the card in the rebuilt app, macOS suites.
 
 ### T11 — `#` references (L)
 

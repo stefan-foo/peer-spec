@@ -68,6 +68,8 @@ const active: ShareStatus = {
       needs_code: true,
       comparison_code: null,
       name_conflict: "Anna",
+      arrived_at_ms: 1_000,
+      expired: false,
     },
   ],
   invite_link: null,
@@ -135,6 +137,19 @@ describe("the Share dialog of a shared specification", () => {
     click(buttonNamed(view.container, "Admit"));
     await settle();
     expect(admitShareRequest).toHaveBeenCalledExactlyOnceWith("s1", 7, "viewer");
+    view.unmount();
+  });
+
+  it("shows a request the core marked expired as Expired, with no action and no code read (SCN-337)", async () => {
+    const [anna] = active.pending;
+    if (anna === undefined) throw new Error("fixture has a request");
+    vi.mocked(shareStatus).mockResolvedValue({ ...active, pending: [{ ...anna, expired: true }] });
+    const view = mount(h(ShareDialog, { specification, onClose: vi.fn() }));
+    await settle();
+    expect(view.container.textContent).toContain("New device · nearby · Expired");
+    expect(buttonNamed(view.container, "Admit").disabled).toBe(true);
+    expect(buttonNamed(view.container, "Decline").disabled).toBe(true);
+    expect(showShareCode).not.toHaveBeenCalled();
     view.unmount();
   });
 
