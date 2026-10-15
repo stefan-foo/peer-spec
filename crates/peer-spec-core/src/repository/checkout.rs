@@ -93,6 +93,53 @@ pub(crate) fn repository_identity(
         .map(|identity| (root, identity.to_owned())))
 }
 
+/// How far the commit `head` is from the commit `base` in the repository enclosing `path`, as
+/// `(ahead, behind)`: the commits reachable only from `head`, and those reachable only from
+/// `base` (`git rev-list --left-right --count head...base`). Both are full commit names. `None`
+/// when the repository does not hold one of the commits, when the two histories share no commit,
+/// or outside a Git repository: Git cannot count, and nothing is guessed.
+pub(crate) fn commit_distance(
+    data_directory: &Path,
+    path: &Path,
+    head: &str,
+    base: &str,
+    cancellation: &Cancellation,
+) -> Result<Option<(u32, u32)>, WorkbenchError> {
+    let (directory, _) = files::canonical_directory(path)?;
+    let Some(root) = enclosing_root(&directory)? else {
+        return Ok(None);
+    };
+    let git = Git::open(data_directory)?;
+    let repository = git.at(&root, GitAccess::Inspection, cancellation)?;
+    for commit in [head, base] {
+        let object = format!("{commit}^{{commit}}");
+        if repository
+            .optional_text(&["rev-parse", "--verify", "--quiet", &object], cancellation)?
+            .is_none()
+        {
+            return Ok(None);
+        }
+    }
+    if repository
+        .optional_text(&["merge-base", head, base], cancellation)?
+        .is_none()
+    {
+        return Ok(None);
+    }
+    let range = format!("{head}...{base}");
+    let counts = repository.text(
+        &["rev-list", "--left-right", "--count", &range],
+        cancellation,
+    )?;
+    let invalid =
+        || WorkbenchError::InvalidEncoding("Git returned an invalid commit count.".into());
+    let mut fields = counts.split_whitespace().map(str::parse::<u32>);
+    match (fields.next(), fields.next(), fields.next()) {
+        (Some(Ok(ahead)), Some(Ok(behind)), None) => Ok(Some((ahead, behind))),
+        _ => Err(invalid()),
+    }
+}
+
 /// The specification roots inside `root`, as `/`-separated repository-relative prefixes (the
 /// spelling of Git's porcelain paths). The repository root itself is the empty prefix.
 fn relative_roots(root: &Path, specification_roots: &[PathBuf]) -> Vec<String> {

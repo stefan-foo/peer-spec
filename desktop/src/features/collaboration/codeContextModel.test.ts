@@ -14,6 +14,7 @@ function person(overrides: Partial<PersonContext>): PersonContext {
     head_short: "abc1234",
     outside_spec_changes: false,
     state: "Matches",
+    distance: null,
     ...overrides,
   };
 }
@@ -86,6 +87,22 @@ describe("code context wording", () => {
       "main · uncommitted code changes",
     );
     expect(codeSummary(person({ head_short: null, branch: null, state: "NoCodeContext" }))).toBeNull();
+  });
+
+  it("says how many commits a different commit is ahead or behind when the core counted it", () => {
+    const different = (ahead: number, behind: number) =>
+      codeSummary(person({ state: "DifferentCommit", distance: { ahead, behind } }));
+    expect(different(2, 0)).toBe("main · 2 commits ahead");
+    expect(different(1, 0)).toBe("main · 1 commit ahead");
+    expect(different(0, 1)).toBe("main · 1 commit behind");
+    expect(different(0, 3)).toBe("main · 3 commits behind");
+    expect(different(2, 1)).toBe("main · 2 ahead, 1 behind");
+    // Not counted (a commit this repository does not hold, unrelated histories): unchanged wording.
+    expect(codeSummary(person({ state: "DifferentCommit", distance: null }))).toBe("main · different commit");
+    // The commit hash stays in the tooltip.
+    expect(codeNote(person({ state: "DifferentCommit", distance: { ahead: 2, behind: 0 } }))).toBe(
+      "main @abc1234",
+    );
   });
 
   it("gives two people with the same name each their own checkout", () => {

@@ -111,7 +111,12 @@ this version of Peer Spec.
 for everyone; the code each person's agents read comes from their own checkout. The host shares
 its repository's identity (its root commit, never a remote URL or path). Everyone's branch, commit
 and whether they have uncommitted code changes travel with their presence and are never stored.
-Avatar tooltips add `‹branch› @‹commit›` and `uncommitted code changes`. When people's code
+Avatar tooltips add `‹branch› @‹commit›` and `uncommitted code changes`. In the people rows a
+checkout on another commit than the host's says how far it is, for example `feature/x · 2 commits
+ahead`, `main · 1 commit behind` or `main · 2 ahead, 1 behind`, counted by Git in your own
+repository (the host's project, or your linked checkout); when your repository does not have one
+of the commits, the histories are unrelated or you have no linked checkout it says `different
+commit`, and `same as host` when the commits are equal. When people's code
 differs, a warning under the title bar names who is on what, for example `Different code: Ana is
 on feature/x @abc1234 · you are on main @def5678`, with an info icon explaining why; nothing is
 blocked. Code matches when the commits are equal, whatever the branch names (a new branch from

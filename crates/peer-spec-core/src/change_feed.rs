@@ -84,9 +84,10 @@ pub enum ChangeKind {
     CollaborationChanged { generation: Option<u64> },
     /// A shared specification changed on this device: as host, its state, options, people with
     /// access, connections, pending requests or invite link; as guest, the replica's link, people,
-    /// role or pending commands. Presence alone never publishes it ([`Self::PresenceChanged`]).
-    /// Not versioned and not tied to one commit; re-read `Workbench::share_status` or
-    /// `Workbench::replica_status`.
+    /// role or pending commands; on both, a newly counted commit distance of someone's code
+    /// (re-read `Workbench::collaboration_context`). Presence alone never publishes it
+    /// ([`Self::PresenceChanged`]). Not versioned and not tied to one commit; re-read
+    /// `Workbench::share_status` or `Workbench::replica_status`.
     ShareChanged { specification_id: String },
     /// The presence of a shared specification changed (who is present, their open file and code
     /// context), as this device hosts or joined it: re-read `Workbench::presence_status`, which is

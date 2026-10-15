@@ -44,7 +44,7 @@ use super::share::RepositoryState;
 use super::trust::MemberRole;
 use crate::{Cancellation, CoreState, Workbench, WorkbenchError, files};
 use rusqlite::Connection;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 pub(crate) use binding::ReplicaState;
@@ -421,7 +421,9 @@ impl Workbench {
 
     /// The present people of a connected replica with their code context, host first (D16);
     /// `None` for a specification that is not a replica or while it is not connected. This
-    /// person's own state is the latest local read rather than the host's echo.
+    /// person's own state is the latest local read rather than the host's echo. A HEAD whose
+    /// distance from the host's is not counted yet wakes the code watch, which counts it in the
+    /// linked checkout and announces `ShareChanged`.
     pub(crate) fn replica_code_context(
         &self,
         specification_id: &str,
@@ -457,7 +459,11 @@ impl Workbench {
                 is_self: entry.member == Some(own),
                 is_host: entry.member.is_none(),
                 repository,
+                distance: None,
             });
+        }
+        if live.distances.attach(&mut people) {
+            self.core.replicas().refresh_code(binding.session());
         }
         Ok(Some(people))
     }
@@ -702,38 +708,41 @@ fn parse_person_pin(pin: &str) -> Result<super::identity::KeyPin, WorkbenchError
 
 /// The guest's own code context for `session` (D16): read from the checkout linked to its
 /// specification, opened by its recorded folder identity; `None` without a link. Also returns
-/// the replica's specification once the session is registered.
+/// the replica's specification once the session is registered, and the linked checkout's folder.
 fn linked_repository_state(
     core: &CoreState,
     session: WireUuid,
     cancellation: &Cancellation,
-) -> Result<(Option<String>, Option<RepositoryState>), WorkbenchError> {
+) -> Result<(Option<String>, Option<PathBuf>, Option<RepositoryState>), WorkbenchError> {
     let (specification_id, checkout) = {
         let reads = core.reads()?;
         let Some(binding) = binding::by_session(&reads, session)? else {
-            return Ok((None, None));
+            return Ok((None, None, None));
         };
         let checkout = binding::linked_checkout(&reads, &binding.specification_id)?;
         (binding.specification_id, checkout)
     };
     let Some(checkout) = checkout else {
-        return Ok((Some(specification_id), None));
+        return Ok((Some(specification_id), None, None));
     };
-    files::open_root(Path::new(&checkout.path), Some(&checkout.identity))?;
-    let state =
-        code_context::checkout_repository_state(core, Path::new(&checkout.path), cancellation)?;
-    Ok((Some(specification_id), state))
+    let folder = PathBuf::from(&checkout.path);
+    files::open_root(&folder, Some(&checkout.identity))?;
+    let state = code_context::checkout_repository_state(core, &folder, cancellation)?;
+    Ok((Some(specification_id), Some(folder), state))
 }
 
 /// Starts the thread that keeps this person's code context from the linked checkout in the
-/// replica's presence (D16). It reads nothing while the link does not run; a read that fails is
-/// reported as no code context and logged once per distinct failure.
+/// replica's presence (D16) and counts every present person's HEAD against the host's in that
+/// checkout, announcing `ShareChanged` when a distance is newly counted. It reads nothing while
+/// the link does not run; a read that fails is reported as no code context and logged once per
+/// distinct failure; a count that fails is logged the same way.
 pub(super) fn watch_linked_code(
     workbench: &Workbench,
     session: WireUuid,
 ) -> Result<CodeWatch, WorkbenchError> {
     let core = Arc::downgrade(&workbench.core);
     let mut failure: Option<String> = None;
+    let mut count_failure: Option<String> = None;
     CodeWatch::start(move |cancellation| {
         let Some(core) = core.upgrade() else {
             return;
@@ -741,33 +750,64 @@ pub(super) fn watch_linked_code(
         if !core.replicas().is_running(session) {
             return;
         }
-        let (specification_id, state) = match linked_repository_state(&core, session, cancellation)
-        {
-            Ok(read) => {
-                failure = None;
-                read
-            }
-            Err(_) if cancellation.is_cancelled() => return,
-            Err(error) => {
-                let message = error.to_string();
-                if failure.as_ref() != Some(&message) {
-                    crate::diagnostics_log::warning(
-                        "replica",
-                        format_args!("The linked checkout could not be read: {message}"),
-                    );
-                    failure = Some(message);
+        let (specification_id, folder, state) =
+            match linked_repository_state(&core, session, cancellation) {
+                Ok(read) => {
+                    failure = None;
+                    read
                 }
-                (None, None)
-            }
-        };
+                Err(_) if cancellation.is_cancelled() => return,
+                Err(error) => {
+                    let message = error.to_string();
+                    if failure.as_ref() != Some(&message) {
+                        crate::diagnostics_log::warning(
+                            "replica",
+                            format_args!("The linked checkout could not be read: {message}"),
+                        );
+                        failure = Some(message);
+                    }
+                    (None, None, None)
+                }
+            };
         if let (Some(version), Some(specification_id)) = (
             core.replicas().set_presence_repository(session, state),
-            specification_id,
+            specification_id.clone(),
         ) {
             core.changes().publish(crate::ChangeKind::PresenceChanged {
                 specification_id,
                 version,
             });
+        }
+        let Some(status) = core.replicas().status(session) else {
+            return;
+        };
+        let (host, people) = status.compared_repositories();
+        match status.distances.count(
+            core.directory(),
+            folder.as_deref(),
+            host.as_ref(),
+            people.iter().map(Option::as_ref),
+            cancellation,
+        ) {
+            Ok(found) => {
+                count_failure = None;
+                if let (true, Some(specification_id)) = (found, specification_id) {
+                    // Code context is re-read with the sharing (`useCodeContext`).
+                    core.changes()
+                        .publish(crate::ChangeKind::ShareChanged { specification_id });
+                }
+            }
+            Err(_) if cancellation.is_cancelled() => {}
+            Err(error) => {
+                let message = error.to_string();
+                if count_failure.as_ref() != Some(&message) {
+                    crate::diagnostics_log::warning(
+                        "replica",
+                        format_args!("The commit distances could not be counted: {message}"),
+                    );
+                    count_failure = Some(message);
+                }
+            }
         }
     })
 }

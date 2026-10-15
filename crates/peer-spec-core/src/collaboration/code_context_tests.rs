@@ -22,6 +22,7 @@ fn person(
         is_self: own,
         is_host: host,
         repository,
+        distance: None,
     }
 }
 
@@ -114,6 +115,104 @@ fn the_status_names_everyone_and_warns_only_for_divergence() {
 
 fn status_of(people: Vec<PresentPerson>) -> CodeContextStatus {
     status(people).unwrap()
+}
+
+/// Removes a fixture folder when the test ends.
+struct Folder(PathBuf);
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn at(head: &str) -> Option<RepositoryState> {
+    Some(RepositoryState {
+        branch: Some("main".into()),
+        head: Some(head.into()),
+        outside_spec_changes: false,
+    })
+}
+
+#[test]
+fn git_counts_how_far_each_head_is_from_the_host_and_nothing_is_guessed() {
+    use crate::test_support::git::{repository, run};
+    let folder = Folder(
+        crate::test_support::non_repository_temp_dir()
+            .join(format!("peer-distance-{}", uuid::Uuid::new_v4())),
+    );
+    let (repo, data) = (folder.0.join("repo"), folder.0.join("data"));
+    std::fs::create_dir_all(&data).unwrap();
+    // main: first, host, next; side: first, s1, s2; other: an unrelated root.
+    let first = repository(&repo, &[("README.md", "x\n")]);
+    let commit = |message: &str| {
+        run(&repo, &["commit", "--allow-empty", "-m", message]);
+        run(&repo, &["rev-parse", "HEAD"])
+    };
+    let host = commit("Host");
+    let next = commit("Next");
+    run(&repo, &["switch", "-c", "side", &first]);
+    commit("Side one");
+    let side = commit("Side two");
+    run(&repo, &["switch", "--orphan", "other"]);
+    let other = commit("Other root");
+    let missing = "f".repeat(40);
+
+    let mut people = vec![
+        person("Ana", true, true, at(&host)),
+        person("Ahead", false, false, at(&next)),
+        person("Behind", false, false, at(&first)),
+        person("Diverged", false, false, at(&side)),
+        person("Missing", false, false, at(&missing)),
+        person("Unrelated", false, false, at(&other)),
+        person("Unlinked", false, false, None),
+    ];
+    let distances = CommitDistances::default();
+    assert!(distances.attach(&mut people), "nothing is counted yet");
+    let repositories: Vec<Option<RepositoryState>> = people
+        .iter()
+        .map(|person| person.repository.clone())
+        .collect();
+    let count = |folder: Option<&Path>| {
+        distances
+            .count(
+                &data,
+                folder,
+                at(&host).as_ref(),
+                repositories.iter().map(Option::as_ref),
+                &Cancellation::new(),
+            )
+            .unwrap()
+    };
+    assert!(count(Some(&repo)));
+    assert!(!distances.attach(&mut people), "every pair is counted");
+    let shown = status_of(people);
+    let distance = |ahead, behind| Some(CommitDistance { ahead, behind });
+    let found: Vec<Option<CommitDistance>> =
+        shown.people.iter().map(|person| person.distance).collect();
+    assert_eq!(
+        found,
+        vec![
+            None,
+            distance(1, 0),
+            distance(0, 1),
+            distance(2, 1),
+            None,
+            None,
+            None,
+        ]
+    );
+    assert_eq!(shown.people[4].state, CodeContextState::DifferentCommit);
+
+    // Counted distances stay; nothing new is found, even without a checkout to count in.
+    assert!(!count(Some(&repo)));
+    assert!(!count(None));
+    let mut again = vec![
+        person("Ana", true, true, at(&host)),
+        person("Ahead", false, false, at(&next)),
+    ];
+    assert!(!distances.attach(&mut again));
+    assert_eq!(again[1].distance, distance(1, 0));
 }
 
 #[test]

@@ -445,9 +445,10 @@ export type ChangeKind =
 /**
  *  A shared specification changed on this device: as host, its state, options, people with
  *  access, connections, pending requests or invite link; as guest, the replica's link, people,
- *  role or pending commands. Presence alone never publishes it ([`Self::PresenceChanged`]).
- *  Not versioned and not tied to one commit; re-read `Workbench::share_status` or
- *  `Workbench::replica_status`.
+ *  role or pending commands; on both, a newly counted commit distance of someone's code
+ *  (re-read `Workbench::collaboration_context`). Presence alone never publishes it
+ *  ([`Self::PresenceChanged`]). Not versioned and not tied to one commit; re-read
+ *  `Workbench::share_status` or `Workbench::replica_status`.
  */
 ({ ShareChanged: {
 	specification_id: string,
@@ -685,6 +686,14 @@ export type CollaborationProfile = {
 export type CollaborationState = {
 	phase: CollaborationPhase,
 	generation: number | null,
+};
+
+/**  How far one person's HEAD commit is from the host's, as Git counted it. */
+export type CommitDistance = {
+	/**  Commits of the person's HEAD that the host's HEAD does not contain. */
+	ahead: number,
+	/**  Commits of the host's HEAD that the person's HEAD does not contain. */
+	behind: number,
 };
 
 /**  Durable discussion choices. An absent model uses the saved provider defaults until selected. */
@@ -2316,6 +2325,14 @@ export type PersonContext = {
 	head_short: string | null,
 	outside_spec_changes: boolean,
 	state: CodeContextState,
+	/**
+	 *  How far this person's HEAD is from the host's, when both HEADs are known and differ and
+	 *  this device's repository could count it. `None` otherwise: for the host and anyone on the
+	 *  host's commit, an unknown HEAD, a commit this device's repository does not hold (the
+	 *  other side's commit is known only by its name), unrelated histories, a guest without a
+	 *  linked checkout, or before it was counted.
+	 */
+	distance: CommitDistance | null,
 };
 
 /**  A message's person as interfaces show it. */

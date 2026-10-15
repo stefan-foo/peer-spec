@@ -38,7 +38,7 @@ pub(crate) use self::disclosure::wire_id;
 use self::authority::{Access, ShareAuthority, ensure_member, wall_clock_ms};
 use self::log::SessionView;
 use super::activity::{self, Known, RunActivities, Turn};
-use super::code_context::{self, CodeWatch, PresentPerson};
+use super::code_context::{self, CodeWatch, CommitDistances, PresentPerson};
 use super::discovery::{
     Advertisement, AdvertisingHandle, DisplayIdentity, InterfacePolicy, JoinModeHint, SessionLabel,
 };
@@ -391,6 +391,8 @@ struct ActiveShare {
     codes: Mutex<HashMap<RequestId, String>>,
     /// Refreshes the host's own code context in presence (D16) while the share is active.
     code: Mutex<Option<CodeWatch>>,
+    /// How far each guest's HEAD is from the host's, counted by the code watch (D16).
+    distances: CommitDistances,
     /// A proposal of the specification may have been decided since the runtime last checked;
     /// starts set so the runtime checks once for decisions made before this share started.
     decided: AtomicBool,
@@ -699,6 +701,7 @@ impl Workbench {
             invite: Mutex::new(None),
             codes: Mutex::new(HashMap::new()),
             code: Mutex::new(None),
+            distances: CommitDistances::default(),
             decided: AtomicBool::new(true),
             activities: RunActivities::default(),
         });
@@ -849,6 +852,7 @@ impl Workbench {
             invite: Mutex::new(None),
             codes: Mutex::new(HashMap::new()),
             code: Mutex::new(None),
+            distances: CommitDistances::default(),
             decided: AtomicBool::new(true),
             activities: RunActivities::default(),
         });
@@ -946,8 +950,10 @@ impl Workbench {
         }
     }
 
-    /// Starts the thread that keeps the host's code context in the share's presence (D16). A
-    /// read that fails is reported as no code context and logged once per distinct failure.
+    /// Starts the thread that keeps the host's code context in the share's presence (D16) and
+    /// counts each present guest's HEAD against it in the host's repository, announcing
+    /// `ShareChanged` when a distance is newly counted. A read that fails is reported as no code
+    /// context and logged once per distinct failure; a count that fails is logged the same way.
     fn watch_host_code(
         &self,
         share: &Arc<ActiveShare>,
@@ -957,6 +963,7 @@ impl Workbench {
         let weak = Arc::downgrade(share);
         let specification_id = specification_id.to_owned();
         let mut failure: Option<String> = None;
+        let mut count_failure: Option<String> = None;
         CodeWatch::start(move |cancellation| {
             let (Some(core), Some(share)) = (core.upgrade(), weak.upgrade()) else {
                 return;
@@ -983,12 +990,48 @@ impl Workbench {
                     None
                 }
             };
-            share.host.set_presence_repository(state);
+            share.host.set_presence_repository(state.clone());
+            let presence = share.host.presence();
+            let counted =
+                code_context::specification_code_folder(&core.catalog(), &specification_id)
+                    .and_then(|(folder, _)| {
+                        share.distances.count(
+                            core.directory(),
+                            Some(&folder),
+                            state.as_ref(),
+                            presence.iter().map(|entry| entry.repository.as_ref()),
+                            cancellation,
+                        )
+                    });
+            match counted {
+                Ok(found) => {
+                    count_failure = None;
+                    if found {
+                        // Code context is re-read with the sharing (`useCodeContext`).
+                        core.changes().publish(ChangeKind::ShareChanged {
+                            specification_id: specification_id.clone(),
+                        });
+                    }
+                }
+                Err(_) if cancellation.is_cancelled() => {}
+                Err(error) => {
+                    let message = error.to_string();
+                    if count_failure.as_ref() != Some(&message) {
+                        crate::diagnostics_log::warning(
+                            "share",
+                            format_args!("The commit distances could not be counted: {message}"),
+                        );
+                        count_failure = Some(message);
+                    }
+                }
+            }
         })
     }
 
     /// The present people of an active share with their code context, host first (D16); `None`
-    /// when this device does not host the specification now.
+    /// when this device does not host the specification now. A HEAD whose distance from the
+    /// host's is not counted yet wakes the code watch, which counts it and announces
+    /// `ShareChanged`.
     pub(crate) fn host_code_context(
         &self,
         specification_id: &str,
@@ -997,30 +1040,33 @@ impl Workbench {
             return Ok(None);
         };
         let members = share.host.members();
-        Ok(Some(
-            share
-                .host
-                .presence()
-                .into_iter()
-                .map(|entry| {
-                    let (label, pin) = match entry.member {
-                        None => (share.host_label.clone(), None),
-                        Some(member) => members
-                            .iter()
-                            .find(|summary| summary.member == member)
-                            .map(|summary| (summary.label.clone(), Some(summary.pin)))
-                            .unwrap_or_default(),
-                    };
-                    PresentPerson {
-                        label,
-                        pin,
-                        is_self: entry.member.is_none(),
-                        is_host: entry.member.is_none(),
-                        repository: entry.repository,
-                    }
-                })
-                .collect(),
-        ))
+        let mut people: Vec<PresentPerson> = share
+            .host
+            .presence()
+            .into_iter()
+            .map(|entry| {
+                let (label, pin) = match entry.member {
+                    None => (share.host_label.clone(), None),
+                    Some(member) => members
+                        .iter()
+                        .find(|summary| summary.member == member)
+                        .map(|summary| (summary.label.clone(), Some(summary.pin)))
+                        .unwrap_or_default(),
+                };
+                PresentPerson {
+                    label,
+                    pin,
+                    is_self: entry.member.is_none(),
+                    is_host: entry.member.is_none(),
+                    repository: entry.repository,
+                    distance: None,
+                }
+            })
+            .collect();
+        if share.distances.attach(&mut people) {
+            share.refresh_code();
+        }
+        Ok(Some(people))
     }
 
     /// The presence of the share of `specification_id` while this device hosts it now, from
