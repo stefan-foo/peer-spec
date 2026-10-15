@@ -677,6 +677,8 @@
     root.querySelectorAll(":scope > .discussion-transcript > article.discussion-message").forEach(message => {
       const work = message.querySelector(":scope > .discussion-bubble > .discussion-message-body > .discussion-work");
       if (!work) return;
+      // A turn that has reported no step yet has nothing to open.
+      if (!work.querySelector(":scope > .discussion-work-steps > li")) return;
       const toggle = work.querySelector(":scope > .discussion-work-summary > .discussion-work-toggle")
         ?? message.querySelector(":scope > .discussion-bubble > header > .discussion-work-toggle");
       if (!toggle) return;
@@ -704,6 +706,7 @@
   });
   documentRoot.addEventListener("keydown", event => {
     if (event.key !== "Enter" && event.key !== " ") return;
+    if (event.repeat || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
     const toggle = workToggleOf(event);
     if (!toggle) return;
     event.preventDefault();
@@ -828,7 +831,14 @@
     renderedSourceBlocks = Array.from(stage.children, (node, index) => ({ node, key: blockKeys[index] }));
     const content = document.createDocumentFragment();
     while (stage.firstChild) content.appendChild(stage.firstChild);
+    // A work toggle that had focus is replaced with the rest of the transcript and takes focus again.
+    const focusedWork = document.activeElement?.closest?.(".discussion-work-toggle")?.peerSpecWork?.id;
     documentRoot.replaceChildren(content);
+    if (focusedWork) {
+      for (const toggle of documentRoot.querySelectorAll(".discussion-work-toggle")) {
+        if (toggle.peerSpecWork?.id === focusedWork) toggle.focus({ preventScroll: true });
+      }
+    }
     invalidateSourceElements();
     // The pointer target was an element of the replaced document; the mode itself stays.
     showPointerTarget(null);
