@@ -28,7 +28,7 @@
 //! Dependency direction: uses `share`, `guest`, `discovery`, `invitation`, `trust`, `identity`,
 //! `persistence` and the codec, plus `conversations::shared`, `people`, `catalog`, `projects`,
 //! `review` (proposal settlement) and `storage`. Nothing in `collaboration` depends on it.
-mod binding;
+pub(super) mod binding;
 mod join;
 mod materialize;
 mod outbox;

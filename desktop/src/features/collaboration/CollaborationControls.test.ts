@@ -19,6 +19,7 @@ import {
   sharedCheckout,
   showShareCode,
 } from "../../ipc/collaboration";
+import { chooseAndLinkCheckout } from "./CodeContext";
 import { CollaborationControls } from "./CollaborationControls";
 
 const hooks = vi.hoisted(() => ({
@@ -48,6 +49,7 @@ vi.mock("../../app/workbenchData", () => ({
 }));
 vi.mock("../../ipc/host", () => ({ describeFailure: (error: unknown) => String(error) }));
 vi.mock("./ShareDialog", () => ({ ShareDialog: () => null }));
+vi.mock("./CodeContext", () => ({ chooseAndLinkCheckout: vi.fn() }));
 vi.mock("./JoinDialog", () => ({ JoinDialog: () => null }));
 vi.mock("./useNearbyShares", () => ({ useNearbyShares: () => ({ shares: [], failure: null }) }));
 vi.mock("./usePresence", () => ({ usePresence: hooks.presence }));
@@ -292,7 +294,13 @@ describe("another person's code menu (host)", () => {
   });
 });
 
-function joinedAs(link: ReplicaStatus["link"]): void {
+function joinedAs(
+  link: ReplicaStatus["link"],
+  code: Pick<ReplicaStatus, "host_shares_repository" | "linked_checkout"> = {
+    host_shares_repository: false,
+    linked_checkout: null,
+  },
+): void {
   const replica: ReplicaStatus = {
     specification_id: "s1",
     host_label: "example-user",
@@ -314,8 +322,7 @@ function joinedAs(link: ReplicaStatus["link"]): void {
     ],
     pending_count: 0,
     refused_proposals: [],
-    host_shares_repository: false,
-    linked_checkout: null,
+    ...code,
   };
   hooks.sharing.mockReturnValue({
     sharing: { specificationId: "s1", share: null, replica, failure: null },
@@ -390,6 +397,93 @@ describe("the guest title-bar trigger", () => {
     click(query(view.container, "button[data-guest-trigger]"));
     expect(query(document.body, ".guest-popover").querySelector(".guest-popover-actions")).toBeNull();
     expect(query(view.container, ".guest-trigger-state").textContent).toBe("Sharing ended");
+    view.unmount();
+  });
+});
+
+describe("another person's code menu (guest)", () => {
+  const head = "c0ffee".padEnd(40, "0");
+  const host: PersonContext = {
+    person: "example-user",
+    pin: "h".repeat(64),
+    is_self: false,
+    is_host: true,
+    branch: "feature/x",
+    head_short: head.slice(0, 7),
+    head,
+    outside_spec_changes: false,
+    state: "DifferentCommit",
+    distance: null,
+    commit: "Present",
+    remote_branch: "Pushed",
+  };
+  const you: PersonContext = { ...host, person: "", pin: null, is_self: true, is_host: false };
+  function rowMenu(container: HTMLElement): HTMLElement {
+    click(query(container, "button[data-guest-trigger]"));
+    click(query(document.body, ".guest-popover button[aria-label='Actions for example-user']"));
+    return query(document.body, "[role='menu']");
+  }
+  function labels(menu: HTMLElement): [string | null, boolean, string][] {
+    return [...menu.querySelectorAll<HTMLButtonElement>("[role='menuitem']")].map((entry) => [
+      entry.textContent,
+      entry.disabled,
+      entry.title,
+    ]);
+  }
+  beforeEach(() => {
+    hooks.codeContext.mockReturnValue({ you, people: [host, you], aligned: false });
+  });
+
+  it("offers Link your checkout… without asking the core while none is linked", async () => {
+    vi.mocked(chooseAndLinkCheckout).mockResolvedValue(true);
+    joinedAs("Connected", { host_shares_repository: true, linked_checkout: null });
+    const view = controls();
+    await settle();
+
+    const menu = rowMenu(view.container);
+    await settle();
+    expect(sharedCheckout).not.toHaveBeenCalled();
+    expect(labels(menu)).toEqual([
+      ["Link your checkout…", false, ""],
+      ["Copy branch name", false, ""],
+      ["Copy commit hash", false, ""],
+    ]);
+    click(menu.querySelectorAll<HTMLButtonElement>("[role='menuitem']")[0] as HTMLButtonElement);
+    expect(chooseAndLinkCheckout).toHaveBeenCalledExactlyOnceWith("s1");
+    expect(document.body.querySelector(".guest-popover")).toBeNull();
+    view.unmount();
+  });
+
+  it("acts on the linked checkout as the core reads it", async () => {
+    vi.mocked(sharedCheckout).mockResolvedValue({
+      Ready: { project_id: "p", has_remote: true, switch_blocker: null },
+    });
+    joinedAs("Connected", { host_shares_repository: true, linked_checkout: "C:\\work\\repo" });
+    const view = controls();
+    await settle();
+
+    const menu = rowMenu(view.container);
+    await settle();
+    expect(sharedCheckout).toHaveBeenCalledExactlyOnceWith("s1", "feature/x");
+    expect(labels(menu).slice(0, 2)).toEqual([
+      ["Open feature/x in new worktree…", false, ""],
+      ["Switch to feature/x", false, ""],
+    ]);
+    view.unmount();
+  });
+
+  it("says why nothing can be checked out when the host shares no repository", async () => {
+    joinedAs("Connected");
+    const view = controls();
+    await settle();
+
+    const menu = rowMenu(view.container);
+    expect(labels(menu)[0]).toEqual([
+      "Open feature/x in new worktree…",
+      true,
+      "The host shares no repository",
+    ]);
+    expect(sharedCheckout).not.toHaveBeenCalled();
     view.unmount();
   });
 });
