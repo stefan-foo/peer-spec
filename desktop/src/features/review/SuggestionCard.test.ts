@@ -7,7 +7,7 @@ import { click, mount, query } from "../../components/mountForTest";
 import type { ProposalDiffRow } from "../../generated/bindings";
 import { passageId } from "./inlineReviewModel";
 import { ReviewNavigationProvider, useReviewNavigation } from "./ReviewNavigation";
-import { reviewPresentation, reviewRow } from "./reviewFixtures";
+import { noRevert, reviewPresentation, reviewRow } from "./reviewFixtures";
 import { ReviewStore } from "./reviewStore";
 import { SuggestionCard } from "./SuggestionCard";
 
@@ -156,5 +156,58 @@ describe("suggestion publication record", () => {
     expect(query(mounted.container, "section").textContent).toContain("Open in review");
     mounted.unmount();
     want.mockRestore();
+  });
+});
+
+describe("Refresh on the change card", () => {
+  it("reads the suggestion again, and once the core has a current preview Accept is offered without Refresh", async () => {
+    const current = reviewPresentation();
+    const stale = {
+      ...current,
+      decisions: {
+        ...current.decisions,
+        accept_all: { Blocked: { reason: "NoCurrentPreview" as const } },
+        accept_block: { Blocked: { reason: "NoCurrentPreview" as const } },
+      },
+    };
+    const presentation = vi.fn(() => Promise.resolve(current));
+    const review = new ReviewStore(new EntityCache(), {
+      ...noRevert,
+      list: () => Promise.resolve([]),
+      latest: () => Promise.resolve(null),
+      presentation,
+      decide: () => Promise.resolve(current.detail),
+    }).of("c1");
+    vi.spyOn(review, "want").mockImplementation(() => undefined);
+    const render = (shown: typeof current) =>
+      mount(
+        h(SuggestionCard, {
+          row: reviewRow(shown),
+          view: { ...review.getSnapshot(), presentations: new Map([["p1", shown]]) },
+          review,
+          resolution: null,
+          onFullReview: vi.fn(),
+        }),
+      );
+
+    const before = render(stale);
+    expect(buttonNamed(before.container, "Accept").hasAttribute("disabled")).toBe(true);
+    click(buttonNamed(before.container, "Refresh"));
+    await vi.waitFor(() => {
+      expect(review.getSnapshot().presentations.get("p1")).toBe(current);
+    });
+    expect(presentation).toHaveBeenCalledWith("p1");
+    before.unmount();
+
+    const shown = review.getSnapshot().presentations.get("p1");
+    if (shown === undefined) throw new Error("The refreshed suggestion is not shown.");
+    const after = render(shown);
+    expect(buttonNamed(after.container, "Accept").hasAttribute("disabled")).toBe(false);
+    expect(
+      Array.from(after.container.querySelectorAll(".change-card button")).map((button) =>
+        button.textContent.trim(),
+      ),
+    ).not.toContain("Refresh");
+    after.unmount();
   });
 });
