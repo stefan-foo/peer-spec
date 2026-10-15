@@ -144,6 +144,32 @@ Owner: `desktop/src/features/collaboration/` (`usePresence`, `useSharing`, avata
   - e2e `share-join`: the host's tooltip shows "viewing ‹file›" after the guest opens it (SCN-356).
 - Covers REQ-118.6.
 
+Done 2026-10-15 (desktop; no Rust, generated bindings or `renderer/protocol.json` changed):
+
+- `usePresence(spec)` (`features/collaboration/usePresence.ts`) reads `presence_status` on `useCoalescedRead` with
+  `entityKeys.presence`, and keeps the held object when the reading is equal (`samePresence`, `presenceModel.ts`).
+  Its consumers: the title-bar avatar row (connected mark and "viewing ‹file›" for host and guest; `hostAvatars` /
+  `guestAvatars` take presence, so neither `SharePerson.connected` nor `ReplicaPerson.present` is read for presence),
+  the Share dialog's people list, the new people popover, `ThreadParticipants` (connected mark; it reads presence
+  itself, so the thread does not re-render) and the code context (`useCodeContext(spec, presence)` re-reads
+  `collaboration_context` when presence changes, since checkouts travel with presence and no longer publish
+  `ShareChanged`).
+- `useSharing` keeps the previous object when the reading is equal (`sameSharing`), so `DocumentReader`,
+  `DiscussionsContext` and the composer do not re-render for a notice that changed nothing they show.
+- T5 leftovers: `personColorOf(person, ownPin)` colours from `PersonRef.pin`, this device's own person from
+  `own_key_pin` (`useOwnKeyPin`), else the identifier. `replicaPins` and the pins map through `DiscussionThread` ->
+  `transcriptMarkup` -> `ThreadParticipants` are gone (`transcriptMarkup` takes `shared: boolean`, the own pin in its
+  markers). Your own agent's answers show "‹model› · ‹level›" from `ConversationRunWorkSteps.reasoning_effort`
+  (`useTranscriptWork` -> markers `reasoning`, worded by `reasoningLabel`); others' answers show the model only.
+- Tests: presence and sharing equality and presence-derived avatars (`joinRequestModel.test.ts`,
+  `collaborationModel.test.ts`), `CollaborationControls.test.ts` (SCN-356 tooltip from presence alone), the reasoning
+  metadata in `transcriptMarkup.test.ts`, `ShareDialog.test.ts` (connected from presence). The presence kind in
+  `entityCache.test.ts` came with T2.
+- Validated on Windows from `desktop/`: `npx vitest run src/features/collaboration src/features/discussions
+  src/features/home src/features/projects src/app src/ipc` (49 files, 283 tests passed), `npm run typecheck`,
+  `npx eslint` and `npx prettier --check` on the changed files. Not run: e2e (`share-join` extended for SCN-356, see
+  T4), a visual check in the rebuilt app, macOS suites. The cooking and typing lines wait for T8.
+
 ### T4 — Join requests and joining (L)
 
 Owner:
@@ -164,6 +190,57 @@ Core part done 2026-10-15 (with T2): `Workbench::pending_join_counts() -> Vec<Pe
 pending }>` from the live host sessions (only specifications with requests; no store access), the desktop command
 `pending_join_counts` and `pendingJoinCounts()` in `ipc/collaboration.ts`; test
 `pending_join_counts_come_from_the_hosted_sessions` passed. The UI part is open.
+
+Desktop part done 2026-10-15 (no Rust or generated bindings changed; one capability added):
+
+- Data: `JoinRequestsProvider` (`features/collaboration/JoinRequests.tsx`, mounted once in `App`) reads
+  `pending_join_counts` on `entityKeys.joinRequests` (every `ShareChanged` marks it once per batch), then
+  `share_status` of only the specifications with requests, for the names. It feeds the Share button, the sidebar,
+  Home and the toasts. `joinRequestModel.ts` holds the wording and the one admission rule (`requestAdmission` over
+  `canAdmit`) that the Share dialog and the popover share; their actions are one hook (`useShareActions`), and
+  `RequestRow` (`ShareSections.tsx`) is the one request row: a Secured request takes its code with `show_share_code`
+  as soon as it is shown, so the code sits in the request ("Check ‹Name› sees ‹code›"), and Admit stays disabled
+  until it is on screen.
+- `CollaborationControls`: the Share split button. With requests: accent tint on both parts, a count badge, the
+  tooltip "‹Name› is asking to join" (or "and n others"), and the main part opens the `PeoplePopover` (requests,
+  people with role and open file from presence, Copy invite link, Share settings…, "Visible nearby" while General
+  access is Anyone nearby); otherwise it opens the Share dialog as before. The arrow's menu lists the nearby shares
+  (`useNearbyShares`, searched only while the menu is open; Join opens the Join dialog for that listing), Join with
+  link… (Ctrl+Shift+J, the app command) and Share this specification…. Nothing animates.
+- Join toast: one per request key (session and request number), remembered in memory for the window's lifetime;
+  `role="status"`, never focused, Review (opens the specification and its popover) and Close; it leaves with the
+  request or after 12 s. While `document.hasFocus()` is false, a new request calls `requestWindowAttention()`
+  (`ipc/window.ts`, `UserAttentionType.Informational`). Permission added: `capabilities/window-attention.json`
+  (`core:window:allow-request-user-attention`, main window only), listed in `tauri.conf.json`.
+- Sidebar: a dot (`JoinRequestDot`, tooltip "1 person asking to join") on a specification's row while it has
+  requests and is not the specification shown (`sidebarJoinCount`). Home: Needs you lists "‹Name› is asking to join"
+  rows with the specification and Review before the discussions, and counts them.
+- Joining: the started join is the window's (`pendingJoin.ts`: a `ValueStore` and `usePendingJoinFollower`, mounted
+  in `App`, which polls `join_status` and opens the joined specification). `JoinDialog` lists nearby shares first,
+  the invite link below, then "Your name", with no step indicator; Close leaves the join running. `JoinWaitingChip`
+  in the title bar shows "Waiting for ‹Host› to admit you · ‹code›" ("Connecting to ‹Host›…" before, "Joining…" once
+  admitted) with Cancel, and a failure with Dismiss; it leaves when the join completes and the "Shared by" control
+  takes over. `onJoined` is gone from the dialog and from Home's "Shared with you".
+- Tests: `JoinRequests.test.ts` (toast once per request, also after it left and came back; no focus; attention only
+  while unfocused; Review reaches a Share button shown later, once), `joinRequestModel.test.ts` (announce once, keys
+  across sessions, sidebar counts, tooltip, Admit gated on the code, people metadata, Visible nearby),
+  `CollaborationControls.test.ts` (badge, tint and tooltip, SCN-335; popover with the code inline and Admit only
+  after it, SCN-336; Review), `JoinDialog.test.ts` (closing keeps the join in the chip with the code and Cancel,
+  SCN-339), `homeModel.test.ts` (Home rows), `entityCache.test.ts` (the join-requests key).
+- e2e written, not run: `share-join` goes Home before the guest asks and checks the toast once, the sidebar dot and
+  the Home row (SCN-335); Review into the popover with the code inline, the badge and the tooltip; Admit as Commenter
+  (SCN-336); the guest's waiting chip after closing the dialog (SCN-339, by invite link); the avatar tooltip
+  following the guest's file (SCN-356); and a Leave and Reconnect that raises no request (SCN-338). `share` opens the
+  split button's menu and Share this specification…. To run: `pwsh scripts/run-desktop.ps1 -BuildOnly`, then
+  `node scripts/e2e/run.mjs share share-join`.
+- Validated: as under T3 (same run). Not run: e2e, screenshots in light and dark, the host's capability test
+  (`pwsh scripts/test-core.ps1 -p peer-spec-desktop --lib app_windows`), macOS suites.
+- Missing from the core: (1) the request's age or arrival time (`ShareRequest` has neither, so a request reads
+  "New device · nearby" or "· invite link" without "40 s ago"); (2) an expiry signal: an expired request only leaves
+  `pending`, so its row leaves without the "Expired" state of REQ-111.7 / SCN-337 (not inferred from timing; the e2e
+  has no expiry step). The nearby join from the split menu needs a specification open on the guest and discovery
+  between the two apps, so `share-join` joins by link and the nearby path of SCN-339 is covered by unit tests only.
+  `docs/features/collaboration.md` is left for T12.
 
 ### T5 — Transcript layout B and agent naming (M)
 

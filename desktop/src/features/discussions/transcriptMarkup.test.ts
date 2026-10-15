@@ -126,6 +126,34 @@ describe("transcriptMarkup", () => {
     expect(markup).not.toContain('<span class="work-verb">Thought</span>');
   });
 
+  it("adds the reasoning level after the model of your own agent's answers only (REQ-113.3)", () => {
+    const provider = { Provider: { provider: "claude", model: "Opus 5.5" } };
+    const markup = transcriptMarkup(
+      [
+        message({ id: "mine", author: provider }),
+        message({
+          id: "theirs",
+          author: provider,
+          person: { id: "p-jana", label: "Jana", is_self: false, pin: "ab".repeat(32) },
+        }),
+      ],
+      new Date(),
+      new Map(),
+      new Map(),
+      false,
+      {
+        waiting: null,
+        reasoning: new Map([
+          ["mine", "high"],
+          ["theirs", "low"],
+        ]),
+      },
+    );
+    expect(markup).toContain('<span class="discussion-message-meta">Opus 5.5 · High</span>');
+    expect(markup).toContain('<span class="discussion-message-meta">Opus 5.5</span>');
+    expect(markup).not.toContain("Low");
+  });
+
   it("escapes what it adds around the message", () => {
     const markup = transcriptMarkup([
       message({ author: { Provider: { provider: "<img src=x>", model: '"><script>' } } }),
@@ -139,13 +167,16 @@ describe("transcriptMarkup", () => {
 });
 
 describe("transcriptMarkup in a shared specification", () => {
-  const jana = { id: "p-jana", label: "Jana", is_self: false, pin: "pin-p-jana" };
   const pin = "ab".repeat(32);
-  const pins = new Map([["p-jana", pin]]);
+  const ownPin = "cd".repeat(32);
+  const jana = { id: "p-jana", label: "Jana", is_self: false, pin };
   const provider = { Provider: { provider: "codex", model: "gpt" } };
   const articles = (markup: string): string[] => markup.match(/<article [\s\S]*?<\/article>/g) ?? [];
   const render = (messages: Message[], work = new Map<string, ReturnType<typeof workLineModel>>()) =>
-    transcriptMarkup(messages, new Date("2026-10-05T12:00:00.000Z"), work, new Map(), pins);
+    transcriptMarkup(messages, new Date("2026-10-05T12:00:00.000Z"), work, new Map(), true, {
+      waiting: null,
+      ownPin,
+    });
 
   it("lays people out as bubbles and agent answers as unboxed text with square avatars, SCN-340", () => {
     const [mine, hers, myAgent, herAgent] = articles(
@@ -157,7 +188,9 @@ describe("transcriptMarkup in a shared specification", () => {
       ]),
     ) as [string, string, string, string];
     const colour = `person-${String(personColor(pin))}`;
-    expect(mine).toMatch(/^<article class="discussion-message is-own person-\d"/);
+    expect(mine).toContain(
+      `<article class="discussion-message is-own person-${String(personColor(ownPin))}"`,
+    );
     expect(mine).not.toContain("discussion-avatar");
     expect(hers).toContain(`class="discussion-message is-person ${colour}"`);
     expect(hers).toContain(
@@ -316,7 +349,7 @@ describe("markers of messages to an agent (SPEC-018 §4.4)", () => {
       now,
       new Map(),
       new Map(),
-      null,
+      false,
       { waiting: null },
     );
     expect(markup).toContain(
@@ -328,13 +361,13 @@ describe("markers of messages to an agent (SPEC-018 §4.4)", () => {
   });
 
   it("shows the waiting line where the answer will appear while your agent works (SCN-370)", () => {
-    const markup = transcriptMarkup([message({})], now, new Map(), new Map(), null, {
+    const markup = transcriptMarkup([message({})], now, new Map(), new Map(), false, {
       waiting: { elapsed: "0:12" },
     });
     expect(
       markup.endsWith('<p class="discussion-waiting" role="status">The agent is working… 0:12</p></section>'),
     ).toBe(true);
-    const unreported = transcriptMarkup([message({})], now, new Map(), new Map(), null, {
+    const unreported = transcriptMarkup([message({})], now, new Map(), new Map(), false, {
       waiting: { elapsed: null },
     });
     expect(unreported).toContain(">The agent is working…</p>");

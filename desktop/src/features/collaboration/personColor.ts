@@ -20,11 +20,11 @@ export function personColor(pin: string): number {
 }
 
 /**
- * The palette index of a message's person. `pins` maps a person's identifier to their key pin where the
- * interface can read it (the people of a joined specification). A person without a readable pin, such as
- * this device's own person and a guest seen from the host, is coloured from their identifier instead, so
- * their colour can differ from the one other devices show until the core reports the pin with the message.
+ * The palette index of a message's person: their key pin (`PersonRef.pin`), or for this device's own
+ * person `ownPin` (`own_key_pin`), so every device shows a person in the same colour (REQ-113.2). Only a
+ * person without a readable pin (this device before it has a collaboration key) is coloured from their
+ * identifier.
  */
-export function personColorOf(person: PersonRef, pins: ReadonlyMap<string, string>): number {
-  return personColor(pins.get(person.id) ?? person.id);
+export function personColorOf(person: PersonRef, ownPin: string | null): number {
+  return personColor(person.pin ?? (person.is_self ? ownPin : null) ?? person.id);
 }
