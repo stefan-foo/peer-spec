@@ -8,6 +8,42 @@
   // Limits come from protocol.json, supplied as window.peerSpecProtocol (see host-bridge.js).
   const { maximumDiagramScale: maximumScale, minimumDiagramScale: minimumScale,
     maximumDiagramViewports } = window.peerSpecProtocol.limits;
+  // Largest scale step one wheel event makes: a pinch moves in small steps, a Ctrl+wheel notch as the zoom buttons.
+  const wheelZoomStep = 1.2;
+
+  // One wheel gesture is a run of events without a pause and with the same modifier. Like the engine's own
+  // scroll latching, the whole gesture stays with whatever its first event chose: a document scroll that carries
+  // a zoomed diagram under the pointer keeps scrolling the document, and a pan that reaches the diagram's edge
+  // does not spill into the document. A gesture that starts on a diagram that cannot take it scrolls the document.
+  const wheelGesturePause = 200;
+  const wheelGesture = { owner: null, pinch: false, last: -Infinity };
+  const viewportEntries = new WeakMap();
+  // Passive: it only notes gestures, so scrolling outside diagrams never waits for this frame's script.
+  window.addEventListener("wheel", event => {
+    const pinch = isPinch(event);
+    if (event.timeStamp - wheelGesture.last > wheelGesturePause || pinch !== wheelGesture.pinch) {
+      const element = event.target instanceof Element ? event.target.closest(".diagram-viewport") : null;
+      const entry = element === null ? undefined : viewportEntries.get(element);
+      wheelGesture.owner = entry?.takesWheel(event) ? entry : null;
+      wheelGesture.pinch = pinch;
+    }
+    wheelGesture.last = event.timeStamp;
+  }, { capture: true, passive: true });
+
+  // A touchpad pinch arrives as a wheel event with Ctrl set; Ctrl or Cmd with a mouse wheel zooms the same way.
+  function isPinch(event) {
+    return event.ctrlKey || event.metaKey;
+  }
+
+  function wheelPixels(event, page) {
+    return event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? page : 1;
+  }
+
+  // Offsets on the device pixel grid keep the diagram's lines and text from blurring between pixels.
+  function devicePixel(value) {
+    const ratio = window.devicePixelRatio || 1;
+    return Math.round(value * ratio) / ratio;
+  }
 
   function schedule(viewport) {
     if (viewport) dirty.add(viewport);
@@ -55,6 +91,8 @@
   }
 
   // Owns one SVG's fit size, focal transform and pointer interaction within a stable clipping rectangle.
+  // Zoom lays the SVG out at its zoomed size rather than scaling it with a transform: the engine draws vector
+  // content again at that size, where a scaled layer keeps tiles rasterized at an earlier scale and blurs.
   // `mounted` comes from mountViewport; `width` is the viewport's measured width.
   class DiagramViewport {
     constructor(mounted, id, definition, previous, width) {
@@ -72,6 +110,7 @@
       this.suppressClick = false;
       this.viewport = mounted.viewport;
       this.canvas = mounted.canvas;
+      viewportEntries.set(this.viewport, this);
       this.resize(previous, width);
       this.resizeObserver = new ResizeObserver(() => this.resize());
       this.resizeObserver.observe(this.viewport);
@@ -90,8 +129,7 @@
       this.baseWidth = this.naturalWidth * fit;
       this.baseHeight = this.naturalHeight * fit;
       this.viewport.style.height = `${height}px`;
-      this.canvas.style.width = `${this.baseWidth}px`;
-      this.canvas.style.height = `${this.baseHeight}px`;
+      this.sizeCanvas();
       this.x = width / 2 - centerX * this.baseWidth * this.scale;
       this.y = height / 2 - centerY * this.baseHeight * this.scale;
       this.constrain();
@@ -124,23 +162,49 @@
       schedule(this);
     }
 
+    sizeCanvas() {
+      this.canvas.style.width = `${this.baseWidth * this.scale}px`;
+      this.canvas.style.height = `${this.baseHeight * this.scale}px`;
+    }
+
     paint() {
-      this.canvas.style.transform = `translate(${this.x}px, ${this.y}px) scale(${this.scale})`;
+      this.sizeCanvas();
+      this.canvas.style.transform = `translate(${devicePixel(this.x)}px, ${devicePixel(this.y)}px)`;
       this.viewport.classList.toggle("diagram-can-pan", this.scale > 1);
+    }
+
+    // Whether a wheel gesture starting with `event` belongs to this diagram: always a pinch, which zooms it,
+    // and a scroll only while the zoomed diagram can still pan that way.
+    takesWheel(event) {
+      if (!this.container.isConnected) return false;
+      if (isPinch(event)) return true;
+      if (this.scale <= 1) return false;
+      const unit = wheelPixels(event, this.height);
+      return boundedOffset(this.x - event.deltaX * unit, this.width, this.baseWidth * this.scale) !== this.x
+        || boundedOffset(this.y - event.deltaY * unit, this.height, this.baseHeight * this.scale) !== this.y;
+    }
+
+    wheel(event) {
+      const unit = wheelPixels(event, this.height);
+      if (isPinch(event)) {
+        const rect = this.viewport.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return;
+        const factor = Math.min(wheelZoomStep, Math.max(1 / wheelZoomStep, Math.exp(-event.deltaY * unit / 100)));
+        const anchor = (offset, length) => Math.min(1, Math.max(0, offset / length));
+        this.zoom(factor, anchor(event.clientX - rect.left, rect.width), anchor(event.clientY - rect.top, rect.height));
+        return;
+      }
+      this.x -= event.deltaX * unit;
+      this.y -= event.deltaY * unit;
+      this.constrain();
+      schedule(this);
     }
 
     bindPan() {
       this.viewport.addEventListener("wheel", event => {
-        if (this.scale <= 1 || event.ctrlKey || event.metaKey) return;
-        const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16
-          : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? this.height : 1;
-        const x = this.x, y = this.y;
-        this.x -= event.deltaX * unit;
-        this.y -= event.deltaY * unit;
-        this.constrain();
-        if (this.x === x && this.y === y) return;
+        if (wheelGesture.owner !== this) return;
         event.preventDefault();
-        schedule(this);
+        this.wheel(event);
       }, { passive: false });
       this.viewport.addEventListener("pointerdown", event => {
         if (event.button !== 0 || this.scale <= 1) return;
@@ -212,6 +276,7 @@
     release() {
       this.endDrag();
       this.resizeObserver.disconnect();
+      if (wheelGesture.owner === this) wheelGesture.owner = null;
     }
   }
 

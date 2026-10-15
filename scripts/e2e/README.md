@@ -55,7 +55,7 @@ suspended; the failure message lists the ended PIDs. The app's own job (see
 
 | Scenario | What it does |
 |---|---|
-| `reader` | Adds the fixture project through Add project (path typed), opens `requirements.md` and `design.md` (table and Mermaid checks in the reader frame; the file strip selects each); in a short window checks the overview track replacing the scroll bar: track and visible part drawn, native bar hidden, a click on the track and PageDown in the document both scroll |
+| `reader` | Adds the fixture project through Add project (path typed), opens `requirements.md` and `design.md` (table and Mermaid checks in the reader frame; the file strip selects each); in a short window checks the overview track replacing the scroll bar: track and visible part drawn, native bar hidden, a click on the track and PageDown in the document both scroll; then real wheel input over the diagram: a plain scroll at the fitted size scrolls the document, Ctrl+wheel (a pinch) zooms only the diagram, a scroll pans the zoomed diagram, and a document scroll that reaches it mid-gesture keeps scrolling the document |
 | `settings` | Ctrl+, then every Settings section |
 | `settings-page` | SPEC-015 REQ-094: Settings covers the whole window with Back, its title and no workspace controls, and the workspace is inert; search filters sections and rows and Escape clears it first; the reading size changes the open document; Agent > Models hides a model and a level (the last shown ones are drawn disabled) and a composer then reads "Astra · Low" as plain text (SCN-303; needs the fake-codex binary) |
 | `appearance` | The reader with Light and then Dark chosen in Settings > General |
