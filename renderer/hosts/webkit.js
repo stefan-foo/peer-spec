@@ -4,7 +4,7 @@
 // renderer scripts run, after a script that defines window.peerSpecProtocol from the bundled protocol.json.
 // It supplies window.peerSpecHost for the shared renderer:
 //   post(name, payload)  forwards to the WKScriptMessageHandler registered under the same name;
-//   assetURL / documentURL / citationURL  map the renderer's scheme-neutral references to the
+//   assetURL / documentURL / citationURL / externalURL  map the renderer's scheme-neutral references to the
 //     peerspec-asset:// and peerspec-document:// URLs the app's URL scheme handler and navigation policy read.
 (function () {
   if (window.peerSpecHost) {
@@ -58,6 +58,11 @@
       // { path, line } -> peerspec-document:///citation/<encoded path>#L<line>
       citationURL(reference) {
         return `peerspec-document:///citation/${encode(reference.path)}#L${reference.line}`;
+      },
+      // { url } -> peerspec-external:///<encoded url>. The native reader opens no external link: its navigation
+      // policy refuses the scheme and says so, as it does for every link that is not a document link.
+      externalURL(reference) {
+        return `peerspec-external:///${encode(reference.url)}`;
       }
     })
   });

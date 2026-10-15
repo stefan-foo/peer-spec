@@ -659,3 +659,117 @@ describe("copy requests from the frame", () => {
     view.unmount();
   });
 });
+
+describe("links in the frame", () => {
+  const surfaceProps = () => ({
+    title: "Design",
+    content: { document: { specificationId: "spec", path: "design.md" }, markup: "<p>Text</p>" },
+    hidden: false,
+    zoom: 1,
+    positions: new ReadingPositions(),
+    reveal: null,
+    onRevealed: vi.fn(),
+    onOpenDocument: vi.fn(),
+    onFindTarget: vi.fn(),
+  });
+  const menuButtons = (container: HTMLElement) =>
+    Array.from(container.querySelectorAll<HTMLElement>('[role="menu"] button'));
+  const menuEntries = (container: HTMLElement) => menuButtons(container).map((entry) => entry.textContent);
+  const entry = (container: HTMLElement, label: string): HTMLElement => {
+    const found = menuButtons(container).find((candidate) => candidate.textContent === label);
+    if (found === undefined) throw new Error(`The menu has no ${label} entry`);
+    return found;
+  };
+
+  it("opens a followed web link through the owner and keeps a surface without an owner inert", async () => {
+    mocks.call.mockReset();
+    mocks.call.mockResolvedValue({});
+    const onOpenExternalLink = vi.fn();
+    const view = mount(h(ContentSurface, { ...surfaceProps(), onOpenExternalLink }));
+    await act(async () => {
+      mocks.events?.ready();
+      await Promise.resolve();
+    });
+    act(() => {
+      mocks.events?.rendererMessage("openExternalLink", { generation: "1", url: "https://example.com/a" });
+    });
+    expect(onOpenExternalLink).toHaveBeenCalledWith("https://example.com/a");
+    view.unmount();
+    // Transcripts give no owner: the message reaches nothing and fails nothing.
+    const bare = mount(h(ContentSurface, surfaceProps()));
+    await act(async () => {
+      mocks.events?.ready();
+      await Promise.resolve();
+    });
+    act(() => {
+      mocks.events?.rendererMessage("openExternalLink", { generation: "1", url: "https://example.com/a" });
+    });
+    expect(bare.container.textContent).not.toContain("example.com");
+    bare.unmount();
+  });
+
+  it("shows the menu of a link only to an owner that opens links externally, and runs the chosen entry", async () => {
+    mocks.call.mockReset();
+    mocks.call.mockResolvedValue({});
+    const onOpenLinkExternally = vi.fn();
+    const onOpenDocument = vi.fn();
+    const view = mount(h(ContentSurface, { ...surfaceProps(), onOpenDocument, onOpenLinkExternally }));
+    await act(async () => {
+      mocks.events?.ready();
+      await Promise.resolve();
+    });
+    act(() => {
+      mocks.events?.rendererMessage("linkMenu", {
+        generation: "1",
+        kind: "document",
+        target: "requirements.md",
+        fragment: "md-goals",
+        line: null,
+        x: 0.25,
+        y: 0.5,
+      });
+    });
+    expect(menuEntries(view.container)).toEqual(["Open", "Open in external app"]);
+    click(entry(view.container, "Open in external app"));
+    expect(onOpenLinkExternally).toHaveBeenCalledWith({
+      kind: "document",
+      path: "requirements.md",
+      fragment: "md-goals",
+    });
+    expect(view.container.querySelector('[role="menu"]')).toBeNull();
+
+    act(() => {
+      mocks.events?.rendererMessage("linkMenu", {
+        generation: "1",
+        kind: "document",
+        target: "requirements.md",
+        fragment: null,
+        line: null,
+        x: 0.1,
+        y: 0.1,
+      });
+    });
+    click(entry(view.container, "Open"));
+    expect(onOpenDocument).toHaveBeenCalledWith("requirements.md", null);
+    view.unmount();
+
+    const bare = mount(h(ContentSurface, surfaceProps()));
+    await act(async () => {
+      mocks.events?.ready();
+      await Promise.resolve();
+    });
+    act(() => {
+      mocks.events?.rendererMessage("linkMenu", {
+        generation: "1",
+        kind: "external",
+        target: "https://example.com",
+        fragment: null,
+        line: null,
+        x: 0.1,
+        y: 0.1,
+      });
+    });
+    expect(bare.container.querySelector('[role="menu"]')).toBeNull();
+    bare.unmount();
+  });
+});

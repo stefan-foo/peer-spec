@@ -23,7 +23,7 @@ import {
 import { reattachDiscussion, resolveRenderedSelection } from "../../ipc/discussions";
 import { describeImage, listDocuments, readDocument } from "../../ipc/documents";
 import { describeFailure } from "../../ipc/host";
-import { openReference } from "../../ipc/references";
+import { openDocumentExternally, openExternalLink, openReference } from "../../ipc/references";
 import { isCollaborating } from "../collaboration/collaborationModel";
 import { useSavedDisplayName, useSharing } from "../collaboration/useSharing";
 import { useComposerRegistry } from "../composer/ComposerSessions";
@@ -51,6 +51,7 @@ import {
 import { SelectionCommentBar } from "./SelectionCommentBar";
 import { discussionPins } from "./discussionPins";
 import { FindBar, type FindTarget } from "./FindBar";
+import type { FrameLink } from "./frameLinks";
 import { imageMarkup } from "./imageMarkup";
 import { readingRecords } from "./readingRecords";
 import { useReaderControls } from "./ReaderControls";
@@ -173,18 +174,26 @@ export function DocumentReader({
   }, [cache, specification.id, path, document.kind, document.title, reloads]);
 
   // A link to a document: confirm the path against the core's inventory, then open it and, for a
-  // heading link, scroll to the heading once it is shown.
+  // heading link, scroll to the heading once it is shown. A file that is not Markdown opens in an
+  // external application instead, through the core's checked external opening.
   const openLink = useCallback(
     (linkPath: string, fragment: string | null) => {
       listDocuments(specification.id).then(
         (entries) => {
-          if (!entries.some((entry) => entry.relative_path === linkPath)) {
+          const target = entries.find((entry) => entry.relative_path === linkPath);
+          if (target === undefined) {
             setLinkFailure(
               `The link points to ${linkPath}, which is not a document of this specification. Check the link in the source.`,
             );
             return;
           }
           setLinkFailure(null);
+          if (target.kind !== "Markdown") {
+            openDocumentExternally(specification.id, linkPath, false).catch((error: unknown) => {
+              setLinkFailure(describeFailure(error));
+            });
+            return;
+          }
           if (fragment !== null) {
             setReveal({ path: linkPath, anchor: fragment, serial: ++revealSerial.current });
           }
@@ -216,6 +225,43 @@ export function DocumentReader({
       );
     },
     [specification.id, path, onOpenDocument],
+  );
+  // A web or mail link opens in the system's default application; the core checks it again.
+  const openExternal = useCallback((url: string) => {
+    setLinkFailure(null);
+    openExternalLink(url).catch((error: unknown) => {
+      setLinkFailure(describeFailure(error));
+    });
+  }, []);
+  // "Open in external app" on a link: a document of this specification through the core's checked
+  // external opening (the saved editor on macOS, else the system association); a file the document
+  // links outside the specification is resolved by the core first, and opens externally unless it
+  // is a document of a specification, which then opens externally the same way.
+  const openLinkExternally = useCallback(
+    (link: FrameLink) => {
+      setLinkFailure(null);
+      const failed = (error: unknown) => {
+        setLinkFailure(describeFailure(error));
+      };
+      if (link.kind === "document") {
+        openDocumentExternally(specification.id, link.path, false).catch(failed);
+      } else if (link.kind === "citation") {
+        openReference(specificationOwner(specification.id), `${link.path}#L${String(link.line)}`)
+          .then((target) =>
+            "Specification" in target
+              ? openDocumentExternally(
+                  target.Specification.specification_id,
+                  target.Specification.relative_path,
+                  false,
+                )
+              : undefined,
+          )
+          .catch(failed);
+      } else {
+        openExternal(link.url);
+      }
+    },
+    [specification.id, openExternal],
   );
   const revealed = useCallback((serial: number) => {
     setReveal((current) => (current?.serial === serial ? null : current));
@@ -871,7 +917,7 @@ export function DocumentReader({
       )}
       {linkFailure !== null && (
         <InlineNotice
-          title="Linked document unavailable"
+          title="Link couldn’t be opened"
           onDismiss={() => {
             setLinkFailure(null);
           }}
@@ -893,6 +939,8 @@ export function DocumentReader({
             onRevealed={revealed}
             onOpenDocument={openLink}
             onOpenFileCitation={openCitation}
+            onOpenExternalLink={openExternal}
+            onOpenLinkExternally={openLinkExternally}
             onFindTarget={setReadTarget}
             suggestions={review.suggestions}
             {...(document.kind === "Markdown" ? { discussions: surfaceDiscussions } : {})}

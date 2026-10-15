@@ -17,6 +17,7 @@ import {
 import { ContentFrameChannel, type FrameDiagnostic } from "./contentFrame";
 import { type DiagramReport, DiagramControls, parseDiagramReport } from "./DiagramControls";
 import { copyFrameText } from "./frameCopy";
+import { type FrameLink, type LinkMenuRequest, linkMenuActions, parseLinkMenu } from "./frameLinks";
 import type { DiscussionPin } from "./discussionPins";
 import type { FindResult, FindStep, FindTarget } from "./FindBar";
 import {
@@ -28,6 +29,7 @@ import {
 import { parseOpenPinReport } from "./openPinReport";
 import type { DocumentKey, ReadingPositions } from "./readerState";
 import { parseInlineSlots, type SlotRect } from "./inlineSlotPlacement";
+import { LinkMenu } from "./LinkMenu";
 import { ReaderOverview, type OverviewMark } from "./ReaderOverview";
 import { framePresentation, themeFonts } from "./readingPresentation";
 import { parseScrollOverview, type ScrollOverviewReport } from "./scrollOverview";
@@ -124,6 +126,13 @@ interface ContentSurfaceProps {
   onOpenDocument: (path: string, fragment: string | null) => void;
   /** A checked frame citation; the owning discussion resolves its authority in the core. */
   onOpenFileCitation?: (path: string, line: number) => void;
+  /** The user followed a web or mail link; the owner opens it in the system's default application. */
+  onOpenExternalLink?: (url: string) => void;
+  /**
+   * Opens what a document or file link names in an external application (the link menu's "Open in
+   * external app"). Without it the surface offers no link menu: transcripts keep their own links.
+   */
+  onOpenLinkExternally?: (link: FrameLink) => void;
   /**
    * The text of a transcript message the person copies (`copyMessage`), as its author wrote it; the
    * surface writes it to the clipboard. Without it, copying a message fails visibly.
@@ -246,6 +255,8 @@ export function ContentSurface({
   onRevealed,
   onOpenDocument,
   onOpenFileCitation,
+  onOpenExternalLink,
+  onOpenLinkExternally,
   onCopyMessage,
   onEscape,
   onFindTarget,
@@ -271,6 +282,10 @@ export function ContentSurface({
   const [rendered, setRendered] = useState<DocumentKey | null>(null);
   const [renderedGeneration, setRenderedGeneration] = useState<string | null>(null);
   const [diagramReport, setDiagramReport] = useState<DiagramReport | null>(null);
+  // The link menu asked for, with the content it was asked on: another document moves its place.
+  const [linkMenu, setLinkMenu] = useState<{ request: LinkMenuRequest; content: SurfaceContent | null } | null>(
+    null,
+  );
   const [overviewReport, setOverviewReport] = useState<ScrollOverviewReport | null>(null);
   const [slotReport, setSlotReport] = useState<{ generation: string; slots: readonly SlotRect[] } | null>(
     null,
@@ -286,6 +301,8 @@ export function ContentSurface({
     positions,
     onOpenDocument,
     onOpenFileCitation,
+    onOpenExternalLink,
+    onOpenLinkExternally,
     onCopyMessage,
     onEscape,
     discussions,
@@ -300,6 +317,8 @@ export function ContentSurface({
       positions,
       onOpenDocument,
       onOpenFileCitation,
+      onOpenExternalLink,
+      onOpenLinkExternally,
       onCopyMessage,
       onEscape,
       discussions,
@@ -331,6 +350,30 @@ export function ContentSurface({
     [report],
   );
   const readingPreferences = useReadingPreferences(reportReadingFailure);
+
+  // Scrolling the content moves the place a link menu was asked for, so it closes the menu.
+  const closeLinkMenu = useCallback(() => {
+    setLinkMenu(null);
+  }, []);
+  useEffect(() => {
+    const scroller = scrollerRef.current;
+    if (linkMenu === null || scroller === null) return;
+    scroller.addEventListener("scroll", closeLinkMenu, { passive: true });
+    return () => {
+      scroller.removeEventListener("scroll", closeLinkMenu);
+    };
+  }, [linkMenu, closeLinkMenu]);
+  const openLink = (link: FrameLink): void => {
+    if (link.kind === "document") onOpenDocument(link.path, link.fragment);
+    else if (link.kind === "citation") onOpenFileCitation?.(link.path, link.line);
+    else onOpenExternalLink?.(link.url);
+  };
+  const canOpenLink = (link: FrameLink): boolean =>
+    link.kind === "citation"
+      ? onOpenFileCitation !== undefined
+      : link.kind === "external"
+        ? onOpenExternalLink !== undefined
+        : true;
 
   // A view that starts at its end (a transcript) stays there while the reader is at it: a new
   // message, or a composer that grows and shrinks the view, does not push the end out of sight.
@@ -534,6 +577,15 @@ export function ContentSurface({
             const fragment = payloadField(payload, "fragment");
             if (typeof path === "string") {
               latest.current.onOpenDocument(path, typeof fragment === "string" ? fragment : null);
+            }
+          } else if (name === "openExternalLink") {
+            const url = payloadField(payload, "url");
+            if (typeof url === "string") latest.current.onOpenExternalLink?.(url);
+          } else if (name === "linkMenu") {
+            const bounds = frameRef.current?.getBoundingClientRect();
+            const request = bounds === undefined ? null : parseLinkMenu(payload, bounds);
+            if (request !== null && latest.current.onOpenLinkExternally !== undefined && !latest.current.hidden) {
+              setLinkMenu({ request, content: latest.current.content });
             }
           } else if (name === "openFileCitation") {
             const path = payloadField(payload, "path");
@@ -1113,6 +1165,22 @@ export function ContentSurface({
             )}
             {discussions?.overlay != null && !hidden && (
               <div className="comment-target-layer">{discussions.overlay}</div>
+            )}
+            {linkMenu !== null && linkMenu.content === content && !hidden && onOpenLinkExternally !== undefined && (
+              <LinkMenu
+                label="Link actions"
+                actions={linkMenuActions(linkMenu.request.link, {
+                  ...(canOpenLink(linkMenu.request.link) ? { open: openLink } : {}),
+                  openExternally: onOpenLinkExternally,
+                })}
+                left={linkMenu.request.left}
+                top={linkMenu.request.top}
+                onDismiss={closeLinkMenu}
+                onClose={() => {
+                  closeLinkMenu();
+                  frameRef.current?.focus({ preventScroll: true });
+                }}
+              />
             )}
           </div>
         </div>

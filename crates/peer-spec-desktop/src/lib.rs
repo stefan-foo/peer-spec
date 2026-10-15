@@ -172,6 +172,7 @@ pub fn run() {
             commands::documents::read_document,
             commands::documents::set_open_documents,
             commands::references::open_document_externally,
+            commands::references::open_external_link,
             commands::documents::describe_image,
             commands::content::check_frame_message,
             commands::storage::storage_usage,
