@@ -70,7 +70,11 @@ export function WorkLine({ run }: { run: AgentRun }) {
         </details>
       )}
       {model.interim !== null && <InterimText text={model.interim} />}
-      {failure !== null && <InlineNotice title="Couldn’t read work steps">{failure}</InlineNotice>}
+      {failure !== null && (
+        <InlineNotice density="compact" title="Couldn’t read work steps">
+          {failure}
+        </InlineNotice>
+      )}
     </div>
   );
 }

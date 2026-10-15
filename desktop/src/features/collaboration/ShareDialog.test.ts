@@ -169,17 +169,11 @@ describe("the Share dialog of a shared specification", () => {
     view.unmount();
   });
 
-  it("asks before stopping sharing, and closes once it stopped", async () => {
+  it("stops sharing without asking, and closes once it stopped", async () => {
     vi.mocked(stopSharing).mockResolvedValue(null);
     const onClose = vi.fn();
     const view = mount(h(ShareDialog, { specification, onClose }));
     await settle();
-    click(buttonNamed(view.container, "Stop sharing"));
-    expect(stopSharing).not.toHaveBeenCalled();
-    expect(view.container.textContent).toContain("Stop sharing for everyone?");
-    click(buttonNamed(view.container, "Keep sharing"));
-    expect(view.container.textContent).not.toContain("Stop sharing for everyone?");
-    click(buttonNamed(view.container, "Stop sharing"));
     click(buttonNamed(view.container, "Stop sharing"));
     await settle();
     expect(stopSharing).toHaveBeenCalledExactlyOnceWith("s1");

@@ -103,12 +103,12 @@ export async function run(app) {
   }
   await window.send("Emulation.clearDeviceMetricsOverride");
 
-  // The dialog again: the share is active with its people list, and Stop sharing asks first.
+  // The dialog again: the share is active with its people list; Stop sharing ends it without asking.
   await openShareDialog(window, FIXTURE_SPECIFICATION);
   await window.waitForText("People with access");
   await window.clickByName("Stop sharing", { role: "button" });
-  await window.waitForText("Stop sharing for everyone?");
-  await window.screenshot("07-stop-sharing-confirmation");
-  await window.clickByName("Keep sharing", { role: "button" });
-  await window.clickByName("Done", { role: "button" });
+  await window.waitUntil("the Share dialog to close once sharing stopped", () =>
+    window.evaluate(`!document.body.innerText.includes("People with access")`),
+  );
+  await window.screenshot("07-sharing-stopped");
 }

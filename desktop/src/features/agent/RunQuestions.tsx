@@ -25,8 +25,16 @@ export function RunQuestions({ run }: { run: AgentRun | null }) {
   };
   return (
     <>
-      {failure !== null && <InlineNotice title="Couldn’t read questions">{failure}</InlineNotice>}
-      {stopFailure !== null && <InlineNotice title="Couldn’t stop the run">{stopFailure}</InlineNotice>}
+      {failure !== null && (
+        <InlineNotice density="compact" title="Couldn’t read questions">
+          {failure}
+        </InlineNotice>
+      )}
+      {stopFailure !== null && (
+        <InlineNotice density="compact" title="Couldn’t stop the run">
+          {stopFailure}
+        </InlineNotice>
+      )}
       {sessions.map((session) => (
         <QuestionForm
           key={session.key}

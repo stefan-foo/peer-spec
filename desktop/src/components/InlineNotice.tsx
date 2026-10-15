@@ -16,6 +16,13 @@ export interface InlineNoticeProps {
   children: ReactNode;
   /** When given, shows a dismiss button that calls it. */
   onDismiss?: () => void;
+  /**
+   * `compact` for a transcript or run area, where the surrounding row already says what failed: a
+   * single tinted line, the title running into the message.
+   */
+  density?: "regular" | "compact";
+  /** A small control (for example a borderless button) shown at the end of the notice. */
+  action?: ReactNode;
 }
 
 const severityIcons: Readonly<Record<NoticeSeverity, IconName>> = {
@@ -40,17 +47,26 @@ export function InlineNotice({
   title,
   children,
   onDismiss,
+  density = "regular",
+  action,
 }: InlineNoticeProps): ReactElement {
+  const compact = density === "compact";
   return (
-    <div className="ps-notice" data-severity={severity} role={severity === "error" ? "alert" : "status"}>
+    <div
+      className="ps-notice"
+      data-severity={severity}
+      data-density={density}
+      role={severity === "error" ? "alert" : "status"}
+    >
       <span className="ps-notice-icon">
-        <Icon name={severityIcons[severity]} filled />
+        <Icon name={severityIcons[severity]} size={compact ? 13 : 16} filled />
       </span>
       <div className="ps-notice-body">
         <span className="ps-notice-prefix">{severityNames[severity]}: </span>
         {title === undefined ? null : <div className="ps-notice-title">{title}</div>}
         <div className="ps-notice-message">{children}</div>
       </div>
+      {action === undefined ? null : <span className="ps-notice-action">{action}</span>}
       {onDismiss === undefined ? null : (
         <button
           type="button"

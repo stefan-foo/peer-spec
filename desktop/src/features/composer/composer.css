@@ -84,7 +84,26 @@
   color: var(--color-text-secondary);
 }
 
-/* The layer behind the text: same box and wrapping, invisible text, a tint behind each skill name. */
+/*
+ * Over a highlight layer the text area keeps the caret, selection and editing and the layer draws
+ * the words, so a token can take its own colour. A field without a layer draws its own words.
+ */
+.composer-highlight ~ .composer-input {
+  color: transparent;
+  caret-color: var(--color-text);
+}
+
+/* A translucent selection, so the layer's words show through it. */
+.composer-highlight ~ .composer-input::selection {
+  color: transparent;
+  background: color-mix(in srgb, var(--color-accent) 30%, transparent);
+}
+
+.composer-field:has(.composer-input:disabled) .composer-highlight-text {
+  color: var(--color-text-secondary);
+}
+
+/* The layer behind the text: same box and wrapping, the words, a tint behind each skill name. */
 .composer-highlight {
   position: absolute;
   inset: 0;
@@ -95,12 +114,12 @@
 
 .composer-highlight-text {
   padding-right: calc(var(--space-3) + var(--composer-scrollbar, 0px));
-  color: transparent;
+  color: var(--color-text);
   transform: translateY(var(--composer-scroll, 0px));
 }
 
 .composer-highlight-text mark {
-  color: transparent;
+  color: inherit;
   background: color-mix(in srgb, var(--color-accent) 18%, transparent);
   border-radius: var(--radius-small);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-accent) 30%, transparent);
@@ -390,20 +409,16 @@
   -webkit-box-orient: vertical;
 }
 
-/*
- * Agent and person tokens (SPEC-018 REQ-114.3b): the text area draws the words, so the layer
- * marks a token with a link-coloured underline instead of a tinted chip.
- */
+/* Agent and person tokens (SPEC-018 REQ-114.3b): link-coloured words, no chip. */
 .composer-highlight-text mark.composer-token {
+  color: var(--color-link);
   background: none;
   box-shadow: none;
-  text-decoration: underline 1.5px var(--color-link);
-  text-underline-offset: 3px;
 }
 
 /*
  * `#` references (SPEC-018 §10): the accent-soft chip of the transcript, without its padding,
- * because the text area draws the words and the layer must keep their width.
+ * because the layer must keep the words' width in step with the text area.
  */
 .composer-highlight-text mark.composer-reference {
   background: var(--color-accent-soft);
@@ -458,8 +473,19 @@
     outline: 1px solid CanvasText;
   }
 
+  /* With forced colours the text area draws its words and the layer only marks tokens. */
+  .composer-highlight ~ .composer-input {
+    color: CanvasText;
+  }
+
+  .composer-highlight-text {
+    forced-color-adjust: none;
+    color: transparent;
+  }
+
   .composer-highlight-text mark.composer-token {
     outline: none;
-    text-decoration-color: LinkText;
+    text-decoration: underline 1.5px LinkText;
+    text-underline-offset: 3px;
   }
 }

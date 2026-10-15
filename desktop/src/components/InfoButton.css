@@ -47,13 +47,16 @@
   box-sizing: border-box;
   width: var(--size-popover-width);
   max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
   padding: var(--space-4);
   font-size: var(--font-size-callout);
   font-weight: var(--font-weight-regular);
   line-height: var(--line-height-prose);
   color: var(--color-text);
   text-align: start;
-  white-space: normal;
+  /* Line breaks in the details are kept, so several fields read one per line. */
+  white-space: pre-line;
   user-select: text;
   background: var(--color-popover);
   border: 0.5px solid var(--color-field-border);
