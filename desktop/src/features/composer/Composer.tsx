@@ -42,6 +42,8 @@ import {
   type AgentAction,
   type ComposerAudience,
   bringsAgentIn,
+  composerAudience,
+  editUnavailableWording,
   isTagStale,
   sendLabel,
   tagOfMode,
@@ -55,6 +57,7 @@ import { ComposerOptions } from "./ComposerOptions";
 import { useComposerSession, useComposerSnapshot } from "./ComposerSessions";
 import { FollowUpList, useFollowUps } from "./FollowUps";
 import { SkillInput } from "./SkillInput";
+import { VisibilityChoice } from "./VisibilityChoice";
 
 /** The steering shortcut as this platform spells it. */
 const steerShortcut = shortcutLabel({ key: "enter" }, currentPlatform);
@@ -143,11 +146,10 @@ export function Composer({
   const audience: ComposerAudience | null =
     specificationId === null
       ? "solo"
-      : sharingRead === null
-        ? null
-        : isCollaborating(sharingRead.share, sharingRead.replica)
-          ? "shared"
-          : "solo";
+      : composerAudience(
+          snapshot.draft.visibility,
+          sharingRead === null ? null : isCollaborating(sharingRead.share, sharingRead.replica),
+        );
   const tag = tagOfMode(snapshot.mode, snapshot.untaggedAction);
   const messages = transcript ?? noMessages;
   const evidence = useMemo(() => transcriptEvidence(messages), [messages]);
@@ -253,7 +255,7 @@ export function Composer({
   };
   const modeLocked = busy || snapshot.submissionPending;
   // Edit is left out where the core does not offer it; a saved Edit choice stays as it is.
-  const editAvailable = snapshot.state?.agent_mode_available !== false;
+  const editUnavailable = editUnavailableWording(snapshot.state?.agent_mode_unavailable ?? null);
   // A project discussion always addresses your agent (REQ-091.6).
   const removable = specificationId !== null;
   const toggle = () => {
@@ -262,7 +264,7 @@ export function Composer({
     session.acknowledgeTag(evidence.newest);
   };
   const chooseAction = (action: AgentAction) => {
-    if (action === "edit" && !editAvailable && tag.action !== "edit") return;
+    if (action === "edit" && editUnavailable !== null && tag.action !== "edit") return;
     session.address((state) => selectAction(state, action));
   };
   const switchTagByKey = (event: KeyboardEvent<HTMLElement>) => {
@@ -428,12 +430,22 @@ export function Composer({
       />
       <div className="composer-controls">
         {leading}
+        {/* A new discussion of a shared specification chooses who can read it (REQ-116.1). */}
+        {snapshot.state?.offers_visibility_choice === true && (
+          <VisibilityChoice
+            value={snapshot.draft.visibility}
+            disabled={modeLocked}
+            onChange={(visibility) => {
+              void session.setVisibility(visibility);
+            }}
+          />
+        )}
         {!starting && (
           <AgentTagBar
             tag={tag}
             stale={stale}
             disabled={modeLocked}
-            editAvailable={editAvailable}
+            editUnavailable={editUnavailable}
             removable={removable}
             onToggle={toggle}
             onAction={chooseAction}

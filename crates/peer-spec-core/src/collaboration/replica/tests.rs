@@ -718,6 +718,74 @@ fn a_viewer_post_is_rejected_locally_and_never_sent() {
     assert!(refusal.is_some());
 }
 
+/// SCN-350 and SCN-351 on a guest: an "Only me" discussion of a joined specification is never
+/// sent to the host, its composer offers Ask only, and an Edit submission is refused with the
+/// typed error, posting nothing.
+#[test]
+fn a_guests_only_me_discussion_stays_local_and_refuses_edits() {
+    use crate::agent::{SubmitMode, SubmitRequest};
+    use crate::conversations::{AgentModeUnavailableReason, DiscussionOwner, DiscussionVisibility};
+    let mut replica = Replica::new("editor");
+    let specification_id = replica.joined();
+    let app = &replica.app;
+    let draft = app
+        .start_chat_draft(
+            &DiscussionOwner::specification(&specification_id),
+            &uuid::Uuid::new_v4().to_string(),
+        )
+        .unwrap();
+    assert!(
+        app.composer_state_for_draft(&draft.id)
+            .unwrap()
+            .offers_visibility_choice
+    );
+    let draft = app
+        .set_draft_visibility(&draft.id, DiscussionVisibility::OnlyMe)
+        .unwrap();
+    let draft = app
+        .save_draft(&draft.id, draft.revision, "", "Just for me")
+        .unwrap();
+    let posted = app
+        .submit_message(&draft.id, draft.revision, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    assert!(!replica.follow());
+    assert!(replica.outbox().is_empty());
+    assert_eq!(
+        app.composer_state(&posted.conversation_id)
+            .unwrap()
+            .agent_mode_unavailable,
+        Some(AgentModeUnavailableReason::SharedDiscussionRequired)
+    );
+
+    let reply = app
+        .start_reply_draft(&posted.conversation_id, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    let reply = app
+        .save_draft(&reply.id, reply.revision, &reply.title, "Change the scope")
+        .unwrap();
+    let refused = app.submit_and_act(SubmitRequest {
+        draft_id: reply.id.clone(),
+        draft_revision: reply.revision,
+        submission_id: uuid::Uuid::new_v4().to_string(),
+        content_digest: files::digest(reply.body.as_bytes()),
+        mode: SubmitMode::Agent,
+        choice: None,
+        refinement_id: None,
+    });
+    assert!(
+        matches!(refused, Err(WorkbenchError::SharedDiscussionRequired(_))),
+        "{refused:?}"
+    );
+    let messages: i64 = replica.query(
+        "SELECT count(*) FROM messages WHERE conversation_id=?1",
+        &posted.conversation_id,
+    );
+    assert_eq!(messages, 1);
+    assert_eq!(app.read_draft(&reply.id).unwrap().body, "Change the scope");
+    assert!(!replica.follow());
+    assert!(replica.outbox().is_empty());
+}
+
 /// Binds the fixture's specification as an active Editor's replica of a new session.
 fn bind_editor_replica(fixture: &ProposalFixture, app: &Workbench) -> WireUuid {
     let session = uuid();

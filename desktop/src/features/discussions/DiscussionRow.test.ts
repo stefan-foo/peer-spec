@@ -12,6 +12,7 @@ const summary = (overrides: Partial<DiscussionSummary>): DiscussionSummary => ({
   specification_id: "s",
   project_id: null,
   scope: "Global",
+  visibility: "Everyone",
   title: "Naming",
   ordinal: 1,
   message_version: 1,

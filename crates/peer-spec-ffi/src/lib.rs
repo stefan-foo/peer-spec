@@ -135,6 +135,11 @@ pub enum WorkbenchError {
         code: String,
         message: String,
     },
+    /// An agent edit in an owner-only discussion of a joined specification; Ask still works.
+    SharedDiscussionRequired {
+        code: String,
+        message: String,
+    },
 }
 /// How a Git command failed; `Other` is the explicit unclassified case.
 #[derive(Debug, uniffi::Enum)]
@@ -262,7 +267,8 @@ impl std::fmt::Display for WorkbenchError {
             | Self::AgentCapacity { message, .. }
             | Self::Closed { message, .. }
             | Self::ProjectNotTrusted { message, .. }
-            | Self::ProviderSetupRequired { message, .. } => message,
+            | Self::ProviderSetupRequired { message, .. }
+            | Self::SharedDiscussionRequired { message, .. } => message,
         };
         f.write_str(message)
     }
@@ -301,6 +307,9 @@ impl From<core::WorkbenchError> for WorkbenchError {
             core::WorkbenchError::ProjectNotTrusted(_) => Self::ProjectNotTrusted { code, message },
             core::WorkbenchError::ProviderSetupRequired(_) => {
                 Self::ProviderSetupRequired { code, message }
+            }
+            core::WorkbenchError::SharedDiscussionRequired(_) => {
+                Self::SharedDiscussionRequired { code, message }
             }
         }
     }

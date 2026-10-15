@@ -22,6 +22,7 @@ const summary = (id: string, title: string): DiscussionSummary => ({
   specification_id: "s1",
   project_id: null,
   scope: "Global",
+  visibility: "Everyone",
   title,
   ordinal: 1,
   message_version: 1,
@@ -42,6 +43,7 @@ const summary = (id: string, title: string): DiscussionSummary => ({
 const replyDraft = (id: string, conversationId: string): Draft => ({
   composer_preferences: { mode: "ask", model: null, automatically_apply_edits: null },
   scope: "Global",
+  visibility: "Everyone",
   id,
   specification_id: "s1",
   project_id: null,
@@ -138,7 +140,8 @@ const composerState: ComposerState = {
   waiting_job_id: null,
   selection: { model: { provider: "Codex", model_id: "m" }, reasoning_effort: "high" },
   send_unavailable: null,
-  agent_mode_available: true,
+  agent_mode_unavailable: null,
+  offers_visibility_choice: false,
   turn_run_id: null,
 };
 
@@ -153,6 +156,7 @@ function typingSession(): ComposerSession {
     saveDraft: never,
     readDraft: never,
     saveComposerPreferences: never,
+    setDraftVisibility: never,
     composerState: () => Promise.resolve(composerState),
     composerStateForDraft: never,
     conversationSnapshot: never,

@@ -6,6 +6,7 @@ import type {
   ComposerState,
   DiscussionAnchor,
   DiscussionOwner,
+  DiscussionVisibility,
   DocumentSelection,
   Draft,
   EncodedPeerToken,
@@ -107,6 +108,14 @@ export function saveDraft(
 /** `save_composer_preferences`: the composer's mode and model choice. */
 export function saveComposerPreferences(draftId: string, preferences: ComposerPreferences): Promise<null> {
   return call("save_composer_preferences", { draft_id: draftId, preferences });
+}
+
+/**
+ * `set_draft_visibility`: who can read the discussion an unposted draft starts ("Visible to:
+ * Everyone / Only me"); the returned draft has its new audience's composer default.
+ */
+export function setDraftVisibility(draftId: string, visibility: DiscussionVisibility): Promise<Draft> {
+  return call("set_draft_visibility", { draft_id: draftId, visibility });
 }
 
 /** `composer_state`: what a posted discussion's composer offers and why a send is unavailable. */

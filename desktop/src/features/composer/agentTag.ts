@@ -7,7 +7,12 @@
  * that mapping and what the loaded transcript shows.
  * Typed shortcuts that change the tag are in `agentAddressing.ts`.
  */
-import type { DiscussionComposerMode, Message } from "../../generated/bindings";
+import type {
+  AgentModeUnavailableReason,
+  DiscussionComposerMode,
+  DiscussionVisibility,
+  Message,
+} from "../../generated/bindings";
 
 /** What the tagged agent does: answer (Ask) or propose changes for review (Edit). */
 export type AgentAction = "ask" | "edit";
@@ -41,10 +46,33 @@ export function modeOfTag(tag: AgentTag): DiscussionComposerMode {
 }
 
 /**
- * Who can read the discussion the box writes in. Private discussions (SPEC-018 T7) add a third
- * audience that behaves like `solo` here.
+ * Who can read the discussion the box writes in: only you (a specification that is not shared, or
+ * a discussion only you can see, SPEC-018 REQ-116.2) or other people too.
  */
 export type ComposerAudience = "solo" | "shared";
+
+/**
+ * The audience of a discussion with `visibility` in a specification that is shared now or joined
+ * (`collaborating`); `null` while the sharing is not known yet.
+ */
+export function composerAudience(
+  visibility: DiscussionVisibility,
+  collaborating: boolean | null,
+): ComposerAudience | null {
+  if (visibility === "OnlyMe") return "solo";
+  if (collaborating === null) return null;
+  return collaborating ? "shared" : "solo";
+}
+
+/** The tooltip of the greyed Edit choice, from the core's reason; `null` while Edit is offered. */
+export function editUnavailableWording(reason: AgentModeUnavailableReason | null): string | null {
+  switch (reason) {
+    case null:
+      return null;
+    case "SharedDiscussionRequired":
+      return "Edits need a shared discussion";
+  }
+}
 
 /** The send button's words (REQ-114.7a); a dimmed tag reads the same. `starting` is a new discussion. */
 export function sendLabel(tag: AgentTag, starting: boolean): string {

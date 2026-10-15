@@ -470,7 +470,9 @@ struct OwnedConversation {
     resolution_version: i64,
 }
 
-const OWNED: &str = "(c.specification_id=?1 OR c.project_id=?2)
+/// The replica's discussions that may reach its host: an owner-only discussion never does, nor
+/// anything in it (SPEC-018 REQ-116.3; `conversations::VISIBLE_TO_EVERYONE`).
+const OWNED: &str = "(c.specification_id=?1 OR c.project_id=?2) AND c.visibility='everyone'
     AND NOT EXISTS(SELECT 1 FROM discussion_deletions d WHERE d.conversation_id=c.id)";
 
 fn conversations(
