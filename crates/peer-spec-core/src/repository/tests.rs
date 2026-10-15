@@ -1486,40 +1486,36 @@ fn a_commit_source_prefers_the_ref_at_the_commit_and_never_guesses() {
 }
 
 #[test]
-fn a_commit_opens_in_a_detached_worktree_or_a_new_branch_only_when_the_repository_has_it() {
+fn a_commit_opens_in_a_detached_worktree_only_when_the_repository_has_it() {
     let f = Fixture::new();
     let commit = git(&f.repo, &["rev-parse", "feature/review"]);
-    let create = |path: &Path, new_branch: Option<&str>, commit: &str| {
+    let create = |commit: &str| {
         f.app().create_commit_worktree(
             &f.project_id,
             f.generation(),
             &f.snapshot().revision,
             commit,
-            None,
-            path.to_str(),
-            new_branch,
             &Cancellation::new(),
         )
     };
-    let detached = f.base.join("their commit");
-    create(&detached, None, &commit).unwrap();
-    assert_eq!(git(&detached, &["rev-parse", "HEAD"]), commit);
-    assert_eq!(git(&detached, &["branch", "--show-current"]), "");
-    let named = f.base.join("their branch");
-    create(&named, Some("their-commit"), &commit).unwrap();
-    assert_eq!(git(&named, &["branch", "--show-current"]), "their-commit");
-    assert_eq!(git(&named, &["rev-parse", "HEAD"]), commit);
+    let opened = create(&commit).unwrap();
+    let folder = &opened
+        .catalog
+        .projects
+        .iter()
+        .find(|project| project.id == opened.project_id)
+        .unwrap()
+        .path;
+    let folder = Path::new(folder);
+    assert_eq!(git(folder, &["rev-parse", "HEAD"]), commit);
+    assert_eq!(git(folder, &["branch", "--show-current"]), "");
 
-    // A commit this repository lacks is refused before Git creates anything.
+    // A commit this repository lacks, or a name that is not a full commit name, is refused before
+    // Git creates anything.
     let missing = "f".repeat(40);
-    let refused = f.base.join("refused");
+    assert!(matches!(create(&missing), Err(WorkbenchError::Conflict(_))));
     assert!(matches!(
-        create(&refused, None, &missing),
-        Err(WorkbenchError::Conflict(_))
-    ));
-    assert!(!refused.exists());
-    assert!(matches!(
-        create(&refused, None, "main"),
+        create("main"),
         Err(WorkbenchError::InvalidInput(_))
     ));
 }

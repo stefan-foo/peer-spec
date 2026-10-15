@@ -38,7 +38,7 @@ pub(crate) use self::disclosure::wire_id;
 use self::authority::{Access, ShareAuthority, ensure_member, wall_clock_ms};
 use self::log::SessionView;
 use super::activity::{self, Known, RunActivities, Turn};
-use super::code_context::{self, CodeWatch, CommitFacts, PresentPerson};
+use super::code_context::{self, CodeWatch, CommitFacts, FailureLog, PresentPerson};
 use super::discovery::{
     Advertisement, AdvertisingHandle, DisplayIdentity, InterfacePolicy, JoinModeHint, SessionLabel,
 };
@@ -970,62 +970,35 @@ impl Workbench {
         let core = Arc::downgrade(&self.core);
         let weak = Arc::downgrade(share);
         let specification_id = specification_id.to_owned();
-        let mut failure: Option<String> = None;
-        let mut local_failure: Option<String> = None;
-        let mut count_failure: Option<String> = None;
+        let mut failure = FailureLog::new("share", "The code context could not be read");
+        let mut local_failure = FailureLog::new("share", "The checkouts could not be read");
+        let mut count_failure = FailureLog::new("share", "The commits could not be compared");
         CodeWatch::start(move |cancellation| {
             let (Some(core), Some(share)) = (core.upgrade(), weak.upgrade()) else {
                 return;
             };
-            let checkout =
-                match code_context::local_checkout_state(&core, &specification_id, cancellation) {
-                    Ok(state) => {
-                        failure = None;
-                        state
-                    }
-                    Err(_) if cancellation.is_cancelled() => return,
-                    Err(error) => {
-                        let message = error.to_string();
-                        if failure.as_ref() != Some(&message) {
-                            crate::diagnostics_log::warning(
-                                "share",
-                                format_args!("The code context could not be read: {message}"),
-                            );
-                            failure = Some(message);
-                        }
-                        None
-                    }
-                };
+            let read = code_context::local_checkout_state(&core, &specification_id, cancellation);
+            let checkout = match failure.check(read, cancellation) {
+                Some(state) => state,
+                None if cancellation.is_cancelled() => return,
+                None => None,
+            };
             let state = checkout.as_ref().map(RepositoryState::from);
             share.host.set_presence_repository(state.clone());
-            let local_changed = match code_context::host_local_code(
+            let read = code_context::host_local_code(
                 &core,
                 &specification_id,
                 checkout.as_ref(),
                 cancellation,
-            ) {
-                Ok(local) => {
-                    local_failure = None;
-                    share.local.set(local)
-                }
-                Err(_) if cancellation.is_cancelled() => return,
-                Err(error) => {
-                    let message = error.to_string();
-                    if local_failure.as_ref() != Some(&message) {
-                        crate::diagnostics_log::warning(
-                            "share",
-                            format_args!("The checkouts could not be read: {message}"),
-                        );
-                        local_failure = Some(message);
+            );
+            match local_failure.check(read, cancellation) {
+                Some(local) => {
+                    if share.local.set(local) {
+                        code_context::announce_code_changed(&core, &specification_id);
                     }
-                    false
                 }
-            };
-            if local_changed {
-                // Code context is re-read with the sharing (`useCodeContext`).
-                core.changes().publish(ChangeKind::ShareChanged {
-                    specification_id: specification_id.clone(),
-                });
+                None if cancellation.is_cancelled() => return,
+                None => {}
             }
             let presence = share.host.presence();
             let counted =
@@ -1039,27 +1012,8 @@ impl Workbench {
                             cancellation,
                         )
                     });
-            match counted {
-                Ok(found) => {
-                    count_failure = None;
-                    if found {
-                        // Code context is re-read with the sharing (`useCodeContext`).
-                        core.changes().publish(ChangeKind::ShareChanged {
-                            specification_id: specification_id.clone(),
-                        });
-                    }
-                }
-                Err(_) if cancellation.is_cancelled() => {}
-                Err(error) => {
-                    let message = error.to_string();
-                    if count_failure.as_ref() != Some(&message) {
-                        crate::diagnostics_log::warning(
-                            "share",
-                            format_args!("The commits could not be compared: {message}"),
-                        );
-                        count_failure = Some(message);
-                    }
-                }
+            if count_failure.check(counted, cancellation) == Some(true) {
+                code_context::announce_code_changed(&core, &specification_id);
             }
         })
     }

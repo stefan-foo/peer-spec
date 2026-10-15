@@ -88,7 +88,6 @@ const local: LocalCode = {
       project_id: "p",
       project_label: "Repo",
       root: "C:\\repo",
-      specification_changes: false,
       agent_running: false,
     },
   },

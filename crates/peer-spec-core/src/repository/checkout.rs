@@ -7,7 +7,7 @@
 //! each command bounded by Git's inspection time limit and by the caller's cancellation. Callers
 //! run it off the execution lanes.
 use super::policy::GitAccess;
-use super::process::Git;
+use super::process::{Git, RepositoryGit};
 use super::{Cancellation, WorkbenchError, enclosing_root, files};
 use std::path::{Path, PathBuf};
 
@@ -22,9 +22,35 @@ pub(crate) struct CheckoutState {
     pub head: Option<String>,
     /// Uncommitted changes, untracked files included, outside every specification root.
     pub outside_spec_changes: bool,
-    /// Uncommitted changes, untracked files included, inside a specification root: they never
-    /// count as different code, but a switch carries them along (or Git refuses it).
-    pub specification_changes: bool,
+}
+
+/// Git bound for passive inspection to the repository enclosing a folder, for several reads in a
+/// row: binding Git to a repository reads its configuration first, so the reads share one binding.
+pub(crate) struct RepositoryReader<'a> {
+    repository: RepositoryGit<'a>,
+    /// The canonical repository root.
+    root: &'a Path,
+}
+
+/// Runs `read` with Git bound for passive inspection to the repository enclosing `path`; `None`
+/// outside a Git repository.
+pub(crate) fn inspect_repository<T>(
+    data_directory: &Path,
+    path: &Path,
+    cancellation: &Cancellation,
+    read: impl FnOnce(&RepositoryReader<'_>) -> Result<T, WorkbenchError>,
+) -> Result<Option<T>, WorkbenchError> {
+    let (directory, _) = files::canonical_directory(path)?;
+    let Some(root) = enclosing_root(&directory)? else {
+        return Ok(None);
+    };
+    let git = Git::open(data_directory)?;
+    let repository = git.at(&root, GitAccess::Inspection, cancellation)?;
+    read(&RepositoryReader {
+        repository,
+        root: &root,
+    })
+    .map(Some)
 }
 
 /// Reads the code context of the repository enclosing `path`; `None` outside a Git repository.
@@ -36,38 +62,22 @@ pub(crate) fn checkout_state(
     specification_roots: &[PathBuf],
     cancellation: &Cancellation,
 ) -> Result<Option<CheckoutState>, WorkbenchError> {
-    let (directory, _) = files::canonical_directory(path)?;
-    let Some(root) = enclosing_root(&directory)? else {
-        return Ok(None);
-    };
-    let git = Git::open(data_directory)?;
-    let repository = git.at(&root, GitAccess::Inspection, cancellation)?;
-    let branch = repository.optional_text(
-        &["symbolic-ref", "--quiet", "--short", "HEAD"],
-        cancellation,
-    )?;
-    let head =
-        repository.optional_text(&["rev-parse", "--verify", "--quiet", "HEAD"], cancellation)?;
-    let status = repository.run(
-        &[
-            "status".into(),
-            "--porcelain=v1".into(),
-            "-z".into(),
-            "--untracked-files=all".into(),
-        ],
-        cancellation,
-    )?;
-    let excluded = relative_roots(&root, specification_roots);
-    let (inside, outside): (Vec<String>, Vec<String>) = changed_paths(&status)?
-        .into_iter()
-        .partition(|path| excluded.iter().any(|root| within(path, root)));
-    Ok(Some(CheckoutState {
-        root,
-        branch,
-        head,
-        outside_spec_changes: !outside.is_empty(),
-        specification_changes: !inside.is_empty(),
-    }))
+    inspect_repository(data_directory, path, cancellation, |reader| {
+        let repository = &reader.repository;
+        let branch = repository.optional_text(
+            &["symbolic-ref", "--quiet", "--short", "HEAD"],
+            cancellation,
+        )?;
+        let head = repository
+            .optional_text(&["rev-parse", "--verify", "--quiet", "HEAD"], cancellation)?;
+        let (_, outside) = reader.partition_changes(specification_roots, cancellation)?;
+        Ok(CheckoutState {
+            root: reader.root.to_path_buf(),
+            branch,
+            head,
+            outside_spec_changes: !outside.is_empty(),
+        })
+    })
 }
 
 /// The worktrees of the repository enclosing `path` as Git lists them (bare and prunable ones
@@ -78,29 +88,25 @@ pub(crate) fn repository_layout(
     path: &Path,
     cancellation: &Cancellation,
 ) -> Result<Option<RepositoryLayout>, WorkbenchError> {
-    let (directory, _) = files::canonical_directory(path)?;
-    let Some(root) = enclosing_root(&directory)? else {
-        return Ok(None);
-    };
-    let git = Git::open(data_directory)?;
-    let repository = git.at(&root, GitAccess::Inspection, cancellation)?;
-    let listed = repository.run(
-        &[
-            "worktree".into(),
-            "list".into(),
-            "--porcelain".into(),
-            "-z".into(),
-        ],
-        cancellation,
-    )?;
-    let worktrees = super::parse_worktrees(&listed)?
-        .into_iter()
-        .filter(|worktree| !worktree.bare && !worktree.prunable)
-        .collect();
-    Ok(Some(RepositoryLayout {
-        worktrees,
-        has_remote: !super::remotes(&repository, cancellation)?.is_empty(),
-    }))
+    inspect_repository(data_directory, path, cancellation, |reader| {
+        let listed = reader.repository.run(
+            &[
+                "worktree".into(),
+                "list".into(),
+                "--porcelain".into(),
+                "-z".into(),
+            ],
+            cancellation,
+        )?;
+        let worktrees = super::parse_worktrees(&listed)?
+            .into_iter()
+            .filter(|worktree| !worktree.bare && !worktree.prunable)
+            .collect();
+        Ok(RepositoryLayout {
+            worktrees,
+            has_remote: !super::remotes(&reader.repository, cancellation)?.is_empty(),
+        })
+    })
 }
 
 /// A repository's worktrees and remotes, read by [`repository_layout`].
@@ -138,66 +144,47 @@ pub(crate) fn switch_carry(
     target: &str,
     cancellation: &Cancellation,
 ) -> Result<Option<SwitchCarry>, WorkbenchError> {
-    let (directory, _) = files::canonical_directory(path)?;
-    let Some(root) = enclosing_root(&directory)? else {
-        return Ok(None);
-    };
-    let git = Git::open(data_directory)?;
-    let repository = git.at(&root, GitAccess::Inspection, cancellation)?;
-    super::require_commit(&repository, target, cancellation)?;
-    let status = repository.run(
-        &[
-            "status".into(),
-            "--porcelain=v1".into(),
-            "-z".into(),
-            "--untracked-files=all".into(),
-        ],
-        cancellation,
-    )?;
-    let excluded = relative_roots(&root, specification_roots);
-    let (inside, outside): (Vec<String>, Vec<String>) = changed_paths(&status)?
-        .into_iter()
-        .partition(|path| excluded.iter().any(|root| within(path, root)));
-    let mut inside = inside;
-    inside.sort();
-    inside.dedup();
-    let differing = if inside.is_empty() {
-        Vec::new()
-    } else {
-        // Literal pathspecs: a file name is never read as a pattern or a magic signature.
-        let mut args = vec![
-            "diff".to_owned(),
-            "--no-renames".into(),
-            "--name-only".into(),
-            "-z".into(),
-            "HEAD".into(),
-            target.into(),
-            "--".into(),
-        ];
-        args.extend(inside.iter().map(|path| format!(":(literal){path}")));
-        let listed = repository.run(&args, cancellation)?;
-        listed
-            .split(|byte| *byte == 0)
-            .filter(|field| !field.is_empty())
-            .map(|field| String::from_utf8_lossy(field).into_owned())
-            .collect::<Vec<_>>()
-    };
-    let conflicting: Vec<String> = inside
-        .iter()
-        .filter(|path| differing.contains(path))
-        .cloned()
-        .collect();
-    Ok(Some(SwitchCarry {
-        outside_changes: !outside.is_empty(),
-        carried: u32::try_from(inside.len() - conflicting.len()).unwrap_or(u32::MAX),
-        conflicting,
-    }))
+    inspect_repository(data_directory, path, cancellation, |reader| {
+        super::require_commit(&reader.repository, target, cancellation)?;
+        let (mut inside, outside) = reader.partition_changes(specification_roots, cancellation)?;
+        inside.sort();
+        inside.dedup();
+        // The comparison is limited to the uncommitted specification files, so each file it
+        // names is one of them.
+        let conflicting = if inside.is_empty() {
+            Vec::new()
+        } else {
+            // Literal pathspecs: a file name is never read as a pattern or a magic signature.
+            let mut args = vec![
+                "diff".to_owned(),
+                "--no-renames".into(),
+                "--name-only".into(),
+                "-z".into(),
+                "HEAD".into(),
+                target.into(),
+                "--".into(),
+            ];
+            args.extend(inside.iter().map(|path| format!(":(literal){path}")));
+            let listed = reader.repository.run(&args, cancellation)?;
+            listed
+                .split(|byte| *byte == 0)
+                .filter(|field| !field.is_empty())
+                .map(|field| String::from_utf8_lossy(field).into_owned())
+                .collect::<Vec<_>>()
+        };
+        Ok(SwitchCarry {
+            outside_changes: !outside.is_empty(),
+            carried: u32::try_from(inside.len().saturating_sub(conflicting.len()))
+                .unwrap_or(u32::MAX),
+            conflicting,
+        })
+    })
 }
 
 /// Whether the commit `ancestor` is an ancestor of (or equal to) `descendant` in `repository`,
 /// both full commit names it holds.
 pub(super) fn is_ancestor(
-    repository: &super::RepositoryGit,
+    repository: &RepositoryGit,
     ancestor: &str,
     descendant: &str,
     cancellation: &Cancellation,
@@ -218,72 +205,23 @@ pub(crate) fn repository_identity(
     path: &Path,
     cancellation: &Cancellation,
 ) -> Result<Option<(PathBuf, String)>, WorkbenchError> {
-    let (directory, _) = files::canonical_directory(path)?;
-    let Some(root) = enclosing_root(&directory)? else {
-        return Ok(None);
-    };
-    let git = Git::open(data_directory)?;
-    let repository = git.at(&root, GitAccess::Inspection, cancellation)?;
-    if repository
-        .optional_text(&["rev-parse", "--verify", "--quiet", "HEAD"], cancellation)?
-        .is_none()
-    {
-        return Ok(None);
-    }
-    let roots = repository.text(&["rev-list", "--max-parents=0", "HEAD"], cancellation)?;
-    Ok(roots
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .min()
-        .map(|identity| (root, identity.to_owned())))
-}
-
-/// How far the commit `head` is from the commit `base` in the repository enclosing `path`, as
-/// `(ahead, behind)`: the commits reachable only from `head`, and those reachable only from
-/// `base` (`git rev-list --left-right --count head...base`). Both are full commit names. `None`
-/// when the repository does not hold one of the commits, when the two histories share no commit,
-/// or outside a Git repository: Git cannot count, and nothing is guessed.
-pub(crate) fn commit_distance(
-    data_directory: &Path,
-    path: &Path,
-    head: &str,
-    base: &str,
-    cancellation: &Cancellation,
-) -> Result<Option<(u32, u32)>, WorkbenchError> {
-    let (directory, _) = files::canonical_directory(path)?;
-    let Some(root) = enclosing_root(&directory)? else {
-        return Ok(None);
-    };
-    let git = Git::open(data_directory)?;
-    let repository = git.at(&root, GitAccess::Inspection, cancellation)?;
-    for commit in [head, base] {
-        let object = format!("{commit}^{{commit}}");
+    let found = inspect_repository(data_directory, path, cancellation, |reader| {
+        let repository = &reader.repository;
         if repository
-            .optional_text(&["rev-parse", "--verify", "--quiet", &object], cancellation)?
+            .optional_text(&["rev-parse", "--verify", "--quiet", "HEAD"], cancellation)?
             .is_none()
         {
             return Ok(None);
         }
-    }
-    if repository
-        .optional_text(&["merge-base", head, base], cancellation)?
-        .is_none()
-    {
-        return Ok(None);
-    }
-    let range = format!("{head}...{base}");
-    let counts = repository.text(
-        &["rev-list", "--left-right", "--count", &range],
-        cancellation,
-    )?;
-    let invalid =
-        || WorkbenchError::InvalidEncoding("Git returned an invalid commit count.".into());
-    let mut fields = counts.split_whitespace().map(str::parse::<u32>);
-    match (fields.next(), fields.next(), fields.next()) {
-        (Some(Ok(ahead)), Some(Ok(behind)), None) => Ok(Some((ahead, behind))),
-        _ => Err(invalid()),
-    }
+        let roots = repository.text(&["rev-list", "--max-parents=0", "HEAD"], cancellation)?;
+        Ok(roots
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .min()
+            .map(|identity| (reader.root.to_path_buf(), identity.to_owned())))
+    })?;
+    Ok(found.flatten())
 }
 
 /// What a repository knows about another checkout's HEAD, read without network.
@@ -299,57 +237,108 @@ pub(crate) struct HeadPresence {
     pub on_remote: Option<bool>,
 }
 
-/// What the repository enclosing `path` knows about each of `heads` (a full commit name and the
-/// branch it was checked out on, `None` when detached), in order; `None` outside a Git
-/// repository. Reads refs and objects only: whether a branch is pushed is as of the last fetch.
-pub(crate) fn head_presence(
-    data_directory: &Path,
-    path: &Path,
-    heads: &[(&str, Option<&str>)],
-    cancellation: &Cancellation,
-) -> Result<Option<Vec<HeadPresence>>, WorkbenchError> {
-    let (directory, _) = files::canonical_directory(path)?;
-    let Some(root) = enclosing_root(&directory)? else {
-        return Ok(None);
-    };
-    let git = Git::open(data_directory)?;
-    let repository = git.at(&root, GitAccess::Inspection, cancellation)?;
-    let remotes = super::remotes(&repository, cancellation)?;
-    let mut found = Vec::with_capacity(heads.len());
-    for (head, branch) in heads {
-        let present = super::resolve_commit(&repository, head, cancellation)?;
-        let branch = branch.filter(|name| super::branch_name(name));
-        let on_remote = match branch {
-            None => None,
-            Some(_) if remotes.is_empty() => None,
-            // A commit the repository lacks is on none of its remote-tracking branches.
-            Some(_) if !present => Some(false),
-            Some(branch) => {
-                let candidates: Vec<String> = remotes
-                    .iter()
-                    .map(|remote| format!("refs/remotes/{remote}/{branch}"))
-                    .collect();
-                let mut args = vec![
-                    "for-each-ref".to_owned(),
-                    "--format=%(refname)".into(),
-                    format!("--contains={head}"),
-                ];
-                args.extend(candidates.iter().cloned());
-                let bytes = repository.run(&args, cancellation)?;
-                let text = String::from_utf8_lossy(&bytes);
-                Some(
-                    text.lines()
-                        .any(|reference| candidates.iter().any(|asked| asked == reference)),
-                )
-            }
-        };
-        found.push(HeadPresence {
-            present,
-            has_remote: !remotes.is_empty(),
-            on_remote,
-        });
+impl RepositoryReader<'_> {
+    /// How far the commit `head` is from the commit `base`, as `(ahead, behind)`: the commits
+    /// reachable only from `head`, and those reachable only from `base` (`git rev-list
+    /// --left-right --count head...base`). Both are full commit names the repository holds, as
+    /// [`Self::head_presence`] tells; Git fails on one it lacks. `None` when the two histories
+    /// share no commit: Git cannot count, and nothing is guessed.
+    pub(crate) fn commit_distance(
+        &self,
+        head: &str,
+        base: &str,
+        cancellation: &Cancellation,
+    ) -> Result<Option<(u32, u32)>, WorkbenchError> {
+        if self
+            .repository
+            .optional_text(&["merge-base", head, base], cancellation)?
+            .is_none()
+        {
+            return Ok(None);
+        }
+        let range = format!("{head}...{base}");
+        let counts = self.repository.text(
+            &["rev-list", "--left-right", "--count", &range],
+            cancellation,
+        )?;
+        let invalid =
+            || WorkbenchError::InvalidEncoding("Git returned an invalid commit count.".into());
+        let mut fields = counts.split_whitespace().map(str::parse::<u32>);
+        match (fields.next(), fields.next(), fields.next()) {
+            (Some(Ok(ahead)), Some(Ok(behind)), None) => Ok(Some((ahead, behind))),
+            _ => Err(invalid()),
+        }
     }
-    Ok(Some(found))
+
+    /// What the repository knows about each of `heads` (a full commit name and the branch it was
+    /// checked out on, `None` when detached), in order. Reads refs and objects only: whether a
+    /// branch is pushed is as of the last fetch.
+    pub(crate) fn head_presence(
+        &self,
+        heads: &[(&str, Option<&str>)],
+        cancellation: &Cancellation,
+    ) -> Result<Vec<HeadPresence>, WorkbenchError> {
+        let repository = &self.repository;
+        let remotes = super::remotes(repository, cancellation)?;
+        let mut found = Vec::with_capacity(heads.len());
+        for (head, branch) in heads {
+            let present = super::resolve_commit(repository, head, cancellation)?;
+            let branch = branch.filter(|name| super::branch_name(name));
+            let on_remote = match branch {
+                None => None,
+                Some(_) if remotes.is_empty() => None,
+                // A commit the repository lacks is on none of its remote-tracking branches.
+                Some(_) if !present => Some(false),
+                Some(branch) => {
+                    let candidates: Vec<String> = remotes
+                        .iter()
+                        .map(|remote| format!("refs/remotes/{remote}/{branch}"))
+                        .collect();
+                    let mut args = vec![
+                        "for-each-ref".to_owned(),
+                        "--format=%(refname)".into(),
+                        format!("--contains={head}"),
+                    ];
+                    args.extend(candidates.iter().cloned());
+                    let bytes = repository.run(&args, cancellation)?;
+                    let text = String::from_utf8_lossy(&bytes);
+                    Some(
+                        text.lines()
+                            .any(|reference| candidates.iter().any(|asked| asked == reference)),
+                    )
+                }
+            };
+            found.push(HeadPresence {
+                present,
+                has_remote: !remotes.is_empty(),
+                on_remote,
+            });
+        }
+        Ok(found)
+    }
+
+    /// The uncommitted changes (`git status`, untracked files included) as repository-relative
+    /// paths, split into those inside `specification_roots` (absolute folders; those outside the
+    /// repository are ignored) and those outside them.
+    fn partition_changes(
+        &self,
+        specification_roots: &[PathBuf],
+        cancellation: &Cancellation,
+    ) -> Result<(Vec<String>, Vec<String>), WorkbenchError> {
+        let status = self.repository.run(
+            &[
+                "status".into(),
+                "--porcelain=v1".into(),
+                "-z".into(),
+                "--untracked-files=all".into(),
+            ],
+            cancellation,
+        )?;
+        let excluded = relative_roots(self.root, specification_roots);
+        Ok(changed_paths(&status)?
+            .into_iter()
+            .partition(|path| excluded.iter().any(|root| within(path, root))))
+    }
 }
 
 /// The specification roots inside `root`, as `/`-separated repository-relative prefixes (the

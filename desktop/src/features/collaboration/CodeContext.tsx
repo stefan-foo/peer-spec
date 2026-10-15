@@ -19,14 +19,17 @@ import { setProjectTrust } from "../../ipc/projects";
 import { checkoutLabel, codeContextExplanation, divergenceText } from "./codeContextModel";
 import {
   type CheckoutFix,
-  checkoutFixes,
+  fixAction,
+  fixesFor,
   matchLabel,
   matchPlan,
+  type MatchRoute,
   missingReason,
   offersMatch,
+  optionActions,
 } from "./matchVersionModel";
 import { type MatchConfirmation, matchVersion, useMatchVersion } from "./matchVersionStore";
-import { type MatchJob, MatchVersionFlow } from "./MatchVersionFlow";
+import { MatchVersionFlow } from "./MatchVersionFlow";
 import { usePresence } from "./usePresence";
 import { useCodeContext, useSharing } from "./useSharing";
 
@@ -71,7 +74,7 @@ function MatchAction({
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const plan = matchPlan(host, context.you, context.local);
-  const start = (route: Parameters<typeof matchVersion.start>[0]["route"]) => {
+  const start = (route: MatchRoute) => {
     matchVersion.start({ specificationId, person: host, route, you: context.you, local: context.local });
   };
   const fix = (chosen: CheckoutFix) => {
@@ -86,23 +89,7 @@ function MatchAction({
       });
   };
   const actions: MenuAction[] =
-    plan.options.length > 0
-      ? plan.options.map((option) => ({
-          id: option.route.kind,
-          label: option.label,
-          disabled: option.disabled,
-          title: option.title ?? undefined,
-          onSelect: () => {
-            start(option.route);
-          },
-        }))
-      : plan.fixes.map((chosen) => ({
-          id: `${chosen.kind}:${chosen.label}`,
-          label: chosen.label,
-          onSelect: () => {
-            fix(chosen);
-          },
-        }));
+    plan.options.length > 0 ? optionActions(plan, start) : plan.fixes.map((chosen) => fixAction(chosen, fix));
   const single = plan.options.length === 0 && plan.fixes.length === 1 ? plan.fixes[0] : undefined;
   const choose = plan.options.length === 0 && plan.fixes.length > 1;
   const label = single?.label ?? (choose ? "Choose your checkout" : matchLabel(host));
@@ -225,12 +212,7 @@ export function CodeContextNotice({
   const { cache } = useWorkbenchData();
   const [dismissed, setDismissed] = useState<string | null>(null);
 
-  const job: MatchJob | null =
-    flow.request !== null
-      ? { kind: "match", request: flow.request }
-      : flow.back !== null
-        ? { kind: "back", ...flow.back }
-        : null;
+  const { job } = flow;
   const running = job !== null && (
     <MatchVersionFlow
       key={flow.serial}
@@ -239,7 +221,7 @@ export function CodeContextNotice({
         cache.refresh(entityKeys.catalog);
       }}
       onAlternative={() => {
-        if (flow.request !== null) matchVersion.start({ ...flow.request, route: { kind: "worktree" } });
+        if (job.kind === "match") matchVersion.start({ ...job.request, route: { kind: "worktree" } });
       }}
       onDone={matchVersion.finish}
     />
@@ -316,13 +298,9 @@ export function LinkedCheckoutFooter({
         setBusy(false);
       });
   };
-  const fixAction = (fix: CheckoutFix, separated = false): MenuItemAction => ({
-    id: `${fix.kind}:${fix.label}`,
-    label: fix.label,
+  const fixItem = (fix: CheckoutFix, separated = false): MenuItemAction => ({
+    ...fixAction(fix, act),
     separated,
-    onSelect: () => {
-      act(fix);
-    },
   });
   const add: CheckoutFix = { kind: "addProject", label: "Add your checkout…" };
   const actions: MenuItemAction[] = [];
@@ -346,13 +324,13 @@ export function LinkedCheckoutFooter({
           },
         });
       });
-    actions.push(fixAction(add, true));
+    actions.push(fixItem(add, true));
   } else {
     const reason = local?.checkout.Missing?.reason ?? "NotRead";
     title = missingReason(reason);
-    const fixes = local === null ? [] : checkoutFixes(local);
-    actions.push(...fixes.map((fix) => fixAction(fix)));
-    if (!fixes.some((fix) => fix.kind === "addProject")) actions.push(fixAction(add, fixes.length > 0));
+    const fixes = local === null ? [] : fixesFor(reason, local);
+    actions.push(...fixes.map((fix) => fixItem(fix)));
+    if (!fixes.some((fix) => fix.kind === "addProject")) actions.push(fixItem(add, fixes.length > 0));
   }
   const label = checkoutLabel(local, context?.you ?? null);
   return (

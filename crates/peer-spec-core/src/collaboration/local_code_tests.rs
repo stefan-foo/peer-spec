@@ -80,7 +80,6 @@ fn the_hosts_checkout_lists_its_worktrees_with_the_projects_opened_in_them() {
             project_id: fixture.project_id.clone(),
             project_label: "Repo".into(),
             root: canonical(&fixture.repo),
-            specification_changes: false,
             agent_running: false,
         }
     );
@@ -92,16 +91,6 @@ fn the_hosts_checkout_lists_its_worktrees_with_the_projects_opened_in_them() {
     );
     assert!(!local.has_remote);
     assert!(local.candidates.is_empty());
-
-    // Specification edits are reported apart from code changes.
-    std::fs::write(fixture.repo.join(".specs/plan/README.md"), "# Edited\n").unwrap();
-    assert!(matches!(
-        fixture.local().checkout,
-        LocalCheckout::Ready {
-            specification_changes: true,
-            ..
-        }
-    ));
 
     // Another worktree is listed, with the project opened in it once there is one.
     let other = fixture.root.join("other worktree");
