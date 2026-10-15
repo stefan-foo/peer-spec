@@ -42,12 +42,17 @@ export async function openShareDialog(window, title) {
   await window.waitForName(shareDialogName(title), { role: "dialog" });
 }
 
-/** The invite link the open Share dialog shows after Copy invite link. */
-export async function inviteLink(window) {
+/**
+ * The invite link the open Share dialog shows after Copy invite link. Each Copy creates a new
+ * invitation, but the dialog can first show the share's earlier link (bound to whoever used it):
+ * pass that link as `previous` to wait until the new one replaces it.
+ */
+export async function inviteLink(window, previous = null) {
   await window.clickByName("Copy invite link", { role: "button" });
-  const link = await window.waitUntil("the invite link to be shown", () =>
-    window.evaluate(`document.querySelector('input[aria-label="Invite link"]')?.value || null`),
-  );
+  const link = await window.waitUntil("the new invite link to be shown", async () => {
+    const value = await window.evaluate(`document.querySelector('input[aria-label="Invite link"]')?.value || null`);
+    return value !== previous ? value : null;
+  });
   if (typeof link !== "string" || link === "") throw new StepFailure("The Share dialog shows no invite link.");
   return link;
 }

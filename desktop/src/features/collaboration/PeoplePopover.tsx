@@ -56,6 +56,13 @@ export function PeoplePopover({
   useEffect(() => {
     popover.current?.focus();
   }, []);
+  // Admit and Decline remove their row with the focused button, which leaves the focus nowhere;
+  // it returns to the popover so that Escape still closes it.
+  useEffect(() => {
+    if (document.activeElement === null || document.activeElement === document.body) {
+      popover.current?.focus();
+    }
+  }, [share.pending]);
   // The requests are in the popover, so their toasts must not cover it.
   useEffect(() => peopleShown(specificationId), [peopleShown, specificationId]);
   const self = selfAvatar(
