@@ -79,8 +79,8 @@ export function sharingGroup(window) {
     return {
       avatars: [...group.querySelectorAll(".avatar")].map((avatar) => avatar.getAttribute("title")),
       buttons: [...group.querySelectorAll("button")].map((button) => button.getAttribute("aria-label") ?? button.textContent),
-      sharedBy: group.querySelector(".shared-by")?.textContent ?? null,
-      link: group.querySelector(".shared-by")?.dataset.link ?? null,
+      triggerLabel: group.querySelector("[data-guest-trigger]")?.getAttribute("aria-label") ?? null,
+      link: group.querySelector("[data-guest-trigger]")?.dataset.link ?? null,
       text: group.innerText,
     };
   })()`);

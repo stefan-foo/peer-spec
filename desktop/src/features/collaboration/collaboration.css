@@ -22,7 +22,7 @@
   line-height: 1;
   color: var(--person-on);
   background: var(--person);
-  border: 1px solid var(--color-toolbar);
+  border: 1px solid var(--avatar-ring, var(--color-toolbar));
   border-radius: var(--radius-round);
 }
 
@@ -37,10 +37,11 @@
   font-size: 10px;
   font-weight: 700;
   border: 0;
-  box-shadow: 0 0 0 2px var(--color-toolbar);
+  box-shadow: 0 0 0 2px var(--avatar-ring, var(--color-toolbar));
 }
 
-.avatar-row .avatar-anchor + .avatar-anchor {
+.avatar-row .avatar-anchor + .avatar-anchor,
+.avatar-row .avatar + .avatar {
   margin-inline-start: -5px;
 }
 
@@ -61,7 +62,7 @@ button.avatar[aria-expanded="true"] {
 .avatar-row button.avatar:hover,
 .avatar-row button.avatar[aria-expanded="true"] {
   box-shadow:
-    0 0 0 2px var(--color-toolbar),
+    0 0 0 2px var(--avatar-ring, var(--color-toolbar)),
     0 0 0 3px var(--color-control-border);
 }
 
@@ -117,7 +118,7 @@ button.avatar:focus-visible {
   width: 7px;
   height: 7px;
   background: var(--color-accent);
-  border: 1.5px solid var(--color-toolbar);
+  border: 1.5px solid var(--avatar-ring, var(--color-toolbar));
   border-radius: var(--radius-round);
 }
 
@@ -182,6 +183,7 @@ button.avatar:focus-visible {
 }
 
 .toolbar-group-sharing .ps-button[data-state="asking"],
+.toolbar-group-sharing .ps-button[data-state="reconnect"],
 .share-split[data-attention] .ps-menu-button > .ps-button {
   color: var(--color-accent);
   background: var(--color-accent-soft);
@@ -402,51 +404,91 @@ button.avatar:focus-visible {
   border-radius: var(--radius-round);
 }
 
-/* "Shared by Alex  Connected": who shares the specification and the state of the link. */
-.shared-by {
-  display: inline-flex;
+/*
+ * The joined specification's trigger, a small Button: the host, the link state while it is not Connected,
+ * and the other people as the title bar's avatar row. The avatars inside are decorative; the button's label
+ * names them.
+ */
+.ps-button[data-guest-trigger] {
+  --avatar-ring: var(--color-control);
+
+  /* Unlike other buttons it gives way (the host's label ellipsizes) before the title bar overflows. */
   flex: 0 1 auto;
-  gap: var(--space-2);
-  align-items: center;
   min-width: 0;
-  font-size: var(--font-size-callout);
-  color: var(--color-text-secondary);
-  white-space: nowrap;
+  padding: 0 var(--space-3) 0 var(--space-1);
 }
 
-.shared-by-text {
+.ps-button[data-guest-trigger][aria-expanded="true"] {
+  border-color: var(--color-accent);
+}
+
+.ps-button[data-guest-trigger] .avatar {
+  width: 18px;
+  height: 18px;
+}
+
+.guest-trigger-name {
   min-width: 0;
   max-width: 12rem;
   padding-block: var(--clip-bleed);
   margin-block: calc(-1 * var(--clip-bleed));
   overflow: hidden;
-  color: var(--color-text);
   text-overflow: ellipsis;
 }
 
-.shared-by-dot {
+.guest-trigger-state {
+  display: inline-flex;
+  gap: var(--space-2);
+  align-items: center;
+  height: 16px;
+  padding: 0 var(--space-2);
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-regular);
+  color: var(--color-text-secondary);
+  background: color-mix(in srgb, var(--link-tone, transparent) 16%, transparent);
+  border-radius: var(--radius-pill);
+}
+
+.guest-trigger-dot {
   flex: 0 0 auto;
-  width: 7px;
-  height: 7px;
-  background: var(--color-accent);
+  width: 6px;
+  height: 6px;
+  background: var(--link-tone, transparent);
   border-radius: var(--radius-round);
 }
 
-/* A healthy link needs no mark; the dot shows only while the link is not connected. */
-.shared-by[data-link="Connected"] .shared-by-dot {
-  display: none;
+/* A link that is trying or stopped is tinted like a warning; a left or ended share is only grey. */
+.ps-button[data-guest-trigger]:is(
+    [data-link="Connecting"],
+    [data-link="Reconnecting"],
+    [data-link="Paused"]
+  ) {
+  --link-tone: var(--color-warning);
 }
 
-.shared-by[data-link="Reconnecting"] .shared-by-dot,
-.shared-by[data-link="Connecting"] .shared-by-dot {
-  background: var(--color-warning);
-}
-
-.shared-by[data-link="Paused"] .shared-by-dot,
-.shared-by[data-link="Left"] .shared-by-dot,
-.shared-by[data-link="Ended"] .shared-by-dot {
-  background: transparent;
+.ps-button[data-guest-trigger]:is([data-link="Left"], [data-link="Ended"]) .guest-trigger-dot {
   box-shadow: inset 0 0 0 1.5px var(--color-text-secondary);
+}
+
+/* The guest popover: the people popover's surface with the host, the link state and the actions. */
+.guest-popover-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.guest-popover-note {
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+}
+
+.guest-popover-actions {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  justify-content: flex-end;
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-separator);
 }
 
 /* The Share and Join dialogs. */
