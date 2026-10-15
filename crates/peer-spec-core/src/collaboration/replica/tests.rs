@@ -1175,6 +1175,65 @@ fn a_linked_checkout_goes_through_the_project_trust_gate() {
     let _ = std::fs::remove_dir_all(&checkouts);
 }
 
+/// A guest acts on another person's code in the checkout they linked (D16), through the project
+/// the link recorded and its trust (D39); without a usable link nothing is offered.
+#[test]
+fn a_guest_acts_on_another_persons_code_only_in_the_trusted_checkout_they_linked() {
+    use crate::collaboration::person_code::{CheckoutUnavailable, SharedCheckout};
+    use crate::test_support::git;
+    let checkouts = crate::test_support::non_repository_temp_dir()
+        .join(format!("peer-guest-code-{}", uuid::Uuid::new_v4()));
+    let same = checkouts.join("same");
+    let identity = git::repository(&same, &[(".specs/plan/README.md", "# Plan\n")]);
+    let mut replica = Replica::new("editor");
+    let specification_id = replica.joined_sharing(Some(identity));
+    let app = &replica.app;
+    let checkout = || {
+        app.shared_checkout(
+            &specification_id,
+            Some("feature/x"),
+            &crate::Cancellation::new(),
+        )
+        .unwrap()
+    };
+    let unavailable = |reason| SharedCheckout::Unavailable { reason };
+
+    assert_eq!(
+        checkout(),
+        unavailable(CheckoutUnavailable::NoLinkedCheckout)
+    );
+    let project_id = app
+        .add_project(same.to_str().unwrap(), "Same", ProjectTrust::Trusted)
+        .unwrap()
+        .project_id;
+    app.link_replica_checkout(&specification_id, same.to_str().unwrap())
+        .unwrap();
+    assert_eq!(
+        checkout(),
+        SharedCheckout::Ready {
+            project_id: project_id.clone(),
+            has_remote: false,
+            switch_blocker: None,
+        }
+    );
+    app.set_project_trust(&project_id, ProjectTrust::Untrusted)
+        .unwrap();
+    assert_eq!(checkout(), unavailable(CheckoutUnavailable::Untrusted));
+
+    // A link that names no project (before schema 26) must be made again.
+    app.writer()
+        .unwrap()
+        .store
+        .connection
+        .execute(
+            "UPDATE replica_checkouts SET project_id=NULL WHERE specification_id=?1",
+            [&specification_id],
+        )
+        .unwrap();
+    assert_eq!(checkout(), unavailable(CheckoutUnavailable::RelinkCheckout));
+    let _ = std::fs::remove_dir_all(&checkouts);
+}
+
 /// Projects of the same repository are suggested by repository root; others are not.
 #[test]
 fn projects_of_the_hosts_repository_are_suggested() {

@@ -17,12 +17,18 @@ import type {
  * holds no Git rule of its own.
  */
 
-/** What the menu knows about this device's checkout, read when the menu opens. */
+/**
+ * What the menu knows about this device's checkout, read when the menu opens; `noRepository` on a
+ * guest whose host shares no repository, so no checkout can be linked.
+ */
 export type CheckoutRead =
-  { kind: "reading" } | { kind: "read"; checkout: SharedCheckout } | { kind: "failed"; message: string };
+  | { kind: "reading" }
+  | { kind: "read"; checkout: SharedCheckout }
+  | { kind: "failed"; message: string }
+  | { kind: "noRepository" };
 
-/** What an entry of the menu does. */
-export type PersonCodeAction = "open" | "switch" | "copyBranch" | "copyCommit";
+/** What an entry of the menu does; `link` links the guest's checkout (the sidebar footer's Choose folder…). */
+export type PersonCodeAction = "open" | "switch" | "copyBranch" | "copyCommit" | "link";
 
 /** One entry of a person's code menu. */
 export interface PersonCodeItem {
@@ -49,6 +55,10 @@ export function unavailableReason(reason: CheckoutUnavailable): string {
       return "Your project isn't in a Git repository";
     case "Untrusted":
       return "Trust your project to use Git with it";
+    case "NoLinkedCheckout":
+      return "Link your checkout first";
+    case "RelinkCheckout":
+      return "Link your checkout again";
   }
 }
 
@@ -78,6 +88,7 @@ export interface ReadyCheckout {
 function readyCheckout(read: CheckoutRead): ReadyCheckout | string {
   if (read.kind === "reading") return "Checking your checkout…";
   if (read.kind === "failed") return read.message;
+  if (read.kind === "noRepository") return "The host shares no repository";
   const { checkout } = read;
   if ("Unavailable" in checkout) return unavailableReason(checkout.Unavailable.reason);
   return {
@@ -116,14 +127,39 @@ function unreachable(person: PersonContext, ready: ReadyCheckout): string | null
   return !ready.hasRemote && person.commit === "Missing" ? noRemote : null;
 }
 
+/** Why a guest's checkout must be linked before Open and Switch can work, or `null`. */
+function linkNeeded(read: CheckoutRead): CheckoutUnavailable | null {
+  if (read.kind !== "read" || !("Unavailable" in read.checkout)) return null;
+  const { reason } = read.checkout.Unavailable;
+  return reason === "NoLinkedCheckout" || reason === "RelinkCheckout" ? reason : null;
+}
+
 /**
  * The entries of `person`'s code menu with this device's checkout as `read` found it: Open in new
  * worktree (the safe default: it never touches the current checkout), Switch, and the two Copy
  * entries, which need nothing but the person's own branch and commit. Every unavailable entry
- * stays in place, disabled, with its reason as the tooltip.
+ * stays in place, disabled, with its reason as the tooltip. A guest whose checkout is not linked
+ * (or must be linked again) gets Link your checkout… in place of Open and Switch.
  */
 export function personCodeItems(person: PersonContext, read: CheckoutRead): PersonCodeItem[] {
-  const { branch, head } = person;
+  const link = linkNeeded(read);
+  return link === null
+    ? [...checkoutItems(person, read), ...copyItems(person)]
+    : [
+        {
+          action: "link",
+          label: "Link your checkout…",
+          disabled: false,
+          title: link === "RelinkCheckout" ? "Your linked checkout must be linked again" : null,
+          separated: false,
+        },
+        ...copyItems(person),
+      ];
+}
+
+/** Open and Switch, with this device's checkout as `read` found it. */
+function checkoutItems(person: PersonContext, read: CheckoutRead): PersonCodeItem[] {
+  const { branch } = person;
   const ready = readyCheckout(read);
   const openReason = typeof ready === "string" ? ready : unreachable(person, ready);
   const switchReason =
@@ -149,6 +185,12 @@ export function personCodeItems(person: PersonContext, read: CheckoutRead): Pers
       title: switchReason ?? caution,
       separated: false,
     },
+  ];
+}
+
+/** Copy branch name and Copy commit hash, which need nothing but the person's own branch and commit. */
+function copyItems({ branch, head }: PersonContext): PersonCodeItem[] {
+  return [
     {
       action: "copyBranch",
       label: "Copy branch name",

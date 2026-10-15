@@ -25,7 +25,8 @@ export interface PersonCodeChoice {
  * The "…" menu of another person's row in a shared specification: open their branch in a new
  * worktree, switch to it, copy the branch name or the full commit hash (`personCodeItems`). It
  * asks the core about this device's checkout (`shared_checkout`, Git metadata only) each time it
- * opens, never while it is closed, and nothing in it touches the network: only a chosen entry may,
+ * opens, never while it is closed, unless the caller already knows there is none (`known`: a guest
+ * without a linked checkout), and nothing in it touches the network: only a chosen entry may,
  * through the caller. Open is controlled, so the row can open it on a right-click too.
  */
 export function PersonCodeMenu({
@@ -33,6 +34,7 @@ export function PersonCodeMenu({
   person,
   name,
   open,
+  known,
   onOpenChange,
   onChoose,
 }: {
@@ -41,14 +43,17 @@ export function PersonCodeMenu({
   /** The person as the row names them, for the button's accessible name. */
   name: string;
   open: boolean;
+  /** This device's checkout when the caller knows it without reading, so the entries never change while shown. */
+  known?: CheckoutRead | undefined;
   onOpenChange: (open: boolean) => void;
   onChoose: (choice: PersonCodeChoice) => void;
 }): ReactElement {
   // The read of the current opening; a closed menu forgets it, so a reopened one reads again.
   const [read, setRead] = useState<CheckoutRead | null>(null);
   const { branch } = person;
+  const reads = known === undefined;
   useEffect(() => {
-    if (!open) return;
+    if (!open || !reads) return;
     let current = true;
     sharedCheckout(specificationId, branch).then(
       (checkout) => {
@@ -62,8 +67,8 @@ export function PersonCodeMenu({
       current = false;
       setRead(null);
     };
-  }, [open, specificationId, branch]);
-  const shown: CheckoutRead = read ?? { kind: "reading" };
+  }, [open, reads, specificationId, branch]);
+  const shown: CheckoutRead = known ?? read ?? { kind: "reading" };
   const actions: MenuAction[] = personCodeItems(person, shown).map((item) => ({
     id: item.action,
     label: item.label,
@@ -100,6 +105,7 @@ export function PersonCodeActions({
   person: PersonContext | null;
   name: string;
   open: boolean;
+  known?: CheckoutRead | undefined;
   onOpenChange: (open: boolean) => void;
   onChoose: (choice: PersonCodeChoice) => void;
 }): ReactElement {

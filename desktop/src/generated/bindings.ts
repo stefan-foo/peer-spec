@@ -588,7 +588,14 @@ export type CheckoutUnavailable =
 /**  The project is not in a Git repository. */
 "NotGit" | 
 /**  The project is not trusted, so network Git and checkouts are turned off for it (D39). */
-"Untrusted";
+"Untrusted" | 
+/**  A guest who has not linked their own checkout of the host's repository. */
+"NoLinkedCheckout" | 
+/**
+ *  The linked checkout must be linked again: it was linked before links recorded their
+ *  project, its project is no longer open, or its folder is no longer the one linked.
+ */
+"RelinkCheckout";
 
 /**  A folder the user chose in the native dialog. */
 export type ChosenFolder = {

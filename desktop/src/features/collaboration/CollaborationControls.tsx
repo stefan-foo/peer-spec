@@ -13,6 +13,7 @@ import type {
 } from "../../generated/bindings";
 import { leaveShare, reconnectShare, setHostOpenFile, setReplicaOpenFile } from "../../ipc/collaboration";
 import { describeFailure } from "../../ipc/host";
+import { chooseAndLinkCheckout } from "./CodeContext";
 import { firstChosenSpecification } from "../repositories/repositoryModel";
 import type { OpenedWorktree } from "../repositories/WorktreeCheckoutDialog";
 import { Avatar, type AvatarActions, AvatarRow } from "./Avatar";
@@ -64,9 +65,11 @@ const joinShortcut = commandShortcutLabel("join_specification");
  * so the single-user title bar is unchanged.
  *
  * Another person whose branch or commit is known has a code menu ({@link PersonCodeMenu}) in their
- * avatar's popover and their people row: Open ‹branch› in new worktree… and Switch to ‹branch› run
- * here ({@link PersonCheckoutFlow}), and Copy branch name and Copy commit hash write the clipboard.
- * A worktree that opens is shown like one opened from the Git dialog.
+ * avatar's popover and their people row (on a guest, in the popover's rows, acting on the linked
+ * checkout): Open ‹branch› in new worktree… and Switch to ‹branch› run here
+ * ({@link PersonCheckoutFlow}), Copy branch name and Copy commit hash write the clipboard, and a
+ * guest without a linked checkout links one. A worktree that opens is shown like one opened from
+ * the Git dialog.
  *
  * It also reports the file the person has open to the core for the others' avatars. That signal
  * is advisory: a failure to send it is shown as the avatar row's tooltip and nothing else stops.
@@ -144,6 +147,18 @@ export function CollaborationControls({
   // A code-menu choice: the Copy entries write the clipboard here; Open and Switch run the flow.
   const choosePersonCode = ({ action, person, checkout }: PersonCodeChoice) => {
     setActionFailure(null);
+    if (action === "link") {
+      if (specificationId === null) return;
+      chooseAndLinkCheckout(specificationId).then(
+        (linked) => {
+          if (linked) reload();
+        },
+        (error: unknown) => {
+          setActionFailure(`Could not link your checkout: ${describeFailure(error)}`);
+        },
+      );
+      return;
+    }
     if (action === "copyBranch" || action === "copyCommit") {
       const text = action === "copyBranch" ? person.branch : person.head;
       if (text === null) return;
@@ -205,6 +220,7 @@ export function CollaborationControls({
           avatarNote={openFileFailure}
           failure={actionFailure}
           onFailure={setActionFailure}
+          onPersonCode={choosePersonCode}
         />
         {flow}
       </div>
@@ -409,6 +425,7 @@ function GuestControls({
   avatarNote,
   failure,
   onFailure,
+  onPersonCode,
 }: {
   replica: ReplicaStatus;
   presence: PresenceStatus | null;
@@ -420,6 +437,7 @@ function GuestControls({
   avatarNote: string | null;
   failure: string | null;
   onFailure: (message: string | null) => void;
+  onPersonCode: (choice: PersonCodeChoice) => void;
 }): ReactElement {
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(false);
@@ -492,10 +510,12 @@ function GuestControls({
         <GuestSharePopover
           replica={replica}
           people={people}
+          context={context}
           busy={busy}
           anchor={trigger}
           onReconnect={reconnectNow}
           onLeave={leaveNow}
+          onPersonCode={onPersonCode}
           onClose={closePopover}
         />
       )}
