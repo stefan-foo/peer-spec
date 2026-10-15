@@ -1,10 +1,11 @@
-import { type ReactElement, useState } from "react";
+import { type ReactElement, useEffect, useState } from "react";
 
 import { Button } from "../../components";
 import type { Message } from "../../generated/bindings";
 import { approveAgentRequest, declineAgentRequest, steerAgentWithMessage } from "../../ipc/composer";
 import { describeFailure } from "../../ipc/host";
 import { approvedAsFollowUp, canSteerWith, pendingApprovals } from "./agentRequestModel";
+import { agentRequestText, messageText } from "./messageText";
 
 import "./agentRequestActions.css";
 
@@ -13,6 +14,47 @@ export interface AgentRequestOutcome {
   failure: string | null;
   notice: string | null;
 }
+
+/** A row's message text as the reader sees it, once the core located its mentions. */
+type Excerpt = { text: string } | { failure: string };
+
+/**
+ * The shown text of each row's message, keyed by message and version: a request for this reader's
+ * agent without its leading agent token ({@link agentRequestText}), any other message as the
+ * transcript shows it ({@link messageText}). Never the stored Markdown with its token links.
+ */
+function useExcerpts(
+  rows: ReadonlyArray<{ message: Message; asksAgent: boolean }>,
+): ReadonlyMap<string, Excerpt> {
+  const [excerpts, setExcerpts] = useState<ReadonlyMap<string, Excerpt>>(new Map());
+  const wanted = rows.map(({ message, asksAgent }) => ({
+    key: excerptKey(message),
+    body: message.body,
+    asksAgent,
+  }));
+  const wantedKey = JSON.stringify(wanted);
+  useEffect(() => {
+    let current = true;
+    const pending = JSON.parse(wantedKey) as typeof wanted;
+    void Promise.all(
+      pending.map(async ({ key, body, asksAgent }): Promise<[string, Excerpt]> => {
+        try {
+          return [key, { text: await (asksAgent ? agentRequestText(body) : messageText(body)) }];
+        } catch (error: unknown) {
+          return [key, { failure: describeFailure(error) }];
+        }
+      }),
+    ).then((entries) => {
+      if (current) setExcerpts(new Map(entries));
+    });
+    return () => {
+      current = false;
+    };
+  }, [wantedKey]);
+  return excerpts;
+}
+
+const excerptKey = (message: Message) => `${message.id}:${String(message.version)}`;
 
 /**
  * The owner's actions on other people's messages in a discussion, under its transcript (SPEC-018
@@ -37,6 +79,7 @@ export function AgentRequestActions({
   const [busy, setBusy] = useState<string | null>(null);
   const waiting = new Set(pendingApprovals(messages).map((message) => message.id));
   const rows = messages.filter((message) => waiting.has(message.id) || canSteerWith(message, steerableAfter));
+  const excerpts = useExcerpts(rows.map((message) => ({ message, asksAgent: waiting.has(message.id) })));
   if (rows.length === 0) return null;
 
   const run = (messageId: string, failed: string, action: () => Promise<AgentRequestOutcome>) => {
@@ -84,6 +127,7 @@ export function AgentRequestActions({
       {rows.map((message) => {
         const asksAgent = waiting.has(message.id);
         const edit = message.addressed?.action === "edit";
+        const excerpt = excerpts.get(excerptKey(message));
         return (
           <li key={message.id} className="discussion-agent-request">
             <span className="discussion-agent-request-who">
@@ -91,9 +135,17 @@ export function AgentRequestActions({
                 ? `${message.person.label} asked your agent${edit ? " to edit" : ""}`
                 : message.person.label}
             </span>
-            <span className="discussion-agent-request-excerpt" title={message.body}>
-              {message.body}
-            </span>
+            {excerpt === undefined ? (
+              <span className="discussion-agent-request-excerpt" />
+            ) : "text" in excerpt ? (
+              <span className="discussion-agent-request-excerpt" title={excerpt.text}>
+                {excerpt.text}
+              </span>
+            ) : (
+              <span className="discussion-agent-request-excerpt" title={excerpt.failure}>
+                The message text could not be shown.
+              </span>
+            )}
             <span className="discussion-agent-request-actions">
               {asksAgent && (
                 <>

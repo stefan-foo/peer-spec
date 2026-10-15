@@ -4,13 +4,23 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { click, mount, query } from "../../components/mountForTest";
 import type { Message, PersonRef } from "../../generated/bindings";
-import { approveAgentRequest, declineAgentRequest, steerAgentWithMessage } from "../../ipc/composer";
+import {
+  approveAgentRequest,
+  declineAgentRequest,
+  locatePeerTokens,
+  locateReferences,
+  locateSkillMentions,
+  steerAgentWithMessage,
+} from "../../ipc/composer";
 import { AgentRequestActions } from "./AgentRequestActions";
 
 vi.mock("../../ipc/composer", () => ({
   approveAgentRequest: vi.fn(),
   declineAgentRequest: vi.fn(),
   steerAgentWithMessage: vi.fn(),
+  locateSkillMentions: vi.fn(),
+  locatePeerTokens: vi.fn(),
+  locateReferences: vi.fn(),
 }));
 
 const self: PersonRef = { id: "self", label: "", is_self: true, pin: null };
@@ -41,6 +51,9 @@ const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve
 describe("the owner's actions under the transcript", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.mocked(locateSkillMentions).mockResolvedValue([]);
+    vi.mocked(locatePeerTokens).mockResolvedValue([]);
+    vi.mocked(locateReferences).mockResolvedValue([]);
   });
 
   function show(messages: Message[], steerableAfter: number | null) {
@@ -66,6 +79,30 @@ describe("the owner's actions under the transcript", () => {
     const { view } = show([message(1, true)], null);
     expect(buttons(view.container)).toEqual(["Decline", "Approve"]);
     expect(view.container.textContent).toContain("Jana asked your agent to edit");
+  });
+
+  it("shows the request as the reader sees it, without the token of your agent that the row already names", async () => {
+    const pin = "c".repeat(64);
+    const agent = `[@Alex's agent](peer-agent:${pin})`;
+    const reference = "[#REQ-012](peer-ref:requirement/REQ-012)";
+    const body = `${agent} please reword ${reference}`;
+    const at = (text: string) => ({
+      start_utf8: body.indexOf(text),
+      end_utf8: body.indexOf(text) + text.length,
+      start_utf16: body.indexOf(text),
+      end_utf16: body.indexOf(text) + text.length,
+    });
+    vi.mocked(locatePeerTokens).mockResolvedValue([
+      { kind: "agent", pin, label: "@agent", names_reader: true, person: self, ...at(agent) },
+    ]);
+    vi.mocked(locateReferences).mockResolvedValue([
+      { kind: "requirement", label: "#REQ-012", passage: null, ...at(reference) },
+    ]);
+    const { view } = show([{ ...message(1, true), body }], null);
+    await settle();
+    const excerpt = query(view.container, ".discussion-agent-request-excerpt");
+    expect(excerpt.textContent).toBe("please reword #REQ-012");
+    expect(view.container.innerHTML).not.toContain("](peer-");
   });
 
   it("approves once, then reads the discussion again", async () => {
