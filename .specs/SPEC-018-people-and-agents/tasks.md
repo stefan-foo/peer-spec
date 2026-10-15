@@ -713,6 +713,25 @@ Core part done 2026-10-15 (closes the missing core pieces 1 to 4 above):
   checks are as for T4 above (`changeCardModel.test.ts` and the section test in `SuggestionCard.test.ts`).
 - Not run: e2e, a visual check of the card in the rebuilt app, macOS suites.
 
+Refinement 2026-10-15 (matches the approved mockup `desktop/design/people-and-agents/index.html`, 5A; desktop only):
+
+- The card has one header line (`requirements.md · REQ-002 Show common elements`: the section truncates with an
+  ellipsis and has the heading path as its tooltip, `+n −m` at the end) and one action row: Accept (primary; the
+  single-suggestion wording, not "Accept all"), Reject, Refresh only while the core blocks accepting for want of a current
+  preview (`needsRefresh`: `accept_all` blocked with `NoCurrentPreview`), then the quiet Show in document and
+  Open in review at the end. The decisions are still `DecisionButtons` (`inline` layout; the full review's footer is
+  unchanged) and still follow `may_decide` and `ProposalDecisions`. Show in document is an icon button (tooltip and
+  accessible name "Show in document"): the four labelled buttons are about 330 px wide and the discussion panel's
+  card has 290 px, so with all four labels the row clipped Accept at the panel's default width.
+- Not replicated: the guest's change card. The host's proposal does not reach a replica, so a Commenter's thread shows no
+  card at all (SPEC-009 D14 gap), pending the user's decision; the Commenter's card stays unverified.
+- Fixed: a discussion's provisional title taken from its draft is disclosed to guests (6f27b15b), so the guest's list
+  row names the host's discussion as the host sees it.
+- Validated: vitest `src/features/review src/features/discussions` (166 passed; new `SuggestionCard.test.ts` cases for
+  the single row and the Refresh rule), `npm run typecheck`, eslint and prettier on the changed files; e2e
+  `people-change-card` (asserts one header line, one action row, Accept and Reject first, no Refresh for a fresh
+  proposal, no clipped button; screenshots light and dark).
+
 ### T11 — `#` references (L)
 
 Owner: the new `references.rs` (codec, resolve, rank) beside `skill_mentions.rs`, the composer completion source,
@@ -797,6 +816,12 @@ Passage references, 2026-10-15 (D19, design §10; no schema, wire-capability or 
   regeneration (`desktop/src/generated/bindings.ts` was edited by hand to match what specta will
   generate), the rebuilt app, e2e and macOS suites.
 
+Scroll result 2026-10-15: `people-references` measures the reader's scroller (`main.reader .content-surface-scroller`,
+1200 x 460 px): a click on the `#` chip opens `requirements.md` with the REQ-002 heading 2 px below the top (scrolled
+372 px; the scenario accepts 24 px above to 120 px below). The earlier "not scrolled to the heading" note no longer
+holds. `document-links` also follows a link to a document of another specification (it opens in the reader) and checks
+that a link outside the specification folder reaches the host's `open_reference` with `../../README.md#L1`.
+
 ### T12 — Documentation and end-to-end pass (S, repeated)
 
 - After each user-visible task, update `docs/features/collaboration.md` and `docs/features/discussions.md` with the
@@ -816,8 +841,7 @@ Passage references, 2026-10-15 (D19, design §10; no schema, wire-capability or 
   the people popover keeps the focus after Admit or Decline; the composer's end controls and the agent request
   actions wrap as one group in a narrow panel instead of clipping at 1200 px.
 - Not verified: the Commenter's thread shows no change card at all (the host's proposal does not reach a replica), so
-  the Commenter's card was not compared; the guest's row of an Edit discussion shows the request text, not the
-  host's title; the reader is not scrolled to a `#` reference's heading (not claimed by the documentation);
+  the Commenter's card was not compared (the guest's row of the Edit discussion now shows the host's title, 6f27b15b);
   macOS (no Apple host).
 
 ## Requirement coverage
