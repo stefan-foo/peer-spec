@@ -475,6 +475,23 @@
   margin-inline-start: -6px;
 }
 
+/* Present in the specification now: the title-bar avatars' connected dot. */
+.thread-participant[data-connected] {
+  position: relative;
+}
+
+.thread-participant[data-connected]::after {
+  content: "";
+  position: absolute;
+  inset-inline-end: -2px;
+  inset-block-end: -2px;
+  width: 7px;
+  height: 7px;
+  background: var(--color-accent);
+  border: 1.5px solid var(--color-content);
+  border-radius: var(--radius-round);
+}
+
 .discussion-title {
   min-width: 0;
   margin: 0;

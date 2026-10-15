@@ -19,6 +19,13 @@ import { ShareDialog } from "./ShareDialog";
 
 vi.mock("../../app/useEntityRevision", () => ({ useEntityRevision: () => 0 }));
 vi.mock("../../app/useSettingsChanged", () => ({ useSettingsRevision: () => 0 }));
+// Ben is present: who is connected comes from presence, not from the share (SPEC-018 §7.7).
+vi.mock("./usePresence", () => ({
+  usePresence: () => ({
+    version: 1,
+    people: [{ pin: "p".repeat(64), is_self: false, is_host: false, open_file: null, repository: null }],
+  }),
+}));
 vi.mock("../../ipc/host", () => ({
   hasHost: () => true,
   describeFailure: (error: unknown) => String(error),
@@ -103,19 +110,26 @@ describe("the Share dialog of a shared specification", () => {
     view.unmount();
   });
 
-  it("allows Admit only after the code was shown, then admits with the chosen role", async () => {
-    vi.mocked(showShareCode).mockResolvedValue("123 456");
+  it("shows a Secured request's code in the request and allows Admit only once it shows", async () => {
+    let resolveCode: (code: string) => void = () => undefined;
+    vi.mocked(showShareCode).mockReturnValue(
+      new Promise((resolve) => {
+        resolveCode = resolve;
+      }),
+    );
     vi.mocked(admitShareRequest).mockResolvedValue(active);
     const view = mount(h(ShareDialog, { specification, onClose: vi.fn() }));
     await settle();
     expect(view.container.textContent).toContain("Not the device you know as Anna");
+    expect(showShareCode).toHaveBeenCalledExactlyOnceWith("s1", 7);
     expect(buttonNamed(view.container, "Admit").disabled).toBe(true);
 
-    click(buttonNamed(view.container, "Show code"));
-    await settle();
-    expect(showShareCode).toHaveBeenCalledExactlyOnceWith("s1", 7);
+    await act(async () => {
+      resolveCode("123 456");
+      await Promise.resolve();
+    });
     expect(view.container.textContent).toContain("123 456");
-    expect(view.container.textContent).toContain("Do these codes match?");
+    expect(view.container.textContent).toContain("Check Anna sees");
     expect(buttonNamed(view.container, "Admit").disabled).toBe(false);
 
     click(buttonNamed(view.container, "Admit"));
