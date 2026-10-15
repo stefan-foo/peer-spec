@@ -1,4 +1,4 @@
-import { type ReactElement, type RefObject, useEffect, useId, useRef, useState } from "react";
+import { type ReactElement, type RefObject, useEffect, useId, useRef } from "react";
 import { createPortal } from "react-dom";
 
 import { Button } from "../../components";
@@ -15,7 +15,7 @@ import {
   linkLabel,
   replicaRoleLabel,
 } from "./collaborationModel";
-import { hasPersonCode, type PersonCodeChoice, PersonCodeActions } from "./PersonCodeMenu";
+import { type PersonCodeChoice, PersonCodeActions, usePersonCodeMenu } from "./PersonCodeMenu";
 
 import "./collaboration.css";
 
@@ -53,8 +53,8 @@ export function GuestSharePopover({
 }): ReactElement {
   const popover = useRef<HTMLDivElement>(null);
   const titleId = useId();
-  // The person whose code menu is open (by key), from its button or a right-click on the row.
-  const [menuFor, setMenuFor] = useState<string | null>(null);
+  // The people's code menus, by key.
+  const codeMenu = usePersonCodeMenu();
   useDismissOnOutsidePress(true, popover, anchor, onClose);
   useAnchoredOverlay(true, popover, anchor, "end", 6);
   // Opened by an explicit action (the trigger), so it takes the focus.
@@ -97,16 +97,9 @@ export function GuestSharePopover({
         <ul className="share-people">
           {people.map((person) => {
             const code = person.isSelf ? null : personFor(context, person);
+            const menu = codeMenu(person.key, code);
             return (
-              <li
-                key={person.key}
-                className="share-person"
-                onContextMenu={(event) => {
-                  if (code === null || !hasPersonCode(code)) return;
-                  event.preventDefault();
-                  setMenuFor(person.key);
-                }}
-              >
+              <li key={person.key} className="share-person" onContextMenu={menu.onContextMenu}>
                 <Avatar entry={person} />
                 <span className="share-person-name">
                   {avatarName(person)}
@@ -119,10 +112,8 @@ export function GuestSharePopover({
                   person={code}
                   context={context}
                   name={person.name}
-                  open={menuFor === person.key}
-                  onOpenChange={(open) => {
-                    setMenuFor(open ? person.key : null);
-                  }}
+                  open={menu.open}
+                  onOpenChange={menu.onOpenChange}
                   onChoose={(choice) => {
                     choose(() => {
                       onPersonCode(choice);

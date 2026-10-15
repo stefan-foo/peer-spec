@@ -1527,15 +1527,20 @@ impl Workbench {
         specification_ids: &[String],
         connection: &Connection,
     ) -> Result<bool, WorkbenchError> {
-        for id in specification_ids {
-            let reserved: bool = connection.query_row(
-                "SELECT EXISTS(SELECT 1 FROM agent_reservations WHERE specification_id=?1)",
-                [id],
-                |row| row.get(0),
-            )?;
-            if reserved {
-                return Ok(true);
-            }
+        if specification_ids.is_empty() {
+            return Ok(false);
+        }
+        // One read of the few reserved specifications, however many are asked about.
+        let reserved: Vec<Option<String>> = connection
+            .prepare_cached("SELECT DISTINCT specification_id FROM agent_reservations")?
+            .query_map([], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
+        if reserved
+            .iter()
+            .flatten()
+            .any(|id| specification_ids.contains(id))
+        {
+            return Ok(true);
         }
         let active = recover_lock(&self.agents.active);
         Ok(active.values().any(|r| {

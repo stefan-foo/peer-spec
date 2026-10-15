@@ -130,7 +130,6 @@ describe("code context wording", () => {
           project_id: "p",
           project_label: "Repo",
           root: "C:/work/repo",
-          specification_changes: false,
           agent_running: false,
         },
       },
@@ -145,6 +144,7 @@ describe("code context wording", () => {
     expect(checkoutLabel(ready, person({ branch: null }))).toBe("Detached · abc1234");
     expect(checkoutLabel(missing("NoMatchingProject"), null)).toBe("No checkout");
     expect(checkoutLabel(missing("SeveralCheckouts"), null)).toBe("Choose checkout");
+    expect(checkoutLabel(missing("CheckoutClosed"), null)).toBe("No checkout");
     expect(checkoutLabel(missing({ Untrusted: { project_id: "p", project_label: "Repo" } }), null)).toBe(
       "Checkout not trusted",
     );

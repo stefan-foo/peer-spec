@@ -26,17 +26,21 @@ export interface MatchConfirmation {
   worktreeProjectId: string | null;
 }
 
+/** What the flow runs: a way onto another person's version, or back to the branch it switched from. */
+export type MatchJob =
+  | { kind: "match"; request: MatchRequest }
+  | { kind: "back"; specificationId: string; back: MatchBack & { kind: "switch" } };
+
 /** What the window's match flow is doing. */
 interface MatchState {
-  request: MatchRequest | null;
-  /** Switching back, run by the same flow. */
-  back: { specificationId: string; back: MatchBack & { kind: "switch" } } | null;
+  /** The running flow; `null` when none runs. */
+  job: MatchJob | null;
   confirmation: MatchConfirmation | null;
   /** Counts started flows, so a flow started again (an alternative way) runs afresh. */
   serial: number;
 }
 
-let state: MatchState = { request: null, back: null, confirmation: null, serial: 0 };
+let state: MatchState = { job: null, confirmation: null, serial: 0 };
 const listeners = new Set<() => void>();
 
 function update(next: Partial<MatchState>): void {
@@ -59,14 +63,14 @@ function subscribe(listener: () => void): () => void {
  */
 export const matchVersion = {
   start: (request: MatchRequest): void => {
-    update({ request, back: null, confirmation: null, serial: state.serial + 1 });
+    update({ job: { kind: "match", request }, confirmation: null, serial: state.serial + 1 });
   },
   switchBack: (specificationId: string, back: MatchBack & { kind: "switch" }): void => {
-    update({ request: null, back: { specificationId, back }, confirmation: null, serial: state.serial + 1 });
+    update({ job: { kind: "back", specificationId, back }, confirmation: null, serial: state.serial + 1 });
   },
   /** The flow ended; `confirmation` when this device is on their version now. */
   finish: (confirmation: MatchConfirmation | null): void => {
-    update({ request: null, back: null, confirmation });
+    update({ job: null, confirmation });
   },
   dismiss: (): void => {
     update({ confirmation: null });

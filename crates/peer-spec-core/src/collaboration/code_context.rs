@@ -24,10 +24,8 @@ use super::identity::KeyPin;
 use super::local_code::{self, CheckoutMissing, LocalCode};
 use super::share::RepositoryState;
 use crate::execution::recover_lock;
-use crate::repository::{
-    CheckoutState, HeadPresence, checkout_state, commit_distance, head_presence,
-};
-use crate::{Cancellation, CatalogSnapshot, CoreState, Workbench, WorkbenchError};
+use crate::repository::{CheckoutState, HeadPresence, checkout_state, inspect_repository};
+use crate::{Cancellation, CatalogSnapshot, ChangeKind, CoreState, Workbench, WorkbenchError};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
@@ -299,15 +297,88 @@ fn head_key(repository: &RepositoryState) -> Option<HeadKey> {
 /// The commit facts of a share or replica (D16), as this device's repository found them: each
 /// person's distance from the host, by host HEAD and person HEAD, and what the repository knows
 /// about each HEAD ([`HeadFacts`], by HEAD and branch). The owner's code watch reads Git on its
-/// own thread ([`Self::count`]); status reads only memory ([`Self::attach`]). A counted distance
-/// between two commits never changes, so it is kept while both HEADs are present; a pair Git
-/// could not count is counted again on each refresh, because a fetch may bring the missing
-/// commit. HEAD facts are checked again on each refresh, because a fetch changes them.
+/// own thread ([`Self::count`]); status reads only memory ([`Self::attach`]). A count between two
+/// commits never changes, so the [`KEPT_PAIRS`] most recently used pairs are kept, even after a
+/// person left or the host committed; a pair Git could not count because this repository lacked
+/// a commit is counted again once it holds both (a fetch brought it). HEAD facts are checked
+/// again on each refresh, because a fetch changes them.
 #[derive(Default)]
 pub(crate) struct CommitFacts {
-    /// `None` for a pair Git could not count.
-    counted: Mutex<HashMap<(String, String), Option<CommitDistance>>>,
+    counted: Mutex<CountedPairs>,
     checked: Mutex<HashMap<HeadKey, HeadFacts>>,
+}
+
+/// How many pairs of HEADs [`CommitFacts`] keeps counted.
+const KEPT_PAIRS: usize = 64;
+
+/// A pair of HEADs (host's, person's) as Git last counted it.
+#[derive(Clone, Copy, Debug)]
+enum Counted {
+    Distance(CommitDistance),
+    /// Git could not count. `held`: this device's repository held both commits, so their
+    /// histories share no commit and the pair is never counted again; otherwise it is counted
+    /// again once the repository holds both.
+    Uncountable {
+        held: bool,
+    },
+}
+
+/// The counted pairs of HEADs with the refresh that last used each, by (host HEAD, person HEAD).
+#[derive(Default)]
+struct CountedPairs {
+    pairs: HashMap<(String, String), (Counted, u64)>,
+    refresh: u64,
+}
+
+impl CountedPairs {
+    fn get(&self, host: &str, head: &str) -> Option<Counted> {
+        self.pairs
+            .get(&(host.to_owned(), head.to_owned()))
+            .map(|(counted, _)| *counted)
+    }
+
+    /// Whether Git should count the pair now: never counted, or not counted while this
+    /// repository lacked one of its commits.
+    fn due(&self, host: &str, head: &str) -> bool {
+        matches!(
+            self.get(host, head),
+            None | Some(Counted::Uncountable { held: false })
+        )
+    }
+
+    /// Records `counts` and marks every pair of `used` as used by this refresh, then forgets the
+    /// least recently used pairs beyond [`KEPT_PAIRS`] (never one in use).
+    fn update(
+        &mut self,
+        counts: impl IntoIterator<Item = ((String, String), Counted)>,
+        used: &HashSet<(&str, &str)>,
+    ) {
+        self.refresh += 1;
+        let refresh = self.refresh;
+        for (pair, counted) in counts {
+            self.pairs.insert(pair, (counted, refresh));
+        }
+        for (host, head) in used {
+            if let Some((_, last)) = self
+                .pairs
+                .get_mut(&((*host).to_owned(), (*head).to_owned()))
+            {
+                *last = refresh;
+            }
+        }
+        while self.pairs.len() > KEPT_PAIRS {
+            let Some(oldest) = self
+                .pairs
+                .iter()
+                .filter(|(_, (_, last))| *last != refresh)
+                .min_by_key(|(_, (_, last))| *last)
+                .map(|(pair, _)| pair.clone())
+            else {
+                break;
+            };
+            self.pairs.remove(&oldest);
+        }
+    }
 }
 
 impl CommitFacts {
@@ -330,19 +401,21 @@ impl CommitFacts {
             else {
                 continue;
             };
-            match counted.get(&(host.to_owned(), head.to_owned())) {
-                Some(distance) => person.distance = *distance,
+            match counted.get(host, head) {
+                Some(Counted::Distance(distance)) => person.distance = Some(distance),
+                Some(Counted::Uncountable { .. }) => {}
                 None => uncounted = true,
             }
         }
         uncounted
     }
 
-    /// Counts the distance of each of `people`'s HEADs from the `host`'s, and checks every HEAD
-    /// (the host's too), in the repository enclosing `folder` (`None`: this device has no
-    /// checkout, so nothing can be counted and every HEAD is unknown), and forgets HEADs no
-    /// longer present. Runs Git without network: call it off the execution lanes. Returns true
-    /// when a distance was newly counted or a HEAD's facts changed, which interfaces should read
+    /// Checks every HEAD (the host's too) and counts the distance of each of `people`'s HEADs
+    /// from the `host`'s where Git has not counted it yet ([`CommitFacts`]), in the repository
+    /// enclosing `folder` (`None`: this device has no checkout, so nothing can be counted and
+    /// every HEAD is unknown), and forgets the facts of HEADs no longer present. Runs Git without
+    /// network, bound once to the repository: call it off the execution lanes. Returns true when
+    /// a distance was newly counted or a HEAD's facts changed, which interfaces should read
     /// again. A failed or cancelled count changes nothing.
     pub(crate) fn count<'a>(
         &self,
@@ -353,30 +426,81 @@ impl CommitFacts {
         cancellation: &Cancellation,
     ) -> Result<bool, WorkbenchError> {
         let people: Vec<Option<&RepositoryState>> = people.into_iter().collect();
-        let checked = self.check(data_directory, folder, host, &people, cancellation)?;
-        let pairs: HashSet<(&str, &str)> = people
+        let keys: Vec<HeadKey> = host
             .into_iter()
-            .filter_map(|person| compared_heads(host, person))
+            .chain(people.iter().copied().flatten())
+            .filter_map(head_key)
+            .collect::<HashSet<_>>()
+            .into_iter()
             .collect();
-        let previous = recover_lock(&self.counted).clone();
-        let mut next = HashMap::with_capacity(pairs.len());
-        let mut found = false;
-        for (host, head) in pairs {
-            let key = (host.to_owned(), head.to_owned());
-            let distance = match (previous.get(&key), folder) {
-                (Some(Some(distance)), _) => Some(*distance),
-                (_, None) => None,
-                (_, Some(folder)) => {
-                    let distance =
-                        commit_distance(data_directory, folder, head, host, cancellation)?
-                            .map(|(ahead, behind)| CommitDistance { ahead, behind });
-                    found |= distance.is_some();
-                    distance
-                }
-            };
-            next.insert(key, distance);
-        }
-        *recover_lock(&self.counted) = next;
+        let pairs: HashSet<(&str, &str)> = people
+            .iter()
+            .filter_map(|person| compared_heads(host, *person))
+            .collect();
+        let due: Vec<(&str, &str)> = {
+            let counted = recover_lock(&self.counted);
+            pairs
+                .iter()
+                .copied()
+                .filter(|(host, head)| counted.due(host, head))
+                .collect()
+        };
+        let read = match folder {
+            Some(folder) if !keys.is_empty() => {
+                inspect_repository(data_directory, folder, cancellation, |reader| {
+                    let heads: Vec<(&str, Option<&str>)> = keys
+                        .iter()
+                        .map(|(head, branch)| (head.as_str(), branch.as_deref()))
+                        .collect();
+                    let presence = reader.head_presence(&heads, cancellation)?;
+                    let held: HashSet<&str> = heads
+                        .iter()
+                        .zip(&presence)
+                        .filter(|(_, found)| found.present)
+                        .map(|((head, _), _)| *head)
+                        .collect();
+                    let counts = due
+                        .iter()
+                        .map(|&(host, head)| {
+                            if !(held.contains(host) && held.contains(head)) {
+                                return Ok(Counted::Uncountable { held: false });
+                            }
+                            Ok(match reader.commit_distance(head, host, cancellation)? {
+                                Some((ahead, behind)) => {
+                                    Counted::Distance(CommitDistance { ahead, behind })
+                                }
+                                None => Counted::Uncountable { held: true },
+                            })
+                        })
+                        .collect::<Result<Vec<_>, WorkbenchError>>()?;
+                    Ok((presence, counts))
+                })?
+            }
+            _ => None,
+        };
+        let (checked, counts): (HashMap<HeadKey, HeadFacts>, Vec<Counted>) = match read {
+            Some((presence, counts)) => (
+                keys.into_iter()
+                    .zip(presence.into_iter().map(HeadFacts::from))
+                    .collect(),
+                counts,
+            ),
+            None => (
+                keys.into_iter()
+                    .map(|key| (key, HeadFacts::UNKNOWN))
+                    .collect(),
+                vec![Counted::Uncountable { held: false }; due.len()],
+            ),
+        };
+        let found = counts
+            .iter()
+            .any(|counted| matches!(counted, Counted::Distance(_)));
+        recover_lock(&self.counted).update(
+            due.iter()
+                .map(|(host, head)| ((*host).to_owned(), (*head).to_owned()))
+                .zip(counts),
+            &pairs,
+        );
         let changed = {
             let mut current = recover_lock(&self.checked);
             let changed = *current != checked;
@@ -385,45 +509,60 @@ impl CommitFacts {
         };
         Ok(found || changed)
     }
+}
 
-    /// The facts about the HEAD of `host` and of each of `people`, read in the repository
-    /// enclosing `folder`; every HEAD is unknown without a folder or outside Git.
-    fn check(
-        &self,
-        data_directory: &Path,
-        folder: Option<&Path>,
-        host: Option<&RepositoryState>,
-        people: &[Option<&RepositoryState>],
-        cancellation: &Cancellation,
-    ) -> Result<HashMap<HeadKey, HeadFacts>, WorkbenchError> {
-        let keys: Vec<HeadKey> = host
-            .into_iter()
-            .chain(people.iter().copied().flatten())
-            .filter_map(head_key)
-            .collect::<HashSet<_>>()
-            .into_iter()
-            .collect();
-        let heads: Vec<(&str, Option<&str>)> = keys
-            .iter()
-            .map(|(head, branch)| (head.as_str(), branch.as_deref()))
-            .collect();
-        let presence = match folder {
-            Some(folder) if !heads.is_empty() => {
-                head_presence(data_directory, folder, &heads, cancellation)?
-            }
-            _ => None,
-        };
-        Ok(match presence {
-            Some(presence) => keys
-                .into_iter()
-                .zip(presence.into_iter().map(HeadFacts::from))
-                .collect(),
-            None => keys
-                .into_iter()
-                .map(|key| (key, HeadFacts::UNKNOWN))
-                .collect(),
-        })
+/// Logs a code watch's failing step once per distinct failure: a failure that repeats on every
+/// refresh is logged once, and again only after the step succeeded or failed differently.
+pub(crate) struct FailureLog {
+    component: &'static str,
+    /// What failed, the start of the logged message.
+    what: &'static str,
+    last: Option<String>,
+}
+
+impl FailureLog {
+    pub(crate) fn new(component: &'static str, what: &'static str) -> Self {
+        Self {
+            component,
+            what,
+            last: None,
+        }
     }
+
+    /// The value of the step's `result`; `None` for a failure, logged unless it is the one
+    /// logged last or the watch was cancelled (`cancellation`).
+    pub(crate) fn check<T>(
+        &mut self,
+        result: Result<T, WorkbenchError>,
+        cancellation: &Cancellation,
+    ) -> Option<T> {
+        match result {
+            Ok(value) => {
+                self.last = None;
+                Some(value)
+            }
+            Err(_) if cancellation.is_cancelled() => None,
+            Err(error) => {
+                let message = error.to_string();
+                if self.last.as_ref() != Some(&message) {
+                    crate::diagnostics_log::warning(
+                        self.component,
+                        format_args!("{}: {message}", self.what),
+                    );
+                    self.last = Some(message);
+                }
+                None
+            }
+        }
+    }
+}
+
+/// Announces that the code context of `specification_id` changed: interfaces read it again
+/// with the sharing (`useCodeContext`).
+pub(crate) fn announce_code_changed(core: &CoreState, specification_id: &str) {
+    core.changes().publish(ChangeKind::ShareChanged {
+        specification_id: specification_id.to_owned(),
+    });
 }
 
 impl From<&CheckoutState> for RepositoryState {
@@ -560,7 +699,7 @@ impl CodeWatch {
         })
     }
 
-    /// Asks for a refresh now (a change notice, a linked or unlinked checkout).
+    /// Asks for a refresh now (a change notice, a newly linked checkout, a HEAD not counted yet).
     pub(crate) fn wake(&self) {
         self.shared
             .signal

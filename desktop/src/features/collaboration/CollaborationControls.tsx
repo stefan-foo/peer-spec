@@ -2,13 +2,7 @@ import { type ReactElement, useCallback, useEffect, useRef, useState } from "rea
 
 import { commandShortcutLabel, runAppCommand } from "../../app/appCommands";
 import { Button, Icon, type MenuAction, MenuButton } from "../../components";
-import type {
-  CodeContextStatus,
-  NearbyShare,
-  PersonContext,
-  PresenceStatus,
-  ReplicaStatus,
-} from "../../generated/bindings";
+import type { CodeContextStatus, NearbyShare, PresenceStatus, ReplicaStatus } from "../../generated/bindings";
 import { leaveShare, reconnectShare, setHostOpenFile, setReplicaOpenFile } from "../../ipc/collaboration";
 import { describeFailure } from "../../ipc/host";
 import { Avatar, type AvatarActions, AvatarRow } from "./Avatar";
@@ -161,7 +155,7 @@ export function CollaborationControls({
     const person = personFor(context, entry);
     if (context === null || person === null || !hasPersonCode(person)) return null;
     return (
-      <AvatarCodeMenu
+      <PersonCodeMenu
         person={person}
         context={context}
         name={entry.name}
@@ -282,31 +276,6 @@ export function CollaborationControls({
         </span>
       )}
     </div>
-  );
-}
-
-/** A person's code menu in their avatar's popover, open from its button. */
-function AvatarCodeMenu({
-  person,
-  context,
-  name,
-  onChoose,
-}: {
-  person: PersonContext;
-  context: CodeContextStatus;
-  name: string;
-  onChoose: (choice: PersonCodeChoice) => void;
-}): ReactElement {
-  const [open, setOpen] = useState(false);
-  return (
-    <PersonCodeMenu
-      person={person}
-      context={context}
-      name={name}
-      open={open}
-      onOpenChange={setOpen}
-      onChoose={onChoose}
-    />
   );
 }
 

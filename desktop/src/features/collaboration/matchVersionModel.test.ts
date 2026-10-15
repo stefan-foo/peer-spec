@@ -64,7 +64,6 @@ function local(overrides: Partial<LocalCode> = {}, agentRunning = false): LocalC
         project_id: "p",
         project_label: "Repo",
         root: "C:\\work\\repo",
-        specification_changes: false,
         agent_running: agentRunning,
       },
     },
@@ -110,12 +109,6 @@ describe("the ways onto another person's version", () => {
     const working = shown(ana, guest, local({}, true));
     expect(working.entries[0]).toEqual(["Switch to feature/x", true, "An agent is working in your checkout"]);
     expect(working.primary).toBe("Open feature/x in new worktree");
-  });
-
-  it("never lets specification changes decide: the flow checks what they would do", () => {
-    const code = local();
-    if ("Ready" in code.checkout) code.checkout.Ready.specification_changes = true;
-    expect(shown(ana, guest, code).primary).toBe("Switch to feature/x");
   });
 
   it("moves your branch forward when you are on their branch name", () => {
@@ -200,11 +193,15 @@ describe("the ways onto another person's version", () => {
       fixes: ["Add your checkout…"],
     });
     expect(missing({ Untrusted: { project_id: "p", project_label: "Repo" } }).fixes).toEqual(["Trust Repo"]);
+    expect(missing("CheckoutClosed")).toMatchObject({
+      reason: "Your checkout is no longer open. Add it as a project again",
+      fixes: ["Add your checkout…"],
+    });
     expect(
       missing("SeveralCheckouts", [
-        { project_id: "a", project_label: "Repo", root: "C:\\a", trusted: true },
-        { project_id: "b", project_label: "Old", root: "C:\\b", trusted: false },
-        { project_id: "c", project_label: "Second", root: "C:\\c", trusted: true },
+        { project_label: "Repo", root: "C:\\a", trusted: true },
+        { project_label: "Old", root: "C:\\b", trusted: false },
+        { project_label: "Second", root: "C:\\c", trusted: true },
       ]).fixes,
     ).toEqual(["Use Repo", "Use Second"]);
     expect(missing("NoRepositoryShared")).toMatchObject({

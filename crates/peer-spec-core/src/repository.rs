@@ -8,8 +8,8 @@ mod process;
 mod selection;
 pub use checkout::SwitchCarry;
 pub(crate) use checkout::{
-    CheckoutState, HeadPresence, checkout_state, commit_distance, head_presence,
-    repository_identity, repository_layout,
+    CheckoutState, HeadPresence, checkout_state, inspect_repository, repository_identity,
+    repository_layout,
 };
 pub use selection::ProjectSpecificationSelection;
 #[cfg(test)]
@@ -97,13 +97,14 @@ pub struct CommitSource {
 /// What a new worktree checks out.
 enum WorktreeSource<'a> {
     /// A branch of the snapshot, whose tip must still be `expected_head`; `detached` checks out a
-    /// detached copy of it.
+    /// detached copy of it, and `new_branch` names a new branch at it.
     Branch {
         reference: &'a str,
         expected_head: &'a str,
         detached: bool,
+        new_branch: Option<&'a str>,
     },
-    /// A commit the repository holds (a full commit name), detached unless a new branch is named.
+    /// A commit the repository holds (a full commit name), checked out detached.
     Commit { commit: &'a str },
 }
 
@@ -612,26 +613,24 @@ impl Workbench {
                 reference,
                 expected_head: expected_branch_head,
                 detached,
+                new_branch,
             },
             relative_paths,
             destination,
-            new_branch,
             cancellation,
         )
     }
 
     /// [`Self::create_repository_worktree`] for a commit the repository holds (a full commit
-    /// name), as another person's detached HEAD gives it: a detached checkout, or a new branch
-    /// `new_branch` at the commit. `Conflict` when the repository lacks the commit.
+    /// name), as another person's detached HEAD gives it: a detached checkout in a folder this
+    /// application allocates, showing every specification. `Conflict` when the repository lacks
+    /// the commit.
     pub fn create_commit_worktree(
         &self,
         project_id: &str,
         expected_generation: u64,
         expected_revision: &str,
         commit: &str,
-        relative_paths: Option<Vec<String>>,
-        destination: Option<&str>,
-        new_branch: Option<&str>,
         cancellation: &Cancellation,
     ) -> Result<AddProjectResult, WorkbenchError> {
         self.create_worktree(
@@ -639,9 +638,8 @@ impl Workbench {
             expected_generation,
             expected_revision,
             WorktreeSource::Commit { commit },
-            relative_paths,
-            destination,
-            new_branch,
+            None,
+            None,
             cancellation,
         )
     }
@@ -656,7 +654,6 @@ impl Workbench {
         worktree_source: WorktreeSource<'_>,
         relative_paths: Option<Vec<String>>,
         destination: Option<&str>,
-        new_branch: Option<&str>,
         cancellation: &Cancellation,
     ) -> Result<AddProjectResult, WorkbenchError> {
         let source = project(&self.core.catalog(), project_id)?;
@@ -777,6 +774,7 @@ impl Workbench {
             WorktreeSource::Branch {
                 reference,
                 detached,
+                new_branch,
                 ..
             } => {
                 let branch = require_branch(&snapshot, reference)?;
@@ -802,12 +800,7 @@ impl Workbench {
                 }
             }
             WorktreeSource::Commit { commit } => {
-                if let Some(name) = new_branch {
-                    validate_branch(&inspection, name, cancellation)?;
-                    args.extend(["--no-track".into(), "-b".into(), name.into()]);
-                } else {
-                    args.push("--detach".into());
-                }
+                args.push("--detach".into());
                 commit.into()
             }
         };

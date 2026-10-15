@@ -96,7 +96,6 @@ const ready: LocalCode = {
       project_id: "p",
       project_label: "Repo",
       root: "C:\\work\\repo",
-      specification_changes: false,
       agent_running: false,
     },
   },

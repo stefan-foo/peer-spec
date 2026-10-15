@@ -1,7 +1,7 @@
 import { type ReactElement, useEffect, useRef, useState } from "react";
 
 import { Button, InlineNotice, ModalDialog } from "../../components";
-import type { CommitSource, ProjectRow, RepositorySnapshot } from "../../generated/bindings";
+import type { CommitSource, ProjectRow, RepositorySnapshot, SwitchCarry } from "../../generated/bindings";
 import { openedProject } from "../../ipc/catalog";
 import { linkReplicaCheckout } from "../../ipc/collaboration";
 import { describeFailure } from "../../ipc/host";
@@ -28,12 +28,19 @@ import {
   worktreeStep,
   switchStep,
 } from "./matchVersionModel";
-import type { MatchBack, MatchConfirmation, MatchRequest } from "./matchVersionStore";
+import type { MatchBack, MatchConfirmation, MatchJob, MatchRequest } from "./matchVersionStore";
 
-/** What the flow runs: a way onto another person's version, or back to the branch it switched from. */
-export type MatchJob =
-  | { kind: "match"; request: MatchRequest }
-  | { kind: "back"; specificationId: string; back: MatchBack & { kind: "switch" } };
+/** The confirmation of `specificationId` saying `text`, with the way back and the worktree it is in, if any. */
+function confirmation(
+  specificationId: string,
+  text: string,
+  {
+    back = null,
+    worktreeProjectId = null,
+  }: { back?: MatchBack | null; worktreeProjectId?: string | null } = {},
+): MatchConfirmation {
+  return { specificationId, text, back, worktreeProjectId };
+}
 
 /** The flow stops with `message`; `worktree` offers a new worktree instead. */
 class Stop extends Error {
@@ -117,6 +124,7 @@ export function MatchVersionFlow({
     };
 
     const switchBack = async (
+      specificationId: string,
       back: MatchBack & { kind: "switch" },
     ): Promise<MatchConfirmation | "cancelled"> => {
       const row = await project(back.projectId);
@@ -126,12 +134,7 @@ export function MatchVersionFlow({
       );
       changed();
       if (settled(switched) === "cancelled") return "cancelled";
-      return {
-        specificationId: job.kind === "back" ? job.specificationId : "",
-        text: `You're back on ${back.branch}.`,
-        back: null,
-        worktreeProjectId: null,
-      };
+      return confirmation(specificationId, `You're back on ${back.branch}.`);
     };
 
     const match = async (request: MatchRequest): Promise<MatchConfirmation | "cancelled"> => {
@@ -162,6 +165,14 @@ export function MatchVersionFlow({
         }
         return { source, snapshot };
       };
+      // What a switch or an update of `projectId` to their commit would carry; stops before Git runs
+      // when uncommitted work is in the way.
+      const carryOf = async (projectId: string): Promise<SwitchCarry> => {
+        const carry = await repositorySwitchCarry(projectId, head);
+        const stop = carryStop(carry);
+        if (stop !== null) throw new Stop(stop, true);
+        return carry;
+      };
       // Moves the branch of `projectId` forward to their commit; the number of specification files carried.
       const moveForward = async (projectId: string): Promise<number | "cancelled"> => {
         const found = await reach(projectId);
@@ -169,9 +180,7 @@ export function MatchVersionFlow({
         if (!found.source.commit_present) {
           throw new Stop(found.source.reference === null ? notOnRemote : latestNotOnRemote, true);
         }
-        const carry = await repositorySwitchCarry(projectId, head);
-        const stop = carryStop(carry);
-        if (stop !== null) throw new Stop(stop, true);
+        const carry = await carryOf(projectId);
         const row = await project(projectId);
         const moved = await run("Updating branch…", (id) =>
           fastForwardRepositoryBranch(id, projectId, row.catalog_generation, found.snapshot.revision, head),
@@ -185,12 +194,10 @@ export function MatchVersionFlow({
         carried: number,
       ): Promise<MatchConfirmation> => {
         if (guest) await linkReplicaCheckout(specificationId, path);
-        return {
-          specificationId,
-          text: matchedText(person, true, carried),
+        return confirmation(specificationId, matchedText(person, true, carried), {
           back: relink,
           worktreeProjectId: projectId,
-        };
+        });
       };
 
       switch (route.kind) {
@@ -235,8 +242,6 @@ export function MatchVersionFlow({
                     expectedGeneration: row.catalog_generation,
                     expectedRevision: found.snapshot.revision,
                     commit: head,
-                    relativePaths: null,
-                    newBranch: null,
                   }),
             ),
           );
@@ -250,12 +255,7 @@ export function MatchVersionFlow({
         case "update": {
           const carried = await moveForward(ready.project_id);
           if (carried === "cancelled") return "cancelled";
-          return {
-            specificationId,
-            text: matchedText(person, false, carried),
-            back: null,
-            worktreeProjectId: null,
-          };
+          return confirmation(specificationId, matchedText(person, false, carried));
         }
         case "switch": {
           const branch = person.branch;
@@ -265,9 +265,7 @@ export function MatchVersionFlow({
           if (found === "cancelled") return "cancelled";
           const step = switchStep(found.source, found.snapshot, branch);
           if (step.kind === "stop") throw new Stop(step.message, step.worktree);
-          const carry = await repositorySwitchCarry(ready.project_id, head);
-          const stop = carryStop(carry);
-          if (stop !== null) throw new Stop(stop, true);
+          const carry = await carryOf(ready.project_id);
           const previous = found.snapshot.branch;
           const row = await project(ready.project_id);
           const switched = await run("Switching branch…", (id) =>
@@ -287,9 +285,7 @@ export function MatchVersionFlow({
             const moved = await moveForward(ready.project_id);
             if (moved === "cancelled") return "cancelled";
           }
-          return {
-            specificationId,
-            text: matchedText(person, false, carry.carried),
+          return confirmation(specificationId, matchedText(person, false, carry.carried), {
             back:
               previous === null || previous === branch
                 ? null
@@ -299,13 +295,12 @@ export function MatchVersionFlow({
                     reference: `refs/heads/${previous}`,
                     branch: previous,
                   },
-            worktreeProjectId: null,
-          };
+          });
         }
       }
     };
 
-    const steps = job.kind === "match" ? match(job.request) : switchBack(job.back);
+    const steps = job.kind === "match" ? match(job.request) : switchBack(job.specificationId, job.back);
     steps.then(
       (ending) => {
         if (mounted.current) callbacks.current.onDone(ending === "cancelled" ? null : ending);
@@ -328,7 +323,7 @@ export function MatchVersionFlow({
     else operation.cancel();
   };
   return (
-    <ModalDialog title={title} onCancel={closeOrStop} className="person-checkout-dialog">
+    <ModalDialog title={title} onCancel={closeOrStop}>
       <div className="dialog-subtitle">
         <span className="dialog-subtitle-text">
           {subtitle}
