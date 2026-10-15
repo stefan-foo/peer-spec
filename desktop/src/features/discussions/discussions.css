@@ -245,7 +245,7 @@
 
 /* Group headings: title and a muted count. */
 .discussion-list-rows .ps-list-heading {
-  padding: var(--space-4) var(--space-3-5) var(--space-2);
+  padding: var(--space-3) var(--space-3-5) var(--space-2);
   font-size: 11.5px;
 }
 
@@ -495,12 +495,18 @@ button.thread-participant {
   margin-inline-start: -5px;
 }
 
-/* Present in the specification now: the title-bar avatars' connected dot. */
-.thread-participant[data-connected] {
+/* Present in the specification now: the title-bar avatars' connected dot; not present: greyed like them.
+   The person themselves needs no dot. */
+.thread-participant[data-connected="true"] {
   position: relative;
 }
 
-.thread-participant[data-connected]::after {
+.thread-participant[data-connected="false"] {
+  filter: grayscale(1);
+  opacity: 0.45;
+}
+
+.thread-participant[data-connected="true"]:not([data-self])::after {
   content: "";
   position: absolute;
   inset-inline-end: -2px;
@@ -555,8 +561,9 @@ button.thread-participant {
   outline-offset: 0;
 }
 
-/* The transient "Copied" beside the title; empty, it takes no room. */
+/* The transient check beside the title after Copy as Markdown; empty, it takes no room. */
 .discussion-copy-status {
+  display: inline-flex;
   flex: none;
   font-size: var(--font-size-caption);
   color: var(--color-text-secondary);

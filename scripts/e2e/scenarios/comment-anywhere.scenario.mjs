@@ -94,7 +94,7 @@ export async function run(app) {
 
   // The Ask / Edit segments take their own width with the same centred padding each (prototype
   // `.mode span`), greyed while untagged. An empty plain message has no options ellipsis and its
-  // Send is disabled and reads "Start" (a new discussion).
+  // Send is disabled.
   const controls = await window.evaluate(`(() => {
     const composer = document.querySelector(${JSON.stringify(POINTED_COMPOSER)});
     const group = composer.querySelector('[role="radiogroup"][aria-label="Agent action"]');
@@ -104,10 +104,10 @@ export async function run(app) {
       const text = range.getBoundingClientRect(), box = segment.getBoundingClientRect();
       return { start: text.left - box.left, end: box.right - text.right };
     });
-    const send = [...composer.querySelectorAll('button[data-variant="prominent"]')].at(-1);
+    const send = composer.querySelector('button[data-variant="prominent"][aria-label="Send"]');
     return { labels: segments.map((segment) => segment.textContent), greyed: segments.every((segment) => segment.disabled),
       paddings, options: composer.querySelector('.composer-options') !== null,
-      send: send.textContent.trim(), disabled: send.disabled };
+      disabled: send.disabled };
   })()`);
   const sides = controls.paddings.flatMap(({ start, end }) => [start, end]);
   const centred = controls.paddings.every(({ start, end }) => Math.abs(start - end) <= 1);
@@ -120,8 +120,7 @@ export async function run(app) {
     !centred ||
     !samePadding ||
     controls.options ||
-    !controls.disabled ||
-    controls.send !== "Start"
+    !controls.disabled
   ) {
     throw new StepFailure(`The comment controls are misaligned: ${JSON.stringify(controls)}.`);
   }

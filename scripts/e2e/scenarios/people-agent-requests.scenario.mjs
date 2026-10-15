@@ -2,7 +2,7 @@
 // "Alex's agent", the request waits ("Waiting for Alex"), the host sees Approve / Decline under the
 // transcript with the attention badge and the row status, "Declined" reaches the guest, an approved
 // request cooks and a later message offers "Steer my agent"; Settings > Agent > "Let others talk to my
-// agent" and the person card. The rows and the finished transcript (20 px / 28 px gaps) are checked at
+// agent" and the person card. The rows and the finished transcript (16 px / 20 px gaps) are checked at
 // 1200 and 1000 px in light and dark. See people-steps.mjs.
 
 import { PANEL_THREAD, showPanelList } from "./fixture-project.mjs";
@@ -55,7 +55,7 @@ export async function run(app) {
       await choosePopupOption(guest, "Alex's agent");
       await guest.type(" What is the retry policy?");
       const facts = await composerFacts(guest);
-      must(facts.tag === "Alex's agent" && facts.send === "Ask Alex's agent", `The guest's composer reads ${JSON.stringify(facts)}; expected the tag and "Ask Alex's agent".`);
+      must(facts.tag === "Alex's agent", `The guest's composer reads ${JSON.stringify(facts)}; expected the tag "Alex's agent".`);
       await guest.screenshot("guest-t9-02-ask-hosts-agent");
       await guest.press("Enter");
       await transcriptShows(guest, "Waiting for Alex");
@@ -94,7 +94,7 @@ export async function run(app) {
       await guest.click(`${COMPOSER} textarea`);
       await guest.type("Summarise the retry policy in one line");
       const facts = await composerFacts(guest);
-      must(facts.send === "Ask Alex's agent", `The follow-up's send button reads ${JSON.stringify(facts.send)}.`);
+      must(facts.tag === "Alex's agent", `The follow-up's composer reads ${JSON.stringify(facts)}; expected the tag "Alex's agent".`);
       await guest.press("Enter");
       await host.waitUntil("the second request", () => host.evaluate(`document.querySelector(${JSON.stringify(REQUESTS)})?.innerText.includes("Summarise") ?? false`), { timeout: 30_000 });
       await clickButton(host, REQUESTS, "Approve");
@@ -161,7 +161,7 @@ export async function run(app) {
       await host.waitUntil("the person card to close", () => host.evaluate(`document.querySelector(".person-card") === null`));
     });
 
-    await part("Layout the shared transcript has 20 px between messages and 28 px around agent answers, at 1200, 1000 and 800 px", async () => {
+    await part("Layout the shared transcript has 16 px between messages and 20 px around agent answers, at 1200, 1000 and 800 px", async () => {
       for (const [who, window] of [["the host", host], ["the guest", guest]]) {
         await openDiscussion(window, SHARED_MARK);
         for (const width of [1200, 1000, 800]) {

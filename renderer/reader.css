@@ -38,7 +38,7 @@ body {
    The bottom padding holds the hover row of the last message, which overlays the space below its message. */
 #document:has(> .discussion-transcript) {
   min-height: 0;
-  padding: 12px 2px 22px;
+  padding: 8px 2px 18px;
 }
 .discussion-transcript:not(.native-message-body) { display: flex; flex-direction: column; }
 .discussion-message {
@@ -49,10 +49,12 @@ body {
   max-width: 100%;
   padding: 0;
 }
-/* The design's spacing: 20 px between messages, within a run of one author too, and 28 px around agent answers.
-   The hover row (18 px and its 2 px offset) fits in that gap, so it never covers the next message. */
-.discussion-message + .discussion-message, .discussion-message + .discussion-waiting { margin-top: 20px; }
-.discussion-message + .discussion-message.is-agent, .discussion-message.is-agent + .discussion-message { margin-top: 28px; }
+/* Compact spacing: 16 px between messages, within a run of one author too, and 20 px around agent answers and the
+   cards placed after a message. The hover row (16 px, flush under its message) fits in that gap, so it never covers
+   what follows. */
+.discussion-message + .discussion-message, .discussion-message + .discussion-waiting { margin-top: 16px; }
+.discussion-message + .discussion-message.is-agent, .discussion-message.is-agent + .discussion-message,
+.discussion-message + .peer-spec-inline-slot, .peer-spec-inline-slot + .discussion-message { margin-top: 20px; }
 .discussion-message:focus { outline: none; }
 .discussion-message:focus-visible { outline: 2px solid LinkText; outline-offset: 3px; border-radius: 8px; }
 .discussion-message.is-own:not(.is-agent), .discussion-message.is-person { max-width: 86%; }
@@ -64,24 +66,29 @@ body {
 .discussion-message.is-agent { flex-direction: column; align-items: stretch; }
 .discussion-bubble { min-width: 0; }
 .discussion-message:not(.is-agent) .discussion-bubble {
-  padding: 9px 13px;
-  border-radius: 14px 14px 14px 4px;
+  padding: 6px 11px;
+  border-radius: 12px 12px 12px 4px;
   background: color-mix(in srgb, CanvasText 7%, Canvas);
 }
 .discussion-message.is-own:not(.is-agent) .discussion-bubble {
-  border-radius: 14px 14px 4px 14px;
+  border-radius: 12px 12px 4px 12px;
   background: color-mix(in srgb, LinkText 14%, Canvas);
 }
 .discussion-message.is-agent .discussion-bubble { padding: 2px 0; }
-/* The name line: 11.5 px in a bubble; an agent's 13 px beside its avatar, with the model in 11 px metadata. */
-.discussion-message header { display: flex; gap: 6px; align-items: center; margin-bottom: 1px; font-size: 11.5px; line-height: 1.4; }
+/* The name line: 11.5 px in a bubble; an agent's 13 px beside its avatar. Its texts share a baseline; the model
+   (11 px metadata) and the label of a message to an agent sit at its right end. */
+.discussion-message header { display: flex; gap: 6px; align-items: baseline; margin-bottom: 1px; font-size: 11.5px; line-height: 1.4; }
+.discussion-message header > .discussion-avatar { align-self: center; }
 .discussion-message header strong { font-weight: 600; }
-.discussion-message.is-agent header { flex-wrap: wrap; margin-bottom: 4px; }
+.discussion-message header > :is(.discussion-message-meta, .discussion-addressed) { margin-left: auto; }
+.discussion-message header > .discussion-message-meta ~ .discussion-addressed { margin-left: 0; }
+.discussion-message.is-agent header { flex-wrap: wrap; margin-bottom: 2px; }
 .discussion-message.is-agent header strong { font-size: 13px; }
 .discussion-message.is-person header strong { color: var(--person, CanvasText); }
 /* The author stays in the document for screen readers where the layout shows no name: your own bubbles and
-   the continuation of a run. */
-.discussion-message.is-own:not(.is-agent) header, .discussion-message.is-continued header {
+   the continuation of a run. The name line still shows there when it holds the label of a message to an agent. */
+:is(.discussion-message.is-own:not(.is-agent), .discussion-message.is-continued) header:not(:has(> .discussion-addressed)),
+:is(.discussion-message.is-own:not(.is-agent), .discussion-message.is-continued) header > strong {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -103,6 +110,7 @@ body {
 .discussion-worked { margin: 0 0 6px; font-size: 12px; color: color-mix(in srgb, CanvasText 65%, Canvas); }
 /* SPEC-018 §4.4: the label of a message to an agent and the line where its answer will appear. */
 .discussion-addressed { margin: 0 0 2px; font-size: 11px; font-weight: 600; line-height: 1.4; color: color-mix(in srgb, CanvasText 58%, Canvas); }
+.discussion-message header > .discussion-addressed { margin-bottom: 0; white-space: nowrap; }
 /* SPEC-018 §4.1: an agent or person token reads as link-coloured text on the baseline, with no icon or pill;
    a token that names the reader is highlighted for them. */
 .peer-token { color: LinkText; font-weight: 500; }
@@ -123,9 +131,10 @@ body {
   .peer-ref.is-missing, .peer-ref.is-unreadable { border-color: GrayText; color: GrayText; }
 }
 .discussion-waiting { margin: 0; font-size: 11.5px; color: color-mix(in srgb, CanvasText 60%, Canvas); }
-/* The hover row under a message, as in Claude: its time ("5 minutes ago", the full date in the tooltip) and Copy,
-   under your own bubble at the right and under the others' at the left edge of their text. It sits in the gap below
-   the message instead of adding space, and shows while the message is hovered or holds focus. */
+/* The hover row under a message, as in Claude: its time ("5 minutes ago", the exact local time in the tooltip) and
+   Copy, under your own bubble at the right and under the others' at the left edge of their text. It sits in the gap
+   below the message instead of adding space, flush with it so the pointer moves onto it without leaving the message,
+   and shows while the message is hovered or holds focus. */
 .discussion-message-actions {
   position: absolute;
   top: 100%;
@@ -133,8 +142,7 @@ body {
   display: flex;
   gap: 4px;
   align-items: center;
-  height: 18px;
-  margin-top: 2px;
+  height: 16px;
   padding: 0 2px;
   border-radius: 5px;
   background: var(--content-canvas, Canvas);
@@ -312,8 +320,8 @@ pre[data-peer-spec-copyable] > code.hljs { padding: calc(14px + 1em); }
 .copy-control:focus-visible { outline: 2px solid LinkText; outline-offset: 1px; }
 .copy-control .copied-glyph, .copy-control[data-peer-spec-copy] .copy-glyph { display: none; }
 .copy-control[data-peer-spec-copy="copied"] .copied-glyph { display: inline; }
-.copy-control[data-peer-spec-copy="copied"]::after { content: "Copied"; }
 .copy-control[data-peer-spec-copy="failed"] { color: var(--error-accent); }
+.message-copy-control { min-width: 16px; height: 16px; }
 .copy-control[data-peer-spec-copy="failed"]::after { content: "Couldn’t copy"; }
 .code-copy-control {
   position: absolute;

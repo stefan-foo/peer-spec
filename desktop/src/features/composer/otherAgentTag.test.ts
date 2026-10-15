@@ -17,7 +17,6 @@ import {
   bringsAgentIn,
   isTagStale,
   modeOfTag,
-  sendLabel,
   tagOfDraft,
   transcriptEvidence,
 } from "./agentTag";
@@ -187,12 +186,6 @@ describe("the tag of another person's agent as the box shows and sends it", () =
     expect(modeOfTag({ ...request, action: "edit" })).toBe("comment");
     expect(tagOfDraft("comment", "edit", jana)).toEqual({ tagged: true, action: "edit", owner: jana });
     expect(tagOfDraft("ask", "ask", null)).toEqual({ tagged: true, action: "ask" });
-  });
-
-  it("words the send button after the agent's owner", () => {
-    expect(sendLabel(request, false)).toBe("Ask Jana's agent");
-    expect(sendLabel({ ...request, action: "edit" }, false)).toBe("Edit with Jana's agent");
-    expect(sendLabel({ tagged: true, action: "ask" }, false)).toBe("Ask agent");
   });
 
   it("never brings your own agent in on a request, and dims by your last request to that agent", () => {

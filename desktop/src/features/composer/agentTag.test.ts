@@ -7,7 +7,6 @@ import {
   editUnavailableWording,
   isTagStale,
   modeOfTag,
-  sendLabel,
   tagOfMode,
   transcriptEvidence,
 } from "./agentTag";
@@ -94,16 +93,6 @@ describe("first entry (SCN-369)", () => {
     expect(bringsAgentIn({ ...askTag, tagged: false }, "Shared", fresh, false)).toBe(false);
     const joined = transcriptEvidence([message(1, jana, "Hi"), message(2, self, "look", false, toOwnAgent)]);
     expect(bringsAgentIn(askTag, "Shared", joined, false)).toBe(false);
-  });
-});
-
-describe("the send button (SCN-370)", () => {
-  it("reads what the tag does, also when dimmed", () => {
-    expect(sendLabel(askTag, false)).toBe("Ask agent");
-    expect(sendLabel({ tagged: true, action: "edit" }, false)).toBe("Edit with agent");
-    expect(sendLabel({ tagged: false, action: "ask" }, false)).toBe("Send");
-    expect(sendLabel(askTag, true)).toBe("Start with agent");
-    expect(sendLabel({ tagged: false, action: "ask" }, true)).toBe("Start");
   });
 });
 

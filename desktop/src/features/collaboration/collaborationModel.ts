@@ -194,14 +194,28 @@ export function hostAvatars(
     const self = presentPerson(presence, { isSelf: true, pin: null });
     return [selfAvatar(selfName, ownPin, true, self?.open_file ?? null)];
   }
-  return share.people.map((person) => {
-    const present = presentPerson(presence, { isSelf: false, pin: person.pin });
-    return personAvatar(person, present !== null, present?.open_file ?? null);
-  });
+  return inRowOrder(
+    share.people.map((person) => {
+      const present = presentPerson(presence, { isSelf: false, pin: person.pin });
+      return personAvatar(person, present !== null, present?.open_file ?? null);
+    }),
+  );
 }
 
 /**
- * The avatar row of a joined specification: the host first, as the core lists the people. Who is
+ * The order of an avatar row: the people connected now, then those who are not, then the person
+ * themselves; within each part the core's order (a joined specification's host first) stays.
+ */
+export function inRowOrder<Entry extends Pick<AvatarEntry, "isSelf" | "connected">>(
+  entries: ReadonlyArray<Entry>,
+): Entry[] {
+  const rank = (entry: Entry): number => (entry.isSelf ? 2 : entry.connected === false ? 1 : 0);
+  return [...entries].sort((first, second) => rank(first) - rank(second));
+}
+
+/**
+ * The avatar row of a joined specification in {@link inRowOrder}: the host first among the people
+ * connected (or not), as the core lists them, and the person themselves last. Who is
  * connected and which file they view come from `presence`, which is `null` while the link is not
  * connected, so then nobody shows as connected. The person themselves is named `selfName` and coloured
  * by `ownPin`, like on every other device.
@@ -212,17 +226,19 @@ export function guestAvatars(
   selfName: string | null,
   ownPin: string | null,
 ): AvatarEntry[] {
-  return replica.people.map((entry) => {
-    const present = presentPerson(presence, { isSelf: entry.person.is_self, pin: entry.pin });
-    return personRefAvatar(
-      entry.person,
-      entry.pin,
-      selfName,
-      ownPin,
-      present !== null,
-      present?.open_file ?? null,
-    );
-  });
+  return inRowOrder(
+    replica.people.map((entry) => {
+      const present = presentPerson(presence, { isSelf: entry.person.is_self, pin: entry.pin });
+      return personRefAvatar(
+        entry.person,
+        entry.pin,
+        selfName,
+        ownPin,
+        present !== null,
+        present?.open_file ?? null,
+      );
+    }),
+  );
 }
 
 /** The visible state of a joined specification's link. */

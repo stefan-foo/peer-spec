@@ -551,7 +551,7 @@
   // with the message's time). Content cannot carry buttons (the sanitizer forbids them), so the renderer adds
   // these to sanitized markup. The renderer never writes the clipboard: it asks the host (copyCode, or
   // copyMessage, because only the host has a message's text as its author wrote it), and the host answers with
-  // peerSpecCopyFinished. Only then does the button say Copied, or that copying failed, for a moment. The buttons
+  // peerSpecCopyFinished. Only then does the button show a check, or say that copying failed, for a moment. The buttons
   // hold no text nodes (their states are drawn by CSS), so a block's text, source offsets and find stay as rendered.
   // A code block with its Copy is marked `data-peer-spec-copyable` (renderer-owned, so content cannot pose as one),
   // which reader.css lays out.
@@ -570,9 +570,10 @@
   function showCopyState(control, label, copied) {
     clearTimeout(control.peerSpecCopyTimer);
     control.dataset.peerSpecCopy = copied ? "copied" : "failed";
+    // A copy that worked shows only the check glyph; the words are for assistive technology.
     const state = copied ? "Copied" : "Couldn’t copy";
     control.setAttribute("aria-label", state);
-    control.title = state;
+    if (!copied) control.title = state;
     control.peerSpecCopyTimer = setTimeout(() => {
       delete control.dataset.peerSpecCopy;
       control.setAttribute("aria-label", label);

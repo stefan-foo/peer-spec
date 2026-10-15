@@ -11,6 +11,7 @@ import {
   guestAvatars,
   hostAvatars,
   initials,
+  inRowOrder,
   joinFailureText,
   joinSettled,
   joinView,
@@ -312,5 +313,28 @@ describe("a join in progress", () => {
 
   it("does not hide a refusal it has no words for", () => {
     expect(joinFailureText({ Refused: { reason: "SomethingNew" } })).toContain("SomethingNew");
+  });
+});
+
+describe("avatar row order", () => {
+  const entry = (name: string, connected: boolean | null, isSelf = false): AvatarEntry => ({
+    key: name,
+    pin: null,
+    name,
+    color: 0,
+    isSelf,
+    connected,
+    openFile: null,
+  });
+
+  it("puts the people connected now first, then those who are not, then the person themselves", () => {
+    const ordered = inRowOrder([
+      entry("You", true, true),
+      entry("Anna", false),
+      entry("Ben", true),
+      entry("Cleo", false),
+      entry("Dan", true),
+    ]);
+    expect(ordered.map((shown) => shown.name)).toEqual(["Ben", "Dan", "Anna", "Cleo", "You"]);
   });
 });

@@ -77,20 +77,6 @@ export function agentOf(owner: PersonRef): string {
   return `${owner.label}'s agent`;
 }
 
-/**
- * The send button's words (REQ-114.7a); a dimmed tag reads the same. `starting` is a new discussion.
- * Another person's agent reads "Ask ‹Name›'s agent" or "Edit with ‹Name›'s agent" (a request can
- * only be sent into an existing discussion).
- */
-export function sendLabel(tag: AgentTag, starting: boolean): string {
-  if (!tag.tagged) return starting ? "Start" : "Send";
-  if (tag.owner !== undefined) {
-    return tag.action === "ask" ? `Ask ${agentOf(tag.owner)}` : `Edit with ${agentOf(tag.owner)}`;
-  }
-  if (starting) return "Start with agent";
-  return tag.action === "ask" ? "Ask agent" : "Edit with agent";
-}
-
 /** The label of the Ask / Edit choice. */
 export const actionLabels: Readonly<Record<AgentAction, string>> = { ask: "Ask", edit: "Edit" };
 

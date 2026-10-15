@@ -1,6 +1,6 @@
 // SPEC-018 T12 (REQ-122.5), two apps: the host's shared discussion in its own window ("Open in window",
 // at the size the host gives it): the typing line, Approve / Decline and "Steer my agent" rows and the
-// finished transcript (20 px / 28 px gaps), none of them over the transcript or the composer or clipped,
+// finished transcript (16 px / 20 px gaps), none of them over the transcript or the composer or clipped,
 // in light and dark. See people-steps.mjs.
 
 import { PANEL_THREAD } from "./fixture-project.mjs";
@@ -62,7 +62,7 @@ export async function run(app) {
     session.release(true);
     await waitForAnswers(host, 2);
 
-    await part("Popout the transcript has 20 px / 28 px message gaps and unclipped rows, in both appearances", async () => {
+    await part("Popout the transcript has 16 px / 20 px message gaps and unclipped rows, in both appearances", async () => {
       await assertGaps(popout, "the popped-out window", POPOUT_FRAME);
       const clipped = await popout.evaluateInFrame(POPOUT_FRAME, `(() => {
         const limit = document.documentElement.clientWidth + 0.5;

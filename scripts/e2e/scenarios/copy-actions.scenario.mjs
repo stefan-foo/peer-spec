@@ -2,7 +2,7 @@
 // time and Copy) and every rendered code block's Copy in its upper right, in a discussion's
 // transcript and in a document. The renderer never writes the clipboard: it posts copyMessage or
 // copyCode to the host, which writes it and answers peerSpecCopyFinished, and only then does the
-// button say Copied. The clipboard is read from outside the app (Windows PowerShell Get-Clipboard),
+// button show its check. The clipboard is read from outside the app (Windows PowerShell Get-Clipboard),
 // after a sentinel replaced it, so a stale clipboard cannot pass.
 
 import { spawnSync } from "node:child_process";
@@ -21,7 +21,7 @@ import {
 
 export const name = "copy-actions";
 export const description =
-  "hover a transcript message (time and Copy row, light and dark, no overlap, 20 px gaps), copy the message and a code block from it (clipboard read back), see Copied and its reset, and Copy on a document's code block";
+  "hover a transcript message (time and Copy row, light and dark, flush under its message so the pointer can reach it, no overlap, 16 px gaps), copy the message and a code block from it (clipboard read back), see the check and its reset, and Copy on a document's code block";
 
 const TRANSCRIPT_FRAME = `${PANEL_THREAD} iframe.content-surface-frame`;
 const MESSAGE = "article.discussion-message[id^='message-']";
@@ -209,8 +209,8 @@ export async function run(app) {
   if (geometry.time === null || geometry.time.text === "") throw new StepFailure("The hover row has no relative time.");
   if (geometry.time.title === "" || geometry.time.datetime === null) throw new StepFailure(`The time lacks its full date or datetime: ${JSON.stringify(geometry.time)}.`);
   if (geometry.next === null) throw new StepFailure("The second message is missing.");
-  if (geometry.actions.top < geometry.message.bottom - 0.5) {
-    throw new StepFailure(`The hover row (top ${String(geometry.actions.top)}) starts inside its message (bottom ${String(geometry.message.bottom)}).`);
+  if (Math.abs(geometry.actions.top - geometry.message.bottom) > 0.5) {
+    throw new StepFailure(`The hover row (top ${String(geometry.actions.top)}) is not flush under its message (bottom ${String(geometry.message.bottom)}), so the pointer leaves the message on its way to Copy.`);
   }
   if (geometry.actions.bottom > geometry.next.top + 0.5) {
     throw new StepFailure(`The hover row (bottom ${String(geometry.actions.bottom)}) overlaps the next message (top ${String(geometry.next.top)}).`);
@@ -218,9 +218,9 @@ export async function run(app) {
   if (geometry.button.right > geometry.viewportWidth + 0.5 || geometry.button.left < -0.5) {
     throw new StepFailure(`Copy is clipped: ${JSON.stringify(geometry.button)} in a ${String(geometry.viewportWidth)} px frame.`);
   }
-  // The design's spacing: 20 px between one's own messages.
+  // The compact spacing: 16 px between one's own messages.
   for (const gap of geometry.gaps) {
-    if (Math.abs(gap - 20) > 0.5) throw new StepFailure(`The gap between messages is ${String(gap)} px; expected 20.`);
+    if (Math.abs(gap - 16) > 0.5) throw new StepFailure(`The gap between messages is ${String(gap)} px; expected 16.`);
   }
   console.log(`    measured: gap between messages ${geometry.gaps.join(", ")} px; hover row ${String(geometry.actions.top - geometry.message.bottom)} px below its message, ${String(geometry.next.top - geometry.actions.bottom)} px clear of the next; time ${JSON.stringify(geometry.time.text)}`);
   await window.screenshot("01-hover-row-light");
@@ -235,7 +235,7 @@ export async function run(app) {
   await window.screenshot("03-code-copy-dark");
   await setAppearance(window, "Light");
 
-  // 3. Copy on the first message: the clipboard holds the message's Markdown, the button says Copied.
+  // 3. Copy on the first message: the clipboard holds the message's Markdown, the button shows only its check.
   await hoverElement(window, TRANSCRIPT_FRAME, MESSAGE, 0);
   await waitForShown(window, TRANSCRIPT_FRAME, `${MESSAGE} > ${ROW}`, 0, "the first message's row");
   setSentinel();
@@ -244,10 +244,13 @@ export async function run(app) {
   if (copiedMessage !== FIRST_MESSAGE) {
     throw new StepFailure(`Copy message wrote ${JSON.stringify(copiedMessage)}; expected ${JSON.stringify(FIRST_MESSAGE)}.`);
   }
-  await window.waitUntil("the message's Copy to say Copied", () =>
+  await window.waitUntil("the message's Copy to show its check, without words", () =>
     window.evaluateInFrame(TRANSCRIPT_FRAME, `(() => {
       const button = document.querySelector(${JSON.stringify(MESSAGE_COPY)});
-      return button.dataset.peerSpecCopy === "copied" && button.getAttribute("aria-label") === "Copied" && getComputedStyle(button, "::after").content === '"Copied"';
+      return button.dataset.peerSpecCopy === "copied" && button.getAttribute("aria-label") === "Copied"
+        && getComputedStyle(button.querySelector(".copied-glyph")).display !== "none"
+        && getComputedStyle(button.querySelector(".copy-glyph")).display === "none"
+        && getComputedStyle(button, "::after").content === "none";
     })()`),
   );
   await window.screenshot("04-message-copied");
@@ -277,7 +280,7 @@ export async function run(app) {
   const copiedCode = await clipboardAfterCopy(window, "the code block");
   if (copiedCode !== codeText) throw new StepFailure(`Copy code wrote ${JSON.stringify(copiedCode)}; the block's text is ${JSON.stringify(codeText)}.`);
   if (copiedCode.replace(/\n$/, "") !== CODE) throw new StepFailure(`Copy code wrote ${JSON.stringify(copiedCode)}; expected ${JSON.stringify(CODE)}.`);
-  await window.waitUntil("the code block's Copy to say Copied", () =>
+  await window.waitUntil("the code block's Copy to show its check", () =>
     window.evaluateInFrame(TRANSCRIPT_FRAME, `document.querySelector("pre[data-peer-spec-copyable] > .code-copy-control").dataset.peerSpecCopy === "copied"`),
   );
   await window.screenshot("05-code-copied");
@@ -303,7 +306,7 @@ export async function run(app) {
   if (copiedDocument !== documentCode) {
     throw new StepFailure(`Copy code wrote ${JSON.stringify(copiedDocument)}; the document block's text is ${JSON.stringify(documentCode)}.`);
   }
-  await window.waitUntil("the document code block's Copy to say Copied", () =>
+  await window.waitUntil("the document code block's Copy to show its check", () =>
     window.evaluateInFrame(READER_FRAME, `document.querySelectorAll("pre[data-peer-spec-copyable] > .code-copy-control")[${String(rustIndex)}].dataset.peerSpecCopy === "copied"`),
   );
   await window.screenshot("07-document-code-copied");

@@ -195,9 +195,10 @@ describe("the Join dialog", () => {
     view.rerender(h(Window, { onClose, onJoined: vi.fn(), dialog }));
     expect(cancelJoin).not.toHaveBeenCalled();
     await advance(500);
-    expect(query(view.container, ".join-waiting-chip").textContent).toBe(
-      "Waiting for Alex to admit you · 482 117",
-    );
+    const chip = query(view.container, ".join-waiting-chip");
+    expect(chip.textContent).toBe("Waiting for Alex482 117");
+    expect(query(chip, ".join-waiting-code").textContent).toBe("482 117");
+    expect(chip.getAttribute("title")).toBe("Waiting for Alex to admit you · 482 117");
 
     click(buttonNamed(view.container, "Cancel"));
     expect(cancelJoin).toHaveBeenCalledExactlyOnceWith("join-1");

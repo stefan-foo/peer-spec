@@ -173,9 +173,6 @@ export async function showPanelList(window) {
 /** The labels of the composer's Ask / Edit control, by the mode the core knows (Edit is the agent mode). */
 const ACTION_LABELS = { ask: "Ask", agent: "Edit" };
 
-/** The words of the composer's Send button (SPEC-018 REQ-114.7a): by the tag, and for a new discussion. */
-export const SEND_LABELS = ["Send", "Start", "Ask agent", "Edit with agent", "Start with agent"];
-
 const actionRadios = (scope) => `${scope} [role="radiogroup"][aria-label="Agent action"] [role="radio"]`;
 
 /**
@@ -231,14 +228,12 @@ export async function setMessageMode(window, scope, mode) {
   await window.waitUntil(`the composer in ${scope} to be in ${mode}`, async () => (await messageMode(window, scope)) === mode);
 }
 
-/** The composer's Send button inside `scope` as the user sees it ({ label, disabled }); null when it has none. */
+/** The composer's Send icon button inside `scope` ({ label, disabled }); null when it has none. */
 export function sendButton(window, scope) {
   return window.evaluate(`(() => {
-    const labels = ${JSON.stringify(SEND_LABELS)};
     const root = document.querySelector(${JSON.stringify(scope)});
-    const button = [...(root?.querySelectorAll('button[data-variant="prominent"]') ?? [])]
-      .find((entry) => labels.includes(entry.textContent.trim()));
-    return button === undefined ? null : { label: button.textContent.trim(), disabled: button.disabled };
+    const button = root?.querySelector('button[data-variant="prominent"][aria-label="Send"]');
+    return button === null || button === undefined ? null : { label: button.getAttribute("aria-label"), disabled: button.disabled };
   })()`);
 }
 
@@ -246,8 +241,6 @@ export function sendButton(window, scope) {
 export async function clickSend(window, scope) {
   await window.waitUntil(`Send to be available in ${scope}`, async () => (await sendButton(window, scope))?.disabled === false);
   await window.evaluate(`(() => {
-    const labels = ${JSON.stringify(SEND_LABELS)};
-    [...document.querySelector(${JSON.stringify(scope)}).querySelectorAll('button[data-variant="prominent"]')]
-      .find((entry) => labels.includes(entry.textContent.trim())).click();
+    document.querySelector(${JSON.stringify(scope)}).querySelector('button[data-variant="prominent"][aria-label="Send"]').click();
   })()`);
 }
