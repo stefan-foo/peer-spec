@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { Message } from "../../generated/bindings";
+import type { Message, PersonRef } from "../../generated/bindings";
 import {
   type AgentTag,
   bringsAgentIn,
@@ -13,10 +13,10 @@ import {
 } from "./agentTag";
 import { submitModeOf } from "./composerSession";
 
-const self = { id: "self", label: "", is_self: true };
-const jana = { id: "p-jana", label: "Jana", is_self: false };
+const self: PersonRef = { id: "self", label: "", is_self: true, pin: null };
+const jana = { id: "p-jana", label: "Jana", is_self: false, pin: "pin-p-jana" };
 
-function message(ordinal: number, person: typeof self, body: string, agent = false): Message {
+function message(ordinal: number, person: PersonRef, body: string, agent = false): Message {
   return {
     id: `m${String(ordinal)}`,
     conversation_id: "c1",
