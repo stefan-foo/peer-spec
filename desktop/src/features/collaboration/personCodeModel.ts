@@ -10,9 +10,11 @@ import type {
 /**
  * A person's code menu in a shared specification (SPEC-009 D16): what the menu offers for
  * another person's branch and commit, and why an entry is unavailable. Which project holds this
- * device's code and why a switch would be refused are the core's (`shared_checkout`), and so is
- * where a commit can be checked out from (`repository_commit_source`); this file only words them
- * and picks the step that follows, so it holds no Git rule of its own.
+ * device's code and why a switch would be refused are the core's (`shared_checkout`), and so are
+ * whether this repository holds their commit and had their branch on a remote at the last fetch
+ * (the code watch's `commit` and `remote_branch`) and where a commit can be checked out from
+ * (`repository_commit_source`); this file only words them and picks the step that follows, so it
+ * holds no Git rule of its own.
  */
 
 /** What the menu knows about this device's checkout, read when the menu opens. */
@@ -93,6 +95,26 @@ export function checkoutOf(read: CheckoutRead): ReadyCheckout | null {
 
 const notOnBranch = "They aren't on a branch";
 const commitUnknown = "Their commit isn't known yet";
+const commitMissing = "Their commit isn't in your repository";
+const commitUnchecked = "Checking their commit…";
+const noRemote = "Their commit isn't in your repository, which has no remote";
+
+/** The caution on Open and Switch when their branch was not on the remote at the last fetch. */
+export const branchNotPushed = "Their branch is not on the remote";
+
+/**
+ * Why Open and Switch cannot reach `person`'s commit without trying, or `null`: a detached HEAD
+ * is reachable only when this repository holds the commit (no fetch can name it), and without a
+ * remote nothing can bring a commit this repository lacks.
+ */
+function unreachable(person: PersonContext, ready: ReadyCheckout): string | null {
+  if (person.head === null) return commitUnknown;
+  if (person.branch === null) {
+    if (person.commit === "Present") return null;
+    return person.commit === "Missing" ? commitMissing : commitUnchecked;
+  }
+  return !ready.hasRemote && person.commit === "Missing" ? noRemote : null;
+}
 
 /**
  * The entries of `person`'s code menu with this device's checkout as `read` found it: Open in new
@@ -103,28 +125,28 @@ const commitUnknown = "Their commit isn't known yet";
 export function personCodeItems(person: PersonContext, read: CheckoutRead): PersonCodeItem[] {
   const { branch, head } = person;
   const ready = readyCheckout(read);
-  const blocked = typeof ready === "string" ? ready : null;
-  const openReason = blocked ?? (head === null ? commitUnknown : branch === null ? notOnBranch : null);
+  const openReason = typeof ready === "string" ? ready : unreachable(person, ready);
   const switchReason =
-    blocked ??
-    (typeof ready !== "string" && ready.switchBlocker !== null
-      ? switchBlockerReason(ready.switchBlocker, branch ?? "")
-      : head === null
-        ? commitUnknown
-        : null);
+    typeof ready === "string"
+      ? ready
+      : ready.switchBlocker !== null
+        ? switchBlockerReason(ready.switchBlocker, branch ?? "")
+        : unreachable(person, ready);
+  // Their branch may still arrive with a fetch, which Open and Switch run first.
+  const caution = branch !== null && person.remote_branch === "NotPushed" ? branchNotPushed : null;
   return [
     {
       action: "open",
-      label: branch === null ? "Open their branch in new worktree…" : `Open ${branch} in new worktree…`,
+      label: branch === null ? "Open commit in detached worktree…" : `Open ${branch} in new worktree…`,
       disabled: openReason !== null,
-      title: openReason,
+      title: openReason ?? caution,
       separated: false,
     },
     {
       action: "switch",
       label: branch === null ? "Switch to their branch" : `Switch to ${branch}`,
       disabled: switchReason !== null,
-      title: switchReason,
+      title: switchReason ?? caution,
       separated: false,
     },
     {
@@ -154,6 +176,8 @@ export const latestNotOnRemote = "Their latest commit isn't on the remote. Ask t
 export type OpenStep =
   /** The worktree sheet, on `reference`; `detached` when the branch cannot be checked out again. */
   | { kind: "checkout"; reference: string; detached: boolean }
+  /** The worktree sheet on their commit, which this repository holds without a branch of that name at it. */
+  | { kind: "commit"; commit: string }
   /** Nothing to open: the flow stops with `message` before any dialog. */
   | { kind: "stop"; message: string };
 
@@ -183,13 +207,17 @@ export function needsDetachedCopy(snapshot: RepositorySnapshot, reference: strin
 function missingCode(source: CommitSource): string | null {
   if (source.reference !== null && source.reference_at_commit) return null;
   if (source.reference !== null && !source.commit_present) return latestNotOnRemote;
-  // Their commit is here without a branch of that name; Open commit (detached) is the way to it.
-  if (source.commit_present) return "Their commit isn't on a branch here";
+  // Their commit is here without a branch of that name at it: only a new worktree reaches it.
+  if (source.commit_present) return "Their commit isn't on a branch here. Open it in a new worktree instead.";
   return notOnRemote;
 }
 
-/** The step after the reads for Open in new worktree: the sheet on the ref at their commit, or a stop. */
-export function openStep(source: CommitSource, snapshot: RepositorySnapshot): OpenStep {
+/**
+ * The step after the reads for Open in new worktree of their `commit`: the sheet on the ref at
+ * it, the sheet on the commit itself when this repository holds it without such a ref, or a stop.
+ */
+export function openStep(source: CommitSource, snapshot: RepositorySnapshot, commit: string): OpenStep {
+  if (source.commit_present && !source.reference_at_commit) return { kind: "commit", commit };
   const missing = missingCode(source);
   if (missing !== null || source.reference === null) return { kind: "stop", message: missing ?? notOnRemote };
   return {

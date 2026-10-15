@@ -206,6 +206,8 @@ describe("another person's code menu (host)", () => {
     outside_spec_changes: false,
     state: "DifferentCommit",
     distance: { ahead: 2, behind: 0 },
+    commit: "Present",
+    remote_branch: "Pushed",
   };
   const you: PersonContext = {
     ...ana,

@@ -29,11 +29,16 @@ vi.mock("../../app/workbenchData", () => ({
 }));
 // The sheet itself is the Git dialog's; here only what it is opened with matters.
 vi.mock("../repositories/WorktreeCheckoutDialog", () => ({
-  WorktreeCheckoutDialog: (props: { initialReference: string; initialDetached: boolean }) =>
+  WorktreeCheckoutDialog: (props: {
+    initialReference?: string;
+    initialDetached?: boolean;
+    commit?: string;
+  }) =>
     h("div", {
       className: "sheet",
       "data-reference": props.initialReference,
       "data-detached": String(props.initialDetached),
+      "data-commit": props.commit,
     }),
 }));
 
@@ -74,10 +79,12 @@ const ana: PersonContext = {
   outside_spec_changes: false,
   state: "DifferentCommit",
   distance: null,
+  commit: "Present",
+  remote_branch: "Pushed",
 };
 
-function request(action: "open" | "switch", hasRemote = true): PersonCheckoutRequest {
-  return { action, person: ana, checkout: { projectId: "p", hasRemote, switchBlocker: null } };
+function request(action: "open" | "switch", hasRemote = true, person = ana): PersonCheckoutRequest {
+  return { action, person, checkout: { projectId: "p", hasRemote, switchBlocker: null } };
 }
 
 async function settle(): Promise<void> {
@@ -88,9 +95,9 @@ async function settle(): Promise<void> {
   }
 }
 
-function flow(action: "open" | "switch", hasRemote = true) {
+function flow(action: "open" | "switch", hasRemote = true, person = ana) {
   const callbacks = { onOpened: vi.fn(), onSwitched: vi.fn(), onClose: vi.fn() };
-  const view = mount(h(PersonCheckoutFlow, { request: request(action, hasRemote), ...callbacks }));
+  const view = mount(h(PersonCheckoutFlow, { request: request(action, hasRemote, person), ...callbacks }));
   return { view, ...callbacks };
 }
 
@@ -141,6 +148,21 @@ describe("opening another person's branch", () => {
     expect(document.body.querySelector(".sheet")).toBeNull();
     expect(document.body.textContent).toContain("Their branch isn't on the remote. Ask them to push it.");
     expect(onClose).not.toHaveBeenCalled();
+    view.unmount();
+  });
+
+  it("opens their detached commit in the sheet without a fetch", async () => {
+    vi.mocked(repositoryCommitSource).mockResolvedValue({
+      reference: null,
+      reference_at_commit: false,
+      commit_present: true,
+    });
+    const { view } = flow("open", true, { ...ana, branch: null, remote_branch: "Unknown" });
+    await settle();
+
+    expect(fetchRepositoryBranches).not.toHaveBeenCalled();
+    expect(repositoryCommitSource).toHaveBeenCalledExactlyOnceWith("p", null, head);
+    expect(query(document.body, ".sheet").dataset["commit"]).toBe(head);
     view.unmount();
   });
 
