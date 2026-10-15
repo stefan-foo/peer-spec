@@ -1240,9 +1240,10 @@ pub fn checked_external_url(value: &str) -> Result<&str, String> {
             "the link is empty or longer than {MAXIMUM_EXTERNAL_URL_BYTES} bytes"
         ));
     }
-    if value.chars().any(|character| {
-        character.is_whitespace() || character.is_control() || character == '\\'
-    }) {
+    if value
+        .chars()
+        .any(|character| character.is_whitespace() || character.is_control() || character == '\\')
+    {
         return Err("the link holds white space, a control character or a backslash".into());
     }
     let (scheme, rest) = value
@@ -1256,7 +1257,9 @@ pub fn checked_external_url(value: &str) -> Result<&str, String> {
         };
     }
     if !(scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")) {
-        return Err(format!("the scheme {scheme:?} is not http, https or mailto"));
+        return Err(format!(
+            "the scheme {scheme:?} is not http, https or mailto"
+        ));
     }
     let authority = rest
         .strip_prefix("//")
@@ -1689,7 +1692,10 @@ mod tests {
             ("external", "file:///etc/passwd", json!(null), json!(null)),
         ] {
             assert!(
-                matches!(menu(kind, target, fragment, line), FrameMessage::Rejected { .. }),
+                matches!(
+                    menu(kind, target, fragment, line),
+                    FrameMessage::Rejected { .. }
+                ),
                 "{kind} {target}"
             );
         }

@@ -440,9 +440,9 @@ fn outside_file_locator(document: &SpecPath, destination: &str) -> Option<String
         return None;
     }
     // The names from the specification folder, with the steps above it kept as leading "..".
-    let mut names: Vec<String> = document
-        .parent()
-        .map_or_else(Vec::new, |folder| folder.names().map(str::to_owned).collect());
+    let mut names: Vec<String> = document.parent().map_or_else(Vec::new, |folder| {
+        folder.names().map(str::to_owned).collect()
+    });
     for name in decoded.split('/') {
         match name {
             "" | "." => {}
@@ -800,7 +800,9 @@ pub(crate) fn render_with_cancellation(
                             }
                         }
                         Err(_) => {
-                            warnings.push(format!("Link {dest_url}: this kind of link is not opened by the reader."));
+                            warnings.push(format!(
+                                "Link {dest_url}: this kind of link is not opened by the reader."
+                            ));
                             LinkTarget::Href(String::new())
                         }
                     }

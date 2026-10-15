@@ -255,11 +255,11 @@ fn renders_external_links_and_outside_files_as_references() {
     let html = app.read_document(&spec.id, "notes/README.md").unwrap().html;
 
     assert!(
-        html.contains("<a data-ps-external=\"https://example.com/a?b=1\" title=\"Site\">Web</a>"),
+        html.contains("<a data-ps-external=\"https://example.com/a?b=1\" title=\"Site\"><span data-ps-source=\"1\">Web</span></a>"),
         "{html}"
     );
     assert!(
-        html.contains("<a data-ps-external=\"mailto:team@example.com\">Mail</a>"),
+        html.contains("<a data-ps-external=\"mailto:team@example.com\"><span data-ps-source=\"3\">Mail</span></a>"),
         "{html}"
     );
     assert!(
@@ -269,13 +269,13 @@ fn renders_external_links_and_outside_files_as_references() {
     // A destination that leaves the specification is cited from the specification folder.
     assert!(
         html.contains(
-            "<a data-ps-citation=\"../src/App.java\" data-ps-citation-line=\"1\">Source</a>"
+            "<a data-ps-citation=\"../src/App.java\" data-ps-citation-line=\"1\"><span data-ps-source=\"6\">Source</span></a>"
         ),
         "{html}"
     );
     // A destination inside the specification is a document link, not a file citation.
     assert!(
-        html.contains("<a data-ps-doc=\"README.md\">Same</a>"),
+        html.contains("<a data-ps-doc=\"README.md\"><span data-ps-source=\"10\">Same</span></a>"),
         "{html}"
     );
     // The scripted, local-file, user-information and backslash destinations carry no reference.
