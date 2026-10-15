@@ -147,6 +147,32 @@ fn the_hosts_checkout_lists_its_worktrees_with_the_projects_opened_in_them() {
 }
 
 #[test]
+fn a_worktree_inside_another_belongs_to_its_own_project() {
+    let fixture = Fixture::new();
+    // Linked worktrees live under `.claude/worktrees`, inside the main worktree's folder.
+    let nested = fixture.repo.join(".claude").join("worktrees").join("x");
+    run(
+        &fixture.repo,
+        &["worktree", "add", nested.to_str().unwrap(), "feature/x"],
+    );
+    let opened = fixture
+        .app
+        .add_project(nested.to_str().unwrap(), "Nested", ProjectTrust::Trusted)
+        .unwrap()
+        .project_id;
+    let local = fixture.local();
+    let project_of = |branch: &str| {
+        local
+            .worktrees
+            .iter()
+            .find(|worktree| worktree.branch.as_deref() == Some(branch))
+            .and_then(|worktree| worktree.project_id.clone())
+    };
+    assert_eq!(project_of("main"), Some(fixture.project_id.clone()));
+    assert_eq!(project_of("feature/x"), Some(opened));
+}
+
+#[test]
 fn an_independent_folder_has_no_checkout() {
     let fixture = Fixture::new();
     let folder = fixture.root.join("independent");
