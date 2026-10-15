@@ -2031,6 +2031,8 @@ export type LocatedSpecReference = {
 	kind: SpecReferenceKind,
 	/**  The link's words: the chip's label. */
 	label: string,
+	/**  The quoted source of a passage reference (the chip's tooltip); `None` for another kind. */
+	passage: string | null,
 	start_utf8: number,
 	end_utf8: number,
 	start_utf16: number,
@@ -2930,16 +2932,19 @@ export type RecoveryScope = ({ Specification: {
 	conversation_id: string,
 } }) & { Project?: never; Specification?: never };
 
-/**  One entry of the `#` list: the canonical link to insert, its label and what the row shows. */
+/**
+ *  One entry of the `#` list, or a passage chosen in the reader: the canonical link to insert, its
+ *  label and what the row or the chip's tooltip shows.
+ */
 export type ReferenceCandidate = {
 	kind: SpecReferenceKind,
 	/**  The canonical Markdown link. */
 	source: string,
 	/**  What the chip shows: `#` and the name. */
 	label: string,
-	/**  The requirement ID, heading title or file name. */
+	/**  The requirement ID, heading title, file name or a passage's first words. */
 	name: string,
-	/**  The rest of a requirement's title; empty otherwise. */
+	/**  The rest of a requirement's title or a passage's whole quoted source; empty otherwise. */
 	title: string,
 	/**  The specification-relative path of the document or file. */
 	path: string,
@@ -3477,7 +3482,7 @@ export type SourceSpan = {
 export type SourceSpanKind = "Text" | "Diagram";
 
 /**  What a reference points at. */
-export type SpecReferenceKind = "requirement" | "heading" | "file";
+export type SpecReferenceKind = "requirement" | "heading" | "file" | "passage";
 
 /**
  *  One posted inline discussion of a specification with its anchor, as

@@ -761,9 +761,8 @@ Done 2026-10-15 (no schema, wire-capability or renderer-protocol change):
   opening the document, asks the reader through `ReaderControls.revealHeading`; the `DocumentReader`
   showing that document takes the request and scrolls as for an in-document link (reading positions
   elsewhere unchanged). Test: `DocumentReader.test.ts` "reader heading requests".
-- Not done: passage references (REQ-121.1, second sentence; Discuss still creates an inline discussion,
-  whose passage the agent already receives), held for a decision on how Discuss and the passage format
-  should work; `#` in the macOS composer; e2e.
+- Not done in this round: passage references (REQ-121.1, second sentence), held for a decision (see the
+  next round, D19); `#` in the macOS composer; e2e.
 - Validated: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- spec_references peer_tokens reader::
   conversations:: agent:: discussions skill_mentions storage::` (536 passed), `--test conversations
   --test workbench_flows --test discussion_rules --test agent_runs --test references` (55 passed),
@@ -772,6 +771,31 @@ Done 2026-10-15 (no schema, wire-capability or renderer-protocol change):
   typecheck`, `npx vitest run src/features/composer src/features/discussions src/features/reader
   src/features/settings src/app` (487 passed), eslint and prettier on the changed files. Not run: e2e,
   the rebuilt app, macOS suites.
+
+Passage references, 2026-10-15 (D19, design §10; no schema, wire-capability or renderer-protocol change):
+
+- Core: `SpecReferenceTarget::Passage` / `SpecReferenceKind::Passage` with the link
+  `peer-ref:passage/<path>?text=…&before=…&after=…`. Invalid parts (a missing or extra part, a blank or
+  oversized quote, oversized context) make the link plain text. `anchors::locate_quote` resolves the
+  passage: the occurrence that matches its context, else the first; `Missing` once the text is gone. The
+  anchor is the innermost heading holding the passage. The transcript chip's tooltip is the passage, and
+  for a gone passage "This passage is no longer in the specification: …". The capture carries the
+  passage within the existing limits.
+- `Workbench::passage_reference` and the Tauri command `passage_reference` build a `ReferenceCandidate`
+  from a resolved selection at the shown revision. The quote is at most 4 KiB and the context at most
+  64 bytes on each side. `LocatedSpecReference.passage` carries the quote for the composer chip's tooltip.
+- Desktop: Reference in message in `SelectionCommentBar`. When no discussion is open it is unavailable
+  (`aria-disabled`) and its tooltip says to open one; it does not open a start composer.
+  `DocumentReader.referenceSelection` resolves the selection, asks the core for the reference and calls
+  the new `DiscussionActions.insertInOpenComposer`, which appends the chip to the open thread's reply
+  composer (or the open unposted composer). Failures show as "Couldn’t reference the selection".
+- Tests: core `spec_references::tests` (passage round trip and invalid links, resolution with
+  context/first/missing and capture, `passage_reference` with stale revision and transcript tooltip);
+  vitest `SelectionCommentBar.test.ts`, `DiscussionsContext.test.ts` (insertion and refusal),
+  `references.test.ts` (passage chip label and tooltip).
+- Validated: `npm run typecheck` and the focused vitest files. Not run: core tests, bindings
+  regeneration (`desktop/src/generated/bindings.ts` was edited by hand to match what specta will
+  generate), the rebuilt app, e2e and macOS suites.
 
 ### T12 — Documentation and end-to-end pass (S, repeated)
 

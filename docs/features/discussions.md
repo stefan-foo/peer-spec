@@ -236,13 +236,23 @@ which references are missing. At most 20 references per message and 256 KiB of t
 a longer text is cut and marked as cut. The message keeps the reference as a Markdown link,
 `[#REQ-012](peer-ref:requirement/REQ-012)`, so an older version shows `#REQ-012` as plain text.
 
-Not yet: attaching a passage as a reference (choosing **Discuss** on a selection still starts an
-inline discussion of the passage, which the agent receives as before) and `#` in the macOS app.
+To reference a passage, select it in the document and choose **Reference in message** in the bar
+beside Comment, Ask and Edit. The chip goes at the end of the message box of the discussion open in
+the Discussions panel. It shows the passage's first words ("#retries stop on a hard…"), and hovering
+it shows the whole passage. Without an open discussion the item is unavailable; its tooltip says to
+open one. **Discuss** (Comment, Ask, Edit) still starts an inline discussion of the selection. The
+passage chip stays valid while the quoted text is in the document, even after edits around it or a
+move within the document, and is shown as missing once that text is gone. Clicking it opens the
+document at the section that holds the passage. Your agent receives the passage within the same
+limits. A passage of at most 4 KB can be referenced.
+
+Not yet: `#` in the macOS app.
 
 Validation: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- spec_references
 agent::capture::tests::the_agent_receives_the_referenced_requirement_text peer_tokens reader::`; from
 `desktop/`, `npx vitest run src/features/composer src/features/discussions
-src/features/reader/sharedRenderer.test.ts src/features/reader/DocumentReader.test.ts`.
+src/features/reader/sharedRenderer.test.ts src/features/reader/DocumentReader.test.ts
+src/features/reader/SelectionCommentBar.test.ts`.
 
 ## Creating a specification moves its discussion
 

@@ -151,6 +151,7 @@ pub const COMMANDS: &[&str] = &[
     "reference_candidates",
     "rank_references",
     "locate_references",
+    "passage_reference",
     "encode_peer_token",
     "configure_agent",
     "agent_switches",

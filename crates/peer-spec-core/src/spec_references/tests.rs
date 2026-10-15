@@ -1,5 +1,5 @@
 //! Reference codec round trips, older-build readability, resolution in the transcript (SCN-362),
-//! the agent's capture (SCN-361) and the `#` list's ranking.
+//! the agent's capture (SCN-361), the `#` list's ranking and passage references (D19).
 use super::*;
 use crate::review::test_support::ProposalFixture;
 
@@ -333,5 +333,159 @@ fn the_list_offers_requirements_headings_and_files_and_ranks_what_was_typed() {
     assert_eq!(
         rank(&candidates, "")[0].kind,
         SpecReferenceKind::Requirement
+    );
+}
+
+const DESIGN: &str = "# Design\n\n## Retries\n\nRetries: the retries stop on a hard failure after three attempts.\n\n\
+## Notify\n\nAs before: the retries stop on a hard failure after three attempts.\n";
+const QUOTE: &str = "the retries stop on a hard failure after three attempts";
+
+fn passage(quote: &str, before: &str, after: &str) -> SpecReferenceTarget {
+    SpecReferenceTarget::Passage {
+        path: path("design.md"),
+        quote: quote.into(),
+        before: before.into(),
+        after: after.into(),
+    }
+}
+
+/// D19: a passage reference is a self-contained link an older build shows as its words; a link
+/// with a missing part or an oversized quote or context is ordinary text.
+#[test]
+fn a_passage_reference_round_trips_and_reads_as_its_words_elsewhere() {
+    let quoted = passage("a [b](c) & d=e?\nf", "As before: ", ".\n");
+    let body = format!("See {} now", encode(&quoted, "#a b c d…"));
+    let decoded = decode(&body);
+    assert_eq!(decoded.len(), 1, "{body}");
+    assert_eq!(decoded[0].target, quoted);
+    assert_eq!(decoded[0].words, "#a b c d…");
+    let located = locate(&body);
+    assert_eq!(located[0].kind, SpecReferenceKind::Passage);
+    assert_eq!(located[0].passage.as_deref(), Some("a [b](c) & d=e?\nf"));
+    let html = crate::reader::render_message(&body);
+    assert!(html.contains("<span>#a b c d…</span>"), "{html}");
+    for invalid in [
+        "peer-ref:passage/design.md?text=&before=&after=".to_owned(),
+        "peer-ref:passage/design.md?text=x&after=".to_owned(),
+        "peer-ref:passage/design.md?text=x&before=&after=&more=".to_owned(),
+        format!(
+            "peer-ref:passage/design.md?text=x&before={}&after=",
+            "y".repeat(PASSAGE_CONTEXT_BYTES + 1)
+        ),
+        format!(
+            "peer-ref:passage/design.md?text={}&before=&after=",
+            "y".repeat(MAXIMUM_PASSAGE_BYTES + 1)
+        ),
+    ] {
+        assert_eq!(target(&invalid), None, "{invalid}");
+    }
+    assert_eq!(passage_label(QUOTE), "#the retries stop on a…");
+    assert_eq!(passage_label("**Hard** declines"), "#Hard declines");
+    assert_eq!(passage_label("---"), "#passage");
+}
+
+/// D19: a passage is found while its text exists, at the occurrence its context still matches,
+/// and opens at the heading that holds it; it is missing once the text is gone. The agent receives
+/// the quoted text.
+#[test]
+fn a_passage_is_found_while_its_text_exists_and_missing_once_it_is_gone() {
+    let (_root, text) = specification(&[("design.md", DESIGN)]);
+    let cancellation = Cancellation::new();
+    let second = passage(QUOTE, "As before: ", ".\n");
+    assert_eq!(
+        text.resolve(&second, &cancellation),
+        Resolution::Found {
+            path: path("design.md"),
+            anchor: Some("md-notify".into()),
+            text: Some(Rc::from(QUOTE)),
+        }
+    );
+    // Context that no longer matches falls back to the first occurrence.
+    assert!(matches!(
+        text.resolve(&passage(QUOTE, "changed ", ""), &cancellation),
+        Resolution::Found { anchor: Some(anchor), .. } if anchor == "md-retries"
+    ));
+    let captured = capture(&encode(&second, "#the retries"), Some(&text), &cancellation).unwrap();
+    assert!(matches!(
+        &captured[0].status,
+        CapturedReferenceStatus::Found { text: Some(quote), truncated: false, .. } if quote == QUOTE
+    ));
+    let (_root, edited) = specification(&[("design.md", "# Design\n\nRetries continue.\n")]);
+    assert_eq!(edited.resolve(&second, &cancellation), Resolution::Missing);
+    let gone = SpecReferenceTarget::Passage {
+        path: path("gone.md"),
+        quote: QUOTE.into(),
+        before: String::new(),
+        after: String::new(),
+    };
+    assert_eq!(text.resolve(&gone, &cancellation), Resolution::Missing);
+}
+
+/// D19: Reference in message writes the reference to the selection the reader showed, with its
+/// surrounding source, and refuses a document that changed since; the transcript's chip has the
+/// whole passage as its tooltip.
+#[test]
+fn reference_in_message_references_the_shown_selection() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    std::fs::write(fixture.root.join("spec/design.md"), DESIGN).unwrap();
+    let shown = app
+        .read_document(&fixture.specification_id, "design.md")
+        .unwrap();
+    let start = DESIGN.find(QUOTE).unwrap();
+    let selection = crate::anchors::Utf16Range::new(start as u64, (start + QUOTE.len()) as u64);
+    let candidate = app
+        .passage_reference(
+            &fixture.specification_id,
+            "design.md",
+            &shown.revision,
+            selection,
+            &Cancellation::new(),
+        )
+        .unwrap();
+    assert_eq!(candidate.kind, SpecReferenceKind::Passage);
+    assert_eq!(candidate.label, "#the retries stop on a…");
+    assert_eq!(candidate.title, QUOTE);
+    let decoded = decode(&candidate.source);
+    let SpecReferenceTarget::Passage { before, after, .. } = &decoded[0].target else {
+        panic!("{}", candidate.source);
+    };
+    assert_eq!(
+        before,
+        &DESIGN[start.saturating_sub(PASSAGE_CONTEXT_BYTES)..start]
+    );
+    let end = start + QUOTE.len();
+    assert_eq!(after, &DESIGN[end..end + PASSAGE_CONTEXT_BYTES]);
+    assert!(matches!(
+        app.passage_reference(
+            &fixture.specification_id,
+            "design.md",
+            &"0".repeat(64),
+            selection,
+            &Cancellation::new(),
+        ),
+        Err(WorkbenchError::Conflict(_))
+    ));
+    let draft = app
+        .start_reply_draft(&fixture.conversation_id, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    let draft = app
+        .save_draft(&draft.id, draft.revision, &draft.title, &candidate.source)
+        .unwrap();
+    app.submit_message(&draft.id, draft.revision, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    let chip = format!(
+        "data-ps-doc=\"design.md\" data-ps-doc-fragment=\"md-retries\" title=\"{QUOTE}\">#the retries stop on a…</a>"
+    );
+    let page = app.message_page(&fixture.conversation_id, 0).unwrap();
+    assert!(
+        page.messages
+            .iter()
+            .any(|message| message.html.contains(&chip)),
+        "{:?}",
+        page.messages
+            .iter()
+            .map(|message| &message.html)
+            .collect::<Vec<_>>()
     );
 }

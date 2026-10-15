@@ -513,6 +513,30 @@ pub async fn rank_references(
     .await
 }
 
+/// The `#` reference to the resolved `selection` of `relative_path` as the reader showed it at
+/// `expected_revision` (SPEC-018 D19), for "Reference in message". Reads the saved document and
+/// stores nothing.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn passage_reference(
+    launched: State<'_, LaunchedWorkbench>,
+    specification_id: String,
+    relative_path: String,
+    expected_revision: String,
+    selection: DocumentSelection,
+) -> Result<ReferenceCandidate, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |cancellation| {
+        workbench.passage_reference(
+            &specification_id,
+            &relative_path,
+            &expected_revision,
+            Utf16Range::new(selection.start_utf16, selection.end_utf16),
+            &cancellation,
+        )
+    })
+    .await
+}
+
 /// The `#` references of `body` in source order, located in UTF-8 and UTF-16 offsets. Reads no
 /// file.
 #[tauri::command(rename_all = "snake_case")]

@@ -18,6 +18,7 @@ import { ReviewNavigationProvider } from "../review/ReviewNavigation";
 import { AgentModelsProvider } from "../composer/AgentModels";
 import { ComposerSessionsProvider, useComposerRegistry } from "../composer/ComposerSessions";
 import { type DiscussionDrafts, useDiscussionDrafts } from "../composer/useDiscussionDrafts";
+import { type Insertion, joinProjections } from "../composer/mentionProjection";
 import { attachmentOf } from "./discussionModel";
 import { type SpecificationAnchors, useSpecificationAnchors } from "./useSpecificationAnchors";
 
@@ -114,6 +115,12 @@ export interface DiscussionActions {
   showDraftInDocument: (draftId: string) => void;
   /** The reader focused the requested marker. */
   revealed: (serial: number) => void;
+  /**
+   * Adds `insertion` (a passage reference, SPEC-018 D19) at the end of the composer of the
+   * discussion the panel shows, after a space when its text does not end in one. Rejects when no
+   * thread is open or its composer cannot be opened.
+   */
+  insertInOpenComposer: (insertion: Insertion) => Promise<void>;
 }
 
 /** Everything the discussions state holds, as {@link useDiscussions} returns it. */
@@ -297,7 +304,7 @@ function DiscussionsStateProvider({
     stores.anchors.set(anchors);
   }, [stores, anchors]);
 
-  const { add: addDraft, remove: removeDraft, posted } = drafts;
+  const { add: addDraft, remove: removeDraft, posted, replyDraft } = drafts;
   const { reload: reloadAnchors } = anchors;
   const actions = useMemo<DiscussionActions>(() => {
     const changeSelection = (change: (selection: Selection | null) => Selection | null) => {
@@ -465,6 +472,20 @@ function DiscussionsStateProvider({
           state.reveal?.serial === serial ? { ...state, reveal: null } : state,
         );
       },
+      insertInOpenComposer: async (insertion) => {
+        const { threadOpen, selectedDraftId, selectedId } = stores.selection.get().shown;
+        let draft: Draft | undefined;
+        if (threadOpen && selectedDraftId !== null) {
+          draft = stores.drafts.get().drafts.drafts.find((candidate) => candidate.id === selectedDraftId);
+        } else if (threadOpen && selectedId !== null) {
+          draft = await replyDraft(selectedId);
+        }
+        if (draft === undefined) throw new Error("No discussion is open.");
+        const session = registry.session(draft);
+        const projection = session.getProjection();
+        const separator = projection.text === "" || /\s$/u.test(projection.text) ? "" : " ";
+        session.setProjection(joinProjections(projection, separator, insertion));
+      },
     };
   }, [
     stores,
@@ -474,6 +495,7 @@ function DiscussionsStateProvider({
     addDraft,
     removeDraft,
     posted,
+    replyDraft,
     reloadAnchors,
     openDocument,
     openSpecification,
