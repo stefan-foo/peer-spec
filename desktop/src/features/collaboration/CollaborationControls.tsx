@@ -19,7 +19,7 @@ import {
 } from "./collaborationModel";
 import { JoinDialog } from "./JoinDialog";
 import { useJoinRequests } from "./JoinRequests";
-import { shareButtonTooltip } from "./joinRequestModel";
+import { askingRequests, shareButtonTooltip } from "./joinRequestModel";
 import { PeoplePopover } from "./PeoplePopover";
 import { ShareDialog } from "./ShareDialog";
 import { useNearbyShares } from "./useNearbyShares";
@@ -72,7 +72,7 @@ export function CollaborationControls({
   const hosting = replica === null && isSharedNow(share);
   const presenceTarget = replica !== null ? "guest" : hosting ? "host" : null;
   const connected = replica?.link === "Connected";
-  const pending = hosting ? share.pending : [];
+  const pending = hosting ? askingRequests(share.pending) : [];
 
   // Tell the core which file is open, whenever it changes or the share/link becomes live.
   useEffect(() => {

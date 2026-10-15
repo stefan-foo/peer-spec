@@ -1316,3 +1316,19 @@ fn the_guest_presence_names_everyone_from_memory() {
     assert!(latest_presence(cursor).is_some());
     assert_eq!(replica.sink.status.presence_status(), None);
 }
+
+/// SPEC-018 REQ-120.3, SCN-360: only an Editor of a joined specification may decide its
+/// proposals; a Commenter and a Viewer see them without decisions.
+#[test]
+fn only_an_editor_decides_proposals_of_a_joined_specification() {
+    for (role, decides) in [("editor", true), ("commenter", false), ("viewer", false)] {
+        let mut replica = Replica::new(role);
+        let specification_id = replica.joined();
+        let reads = replica.app.core.reads().unwrap();
+        assert_eq!(
+            super::decides_proposals(&reads, &specification_id).unwrap(),
+            decides,
+            "{role}"
+        );
+    }
+}

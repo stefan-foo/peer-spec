@@ -80,6 +80,11 @@ export function reviewPresentation(
       has_following_person_message: false,
     },
     may_contain_rejected: null,
+    overview:
+      files[0] === undefined
+        ? null
+        : { relative_path: files[0].path, section: [], added: 1, removed: 1, excerpt: [] },
+    may_decide: true,
     files: files.map((file) => ({
       relative_path: file.path,
       placement: {
@@ -138,6 +143,10 @@ export function wholeFilePresentation(
       summary: { ...base.detail.summary, affected_paths: files.map((file) => file.relative_path) },
       files: [...files],
     },
+    overview:
+      files[0] === undefined
+        ? null
+        : { relative_path: files[0].relative_path, section: [], added: 0, removed: 0, excerpt: [] },
     files: files.map((file) => ({
       relative_path: file.relative_path,
       placement:

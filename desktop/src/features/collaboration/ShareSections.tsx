@@ -1,10 +1,10 @@
 import { type ReactElement, useEffect, useRef, useState } from "react";
 
-import { Button, InfoButton, InlineNotice, PopUpButton } from "../../components";
+import { Button, InfoButton, InlineNotice, PopUpButton, useSecondClock } from "../../components";
 import type { MemberRole, PresenceStatus, SharePerson, ShareRequest } from "../../generated/bindings";
 import { Avatar } from "./Avatar";
 import { memberRoleOptions, nameConflictText, roleExplanation } from "./collaborationModel";
-import { defaultAdmitRole, requestAdmission, requestDetail } from "./joinRequestModel";
+import { defaultAdmitRole, requestAdmission, requestAge, requestDetail } from "./joinRequestModel";
 import { presentPerson } from "./presenceModel";
 
 /**
@@ -125,7 +125,10 @@ export function RequestRow({
   const [shownCode, setShownCode] = useState<string | null>(null);
   const [reading, setReading] = useState(false);
   const asked = useRef(false);
+  const now = useSecondClock();
   const { code, admissible } = requestAdmission(request, shownCode);
+  // The core refuses Admit, Decline and Show code once the request expired.
+  const { expired } = request;
   const takeCode = () => {
     setReading(true);
     void onShowCode(request)
@@ -135,12 +138,12 @@ export function RequestRow({
       });
   };
   useEffect(() => {
-    if (!request.needs_code || code !== null || asked.current) return;
+    if (!request.needs_code || expired || code !== null || asked.current) return;
     asked.current = true;
     takeCode();
   });
   return (
-    <li className="share-request">
+    <li className="share-request" data-expired={expired || undefined}>
       <div className="share-request-head">
         <Avatar
           entry={{
@@ -155,7 +158,7 @@ export function RequestRow({
         <span className="share-person-name">
           {request.label}
           <span className="share-person-detail" title={`Key ${request.fingerprint}`}>
-            {requestDetail(request)}
+            {requestDetail(request)} · {requestAge(request, now.getTime())}
           </span>
         </span>
       </div>
@@ -165,7 +168,7 @@ export function RequestRow({
       {request.needs_code && (
         <div className="share-code">
           {code === null ? (
-            <Button size="small" disabled={busy || reading} onClick={takeCode}>
+            <Button size="small" disabled={busy || reading || expired} onClick={takeCode}>
               Show code
             </Button>
           ) : (
@@ -184,14 +187,14 @@ export function RequestRow({
           size="small"
           options={memberRoleOptions}
           value={role}
-          disabled={busy}
+          disabled={busy || expired}
           onChange={setRole}
         />
         <Button
           variant="prominent"
           size="small"
-          disabled={busy || !admissible}
-          title={admissible ? undefined : "Compare the code first"}
+          disabled={busy || expired || !admissible}
+          title={expired || admissible ? undefined : "Compare the code first"}
           onClick={() => {
             onAdmit(request, role);
           }}
@@ -200,7 +203,7 @@ export function RequestRow({
         </Button>
         <Button
           size="small"
-          disabled={busy}
+          disabled={busy || expired}
           onClick={() => {
             onDecline(request);
           }}
