@@ -17,9 +17,11 @@ import {
   joinView,
   linkLabel,
   nameConflictText,
+  personAvatar,
   shareStage,
   usableName,
 } from "./collaborationModel";
+import { personColor } from "./personColor";
 
 const request = (overrides: Partial<ShareRequest>): ShareRequest => ({
   request: 1,
@@ -60,19 +62,27 @@ describe("initials", () => {
 describe("the avatar row", () => {
   it("names the person and the file they have open, or says they are not connected", () => {
     const tooltip = (connected: boolean, openFile: string | null) =>
-      avatarTooltip({ key: "k", pin: "k", name: "Anna", isSelf: false, connected, openFile });
+      avatarTooltip({ key: "k", pin: "k", name: "Anna", color: 0, isSelf: false, connected, openFile });
     expect(tooltip(true, "design.md")).toBe("Anna · viewing design.md");
     expect(tooltip(true, null)).toBe("Anna");
     expect(tooltip(false, "design.md")).toBe("Anna · not connected");
     expect(
-      avatarTooltip({ key: "s", pin: null, name: "You", isSelf: true, connected: true, openFile: null }),
+      avatarTooltip({
+        key: "s",
+        pin: null,
+        name: "You",
+        color: 0,
+        isSelf: true,
+        connected: true,
+        openFile: null,
+      }),
     ).toBe("You (you)");
   });
 
   it("shows the host alone as themselves, and otherwise only the people with access", () => {
-    const alone = hostAvatars(share({ people: [] }), "Alex", null);
+    const alone = hostAvatars(share({ people: [] }), "Alex", null, null);
     expect(alone.map((entry) => [entry.name, entry.isSelf])).toEqual([["Alex", true]]);
-    expect(hostAvatars(share({ people: [] }), null, null)[0]?.name).toBe("You");
+    expect(hostAvatars(share({ people: [] }), null, null, null)[0]?.name).toBe("You");
   });
 
   it("takes who is connected and the file they view from presence, not from the share (REQ-118.6)", () => {
@@ -108,6 +118,7 @@ describe("the avatar row", () => {
           },
         ],
       },
+      null,
     );
     expect(entries.map((entry) => [entry.name, entry.connected, entry.openFile])).toEqual([
       ["Anna", true, "design.md"],
@@ -133,37 +144,89 @@ describe("the avatar row", () => {
         },
       ],
     } as ReplicaStatus;
-    expect(guestAvatars(replica, null).map((entry) => [entry.name, entry.isSelf, entry.connected])).toEqual([
+    expect(
+      guestAvatars(replica, null, null, null).map((entry) => [entry.name, entry.isSelf, entry.connected]),
+    ).toEqual([
       ["Alex", false, false],
       ["You", true, false],
     ]);
-    const present = guestAvatars(replica, {
-      version: 1,
-      people: [
-        {
-          pin: "h".repeat(64),
-          is_self: false,
-          is_host: true,
-          open_file: "design.md",
-          repository: null,
-          activity: null,
-          typing: null,
-        },
-        {
-          pin: "s".repeat(64),
-          is_self: true,
-          is_host: false,
-          open_file: null,
-          repository: null,
-          activity: null,
-          typing: null,
-        },
-      ],
-    });
+    const present = guestAvatars(
+      replica,
+      {
+        version: 1,
+        people: [
+          {
+            pin: "h".repeat(64),
+            is_self: false,
+            is_host: true,
+            open_file: "design.md",
+            repository: null,
+            activity: null,
+            typing: null,
+          },
+          {
+            pin: "s".repeat(64),
+            is_self: true,
+            is_host: false,
+            open_file: null,
+            repository: null,
+            activity: null,
+            typing: null,
+          },
+        ],
+      },
+      null,
+      null,
+    );
     expect(present.map((entry) => [entry.connected, entry.openFile])).toEqual([
       [true, "design.md"],
       [true, null],
     ]);
+  });
+});
+
+describe("one colour and one name per person", () => {
+  const hostPin = "a1".repeat(32);
+  const guestPin = "b2".repeat(32);
+
+  it("colours the host the same for the host's title bar and the guest's, and names themselves by their own name", () => {
+    const hostSees = hostAvatars(share({ people: [] }), "Alex", null, hostPin);
+    const guestSees = guestAvatars(
+      {
+        people: [
+          {
+            person: { id: "h", label: "Alex", is_self: false, pin: hostPin },
+            pin: hostPin,
+            role: "Owner",
+            present: true,
+          },
+          {
+            person: { id: "s", label: "", is_self: true, pin: null },
+            pin: null,
+            role: "Editor",
+            present: true,
+          },
+        ],
+      } as ReplicaStatus,
+      null,
+      "Anna",
+      guestPin,
+    );
+    expect(hostSees[0]?.color).toBe(guestSees[0]?.color);
+    expect(guestSees[1]?.color).toBe(personColor(guestPin));
+    expect(guestSees[1]?.name).toBe("Anna");
+    expect(initials(guestSees[1]?.name ?? "")).toBe("A");
+  });
+
+  it("colours a person of the share and their request by the same key pin", () => {
+    const [entry] = hostAvatars(
+      share({ people: [{ pin: guestPin, label: "Anna", role: "editor", connected: false }] }),
+      "Alex",
+      null,
+      hostPin,
+    );
+    expect(entry?.color).toBe(personAvatar({ pin: guestPin, label: "Anna" }, false, null).color);
+    expect(entry?.color).toBe(personColor(guestPin));
   });
 });
 
