@@ -8,7 +8,8 @@ use crate::collaboration::guest::{
 use crate::collaboration::invitation::INVITATION_LIFETIME;
 use crate::collaboration::lifecycle::CollaborationConnectionScope;
 use crate::collaboration::protocol::hello::{Hello, PROTOCOL_MINOR};
-use crate::collaboration::share::PresenceActivity;
+use crate::collaboration::protocol::presence::TYPING_LEASE;
+use crate::collaboration::share::{PresenceActivity, PresenceTyping};
 use crate::collaboration::test_fixture::{FakeAuthority, Installation};
 use crate::collaboration::tls::HostKeyExpectation;
 use crate::collaboration::trust::KnownHosts;
@@ -947,7 +948,7 @@ fn an_expired_request_is_listed_as_expired_before_it_leaves() {
     assert!(matches!(join_error(joining), JoinError::Expired));
     let expired = wait_until(|| {
         host.session
-            .pending()
+            .listed()
             .pop()
             .filter(|pending| pending.expired)
     });
@@ -963,7 +964,8 @@ fn an_expired_request_is_listed_as_expired_before_it_leaves() {
         host.session.decline(request.id),
         Err(AdmitError::NotPending)
     );
-    wait_until(|| host.session.pending().is_empty().then_some(()));
+    assert!(host.session.pending().is_empty());
+    wait_until(|| host.session.listed().is_empty().then_some(()));
 }
 
 /// Reads presence states on `connection` until one satisfies `wanted`.

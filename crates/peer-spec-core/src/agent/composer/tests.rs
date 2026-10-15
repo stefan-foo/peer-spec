@@ -58,6 +58,7 @@ fn facts(mode: DiscussionComposerMode, effective: EditingMode) -> ComposerFacts 
         provider: discovered(),
         agent_mode_unavailable: None,
         offers_visibility_choice: false,
+        audience: crate::conversations::DiscussionAudience::Solo,
     }
 }
 

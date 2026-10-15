@@ -6,18 +6,20 @@
 //! Each hosted share and live replica keeps its own agent's turns in a [`RunActivities`] and puts
 //! the latest started one in presence. Only discussions that the share discloses (host) or that
 //! the replica received or submitted (guest) are named; every other turn is dropped here, so a
-//! private turn never reaches a peer (REQ-117.4). Typing is reported by the composer through
-//! [`Workbench::set_typing`] under the same rule. Nothing here writes the store.
+//! private turn never reaches a peer (REQ-117.4). Both rules are judged from memory: the share's
+//! disclosure and the replica's shared discussions. Typing is reported by the composer through
+//! [`Workbench::set_typing`] under the same rule and reads no store. Nothing here writes the
+//! store.
 //!
 //! Dependency direction: uses `hosting` and `replica` for the in-memory presence, `share` for the
 //! record, `agent` for run statuses; `agent::persistence` calls in.
+use super::hosting::wire_id;
 use super::protocol::scalar::WireUuid;
-use super::replica::shared_replica_discussion;
 use super::share::ActivityRecord;
 use crate::agent::AgentRunStatus;
-use crate::agent::run_summaries::{ACTIVE_RUN, DISCUSSION_TURN};
+use crate::agent::run_summaries::{ACTIVE_RUN, DISCUSSION_TURN, is_discussion_turn};
 use crate::{ChangeKind, Workbench, WorkbenchError, WriterSection};
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::Connection;
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::Instant;
@@ -28,6 +30,18 @@ use std::time::Instant;
 pub(crate) struct Turn {
     pub discussion: WireUuid,
     pub waiting_for_owner: bool,
+}
+
+/// What the live shares and replicas know of a run's turn in a discussion, ordered so the most
+/// any of them knows wins.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Known {
+    /// None shows the discussion: the turn is shown nowhere, whatever the run is.
+    Hidden,
+    /// One shows the discussion and has not recorded the run in it.
+    Shown,
+    /// One recorded the run as a turn in the discussion: it is known to be a discussion turn.
+    Recorded,
 }
 
 /// This device's agent turns in one share or replica, by run. In memory only.
@@ -62,11 +76,13 @@ impl RunActivities {
             .max_by_key(|record| record.started_at)
             .copied()
     }
-}
 
-/// A discussion's wire identity: local identities are UUIDs, stored in any letter case.
-pub(crate) fn wire_discussion(conversation_id: &str) -> Option<WireUuid> {
-    WireUuid::parse(&conversation_id.to_ascii_lowercase()).ok()
+    /// Whether `run_id` is recorded as a turn in `discussion`.
+    pub(crate) fn records(&self, run_id: &str, discussion: WireUuid) -> bool {
+        crate::execution::recover_lock(&self.0)
+            .get(run_id)
+            .is_some_and(|record| record.discussion == discussion)
+    }
 }
 
 /// The presence state of a run in `status`: `Some(waiting_for_owner)` while a provider turn is in
@@ -78,8 +94,9 @@ fn in_progress(status: Option<AgentRunStatus>) -> Option<bool> {
 }
 
 /// The wake hint of the run lifecycle: updates this device's agent activity in every hosted share
-/// and live replica after a commit of `run_id`. Reads the store only while a share or replica is
-/// live and the run is in progress.
+/// and live replica after a commit of `run_id`. Reads the store only for a run in progress in a
+/// discussion some share or replica shows and none recorded yet: whether it is the discussion's
+/// own turn, which a run keeps for good.
 pub(crate) fn run_published(
     state: &WriterSection<'_>,
     run_id: &str,
@@ -88,55 +105,36 @@ pub(crate) fn run_published(
 ) -> Result<(), WorkbenchError> {
     let shares = state.shares();
     let replicas = state.replicas();
-    let sessions = replicas.live_sessions();
-    if !shares.any_live() && sessions.is_empty() {
+    if !shares.any_live() && !replicas.any_live() {
         return Ok(());
     }
-    let connection = &state.store.connection;
-    let progress = match (in_progress(status), wire_discussion(conversation_id)) {
-        (Some(waiting), Some(discussion)) if is_discussion_turn(connection, run_id)? => {
-            Some((discussion, waiting))
+    let turn = match (in_progress(status), wire_id(conversation_id)) {
+        (Some(waiting_for_owner), Some(discussion)) => {
+            let turn = Turn {
+                discussion,
+                waiting_for_owner,
+            };
+            match shares
+                .known(run_id, discussion)
+                .max(replicas.known(run_id, discussion))
+            {
+                Known::Hidden => None,
+                Known::Recorded => Some(turn),
+                Known::Shown => {
+                    is_discussion_turn(&state.store.connection, run_id)?.then_some(turn)
+                }
+            }
         }
         _ => None,
     };
-    let turn = |shared: bool| {
-        progress
-            .filter(|_| shared)
-            .map(|(discussion, waiting_for_owner)| Turn {
-                discussion,
-                waiting_for_owner,
-            })
-    };
-    shares.run_activity(run_id, |share_discloses| {
-        turn(progress.is_some_and(|(discussion, _)| share_discloses(discussion)))
-    });
-    for (session, specification_id) in sessions {
-        let shared = match progress {
-            Some(_) => shared_replica_discussion(connection, session, conversation_id)?,
-            None => false,
-        };
-        if let (Some(version), Some(specification_id)) = (
-            replicas.run_activity(session, run_id, turn(shared)),
+    shares.run_activity(run_id, turn);
+    for (specification_id, version) in replicas.run_activity(run_id, turn) {
+        state.publish(ChangeKind::PresenceChanged {
             specification_id,
-        ) {
-            state.publish(ChangeKind::PresenceChanged {
-                specification_id,
-                version,
-            })?;
-        }
+            version,
+        })?;
     }
     Ok(())
-}
-
-fn is_discussion_turn(connection: &Connection, run_id: &str) -> Result<bool, WorkbenchError> {
-    Ok(connection
-        .query_row(
-            &format!("SELECT {DISCUSSION_TURN} FROM agent_runs r WHERE r.id=?1"),
-            [run_id],
-            |row| row.get(0),
-        )
-        .optional()?
-        .unwrap_or(false))
 }
 
 /// Every discussion turn of this device's agent in progress now, with its discussion and
@@ -166,26 +164,15 @@ impl Workbench {
         specification_id: &str,
         discussion: Option<String>,
     ) -> Result<(), WorkbenchError> {
-        let discussion = discussion.as_deref();
-        if self
-            .core
-            .shares
-            .set_typing(specification_id, discussion.and_then(wire_discussion))
-        {
+        let discussion = discussion.as_deref().and_then(wire_id);
+        if self.core.shares.set_typing(specification_id, discussion) {
             return Ok(());
         }
-        let reads = self.core.reads()?;
-        let Some(session) = super::replica::live_session_of(&reads, specification_id)? else {
-            return Ok(());
-        };
-        let typing = match discussion {
-            Some(discussion) if shared_replica_discussion(&reads, session, discussion)? => {
-                wire_discussion(discussion)
-            }
-            _ => None,
-        };
-        drop(reads);
-        if let Some(version) = self.core.replicas().set_presence_typing(session, typing) {
+        if let Some(version) = self
+            .core
+            .replicas()
+            .set_presence_typing(specification_id, discussion)
+        {
             self.core.changes().publish(ChangeKind::PresenceChanged {
                 specification_id: specification_id.to_owned(),
                 version,

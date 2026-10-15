@@ -1,4 +1,4 @@
-import type { ProposalDetail, ProposalFile } from "../../generated/bindings";
+import type { ProposalDetail, ProposalFile, ProposalOverviewKind } from "../../generated/bindings";
 
 /**
  * What a suggestion changes, as the review surfaces name it (SPEC-016 REQ-107.1). The core sends
@@ -50,16 +50,15 @@ export function wholeFileBlockId(entry: WholeFileEntry): string | null {
 
 /** The words of an entry's kind (A12): "New file", "Deleted file", "Renamed from {old}". */
 export function entryKindLabel(entry: ReviewEntry): string | null {
-  switch (entry.kind) {
-    case "Modified":
-      return null;
-    case "Added":
-      return "New file";
-    case "Deleted":
-      return "Deleted file";
-    case "Renamed":
-      return `Renamed from ${entry.renamedFrom}`;
-  }
+  return changeKindLabel(entry.kind === "Renamed" ? { Renamed: { from: entry.renamedFrom } } : entry.kind);
+}
+
+/** The words of a file's kind of change (A12); `null` for a modified file. */
+export function changeKindLabel(kind: ProposalOverviewKind): string | null {
+  if (kind === "Modified") return null;
+  if (kind === "Added") return "New file";
+  if (kind === "Deleted") return "Deleted file";
+  return `Renamed from ${kind.Renamed.from}`;
 }
 
 /** The label of an entry in a file list: its path, with the old name of a rename. */

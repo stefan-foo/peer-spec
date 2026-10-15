@@ -160,10 +160,12 @@ export function waitingText(elapsed: string | null): string {
 /** The glyph of an agent's square avatar. */
 const agentGlyph = "›_";
 
+/** The work line of an answer whose run is not known: a settled line has nothing to measure. */
+const unknownWork = workLineModel(null, null, 0);
+
 function messageMarkup(
   message: Message,
   previous: Message | undefined,
-  now: Date,
   shared: boolean,
   ownPin: string | null,
   work: ReadonlyMap<string, WorkLineModel>,
@@ -211,21 +213,20 @@ function messageMarkup(
       ? ""
       : `<time class="discussion-message-time" datetime="${instant.datetime}" title="${escapeText(instant.full)}"></time>`;
   const actions = `<div class="discussion-message-actions">${time}</div>`;
-  const body = `<div class="discussion-message-body">${agent ? workedMarkup(work.get(message.id) ?? workLineModel(null, null, now.getTime()), own) : ""}${message.html}</div>`;
+  const body = `<div class="discussion-message-body">${agent ? workedMarkup(work.get(message.id) ?? unknownWork, own) : ""}${message.html}</div>`;
   const open = `<article id="message-${escapeText(message.id)}" class="${classes.join(" ")}" tabindex="0"${spanIndex === undefined ? "" : ` data-ps-source="${String(spanIndex)}"`}>`;
   // Agent answers are unboxed with the avatar leading the header; people's messages are bubbles with the avatar beside.
   return `${open}${agent ? "" : avatar}<div class="discussion-bubble">${label}${header}${body}</div>${actions}</article>`;
 }
 
 /**
- * The transcript of `messages` in their given (submission) order; `now` is the instant the agents'
- * work lines are measured to. `shared` says the specification is shared or
+ * The transcript of `messages` in their given (submission) order, with the agents' work lines
+ * `work` by message. `shared` says the specification is shared or
  * joined, which adds the person colours (see {@link personColorOf}), avatars and run grouping.
  * `markers` adds the labels of messages to an agent, the waiting line and the reasoning levels.
  */
 export function transcriptMarkup(
   messages: ReadonlyArray<Message>,
-  now: Date = new Date(),
   work: ReadonlyMap<string, WorkLineModel> = new Map(),
   messageSpans: ReadonlyMap<string, number> = new Map(),
   shared = false,
@@ -236,7 +237,6 @@ export function transcriptMarkup(
       messageMarkup(
         message,
         messages[index - 1],
-        now,
         shared,
         markers.ownPin ?? null,
         work,

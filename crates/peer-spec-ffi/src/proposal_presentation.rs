@@ -196,15 +196,37 @@ pub struct ProposalPresentation {
 #[derive(uniffi::Record)]
 pub struct ProposalOverview {
     pub relative_path: String,
+    pub kind: ProposalOverviewKind,
+    pub file_count: u64,
     pub section: Vec<String>,
     pub added: u64,
     pub removed: u64,
     pub excerpt: Vec<crate::review::ProposalDiffRow>,
 }
+/// How the first file of a change card changes (core `ProposalOverviewKind`).
+#[derive(uniffi::Enum)]
+pub enum ProposalOverviewKind {
+    Modified,
+    Added,
+    Deleted,
+    Renamed { from: String },
+}
+impl From<core::ProposalOverviewKind> for ProposalOverviewKind {
+    fn from(value: core::ProposalOverviewKind) -> Self {
+        match value {
+            core::ProposalOverviewKind::Modified => Self::Modified,
+            core::ProposalOverviewKind::Added => Self::Added,
+            core::ProposalOverviewKind::Deleted => Self::Deleted,
+            core::ProposalOverviewKind::Renamed { from } => Self::Renamed { from },
+        }
+    }
+}
 impl From<core::ProposalOverview> for ProposalOverview {
     fn from(value: core::ProposalOverview) -> Self {
         Self {
             relative_path: value.relative_path,
+            kind: value.kind.into(),
+            file_count: value.file_count,
             section: value.section,
             added: value.added,
             removed: value.removed,

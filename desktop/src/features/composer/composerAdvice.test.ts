@@ -32,6 +32,7 @@ const readyState: ComposerState = {
   send_unavailable: null,
   agent_mode_unavailable: null,
   offers_visibility_choice: false,
+  audience: "Solo",
   turn_run_id: null,
 };
 

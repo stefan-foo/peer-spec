@@ -1,12 +1,11 @@
 import type { ReactElement } from "react";
 
+import type { PersonRef } from "../../generated/bindings";
 import { personStyle } from "../collaboration/Avatar";
-import { initials } from "../collaboration/collaborationModel";
-import { personColorOf } from "../collaboration/personColor";
+import { avatarName, initials, personRefAvatar } from "../collaboration/collaborationModel";
 import { presentPerson } from "../collaboration/presenceModel";
 import { usePresence } from "../collaboration/usePresence";
-import { useDisplayName } from "../collaboration/useSharing";
-import type { Participant } from "./discussionModel";
+import { useOwnKeyPin, useSavedDisplayName } from "../collaboration/useSharing";
 
 /**
  * The people who have written in a shared discussion, as overlapping avatars in the thread's bar
@@ -18,21 +17,19 @@ import type { Participant } from "./discussionModel";
 export function ThreadParticipants({
   participants,
   specificationId,
-  ownPin,
 }: {
-  participants: ReadonlyArray<Participant>;
+  participants: ReadonlyArray<PersonRef>;
   specificationId: string | null;
-  /** This device's own key pin, for the own person's colour (see `personColorOf`). */
-  ownPin: string | null;
 }): ReactElement {
   const presence = usePresence(specificationId);
-  const selfName = useDisplayName().saved;
+  const selfName = useSavedDisplayName();
+  const ownPin = useOwnKeyPin();
   return (
     <span className="thread-participants" role="group" aria-label="People in this discussion">
-      {participants.map(({ person, name: transcriptName }) => {
-        const name = person.is_self ? (selfName ?? transcriptName) : transcriptName;
+      {participants.map((person) => {
         const connected = presentPerson(presence, { isSelf: person.is_self, pin: person.pin }) !== null;
-        const who = person.is_self && selfName !== null ? `${name} (you)` : name;
+        const entry = personRefAvatar(person, person.pin, selfName, ownPin, connected, null);
+        const who = avatarName(entry);
         const label = connected ? `${who} · connected` : who;
         return (
           <span
@@ -42,9 +39,9 @@ export function ThreadParticipants({
             aria-label={label}
             title={label}
             data-connected={connected || undefined}
-            style={personStyle(personColorOf(person, ownPin))}
+            style={personStyle(entry.color)}
           >
-            <span aria-hidden="true">{initials(name)}</span>
+            <span aria-hidden="true">{initials(entry.name)}</span>
           </span>
         );
       })}

@@ -12,7 +12,9 @@ use crate::collaboration::protocol::hello::ProtocolVersion;
 use crate::collaboration::protocol::scalar::{Sequence, Sha256Digest};
 use crate::collaboration::share::{MemberIdentity, SessionAuthority};
 use crate::collaboration::test_fixture::record_digest;
-use crate::conversations::{DiscussionComposerMode, DiscussionOwner, DiscussionVisibility};
+use crate::conversations::{
+    DiscussionAudience, DiscussionComposerMode, DiscussionOwner, DiscussionVisibility,
+};
 use serde_json::json;
 use std::path::PathBuf;
 
@@ -342,11 +344,9 @@ fn only_a_new_discussion_of_a_shared_specification_chooses_its_visibility() {
         draft.composer_preferences.mode,
         DiscussionComposerMode::Comment
     );
-    assert!(
-        app.composer_state_for_draft(&draft.id)
-            .unwrap()
-            .offers_visibility_choice
-    );
+    let state = app.composer_state_for_draft(&draft.id).unwrap();
+    assert!(state.offers_visibility_choice);
+    assert_eq!(state.audience, DiscussionAudience::Shared);
     let private = app
         .set_draft_visibility(&draft.id, DiscussionVisibility::OnlyMe)
         .unwrap();
@@ -380,6 +380,7 @@ fn only_a_new_discussion_of_a_shared_specification_chooses_its_visibility() {
     // The host may Ask and Edit in its own owner-only discussion (D11).
     assert_eq!(state.agent_mode_unavailable, None);
     assert!(!state.offers_visibility_choice);
+    assert_eq!(state.audience, DiscussionAudience::Solo);
     assert!(matches!(
         app.set_draft_visibility(&again.id, DiscussionVisibility::Everyone),
         Err(WorkbenchError::Conflict(_))

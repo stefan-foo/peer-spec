@@ -540,19 +540,19 @@
   // copyMessage, because only the host has a message's text as its author wrote it), and the host answers with
   // peerSpecCopyFinished. Only then does the button say Copied, or that copying failed, for a moment. The buttons
   // hold no text nodes (their states are drawn by CSS), so a block's text, source offsets and find stay as rendered.
+  // A code block with its Copy is marked `data-peer-spec-copyable` (renderer-owned, so content cannot pose as one),
+  // which reader.css lays out.
   const copyStateMilliseconds = 1500;
   const pendingCopies = new Map();
   let copySequence = 0;
 
-  function copyIcon() {
-    // Phosphor "Copy" and "Check" (regular weight, 256-unit grid), the glyph family of the desktop app's icons.
-    const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    icon.setAttribute("viewBox", "0 0 256 256");
-    icon.setAttribute("aria-hidden", "true");
-    icon.innerHTML = '<path class="copy-glyph" d="M216,32H88a8,8,0,0,0-8,8V80H40a8,8,0,0,0-8,8V216a8,8,0,0,0,8,8H168a8,8,0,0,0,8-8V176h40a8,8,0,0,0,8-8V40A8,8,0,0,0,216,32ZM160,208H48V96H160Zm48-48H176V88a8,8,0,0,0-8-8H96V48H208Z"/>'
-      + '<path class="copied-glyph" d="M229.66,77.66l-128,128a8,8,0,0,1-11.32,0l-56-56a8,8,0,0,1,11.32-11.32L96,188.69,218.34,66.34a8,8,0,0,1,11.32,11.32Z"/>';
-    return icon;
-  }
+  // Phosphor "Copy" and "Check" (regular weight, 256-unit grid), the glyph family of the desktop app's icons; each
+  // button takes a copy.
+  const copyIcon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  copyIcon.setAttribute("viewBox", "0 0 256 256");
+  copyIcon.setAttribute("aria-hidden", "true");
+  copyIcon.innerHTML = '<path class="copy-glyph" d="M216,32H88a8,8,0,0,0-8,8V80H40a8,8,0,0,0-8,8V216a8,8,0,0,0,8,8H168a8,8,0,0,0,8-8V176h40a8,8,0,0,0,8-8V40A8,8,0,0,0,216,32ZM160,208H48V96H160Zm48-48H176V88a8,8,0,0,0-8-8H96V48H208Z"/>'
+    + '<path class="copied-glyph" d="M229.66,77.66l-128,128a8,8,0,0,1-11.32,0l-56-56a8,8,0,0,1,11.32-11.32L96,188.69,218.34,66.34a8,8,0,0,1,11.32,11.32Z"/>';
 
   function showCopyState(control, label, copied) {
     clearTimeout(control.peerSpecCopyTimer);
@@ -574,21 +574,28 @@
     control.className = `copy-control ${className}`;
     control.setAttribute("aria-label", label);
     control.title = label;
-    control.appendChild(copyIcon());
-    control.addEventListener("click", event => {
-      event.preventDefault();
-      event.stopPropagation();
-      const copyID = ++copySequence;
-      const message = request(copyID);
-      if (message === null) {
-        showCopyState(control, label, false);
-        return;
-      }
-      pendingCopies.set(copyID, { control, label });
-      window.peerSpecPostToHost(message.name, message.payload);
-    });
+    control.appendChild(copyIcon.cloneNode(true));
+    control.peerSpecCopyLabel = label;
+    control.peerSpecCopyRequest = request;
     return control;
   }
+
+  // One listener for every Copy button of the document; each button holds its label and its request.
+  documentRoot.addEventListener("click", event => {
+    const control = event.target instanceof Element ? event.target.closest(".copy-control") : null;
+    if (!control?.peerSpecCopyRequest) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const label = control.peerSpecCopyLabel;
+    const copyID = ++copySequence;
+    const message = control.peerSpecCopyRequest(copyID);
+    if (message === null) {
+      showCopyState(control, label, false);
+      return;
+    }
+    pendingCopies.set(copyID, { control, label });
+    window.peerSpecPostToHost(message.name, message.payload);
+  });
 
   /// The host's answer to the copyCode or copyMessage request `copyID`: whether its text reached the clipboard.
   window.peerSpecCopyFinished = function (copyID, copied) {
@@ -601,6 +608,7 @@
 
   function installCopyControls(root) {
     root.querySelectorAll("pre > code").forEach(code => {
+      code.parentElement.setAttribute("data-peer-spec-copyable", "");
       code.parentElement.appendChild(copyControl("code-copy-control", "Copy code", copyID => {
         const text = code.textContent;
         if (referenceText.encode(text).length > limits.maximumCopyTextBytes) return null;
@@ -617,9 +625,10 @@
   }
 
   // A message's time in its hover row reads relative to now ("5 minutes ago"); the host gives the instant
-  // (`datetime`) and the full date and time (`title`). The words are drawn when the row shows, so they stay current
-  // while the transcript stays open without rendering it again: today in seconds, minutes or hours, then
-  // "Yesterday" and "3 days ago", and after a week the day and month, with the year when it is not this year.
+  // (`datetime`) and the full date and time (`title`). The words are drawn when the row shows (the pointer enters the
+  // message or focus moves into it), so they stay current while the transcript stays open without rendering it
+  // again: today in seconds, minutes or hours, then "Yesterday" and "3 days ago", and after a week the day and
+  // month, with the year when it is not this year.
   const relativeTimeFormat = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
   const dayAndMonth = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" });
   const dayMonthAndYear = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric" });
@@ -651,16 +660,30 @@
     if (Number.isFinite(instant)) time.textContent = relativeTimeText(instant, Date.now());
   }
 
-  function refreshMessageTimes(root) {
-    root.querySelectorAll(":scope > .discussion-transcript > article.discussion-message").forEach(refreshMessageTime);
+  // The message whose row showed last. A render words its time at once: a row under a pointer that has not moved
+  // since shows before the pointer enters the new message.
+  let revealedMessageID = null;
+
+  function revealMessageTime(message) {
+    if (message.parentElement?.parentElement !== documentRoot) return;
+    revealedMessageID = message.id;
+    refreshMessageTime(message);
   }
 
-  for (const reveal of ["pointerover", "focusin"]) {
-    documentRoot.addEventListener(reveal, event => {
-      const message = event.target instanceof Element ? event.target.closest("article.discussion-message") : null;
-      if (message && message.parentElement?.parentElement === documentRoot) refreshMessageTime(message);
-    });
+  function refreshRevealedMessageTime(root) {
+    if (revealedMessageID === null) return;
+    const message = root.querySelector(`:scope > .discussion-transcript > article.discussion-message#${CSS.escape(revealedMessageID)}`);
+    if (message) refreshMessageTime(message);
   }
+
+  // Capturing: `pointerenter` does not bubble, and only a message's own enter counts, not each of its children's.
+  documentRoot.addEventListener("pointerenter", event => {
+    if (event.target instanceof Element && event.target.matches("article.discussion-message")) revealMessageTime(event.target);
+  }, true);
+  documentRoot.addEventListener("focusin", event => {
+    const message = event.target instanceof Element ? event.target.closest("article.discussion-message") : null;
+    if (message) revealMessageTime(message);
+  });
 
   window.peerSpecRender = async function (markup, generationID, discussionMarkers, preservePosition = false, savedPosition = null) {
     stopSelectionScroll();
@@ -683,7 +706,7 @@
     await renderDiagramsIn(stage, generation, pendingViewports, new Set());
     if (generation !== renderGeneration) return { generation, superseded: true };
     installCopyControls(stage);
-    refreshMessageTimes(stage);
+    refreshRevealedMessageTime(stage);
     const retainedView = retainsSelection ? captureReadingState() : null;
     const retainedPosition = preservePosition && renderedMarkup !== null ? captureRefreshPosition() : null;
     if (nextSourceGeneration !== sourceGeneration) {

@@ -33,9 +33,11 @@ mod disclosure;
 mod log;
 mod runtime;
 
+pub(crate) use self::disclosure::wire_id;
+
 use self::authority::{Access, ShareAuthority, ensure_member, wall_clock_ms};
 use self::log::SessionView;
-use super::activity::{self, RunActivities, Turn};
+use super::activity::{self, Known, RunActivities, Turn};
 use super::code_context::{self, CodeWatch, PresentPerson};
 use super::discovery::{
     Advertisement, AdvertisingHandle, DisplayIdentity, InterfacePolicy, JoinModeHint, SessionLabel,
@@ -265,19 +267,30 @@ impl Shares {
         lock(&self.active).values().any(|share| share.is_live())
     }
 
-    /// Records `run_id`'s turn in every hosted share and puts the host's resulting agent
-    /// activity in its presence. `turn` gives the turn a share may show, from whether that share
-    /// discloses a discussion; `None` clears the run there.
-    pub(crate) fn run_activity(
-        &self,
-        run_id: &str,
-        turn: impl Fn(&dyn Fn(WireUuid) -> bool) -> Option<Turn>,
-    ) {
+    /// Records `run_id`'s turn in every hosted share (`None`: ended), shown only by a share that
+    /// discloses its discussion, and puts the host's resulting agent activity in its presence.
+    pub(crate) fn run_activity(&self, run_id: &str, turn: Option<Turn>) {
         let shares: Vec<Arc<ActiveShare>> = lock(&self.active).values().cloned().collect();
         for share in shares {
-            let shown = turn(&|discussion| share.authority.discloses(discussion));
-            share.run_activity(run_id, shown);
+            share.run_activity(run_id, turn);
         }
+    }
+
+    /// What the hosted shares know of `run_id`'s turn in `discussion` ([`Known`]).
+    pub(crate) fn known(&self, run_id: &str, discussion: WireUuid) -> Known {
+        lock(&self.active)
+            .values()
+            .map(|share| {
+                if !share.authority.discloses(discussion) {
+                    Known::Hidden
+                } else if share.activities.records(run_id, discussion) {
+                    Known::Recorded
+                } else {
+                    Known::Shown
+                }
+            })
+            .max()
+            .unwrap_or(Known::Hidden)
     }
 
     /// Reports the host typing in `discussion` of the hosted `specification_id` (`None`:
@@ -406,8 +419,10 @@ impl ActiveShare {
 
     /// Records `run_id`'s turn (`None`: ended or not disclosed) and shows the latest started
     /// turn as the host's agent activity.
+    /// Records `run_id`'s turn here, shown only when this share discloses its discussion.
     fn run_activity(&self, run_id: &str, turn: Option<Turn>) {
-        let activity = self.activities.update(run_id, turn);
+        let shown = turn.filter(|turn| self.authority.discloses(turn.discussion));
+        let activity = self.activities.update(run_id, shown);
         self.host.set_presence_activity(activity);
     }
 
@@ -418,12 +433,10 @@ impl ActiveShare {
         for (run_id, conversation_id, waiting_for_owner) in
             activity::active_turns(&state.store.connection)?
         {
-            let turn = activity::wire_discussion(&conversation_id)
-                .filter(|discussion| self.authority.discloses(*discussion))
-                .map(|discussion| Turn {
-                    discussion,
-                    waiting_for_owner,
-                });
+            let turn = wire_id(&conversation_id).map(|discussion| Turn {
+                discussion,
+                waiting_for_owner,
+            });
             self.run_activity(&run_id, turn);
         }
         Ok(())
@@ -1031,12 +1044,7 @@ impl Workbench {
             .filter(|(_, share)| share.is_live())
             .filter_map(|(specification_id, share)| {
                 // At most `MAX_PENDING_REQUESTS` (5) are pending, so the count fits.
-                let pending = share
-                    .host
-                    .pending()
-                    .iter()
-                    .filter(|pending| !pending.expired)
-                    .count() as u32;
+                let pending = share.host.pending().len() as u32;
                 (pending > 0).then_some(PendingJoinCount {
                     specification_id,
                     pending,
@@ -1151,7 +1159,7 @@ impl Workbench {
             }
         }
         let codes = lock(&share.codes).clone();
-        for pending in share.host.pending() {
+        for pending in share.host.listed() {
             let name_conflict: Option<String> = reads
                 .query_row(
                     "SELECT label FROM people WHERE is_self=0 AND pin<>?1 AND lower(label)=lower(?2)
@@ -1335,7 +1343,7 @@ impl Workbench {
             .host
             .pending()
             .into_iter()
-            .find(|pending| pending.id == request && !pending.expired)
+            .find(|pending| pending.id == request)
             .ok_or_else(|| admit_error(AdmitError::NotPending))?;
         let previous = share.authority.access(&pending.pin);
         let previously_known = lock(&device.known_people).get(&pending.pin).cloned();

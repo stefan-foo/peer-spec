@@ -18,6 +18,7 @@ use super::identity::KeyPin;
 use super::protocol::command::{CommandEnvelope, Receipt};
 use super::protocol::control::ErrorCategory;
 use super::protocol::events::EventRecord;
+use super::protocol::presence::TYPING_LEASE;
 use super::protocol::scalar::{Sequence, Sha256Digest, WireUuid};
 use super::trust::MemberRole;
 use serde::{Deserialize, Serialize};
@@ -183,6 +184,40 @@ impl ActivityRecord {
         self.discussion == other.discussion
             && self.waiting_for_owner == other.waiting_for_owner
             && apart < SAME_START
+    }
+
+    /// Whether `current` and `new` show the same turn ([`Self::same_as`]), or both none.
+    pub fn same_turn(current: Option<&Self>, new: Option<&Self>) -> bool {
+        match (current, new) {
+            (Some(current), Some(new)) => current.same_as(new),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+}
+
+/// A person typing as presence keeps it in memory: the discussion and when the lease of the
+/// last report ends ([`TYPING_LEASE`] after it). Never stored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TypingLease {
+    pub discussion: WireUuid,
+    pub until: Instant,
+}
+
+impl TypingLease {
+    /// The lease a report of typing in `discussion` at `now` holds.
+    pub fn renew(discussion: WireUuid, now: Instant) -> Self {
+        Self {
+            discussion,
+            until: now + TYPING_LEASE,
+        }
+    }
+
+    /// The wire form while the lease holds at `now`; `None` once it ran out.
+    pub fn active(&self, now: Instant) -> Option<PresenceTyping> {
+        (self.until > now).then_some(PresenceTyping {
+            discussion: self.discussion,
+        })
     }
 }
 

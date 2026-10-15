@@ -1,14 +1,14 @@
 /**
- * Copy requests of the content frame (renderer messages `copyCode` and `copyMessage`). The sandboxed
- * frame cannot write the clipboard, so the surface that hosts it does, and answers the frame with
- * `copyFinished` so its Copy button says Copied, or that copying failed. This module only writes the
- * text; where it comes from (a code block's text from the frame, a message's from its discussion) is
- * the caller's.
+ * Copy requests of the content frame (renderer messages `copyCode` and `copyMessage`), and the
+ * discussion's Copy as Markdown. The sandboxed frame cannot write the clipboard, so the surface that
+ * hosts it does, and answers the frame with `copyFinished` so its Copy button says Copied, or that
+ * copying failed. This module only writes the text; where it comes from (a code block's text from the
+ * frame, a message's from its discussion, a discussion's export from the core) is the caller's.
  */
 import { describeFailure } from "../../ipc/host";
 
-/** What the person copied: a code block, or a message of a discussion transcript. */
-export type FrameCopyKind = "code" | "message";
+/** What the person copied: a code block, a message of a discussion transcript, or a whole discussion. */
+export type FrameCopyKind = "code" | "message" | "discussion";
 
 /**
  * Writes the text `source` resolves to on the clipboard with `write`. Resolves to `null` once the

@@ -6,7 +6,6 @@ import {
   avatarTooltip,
   canAdmit,
   canComment,
-  canDeleteDiscussions,
   canLeave,
   canReconnect,
   guestAvatars,
@@ -251,14 +250,6 @@ describe("a joined specification's link", () => {
     expect(canComment(as("Viewer"))).toBe(false);
     expect(canComment(as("Commenter"))).toBe(true);
     expect(canComment(as("Editor"))).toBe(true);
-  });
-
-  it("offers deleting discussions only outside a joined specification", () => {
-    const as = (role: ReplicaStatus["role"]) => ({ role }) as ReplicaStatus;
-    expect(canDeleteDiscussions(null)).toBe(true);
-    expect(canDeleteDiscussions(as("Viewer"))).toBe(false);
-    expect(canDeleteDiscussions(as("Commenter"))).toBe(false);
-    expect(canDeleteDiscussions(as("Editor"))).toBe(false);
   });
 });
 

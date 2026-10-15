@@ -11,7 +11,7 @@ import {
 import { ValueStore, useStoreValue } from "../../app/valueStore";
 import type { DiscussionAnchor, DiscussionOwner, Draft, SubmitReceipt } from "../../generated/bindings";
 import { ownerKey, projectOwner, specificationOwner, startNewDiscussion } from "../../ipc/composer";
-import { canComment, canDeleteDiscussions } from "../collaboration/collaborationModel";
+import { canComment } from "../collaboration/collaborationModel";
 import { useSharing } from "../collaboration/useSharing";
 import { QuestionSessionsProvider } from "../agent/QuestionSessions";
 import { ReviewNavigationProvider } from "../review/ReviewNavigation";
@@ -20,7 +20,6 @@ import { ComposerSessionsProvider, useComposerRegistry } from "../composer/Compo
 import { type DiscussionDrafts, useDiscussionDrafts } from "../composer/useDiscussionDrafts";
 import { attachmentOf } from "./discussionModel";
 import { type SpecificationAnchors, useSpecificationAnchors } from "./useSpecificationAnchors";
-import { useProjectJoined } from "./useProjectJoined";
 
 /** An inline discussion waiting for the reader to show it the passage it is to be attached to. */
 export interface ReattachRequest {
@@ -50,11 +49,6 @@ export interface DiscussionScope {
    * Viewer of a joined specification (the core reports the role; composers are not drawn then).
    */
   canComment: boolean;
-  /**
-   * Whether Delete is offered for the shown specification's or project's discussions: not in a
-   * joined specification or project, whose discussions only the host deletes.
-   */
-  canDelete: boolean;
 }
 
 /** The owner's selected discussion or unposted composer, and whether the panel shows it. */
@@ -268,14 +262,12 @@ function DiscussionsStateProvider({
   const anchors = useSpecificationAnchors(specificationId);
   const replica = useSharing(specificationId).sharing?.replica ?? null;
   const mayComment = canComment(replica);
-  const projectJoined = useProjectJoined(owner);
-  const mayDelete = canDeleteDiscussions(replica) && projectJoined === false;
   const drafts = useDiscussionDrafts(owner);
   const registry = useComposerRegistry();
 
   const scope = useMemo<DiscussionScope>(
-    () => ({ owner, specificationId, canComment: mayComment, canDelete: mayDelete }),
-    [owner, specificationId, mayComment, mayDelete],
+    () => ({ owner, specificationId, canComment: mayComment }),
+    [owner, specificationId, mayComment],
   );
   const [stores] = useState<DiscussionsStores>(() => ({
     selection: new ValueStore<SelectionState>({
