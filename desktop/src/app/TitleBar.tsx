@@ -231,7 +231,12 @@ export function TitleBar({
         <div className="toolbar-search-sharing">
           <SearchField />
           <JoinWaitingChip />
-          <CollaborationControls specification={specification} shownPath={shownPath} />
+          <CollaborationControls
+            specification={specification}
+            shownPath={shownPath}
+            onSelectSpecification={onSelectSpecification}
+            onShowProject={onShowProject}
+          />
         </div>
         <div className="toolbar-end">
           <AgentStatus specificationId={specification?.id ?? null} onOpen={onOpenAgentDiscussion} />

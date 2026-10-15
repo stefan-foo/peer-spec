@@ -72,6 +72,53 @@ pub struct RepositoryBranchPreview {
     pub relative_paths: Vec<String>,
 }
 
+/// Why switching a checkout to a branch would be refused or would carry work along now, read
+/// before the switch so a control can say why it is unavailable. The switch itself checks agents,
+/// reservations and Git's protection of local changes again.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum SwitchBlocker {
+    /// There is no branch to switch to: the other checkout's HEAD is detached.
+    NoBranch,
+    /// The checkout is on that branch already.
+    AlreadyOnBranch,
+    /// Another worktree has the branch checked out, and Git never takes a branch from one.
+    CheckedOutElsewhere { path: String },
+    /// Uncommitted changes, untracked files included, which a switch would carry to the branch
+    /// or refuse.
+    UncommittedChanges,
+    /// An agent turn is reserved or running for a specification in the checkout.
+    AgentRunning,
+}
+
+/// What a checkout menu needs to know about one project's repository, read without network.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CheckoutAccess {
+    /// The repository has at least one configured remote, so a fetch can bring commits.
+    pub has_remote: bool,
+    /// Why switching the project's checkout to the asked branch would be refused; `None` when
+    /// it may be tried.
+    pub switch_blocker: Option<SwitchBlocker>,
+}
+
+/// Where a commit known by its branch name and full commit name can be checked out from in one
+/// repository, as read by [`Workbench::repository_commit_source`].
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct CommitSource {
+    /// The exact ref to check out: among the local branch of that name and each remote's
+    /// tracking branch of that name (local first, then remotes in Git's order), the first whose
+    /// tip is the commit; when none is and the repository lacks the commit, the first tracking
+    /// branch, else the local branch, of that name. `None` when no ref of that name exists, or
+    /// when the repository holds the commit but no ref of that name points at it (check the
+    /// commit out instead).
+    pub reference: Option<String>,
+    /// Whether `reference`'s tip is the commit itself.
+    pub reference_at_commit: bool,
+    /// Whether this repository holds the commit, so it can be checked out by its name.
+    pub commit_present: bool,
+}
+
 impl Workbench {
     /// Local Git for one operation, with its empty hooks folder under this data directory.
     fn git(&self) -> Result<Git, WorkbenchError> {
@@ -134,6 +181,127 @@ impl Workbench {
         })
     }
 
+    /// Whether the project's repository has a remote and why switching its checkout to `branch`
+    /// (`None`: the other checkout is detached) would be refused now, read without network: no
+    /// fetch, hook or lock. `None` when the project is not in a Git repository. Advisory: the
+    /// switch checks agents and Git's protection again when it runs.
+    pub(crate) fn checkout_access(
+        &self,
+        project_id: &str,
+        branch: Option<&str>,
+        cancellation: &Cancellation,
+    ) -> Result<Option<CheckoutAccess>, WorkbenchError> {
+        let Some(snapshot) = self.repository_snapshot(project_id, cancellation)? else {
+            return Ok(None);
+        };
+        let git = self.git()?;
+        let repository = git.at(
+            Path::new(&snapshot.root),
+            GitAccess::Inspection,
+            cancellation,
+        )?;
+        let has_remote = !remotes(&repository, cancellation)?.is_empty();
+        let switch_blocker = match branch {
+            None => Some(SwitchBlocker::NoBranch),
+            Some(branch) => self.switch_blocker(&snapshot, branch)?,
+        };
+        Ok(Some(CheckoutAccess {
+            has_remote,
+            switch_blocker,
+        }))
+    }
+
+    /// Why switching the checkout of `snapshot` to the local branch `branch` would be refused,
+    /// checked in the order a person resolves them: the branch itself, then local changes, then
+    /// agents working on specifications under the checkout root.
+    fn switch_blocker(
+        &self,
+        snapshot: &RepositorySnapshot,
+        branch: &str,
+    ) -> Result<Option<SwitchBlocker>, WorkbenchError> {
+        if snapshot.branch.as_deref() == Some(branch) {
+            return Ok(Some(SwitchBlocker::AlreadyOnBranch));
+        }
+        // The current worktree is on another branch, so a worktree holding this one is another.
+        if let Some(path) = snapshot
+            .branches
+            .iter()
+            .find(|candidate| !candidate.remote && candidate.name == branch)
+            .and_then(|local| local.worktree_path.clone())
+        {
+            return Ok(Some(SwitchBlocker::CheckedOutElsewhere { path }));
+        }
+        if snapshot.has_changes {
+            return Ok(Some(SwitchBlocker::UncommittedChanges));
+        }
+        let root = Path::new(&snapshot.root);
+        let catalog = self.core.catalog();
+        let specifications: Vec<String> = catalog
+            .projects
+            .iter()
+            .flat_map(|project| &project.specifications)
+            .chain(&catalog.standalone_specs)
+            .filter(|specification| Path::new(&specification.path).starts_with(root))
+            .map(|specification| specification.id.clone())
+            .collect();
+        if self.agent_active_for_specifications(&specifications, &*self.core.reads()?)? {
+            return Ok(Some(SwitchBlocker::AgentRunning));
+        }
+        Ok(None)
+    }
+
+    /// Where the commit `commit` (a full commit name), last seen checked out on a branch named
+    /// `branch` (`None`: detached), can be checked out from in the project's repository: see
+    /// [`CommitSource`]. Reads refs and objects only; never fetches. A branch name that is not a
+    /// valid local branch name has no refs. `InvalidInput` unless `commit` is a full commit name
+    /// (an abbreviation or a ref name is refused); `Unavailable` outside Git.
+    pub fn repository_commit_source(
+        &self,
+        project_id: &str,
+        branch: Option<&str>,
+        commit: &str,
+        cancellation: &Cancellation,
+    ) -> Result<CommitSource, WorkbenchError> {
+        let snapshot = self
+            .repository_snapshot(project_id, cancellation)?
+            .ok_or_else(non_git)?;
+        let git = self.git()?;
+        let repository = git.at(
+            Path::new(&snapshot.root),
+            GitAccess::Inspection,
+            cancellation,
+        )?;
+        let commit_present = resolve_commit(&repository, commit, cancellation)?;
+        let mut candidates = Vec::new();
+        if let Some(branch) = branch.filter(|name| branch_name(name)) {
+            candidates.push(format!("refs/heads/{branch}"));
+            for remote in remotes(&repository, cancellation)? {
+                candidates.push(format!("refs/remotes/{remote}/{branch}"));
+            }
+        }
+        let tips = ref_tips(&repository, &candidates, cancellation)?;
+        let existing = || {
+            candidates
+                .iter()
+                .filter_map(|reference| tips.get(reference).map(|tip| (reference, tip)))
+        };
+        let at_commit = existing().find(|(_, tip)| tip.as_str() == commit);
+        let reference = match at_commit {
+            Some((reference, _)) => Some(reference.clone()),
+            None if commit_present => None,
+            None => existing()
+                .map(|(reference, _)| reference)
+                .find(|reference| reference.starts_with("refs/remotes/"))
+                .or_else(|| existing().map(|(reference, _)| reference).next())
+                .cloned(),
+        };
+        Ok(CommitSource {
+            reference_at_commit: at_commit.is_some(),
+            reference,
+            commit_present,
+        })
+    }
+
     /// Explicitly fetches each configured remote without checking out or changing source.
     /// Authentication uses Git's normal credential helpers, askpass and SSH configuration (D33);
     /// interactive terminal prompts are disabled. Every remote is attempted and the first failure
@@ -157,16 +325,17 @@ impl Workbench {
             .ok_or_else(non_git)?;
         let git = self.git()?;
         let root = Path::new(&snapshot.root);
-        let remotes = git
-            .at(root, GitAccess::Inspection, cancellation)?
-            .text(&["remote"], cancellation)?;
+        let remotes = remotes(
+            &git.at(root, GitAccess::Inspection, cancellation)?,
+            cancellation,
+        )?;
         let repository = git.at(
             root,
             GitAccess::UserCommand(UserOperation::Fetch),
             cancellation,
         )?;
         let mut first_failure = None;
-        for remote in remotes.lines().filter(|line| !line.is_empty()) {
+        for remote in &remotes {
             cancellation.check()?;
             match repository.run_reporting(
                 &policy::fetch_arguments(remote)?,
@@ -717,6 +886,89 @@ pub(super) fn worktree_location(path: &str) -> Result<PathBuf, WorkbenchError> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(PathBuf::from(path)),
         Err(error) => Err(error.into()),
     }
+}
+
+/// The names of the repository's configured remotes, in Git's order.
+fn remotes(
+    repository: &RepositoryGit,
+    cancellation: &Cancellation,
+) -> Result<Vec<String>, WorkbenchError> {
+    Ok(repository
+        .text(&["remote"], cancellation)?
+        .lines()
+        .filter(|line| !line.is_empty())
+        .map(str::to_owned)
+        .collect())
+}
+
+/// Whether the repository holds the commit `commit`, which must be a full commit name (the
+/// spelling presence carries); anything else, an abbreviation or a ref name, is refused.
+fn resolve_commit(
+    repository: &RepositoryGit,
+    commit: &str,
+    cancellation: &Cancellation,
+) -> Result<bool, WorkbenchError> {
+    if !crate::collaboration::protocol::presence::is_commit(commit) {
+        return Err(WorkbenchError::InvalidInput(
+            "Give a full commit name.".into(),
+        ));
+    }
+    let object = format!("{commit}^{{commit}}");
+    Ok(repository
+        .optional_text(&["rev-parse", "--verify", "--quiet", &object], cancellation)?
+        .is_some())
+}
+
+/// Whether `name` can name a local branch (`git check-ref-format --branch` without Git's
+/// `@{-n}` shorthand), so `refs/heads/<name>` and `refs/remotes/<remote>/<name>` are exact ref
+/// names and never an option, a pattern or a revision expression. A name another device sent
+/// that fails is treated as having no refs.
+fn branch_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with('-')
+        && name != "HEAD"
+        && !name.ends_with('/')
+        && !name.ends_with('.')
+        && !name.contains("..")
+        && !name.contains("@{")
+        && !name.contains("//")
+        && name.chars().all(|character| {
+            !character.is_control()
+                && !matches!(character, ' ' | '~' | '^' | ':' | '?' | '*' | '[' | '\\')
+        })
+        && name
+            .split('/')
+            .all(|part| !part.starts_with('.') && !part.ends_with(".lock"))
+}
+
+/// The tips of those of `references` (exact ref names) that exist, by ref name.
+fn ref_tips(
+    repository: &RepositoryGit,
+    references: &[String],
+    cancellation: &Cancellation,
+) -> Result<std::collections::HashMap<String, String>, WorkbenchError> {
+    if references.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+    let mut args = vec![
+        "for-each-ref".to_owned(),
+        "--format=%(refname)%00%(objectname)".into(),
+    ];
+    args.extend(references.iter().cloned());
+    let bytes = repository.run(&args, cancellation)?;
+    let text = std::str::from_utf8(&bytes)
+        .map_err(|_| WorkbenchError::InvalidEncoding("Git returned an invalid ref.".into()))?;
+    let mut tips = std::collections::HashMap::new();
+    for line in text.lines().filter(|line| !line.is_empty()) {
+        let (reference, tip) = line.split_once('\0').ok_or_else(|| {
+            WorkbenchError::InvalidEncoding("Git returned an invalid ref record.".into())
+        })?;
+        // A pattern also matches refs below it (`refs/heads/x` matches `refs/heads/x/y`).
+        if references.iter().any(|asked| asked == reference) {
+            tips.insert(reference.to_owned(), tip.to_owned());
+        }
+    }
+    Ok(tips)
 }
 
 fn non_git() -> WorkbenchError {

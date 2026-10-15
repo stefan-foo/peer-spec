@@ -3,12 +3,20 @@ import { act, createElement as h } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { click, mount, pressKey, query } from "../../components/mountForTest";
-import type { PresenceStatus, ReplicaStatus, ShareRequest, ShareStatus } from "../../generated/bindings";
+import type {
+  CodeContextStatus,
+  PersonContext,
+  PresenceStatus,
+  ReplicaStatus,
+  ShareRequest,
+  ShareStatus,
+} from "../../generated/bindings";
 import {
   admitShareRequest,
   leaveShare,
   reconnectShare,
   setHostOpenFile,
+  sharedCheckout,
   showShareCode,
 } from "../../ipc/collaboration";
 import { CollaborationControls } from "./CollaborationControls";
@@ -32,7 +40,11 @@ vi.mock("../../ipc/collaboration", () => ({
   setHostOpenFile: vi.fn().mockResolvedValue(null),
   setReplicaOpenFile: vi.fn().mockResolvedValue(null),
   setShareAccess: vi.fn(),
+  sharedCheckout: vi.fn(),
   showShareCode: vi.fn(),
+}));
+vi.mock("../../app/workbenchData", () => ({
+  useWorkbenchData: () => ({ cache: { refresh: vi.fn() }, ready: true }),
 }));
 vi.mock("../../ipc/host", () => ({ describeFailure: (error: unknown) => String(error) }));
 vi.mock("./ShareDialog", () => ({ ShareDialog: () => null }));
@@ -91,6 +103,8 @@ function controls() {
     h(CollaborationControls, {
       specification: { id: "s1", title: "Checkout flow" },
       shownPath: "design.md",
+      onSelectSpecification: vi.fn(),
+      onShowProject: vi.fn(),
     }),
   );
 }
@@ -175,6 +189,103 @@ describe("the host title-bar sharing controls", () => {
     const avatar = query(view.container, "button.avatar");
     expect(avatar.getAttribute("title")).toBe("Ana · viewing design.md");
     expect(avatar.dataset["connected"]).toBe("true");
+    view.unmount();
+  });
+});
+
+describe("another person's code menu (host)", () => {
+  const head = "c0ffee".padEnd(40, "0");
+  const ana: PersonContext = {
+    person: "Ana Petrović",
+    pin: "p1",
+    is_self: false,
+    is_host: false,
+    branch: "feature/x",
+    head_short: head.slice(0, 7),
+    head,
+    outside_spec_changes: false,
+    state: "DifferentCommit",
+    distance: { ahead: 2, behind: 0 },
+  };
+  const you: PersonContext = {
+    ...ana,
+    person: "",
+    pin: null,
+    is_self: true,
+    is_host: true,
+    branch: "main",
+    state: "Matches",
+    distance: null,
+  };
+  function sharedWithAna(person: PersonContext): void {
+    sharingWith({
+      ...active,
+      people: [{ pin: "p1", label: "Ana Petrović", role: "commenter", connected: true }],
+    });
+    const context: CodeContextStatus = { you, people: [you, person], aligned: false };
+    hooks.codeContext.mockReturnValue(context);
+  }
+  function openMenu(container: HTMLElement): HTMLElement {
+    click(query(container, "button.avatar"));
+    click(query(document.body, ".avatar-popover button[aria-label='Actions for Ana Petrović']"));
+    return query(document.body, "[role='menu']");
+  }
+  function item(menu: HTMLElement, label: string): HTMLButtonElement {
+    const found = [...menu.querySelectorAll<HTMLButtonElement>("[role='menuitem']")].find(
+      (entry) => entry.textContent === label,
+    );
+    if (found === undefined) throw new Error(`No entry "${label}"`);
+    return found;
+  }
+
+  it("reads the checkout only when the menu opens and copies the full commit hash", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    vi.mocked(sharedCheckout).mockResolvedValue({
+      Ready: { project_id: "p", has_remote: true, switch_blocker: null },
+    });
+    sharedWithAna(ana);
+    const view = controls();
+    await settle();
+    expect(sharedCheckout).not.toHaveBeenCalled();
+
+    const menu = openMenu(view.container);
+    await settle();
+    expect(sharedCheckout).toHaveBeenCalledExactlyOnceWith("s1", "feature/x");
+    expect(item(menu, "Open feature/x in new worktree…").disabled).toBe(false);
+    expect(item(menu, "Switch to feature/x").disabled).toBe(false);
+    click(item(menu, "Copy commit hash"));
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(head);
+    // Choosing closes the menu and the popover, and the focus returns to the avatar.
+    expect(document.body.querySelector(".avatar-popover")).toBeNull();
+    expect(document.activeElement).toBe(query(view.container, "button.avatar"));
+    view.unmount();
+  });
+
+  it("disables Switch with the core's reason and keeps Open", async () => {
+    vi.mocked(sharedCheckout).mockResolvedValue({
+      Ready: { project_id: "p", has_remote: true, switch_blocker: "UncommittedChanges" },
+    });
+    sharedWithAna(ana);
+    const view = controls();
+    await settle();
+
+    const menu = openMenu(view.container);
+    await settle();
+    const switching = item(menu, "Switch to feature/x");
+    expect(switching.disabled).toBe(true);
+    expect(switching.title).toBe("You have uncommitted changes");
+    expect(item(menu, "Open feature/x in new worktree…").disabled).toBe(false);
+    view.unmount();
+  });
+
+  it("offers no menu for a person whose code is not known", async () => {
+    sharedWithAna({ ...ana, branch: null, head: null, head_short: null, state: "NoCodeContext" });
+    const view = controls();
+    await settle();
+
+    click(query(view.container, "button.avatar"));
+    expect(document.body.querySelector(".avatar-popover button[aria-label^='Actions for']")).toBeNull();
     view.unmount();
   });
 });

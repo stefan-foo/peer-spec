@@ -12,6 +12,7 @@ function person(overrides: Partial<PersonContext>): PersonContext {
     is_host: false,
     branch: "main",
     head_short: "abc1234",
+    head: "abc1234".padEnd(40, "0"),
     outside_spec_changes: false,
     state: "Matches",
     distance: null,
