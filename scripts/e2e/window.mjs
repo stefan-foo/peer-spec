@@ -79,6 +79,8 @@ const KEYS = {
   ArrowLeft: { key: "ArrowLeft", code: "ArrowLeft", keyCode: 37 },
   ArrowRight: { key: "ArrowRight", code: "ArrowRight", keyCode: 39 },
   PageDown: { key: "PageDown", code: "PageDown", keyCode: 34 },
+  F10: { key: "F10", code: "F10", keyCode: 121 },
+  ContextMenu: { key: "ContextMenu", code: "ContextMenu", keyCode: 93 },
   ",": { key: ",", code: "Comma", keyCode: 188 },
   "=": { key: "=", code: "Equal", keyCode: 187 },
 };
@@ -213,6 +215,14 @@ export class AppWindow {
   /** Clicks a point of the window with the real mouse (a point inside a frame reaches the frame). */
   async clickAt(x, y) {
     const mouse = { x, y, button: "left", clickCount: 1 };
+    await this.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+    await this.send("Input.dispatchMouseEvent", { type: "mousePressed", ...mouse });
+    await this.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...mouse });
+  }
+
+  /** Right-clicks a point of the window with the real mouse (the context-menu gesture). */
+  async rightClickAt(x, y) {
+    const mouse = { x, y, button: "right", buttons: 2, clickCount: 1 };
     await this.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
     await this.send("Input.dispatchMouseEvent", { type: "mousePressed", ...mouse });
     await this.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...mouse });
