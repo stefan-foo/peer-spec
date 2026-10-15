@@ -59,6 +59,14 @@
   const validReferencePath = value => value !== ""
     && referenceText.encode(value).length <= limits.maximumReferencePathBytes
     && !/[\u0000-\u001f\u007f]/.test(value);
+  // The external-link grammar of `checked_external_url` (renderer_protocol.rs): a web link names a host and no
+  // user information, a mail link an address; neither holds white space, a control character or a backslash.
+  // The host checks the link again before it opens anything.
+  const externalLinkPattern = new RegExp(
+    "^(?:https?://[^\\s\\\\@/?#\\u0000-\\u001f\\u007f-\\u009f]+(?:[/?#][^\\s\\\\\\u0000-\\u001f\\u007f-\\u009f]*)?"
+    + "|mailto:[^\\s\\\\?#\\u0000-\\u001f\\u007f-\\u009f][^\\s\\\\\\u0000-\\u001f\\u007f-\\u009f]*)$", "i");
+  const validExternalLink = value => referenceText.encode(value).length <= limits.maximumExternalUrlBytes
+    && externalLinkPattern.test(value);
   // The attributes Rust puts on images and links in place of URLs, and what each may hold. Anything else
   // that is not a plain in-page anchor is removed by the sanitizer.
   const referenceRules = new Map([
@@ -69,6 +77,7 @@
     [references.document.fragmentAttribute, { tag: "a", valid: value => anchorPattern.test(value) }],
     [references.citation.attribute, { tag: "a", valid: validReferencePath }],
     [references.citation.lineAttribute, { tag: "a", valid: value => /^[1-9][0-9]{0,9}$/.test(value) }],
+    [references.external.attribute, { tag: "a", valid: validExternalLink }],
     // An agent or person token: what it names and by which key pin. The label is the element's text.
     [references.peerToken.attribute, { tag: "span", valid: value => value === "agent" || value === "person" }],
     [references.peerToken.pinAttribute, { tag: "span", valid: value => /^[a-f0-9]{64}$/.test(value) }]
@@ -274,7 +283,7 @@
   // Maps the scheme-neutral references Rust emits (images, document links, citations) to the URLs the host
   // serves them from. Run on sanitized markup only; the references were validated by the sanitizer hook.
   function resolveHostReferences(root) {
-    const { asset, document: documentLink, citation } = references;
+    const { asset, document: documentLink, citation, external } = references;
     root.querySelectorAll(`img[${asset.attribute}]`).forEach(image => {
       const specification = image.getAttribute(asset.specificationAttribute);
       const revision = image.getAttribute(asset.revisionAttribute);
@@ -299,6 +308,10 @@
         return;
       }
       const url = window.peerSpecHostURL("citation", { path: link.getAttribute(citation.attribute), line: Number(line) });
+      if (url !== null) link.setAttribute("href", url);
+    });
+    root.querySelectorAll(`a[${external.attribute}]`).forEach(link => {
+      const url = window.peerSpecHostURL("external", { url: link.getAttribute(external.attribute) });
       if (url !== null) link.setAttribute("href", url);
     });
   }

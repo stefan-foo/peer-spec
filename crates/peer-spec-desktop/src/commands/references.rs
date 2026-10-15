@@ -1,11 +1,13 @@
-//! Opening a clicked file citation (SPEC-008 T1.26, §7.4). The core resolves the citation and
-//! decides how it may be opened; the host only acts on that decision through [`ShellAction`], which
-//! uses the opener plugin's Rust functions. The plugin itself is not registered, so the interface has none of its commands.
+//! Opening a clicked file citation (SPEC-008 T1.26, §7.4) or web link. The core resolves the
+//! citation (or checks the link) and decides how it may be opened; the host only acts on that
+//! decision through [`ShellAction`], which uses the opener plugin's Rust functions. The plugin
+//! itself is not registered, so the interface has none of its commands.
 
 use std::path::PathBuf;
 
 use peer_spec_core::conversations::DiscussionOwner;
 use peer_spec_core::references::ReferenceTarget;
+use peer_spec_core::renderer_protocol::checked_external_url;
 use peer_spec_core::{Lane, WorkbenchError, WorkbenchFailure};
 use tauri::State;
 
@@ -68,6 +70,34 @@ pub async fn open_document_externally(
     perform_target(target, reveal, application).await
 }
 
+/// Opens a followed web or mail link in the system's default application. The core's
+/// `checked_external_url` decides what is a link (http, https or mailto, no user information);
+/// anything else is refused and nothing is started. Runs only on a user's click or menu choice.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn open_external_link(url: String) -> Result<(), WorkbenchFailure> {
+    let url = checked_external_url(&url)
+        .map_err(|reason| {
+            failure(WorkbenchError::InvalidInput(format!(
+                "This link cannot be opened: {reason}."
+            )))
+        })?
+        .to_owned();
+    let action = ShellAction::OpenUrl(url);
+    // The shell call can wait on the default browser, so it runs off the async runtime's threads.
+    tauri::async_runtime::spawn_blocking(move || {
+        action
+            .perform()
+            .map_err(|error| WorkbenchError::Unavailable(action.failure_message(&error)))
+    })
+    .await
+    .map_err(|error| {
+        failure(WorkbenchError::Unavailable(format!(
+            "The link could not be opened: {error}"
+        )))
+    })?
+    .map_err(failure)
+}
+
 async fn perform_target(
     target: ReferenceTarget,
     reveal: bool,
@@ -101,13 +131,7 @@ async fn perform_target(
             let _ = application;
             action.perform()
         };
-        opened.map_err(|error| {
-            let (path, outcome) = match &action {
-                ShellAction::Open(path) => (path, "could not be opened"),
-                ShellAction::Reveal(path) => (path, "could not be shown in the file manager"),
-            };
-            WorkbenchError::Unavailable(format!("{} {outcome}: {error}", path.display()))
-        })
+        opened.map_err(|error| WorkbenchError::Unavailable(action.failure_message(&error)))
     })
     .await
     .map_err(|error| {
