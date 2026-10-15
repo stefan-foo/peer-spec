@@ -435,14 +435,22 @@ impl Live<'_> {
                     self.record_usage(state, run, configuration)?;
                     self.settle_steering(state, run, &finished.user_message_uuids)?;
                     let Some(output) = finished.output.filter(|_| !finished.is_error) else {
-                        return Err(unavailable(&format!(
-                            "Claude Code ended the turn with {}{}. Retained output is provisional.",
+                        let ended = format!(
+                            "{}{}",
                             finished.subtype,
                             finished
                                 .terminal_reason
-                                .map(|reason| format!(" ({reason})"))
+                                .map(|reason| format!(", {reason}"))
                                 .unwrap_or_default()
-                        )));
+                        );
+                        // Claude Code's own explanation says what went wrong; the subtype alone
+                        // ("success" for an API error) does not.
+                        return Err(unavailable(&match finished.error_text {
+                            Some(text) => format!("Claude Code stopped the turn: {text} ({ended})"),
+                            None => format!(
+                                "Claude Code ended the turn with {ended}. Retained output is provisional."
+                            ),
+                        }));
                     };
                     return FinalOutput::parse(&output, self.creation);
                 }

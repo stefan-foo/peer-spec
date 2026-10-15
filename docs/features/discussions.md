@@ -122,7 +122,7 @@ Validate with `npx vitest run src/features/discussions src/features/composer src
 Your messages sit on the right, without an avatar. Other people's messages are bubbles with their
 avatar and colour; each person has one of eight colours, derived from their key. Consecutive
 messages from one author within five minutes share one avatar and name. Agent answers are
-unboxed full-width text with a square avatar in the owner's colour. Your agent is named **Agent**
+unboxed full-width text without an avatar; the name says whose agent it is. Your agent is named **Agent**
 and another person's is **‹Name›'s agent**. Your agent's answers show its model and reasoning
 level, for example "Opus 5.5 · High", at the right end of the name line; another person's answers
 show the model. While a message is hovered or focused, a small row directly below it (under your
@@ -164,8 +164,8 @@ Send is an icon button (an arrow, named **Send**); the agent tag beside it alrea
 message goes.
 
 A message sent to an agent carries a small label for every reader at the right end of its name line:
-"Asked agent" or "Edit by agent" when it went to your own agent, "Asked ‹Name›'s agent" or "Edit by
-‹Name›'s agent" when it went to another person's. In a shared specification the label travels with the message to people on
+"Asked agent" or "Asked agent for edit" when it went to your own agent, "Asked ‹Name›'s agent" or
+"Asked ‹Name›'s agent for edit" when it went to another person's. In a shared specification the label travels with the message to people on
 a build that supports talking to another person's agent.
 
 Validation: from `desktop/`, `npx vitest run src/features/composer`.

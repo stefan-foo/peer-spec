@@ -1194,8 +1194,8 @@ Each is a deliberate departure, with its reason:
     people's avatars go below 1100 px; below 1000 px the host's name (a tooltip keeps it), the
     state label of a healthy link (the dot stays) and the Reconnect and Leave buttons (one menu
     holds them) go. (b) **Share "‹specification›"** is the shared modal
-    sheet at 520 px with a scrolling body; **Stop sharing** asks inline ("Stop sharing for
-    everyone?") instead of opening a second sheet. In a Secured share **Admit** stays disabled
+    sheet at 520 px with a scrolling body; **Stop sharing** acts at once, without a
+    confirmation. In a Secured share **Admit** stays disabled
     until **Show code** was used and the code shows with `Do these codes match?`; the core
     decides, the sheet only reads `needs_code` and `comparison_code`. Join mode is chosen at the
     first share and shown read-only afterwards because the core does not change it for a running
