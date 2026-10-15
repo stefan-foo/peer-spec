@@ -111,10 +111,13 @@
  * the model chip and Send at the end. Send and Stop are 28 px squares of radius 6 with the accent
  * fill; a disabled Send keeps its shape and fades its fill, so "cannot send yet" reads at a glance.
  */
+/* In a narrow panel the controls that no longer fit wrap to a second line, aligned to the end. */
 .composer-controls {
   display: flex;
-  gap: var(--space-2-5);
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-2-5);
   align-items: center;
+  justify-content: flex-end;
   min-width: 0;
 }
 
@@ -174,6 +177,15 @@
 .composer-controls-spacer {
   flex: 1 1 0;
   min-width: 0;
+}
+
+.composer-controls-end {
+  display: inline-flex;
+  flex: 0 1 auto;
+  gap: var(--space-2-5);
+  align-items: center;
+  min-width: 0;
+  margin-inline-start: auto;
 }
 
 /* The model chip: 12 px secondary text and a small chevron, filled only on hover. */

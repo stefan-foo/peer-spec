@@ -94,43 +94,45 @@ export function AgentRequestActions({
             <span className="discussion-agent-request-excerpt" title={message.body}>
               {message.body}
             </span>
-            {asksAgent && (
-              <>
+            <span className="discussion-agent-request-actions">
+              {asksAgent && (
+                <>
+                  <Button
+                    size="small"
+                    title="Don’t run your agent on this message"
+                    disabled={busy !== null}
+                    onClick={() => {
+                      decline(message);
+                    }}
+                  >
+                    Decline
+                  </Button>
+                  <Button
+                    size="small"
+                    variant="prominent"
+                    title="Run your agent on this message"
+                    disabled={busy !== null}
+                    onClick={() => {
+                      approve(message);
+                    }}
+                  >
+                    Approve
+                  </Button>
+                </>
+              )}
+              {canSteerWith(message, steerableAfter) && (
                 <Button
                   size="small"
-                  title="Don’t run your agent on this message"
+                  title="Send this message into the turn your agent is working on"
                   disabled={busy !== null}
                   onClick={() => {
-                    decline(message);
+                    steer(message);
                   }}
                 >
-                  Decline
+                  Steer my agent
                 </Button>
-                <Button
-                  size="small"
-                  variant="prominent"
-                  title="Run your agent on this message"
-                  disabled={busy !== null}
-                  onClick={() => {
-                    approve(message);
-                  }}
-                >
-                  Approve
-                </Button>
-              </>
-            )}
-            {canSteerWith(message, steerableAfter) && (
-              <Button
-                size="small"
-                title="Send this message into the turn your agent is working on"
-                disabled={busy !== null}
-                onClick={() => {
-                  steer(message);
-                }}
-              >
-                Steer my agent
-              </Button>
-            )}
+              )}
+            </span>
           </li>
         );
       })}
