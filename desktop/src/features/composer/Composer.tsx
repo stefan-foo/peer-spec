@@ -513,7 +513,8 @@ export function Composer({
             onClick={send}
           />
         ) : (
-          // The words follow the tag, dimmed or not (REQ-114.7a); queueing behind a turn is in the tooltip.
+          // The words follow the tag, dimmed or not (REQ-114.7a); the start composer always addresses the
+          // agent. Queueing behind a turn is in the tooltip.
           <Button
             variant="prominent"
             size="small"
@@ -521,7 +522,7 @@ export function Composer({
             disabled={!advice.canSend}
             onClick={send}
           >
-            {sendLabel(tag, conversationId === null)}
+            {sendLabel(starting ? { ...tag, tagged: true } : tag, conversationId === null)}
           </Button>
         )}
       </div>

@@ -29,9 +29,10 @@ function changedRows(rows: readonly ProposalDiffRow[]): ProposalDiffRow[] {
  * and trims them for display. `null` for a suggestion without files.
  */
 export function changeCardModel(detail: ProposalDetail): ChangeCardModel | null {
-  const [first, ...others] = reviewEntries(detail);
+  const entries = reviewEntries(detail);
+  const [first, ...others] = entries;
   if (first === undefined) return null;
-  const all = reviewEntries(detail).flatMap((entry) => changedRows(entry.file.blocks.flatMap((b) => b.rows)));
+  const all = entries.flatMap((entry) => changedRows(entry.file.blocks.flatMap((b) => b.rows)));
   return {
     file: first.path,
     otherFiles: others.length,
