@@ -1484,3 +1484,57 @@ fn a_commit_source_prefers_the_ref_at_the_commit_and_never_guesses() {
         );
     }
 }
+
+#[test]
+fn a_commit_opens_in_a_detached_worktree_or_a_new_branch_only_when_the_repository_has_it() {
+    let f = Fixture::new();
+    let commit = git(&f.repo, &["rev-parse", "feature/review"]);
+    let preview = f
+        .app()
+        .repository_commit_preview(&f.project_id, &commit, &Cancellation::new())
+        .unwrap();
+    assert_eq!(preview.head, commit);
+    assert!(
+        preview
+            .relative_paths
+            .contains(&".specs/feature-only".to_owned())
+    );
+    let create = |path: &Path, new_branch: Option<&str>, commit: &str| {
+        f.app().create_commit_worktree(
+            &f.project_id,
+            f.generation(),
+            &f.snapshot().revision,
+            commit,
+            None,
+            path.to_str(),
+            new_branch,
+            &Cancellation::new(),
+        )
+    };
+    let detached = f.base.join("their commit");
+    create(&detached, None, &commit).unwrap();
+    assert_eq!(git(&detached, &["rev-parse", "HEAD"]), commit);
+    assert_eq!(git(&detached, &["branch", "--show-current"]), "");
+    let named = f.base.join("their branch");
+    create(&named, Some("their-commit"), &commit).unwrap();
+    assert_eq!(git(&named, &["branch", "--show-current"]), "their-commit");
+    assert_eq!(git(&named, &["rev-parse", "HEAD"]), commit);
+
+    // A commit this repository lacks is refused before Git creates anything.
+    let missing = "f".repeat(40);
+    assert!(matches!(
+        f.app()
+            .repository_commit_preview(&f.project_id, &missing, &Cancellation::new()),
+        Err(WorkbenchError::Conflict(_))
+    ));
+    let refused = f.base.join("refused");
+    assert!(matches!(
+        create(&refused, None, &missing),
+        Err(WorkbenchError::Conflict(_))
+    ));
+    assert!(!refused.exists());
+    assert!(matches!(
+        create(&refused, None, "main"),
+        Err(WorkbenchError::InvalidInput(_))
+    ));
+}

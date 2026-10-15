@@ -38,7 +38,7 @@ pub(crate) use self::disclosure::wire_id;
 use self::authority::{Access, ShareAuthority, ensure_member, wall_clock_ms};
 use self::log::SessionView;
 use super::activity::{self, Known, RunActivities, Turn};
-use super::code_context::{self, CodeWatch, CommitDistances, PresentPerson};
+use super::code_context::{self, CodeWatch, CommitFacts, PresentPerson};
 use super::discovery::{
     Advertisement, AdvertisingHandle, DisplayIdentity, InterfacePolicy, JoinModeHint, SessionLabel,
 };
@@ -391,8 +391,9 @@ struct ActiveShare {
     codes: Mutex<HashMap<RequestId, String>>,
     /// Refreshes the host's own code context in presence (D16) while the share is active.
     code: Mutex<Option<CodeWatch>>,
-    /// How far each guest's HEAD is from the host's, counted by the code watch (D16).
-    distances: CommitDistances,
+    /// How far each guest's HEAD is from the host's, and what the host's repository knows
+    /// about each HEAD, read by the code watch (D16).
+    commits: CommitFacts,
     /// A proposal of the specification may have been decided since the runtime last checked;
     /// starts set so the runtime checks once for decisions made before this share started.
     decided: AtomicBool,
@@ -701,7 +702,7 @@ impl Workbench {
             invite: Mutex::new(None),
             codes: Mutex::new(HashMap::new()),
             code: Mutex::new(None),
-            distances: CommitDistances::default(),
+            commits: CommitFacts::default(),
             decided: AtomicBool::new(true),
             activities: RunActivities::default(),
         });
@@ -852,7 +853,7 @@ impl Workbench {
             invite: Mutex::new(None),
             codes: Mutex::new(HashMap::new()),
             code: Mutex::new(None),
-            distances: CommitDistances::default(),
+            commits: CommitFacts::default(),
             decided: AtomicBool::new(true),
             activities: RunActivities::default(),
         });
@@ -995,7 +996,7 @@ impl Workbench {
             let counted =
                 code_context::specification_code_folder(&core.catalog(), &specification_id)
                     .and_then(|(folder, _)| {
-                        share.distances.count(
+                        share.commits.count(
                             core.directory(),
                             Some(&folder),
                             state.as_ref(),
@@ -1019,7 +1020,7 @@ impl Workbench {
                     if count_failure.as_ref() != Some(&message) {
                         crate::diagnostics_log::warning(
                             "share",
-                            format_args!("The commit distances could not be counted: {message}"),
+                            format_args!("The commits could not be compared: {message}"),
                         );
                         count_failure = Some(message);
                     }
@@ -1060,10 +1061,11 @@ impl Workbench {
                     is_host: entry.member.is_none(),
                     repository: entry.repository,
                     distance: None,
+                    head_facts: None,
                 }
             })
             .collect();
-        if share.distances.attach(&mut people) {
+        if share.commits.attach(&mut people) {
             share.refresh_code();
         }
         Ok(Some(people))

@@ -42,6 +42,21 @@ pub async fn repository_branch_preview(
     .await
 }
 
+/// The specifications committed at the full commit `commit`, which the repository must hold, read
+/// from Git objects without a checkout.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn repository_commit_preview(
+    launched: State<'_, LaunchedWorkbench>,
+    project_id: String,
+    commit: String,
+) -> Result<RepositoryBranchPreview, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::External, move |cancellation| {
+        workbench.repository_commit_preview(&project_id, &commit, &cancellation)
+    })
+    .await
+}
+
 /// Where the full commit `commit`, last seen on a branch named `branch` (`null`: detached), can be
 /// checked out from in the project's repository: the ref at the commit, the commit itself, or the
 /// branch as a remote has it. Reads refs and objects only, never the network.
@@ -184,6 +199,42 @@ pub async fn create_repository_worktree(
                 destination.as_deref(),
                 new_branch.as_deref(),
                 detached,
+                &cancellation,
+            )
+        },
+    )
+    .await
+}
+
+/// Creates a worktree at the full commit `commit` (detached, or as the new branch `new_branch`) in
+/// a folder the core allocates (or the explicit absolute `destination`) and opens it as a project,
+/// as for `create_repository_worktree`. Cancellable under `operation_id`.
+#[tauri::command(rename_all = "snake_case")]
+#[allow(clippy::too_many_arguments)] // The command's arguments are the core's, named by the interface.
+pub async fn create_commit_worktree(
+    launched: State<'_, LaunchedWorkbench>,
+    operation_id: String,
+    project_id: String,
+    expected_generation: u64,
+    expected_revision: String,
+    commit: String,
+    relative_paths: Option<Vec<String>>,
+    destination: Option<String>,
+    new_branch: Option<String>,
+) -> Result<AddProjectResult, WorkbenchFailure> {
+    run_operation(
+        workbench(&launched)?,
+        Lane::External,
+        operation_id,
+        move |workbench, cancellation| {
+            workbench.create_commit_worktree(
+                &project_id,
+                expected_generation,
+                &expected_revision,
+                &commit,
+                relative_paths,
+                destination.as_deref(),
+                new_branch.as_deref(),
                 &cancellation,
             )
         },

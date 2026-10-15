@@ -697,6 +697,17 @@ export type CollaborationState = {
 	generation: number | null,
 };
 
+/**
+ *  Whether this device's repository holds a person's HEAD commit, as the code watch last
+ *  checked with Git.
+ */
+export type CommitAvailability = "Present" | "Missing" | 
+/**
+ *  No HEAD, no repository on this device (a guest without a linked checkout, a
+ *  specification outside Git), or not checked yet.
+ */
+"Unknown";
+
 /**  How far one person's HEAD commit is from the host's, as Git counted it. */
 export type CommitDistance = {
 	/**  Commits of the person's HEAD that the host's HEAD does not contain. */
@@ -2367,6 +2378,16 @@ export type PersonContext = {
 	 *  linked checkout, or before it was counted.
 	 */
 	distance: CommitDistance | null,
+	/**
+	 *  Whether this device's repository holds the person's HEAD commit, so it can be checked
+	 *  out here without a fetch.
+	 */
+	commit: CommitAvailability,
+	/**
+	 *  Whether the person's branch is on a remote with their HEAD, as of this device's last
+	 *  fetch.
+	 */
+	remote_branch: RemoteBranchState,
 };
 
 /**  A message's person as interfaces show it. */
@@ -3042,6 +3063,26 @@ export type RefusedProposal = {
 	proposal_id: string,
 	reason: string,
 };
+
+/**
+ *  Whether a person's branch is on a remote, as of this device's last fetch: no network is
+ *  used to tell, so a push after that fetch shows only after the next one.
+ */
+export type RemoteBranchState = 
+/**  A remote-tracking branch with the person's branch name contains their HEAD. */
+"Pushed" | 
+/**
+ *  No remote-tracking branch with that name contains it, or this repository lacks the
+ *  commit.
+ */
+"NotPushed" | 
+/**  This device's repository has no remote. */
+"NoRemote" | 
+/**
+ *  Not known: a detached HEAD, a branch name that cannot name a local branch, no repository
+ *  on this device, or not checked yet.
+ */
+"Unknown";
 
 /**  Untrusted renderer endpoints; the core resolves them against a freshly verified source map. */
 export type RenderedSelection = {
