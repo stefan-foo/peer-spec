@@ -48,6 +48,7 @@ const row = (
     specification_id: "s",
     project_id: null,
     scope: "Global",
+    visibility: "Everyone",
     title: id,
     ordinal: 1,
     message_version: 4,

@@ -40,6 +40,7 @@ import {
   type Attachment,
   attachmentOf,
   displayTitle,
+  onlyYouCanSee,
   rowLocation,
   transcriptParticipants,
 } from "./discussionModel";
@@ -556,6 +557,11 @@ export function DiscussionThread({
             </form>
           ) : (
             <>
+              {conversation?.visibility === "OnlyMe" && (
+                <span className="discussion-lock" role="img" aria-label={onlyYouCanSee} title={onlyYouCanSee}>
+                  <Icon name="private" size={12} />
+                </span>
+              )}
               <Title
                 ref={titleElement}
                 tabIndex={-1}

@@ -395,6 +395,48 @@ replica submission guard.
   - Sharing a spec keeps existing discussions private unless included.
 - Covers REQ-116.
 
+Done 2026-10-15:
+
+- Verification finding: the core did not model owner-only discussions. Host disclosure sent every discussion created
+  after sharing (or all of them when the share included existing ones), the replica outbox sent every new discussion
+  whose first message was the person's own, and `disclosed_conversation` only refused guest commands for undisclosed
+  discussions. A schema change was needed.
+- Schema 29 → 30 (`conversations/visibility.rs` `upgrade_to_30`, adds columns only, no table rebuild):
+  `conversations.visibility` and `drafts.visibility` (`everyone` | `only_me`, default `everyone`). Every existing
+  discussion stays visible to everyone. Older builds cannot open the upgraded state.
+- `DiscussionVisibility { Everyone, OnlyMe }` on `Draft`, `Conversation` and `DiscussionSummary`. The new command
+  `set_draft_visibility(draft_id, visibility)` applies only to an unposted specification draft while the specification
+  is shared or joined (`ComposerState.offers_visibility_choice`); otherwise it returns `InvalidInput`, and a posted
+  discussion returns `Conflict`. It resets the draft's composer default: "Only me" behaves like solo and starts with your
+  agent tagged with Ask, "Everyone" in a shared specification starts plain.
+- Nothing private leaves the device: host disclosure and the guest outbox skip `only_me` discussions, also when a
+  share includes existing discussions. A turn in a discussion visible to everyone does not capture owner-only
+  discussions. A guest may delete its own owner-only discussion in the core (the desktop `canDeleteDiscussions` rule
+  still hides that action for guests).
+- Guest Edit refusal: in an owner-only discussion of a joined specification, `ComposerState.agent_mode_unavailable` is
+  `SharedDiscussionRequired`. Edit admission (`admit_captured`) and queueing (`enqueue_queued`) refuse it with
+  `WorkbenchError::SharedDiscussionRequired` (code `shared_discussion_required`). The host may Ask and Edit in its own
+  owner-only discussion.
+- Desktop: the composer of a new discussion in a shared specification shows "Visible to: Everyone / Only me". The
+  tagged Edit choice is greyed with the tooltip "Edits need a shared discussion" when the core reports it unavailable.
+  Private discussions show a lock ("Only you can see this discussion") in the list row and the thread header; the
+  Phosphor `Lock` glyph comes from the approved 2.1.10 package.
+- FFI maps the new error and fields; the Swift error presentation is updated (unvalidated on macOS).
+- Not covered: project discussions on Home are never offered the choice. T8 activity must also leave private
+  discussions out.
+- Validated (`pwsh scripts/test-core.ps1`, private target):
+  - `-p peer-spec-core` with filters `conversations::`, `collaboration::`, `storage::`, `wire::`, `agent::` and
+    `discussions`. The tests include SCN-350 (`an_only_me_discussion_and_its_answer_never_reach_the_session`), SCN-351
+    (`a_guests_only_me_discussion_stays_local_and_refuses_edits`), share keeps private
+    (`sharing_with_existing_discussions_keeps_only_me_discussions_private`), the visibility choice and the schema 29
+    upgrade.
+  - The integration tests `error_codes`, `conversations`, `discussion_rules`, `agent_runs` and `workbench_flows`.
+  - `-p peer-spec-ffi conversations`.
+  - `-p peer-spec-desktop bindings` (bindings regenerated).
+- Validated (desktop): `npm run typecheck`, `npx vitest run` over composer, discussions, agent, home, reader, review and
+  components (479 passed), and eslint and prettier on the changed files.
+- Not run: e2e, the rebuilt app, macOS suites.
+
 ### T8 — `presence-activity` capability: cooking, typing, addressed (L)
 
 Owner: `protocol/presence.rs`, `hello.rs`, `host.rs`, `guest.rs`, `agent/persistence.rs` (wake hint), the composer

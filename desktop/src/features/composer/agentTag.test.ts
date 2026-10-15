@@ -4,6 +4,8 @@ import type { Message, MessageAddressed, PersonRef } from "../../generated/bindi
 import {
   type AgentTag,
   bringsAgentIn,
+  composerAudience,
+  editUnavailableWording,
   isTagStale,
   modeOfTag,
   sendLabel,
@@ -102,5 +104,22 @@ describe("the send button (SCN-370)", () => {
     expect(sendLabel({ tagged: false, action: "ask" }, false)).toBe("Send");
     expect(sendLabel(askTag, true)).toBe("Start with agent");
     expect(sendLabel({ tagged: false, action: "ask" }, true)).toBe("Start");
+  });
+});
+
+describe("composerAudience", () => {
+  it("treats an owner-only discussion as solo even while the specification is shared", () => {
+    expect(composerAudience("OnlyMe", true)).toBe("solo");
+    expect(composerAudience("OnlyMe", null)).toBe("solo");
+    expect(composerAudience("Everyone", true)).toBe("shared");
+    expect(composerAudience("Everyone", false)).toBe("solo");
+    expect(composerAudience("Everyone", null)).toBeNull();
+  });
+});
+
+describe("editUnavailableWording", () => {
+  it("words the core's reason as the greyed Edit tooltip", () => {
+    expect(editUnavailableWording("SharedDiscussionRequired")).toBe("Edits need a shared discussion");
+    expect(editUnavailableWording(null)).toBeNull();
   });
 });

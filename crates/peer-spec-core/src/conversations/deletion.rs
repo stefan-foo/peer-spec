@@ -340,12 +340,14 @@ fn discussion_preview(
 ) -> Result<DiscussionDeletionPreview, WorkbenchError> {
     let conversation = required_conversation(&store.connection, id)?;
     // A joined specification's discussions are the host's; deleting the local copy would only
-    // hide it here while everyone else keeps it.
-    if crate::collaboration::replica::owns_discussion(
-        &store.connection,
-        conversation.specification_id.as_deref(),
-        conversation.project_id.as_deref(),
-    )? {
+    // hide it here while everyone else keeps it. An owner-only one never left this device.
+    if conversation.visibility == super::DiscussionVisibility::Everyone
+        && crate::collaboration::replica::owns_discussion(
+            &store.connection,
+            conversation.specification_id.as_deref(),
+            conversation.project_id.as_deref(),
+        )?
+    {
         return Err(conflict(
             "Only the host can delete a discussion of a shared specification.",
         ));

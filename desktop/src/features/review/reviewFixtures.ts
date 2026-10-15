@@ -165,6 +165,7 @@ export function reviewDiscussionPage(ids = ["c1"]): DiscussionPage {
       specification_id: "spec",
       project_id: null,
       scope: "Global",
+      visibility: "Everyone",
       title: id,
       ordinal: index + 1,
       message_version: 1,

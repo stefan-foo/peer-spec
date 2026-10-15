@@ -11,7 +11,7 @@ export function AgentTagBar({
   tag,
   stale,
   disabled,
-  editAvailable,
+  editUnavailable,
   removable,
   onToggle,
   onAction,
@@ -21,8 +21,8 @@ export function AgentTagBar({
   stale: boolean;
   /** Nothing can change now (a message is being sent). */
   disabled: boolean;
-  /** Whether Edit can be chosen; the core leaves it out where it is not available. */
-  editAvailable: boolean;
+  /** Why Edit cannot be chosen (its tooltip), `null` when it can; the core decides (`agent_mode_unavailable`). */
+  editUnavailable: string | null;
   /** Whether the tag can be removed; a project discussion always addresses your agent. */
   removable: boolean;
   onToggle: () => void;
@@ -31,7 +31,7 @@ export function AgentTagBar({
   const segments = (["ask", "edit"] as const).map((action) => ({
     value: action,
     label: actionLabels[action],
-    disabled: action === "edit" && !editAvailable && tag.action !== "edit",
+    disabled: action === "edit" && editUnavailable !== null && tag.action !== "edit",
   }));
   return (
     <>
@@ -69,7 +69,7 @@ export function AgentTagBar({
           @ Agent
         </Button>
       )}
-      <span title={tag.tagged ? undefined : "Tag your agent to choose Ask or Edit"}>
+      <span title={tag.tagged ? (editUnavailable ?? undefined) : "Tag your agent to choose Ask or Edit"}>
         <SegmentedControl<AgentAction>
           label="Agent action"
           size="small"

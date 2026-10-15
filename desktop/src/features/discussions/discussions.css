@@ -305,6 +305,14 @@
   min-width: 0;
 }
 
+/* A discussion only you can see (SPEC-018 REQ-116.2), before its title in the row and the header. */
+.discussion-lock {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-self: center;
+  color: var(--color-text-secondary);
+}
+
 .discussion-row[data-unread] .discussion-row-title {
   font-weight: var(--font-weight-semibold);
 }

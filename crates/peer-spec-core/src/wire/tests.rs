@@ -7,7 +7,7 @@ use crate::conversations::{
     Actor, BellPage, DiscussionAttention, DiscussionCursor, DiscussionFilter, DiscussionGroup,
     DiscussionGroupCounts, DiscussionInboxCursor, DiscussionInboxFilter, DiscussionInboxPage,
     DiscussionInboxRow, DiscussionOwner, DiscussionPage, DiscussionPreview, DiscussionScope,
-    DiscussionSort, DiscussionSummary, ReadTarget, ResolutionTarget,
+    DiscussionSort, DiscussionSummary, DiscussionVisibility, ReadTarget, ResolutionTarget,
 };
 use crate::references::ReferenceTarget;
 use crate::review::SourceRecoveryKind;
@@ -411,6 +411,7 @@ fn discussion_inputs_round_trip() {
                 specification_id: Some("s".into()),
                 project_id: None,
                 scope: DiscussionScope::Inline,
+                visibility: DiscussionVisibility::OnlyMe,
                 title: "t".into(),
                 ordinal: 1,
                 message_version: 2,
@@ -446,7 +447,7 @@ fn discussion_inputs_round_trip() {
             next_cursor: None,
             has_more: false,
         },
-        json!({"items": [{"id": "c", "specification_id": "s", "project_id": null, "scope": "Inline", "title": "t",
+        json!({"items": [{"id": "c", "specification_id": "s", "project_id": null, "scope": "Inline", "visibility": "OnlyMe", "title": "t",
             "ordinal": 1, "message_version": 2, "resolution_version": 0,
             "read_message_version": 1, "resolved": false, "latest_message_ordinal": 9,
             "is_unread": true, "has_unread_agent_reply": true, "last_activity_at": "2026-10-06T08:15:00.000Z",
@@ -543,6 +544,7 @@ fn inbox_types_have_pinned_wire_shapes() {
                 specification_id: None,
                 project_id: Some("p".into()),
                 scope: DiscussionScope::Global,
+                visibility: DiscussionVisibility::Everyone,
                 title: "t".into(),
                 ordinal: 1,
                 message_version: 1,
@@ -563,7 +565,7 @@ fn inbox_types_have_pinned_wire_shapes() {
             specification_id: None,
             specification_title: None,
         },
-        json!({"discussion": {"id": "c", "specification_id": null, "project_id": "p", "scope": "Global",
+        json!({"discussion": {"id": "c", "specification_id": null, "project_id": "p", "scope": "Global", "visibility": "Everyone",
             "title": "t", "ordinal": 1, "message_version": 1, "resolution_version": 0,
             "read_message_version": 1, "resolved": false, "latest_message_ordinal": 3,
             "is_unread": false, "has_unread_agent_reply": false,

@@ -2268,7 +2268,7 @@ fn schema_28_upgrade_keeps_messages_and_marks_those_sent_to_the_agent() {
     assert_eq!(
         db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
             .unwrap(),
-        29
+        SCHEMA_VERSION
     );
     assert_eq!(owned_rows(db), owned);
     let addressed: Vec<(String, Option<String>, Option<String>)> = db
@@ -2302,4 +2302,36 @@ fn schema_28_upgrade_keeps_messages_and_marks_those_sent_to_the_agent() {
     assert_eq!(violations, 0);
     drop(store);
     assert_eq!(inspect_for(&scratch.0, 28).unwrap(), StoreGeneration::Newer);
+}
+
+/// Schema 30 (SPEC-018 T7) adds who can read a discussion: every discussion and draft is kept
+/// and stays visible to everyone, a value other than `everyone` or `only_me` is refused, and a
+/// schema 29 build refuses the upgraded store as newer.
+#[test]
+fn schema_29_upgrade_keeps_discussions_visible_to_everyone() {
+    let scratch = Scratch::new("visibility-upgrade");
+    populated_schema_28(&scratch);
+    let owned = owned_rows(&database(&scratch.0));
+    let store = scratch.open().unwrap();
+    let db = &store.connection;
+    assert_eq!(owned_rows(db), owned);
+    let visibilities: Vec<String> = db
+        .prepare("SELECT visibility FROM conversations UNION ALL SELECT visibility FROM drafts")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert!(!visibilities.is_empty());
+    assert!(
+        visibilities
+            .iter()
+            .all(|visibility| visibility == "everyone")
+    );
+    assert!(
+        db.execute("UPDATE conversations SET visibility='peers'", [])
+            .is_err()
+    );
+    drop(store);
+    assert_eq!(inspect_for(&scratch.0, 29).unwrap(), StoreGeneration::Newer);
 }
