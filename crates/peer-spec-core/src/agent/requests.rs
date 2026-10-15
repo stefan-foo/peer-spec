@@ -283,6 +283,19 @@ impl Workbench {
                 "Your agent's turn changed meanwhile. Choose Steer my agent again.".into(),
             ));
         }
+        // Only a message written after the turn's own trigger may steer it, as the interface offers.
+        let ordinal: i64 = transaction.query_row(
+            "SELECT ordinal FROM messages WHERE id=?1",
+            [message_id],
+            |row| row.get(0),
+        )?;
+        if steerable_after_ordinal(&transaction, &conversation_id)?
+            .is_none_or(|after| ordinal <= after)
+        {
+            return Err(WorkbenchError::Conflict(
+                "This message came before your agent's turn started, so it cannot steer it.".into(),
+            ));
+        }
         let follow_up_id =
             follow_ups::keep_for_turn(&transaction, &conversation_id, &text, FollowUpMode::Ask)?;
         let result = match &prepared {
@@ -379,6 +392,7 @@ fn steerable_message(
         .query_row(
             "SELECT m.conversation_id,m.person_id,m.actor,v.body,p.label,
                     EXISTS(SELECT 1 FROM message_agent_outcomes o WHERE o.message_id=m.id)
+                    OR COALESCE(m.addressed_agent_owner,'self')<>'self'
              FROM messages m JOIN message_versions v ON v.message_id=m.id AND v.version=m.version
              JOIN people p ON p.id=m.person_id WHERE m.id=?1",
             [message_id],
