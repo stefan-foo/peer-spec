@@ -295,10 +295,10 @@ export function assertLayout(facts, where) {
   if (problems.length > 0) throw new StepFailure(`Layout ${where}: ${problems.join("; ")}.`);
 }
 
-/** Checks `window`'s thread layout at 1200 and at 1000 px, ending at 1200. */
+/** Checks `window`'s thread layout at 1200, 1000 and 800 px, ending at 1200. */
 export async function assertLayoutAtWidths(window, what, screenshot = null) {
   try {
-    for (const width of [1200, 1000]) {
+    for (const width of [1200, 1000, 800]) {
       await resize(window, width);
       // The panel and thread lay out again before they are measured.
       await window.evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 250))))");

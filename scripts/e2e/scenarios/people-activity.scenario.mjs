@@ -15,7 +15,7 @@ import {
 } from "./people-steps.mjs";
 
 export const name = "people-activity";
-export const description = "two apps: the cooking line on the guest and the typing line on the host, and their layout at 1200 and 1000 px";
+export const description = "two apps: the cooking line on the guest and the typing line on the host, and their layout at 1200, 1000 and 800 px";
 
 const activityText = (window) => window.evaluate(`document.querySelector(${JSON.stringify(ACTIVITY)})?.innerText ?? ""`);
 
@@ -40,7 +40,7 @@ export async function run(app) {
       assertLayout(await layoutFacts(host), "with the typing line on the host");
     });
 
-    await part("T8 the cooking line lays out at 1200 and 1000 px", async () => {
+    await part("T8 the cooking line lays out at 1200, 1000 and 800 px", async () => {
       await assertLayoutAtWidths(guest, "with the cooking line", "guest-t8-04-cooking-layout");
     });
 
