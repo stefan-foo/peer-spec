@@ -62,6 +62,20 @@ function sidebarDot(window) {
 
 const THREAD = PANEL_THREAD;
 
+/**
+ * Runs the guest title bar's Reconnect or Leave: a button, or an item of the Sharing actions menu
+ * when the bar is narrower than 1000 px (the open Discussions panel narrows it; TitleBar.css).
+ */
+async function guestAction(window, label) {
+  const inline = await window.evaluate(`(() => {
+    const group = document.querySelector(".shared-actions-inline");
+    return group !== null && getComputedStyle(group).display !== "none";
+  })()`);
+  if (inline) return window.clickByName(label, { role: "button" });
+  await window.clickByName("Sharing actions", { role: "button" });
+  return window.clickByName(label, { role: "menuitem" });
+}
+
 /** Types `text` into the composer inside `scope` and sends it as a comment, so posting needs no agent. */
 async function postComment(window, scope, text) {
   await choose(window, scope, "Message mode", "comment");
@@ -269,9 +283,9 @@ export async function run(app) {
     await assertPinnedByAnna(host, "host", "10-host-pin-initials");
 
     // SCN-338: a known person who comes back raises no request, toast or badge.
-    await guest.clickByName("Leave", { role: "button" });
+    await guestAction(guest, "Leave");
     await guest.waitUntil("the guest to have left", async () => (await sharingGroup(guest))?.link === "Left", { timeout: 30_000 });
-    await guest.clickByName("Reconnect", { role: "button" });
+    await guestAction(guest, "Reconnect");
     await guest.waitUntil("the guest to be connected again", async () => (await sharingGroup(guest))?.link === "Connected", { timeout: 60_000 });
     await host.waitUntil("Anna's avatar to be connected again", async () =>
       (await sharingGroup(host))?.avatars.some((title) => title.startsWith("Anna ·") || title === "Anna"),

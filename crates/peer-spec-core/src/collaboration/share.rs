@@ -22,6 +22,7 @@ use super::protocol::scalar::{Sequence, Sha256Digest, WireUuid};
 use super::trust::MemberRole;
 use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
+use std::time::{Duration, Instant};
 
 /// A member as the transport authenticated it for one command or request.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -109,7 +110,84 @@ pub struct PresenceEntry {
     /// checkout, or a specification outside a Git repository).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repository: Option<RepositoryState>,
+    /// Their agent's turn in a shared discussion (`presence-activity` capability only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity: Option<PresenceActivity>,
+    /// The shared discussion they are typing in (`presence-activity` capability only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub typing: Option<PresenceTyping>,
 }
+
+/// A person's agent turn in progress in a shared discussion (SPEC-018 REQ-117, REQ-119.2): only
+/// the fact of the run, its discussion and its age; never its text, commands or files.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PresenceActivity {
+    pub discussion: WireUuid,
+    /// How long the turn has run when the message was sent; the receiver counts on from there.
+    pub elapsed_ms: u64,
+    /// The agent waits for its owner's answer to a question (Q4).
+    #[serde(default)]
+    pub waiting_for_owner: bool,
+}
+
+/// A person typing in a shared discussion (REQ-119.3); no draft content.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PresenceTyping {
+    pub discussion: WireUuid,
+}
+
+/// A person's agent turn as presence keeps it in memory: its start on this device's monotonic
+/// clock, so its age is computed when it is sent or read. Never stored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ActivityRecord {
+    pub discussion: WireUuid,
+    pub started_at: Instant,
+    pub waiting_for_owner: bool,
+}
+
+/// Starts closer than this are the same turn: a received age has transfer and rounding jitter.
+const SAME_START: Duration = Duration::from_secs(1);
+
+impl ActivityRecord {
+    /// The record of a received `activity`, counted from `received`.
+    pub fn received(activity: &PresenceActivity, received: Instant) -> Self {
+        Self {
+            discussion: activity.discussion,
+            started_at: received
+                .checked_sub(Duration::from_millis(activity.elapsed_ms))
+                .unwrap_or(received),
+            waiting_for_owner: activity.waiting_for_owner,
+        }
+    }
+
+    /// The wire form at `now`.
+    pub fn at(&self, now: Instant) -> PresenceActivity {
+        let elapsed = now.saturating_duration_since(self.started_at).as_millis();
+        PresenceActivity {
+            discussion: self.discussion,
+            elapsed_ms: u64::try_from(elapsed).map_or(MAX_ELAPSED_MS, |ms| ms.min(MAX_ELAPSED_MS)),
+            waiting_for_owner: self.waiting_for_owner,
+        }
+    }
+
+    /// Whether `other` shows the same turn: same discussion and waiting state, and a start within
+    /// a second.
+    pub fn same_as(&self, other: &Self) -> bool {
+        let apart = if self.started_at > other.started_at {
+            self.started_at - other.started_at
+        } else {
+            other.started_at - self.started_at
+        };
+        self.discussion == other.discussion
+            && self.waiting_for_owner == other.waiting_for_owner
+            && apart < SAME_START
+    }
+}
+
+/// Largest `elapsed_ms` on the wire (every integer stays below 2^53).
+pub const MAX_ELAPSED_MS: u64 = (1 << 53) - 1;
 
 /// One person's code context (D16): their checkout's branch and HEAD and whether it has
 /// uncommitted changes outside the project's specification roots. Transient presence only.

@@ -24,6 +24,7 @@
     "allow-set-host-open-file",
     "allow-pending-join-counts",
     "allow-presence-status",
+    "allow-set-typing",
     "allow-own-key-pin",
     "allow-start-nearby-browse",
     "allow-nearby-shares",

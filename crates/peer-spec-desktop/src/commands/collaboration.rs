@@ -256,6 +256,21 @@ pub async fn presence_status(
     .await
 }
 
+/// Reports that this person is typing in `discussion` of a shared or joined specification
+/// (`null`: stopped). Called at most every 3 s per discussion while typing; carries no text.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn set_typing(
+    launched: State<'_, LaunchedWorkbench>,
+    specification_id: String,
+    discussion: Option<String>,
+) -> Result<(), WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| {
+        workbench.set_typing(&specification_id, discussion)
+    })
+    .await
+}
+
 /// This device's key pin once a collaboration key exists; `null` before. Never creates the key.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn own_key_pin(
