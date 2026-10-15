@@ -676,7 +676,9 @@ export function DiscussionThread({
       )}
       <div className="discussion-transcript-area" data-empty={content === null || undefined}>
         {work?.failure !== null && work?.failure !== undefined && (
-          <InlineNotice title="Couldn’t read work steps">{work.failure}</InlineNotice>
+          <InlineNotice density="compact" title="Couldn’t read work steps">
+            {work.failure}
+          </InlineNotice>
         )}
         <ContentSurface
           title="Discussion"

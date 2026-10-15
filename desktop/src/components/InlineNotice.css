@@ -57,6 +57,44 @@
   white-space: pre-wrap;
 }
 
+.ps-notice-action {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-self: center;
+}
+
+/* Compact: one tinted line in a transcript or run area; the title runs into the message. */
+.ps-notice[data-density="compact"] {
+  gap: var(--space-2-5);
+  padding: 3px var(--space-2-5) 3px var(--space-3);
+  line-height: 18px;
+  background: color-mix(in srgb, var(--ps-notice-accent) 8%, transparent);
+  border-color: transparent;
+}
+
+.ps-notice[data-density="compact"] .ps-notice-icon {
+  height: 18px;
+  align-items: center;
+}
+
+.ps-notice[data-density="compact"] .ps-notice-body {
+  display: block;
+  align-self: center;
+}
+
+.ps-notice[data-density="compact"] .ps-notice-title,
+.ps-notice[data-density="compact"] .ps-notice-message {
+  display: inline;
+}
+
+.ps-notice[data-density="compact"] .ps-notice-title {
+  font-weight: var(--font-weight-medium);
+}
+
+.ps-notice[data-density="compact"] .ps-notice-title {
+  margin-inline-end: 0.3em;
+}
+
 .ps-notice-dismiss {
   display: inline-flex;
   flex: 0 0 auto;

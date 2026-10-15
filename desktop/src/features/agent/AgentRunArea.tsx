@@ -1,6 +1,6 @@
 import { type ReactElement, useLayoutEffect, useRef } from "react";
 
-import { Button, Icon, InlineNotice, Tooltip } from "../../components";
+import { Button, Icon, InfoButton, InlineNotice } from "../../components";
 import type { AgentRun } from "../../generated/bindings";
 import type { ComposerSession, ComposerSnapshot } from "../composer/composerSession";
 import { QuestionForm } from "./QuestionForm";
@@ -59,40 +59,37 @@ export function AgentRunArea({
   const { sessions: questions, failure: questionFailure } = useQuestionSessions(shown);
   const { pendingAction: pending, stopFailure } = snapshot;
   const details = shown === null ? "" : runDetailsText(shown, containment, containmentFailure);
+  // A completed answer speaks for itself; its model is in Run details.
+  const states = shown !== null && shown.status !== "Completed";
 
   const nothing = shown === null && readFailure === null && pending === null && stopFailure === null;
   if (nothing) return null;
 
   return (
     <div className="agent-run-area">
-      {readFailure !== null && <InlineNotice title="Couldn’t read the agent run">{readFailure}</InlineNotice>}
+      {readFailure !== null && (
+        <InlineNotice density="compact" title="Couldn’t read the agent run">
+          {readFailure}
+        </InlineNotice>
+      )}
       {shown !== null && (
         <>
           {(active || showsRunLine(shown.status, weakest !== null)) && (
             <div className="agent-run-line" data-active={active || undefined}>
               {active && <span className="composer-progress" aria-hidden="true" />}
               {/* A run of another discussion is another element, so a switch is not announced as a change. */}
-              <span key={shown.run_id} className="agent-run-status" role="status">
-                {statusLabel(shown.status)}
-              </span>
-              {!active && <span className="agent-run-model">{modelAndEffort(shown)}</span>}
+              {states && (
+                <span key={shown.run_id} className="agent-run-status" role="status">
+                  {statusLabel(shown.status)}
+                </span>
+              )}
+              {states && !active && <span className="agent-run-model">{modelAndEffort(shown)}</span>}
               <span className="agent-run-spacer" />
-              <Tooltip label={details} bubbleClassName="agent-run-tooltip">
-                {({ ref, describedBy }) => (
-                  <button
-                    ref={ref}
-                    type="button"
-                    className="ps-button"
-                    data-size="small"
-                    data-variant="borderless"
-                    data-icon-only="true"
-                    aria-label="Run details"
-                    aria-describedby={describedBy}
-                  >
-                    <Icon name="information" size={14} />
-                  </button>
-                )}
-              </Tooltip>
+              <InfoButton
+                title="Run details"
+                details={details}
+                popoverClassName="agent-run-details-popover"
+              />
             </div>
           )}
           <WorkLine run={shown} />
@@ -106,7 +103,9 @@ export function AgentRunArea({
             <NothingSuggested run={shown} />
           )}
           {active && questionFailure !== null && (
-            <InlineNotice title="Couldn’t read the questions">{questionFailure}</InlineNotice>
+            <InlineNotice density="compact" title="Couldn’t read the questions">
+              {questionFailure}
+            </InlineNotice>
           )}
           {active &&
             questions.map((question) => (
@@ -123,6 +122,7 @@ export function AgentRunArea({
       )}
       {stopFailure !== null && (
         <InlineNotice
+          density="compact"
           title="The agent has not stopped"
           onDismiss={() => {
             session.dismissStopFailure();

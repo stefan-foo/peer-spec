@@ -511,6 +511,11 @@ describe("Copy controls", () => {
       expect(renderedElement("time.discussion-message-time").textContent).toBe("");
       renderedElement("article").dispatchEvent(new Event("pointerenter"));
       expect(renderedElement("time.discussion-message-time").textContent).toBe("5 minutes ago");
+      // Resting on the time shows the full date and time; leaving it reads relative again.
+      renderedElement("time.discussion-message-time").dispatchEvent(new Event("pointerenter"));
+      expect(renderedElement("time.discussion-message-time").textContent).toBe("Full");
+      renderedElement("time.discussion-message-time").dispatchEvent(new Event("pointerleave"));
+      expect(renderedElement("time.discussion-message-time").textContent).toBe("5 minutes ago");
       // A render words the message whose row showed last at once, as the pointer may rest on it.
       await render(markup);
       expect(renderedElement("time.discussion-message-time").textContent).toBe("5 minutes ago");

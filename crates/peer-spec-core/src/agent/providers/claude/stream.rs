@@ -85,6 +85,10 @@ pub(super) struct Finished {
     pub session_id: String,
     /// The structured output as JSON text, else the result text; `None` for an error.
     pub output: Option<String>,
+    /// For an error, Claude Code's own explanation (its `result` text, for example an API or
+    /// sign-in failure) on one line, cut with `…` after [`ERROR_TEXT_LIMIT`] characters, when it
+    /// gave one.
+    pub error_text: Option<String>,
     /// Why the turn ended (`completed`, `aborted_streaming`, ...), when reported.
     pub terminal_reason: Option<String>,
     /// The streamed user messages the turn took, by their `uuid`.
@@ -507,6 +511,9 @@ pub(super) fn verify_init(value: &Value, expected: &Expected<'_>) -> Result<Init
     })
 }
 
+/// The longest explanation of a failed turn kept from Claude Code's result.
+const ERROR_TEXT_LIMIT: usize = 400;
+
 /// Decodes the terminal `result` line.
 fn finished(value: &Value) -> Result<Finished, WorkbenchError> {
     let is_error = value["is_error"]
@@ -523,11 +530,20 @@ fn finished(value: &Value) -> Result<Finished, WorkbenchError> {
     } else {
         value["result"].as_str().map(str::to_owned)
     };
+    let error_text = if is_error {
+        value["result"]
+            .as_str()
+            .map(|text| crate::conversations::preview_text(text, ERROR_TEXT_LIMIT))
+            .filter(|text| !text.is_empty())
+    } else {
+        None
+    };
     Ok(Finished {
         is_error,
         subtype: value["subtype"].as_str().unwrap_or("unknown").to_owned(),
         session_id,
         output,
+        error_text,
         terminal_reason: value["terminal_reason"].as_str().map(str::to_owned),
         user_message_uuids: value["user_message_uuids"]
             .as_array()
@@ -666,6 +682,22 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<Value>(finished.output.as_deref().unwrap()).unwrap(),
             json!({"answer":"Blue heron","proposal":null})
+        );
+    }
+
+    /// A failed turn keeps Claude Code's own explanation on one line, and never as output.
+    #[test]
+    fn an_error_result_keeps_its_explanation() {
+        let mut stream = Stream::default();
+        let result = json!({"type":"result","subtype":"success","is_error":true,"session_id":"s1",
+            "terminal_reason":"api_error","result":"API Error:\n  token refresh failed"});
+        let Line::Finished(finished) = stream.line(&result, &expected()).unwrap() else {
+            panic!("a result ends the turn");
+        };
+        assert_eq!(finished.output, None);
+        assert_eq!(
+            finished.error_text.as_deref(),
+            Some("API Error: token refresh failed")
         );
     }
 
