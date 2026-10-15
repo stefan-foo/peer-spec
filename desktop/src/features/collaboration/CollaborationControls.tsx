@@ -6,7 +6,7 @@ import type { CodeContextStatus, NearbyShare, PresenceStatus, ReplicaStatus } fr
 import { leaveShare, reconnectShare, setHostOpenFile, setReplicaOpenFile } from "../../ipc/collaboration";
 import { describeFailure } from "../../ipc/host";
 import { Avatar, AvatarRow } from "./Avatar";
-import { codeNote, personFor } from "./codeContextModel";
+import { codeNote, codeSummary, personFor } from "./codeContextModel";
 import {
   type AvatarEntry,
   canReconnect,
@@ -282,7 +282,7 @@ function SharingMenu({
 function withCode<Entry extends AvatarEntry>(entries: Entry[], context: CodeContextStatus | null): Entry[] {
   return entries.map((entry) => {
     const person = personFor(context, entry);
-    return person === null ? entry : { ...entry, code: codeNote(person) };
+    return person === null ? entry : { ...entry, code: codeNote(person), codeSummary: codeSummary(person) };
   });
 }
 

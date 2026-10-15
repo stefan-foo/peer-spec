@@ -341,12 +341,12 @@
  * width of the title bar itself (the `titlebar` container; the content column does not contain the
  * bar). Host: the Share label goes below 960 px (the button keeps its icon), the avatar row below
  * 820 px.
- * Guest: the trigger holds the host, the link state of an unhealthy link and the other people. Below
- * 1000 px the host's name goes (its tooltip stays) and Reconnect is its icon; below 820 px the other
- * people go like the host's avatars; below 760 px the state label goes and its dot stays.
+ * Guest: the trigger holds the host, the link state of an unhealthy link and the other people; the
+ * host's name shrinks with an ellipsis before the bar overflows. Below 1000 px Reconnect is its icon;
+ * below 820 px the host's name (its tooltip stays) and the other people go like the host's avatars;
+ * below 760 px the state label goes and its dot stays.
  */
 @container titlebar (width < 1000px) {
-  .toolbar-group-sharing .guest-trigger-name,
   .toolbar-group-sharing .guest-reconnect-label {
     display: none;
   }
@@ -359,7 +359,8 @@
 }
 
 @container titlebar (width < 820px) {
-  .toolbar-group-sharing .avatar-row {
+  .toolbar-group-sharing .avatar-row,
+  .toolbar-group-sharing .guest-trigger-name {
     display: none;
   }
 }

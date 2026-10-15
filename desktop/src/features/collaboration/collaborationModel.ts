@@ -86,8 +86,10 @@ export interface AvatarEntry {
    */
   connected: boolean | null;
   openFile: string | null;
-  /** The person's code context (D16), for example "feature/x @abc1234 · uncommitted code changes". */
+  /** The person's code context (D16) for a tooltip, for example "feature/x @abc1234 · uncommitted code changes". */
   code?: string | null;
+  /** The same context for a row, without the commit: "feature/x · different commit" (see `codeSummary`). */
+  codeSummary?: string | null;
 }
 
 /**
@@ -160,7 +162,8 @@ export function avatarDetails(entry: AvatarEntry): string[] {
   if (!entry.connected) return ["Not connected"];
   const details: string[] = [];
   if (entry.openFile !== null) details.push(`Viewing ${entry.openFile}`);
-  if (entry.code !== undefined && entry.code !== null) details.push(entry.code);
+  const code = entry.codeSummary ?? entry.code;
+  if (code !== undefined && code !== null) details.push(code);
   return details;
 }
 
@@ -261,24 +264,6 @@ export function linkLabel(link: ReplicaLinkStatus): string {
       return "Left";
     case "Ended":
       return "Sharing ended";
-  }
-}
-
-/** What a link state means for the person, as the guest popover says it under the host's name. */
-export function linkNote(link: ReplicaLinkStatus): string {
-  if (typeof link === "object")
-    return `Trying to reach the host again (attempt ${String(link.Reconnecting.attempt)}).`;
-  switch (link) {
-    case "Connecting":
-      return "Connecting to the host.";
-    case "Connected":
-      return "Connected to the host.";
-    case "Paused":
-      return "Not connected to the host. Reconnect to resume.";
-    case "Left":
-      return "You left. The copy stays readable.";
-    case "Ended":
-      return "Sharing ended. The copy stays readable.";
   }
 }
 

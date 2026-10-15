@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { CodeContextStatus, PersonContext } from "../../generated/bindings";
 import { avatarTooltip } from "./collaborationModel";
-import { checkoutLabel, codeNote, divergenceText, personFor } from "./codeContextModel";
+import { checkoutLabel, codeNote, codeSummary, divergenceText, personFor } from "./codeContextModel";
 
 function person(overrides: Partial<PersonContext>): PersonContext {
   return {
@@ -74,6 +74,18 @@ describe("code context wording", () => {
     );
     expect(personFor(context, { pin: null, isSelf: true })?.is_self).toBe(true);
     expect(personFor(null, avatar)).toBeNull();
+  });
+
+  it("summarises a row's checkout without the commit hash", () => {
+    expect(codeSummary(person({ is_host: true }))).toBe("main");
+    expect(codeSummary(person({}))).toBe("main · same as host");
+    expect(codeSummary(person({ state: "DifferentCommit", branch: null }))).toBe(
+      "a detached HEAD · different commit",
+    );
+    expect(codeSummary(person({ state: "UncommittedCode", outside_spec_changes: true }))).toBe(
+      "main · uncommitted code changes",
+    );
+    expect(codeSummary(person({ head_short: null, branch: null, state: "NoCodeContext" }))).toBeNull();
   });
 
   it("gives two people with the same name each their own checkout", () => {

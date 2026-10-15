@@ -83,7 +83,7 @@ host could not be reached, its key changed, it declined or the request expired.
 A joined specification is an ordinary specification in the navigator whose files only the host
 changes. Its title bar shows one control with the host, the link state while it is not Connected
 (Connecting…, Reconnecting…, Paused, Left, Sharing ended) and the other people. It opens a popover
-with `Shared by ‹host›`, your role, what the link state means, the people with the file each views,
+with `Shared by ‹host›` and the link state, the people with their role and the file each views,
 and **Reconnect** and **Leave** where the link state offers them. **Reconnect** is also a button
 beside the control while the link is paused or you left. A Viewer reads: the composers and the
 new-discussion controls are replaced by a short note.

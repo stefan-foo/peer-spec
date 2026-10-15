@@ -473,11 +473,13 @@ button.avatar:focus-visible {
 /* The guest popover: the people popover's surface with the host, the link state and the actions. */
 .guest-popover-head {
   display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
+  gap: var(--space-3);
+  align-items: baseline;
+  justify-content: space-between;
 }
 
-.guest-popover-note {
+.guest-popover-state {
+  flex: 0 0 auto;
   font-size: var(--font-size-caption);
   color: var(--color-text-secondary);
 }

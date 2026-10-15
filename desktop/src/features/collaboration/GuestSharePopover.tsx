@@ -11,16 +11,16 @@ import {
   canLeave,
   canReconnect,
   type GuestPerson,
-  linkNote,
+  linkLabel,
   replicaRoleLabel,
 } from "./collaborationModel";
 
 import "./collaboration.css";
 
 /**
- * The joined specification's popover under its title-bar trigger: the host's full label and the
- * person's own role, what the link state means, the people in the specification with the file each
- * views, and Reconnect and Leave where the link state offers them. Escape, a press outside or the
+ * The joined specification's popover under its title-bar trigger: the host's full label with the
+ * link state, the people in the specification with their role and the file each views, and
+ * Reconnect and Leave where the link state offers them. Escape, a press outside or the
  * trigger again closes it. The actions are the caller's; choosing one also closes the popover.
  */
 export function GuestSharePopover({
@@ -78,8 +78,7 @@ export function GuestSharePopover({
         <span id={titleId} className="people-popover-title">
           Shared by {replica.host_label}
         </span>
-        <span className="guest-popover-note">You are a {replica.role.toLowerCase()}</span>
-        <span className="guest-popover-note">{linkNote(replica.link)}</span>
+        <span className="guest-popover-state">{linkLabel(replica.link)}</span>
       </div>
       <section className="share-section" aria-label="In this specification">
         <h3 className="share-section-title">In this specification</h3>
@@ -89,7 +88,9 @@ export function GuestSharePopover({
               <Avatar entry={person} />
               <span className="share-person-name">
                 {avatarName(person)}
-                <span className="share-person-detail">{avatarDetails(person).join(" · ")}</span>
+                <span className="share-person-detail" title={person.code ?? undefined}>
+                  {avatarDetails(person).join(" · ")}
+                </span>
               </span>
               <span className="share-person-role">{replicaRoleLabel(person.role)}</span>
             </li>
