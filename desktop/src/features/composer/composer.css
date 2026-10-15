@@ -361,6 +361,53 @@
   -webkit-box-orient: vertical;
 }
 
+/*
+ * Agent and person tokens (SPEC-018 REQ-114.3b): the text area draws the words, so the layer
+ * marks a token with a link-coloured underline instead of a tinted chip.
+ */
+.composer-highlight-text mark.composer-token {
+  background: none;
+  box-shadow: none;
+  text-decoration: underline 1.5px var(--color-link);
+  text-underline-offset: 3px;
+}
+
+/* The agent tag in the control row (SPEC-018 §4.1): a pill with the agent's square avatar and ✕. */
+.composer-tag {
+  display: inline-flex;
+  flex: none;
+  gap: var(--space-2);
+  align-items: center;
+  height: var(--size-control-height-small);
+  padding: 0 var(--space-1);
+  font-size: var(--font-size-caption);
+  white-space: nowrap;
+  background: var(--color-control);
+  border: 1px solid var(--color-control-border);
+  border-radius: var(--radius-pill);
+}
+
+.composer-tag[data-stale] {
+  border-style: dashed;
+  opacity: 0.55;
+}
+
+.composer-tag-avatar {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  font-family: var(--font-family-mono);
+  font-size: 9px;
+  color: var(--person-on);
+  background: var(--person-0);
+  border-radius: var(--radius-small);
+}
+
+.composer-tag-name {
+  padding-right: var(--space-1);
+}
+
 @media (forced-colors: active) {
   .skill-popup-row[aria-selected="true"] {
     forced-color-adjust: none;
@@ -371,5 +418,10 @@
   .composer-highlight-text mark {
     background: transparent;
     outline: 1px solid CanvasText;
+  }
+
+  .composer-highlight-text mark.composer-token {
+    outline: none;
+    text-decoration-color: LinkText;
   }
 }

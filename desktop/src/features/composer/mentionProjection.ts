@@ -9,16 +9,25 @@
  * texts and keeps the ranges right while the person types. Ranges are UTF-16 code units, which are
  * the textarea's and the core's `start_utf16` coordinates.
  */
-import type { AgentSkill, LocatedSkillMention } from "../../generated/bindings";
+import type { AgentSkill, LocatedSkillMention, PersonRef } from "../../generated/bindings";
+import { type PeerToken, encodePeerToken, locatePeerTokens, peerTokenLabel } from "./peerTokens";
 
-/** One mention in the displayed text: where `$name` is, and the canonical link it stands for. */
+/**
+ * One mention in the displayed text: where `$name` (or an agent or person token, SPEC-018 §4.1) is,
+ * and the canonical link it stands for.
+ */
 export interface ProjectedMention {
   start: number;
   end: number;
-  /** The core's canonical Markdown link. */
+  /** The canonical Markdown link. */
   source: string;
-  /** The skill's `SKILL.md` path, the chip's tooltip. */
+  /** The tooltip: the skill's `SKILL.md` path, or whom a token names. */
   path: string;
+  /**
+   * What an agent or person token names; absent for a skill. A token is not editable: an edit that
+   * touches it removes all of it (see {@link editProjectionAt}).
+   */
+  peer?: PeerToken;
 }
 
 /** The text a person sees and edits, with the mentions in it. */
@@ -34,25 +43,57 @@ export function displayName(name: string): string {
   return `$${name}`;
 }
 
+/** The people a reader knows by identity, for the labels of tokens. */
+export type PeopleByIdentity = ReadonlyMap<string, PersonRef>;
+
+const noPeople: PeopleByIdentity = new Map();
+
+/** A token as the reader sees it: its label and its tooltip. */
+function shownToken(
+  token: PeerToken,
+  stored: string,
+  people: PeopleByIdentity,
+): { shown: string; title: string } {
+  const shown = peerTokenLabel(token, people) ?? stored;
+  return { shown, title: token.kind === "agent" && shown === "@agent" ? "Your agent" : shown.slice(1) };
+}
+
 /**
- * Shows `body` (canonical text) with every mention the core located as its compact name.
- * `located` is in source order, as the core returns it.
+ * Shows `body` (canonical text) with every mention the core located as its compact name and every
+ * agent or person token as its label for this reader. `located` is in source order, as the core
+ * returns it.
  */
-export function projectBody(body: string, located: readonly LocatedSkillMention[]): Projection {
+export function projectBody(
+  body: string,
+  located: readonly LocatedSkillMention[],
+  people: PeopleByIdentity = noPeople,
+): Projection {
+  const found = [
+    ...located.map((mention) => ({
+      start: mention.start_utf16,
+      end: mention.end_utf16,
+      shown: displayName(mention.name),
+      path: mention.path,
+      peer: undefined as PeerToken | undefined,
+    })),
+    ...locatePeerTokens(body).map(({ start, end, token, stored }) => {
+      const { shown, title } = shownToken(token, stored, people);
+      return { start, end, shown, path: title, peer: token };
+    }),
+  ].sort((a, b) => a.start - b.start);
   let text = "";
   let cursor = 0;
   const mentions: ProjectedMention[] = [];
-  for (const mention of located) {
-    const start = mention.start_utf16;
-    const end = mention.end_utf16;
+  for (const mention of found) {
+    const { start, end, shown, peer } = mention;
     if (start < cursor || end > body.length) continue;
     text += body.slice(cursor, start);
-    const shown = displayName(mention.name);
     mentions.push({
       start: text.length,
       end: text.length + shown.length,
       source: body.slice(start, end),
       path: mention.path,
+      ...(peer === undefined ? {} : { peer }),
     });
     text += shown;
     cursor = end;
@@ -100,7 +141,7 @@ export function sourceOfRange(projection: Projection, start: number, end: number
 /**
  * The projection after the person edited the displayed text to `next`. The edit is the one
  * contiguous change between the two texts: mentions before it stay, mentions after it move by its
- * length, and a mention it touches (inside it, or cut by it) becomes ordinary text.
+ * length, and a skill mention it touches (inside it, or cut by it) becomes ordinary text.
  *
  * Comparing the two texts alone cannot tell where a repeated character was typed (an `o` typed
  * inside `$foo` looks like one typed after it). `caret` is the caret after the edit: typing,
@@ -109,8 +150,21 @@ export function sourceOfRange(projection: Projection, start: number, end: number
  * texts are compared alone.
  */
 export function editProjection(projection: Projection, next: string, caret?: number): Projection {
+  return editProjectionAt(projection, next, caret).projection;
+}
+
+/**
+ * {@link editProjection}, with tokens kept whole: an edit that touches an agent or person token
+ * removes what is left of it, as Backspace removes a chip. Returns the caret in the resulting text
+ * (`caret` moved by what was removed before it; the end of the change when no caret was given).
+ */
+export function editProjectionAt(
+  projection: Projection,
+  next: string,
+  caret?: number,
+): { projection: Projection; caret: number } {
   const previous = projection.text;
-  if (previous === next) return projection;
+  if (previous === next) return { projection, caret: caret ?? next.length };
   const limit = Math.min(previous.length, next.length);
   let prefix = 0;
   while (prefix < limit && previous.charCodeAt(prefix) === next.charCodeAt(prefix)) prefix += 1;
@@ -129,15 +183,34 @@ export function editProjection(projection: Projection, next: string, caret?: num
   }
   const removedEnd = previous.length - suffix;
   const delta = next.length - previous.length;
-  const mentions: ProjectedMention[] = [];
+  const kept: ProjectedMention[] = [];
+  // What is left of the tokens the edit touched, in the coordinates of `next`.
+  const remnants: { start: number; end: number }[] = [];
   for (const mention of projection.mentions) {
     if (mention.end <= prefix) {
-      mentions.push(mention);
+      kept.push(mention);
     } else if (mention.start >= removedEnd) {
-      mentions.push({ ...mention, start: mention.start + delta, end: mention.end + delta });
+      kept.push({ ...mention, start: mention.start + delta, end: mention.end + delta });
+    } else if (mention.peer !== undefined) {
+      if (mention.start < prefix) remnants.push({ start: mention.start, end: prefix });
+      if (mention.end > removedEnd) remnants.push({ start: removedEnd + delta, end: mention.end + delta });
     }
   }
-  return { text: next, mentions };
+  let text = next;
+  let at = caret ?? next.length - suffix;
+  let mentions = kept;
+  for (const remnant of remnants.sort((a, b) => b.start - a.start)) {
+    const length = remnant.end - remnant.start;
+    text = text.slice(0, remnant.start) + text.slice(remnant.end);
+    if (at >= remnant.end) at -= length;
+    else if (at > remnant.start) at = remnant.start;
+    mentions = mentions.map((mention) =>
+      mention.start >= remnant.end
+        ? { ...mention, start: mention.start - length, end: mention.end - length }
+        : mention,
+    );
+  }
+  return { projection: { text, mentions }, caret: at };
 }
 
 /** What replaces a range of the displayed text: its text and the mentions in it (offsets within it). */
@@ -171,9 +244,13 @@ export function replaceRange(
   };
 }
 
-/** Shows canonical text (a pasted selection, a skill's `mention`) as an {@link Insertion}. */
-export function insertionOf(source: string, located: readonly LocatedSkillMention[]): Insertion {
-  const projected = projectBody(source, located);
+/** Shows canonical text (a pasted selection, a skill's `mention`, tokens) as an {@link Insertion}. */
+export function insertionOf(
+  source: string,
+  located: readonly LocatedSkillMention[],
+  people: PeopleByIdentity = noPeople,
+): Insertion {
+  const projected = projectBody(source, located, people);
   return { text: projected.text, mentions: projected.mentions };
 }
 
@@ -183,6 +260,24 @@ export function insertionForSkill(skill: Pick<AgentSkill, "name" | "path" | "men
   return {
     text: `${shown} `,
     mentions: [{ start: 0, end: shown.length, source: skill.mention, path: skill.path }],
+  };
+}
+
+/**
+ * A token as it is inserted: its label for this reader and a space, standing for its canonical
+ * link. `name` is the person's name for a person token.
+ */
+export function insertionForPeer(
+  token: PeerToken,
+  name: string,
+  people: PeopleByIdentity = noPeople,
+): Insertion {
+  const { shown, title } = shownToken(token, token.kind === "agent" ? "@agent" : `@${name}`, people);
+  return {
+    text: `${shown} `,
+    mentions: [
+      { start: 0, end: shown.length, source: encodePeerToken(token, name), path: title, peer: token },
+    ],
   };
 }
 

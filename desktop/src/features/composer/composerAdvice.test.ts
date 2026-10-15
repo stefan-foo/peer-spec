@@ -5,8 +5,6 @@ import type { ComposerSnapshot } from "./composerSession";
 import {
   canSteerNow,
   canResumeConversation,
-  modeLabel,
-  offeredModes,
   placeholderFor,
   sendAdvice,
   sendUnavailableMessage,
@@ -51,6 +49,8 @@ function snapshot(overrides: Partial<ComposerSnapshot>): ComposerSnapshot {
     draft: draft("c1"),
     projection: { text: "hello", mentions: [] },
     mode: "ask",
+    untaggedAction: "ask",
+    tagAcknowledged: null,
     model: null,
     state: readyState,
     stateFailure: null,
@@ -219,12 +219,6 @@ describe("wording", () => {
     );
   });
 
-  it("keeps Ask/Edit names independent of the session destination", () => {
-    expect(modeLabel("agent")).toBe("Edit");
-    expect(modeLabel("comment")).toBe("Comment");
-    expect(modeLabel("ask")).toBe("Ask");
-  });
-
   it("asks for a specification in a project discussion's Agent mode", () => {
     expect(placeholderFor("agent", readyState, true)).toBe("Describe the specification you want");
     expect(placeholderFor("agent", readyState)).toBe("Describe the change you want");
@@ -232,16 +226,5 @@ describe("wording", () => {
 
   it("words the Ask prompt without a provider name", () => {
     expect(placeholderFor("ask", readyState)).toBe("Ask the agent about this");
-  });
-
-  it("offers Agent only where the core offers it, and keeps a saved Agent choice listed", () => {
-    const values = (modes: ReturnType<typeof offeredModes>) => modes.map((mode) => mode.value);
-    expect(values(offeredModes("comment", readyState))).toEqual(["comment", "ask", "agent"]);
-    // Where the core withholds Agent, a saved Agent choice still stays listed.
-    const project = { ...readyState, agent_mode_available: false };
-    expect(values(offeredModes("comment", project))).toEqual(["comment", "ask"]);
-    expect(values(offeredModes("agent", project))).toEqual(["comment", "ask", "agent"]);
-    // Before the core answered nothing is withheld.
-    expect(values(offeredModes("ask", null))).toEqual(["comment", "ask", "agent"]);
   });
 });

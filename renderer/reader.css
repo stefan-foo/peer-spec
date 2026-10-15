@@ -105,6 +105,9 @@ body {
 .discussion-message-meta { color: color-mix(in srgb, CanvasText 52%, Canvas); font-size: 0.86em; }
 .discussion-message-sync { color: var(--warning-accent); font-size: 0.86em; }
 .discussion-worked { margin: 0 0 6px; font-size: 0.86em; color: color-mix(in srgb, CanvasText 65%, Canvas); }
+/* SPEC-018 §4.4: the label of a message to an agent and the line where its answer will appear. */
+.discussion-addressed { margin: 0 0 2px; font-size: 0.82em; color: color-mix(in srgb, CanvasText 58%, Canvas); }
+.discussion-waiting { margin: 4px 0; font-size: 0.9em; color: color-mix(in srgb, CanvasText 60%, Canvas); }
 .discussion-message-menu {
   margin-left: auto;
   padding: 0 4px;
