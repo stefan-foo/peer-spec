@@ -15,7 +15,12 @@ import rendererProtocol from "../../../../renderer/protocol.json";
 type RendererWindow = Window & {
   peerSpecProtocol?: unknown;
   peerSpecHost?: unknown;
-  peerSpecRender: (markup: string, generation: string, markers: object) => Promise<unknown>;
+  peerSpecRender: (
+    markup: string,
+    generation: string,
+    markers: object,
+    preservePosition?: boolean,
+  ) => Promise<unknown>;
 };
 
 const rendererWindow = window as unknown as RendererWindow;
@@ -66,17 +71,17 @@ describe("an agent's work toggle", () => {
     expect(toggle()?.getAttribute("aria-expanded")).toBe("true");
     expect(work()?.classList.contains("is-expanded")).toBe(true);
     // The next step arrives: the transcript is drawn again and stays open.
-    await rendererWindow.peerSpecRender(transcript(running("")), "discussion-1", {});
+    await rendererWindow.peerSpecRender(transcript(running("")), "discussion-1b", {}, true);
     expect(toggle()?.getAttribute("aria-expanded")).toBe("true");
     // Settled, the same message's name-line metadata toggles the same steps.
-    await rendererWindow.peerSpecRender(transcript(settled), "discussion-1", {});
+    await rendererWindow.peerSpecRender(transcript(settled), "discussion-1c", {}, true);
     expect(toggle()?.getAttribute("aria-expanded")).toBe("true");
     toggle()?.click();
     expect(toggle()?.getAttribute("aria-expanded")).toBe("false");
     expect(work()?.classList.contains("is-expanded")).toBe(false);
     // Another discussion starts folded.
     toggle()?.click();
-    await rendererWindow.peerSpecRender(transcript(settled), "discussion-2", {});
+    await rendererWindow.peerSpecRender(transcript(settled), "discussion-2", {}, false);
     expect(toggle()?.getAttribute("aria-expanded")).toBe("false");
   });
 
