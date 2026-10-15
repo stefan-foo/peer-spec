@@ -454,6 +454,27 @@ describe("another person's code menu (guest)", () => {
     view.unmount();
   });
 
+  it("closes the menu, then the popover, with Escape and returns the focus to the trigger", async () => {
+    joinedAs("Connected", { host_shares_repository: true, linked_checkout: null });
+    const view = controls();
+    await settle();
+
+    const menu = rowMenu(view.container);
+    pressKey(menu, "Escape");
+    expect(document.body.querySelector("[role='menu']"), "the menu").toBeNull();
+    const button = query(
+      document.body,
+      ".guest-popover button[aria-label='Actions for example-user']",
+    );
+    expect(document.activeElement).toBe(button);
+    // The focus back on the button shows its tooltip, which the next Escape dismisses first.
+    pressKey(button, "Escape");
+    pressKey(button, "Escape");
+    expect(document.body.querySelector(".guest-popover"), "the popover").toBeNull();
+    expect(document.activeElement).toBe(query(view.container, "button[data-guest-trigger]"));
+    view.unmount();
+  });
+
   it("acts on the linked checkout as the core reads it", async () => {
     vi.mocked(sharedCheckout).mockResolvedValue({
       Ready: { project_id: "p", has_remote: true, switch_blocker: null },
