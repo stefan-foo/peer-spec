@@ -12,14 +12,16 @@
 //!   holds each HEAD and has it on a remote-tracking branch of the person's branch name, read by
 //!   Git on the code watch's thread and from memory by interfaces;
 //! - [`CodeWatch`]: the per-share and per-replica thread that refreshes a checkout's
-//!   [`RepositoryState`] off the execution lanes, at start, when woken and at least every
-//!   [`REFRESH_INTERVAL`], each read bounded by Git's inspection time limit and cancelled on stop.
+//!   [`RepositoryState`] and this device's [`LocalCode`] off the execution lanes, at start, when
+//!   woken and at least every [`REFRESH_INTERVAL`], each read bounded by Git's inspection time
+//!   limit and cancelled on stop.
 //!
 //! Repository state is transient presence: it is never stored or logged.
 //!
 //! Dependency direction: uses `share` (the wire state), `repository` (Git inspection) and the
 //! catalog; `hosting` and `replica` use it; nothing it uses depends on it.
 use super::identity::KeyPin;
+use super::local_code::{self, CheckoutMissing, LocalCode};
 use super::share::RepositoryState;
 use crate::execution::recover_lock;
 use crate::repository::{
@@ -172,6 +174,9 @@ pub struct CodeContextStatus {
     /// False when someone present has a different commit or uncommitted code changes; always
     /// true while only one person is present. Interfaces warn, never block, when false.
     pub aligned: bool,
+    /// This device's checkouts of the repository, from which another person's version is
+    /// matched ([`LocalCode`]).
+    pub local: LocalCode,
 }
 
 /// A present person's code context as the host's share or the guest's replica collected it.
@@ -229,8 +234,9 @@ fn host_repository(people: &[PresentPerson]) -> Option<RepositoryState> {
         .and_then(|person| person.repository.clone())
 }
 
-/// The status of the present `people`, or `None` when this device's person is not among them.
-pub(crate) fn status(people: Vec<PresentPerson>) -> Option<CodeContextStatus> {
+/// The status of the present `people` with this device's `local` checkouts, or `None` when this
+/// device's person is not among them.
+pub(crate) fn status(people: Vec<PresentPerson>, local: LocalCode) -> Option<CodeContextStatus> {
     let host = host_repository(&people);
     let people: Vec<PersonContext> = people
         .into_iter()
@@ -278,6 +284,7 @@ pub(crate) fn status(people: Vec<PresentPerson>) -> Option<CodeContextStatus> {
         you,
         people,
         aligned,
+        local,
     })
 }
 
@@ -419,11 +426,11 @@ impl CommitFacts {
     }
 }
 
-impl From<CheckoutState> for RepositoryState {
-    fn from(state: CheckoutState) -> Self {
+impl From<&CheckoutState> for RepositoryState {
+    fn from(state: &CheckoutState) -> Self {
         Self {
-            branch: state.branch,
-            head: state.head,
+            branch: state.branch.clone(),
+            head: state.head.clone(),
             outside_spec_changes: state.outside_spec_changes,
         }
     }
@@ -451,49 +458,48 @@ pub(crate) fn specification_code_folder(
     })
 }
 
-/// The specification roots inside a checkout at `root`: those of every opened project in it, or
-/// the roots a newly added project would get when none is.
-pub(crate) fn checkout_specification_roots(catalog: &CatalogSnapshot, root: &Path) -> Vec<PathBuf> {
-    let roots: Vec<PathBuf> = catalog
-        .projects
-        .iter()
-        .filter(|project| Path::new(&project.path).starts_with(root))
-        .flat_map(|project| {
-            project
-                .roots
-                .iter()
-                .map(|relative| Path::new(&project.path).join(relative))
-        })
-        .collect();
-    if roots.is_empty() {
-        crate::projects::DEFAULT_ROOTS
-            .iter()
-            .map(|relative| root.join(relative))
-            .collect()
-    } else {
-        roots
-    }
-}
-
-/// The code context of the local specification `specification_id` (the host's own): `None`
-/// outside a Git repository.
-pub(crate) fn local_repository_state(
+/// The checkout of the local specification `specification_id` (the host's own): `None` outside
+/// a Git repository.
+pub(crate) fn local_checkout_state(
     core: &CoreState,
     specification_id: &str,
     cancellation: &Cancellation,
-) -> Result<Option<RepositoryState>, WorkbenchError> {
+) -> Result<Option<CheckoutState>, WorkbenchError> {
     let (folder, roots) = specification_code_folder(&core.catalog(), specification_id)?;
-    Ok(checkout_state(core.directory(), &folder, &roots, cancellation)?.map(Into::into))
+    checkout_state(core.directory(), &folder, &roots, cancellation)
 }
 
-/// The code context of a checkout at `root` (a guest's linked checkout).
-pub(crate) fn checkout_repository_state(
+/// The host's own [`LocalCode`] for the specification `specification_id` whose checkout is
+/// `state` (`None`: outside Git): the specification's project, which must be trusted.
+pub(crate) fn host_local_code(
     core: &CoreState,
-    root: &Path,
+    specification_id: &str,
+    state: Option<&CheckoutState>,
     cancellation: &Cancellation,
-) -> Result<Option<RepositoryState>, WorkbenchError> {
-    let roots = checkout_specification_roots(&core.catalog(), root);
-    Ok(checkout_state(core.directory(), root, &roots, cancellation)?.map(Into::into))
+) -> Result<LocalCode, WorkbenchError> {
+    let catalog = core.catalog();
+    let Some(project_id) = crate::specification(&catalog, specification_id)?.project_id else {
+        return Ok(LocalCode::missing(
+            CheckoutMissing::NotInProject,
+            Vec::new(),
+        ));
+    };
+    let project = crate::project(&catalog, &project_id)?;
+    if project.trust != crate::ProjectTrust::Trusted {
+        return Ok(LocalCode::missing(
+            CheckoutMissing::Untrusted {
+                project_id: project.id,
+                project_label: project.label,
+            },
+            Vec::new(),
+        ));
+    }
+    match state {
+        Some(state) if state.head.is_some() => {
+            local_code::read_checkout(core, &project, state, Vec::new(), cancellation)
+        }
+        _ => Ok(LocalCode::missing(CheckoutMissing::NotGit, Vec::new())),
+    }
 }
 
 /// Refreshes one checkout's state on its own thread: once at start, then whenever woken and at
@@ -598,12 +604,14 @@ impl Workbench {
         &self,
         specification_id: &str,
     ) -> Result<Option<CodeContextStatus>, WorkbenchError> {
-        if let Some(people) = self.host_code_context(specification_id)? {
-            return Ok(status(people));
-        }
-        Ok(self
-            .replica_code_context(specification_id)?
-            .and_then(status))
+        let found = match self.host_code_context(specification_id)? {
+            Some(found) => Some(found),
+            None => self.replica_code_context(specification_id)?,
+        };
+        let Some((people, local)) = found else {
+            return Ok(None);
+        };
+        Ok(status(people, self.with_agent_state(local)?))
     }
 }
 

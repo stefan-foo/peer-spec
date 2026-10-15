@@ -6,9 +6,10 @@ mod locks;
 mod policy;
 mod process;
 mod selection;
+pub use checkout::SwitchCarry;
 pub(crate) use checkout::{
     CheckoutState, HeadPresence, checkout_state, commit_distance, head_presence,
-    repository_identity,
+    repository_identity, repository_layout,
 };
 pub use selection::ProjectSpecificationSelection;
 #[cfg(test)]
@@ -73,35 +74,6 @@ pub struct RepositoryBranchPreview {
     pub reference: String,
     pub head: String,
     pub relative_paths: Vec<String>,
-}
-
-/// Why switching a checkout to a branch would be refused or would carry work along now, read
-/// before the switch so a control can say why it is unavailable. The switch itself checks agents,
-/// reservations and Git's protection of local changes again.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
-pub enum SwitchBlocker {
-    /// There is no branch to switch to: the other checkout's HEAD is detached.
-    NoBranch,
-    /// The checkout is on that branch already.
-    AlreadyOnBranch,
-    /// Another worktree has the branch checked out, and Git never takes a branch from one.
-    CheckedOutElsewhere { path: String },
-    /// Uncommitted changes, untracked files included, which a switch would carry to the branch
-    /// or refuse.
-    UncommittedChanges,
-    /// An agent turn is reserved or running for a specification in the checkout.
-    AgentRunning,
-}
-
-/// What a checkout menu needs to know about one project's repository, read without network.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct CheckoutAccess {
-    /// The repository has at least one configured remote, so a fetch can bring commits.
-    pub has_remote: bool,
-    /// Why switching the project's checkout to the asked branch would be refused; `None` when
-    /// it may be tried.
-    pub switch_blocker: Option<SwitchBlocker>,
 }
 
 /// Where a commit known by its branch name and full commit name can be checked out from in one
@@ -197,89 +169,38 @@ impl Workbench {
         })
     }
 
-    /// [`Self::repository_branch_preview`] for a commit the repository holds (a full commit
-    /// name), as another person's detached HEAD gives it. Reads Git objects only. `Conflict` when
-    /// the repository lacks the commit.
-    pub fn repository_commit_preview(
+    /// What switching (or fast-forwarding) the project's checkout to the commit `commit` (a full
+    /// commit name the repository holds) would do with its uncommitted work: see [`SwitchCarry`].
+    /// The specification roots are those of every opened project in the checkout. Passive
+    /// inspection, no network; `Conflict` when the repository lacks the commit, `Unavailable`
+    /// outside Git. Advisory: Git's own protection of local changes applies again when the
+    /// command runs.
+    pub fn repository_switch_carry(
         &self,
         project_id: &str,
         commit: &str,
         cancellation: &Cancellation,
-    ) -> Result<RepositoryBranchPreview, WorkbenchError> {
+    ) -> Result<SwitchCarry, WorkbenchError> {
         let row = project(&self.core.catalog(), project_id)?;
+        let identity = storage::project_identity(&*self.core.reads()?, project_id)?;
+        files::open_root(Path::new(&row.path), Some(&identity))?;
         let snapshot = self
             .repository_snapshot(project_id, cancellation)?
             .ok_or_else(non_git)?;
-        let git = self.git()?;
-        let repository = git.at(
+        let roots = checkout_specification_roots(&self.core.catalog(), Path::new(&snapshot.root));
+        checkout::switch_carry(
+            self.core.directory(),
             Path::new(&snapshot.root),
-            GitAccess::Inspection,
+            &roots,
+            commit,
             cancellation,
-        )?;
-        require_commit(&repository, commit, cancellation)?;
-        let relative_paths =
-            branch_specifications(&repository, &snapshot, &row.roots, commit, cancellation)?;
-        Ok(RepositoryBranchPreview {
-            reference: commit.into(),
-            head: commit.into(),
-            relative_paths,
-        })
+        )?
+        .ok_or_else(non_git)
     }
 
-    /// Whether the project's repository has a remote and why switching its checkout to `branch`
-    /// (`None`: the other checkout is detached) would be refused now, read without network: no
-    /// fetch, hook or lock. `None` when the project is not in a Git repository. Advisory: the
-    /// switch checks agents and Git's protection again when it runs.
-    pub(crate) fn checkout_access(
-        &self,
-        project_id: &str,
-        branch: Option<&str>,
-        cancellation: &Cancellation,
-    ) -> Result<Option<CheckoutAccess>, WorkbenchError> {
-        let Some(snapshot) = self.repository_snapshot(project_id, cancellation)? else {
-            return Ok(None);
-        };
-        let git = self.git()?;
-        let repository = git.at(
-            Path::new(&snapshot.root),
-            GitAccess::Inspection,
-            cancellation,
-        )?;
-        let has_remote = !remotes(&repository, cancellation)?.is_empty();
-        let switch_blocker = match branch {
-            None => Some(SwitchBlocker::NoBranch),
-            Some(branch) => self.switch_blocker(&snapshot, branch)?,
-        };
-        Ok(Some(CheckoutAccess {
-            has_remote,
-            switch_blocker,
-        }))
-    }
-
-    /// Why switching the checkout of `snapshot` to the local branch `branch` would be refused,
-    /// checked in the order a person resolves them: the branch itself, then local changes, then
-    /// agents working on specifications under the checkout root.
-    fn switch_blocker(
-        &self,
-        snapshot: &RepositorySnapshot,
-        branch: &str,
-    ) -> Result<Option<SwitchBlocker>, WorkbenchError> {
-        if snapshot.branch.as_deref() == Some(branch) {
-            return Ok(Some(SwitchBlocker::AlreadyOnBranch));
-        }
-        // The current worktree is on another branch, so a worktree holding this one is another.
-        if let Some(path) = snapshot
-            .branches
-            .iter()
-            .find(|candidate| !candidate.remote && candidate.name == branch)
-            .and_then(|local| local.worktree_path.clone())
-        {
-            return Ok(Some(SwitchBlocker::CheckedOutElsewhere { path }));
-        }
-        if snapshot.has_changes {
-            return Ok(Some(SwitchBlocker::UncommittedChanges));
-        }
-        let root = Path::new(&snapshot.root);
+    /// Whether an agent turn is reserved or running for a specification inside the checkout at
+    /// `root`, which a switch or fast-forward there would refuse (read without Git).
+    pub(crate) fn agent_working_in_checkout(&self, root: &Path) -> Result<bool, WorkbenchError> {
         let catalog = self.core.catalog();
         let specifications: Vec<String> = catalog
             .projects
@@ -289,10 +210,7 @@ impl Workbench {
             .filter(|specification| Path::new(&specification.path).starts_with(root))
             .map(|specification| specification.id.clone())
             .collect();
-        if self.agent_active_for_specifications(&specifications, &*self.core.reads()?)? {
-            return Ok(Some(SwitchBlocker::AgentRunning));
-        }
-        Ok(None)
+        self.agent_active_for_specifications(&specifications, &*self.core.reads()?)
     }
 
     /// Where the commit `commit` (a full commit name), last seen checked out on a branch named
@@ -465,6 +383,95 @@ impl Workbench {
                 reference.into()
             },
         ]);
+        self.run_in_checkout(
+            project_id,
+            expected_generation,
+            &snapshot,
+            &args,
+            UserOperation::Switch,
+            operation,
+            cancellation,
+        )
+    }
+
+    /// Moves the checkout's current branch forward to the commit `commit` (a full commit name
+    /// the repository holds), as `git merge --ff-only` does: never a merge commit, a reset or a
+    /// stash. Uncommitted work has Git's normal protection: a file that is the same in both
+    /// commits comes along, and anything else makes Git refuse. `Conflict` when the checkout is
+    /// detached or its branch has commits that `commit` does not contain (only another worktree
+    /// can reach it then). Admission, reservation, progress, cancellation and the refreshed
+    /// catalog are as for [`Self::switch_repository_branch`].
+    pub fn fast_forward_repository_branch(
+        &self,
+        project_id: &str,
+        expected_generation: u64,
+        expected_revision: &str,
+        commit: &str,
+        operation: &OperationId,
+        cancellation: &Cancellation,
+    ) -> Result<CatalogSnapshot, WorkbenchError> {
+        let row = project(&self.core.catalog(), project_id)?;
+        let identity = {
+            let reads = self.core.reads()?;
+            projects::require_trusted_project(&reads, project_id)?;
+            storage::project_identity(&reads, project_id)?
+        };
+        files::open_root(Path::new(&row.path), Some(&identity))?;
+        let git = self.git()?;
+        let snapshot =
+            require_snapshot(&git, Path::new(&row.path), expected_revision, cancellation)?;
+        let (Some(branch), Some(head)) = (&snapshot.branch, &snapshot.head) else {
+            return Err(WorkbenchError::Conflict(
+                "Your checkout isn't on a branch, so there is nothing to move forward.".into(),
+            ));
+        };
+        let inspection = git.at(
+            Path::new(&snapshot.root),
+            GitAccess::Inspection,
+            cancellation,
+        )?;
+        require_commit(&inspection, commit, cancellation)?;
+        if !checkout::is_ancestor(&inspection, head, commit, cancellation)? {
+            return Err(WorkbenchError::Conflict(format!(
+                "Your {branch} has commits that their version doesn't have, so it can't simply move to their commit. Open their version in a new worktree instead."
+            )));
+        }
+        let args = vec![
+            "merge".to_owned(),
+            "--ff-only".into(),
+            "--progress".into(),
+            commit.into(),
+        ];
+        self.run_in_checkout(
+            project_id,
+            expected_generation,
+            &snapshot,
+            &args,
+            UserOperation::FastForward,
+            operation,
+            cancellation,
+        )
+    }
+
+    /// Runs the user command `args` (`kind`) that changes the files of the checkout of
+    /// `snapshot` in place (a switch or a fast-forward), then refreshes every project inside it.
+    ///
+    /// Git runs without the writer. Admission is one short transaction that rechecks durable
+    /// source, agent and creation reservations and then reserves the checkout root; while the
+    /// reservation is held, new source, agent, creation and checkout admissions for paths under
+    /// the root are refused. The reservation is released after Git finishes, including on error.
+    #[allow(clippy::too_many_arguments)]
+    fn run_in_checkout(
+        &self,
+        project_id: &str,
+        expected_generation: u64,
+        snapshot: &RepositorySnapshot,
+        args: &[String],
+        kind: UserOperation,
+        operation: &OperationId,
+        cancellation: &Cancellation,
+    ) -> Result<CatalogSnapshot, WorkbenchError> {
+        let git = self.git()?;
         let root = PathBuf::from(&snapshot.root);
         let (affected, reservation) = {
             let mut state = self.writer()?;
@@ -526,14 +533,10 @@ impl Workbench {
             }
         });
         let result = git
-            .at(
-                &root,
-                GitAccess::UserCommand(UserOperation::Switch),
-                cancellation,
-            )
+            .at(&root, GitAccess::UserCommand(kind), cancellation)
             .and_then(|repository| {
                 repository.run_reporting(
-                    &args,
+                    args,
                     &mut |progress| self.publish_progress(operation, progress),
                     cancellation,
                 )
@@ -544,7 +547,7 @@ impl Workbench {
         for id in affected {
             if catalog.projects.iter().any(|p| p.id == id) {
                 catalog = self.refresh_project(&id).map_err(|e| WorkbenchError::RecoveryRequired(
-                    format!("Git switched the branch, but specification discovery failed. Refresh the project. {e}")))?;
+                    format!("Git changed the checkout, but specification discovery failed. Refresh the project. {e}")))?;
             }
         }
         self.refresh_standalone_specifications(&Cancellation::new())
@@ -1112,6 +1115,30 @@ fn ref_tips(
         }
     }
     Ok(tips)
+}
+
+/// The specification roots inside a checkout at `root`: those of every opened project in it, or
+/// the roots a newly added project would get when none is.
+pub(crate) fn checkout_specification_roots(catalog: &CatalogSnapshot, root: &Path) -> Vec<PathBuf> {
+    let roots: Vec<PathBuf> = catalog
+        .projects
+        .iter()
+        .filter(|project| Path::new(&project.path).starts_with(root))
+        .flat_map(|project| {
+            project
+                .roots
+                .iter()
+                .map(|relative| Path::new(&project.path).join(relative))
+        })
+        .collect();
+    if roots.is_empty() {
+        projects::DEFAULT_ROOTS
+            .iter()
+            .map(|relative| root.join(relative))
+            .collect()
+    } else {
+        roots
+    }
 }
 
 fn non_git() -> WorkbenchError {

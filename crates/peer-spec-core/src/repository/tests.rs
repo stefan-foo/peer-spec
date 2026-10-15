@@ -1489,16 +1489,6 @@ fn a_commit_source_prefers_the_ref_at_the_commit_and_never_guesses() {
 fn a_commit_opens_in_a_detached_worktree_or_a_new_branch_only_when_the_repository_has_it() {
     let f = Fixture::new();
     let commit = git(&f.repo, &["rev-parse", "feature/review"]);
-    let preview = f
-        .app()
-        .repository_commit_preview(&f.project_id, &commit, &Cancellation::new())
-        .unwrap();
-    assert_eq!(preview.head, commit);
-    assert!(
-        preview
-            .relative_paths
-            .contains(&".specs/feature-only".to_owned())
-    );
     let create = |path: &Path, new_branch: Option<&str>, commit: &str| {
         f.app().create_commit_worktree(
             &f.project_id,
@@ -1522,11 +1512,6 @@ fn a_commit_opens_in_a_detached_worktree_or_a_new_branch_only_when_the_repositor
 
     // A commit this repository lacks is refused before Git creates anything.
     let missing = "f".repeat(40);
-    assert!(matches!(
-        f.app()
-            .repository_commit_preview(&f.project_id, &missing, &Cancellation::new()),
-        Err(WorkbenchError::Conflict(_))
-    ));
     let refused = f.base.join("refused");
     assert!(matches!(
         create(&refused, None, &missing),
@@ -1537,4 +1522,62 @@ fn a_commit_opens_in_a_detached_worktree_or_a_new_branch_only_when_the_repositor
         create(&refused, None, "main"),
         Err(WorkbenchError::InvalidInput(_))
     ));
+}
+
+#[test]
+fn a_branch_moves_forward_only_to_a_commit_that_contains_it() {
+    let f = Fixture::new();
+    let feature = git(&f.repo, &["rev-parse", "feature/review"]);
+    let forward = |commit: &str| {
+        f.app().fast_forward_repository_branch(
+            &f.project_id,
+            f.generation(),
+            &f.snapshot().revision,
+            commit,
+            &test_operation(),
+            &Cancellation::new(),
+        )
+    };
+    // A branch with its own commits would need a merge: refused before Git changes anything.
+    git(&f.repo, &["switch", "-c", "diverged"]);
+    git(&f.repo, &["commit", "--allow-empty", "-m", "Diverged"]);
+    let diverged = git(&f.repo, &["rev-parse", "HEAD"]);
+    let refused = forward(&feature);
+    assert!(
+        matches!(refused, Err(WorkbenchError::Conflict(_))),
+        "{refused:?}"
+    );
+    assert_eq!(git(&f.repo, &["rev-parse", "HEAD"]), diverged);
+    // A detached checkout has no branch to move.
+    git(&f.repo, &["switch", "--detach", "main"]);
+    let refused = forward(&feature);
+    assert!(
+        matches!(refused, Err(WorkbenchError::Conflict(_))),
+        "{refused:?}"
+    );
+
+    // Uncommitted work both commits agree on comes along.
+    git(&f.repo, &["switch", "main"]);
+    std::fs::write(f.repo.join("notes.md"), "Mine\n").unwrap();
+    let catalog = forward(&feature).unwrap();
+    assert_eq!(git(&f.repo, &["rev-parse", "main"]), feature);
+    assert_eq!(f.snapshot().branch.as_deref(), Some("main"));
+    assert_eq!(
+        std::fs::read_to_string(f.repo.join("notes.md")).unwrap(),
+        "Mine\n"
+    );
+    assert_eq!(
+        catalog
+            .projects
+            .iter()
+            .find(|project| project.id == f.project_id)
+            .unwrap()
+            .specifications
+            .iter()
+            .filter(|specification| specification.available)
+            .count(),
+        2
+    );
+    // Already there: nothing to do.
+    forward(&feature).unwrap();
 }

@@ -17,6 +17,7 @@ use crate::collaboration::code_context::{CodeWatch, CommitFacts};
 use crate::collaboration::discovery::Browser;
 use crate::collaboration::guest::ReplicaLink;
 use crate::collaboration::identity::KeyPin;
+use crate::collaboration::local_code::LocalCodeCell;
 use crate::collaboration::presence::{PresencePerson, PresenceStatus};
 use crate::collaboration::protocol::scalar::WireUuid;
 use crate::collaboration::share::{
@@ -75,6 +76,8 @@ pub(crate) struct LiveStatus {
     /// How far each present person's HEAD is from the host's, and what the linked checkout's
     /// repository knows about each HEAD.
     pub(super) commits: CommitFacts,
+    /// This person's checkouts of the host's repository, as the code watch last read them.
+    pub(super) local: LocalCodeCell,
     /// This person's own open file as last set.
     file: Mutex<Option<String>>,
     /// The replica's specification once known: from the binding when the link started, or
@@ -111,6 +114,7 @@ impl LiveStatus {
             typing: Mutex::new(None),
             repository: Mutex::new(None),
             commits: CommitFacts::default(),
+            local: LocalCodeCell::default(),
             file: Mutex::new(None),
             specification: known,
             identities,

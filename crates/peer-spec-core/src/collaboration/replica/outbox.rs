@@ -1135,12 +1135,18 @@ fn follow(workbench: &Workbench, session: WireUuid, own_pin: KeyPin, stopping: &
             Ok(notices) => notices,
             Err(_) => return,
         };
+        let mut catalog = false;
         for notice in notices {
             after = after.max(notice.sequence);
             due |= matches!(
                 notice.kind,
                 ChangeKind::ConversationChanged { .. } | ChangeKind::Resync
             );
+            catalog |= matches!(notice.kind, ChangeKind::CatalogChanged { .. });
+        }
+        // A project opened, closed or (un)trusted may be the checkout to link (D16).
+        if catalog {
+            workbench.core.replicas().refresh_code(session);
         }
     }
 }

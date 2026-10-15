@@ -496,7 +496,7 @@ pub(crate) fn require_trusted_checkout(
 ) -> Result<(), WorkbenchError> {
     let refused = || {
         WorkbenchError::ProjectNotTrusted(
-            "Your linked checkout is not in an open project you trust, so agents are turned off for it. Add the checkout as a project, trust it, and link it again.".into(),
+            "Your checkout of the shared repository is not an open project you trust, so agents are turned off for it. Open your checkout as a project and trust it.".into(),
         )
     };
     let project_id = project_id.ok_or_else(refused)?;
