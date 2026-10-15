@@ -94,6 +94,8 @@ private final class DiagramZoomProbe: NSObject, WKNavigationDelegate, WKScriptMe
                     const paragraph = document.querySelector('[data-ps-source="1"]');
                     const initialCanvasRect = canvas.getBoundingClientRect();
                     const initial = { transform: canvas.style.transform, other: otherCanvas.style.transform, width: outerRect.width, height: outerRect.height, canvasWidth: initialCanvasRect.width, canvasHeight: initialCanvasRect.height, canvasLeft: initialCanvasRect.left, canvasTop: initialCanvasRect.top, paragraph: paragraph?.getBoundingClientRect().toJSON() };
+                    // Zoom lays the canvas out at its zoomed size; its scale is its width against the fitted width.
+                    const scaleOf = element => element.getBoundingClientRect().width / initial.canvasWidth;
                     const invalid = [
                       window.peerSpecZoomDiagram("missing", 2, 0.5, 0.5, "diagram-generation-1") === false,
                       window.peerSpecZoomDiagram(firstID, NaN, 0.5, 0.5, "diagram-generation-1") === false,
@@ -169,23 +171,23 @@ private final class DiagramZoomProbe: NSObject, WKNavigationDelegate, WKScriptMe
                     await waitForDiagrams();
                     await new Promise(resolve => requestAnimationFrame(resolve));
                     const retainedCanvas = document.querySelector('.diagram-viewport .diagram-canvas');
-                    const retainedScale = retainedCanvas ? new DOMMatrix(getComputedStyle(retainedCanvas).transform).a : 0;
+                    const retainedScale = retainedCanvas ? scaleOf(retainedCanvas) : 0;
                     const appearancePreserved = Math.abs(retainedScale - 4) < 0.01 && Boolean(sameGenerationRender?.generation);
                     const fitAccepted = typeof window.peerSpecResetDiagram === 'function' && window.peerSpecResetDiagram(firstID, "diagram-generation-1") === true;
                     await new Promise(resolve => requestAnimationFrame(resolve));
-                    const fitRestored = retainedCanvas ? Math.abs(new DOMMatrix(getComputedStyle(retainedCanvas).transform).a - 1) < 0.01 : false;
+                    const fitRestored = retainedCanvas ? Math.abs(scaleOf(retainedCanvas) - 1) < 0.01 : false;
                     await window.peerSpecRender(markup, "diagram-generation-2", {});
                     await waitForDiagrams();
                     await new Promise(resolve => requestAnimationFrame(resolve));
                     const resetCanvas = document.querySelector('.diagram-viewport .diagram-canvas');
-                    const resetScale = resetCanvas ? new DOMMatrix(getComputedStyle(resetCanvas).transform).a : 0;
+                    const resetScale = resetCanvas ? scaleOf(resetCanvas) : 0;
                     const resetOnGeneration = Math.abs(resetScale - 1) < 0.01;
                     window.peerSpecZoomDiagram(firstID, 64, 0.5, 0.5, "diagram-generation-2");
                     await new Promise(resolve => requestAnimationFrame(resolve));
-                    const upperBound = Math.abs(new DOMMatrix(getComputedStyle(resetCanvas).transform).a - 8) < 0.01;
+                    const upperBound = Math.abs(scaleOf(resetCanvas) - 8) < 0.01;
                     window.peerSpecZoomDiagram(firstID, 1 / 64, 0.5, 0.5, "diagram-generation-2");
                     await new Promise(resolve => requestAnimationFrame(resolve));
-                    const boundsRespected = upperBound && Math.abs(new DOMMatrix(getComputedStyle(resetCanvas).transform).a - 1) < 0.01;
+                    const boundsRespected = upperBound && Math.abs(scaleOf(resetCanvas) - 1) < 0.01;
                     const currentParagraph = document.querySelector('[data-ps-source="1"]');
                     const paragraphStable = currentParagraph && initial.paragraph && Math.abs(currentParagraph.getBoundingClientRect().top - initial.paragraph.top) < 0.5 && Math.abs(currentParagraph.getBoundingClientRect().width - initial.paragraph.width) < 0.5;
                     return { ok: dragLifecycle && invalid && centerZoomAccepted && onlyChosenChanged && centerStable && dimensionsStable && offCenterAccepted && offCenterStable && panStable && fitAccepted && fitRestored && appearancePreserved && resetOnGeneration && boundsRespected && paragraphStable, error: JSON.stringify({ dragLifecycle, invalid, centerZoomAccepted, onlyChosenChanged, centerStable, dimensionsStable, offCenterAccepted, offCenterStable, panStable, fitAccepted, fitRestored, appearancePreserved, resetOnGeneration, boundsRespected, paragraphStable, zoomedWidth: zoomedCanvas.width }) };
