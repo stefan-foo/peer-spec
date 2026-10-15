@@ -239,6 +239,10 @@ pub(crate) mod key {
     pub(crate) fn proposal(id: &str) -> String {
         format!("proposal:{id}")
     }
+    /// The own agent's outcome of a message (`agent-requests`).
+    pub(crate) fn outcome(message: &str, outcome: &str) -> String {
+        format!("outcome:{message}:{outcome}")
+    }
 }
 
 /// Records a change the host originated (or one already covered), so it is never sent.

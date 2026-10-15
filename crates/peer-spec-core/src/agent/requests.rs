@@ -1,0 +1,406 @@
+//! The owner's side of requests to their agent and of steering with another person's message
+//! (SPEC-018 REQ-115.3, .7, .8; design §5).
+//!
+//! - **Approve** ([`Workbench::approve_agent_request`]) starts the owner's agent on the other
+//!   person's message itself, through the same admission as the owner's own Ask or Edit
+//!   (`submit_and_act`), with the owner's model choice for that discussion. While the
+//!   discussion's own turn runs, the message is kept as a follow-up instead ("From ‹Name›: …"),
+//!   so it never steers by itself. "Without asking" takes the same path on receipt
+//!   ([`Workbench::answer_agent_requests_without_asking`]), called by the share runtime and the
+//!   replica follower after a request arrived; it is the only case where receiving a message
+//!   runs a provider (REQ-115.8).
+//! - **Decline** records the outcome; nothing runs.
+//! - **Steer my agent** ([`Workbench::steer_agent_with_message`]) hands another person's message,
+//!   prefixed with its author, to the running turn through Steer now (SPEC-016 REQ-110); when the
+//!   turn takes no messages it is kept as a follow-up and the result says why.
+//!
+//! Each outcome is recorded with the message (`conversations::agent_requests`) and relayed to
+//! the other people (`collaboration`, `agent-requests`). Stored rules belong to
+//! `conversations::agent_requests`; this module only starts the owner's work.
+use super::{
+    AgentActionIntent, AgentChoice, TurnPreparation, capture,
+    follow_ups::{self, FollowUpMode},
+    persistence,
+    steering::{self, PreparedSteering, SteeringAdmission},
+    submission::{AgentRequestFor, Effect, SubmitAction, started_or_queued},
+};
+use crate::conversations::agent_requests::{self, AgentRequestOutcome, PendingRequest};
+use crate::conversations::{AddressedAction, valid_id};
+use crate::people::PersonId;
+use crate::{Workbench, WorkbenchError};
+use rusqlite::{Connection, OptionalExtension};
+use serde::Serialize;
+
+/// What approving a request did.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum AgentRequestReceipt {
+    /// The agent took the message: a turn started, or an edit was queued.
+    Acted { action: SubmitAction },
+    /// The agent was cooking in the discussion, so the message waits as a follow-up.
+    AddedToFollowUps { follow_up_id: String },
+}
+
+/// What "Steer my agent" did.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum SteerWithMessage {
+    /// The message went into the running turn `run_id`.
+    Steered { run_id: String },
+    /// The turn takes no messages now (`reason`); the message waits as a follow-up instead.
+    AddedToFollowUps {
+        follow_up_id: String,
+        reason: String,
+    },
+}
+
+/// While the discussion's own turn runs, the ordinal of the message that started it: later
+/// messages of other people may steer it. `None` while no turn runs or its trigger is unknown.
+pub(crate) fn steerable_after_ordinal(
+    connection: &Connection,
+    conversation_id: &str,
+) -> Result<Option<i64>, WorkbenchError> {
+    let Some(run_id) = super::discussion_turn_id(connection, conversation_id)? else {
+        return Ok(None);
+    };
+    Ok(connection
+        .query_row(
+            "SELECT m.ordinal FROM messages m WHERE m.conversation_id=?2 AND m.id=COALESCE(
+                 (SELECT json_extract(c.manifest,'$.action.trigger_message_id') FROM agent_captures c WHERE c.run_id=?1),
+                 (SELECT json_extract(a.input,'$.manifest.action.trigger_message_id') FROM agent_admissions a WHERE a.run_id=?1))",
+            [run_id.as_str(), conversation_id],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+/// Marks the just posted own message `message_id` as a request for `request`'s agent, inside
+/// the submission's transaction. Refused for your own person and for an agent its owner has not
+/// introduced in this discussion (REQ-115.1).
+pub(super) fn mark_posted_request(
+    transaction: &Connection,
+    conversation_id: &str,
+    message_id: &str,
+    request: &AgentRequestFor,
+) -> Result<(), WorkbenchError> {
+    let person = crate::people::person_by_id(transaction, &request.person_id)?;
+    if person.is_self {
+        return Err(WorkbenchError::InvalidInput(
+            "Tag your own agent with the agent tag, not as a request.".into(),
+        ));
+    }
+    let owner = person.person_id();
+    if !agent_requests::is_introduced(transaction, conversation_id, &owner)? {
+        return Err(WorkbenchError::InvalidInput(format!(
+            "{}'s agent is not in this discussion yet. {} has to bring it in first.",
+            person.label, person.label
+        )));
+    }
+    agent_requests::mark_request(transaction, message_id, request.action, &owner)?;
+    Ok(())
+}
+
+/// The text a follow-up or steer carries for another person's message.
+fn from_author(label: &str, body: &str) -> String {
+    format!("From {label}: {body}")
+}
+
+fn follow_up_mode(action: AddressedAction) -> FollowUpMode {
+    match action {
+        AddressedAction::Ask => FollowUpMode::Ask,
+        AddressedAction::Edit => FollowUpMode::Agent,
+    }
+}
+
+fn intent(action: AddressedAction) -> AgentActionIntent {
+    match action {
+        AddressedAction::Ask => AgentActionIntent::Answer,
+        AddressedAction::Edit => AgentActionIntent::RequestEdit,
+    }
+}
+
+/// The owner's model choice for `conversation_id` (its composer's), or `None` for Settings.
+fn discussion_choice(
+    connection: &Connection,
+    conversation_id: &str,
+) -> Result<Option<AgentChoice>, WorkbenchError> {
+    Ok(
+        crate::conversations::preferences::for_conversation(connection, conversation_id)?
+            .model
+            .map(|model| AgentChoice {
+                model: model.model,
+                reasoning_effort: model.reasoning_effort,
+                integrations: None,
+            }),
+    )
+}
+
+impl Workbench {
+    /// Approves another person's request for this device's agent (REQ-115.3): the agent starts
+    /// on their message (or, while it cooks in the discussion, the message waits as a
+    /// follow-up), the outcome is recorded and relayed. Refused with `Conflict` for a message
+    /// that is not a pending request for your agent (an answered one included).
+    pub fn approve_agent_request(
+        &self,
+        message_id: &str,
+    ) -> Result<AgentRequestReceipt, WorkbenchError> {
+        valid_id(message_id)?;
+        let (request, owner, choice) = {
+            let reads = self.core.reads()?;
+            let request = agent_requests::pending_request(&reads, message_id)?;
+            let owner =
+                crate::conversations::required_conversation(&reads, &request.conversation_id)?
+                    .owner()?;
+            let choice = discussion_choice(&reads, &request.conversation_id)?;
+            (request, owner, choice)
+        };
+        let submission_id = uuid::Uuid::new_v4().to_string();
+        let _in_flight = self.agents.begin_submission(&submission_id);
+        let turn = TurnPreparation::prepare(
+            &self.core,
+            capture::AdmissionContext::prepare_for_owner(&self.core, &owner),
+            choice,
+        );
+        let state = self.writer()?;
+        persistence::recover_published(&state)?;
+        let transaction = rusqlite::Transaction::new_unchecked(
+            &state.store.connection,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        let request: PendingRequest =
+            agent_requests::pending_request(&transaction, &request.message_id)?;
+        let conversation_id = request.conversation_id.as_str();
+        crate::conversations::deletion::require_live(&transaction, conversation_id)?;
+        let (receipt, effect) =
+            if super::discussion_turn_id(&transaction, conversation_id)?.is_some() {
+                let follow_up_id = follow_ups::keep_for_turn(
+                    &transaction,
+                    conversation_id,
+                    &from_author(&request.author.label, &request.body),
+                    follow_up_mode(request.action),
+                )?;
+                (
+                    AgentRequestReceipt::AddedToFollowUps { follow_up_id },
+                    Effect::None,
+                )
+            } else {
+                let message_version =
+                    crate::conversations::required_conversation(&transaction, conversation_id)?
+                        .message_version;
+                let acted = self.admit_turn(
+                    &state,
+                    &transaction,
+                    &submission_id,
+                    (conversation_id, &request.message_id, message_version),
+                    intent(request.action),
+                    None,
+                    Some(turn),
+                )?;
+                let (action, effect) = started_or_queued(acted, None);
+                (AgentRequestReceipt::Acted { action }, effect)
+            };
+        agent_requests::record_outcome(
+            &transaction,
+            &request.message_id,
+            &PersonId::own(),
+            AgentRequestOutcome::Approved,
+        )?;
+        transaction.commit()?;
+        crate::conversations::publish_changed(&state, conversation_id)?;
+        if matches!(receipt, AgentRequestReceipt::AddedToFollowUps { .. }) {
+            super::publish_follow_ups(&state, conversation_id)?;
+        }
+        self.apply_effect(state, effect)?;
+        self.relay_agent_outcome(&request.message_id);
+        Ok(receipt)
+    }
+
+    /// Declines another person's request for this device's agent: nothing runs, and the others
+    /// see "Declined". Refused like [`Self::approve_agent_request`].
+    pub fn decline_agent_request(&self, message_id: &str) -> Result<(), WorkbenchError> {
+        valid_id(message_id)?;
+        {
+            let state = self.writer()?;
+            let transaction = rusqlite::Transaction::new_unchecked(
+                &state.store.connection,
+                rusqlite::TransactionBehavior::Immediate,
+            )?;
+            let request = agent_requests::pending_request(&transaction, message_id)?;
+            agent_requests::record_outcome(
+                &transaction,
+                message_id,
+                &PersonId::own(),
+                AgentRequestOutcome::Declined,
+            )?;
+            transaction.commit()?;
+            crate::conversations::publish_changed(&state, &request.conversation_id)?;
+        }
+        self.relay_agent_outcome(message_id);
+        Ok(())
+    }
+
+    /// "Steer my agent" (REQ-115.7): hands another person's message in a discussion where this
+    /// device's agent cooks to the running turn, as "From ‹Name›: …" through Steer now. When the
+    /// turn takes no messages now, the message is kept as a follow-up and the result says why.
+    /// Only a steer that reached the turn is recorded and relayed, so its author sees it.
+    /// Refused with `Conflict` while the agent does not cook there, for your own message or an
+    /// agent's, and for a message that already has an outcome.
+    pub fn steer_agent_with_message(
+        &self,
+        message_id: &str,
+    ) -> Result<SteerWithMessage, WorkbenchError> {
+        valid_id(message_id)?;
+        let (conversation_id, text, target, prepared) = {
+            let reads = self.core.reads()?;
+            let (conversation_id, text) = steerable_message(&reads, message_id)?;
+            let target = super::discussion_turn_id(&reads, &conversation_id)?.ok_or_else(|| {
+                WorkbenchError::Conflict("Your agent is not working in this discussion.".into())
+            })?;
+            let prepared = match steering::unavailable_reason(&reads, &target)? {
+                Some(reason) => Err(reason),
+                None => Ok(PreparedSteering::prepare(&self.core, &target)?),
+            };
+            (conversation_id, text, target, prepared)
+        };
+        let request_id = uuid::Uuid::new_v4().to_string();
+        let state = self.writer()?;
+        let transaction = rusqlite::Transaction::new_unchecked(
+            &state.store.connection,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        steerable_message(&transaction, message_id)?;
+        if super::discussion_turn_id(&transaction, &conversation_id)?.as_deref() != Some(&target) {
+            return Err(WorkbenchError::Conflict(
+                "Your agent's turn changed meanwhile. Choose Steer my agent again.".into(),
+            ));
+        }
+        let follow_up_id =
+            follow_ups::keep_for_turn(&transaction, &conversation_id, &text, FollowUpMode::Ask)?;
+        let result = match &prepared {
+            Ok(prepared) => {
+                match steering::admit(&transaction, prepared, &target, &request_id, &follow_up_id) {
+                    Ok(SteeringAdmission::Admitted) => SteerWithMessage::Steered {
+                        run_id: target.clone(),
+                    },
+                    Ok(SteeringAdmission::Ended) => {
+                        return Err(WorkbenchError::Conflict(
+                            "Your agent's turn just ended. Ask it again instead.".into(),
+                        ));
+                    }
+                    // The turn takes no messages now (its reason): kept as a follow-up.
+                    Err(WorkbenchError::Conflict(reason)) => SteerWithMessage::AddedToFollowUps {
+                        follow_up_id: follow_up_id.clone(),
+                        reason,
+                    },
+                    Err(error) => return Err(error),
+                }
+            }
+            Err(reason) => SteerWithMessage::AddedToFollowUps {
+                follow_up_id: follow_up_id.clone(),
+                reason: reason.clone(),
+            },
+        };
+        let steered = matches!(result, SteerWithMessage::Steered { .. });
+        if steered {
+            agent_requests::record_outcome(
+                &transaction,
+                message_id,
+                &PersonId::own(),
+                AgentRequestOutcome::Steered,
+            )?;
+        }
+        transaction.commit()?;
+        super::publish_follow_ups(&state, &conversation_id)?;
+        if steered {
+            crate::conversations::publish_changed(&state, &conversation_id)?;
+            self.apply_effect(state, Effect::Steered(target))?;
+            self.relay_agent_outcome(message_id);
+        }
+        Ok(result)
+    }
+
+    /// Runs this device's agent on every pending request in `specification_id` (and its
+    /// project's discussions) whose author may talk to it without asking (REQ-115.3). Called after
+    /// a request arrived, never from an interface. A request that cannot run now stays pending
+    /// and is logged by error code only.
+    pub(crate) fn answer_agent_requests_without_asking(&self, specification_id: &str) {
+        let pending = self
+            .core
+            .reads()
+            .and_then(|reads| agent_requests::pending_without_asking(&reads, specification_id));
+        let pending = match pending {
+            Ok(pending) => pending,
+            Err(error) => {
+                crate::diagnostics_log::warning(
+                    "agent.requests",
+                    format_args!(
+                        "Requests for your agent could not be read: {}",
+                        error.code()
+                    ),
+                );
+                return;
+            }
+        };
+        for message_id in pending {
+            if let Err(error) = self.approve_agent_request(&message_id) {
+                crate::diagnostics_log::warning(
+                    "agent.requests",
+                    format_args!("A request for your agent did not start: {}", error.code()),
+                );
+            }
+        }
+    }
+}
+
+/// Another person's human message that may steer this device's agent, as its discussion and
+/// the steering text; refused with `Conflict` for any other message and for one that already
+/// has an outcome.
+fn steerable_message(
+    connection: &Connection,
+    message_id: &str,
+) -> Result<(String, String), WorkbenchError> {
+    let (conversation_id, person, actor, body, label, decided): (
+        String,
+        String,
+        String,
+        String,
+        String,
+        bool,
+    ) = connection
+        .query_row(
+            "SELECT m.conversation_id,m.person_id,m.actor,v.body,p.label,
+                    EXISTS(SELECT 1 FROM message_agent_outcomes o WHERE o.message_id=m.id)
+             FROM messages m JOIN message_versions v ON v.message_id=m.id AND v.version=m.version
+             JOIN people p ON p.id=m.person_id WHERE m.id=?1",
+            [message_id],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                ))
+            },
+        )
+        .optional()?
+        .ok_or_else(|| WorkbenchError::NotFound("The message does not exist.".into()))?;
+    if person == crate::people::SELF_PERSON_ID
+        || actor != crate::conversations::Actor::LocalHuman.to_stored()
+    {
+        return Err(WorkbenchError::Conflict(
+            "Only another person's message can steer your agent.".into(),
+        ));
+    }
+    if decided {
+        return Err(WorkbenchError::Conflict(
+            "This message already went to an agent.".into(),
+        ));
+    }
+    Ok((conversation_id, from_author(&label, &body)))
+}
+
+#[cfg(test)]
+#[path = "requests_tests.rs"]
+mod tests;

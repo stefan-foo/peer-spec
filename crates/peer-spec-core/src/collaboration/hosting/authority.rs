@@ -31,16 +31,18 @@ use crate::collaboration::protocol::command::{
     CommandEnvelope, CommandKind, Receipt, ReceiptState, command_input_digest,
 };
 use crate::collaboration::protocol::control::ErrorCategory;
-use crate::collaboration::protocol::events::{Actor, EventRecord, KnownEventKind};
+use crate::collaboration::protocol::events::{Actor, EventKind, EventRecord, KnownEventKind};
 use crate::collaboration::protocol::scalar::{Sequence, Sha256Digest, WireUuid};
 use crate::collaboration::share::{
-    CorrectMessageInput, CreateDiscussionInput, DiscussionCreatedBody, DiscussionRef,
-    DiscussionRenamedBody, MemberAdmittedBody, MemberIdentity, MessageCorrectedBody,
+    AgentNote, AgentNotes, CorrectMessageInput, CreateDiscussionInput, DiscussionCreatedBody,
+    DiscussionRef, DiscussionRenamedBody, MemberAdmittedBody, MemberIdentity, MessageCorrectedBody,
     MessagePostedBody, PROPOSAL_APPLIED, PROPOSAL_AWAITING_REVIEW, PROPOSAL_OUTCOME,
     PostMessageInput, ProposalPublishedBody, ProposalRejectedBody, PublishProposalInput,
-    RenameDiscussionInput, Scope, SessionAuthority, Space,
+    RenameDiscussionInput, ReportAgentOutcomeInput, Scope, SessionAuthority, Space, WireAddressed,
+    WireOutcome,
 };
 use crate::collaboration::trust::MemberRole;
+use crate::conversations::agent_requests;
 use crate::conversations::shared::{
     PostedMessage, Replication, SharedConversation, correct_shared_message,
     insert_shared_conversation, post_shared_message, rename_shared_conversation,
@@ -117,6 +119,8 @@ impl From<WorkbenchError> for Refusal {
 /// The domain side of one hosted session (see the module documentation).
 pub(super) struct ShareAuthority {
     core: Weak<CoreState>,
+    /// This device's key pin: the owner named for the host's own agent in notes.
+    host_pin: KeyPin,
     objects_directory: PathBuf,
     pub(super) scope: ShareScope,
     pub(super) session: WireUuid,
@@ -138,8 +142,10 @@ enum Publication {
 }
 
 impl ShareAuthority {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
         core: &Arc<CoreState>,
+        host_pin: KeyPin,
         scope: ShareScope,
         session: WireUuid,
         epoch: WireUuid,
@@ -149,6 +155,7 @@ impl ShareAuthority {
     ) -> Self {
         Self {
             core: Arc::downgrade(core),
+            host_pin,
             objects_directory: core.directory().to_owned(),
             scope,
             session,
@@ -288,7 +295,41 @@ impl ShareAuthority {
             )?;
             Ok(receipt)
         })?;
+        if command.kind == CommandKind::ReportAgentOutcome
+            && receipt.state == ReceiptState::Committed
+            && let Some(message) = command
+                .input
+                .get("message")
+                .and_then(Value::as_str)
+                .and_then(|message| WireUuid::parse(message).ok())
+        {
+            self.announce_notes(core, message);
+        }
         Ok(receipt)
+    }
+
+    /// Queues the current note on `message` for every member that negotiated `agent-requests`,
+    /// after its outcome changed; the session must disclose the message. Best effort: a member
+    /// that misses it gets the outcome when it resumes ([`SessionAuthority::agent_outcomes`]).
+    pub(super) fn announce_notes(&self, core: &CoreState, message: WireUuid) {
+        if !lock(&self.view).messages.contains_key(&message) {
+            return;
+        }
+        let notes = core
+            .reads()
+            .and_then(|reads| notes_for(&reads, &self.host_pin, &[message]));
+        match notes {
+            Ok(notes) if !notes.is_empty() => {
+                if let Some(notifier) = lock(&self.notifier).as_ref() {
+                    notifier.queue_agent_notes(&AgentNotes { notes });
+                }
+            }
+            Ok(_) => {}
+            Err(error) => crate::diagnostics_log::warning(
+                "lan.share",
+                format_args!("An agent outcome could not be sent: {}", error.code()),
+            ),
+        }
     }
 
     /// Executes a discussion command and appends the records the session does not hold yet.
@@ -357,12 +398,35 @@ impl ShareAuthority {
                         message: input.message,
                         body: input.body,
                         agent: None,
+                        addressed: input.addressed,
                     },
                 )?;
             }
             CommandKind::PostMessage => {
                 let input: PostMessageInput = input(command)?;
                 self.post(log, replications, actor, person, input)?;
+            }
+            CommandKind::ReportAgentOutcome => {
+                let input: ReportAgentOutcomeInput = input(command)?;
+                if !log.view().messages.contains_key(&input.message) {
+                    return Err(Refusal::terminal(ErrorCategory::InvalidFrame));
+                }
+                let local = local_message(connection, input.message)?
+                    .ok_or(Refusal::terminal(ErrorCategory::InvalidFrame))?;
+                let outcome = agent_requests::AgentRequestOutcome::from(input.outcome);
+                if !agent_requests::may_record_outcome(connection, &local, person, outcome)? {
+                    return Err(Refusal::terminal(ErrorCategory::RoleDenied));
+                }
+                if agent_requests::record_outcome(connection, &local, person, outcome)? {
+                    let conversation_id: String = connection
+                        .query_row(
+                            "SELECT conversation_id FROM messages WHERE id=?1",
+                            [&local],
+                            |row| row.get(0),
+                        )
+                        .map_err(WorkbenchError::from)?;
+                    replications.push(Replication::Applied { conversation_id });
+                }
             }
             CommandKind::CorrectOwnMessage => {
                 let input: CorrectMessageInput = input(command)?;
@@ -450,6 +514,30 @@ impl ShareAuthority {
         input: PostMessageInput,
     ) -> Result<(), Refusal> {
         let local = self.disclosed_conversation(log, input.conversation)?;
+        // A message for an agent names its owner by pin; another person's agent must be
+        // introduced in the discussion first (SPEC-018 REQ-115.1).
+        let addressed = match &input.addressed {
+            None => None,
+            Some(_) if input.agent.is_some() => {
+                return Err(Refusal::terminal(ErrorCategory::InvalidFrame));
+            }
+            Some(addressed) => {
+                let pin = KeyPin::parse(&addressed.agent_owner)
+                    .map_err(|_| Refusal::terminal(ErrorCategory::InvalidFrame))?;
+                let owner = if pin == self.host_pin {
+                    PersonId::own()
+                } else {
+                    crate::people::by_pin(log.connection(), &pin)?
+                        .ok_or(Refusal::terminal(ErrorCategory::AgentNotIntroduced))?
+                };
+                if owner != *person
+                    && !agent_requests::is_introduced(log.connection(), &local, &owner)?
+                {
+                    return Err(Refusal::terminal(ErrorCategory::AgentNotIntroduced));
+                }
+                Some((addressed.action.into(), owner))
+            }
+        };
         let author = match &input.agent {
             None => Author::LocalHuman,
             Some(agent) => Author::Provider {
@@ -469,6 +557,14 @@ impl ShareAuthority {
                 sync: MessageSync::Committed,
             },
         )?);
+        if let Some((action, owner)) = addressed {
+            agent_requests::mark_request(
+                log.connection(),
+                &input.message.to_string(),
+                action,
+                &owner,
+            )?;
+        }
         if !log.view().messages.contains_key(&input.message) {
             log.push(
                 KnownEventKind::MessagePosted,
@@ -864,6 +960,49 @@ impl SessionAuthority for ShareAuthority {
         (files::digest(&bytes) == digest).then_some(bytes)
     }
 
+    fn agent_notes(&self, records: &[EventRecord]) -> Vec<AgentNote> {
+        let messages: Vec<WireUuid> = records
+            .iter()
+            .filter(|record| record.kind == EventKind::Known(KnownEventKind::MessagePosted))
+            .filter_map(|record| record.body_as::<MessagePostedBody>().ok())
+            .filter(|posted| posted.agent.is_none())
+            .map(|posted| posted.message)
+            .collect();
+        if messages.is_empty() {
+            return Vec::new();
+        }
+        let Some(core) = self.core.upgrade() else {
+            return Vec::new();
+        };
+        core.reads()
+            .and_then(|reads| notes_for(&reads, &self.host_pin, &messages))
+            .unwrap_or_default()
+    }
+
+    fn agent_outcomes(&self) -> Vec<AgentNote> {
+        let Some(core) = self.core.upgrade() else {
+            return Vec::new();
+        };
+        let Ok(reads) = core.reads() else {
+            return Vec::new();
+        };
+        let decided: Vec<WireUuid> = {
+            let view = lock(&self.view);
+            let Ok(mut query) = reads.prepare("SELECT message_id FROM message_agent_outcomes")
+            else {
+                return Vec::new();
+            };
+            let Ok(rows) = query.query_map([], |row| row.get::<_, String>(0)) else {
+                return Vec::new();
+            };
+            rows.filter_map(Result::ok)
+                .filter_map(|message| disclosure::wire_id(&message))
+                .filter(|message| view.messages.contains_key(message))
+                .collect()
+        };
+        notes_for(&reads, &self.host_pin, &decided).unwrap_or_default()
+    }
+
     /// Publishes `PresenceChanged` from memory: presence never reaches the store (REQ-118.3).
     fn presence_changed(&self, version: u64) {
         if let Some(core) = self.core.upgrade() {
@@ -930,6 +1069,69 @@ fn store_receipt(
     Ok(())
 }
 
+/// The notes on `messages` (wire identities) as the host's store holds them: the agent each was
+/// sent to and its owner's outcome, owners named by key pin (`host_pin` for this device). A
+/// message without either has no note.
+fn notes_for(
+    connection: &rusqlite::Connection,
+    host_pin: &KeyPin,
+    messages: &[WireUuid],
+) -> Result<Vec<AgentNote>, WorkbenchError> {
+    let mut query = connection.prepare(
+        "SELECT m.addressed_action,a.is_self,a.pin,o.outcome,op.is_self,op.pin FROM messages m
+         LEFT JOIN people a ON a.id=m.addressed_agent_owner
+         LEFT JOIN message_agent_outcomes o ON o.message_id=m.id
+         LEFT JOIN people op ON op.id=o.agent_owner
+         WHERE m.id=?1 OR lower(m.id)=?1",
+    )?;
+    let pin = |is_self: Option<bool>, pin: Option<String>| -> Option<String> {
+        match is_self? {
+            true => Some(host_pin.to_string()),
+            false => pin,
+        }
+    };
+    let mut notes = Vec::new();
+    for message in messages {
+        let row = query
+            .query_row([message.to_string()], |row| {
+                Ok((
+                    row.get::<_, Option<crate::conversations::AddressedAction>>(0)?,
+                    row.get::<_, Option<bool>>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, Option<agent_requests::AgentRequestOutcome>>(3)?,
+                    row.get::<_, Option<bool>>(4)?,
+                    row.get::<_, Option<String>>(5)?,
+                ))
+            })
+            .optional()?;
+        let Some((action, addressed_self, addressed_pin, outcome, outcome_self, outcome_pin)) = row
+        else {
+            continue;
+        };
+        let addressed =
+            action
+                .zip(pin(addressed_self, addressed_pin))
+                .map(|(action, agent_owner)| WireAddressed {
+                    action: action.into(),
+                    agent_owner,
+                });
+        let outcome = outcome
+            .zip(pin(outcome_self, outcome_pin))
+            .map(|(outcome, agent_owner)| WireOutcome {
+                outcome: outcome.into(),
+                agent_owner,
+            });
+        if addressed.is_some() || outcome.is_some() {
+            notes.push(AgentNote {
+                message: *message,
+                addressed,
+                outcome,
+            });
+        }
+    }
+    Ok(notes)
+}
+
 /// The least role that may submit `kind`; `None` for host-only commands.
 fn required_role(kind: CommandKind) -> Option<MemberRole> {
     match kind {
@@ -938,7 +1140,8 @@ fn required_role(kind: CommandKind) -> Option<MemberRole> {
         | CommandKind::CorrectOwnMessage
         | CommandKind::RenameDiscussion
         | CommandKind::ResolveDiscussion
-        | CommandKind::ReopenDiscussion => Some(MemberRole::Commenter),
+        | CommandKind::ReopenDiscussion
+        | CommandKind::ReportAgentOutcome => Some(MemberRole::Commenter),
         CommandKind::PublishProposal => Some(MemberRole::Editor),
         _ => None,
     }

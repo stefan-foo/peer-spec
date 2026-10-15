@@ -61,13 +61,17 @@ describe("the @ list (SCN-363)", () => {
         { person: jana, token: janaToken },
         { person: self, token: agentToken },
       ],
-      false,
+      [],
+      null,
+      () => false,
     );
     expect(source.items("")).toEqual([{ kind: "agent" }, janaRow]);
     expect(source.items("a")).toEqual([{ kind: "agent" }]);
     expect(source.items("ja")).toEqual([janaRow]);
     // At most one agent token: once it is in the text the list no longer offers it.
-    expect(addressingSource([{ person: jana, token: janaToken }], true).items("")).toEqual([janaRow]);
+    expect(addressingSource([{ person: jana, token: janaToken }], [], "own", () => false).items("")).toEqual([
+      janaRow,
+    ]);
   });
 
   it("replaces the typed @a with the agent token and turns the chip on with Ask", () => {

@@ -196,6 +196,7 @@ fn an_untrusted_project_is_readable_but_refuses_agents_and_fetch_until_trusted()
             mode: SubmitMode::Ask,
             choice: None,
             refinement_id: None,
+            request_for: None,
         })
         .unwrap_err();
     assert!(

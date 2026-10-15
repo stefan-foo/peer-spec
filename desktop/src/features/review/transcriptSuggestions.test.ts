@@ -18,6 +18,7 @@ const message = (id: string, ordinal: number, html: string, human = false): Mess
   person: { id: "self", label: "", is_self: true, pin: null },
   sync: "Committed",
   addressed: null,
+  agent_request: null,
   recorded_at: "2026-10-13T10:00:00Z",
 });
 

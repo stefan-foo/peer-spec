@@ -50,6 +50,8 @@ function snapshot(overrides: Partial<ComposerSnapshot>): ComposerSnapshot {
     projection: { text: "hello", mentions: [] },
     mode: "ask",
     untaggedAction: "ask",
+    requestOwner: null,
+    introducedAgents: [],
     tagAcknowledged: null,
     model: null,
     state: readyState,
@@ -84,6 +86,7 @@ const comment: Message = {
   person: { id: "self", label: "", is_self: true, pin: null },
   sync: "Committed",
   addressed: null,
+  agent_request: null,
   recorded_at: "2026-10-06T10:00:00Z",
 };
 

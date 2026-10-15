@@ -167,6 +167,34 @@ export type AgentQuestionRequest = {
 	is_async_message?: boolean,
 };
 
+/**  Whose agent a posted message asks, and how. */
+export type AgentRequestFor = {
+	/**  The agent's owner (`PersonRef::id`), another person. */
+	person_id: string,
+	action: AddressedAction,
+};
+
+/**  What approving a request did. */
+export type AgentRequestReceipt = 
+/**  The agent took the message: a turn started, or an edit was queued. */
+({ Acted: {
+	action: SubmitAction,
+} }) & { AddedToFollowUps?: never } | 
+/**  The agent was cooking in the discussion, so the message waits as a follow-up. */
+({ AddedToFollowUps: {
+	follow_up_id: string,
+} }) & { Acted?: never };
+
+/**  Where a message stands with another person's agent, for every reader. */
+export type AgentRequestState = 
+/**
+ *  A request without the owner's decision: the owner sees Approve and Decline, everyone else
+ *  "Waiting for ‹Owner›".
+ */
+"Waiting" | "Approved" | "Declined" | 
+/**  The owner steered their running turn with this message. */
+"Steered";
+
 /**
  *  Native snapshot retains its originating identities through navigation and provider loss.
  * 
@@ -253,6 +281,31 @@ export type AgentSwitches = {
 	skills_enabled: boolean,
 	/**  Opt-in troubleshooting output for newly started provider processes. */
 	debug_diagnostics: boolean,
+};
+
+/**  One person's "Talk to my agent without asking" choice, which applies in every specification. */
+export type AgentTalkOverride = {
+	/**  The person's device key pin, lowercase hex. */
+	pin: string,
+	policy: AgentTalkPolicy,
+};
+
+/**
+ *  "Let others talk to my agent": whether another person's request for your agent waits for
+ *  your approval or runs on receipt (REQ-115.3).
+ */
+export type AgentTalkPolicy = 
+/**  Show Approve and Decline; nothing runs until you approve. */
+"ask_each_time" | 
+/**  Your agent starts on receipt, as your own Ask or Edit would. */
+"without_asking";
+
+/**  The device's policy and every remote person's override. */
+export type AgentTalkSettings = {
+	/**  "Let others talk to my agent" (Settings › Agents). */
+	policy: AgentTalkPolicy,
+	/**  The people whose requests follow their own choice, by device key pin. */
+	overrides: AgentTalkOverride[],
 };
 
 /**  A separately returned current attachment; it never replaces original anchor evidence. */
@@ -834,6 +887,18 @@ export type ConversationSnapshot = {
 	 *  a new context would (D20, SCN-258); starting a new agent context applies the newer one.
 	 */
 	newer_containment_policy: ContainmentPolicyNotice | null,
+	/**
+	 *  Other people whose agents are introduced here, so others may tag them (SPEC-018
+	 *  REQ-115.1): each posted a message here addressed to their own agent. Empty in a
+	 *  discussion nobody else takes part in.
+	 */
+	introduced_agents: PersonRef[],
+	/**
+	 *  While this device's agent cooks here (the discussion's own turn), the ordinal of the
+	 *  message that started the turn: another person's later human message may steer it
+	 *  (REQ-115.7, "Steer my agent"). `None` while nothing runs.
+	 */
+	steerable_after_ordinal: number | null,
 };
 
 /**  A creation preview names every new directory before the explicit create command. */
@@ -950,6 +1015,11 @@ export type DiscussionAttention =
  *  clarification request of any of the discussion's runs).
  */
 "Question" | 
+/**
+ *  Another person asked the person's agent, and it waits for Approve or Decline (SPEC-018
+ *  REQ-115.3, `agent_requests::PENDING_FOR_OWN_AGENT`).
+ */
+"AgentRequest" | 
 /**  A suggestion waits for review: pending or conflicted, and not revised by a later version. */
 "Review" | 
 /**
@@ -1933,6 +2003,11 @@ export type Message = {
 	 *  messages of builds before SPEC-018 that no run evidence marks.
 	 */
 	addressed: MessageAddressed | null,
+	/**
+	 *  The message's request to another person's agent, or its steer of one, and where it
+	 *  stands (SPEC-018 REQ-115.3, .7); `None` otherwise.
+	 */
+	agent_request: MessageAgentRequest | null,
 	recorded_at: string,
 };
 
@@ -1941,6 +2016,13 @@ export type MessageAddressed = {
 	action: AddressedAction,
 	/**  The person whose agent the message addressed (`is_self` for your own agent). */
 	agent_owner: PersonRef,
+};
+
+/**  A message's request to, or steer of, another person's agent (REQ-115.3, .7). */
+export type MessageAgentRequest = {
+	/**  Whose agent: `is_self` when it is this device's agent. */
+	agent_owner: PersonRef,
+	state: AgentRequestState,
 };
 
 /**
@@ -3029,7 +3111,9 @@ export type SettingsArea =
 /**  The prompt refiner's model and instructions. */
 "PromptRefinement" | 
 /**  The person's name shown to the people they share with (`collaboration-profile.json`). */
-"Collaboration";
+"Collaboration" | 
+/**  "Let others talk to my agent" and its per-person overrides (SPEC-018 REQ-115.4). */
+"AgentTalk";
 
 /**  The choices of a new Share. */
 export type ShareOptions = {
@@ -3322,6 +3406,18 @@ export type StaleReason =
 /**  The provider's settings were saved after this read (executable or switch changed). */
 "ProviderSettingsChanged";
 
+/**  What "Steer my agent" did. */
+export type SteerWithMessage = 
+/**  The message went into the running turn `run_id`. */
+({ Steered: {
+	run_id: string,
+} }) & { AddedToFollowUps?: never } | 
+/**  The turn takes no messages now (`reason`); the message waits as a follow-up instead. */
+({ AddedToFollowUps: {
+	follow_up_id: string,
+	reason: string,
+} }) & { Steered?: never };
+
 /**
  *  Finite storage groups; run working files, provider temporary files, unreferenced saved
  *  objects and agent workspaces beyond their budget are disposable. Variants are in display
@@ -3454,6 +3550,12 @@ export type SubmitRequest = {
 	choice: AgentChoice | null,
 	/**  The proposal an `Agent` submission refines; refused for other modes. */
 	refinement_id: string | null,
+	/**
+	 *  A `Post` sent to another person's agent (SPEC-018 REQ-115.2): the message is posted and
+	 *  marked for that agent, and nothing runs on this device. Refused for other modes, for
+	 *  your own person and where that agent is not introduced (REQ-115.1).
+	 */
+	request_for: AgentRequestFor | null,
 };
 
 /**  A local project whose repository is the one the host shares (D16), suggested for linking. */

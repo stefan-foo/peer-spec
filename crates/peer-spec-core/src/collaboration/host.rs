@@ -94,15 +94,15 @@ use super::protocol::command::{CommandEnvelope, Receipt, ReceiptState};
 use super::protocol::control::{ErrorCategory, ErrorMessage, Heartbeat, Retry};
 use super::protocol::events::{EventBatch, EventRecord};
 use super::protocol::frame::{CHUNK_SIZE, ConnectionPath, FrameKind, FrameLimits, ObjectChunk};
-use super::protocol::hello::{Hello, PRESENCE_ACTIVITY, ReceiveLimits};
+use super::protocol::hello::{AGENT_REQUESTS, Hello, PRESENCE_ACTIVITY, ReceiveLimits};
 use super::protocol::presence::{
     PresenceState, PresenceUpdate, TYPING_LEASE, presence_file, presence_repository,
 };
 use super::protocol::replication::{MAX_OBJECT_BYTES, ObjectReply, ObjectRequest, Resume};
 use super::protocol::scalar::{Sequence, Sha256Digest, WireUuid};
 use super::share::{
-    ActivityRecord, MemberIdentity, PresenceEntry, PresenceTyping, RepositoryState,
-    SessionAuthority,
+    ActivityRecord, AgentNote, AgentNotes, MAX_AGENT_NOTES, MemberIdentity, PresenceEntry,
+    PresenceTyping, RepositoryState, SessionAuthority,
 };
 use super::tls::{self, AdmittedKeys};
 use super::transport::{self, FramedConnection, OwnedFrame, PREFACE_DEADLINE, TransportError};
@@ -1014,6 +1014,14 @@ impl CommitNotifier {
             shared.notify_committed();
         }
     }
+
+    /// Queues `notes` for every connected member that negotiated `agent-requests`; others never
+    /// receive them. A member whose queue is full misses them until it resumes.
+    pub fn queue_agent_notes(&self, notes: &AgentNotes) {
+        if let Some(shared) = self.shared.upgrade() {
+            shared.queue_agent_notes(notes);
+        }
+    }
 }
 
 /// Runtime ownership of the acceptor and all its workers, independent of the caller's handle.
@@ -1096,6 +1104,26 @@ struct Shared {
 impl Shared {
     fn notify_committed(&self) {
         self.committed.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn queue_agent_notes(&self, notes: &AgentNotes) {
+        if self.session_ended() {
+            return;
+        }
+        let mut state = self.state();
+        for record in state.members.values_mut() {
+            let Some(group) = record.group.as_ref().filter(|group| group.agent_requests) else {
+                continue;
+            };
+            let mut encoded = Vec::new();
+            if notes.encode(&group.control_limits, &mut encoded).is_err()
+                || record.queued_bytes + encoded.len() > CONTROL_QUEUE_BYTES
+            {
+                continue;
+            }
+            record.queued_bytes += encoded.len();
+            record.queue.push_back(encoded);
+        }
     }
 
     /// Records a presence change and announces its version to the authority; call while holding
@@ -1534,6 +1562,7 @@ impl Shared {
         pin: KeyPin,
         attach: &GroupAttach,
         control_limits: FrameLimits,
+        agent_requests: bool,
     ) -> Result<GroupAccepted, ErrorCategory> {
         let mut state = self.state();
         let membership = state
@@ -1566,6 +1595,7 @@ impl Shared {
                         objects: false,
                         presence: false,
                         control_limits,
+                        agent_requests,
                         delivered: None,
                     });
                 }
@@ -1906,6 +1936,8 @@ struct Group {
     objects: bool,
     presence: bool,
     control_limits: FrameLimits,
+    /// The control path negotiated `agent-requests`: it receives [`AgentNotes`].
+    agent_requests: bool,
     /// The last record the group's control path sent.
     delivered: Option<Sequence>,
 }
@@ -2332,10 +2364,13 @@ impl Worker {
         };
         let control_limits =
             FrameLimits::negotiated(ConnectionPath::Control, connection.negotiated());
-        let accepted = match self
-            .shared
-            .attach(self.connection, pin, &attach, control_limits)
-        {
+        let accepted = match self.shared.attach(
+            self.connection,
+            pin,
+            &attach,
+            control_limits,
+            connection.negotiated().has(AGENT_REQUESTS),
+        ) {
             Ok(accepted) => accepted,
             Err(category) => {
                 send_error(&mut connection, category);
@@ -2456,6 +2491,9 @@ impl Worker {
                 (FrameKind::Resume, slot) if slot.is_none() => {
                     let resume: Resume = Self::decode(path, &frame)?;
                     *slot = Some(self.resume(path, &resume)?);
+                    // Outcomes may have changed while the member was away.
+                    let outcomes = self.agent_notes(path, |authority| authority.agent_outcomes());
+                    self.send_notes(path, outcomes)?;
                 }
                 (FrameKind::Command, Some(position)) => {
                     let command: CommandEnvelope = Self::decode(path, &frame)?;
@@ -2561,6 +2599,8 @@ impl Worker {
                 }
             };
             path.connection.send_encoded(&frames, deadline())?;
+            let notes = self.agent_notes(path, |authority| authority.agent_notes(&records));
+            self.send_notes(path, notes)?;
             sent = true;
             delivery.after = Some(last);
             self.shared.record_delivered(path.member, last);
@@ -2571,6 +2611,37 @@ impl Worker {
         }
         delivery.caught_up = false;
         Ok(sent)
+    }
+
+    /// The authority's notes from `read` for a control path that negotiated `agent-requests`;
+    /// none for another.
+    fn agent_notes(
+        &self,
+        path: &PathConnection,
+        read: impl FnOnce(&dyn SessionAuthority) -> Vec<AgentNote>,
+    ) -> Vec<AgentNote> {
+        if path.connection.negotiated().has(AGENT_REQUESTS) {
+            read(self.shared.authority.as_ref())
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Sends `notes` in messages of at most [`MAX_AGENT_NOTES`].
+    fn send_notes(
+        &self,
+        path: &mut PathConnection,
+        notes: Vec<AgentNote>,
+    ) -> Result<(), WorkerEnd> {
+        for chunk in notes.chunks(MAX_AGENT_NOTES) {
+            path.connection.send(
+                &AgentNotes {
+                    notes: chunk.to_vec(),
+                },
+                deadline(),
+            )?;
+        }
+        Ok(())
     }
 
     /// The object path: each request is answered per digest with a reply and the object's chunks.

@@ -97,6 +97,7 @@ export function resolvingAction(attention: DiscussionAttention | null): Resolvin
       return "Answer";
     case "Review":
       return "Review";
+    case "AgentRequest":
     case "RunFailed":
     case "QueuePaused":
     case null:

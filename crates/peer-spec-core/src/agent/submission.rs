@@ -77,6 +77,22 @@ pub struct SubmitRequest {
     #[serde(deserialize_with = "required_option")]
     #[cfg_attr(feature = "specta", specta(type = Option<String>))]
     pub refinement_id: Option<String>,
+    /// A `Post` sent to another person's agent (SPEC-018 REQ-115.2): the message is posted and
+    /// marked for that agent, and nothing runs on this device. Refused for other modes, for
+    /// your own person and where that agent is not introduced (REQ-115.1).
+    #[serde(deserialize_with = "required_option")]
+    #[cfg_attr(feature = "specta", specta(type = Option<AgentRequestFor>))]
+    pub request_for: Option<AgentRequestFor>,
+}
+
+/// Whose agent a posted message asks, and how.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct AgentRequestFor {
+    /// The agent's owner (`PersonRef::id`), another person.
+    pub person_id: String,
+    pub action: crate::conversations::AddressedAction,
 }
 
 /// Why a follow-up sent now started a turn other than the one it asked for.
@@ -152,6 +168,11 @@ impl SubmitRequest {
                     "Only an editing request can refine a proposal.".into(),
                 ));
             }
+        }
+        if self.request_for.is_some() && self.mode != SubmitMode::Post {
+            return Err(WorkbenchError::InvalidInput(
+                "A request for another person's agent is posted without running your agent.".into(),
+            ));
         }
         if self.mode == SubmitMode::Post && self.choice.is_some() {
             return Err(WorkbenchError::InvalidInput(
@@ -275,6 +296,14 @@ impl Workbench {
         let message_version =
             crate::conversations::required_conversation(&transaction, &posted.conversation_id)?
                 .message_version;
+        if let Some(request) = &request.request_for {
+            crate::agent::requests::mark_posted_request(
+                &transaction,
+                &posted.conversation_id,
+                &posted.message_id,
+                request,
+            )?;
+        }
         let mut turn = turn;
         let mut act = |intent: AgentActionIntent, refinement: Option<&str>| {
             self.act(
@@ -367,11 +396,36 @@ impl Workbench {
         refinement: Option<&str>,
         turn: Option<TurnPreparation>,
     ) -> Result<Acted, WorkbenchError> {
+        // The posted message went to the own agent, whether its turn starts now or waits.
+        crate::conversations::mark_sent_to_own_agent(transaction, message_id, intent)?;
+        self.admit_turn(
+            state,
+            transaction,
+            run_id,
+            (conversation_id, message_id, message_version),
+            intent,
+            refinement,
+            turn,
+        )
+    }
+
+    /// Admits the turn of the posted message `message_id` inside the caller's transaction, as
+    /// [`Self::act`] does, without marking whom the message addressed: also for another
+    /// person's request to the own agent (`agent::requests`), which is marked already.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn admit_turn(
+        &self,
+        state: &WriterSection<'_>,
+        transaction: &Connection,
+        run_id: &str,
+        (conversation_id, message_id, message_version): (&str, &str, i64),
+        intent: AgentActionIntent,
+        refinement: Option<&str>,
+        turn: Option<TurnPreparation>,
+    ) -> Result<Acted, WorkbenchError> {
         let turn = turn.ok_or_else(|| {
             WorkbenchError::RecoveryRequired("The agent turn was not prepared.".into())
         })?;
-        // The posted message went to the own agent, whether its turn starts now or waits.
-        crate::conversations::mark_sent_to_own_agent(transaction, message_id, intent)?;
         // A project discussion's turn is never queued (SPEC-014 §2); its admission decides.
         let in_project = crate::conversations::required_conversation(transaction, conversation_id)?
             .project_id

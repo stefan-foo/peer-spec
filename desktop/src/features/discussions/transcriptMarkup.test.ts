@@ -17,6 +17,7 @@ const message = (overrides: Partial<Message>): Message => ({
   person: { id: "self", label: "", is_self: true, pin: null },
   sync: "Committed",
   addressed: null,
+  agent_request: null,
   recorded_at: "2026-10-05T10:42:00.000Z",
   ...overrides,
 });

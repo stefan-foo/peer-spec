@@ -4,6 +4,7 @@ import { pluralize } from "../../components/pluralize";
 import { reasoningLabel } from "../settings/agentChoice";
 import { initials } from "../collaboration/collaborationModel";
 import { personColorOf } from "../collaboration/personColor";
+import { requestStatusText } from "./agentRequestModel";
 import { authorLabel } from "./discussionModel";
 import { type WorkLineModel, workLineModel } from "../agent/workLineModel";
 
@@ -214,11 +215,17 @@ function messageMarkup(
     agent || addressed === null
       ? ""
       : `<p class="discussion-addressed">${escapeText(addressedLabel(addressed.action, addressed.agent_owner))}</p>`;
+  // A request to another person's agent, or a steer, says where it stands (REQ-115.3, .7).
+  const requestStatus = requestStatusText(message);
+  const status =
+    requestStatus === null
+      ? ""
+      : `<p class="discussion-addressed discussion-request-status">${escapeText(requestStatus)}</p>`;
   const time = `<span class="discussion-message-time" title="${escapeText(times.full)}">${escapeText(times.short)}</span>`;
   const body = `<div class="discussion-message-body">${agent ? workedMarkup(work.get(message.id) ?? workLineModel(null, null, now.getTime()), own) : ""}${message.html}</div>`;
   const open = `<article class="${classes.join(" ")}" tabindex="0"${spanIndex === undefined ? "" : ` data-ps-source="${String(spanIndex)}"`}>`;
   // Agent answers are unboxed with the avatar leading the header; people's messages are bubbles with the avatar beside.
-  return `${open}${agent ? "" : avatar}<div class="discussion-bubble">${label}${header}${body}</div>${time}</article>`;
+  return `${open}${agent ? "" : avatar}<div class="discussion-bubble">${label}${header}${body}${status}</div>${time}</article>`;
 }
 
 /**

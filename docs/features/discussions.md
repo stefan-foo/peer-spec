@@ -158,10 +158,46 @@ or **Edit with agent** for a tagged one, and **Start with agent** for a new disc
 
 A message sent to an agent starts with a small label for every reader: "Asked agent" or "Edit by
 agent" when it went to your own agent, "Asked ‹Name›'s agent" or "Edit by ‹Name›'s agent" when it
-went to another person's. Labels for other people's messages appear once their intent reaches this
-device (not yet carried between devices).
+went to another person's. In a shared specification the label travels with the message to people on
+a build that supports talking to another person's agent.
 
 Validation: from `desktop/`, `npx vitest run src/features/composer`.
+
+## Talking to another person's agent
+
+In a shared discussion, another person's agent can be tagged once its owner has brought it in: the
+owner sent at least one message there tagged for their own agent. Until then the `@` list does not
+offer "‹Name›'s agent". Once it is in, anyone in the discussion can choose it from `@`; the tag works
+like your own (Ask or Edit, one agent per message, it stays on for your follow-ups) and the send
+button names that agent. While its owner is offline it is greyed out in the list with a tooltip.
+Sending such a message runs nothing on your computer.
+
+On the owner's computer, **Let others talk to my agent** decides what happens:
+
+- **Ask me each time** (the default): the owner sees **Approve** and **Decline** for the message in
+  a row under the transcript, and the request counts in the owner's attention badge and the discussion's "Agent request" mark. Nothing
+  runs until the owner approves. Everyone else sees "Waiting for ‹Owner›" where the answer will
+  appear, and "Declined" if the owner declines.
+- **Without asking**: the owner's agent starts on the message when it arrives, with the owner's
+  model choice for that discussion.
+
+While the owner's agent is cooking in that discussion, an approved request, or one that runs without
+asking, waits as a follow-up ("From ‹Name›: …") and runs after the current turn; it never steers by
+itself. While it cooks, the owner gets **Steer my agent** under the transcript for another person's later
+message, which
+sends the message, attributed to its author, into the running turn with Steer now. When the turn
+takes no messages, the message is added to the follow-ups instead and the owner is told why. Once a
+message steered the turn, its author sees "‹Owner› steered their agent with your message".
+
+The owner can override **Let others talk to my agent** for one person in that person's card, opened
+from their avatar in the discussion's participants ("Talk to my agent without asking").
+
+An Edit asked by someone else produces a suggestion on the owner's computer that needs the normal
+review. The owner's choices, and whether the agent answered, travel to the other people of the
+share; a person on an older build is never offered another person's agent.
+
+Validation: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- agent::requests conversations::agent_requests`;
+from `desktop/`, `npx vitest run src/features/composer src/features/discussions`.
 
 ## Change cards
 

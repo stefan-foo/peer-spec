@@ -1,0 +1,541 @@
+//! Talking to another person's agent (SPEC-018 REQ-115, D18, design §5): introduction, the
+//! owner's outcome of a request and the owner's policy.
+//!
+//! - **Introduction** is derived, never stored: a person's agent is introduced in a discussion
+//!   once that person posted a message there addressed to their own agent
+//!   (`messages.addressed_agent_owner` equal to the message's person). Only then may others
+//!   address it ([`is_introduced`]).
+//! - **A request** is a human message addressed to another person's agent
+//!   ([`mark_request`]); it never runs anything on its author's device. On the owner's device a
+//!   request without an outcome is pending: it counts as "needs you" ([`PENDING_FOR_OWN_AGENT`])
+//!   until the owner approves or declines it.
+//! - **Outcomes** (`message_agent_outcomes`, schema 30) record, per message, an owner's
+//!   approval, decline or steer ([`record_outcome`]). They are shared through the host's
+//!   non-durable `AgentNotes` (`collaboration::share`), so every device keeps the same outcome.
+//! - **Policy**: "Let others talk to my agent" is one setting of this device
+//!   (`agent_talk_settings`, never absent after the upgrade) and an optional override per remote
+//!   person (`people.agent_talk`), which applies in every specification. There is no
+//!   per-specification setting.
+//!
+//! Starting the owner's turn for a request belongs to `agent::requests`; this module owns the
+//! stored rules only. Dependency direction: uses `people` and the store.
+use super::addressed::AddressedAction;
+use crate::people::{PersonId, PersonRef};
+use crate::{Workbench, WorkbenchError};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+
+/// Schema 29 → 30 (SPEC-018 T9): the owners' outcomes of messages, the device's policy for
+/// requests to its agent (one row, "Ask me each time" until changed) and the per-person override
+/// (nullable; never on `self`). Only new tables and a nullable column; existing rows are kept. A
+/// schema 29 build refuses the upgraded store as newer.
+pub(crate) fn upgrade_to_30(connection: &Connection) -> Result<(), WorkbenchError> {
+    connection.execute_batch(
+        "CREATE TABLE message_agent_outcomes (
+            message_id TEXT PRIMARY KEY REFERENCES messages(id),
+            agent_owner TEXT NOT NULL REFERENCES people(id),
+            outcome TEXT NOT NULL CHECK(outcome IN ('approved','declined','steered'))
+         );
+         -- An outcome is kept as long as its message.
+         CREATE TRIGGER message_agent_outcome_message_deleted BEFORE DELETE ON messages BEGIN
+             DELETE FROM message_agent_outcomes WHERE message_id=OLD.id;
+         END;
+         CREATE TABLE agent_talk_settings (
+            id INTEGER PRIMARY KEY CHECK(id=1),
+            policy TEXT NOT NULL CHECK(policy IN ('ask_each_time','without_asking'))
+         );
+         INSERT INTO agent_talk_settings(id,policy) VALUES(1,'ask_each_time');
+         ALTER TABLE people ADD COLUMN agent_talk TEXT
+             CHECK(agent_talk IS NULL OR (is_self=0 AND agent_talk IN ('ask_each_time','without_asking')));",
+    )?;
+    Ok(())
+}
+
+/// "Let others talk to my agent": whether another person's request for your agent waits for
+/// your approval or runs on receipt (REQ-115.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum AgentTalkPolicy {
+    /// Show Approve and Decline; nothing runs until you approve.
+    AskEachTime,
+    /// Your agent starts on receipt, as your own Ask or Edit would.
+    WithoutAsking,
+}
+
+impl AgentTalkPolicy {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::AskEachTime => "ask_each_time",
+            Self::WithoutAsking => "without_asking",
+        }
+    }
+}
+
+impl rusqlite::types::FromSql for AgentTalkPolicy {
+    fn column_result(value: rusqlite::types::ValueRef<'_>) -> rusqlite::types::FromSqlResult<Self> {
+        match value.as_str()? {
+            "ask_each_time" => Ok(Self::AskEachTime),
+            "without_asking" => Ok(Self::WithoutAsking),
+            _ => Err(rusqlite::types::FromSqlError::Other(
+                "unknown agent talk policy".into(),
+            )),
+        }
+    }
+}
+
+/// An owner's outcome of a message (`message_agent_outcomes.outcome`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum AgentRequestOutcome {
+    /// The owner's agent took the request (approved, or run without asking).
+    Approved,
+    Declined,
+    /// The owner steered their running turn with this message (REQ-115.7).
+    Steered,
+}
+
+impl AgentRequestOutcome {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Approved => "approved",
+            Self::Declined => "declined",
+            Self::Steered => "steered",
+        }
+    }
+}
+
+impl rusqlite::types::FromSql for AgentRequestOutcome {
+    fn column_result(value: rusqlite::types::ValueRef<'_>) -> rusqlite::types::FromSqlResult<Self> {
+        match value.as_str()? {
+            "approved" => Ok(Self::Approved),
+            "declined" => Ok(Self::Declined),
+            "steered" => Ok(Self::Steered),
+            _ => Err(rusqlite::types::FromSqlError::Other(
+                "unknown agent request outcome".into(),
+            )),
+        }
+    }
+}
+
+impl From<crate::collaboration::share::AgentOutcome> for AgentRequestOutcome {
+    fn from(outcome: crate::collaboration::share::AgentOutcome) -> Self {
+        use crate::collaboration::share::AgentOutcome;
+        match outcome {
+            AgentOutcome::Approved => Self::Approved,
+            AgentOutcome::Declined => Self::Declined,
+            AgentOutcome::Steered => Self::Steered,
+        }
+    }
+}
+
+impl From<AgentRequestOutcome> for crate::collaboration::share::AgentOutcome {
+    fn from(outcome: AgentRequestOutcome) -> Self {
+        match outcome {
+            AgentRequestOutcome::Approved => Self::Approved,
+            AgentRequestOutcome::Declined => Self::Declined,
+            AgentRequestOutcome::Steered => Self::Steered,
+        }
+    }
+}
+
+impl From<crate::collaboration::share::WireAgentAction> for AddressedAction {
+    fn from(action: crate::collaboration::share::WireAgentAction) -> Self {
+        use crate::collaboration::share::WireAgentAction;
+        match action {
+            WireAgentAction::Ask => Self::Ask,
+            WireAgentAction::Edit => Self::Edit,
+        }
+    }
+}
+
+impl From<AddressedAction> for crate::collaboration::share::WireAgentAction {
+    fn from(action: AddressedAction) -> Self {
+        match action {
+            AddressedAction::Ask => Self::Ask,
+            AddressedAction::Edit => Self::Edit,
+        }
+    }
+}
+
+/// Where a message stands with another person's agent, for every reader.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum AgentRequestState {
+    /// A request without the owner's decision: the owner sees Approve and Decline, everyone else
+    /// "Waiting for ‹Owner›".
+    Waiting,
+    Approved,
+    Declined,
+    /// The owner steered their running turn with this message.
+    Steered,
+}
+
+/// A message's request to, or steer of, another person's agent (REQ-115.3, .7).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct MessageAgentRequest {
+    /// Whose agent: `is_self` when it is this device's agent.
+    pub agent_owner: PersonRef,
+    pub state: AgentRequestState,
+}
+
+/// Maps the request of a message row: `addressed_owner` and `person` are the message's addressed
+/// owner and author (as read), followed by `o.outcome` and the outcome owner's `people` columns
+/// `id, label, is_self, pin` at `first`.
+pub(super) fn request(
+    row: &rusqlite::Row<'_>,
+    first: usize,
+    addressed_owner: Option<&PersonRef>,
+    person: &PersonRef,
+) -> rusqlite::Result<Option<MessageAgentRequest>> {
+    if let Some(outcome) = row.get::<_, Option<AgentRequestOutcome>>(first)? {
+        return Ok(Some(MessageAgentRequest {
+            agent_owner: crate::people::person_ref(row, first + 1)?,
+            state: match outcome {
+                AgentRequestOutcome::Approved => AgentRequestState::Approved,
+                AgentRequestOutcome::Declined => AgentRequestState::Declined,
+                AgentRequestOutcome::Steered => AgentRequestState::Steered,
+            },
+        }));
+    }
+    Ok(addressed_owner
+        .filter(|owner| owner.id != person.id)
+        .map(|owner| MessageAgentRequest {
+            agent_owner: owner.clone(),
+            state: AgentRequestState::Waiting,
+        }))
+}
+
+/// SQL predicate on a discussion `c`: a request for this device's agent waits for its owner (a
+/// human message by another person, addressed to `self`, without an outcome). It is part of the
+/// one "needs you" rule (`summaries::NEEDS_YOU`), so it lights the attention count (REQ-115.3).
+pub(crate) const PENDING_FOR_OWN_AGENT: &str = "EXISTS(SELECT 1 FROM messages rq
+     WHERE rq.conversation_id=c.id AND rq.addressed_agent_owner='self' AND rq.person_id<>'self'
+     AND rq.actor='local-human'
+     AND NOT EXISTS(SELECT 1 FROM message_agent_outcomes o WHERE o.message_id=rq.id))";
+
+/// The other people whose agents are introduced in `conversation_id`, in order of their first
+/// introduction: each posted a message there addressed to their own agent.
+pub(crate) fn introduced_agents(
+    connection: &Connection,
+    conversation_id: &str,
+) -> Result<Vec<PersonRef>, WorkbenchError> {
+    let mut query = connection.prepare(
+        "SELECT p.id,p.label,p.is_self,p.pin FROM messages m JOIN people p ON p.id=m.person_id
+         WHERE m.conversation_id=?1 AND m.actor='local-human' AND p.is_self=0
+           AND m.addressed_agent_owner=m.person_id
+         GROUP BY p.id ORDER BY MIN(m.ordinal)",
+    )?;
+    let people = query
+        .query_map([conversation_id], |row| crate::people::person_ref(row, 0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(people)
+}
+
+/// Whether `owner`'s agent is introduced in `conversation_id` (REQ-115.1).
+pub(crate) fn is_introduced(
+    connection: &Connection,
+    conversation_id: &str,
+    owner: &PersonId,
+) -> Result<bool, WorkbenchError> {
+    Ok(connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM messages WHERE conversation_id=?1 AND actor='local-human'
+             AND person_id=?2 AND addressed_agent_owner=?2)",
+        params![conversation_id, owner.as_str()],
+        |row| row.get(0),
+    )?)
+}
+
+/// Marks the human message `message_id` as sent to `owner`'s agent with `action`, inside the
+/// caller's transaction: a request of its author for another person's agent, or, received from
+/// a host, any person's tag. Applying the same mark again changes nothing; returns whether it
+/// changed the message (and then advanced its discussion's version).
+pub(crate) fn mark_request(
+    connection: &Connection,
+    message_id: &str,
+    action: AddressedAction,
+    owner: &PersonId,
+) -> Result<bool, WorkbenchError> {
+    let changed = connection.execute(
+        "UPDATE messages SET addressed_action=?2, addressed_agent_owner=?3
+         WHERE id=?1 AND actor='local-human'
+           AND (addressed_action IS NOT ?2 OR addressed_agent_owner IS NOT ?3)",
+        params![message_id, action.as_str(), owner.as_str()],
+    )?;
+    if changed == 1 {
+        touch_conversation(connection, message_id)?;
+    }
+    Ok(changed == 1)
+}
+
+/// Records `owner`'s `outcome` of `message_id` inside the caller's transaction (a later outcome
+/// replaces an earlier one) and advances the discussion's version when it changed. Returns
+/// whether it changed.
+pub(crate) fn record_outcome(
+    connection: &Connection,
+    message_id: &str,
+    owner: &PersonId,
+    outcome: AgentRequestOutcome,
+) -> Result<bool, WorkbenchError> {
+    let changed = connection.execute(
+        "INSERT INTO message_agent_outcomes(message_id,agent_owner,outcome) VALUES(?1,?2,?3)
+         ON CONFLICT(message_id) DO UPDATE SET agent_owner=excluded.agent_owner,outcome=excluded.outcome
+         WHERE agent_owner IS NOT excluded.agent_owner OR outcome IS NOT excluded.outcome",
+        params![message_id, owner.as_str(), outcome.as_str()],
+    )?;
+    if changed == 1 {
+        touch_conversation(connection, message_id)?;
+    }
+    Ok(changed == 1)
+}
+
+/// Whether `owner` may record `outcome` of `message_id` (a host checking a member's report): the
+/// message is a human message by someone else without another owner's outcome, and an approval
+/// or decline answers a request for `owner`'s own agent. A steer may carry any such message.
+pub(crate) fn may_record_outcome(
+    connection: &Connection,
+    message_id: &str,
+    owner: &PersonId,
+    outcome: AgentRequestOutcome,
+) -> Result<bool, WorkbenchError> {
+    let row = connection
+        .query_row(
+            "SELECT m.person_id,m.actor,m.addressed_agent_owner,o.agent_owner FROM messages m
+             LEFT JOIN message_agent_outcomes o ON o.message_id=m.id WHERE m.id=?1",
+            [message_id],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                ))
+            },
+        )
+        .optional()?;
+    let Some((person, actor, addressed, decided_by)) = row else {
+        return Ok(false);
+    };
+    let owner = owner.as_str();
+    let human = actor == super::Actor::LocalHuman.to_stored();
+    let open = decided_by.is_none_or(|decided_by| decided_by == owner);
+    Ok(human
+        && person != owner
+        && open
+        && match outcome {
+            AgentRequestOutcome::Approved | AgentRequestOutcome::Declined => {
+                addressed.as_deref() == Some(owner)
+            }
+            AgentRequestOutcome::Steered => true,
+        })
+}
+
+fn touch_conversation(connection: &Connection, message_id: &str) -> Result<(), WorkbenchError> {
+    connection.execute(
+        "UPDATE conversations SET version=version+1
+         WHERE id=(SELECT conversation_id FROM messages WHERE id=?1)",
+        [message_id],
+    )?;
+    Ok(())
+}
+
+/// A request for this device's agent that waits for its owner.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PendingRequest {
+    pub message_id: String,
+    pub conversation_id: String,
+    pub action: AddressedAction,
+    pub author: PersonRef,
+    pub body: String,
+}
+
+/// The pending request `message_id`; refused with `NotFound` for an unknown message and with
+/// `Conflict` for one that is not a request for this device's agent or already has an outcome.
+pub(crate) fn pending_request(
+    connection: &Connection,
+    message_id: &str,
+) -> Result<PendingRequest, WorkbenchError> {
+    let row = connection
+        .query_row(
+            "SELECT m.conversation_id,m.addressed_action,m.addressed_agent_owner,m.person_id,m.actor,
+                    EXISTS(SELECT 1 FROM message_agent_outcomes o WHERE o.message_id=m.id),
+                    v.body,p.id,p.label,p.is_self,p.pin
+             FROM messages m JOIN message_versions v ON v.message_id=m.id AND v.version=m.version
+             JOIN people p ON p.id=m.person_id WHERE m.id=?1",
+            [message_id],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Option<AddressedAction>>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
+                    row.get::<_, bool>(5)?,
+                    row.get::<_, String>(6)?,
+                    crate::people::person_ref(row, 7)?,
+                ))
+            },
+        )
+        .optional()?
+        .ok_or_else(|| WorkbenchError::NotFound("The message does not exist.".into()))?;
+    let (conversation_id, action, owner, person, actor, decided, body, author) = row;
+    let action = match (action, owner.as_deref()) {
+        (Some(action), Some(crate::people::SELF_PERSON_ID))
+            if person != crate::people::SELF_PERSON_ID
+                && actor == super::Actor::LocalHuman.to_stored() =>
+        {
+            action
+        }
+        _ => {
+            return Err(WorkbenchError::Conflict(
+                "This message is not a request for your agent.".into(),
+            ));
+        }
+    };
+    if decided {
+        return Err(WorkbenchError::Conflict(
+            "This request was already answered.".into(),
+        ));
+    }
+    Ok(PendingRequest {
+        message_id: message_id.to_owned(),
+        conversation_id,
+        action,
+        author,
+        body,
+    })
+}
+
+/// The pending requests for this device's agent in the discussions of `specification_id` and of
+/// its project whose author may talk to it without asking (their override, else the device's
+/// policy), oldest first.
+pub(crate) fn pending_without_asking(
+    connection: &Connection,
+    specification_id: &str,
+) -> Result<Vec<String>, WorkbenchError> {
+    let mut query = connection.prepare(
+        "SELECT rq.id FROM messages rq JOIN conversations c ON c.id=rq.conversation_id
+         JOIN people p ON p.id=rq.person_id
+         WHERE (c.specification_id=?1 OR c.project_id=(SELECT project_id FROM specifications WHERE id=?1))
+           AND rq.addressed_agent_owner='self' AND rq.person_id<>'self' AND rq.actor='local-human'
+           AND NOT EXISTS(SELECT 1 FROM message_agent_outcomes o WHERE o.message_id=rq.id)
+           AND NOT EXISTS(SELECT 1 FROM discussion_deletions d WHERE d.conversation_id=c.id)
+           AND COALESCE(p.agent_talk,(SELECT policy FROM agent_talk_settings WHERE id=1))='without_asking'
+         ORDER BY rq.ordinal",
+    )?;
+    let messages = query
+        .query_map([specification_id], |row| row.get(0))?
+        .collect::<Result<Vec<String>, _>>()?;
+    Ok(messages)
+}
+
+/// The device's policy and every remote person's override.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct AgentTalkSettings {
+    /// "Let others talk to my agent" (Settings › Agents).
+    pub policy: AgentTalkPolicy,
+    /// The people whose requests follow their own choice, by device key pin.
+    pub overrides: Vec<AgentTalkOverride>,
+}
+
+/// One person's "Talk to my agent without asking" choice, which applies in every specification.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct AgentTalkOverride {
+    /// The person's device key pin, lowercase hex.
+    pub pin: String,
+    pub policy: AgentTalkPolicy,
+}
+
+fn talk_settings(connection: &Connection) -> Result<AgentTalkSettings, WorkbenchError> {
+    let policy = connection
+        .query_row(
+            "SELECT policy FROM agent_talk_settings WHERE id=1",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?
+        .ok_or_else(|| {
+            WorkbenchError::Storage("The agent talk setting is missing from the store.".into())
+        })?;
+    let mut query = connection.prepare(
+        "SELECT pin,agent_talk FROM people WHERE agent_talk IS NOT NULL AND pin IS NOT NULL ORDER BY pin",
+    )?;
+    let overrides = query
+        .query_map([], |row| {
+            Ok(AgentTalkOverride {
+                pin: row.get(0)?,
+                policy: row.get(1)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(AgentTalkSettings { policy, overrides })
+}
+
+impl Workbench {
+    /// "Let others talk to my agent" and the per-person overrides, from the read pool.
+    pub fn agent_talk_settings(&self) -> Result<AgentTalkSettings, WorkbenchError> {
+        talk_settings(&*self.core.reads()?)
+    }
+
+    /// Saves "Let others talk to my agent". Requests already waiting stay waiting; with "Without
+    /// asking" later requests run on receipt. Publishes `SettingsChanged { AgentTalk }`.
+    pub fn set_agent_talk_policy(
+        &self,
+        policy: AgentTalkPolicy,
+    ) -> Result<AgentTalkSettings, WorkbenchError> {
+        let state = self.writer()?;
+        state.store.connection.execute(
+            "UPDATE agent_talk_settings SET policy=?1 WHERE id=1",
+            [policy.as_str()],
+        )?;
+        let settings = talk_settings(&state.store.connection)?;
+        state.publish_settings_changed(crate::SettingsArea::AgentTalk)?;
+        Ok(settings)
+    }
+
+    /// Saves one person's "Talk to my agent without asking" (`None` follows the device's policy
+    /// again), by device key pin. The person must be known to this device: someone who wrote in,
+    /// or was admitted to, a shared specification here. Publishes `SettingsChanged { AgentTalk }`.
+    pub fn set_agent_talk_override(
+        &self,
+        pin: &str,
+        policy: Option<AgentTalkPolicy>,
+    ) -> Result<AgentTalkSettings, WorkbenchError> {
+        let pin = crate::collaboration::identity::KeyPin::parse(pin).map_err(|_| {
+            WorkbenchError::InvalidInput("A person's key pin must be 64 hex digits.".into())
+        })?;
+        let state = self.writer()?;
+        let transaction = rusqlite::Transaction::new_unchecked(
+            &state.store.connection,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        let person = match crate::people::by_pin(&transaction, &pin)? {
+            Some(person) => person,
+            None => {
+                let label = crate::collaboration::hosting::known_label(&transaction, &pin)?
+                    .ok_or_else(|| WorkbenchError::NotFound("This person is not known.".into()))?;
+                crate::people::upsert_remote(&transaction, &pin, &label)?
+            }
+        };
+        transaction.execute(
+            "UPDATE people SET agent_talk=?2 WHERE id=?1",
+            params![person.as_str(), policy.map(AgentTalkPolicy::as_str)],
+        )?;
+        let settings = talk_settings(&transaction)?;
+        transaction.commit()?;
+        state.publish_settings_changed(crate::SettingsArea::AgentTalk)?;
+        Ok(settings)
+    }
+}
+
+#[cfg(test)]
+#[path = "agent_requests_tests.rs"]
+mod tests;

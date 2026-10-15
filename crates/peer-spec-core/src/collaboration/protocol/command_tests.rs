@@ -243,7 +243,7 @@ fn errors_and_heartbeats_have_fixed_shapes() {
     for category in ErrorCategory::ALL {
         assert_eq!(ErrorCategory::from_name(category.as_str()), Some(*category));
     }
-    assert_eq!(ErrorCategory::ALL.len(), 19);
+    assert_eq!(ErrorCategory::ALL.len(), 20);
 
     let mut out = Vec::new();
     Heartbeat {}.encode(&control_limits(), &mut out).unwrap();

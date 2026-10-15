@@ -101,6 +101,8 @@ pub enum SettingsArea {
     Prompts,
     PromptRefinement,
     Collaboration,
+    /// "Let others talk to my agent" and its per-person overrides (SPEC-018 T9).
+    AgentTalk,
 }
 
 /// How a long operation registered under an interface-chosen identifier settled.
@@ -217,6 +219,7 @@ impl From<core::ChangeKind> for ChangeKind {
                     core::SettingsArea::Prompts => SettingsArea::Prompts,
                     core::SettingsArea::PromptRefinement => SettingsArea::PromptRefinement,
                     core::SettingsArea::Collaboration => SettingsArea::Collaboration,
+                    core::SettingsArea::AgentTalk => SettingsArea::AgentTalk,
                 },
             },
             core::ChangeKind::DiscussionGroupChanged {

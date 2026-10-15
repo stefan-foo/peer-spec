@@ -12,6 +12,7 @@ import type {
 } from "../../generated/bindings";
 import { CommandError } from "../../ipc/host";
 import { type ComposerApi, ComposerSession } from "./composerSession";
+import { chooseOtherAgent, selectAction, toggleTag } from "./agentAddressing";
 import { editProjection } from "./mentionProjection";
 
 const draft: Draft = {
@@ -49,6 +50,7 @@ const comment = {
   person: { id: "self", label: "", is_self: true, pin: null },
   sync: "Committed",
   addressed: null,
+  agent_request: null,
   recorded_at: "2026-10-06T10:00:00Z",
 } satisfies Message;
 
@@ -66,6 +68,16 @@ const admittedRun = { run_id: "ignored", status: "Preparing" } as AgentRun;
 function failure(code: string, message: string): CommandError {
   return new CommandError({ kind: "workbench", failure: { code, message, store_refusal: null } });
 }
+
+const janaPin = "b".repeat(64);
+const jana = { id: "p-jana", label: "Jana", is_self: false, pin: janaPin };
+/** Jana's agent's token as the core encodes it. */
+const janaAgentToken = {
+  source: `[@Jana's agent](peer-agent:${janaPin})`,
+  label: "@Jana's agent",
+  kind: "agent",
+  pin: janaPin,
+} as const;
 
 /** A host with a posted discussion whose agent action the test lets fail or succeed. */
 function fakeApi() {
@@ -442,5 +454,113 @@ describe("the agent tag", () => {
     session.setProjection({ text: "And then?", mentions: [] });
     await session.submit("default", false);
     expect(bodies).toEqual([`${ownAgentToken.source} What changed?`, "And then?"]);
+  });
+});
+
+describe("a request for another person's agent (REQ-115.2)", () => {
+  /** A posted discussion with no turn running; records each submission and clears the draft after it. */
+  async function requestingSession(
+    start: Draft = draft,
+    locate: ComposerApi["locatePeerTokens"] | null = null,
+  ) {
+    const host = fakeApi();
+    const submitted: SubmitRequest[] = [];
+    let saved = start;
+    host.api.saveDraft = (_id, expected, title, body) => {
+      saved = { ...saved, revision: expected + 1, title, body };
+      return Promise.resolve(saved);
+    };
+    host.api.saveComposerPreferences = () => Promise.resolve(null);
+    host.api.readDraft = () => Promise.resolve({ ...saved, revision: saved.revision + 1, body: "" });
+    host.api.submitAndAct = (request) => {
+      submitted.push(request);
+      return Promise.resolve({
+        submission_id: request.submission_id,
+        draft_id: request.draft_id,
+        draft_revision: request.draft_revision,
+        conversation_id: "c1",
+        message_id: "m2",
+        action: "Posted",
+      } as unknown as SubmitReceipt);
+    };
+    if (locate !== null) host.api.locatePeerTokens = locate;
+    let counter = 0;
+    const session = new ComposerSession(
+      start,
+      { api: host.api, newId: () => `id-${String((counter += 1))}`, later: () => () => undefined },
+      { Specification: { specification_id: "s1" } },
+    );
+    await session.load();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return { session, submitted };
+  }
+
+  it("posts the message marked for that person's agent with the chosen action, runs nothing here, and stays tagged for the follow-up", async () => {
+    const { session, submitted } = await requestingSession();
+    session.setProjection({ text: "@", mentions: [] });
+    session.address((current) => chooseOtherAgent(current, 0, 1, janaAgentToken, jana));
+    // The stored mode is a plain post: nothing runs on this device.
+    expect(session.getSnapshot().mode).toBe("comment");
+    expect(session.tag).toEqual({ tagged: true, action: "ask", owner: jana });
+    session.address((current) => selectAction(current, "edit"));
+    session.setProjection(
+      editProjection(session.getProjection(), `${session.getProjection().text}check REQ-012`),
+    );
+    await session.submit();
+    expect(submitted[0]).toMatchObject({
+      mode: "Post",
+      choice: null,
+      request_for: { person_id: "p-jana", action: "edit" },
+    });
+    expect(session.getSnapshot().draft.body).toBe("");
+    expect(session.tag).toEqual({ tagged: true, action: "edit", owner: jana });
+
+    session.setProjection({ text: "And REQ-013?", mentions: [] });
+    await session.submit();
+    expect(submitted[1]).toMatchObject({
+      mode: "Post",
+      request_for: { person_id: "p-jana", action: "edit" },
+    });
+
+    // Removing the tag makes the next message plain.
+    session.address(toggleTag);
+    session.setProjection({ text: "Jana, agreed.", mentions: [] });
+    await session.submit();
+    expect(submitted[2]).toMatchObject({ mode: "Post", request_for: null });
+  });
+
+  it("keeps the tag when a saved draft is shown again, because its text holds the agent's token", async () => {
+    const body = `${janaAgentToken.source} check REQ-012`;
+    const length = janaAgentToken.source.length;
+    const { session } = await requestingSession(
+      {
+        ...draft,
+        body,
+        composer_preferences: { mode: "comment", model: null, automatically_apply_edits: null },
+      },
+      () =>
+        Promise.resolve([
+          {
+            kind: "agent",
+            pin: janaPin,
+            label: "@Jana's agent",
+            names_reader: false,
+            person: jana,
+            start_utf8: 0,
+            end_utf8: length,
+            start_utf16: 0,
+            end_utf16: length,
+          },
+        ]),
+    );
+    expect(session.getProjection().text).toBe("@Jana's agent check REQ-012");
+    expect(session.tag).toEqual({ tagged: true, action: "ask", owner: jana });
+  });
+
+  it("sends a plain message and your own agent's tag without a request", async () => {
+    const { session, submitted } = await requestingSession();
+    session.setProjection({ text: "Why?", mentions: [] });
+    await session.submit();
+    expect(submitted[0]).toMatchObject({ mode: "Ask", request_for: null });
   });
 });

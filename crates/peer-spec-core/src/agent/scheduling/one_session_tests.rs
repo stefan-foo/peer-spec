@@ -21,6 +21,7 @@ fn ask(app: &Workbench, chat: &str) -> AgentRun {
             mode: crate::agent::SubmitMode::Ask,
             choice: None,
             refinement_id: None,
+            request_for: None,
         })
         .unwrap();
     let crate::agent::SubmitAction::Queued { job_id, .. } = receipt.action else {

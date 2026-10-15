@@ -47,7 +47,7 @@ use super::protocol::events::{EventBatch, EventRecord};
 use super::protocol::frame::{
     CHUNK_SIZE, ConnectionPath, Frame, FrameKind, FrameLimits, ObjectChunk,
 };
-use super::protocol::hello::{Hello, PRESENCE_ACTIVITY};
+use super::protocol::hello::{AGENT_REQUESTS, Hello, PRESENCE_ACTIVITY};
 use super::protocol::presence::{
     PresenceState, PresenceUpdate, TYPING_LEASE, presence_file, presence_repository,
 };
@@ -56,8 +56,8 @@ use super::protocol::replication::{
 };
 use super::protocol::scalar::{Sha256Digest, WireUuid};
 use super::share::{
-    ActivityRecord, LinkState, LinkTarget, PresenceTyping, ReplicaFailure, ReplicaSink,
-    RepositoryState,
+    ActivityRecord, AgentNotes, LinkState, LinkTarget, PresenceTyping, ReplicaFailure, ReplicaSink,
+    RepositoryState, for_host,
 };
 use super::tls::{self, HostKeyExpectation, PinRefusal};
 use super::transport::{self, FramedConnection, OwnedFrame, PREFACE_DEADLINE, TransportError};
@@ -1355,6 +1355,7 @@ impl LinkWorker {
         group_end: &AtomicBool,
     ) -> Result<(), GroupEnd> {
         let negotiated = connection.negotiated().limits;
+        let agent_requests = connection.negotiated().has(AGENT_REQUESTS);
         let mut sent: HashSet<WireUuid> = HashSet::new();
         let mut resends = TransientResends::default();
         let mut flush_outbox = true;
@@ -1375,7 +1376,18 @@ impl LinkWorker {
                     if !sent.insert(command.op) {
                         continue;
                     }
-                    match connection.send(command, Instant::now() + LINK_SEND_DEADLINE) {
+                    // A host without `agent-requests` never sees their fields or commands.
+                    let Some(command) = for_host(command, agent_requests) else {
+                        self.sink.receipt(&Receipt {
+                            op: command.op,
+                            state: super::protocol::command::ReceiptState::Failed,
+                            through_seq: None,
+                            result: None,
+                            failure: Some(ErrorCategory::IncompatibleProtocol),
+                        });
+                        continue;
+                    };
+                    match connection.send(&command, Instant::now() + LINK_SEND_DEADLINE) {
                         Ok(()) => last_sent = Instant::now(),
                         // Never sent: the command itself is outside the protocol bounds, so
                         // the outcome is certain without the host.
@@ -1450,6 +1462,11 @@ impl LinkWorker {
                 } else {
                     self.sink.receipt(&receipt);
                 }
+                Ok(())
+            }
+            FrameKind::AgentNotes => {
+                let notes: AgentNotes = frame.decode().map_err(|_| GroupEnd::Retry)?;
+                self.sink.agent_notes(&notes.notes);
                 Ok(())
             }
             FrameKind::Heartbeat => Ok(()),

@@ -192,6 +192,13 @@ export function attentionBadge(attention: DiscussionAttention): AttentionBadge {
         description: "The agent is waiting for your answer",
         tone: "accent",
       };
+    case "AgentRequest":
+      return {
+        icon: "agent",
+        label: "Agent request",
+        description: "Another person asked your agent and is waiting for your approval",
+        tone: "accent",
+      };
     case "Review":
       return {
         icon: "review",

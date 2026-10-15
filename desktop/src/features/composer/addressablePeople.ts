@@ -1,6 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 
-import type { EncodedPeerToken, Message, PersonRef, ReplicaStatus } from "../../generated/bindings";
+import type {
+  EncodedPeerToken,
+  Message,
+  PeerTokenKind,
+  PersonRef,
+  ReplicaStatus,
+} from "../../generated/bindings";
 import { encodePeerToken } from "../../ipc/composer";
 import { describeFailure } from "../../ipc/host";
 import type { AddressablePerson } from "./completion";
@@ -30,10 +36,14 @@ export function addressablePeople(
 
 /**
  * The people the `@` list offers with their tokens, which the core encodes with each person's key
- * pin (`encode_peer_token`). A person shows once their token is known; a person whose token could
- * not be encoded is left out and `failure` says why.
+ * pin (`encode_peer_token`); `kind` `"agent"` encodes the token of their agent instead (REQ-115.2).
+ * A person shows once their token is known; a person whose token could not be encoded is left out
+ * and `failure` says why.
  */
-export function useAddressablePeople(people: ReadonlyArray<PersonRef>): {
+export function useAddressablePeople(
+  people: ReadonlyArray<PersonRef>,
+  kind: PeerTokenKind = "person",
+): {
   people: ReadonlyArray<AddressablePerson>;
   failure: string | null;
 } {
@@ -44,22 +54,22 @@ export function useAddressablePeople(people: ReadonlyArray<PersonRef>): {
     const missing = people.filter((person) => !tokens.has(person.id));
     if (missing.length === 0) return undefined;
     Promise.all(
-      missing.map((person) =>
-        encodePeerToken("person", person.id).then((token) => [person.id, token] as const),
-      ),
+      missing.map((person) => encodePeerToken(kind, person.id).then((token) => [person.id, token] as const)),
     ).then(
       (encoded) => {
         if (!current) return;
         setTokens((known) => new Map([...known, ...encoded]));
       },
       (error: unknown) => {
-        if (current) setFailure(`People can’t be tagged: ${describeFailure(error)}`);
+        if (current) {
+          setFailure(`${kind === "agent" ? "Agents" : "People"} can’t be tagged: ${describeFailure(error)}`);
+        }
       },
     );
     return () => {
       current = false;
     };
-  }, [people, tokens]);
+  }, [people, tokens, kind]);
   const addressable = useMemo(
     () =>
       people.flatMap((person) => {

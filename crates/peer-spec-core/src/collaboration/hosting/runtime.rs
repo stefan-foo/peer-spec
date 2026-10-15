@@ -10,6 +10,8 @@
 //! [`crate::collaboration::share::SessionAuthority::presence_changed`]. An idle tick reads
 //! nothing from SQLite: decisions on peers' agent edits are looked up only after the review
 //! decision path signalled one ([`super::Shares::proposal_decided`]).
+//! After a discussion change it also starts the host's agent for the requests of people who may
+//! talk to it without asking (SPEC-018 REQ-115.3).
 //! Disabling collaboration or Stop sharing stops the component, which joins the thread.
 use super::{ActiveShare, GeneralAccess};
 use crate::collaboration::host::{Arrival, HostError, HostEvent};
@@ -58,11 +60,12 @@ pub(super) fn start(
     });
     let core = Arc::downgrade(&workbench.core);
     let weak_share = Arc::downgrade(share);
+    let handle = workbench.thread_handle();
     workbench.start_collaboration_component(runtime.clone(), move |registration| {
         let cursor = workbench.core.changes().latest_sequence();
         let thread = thread::Builder::new()
             .name("peerspec-lan-share".into())
-            .spawn(move || run(core, weak_share, stopping, cursor))
+            .spawn(move || run(&handle, core, weak_share, stopping, cursor))
             .map_err(HostError::Thread)?;
         *runtime
             .thread
@@ -73,6 +76,7 @@ pub(super) fn start(
 }
 
 fn run(
+    workbench: &Workbench,
     core: Weak<CoreState>,
     share: Weak<ActiveShare>,
     stopping: Arc<AtomicBool>,
@@ -134,6 +138,9 @@ fn run(
             if decided {
                 share.proposal_decided();
             }
+        }
+        if discussions {
+            workbench.answer_agent_requests_without_asking(specification_id);
         }
         if changed {
             core.changes().publish(ChangeKind::ShareChanged {

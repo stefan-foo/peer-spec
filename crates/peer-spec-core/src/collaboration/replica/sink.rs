@@ -17,7 +17,7 @@ use crate::collaboration::protocol::events::{
 use crate::collaboration::protocol::presence::is_commit;
 use crate::collaboration::protocol::scalar::{Sequence, Sha256Digest, WireUuid};
 use crate::collaboration::share::{
-    DiscussionCreatedBody, DiscussionRef, DiscussionRenamedBody, GenesisBody, LinkState,
+    AgentNote, DiscussionCreatedBody, DiscussionRef, DiscussionRenamedBody, GenesisBody, LinkState,
     LinkTarget, MemberAdmittedBody, MemberRevokedBody, MemberRoleChangedBody, MessageCorrectedBody,
     MessagePostedBody, PresenceEntry, ProposalRejectedBody, ReplicaFailure, ReplicaSink, Scope,
     SourceRevisionBody, Space,
@@ -743,6 +743,86 @@ impl ReplicaSink for Sink {
     /// known.
     fn presence(&self, entries: Vec<PresenceEntry>) {
         self.announce_presence(self.status.set_presence(entries));
+    }
+
+    fn agent_notes(&self, notes: &[AgentNote]) {
+        if let Err(error) = self.apply_notes(notes) {
+            crate::diagnostics_log::warning(
+                "replica",
+                format_args!(
+                    "The host's agent notes could not be recorded: {}",
+                    error.code()
+                ),
+            );
+        }
+    }
+}
+
+impl Sink {
+    /// Records the host's notes in one writer transaction: whose agent each message asked and
+    /// its owner's outcome. A note on a message this replica does not hold, or naming a person
+    /// it does not know, is skipped (a later note or a resume brings it again). The own agent's
+    /// outcomes are marked received, so they are never reported back.
+    fn apply_notes(&self, notes: &[AgentNote]) -> Result<(), WorkbenchError> {
+        use crate::conversations::agent_requests::{mark_request, record_outcome};
+        let state = self.core.writer()?;
+        let own_pin = self.status.own_pin();
+        let mut changed = Vec::new();
+        {
+            let transaction = rusqlite::Transaction::new_unchecked(
+                &state.store.connection,
+                rusqlite::TransactionBehavior::Immediate,
+            )?;
+            let person = |pin: &str| -> Result<Option<PersonId>, WorkbenchError> {
+                let Ok(pin) = KeyPin::parse(pin) else {
+                    return Ok(None);
+                };
+                if pin == own_pin {
+                    return Ok(Some(PersonId::own()));
+                }
+                crate::people::by_pin(&transaction, &pin)
+            };
+            for note in notes {
+                let local: Option<(String, String)> = transaction
+                    .query_row(
+                        "SELECT id,conversation_id FROM messages WHERE id=?1 OR lower(id)=?1 LIMIT 1",
+                        [note.message.to_string()],
+                        |row| Ok((row.get(0)?, row.get(1)?)),
+                    )
+                    .optional()?;
+                let Some((message, conversation_id)) = local else {
+                    continue;
+                };
+                let mut touched = false;
+                if let Some(addressed) = &note.addressed
+                    && let Some(owner) = person(&addressed.agent_owner)?
+                {
+                    touched |=
+                        mark_request(&transaction, &message, addressed.action.into(), &owner)?;
+                }
+                if let Some(outcome) = &note.outcome
+                    && let Some(owner) = person(&outcome.agent_owner)?
+                {
+                    let outcome = crate::conversations::AgentRequestOutcome::from(outcome.outcome);
+                    touched |= record_outcome(&transaction, &message, &owner, outcome)?;
+                    if owner == PersonId::own() {
+                        binding::mark_received(
+                            &transaction,
+                            self.session(),
+                            &key::outcome(&message, outcome.as_str()),
+                        )?;
+                    }
+                }
+                if touched {
+                    changed.push(Replication::Applied { conversation_id });
+                }
+            }
+            transaction.commit()?;
+        }
+        for changed in changed {
+            changed.publish(&state)?;
+        }
+        Ok(())
     }
 }
 
