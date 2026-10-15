@@ -11,6 +11,7 @@ const hooks = vi.hoisted(() => ({
   collaborationEnabled: vi.fn(),
   codeContext: vi.fn(),
   displayName: vi.fn(),
+  ownKeyPin: vi.fn(),
   sharing: vi.fn(),
   presence: vi.fn(),
   joinRequests: vi.fn(),
@@ -37,6 +38,7 @@ vi.mock("./useSharing", () => ({
   useCollaborationEnabled: hooks.collaborationEnabled,
   useCodeContext: hooks.codeContext,
   useDisplayName: hooks.displayName,
+  useOwnKeyPin: hooks.ownKeyPin,
   useSharing: hooks.sharing,
 }));
 
@@ -101,7 +103,9 @@ beforeEach(() => {
     requests: [],
     review: vi.fn(),
     followReview: () => () => undefined,
+    peopleShown: () => () => undefined,
   });
+  hooks.ownKeyPin.mockReturnValue(null);
   hooks.displayName.mockReturnValue({
     saved: "Alex",
     suggestion: "Alex",
@@ -212,7 +216,15 @@ describe("join requests on the Share button (REQ-111)", () => {
       openForReview = open;
       return () => undefined;
     });
-    hooks.joinRequests.mockReturnValue({ pending: new Map(), requests: [], review: vi.fn(), followReview });
+    const endPeopleShown = vi.fn();
+    const peopleShown = vi.fn(() => endPeopleShown);
+    hooks.joinRequests.mockReturnValue({
+      pending: new Map(),
+      requests: [],
+      review: vi.fn(),
+      followReview,
+      peopleShown,
+    });
     vi.mocked(showShareCode).mockResolvedValue("482 117");
     sharingWith({ ...active, pending: [mina] });
     const view = controls();
@@ -225,6 +237,9 @@ describe("join requests on the Share button (REQ-111)", () => {
     });
     await settle();
     expect(document.body.querySelector(".people-popover")).not.toBeNull();
+    // Its requests are in the popover, so their toasts must not cover it.
+    expect(peopleShown).toHaveBeenCalledExactlyOnceWith("s1");
     view.unmount();
+    expect(endPeopleShown).toHaveBeenCalledOnce();
   });
 });

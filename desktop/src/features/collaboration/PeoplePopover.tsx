@@ -5,6 +5,8 @@ import { Button, InlineNotice } from "../../components";
 import { useAnchoredOverlay, useDismissOnOutsidePress } from "../../components/anchoredOverlay";
 import type { PresenceStatus, ShareStatus } from "../../generated/bindings";
 import { Avatar } from "./Avatar";
+import { personAvatar, selfAvatar } from "./collaborationModel";
+import { useJoinRequests } from "./JoinRequests";
 import { personMeta, visibleNearby } from "./joinRequestModel";
 import { presentPerson } from "./presenceModel";
 import { PendingRequests } from "./ShareSections";
@@ -25,6 +27,7 @@ export function PeoplePopover({
   share,
   presence,
   hostName,
+  ownPin,
   anchor,
   reload,
   onClose,
@@ -34,12 +37,15 @@ export function PeoplePopover({
   share: ShareStatus;
   presence: PresenceStatus | null;
   hostName: string;
+  /** This device's key pin, which colours the owner's avatar. */
+  ownPin: string | null;
   anchor: RefObject<HTMLElement | null>;
   reload: () => void;
   onClose: () => void;
   onSettings: () => void;
 }): ReactElement {
   const actions = useShareActions(specificationId, reload);
+  const { peopleShown } = useJoinRequests();
   const popover = useRef<HTMLDivElement>(null);
   const titleId = useId();
   const [copied, setCopied] = useState<InviteCopy | null>(null);
@@ -52,6 +58,8 @@ export function PeoplePopover({
   useEffect(() => {
     popover.current?.focus();
   }, []);
+  // The requests are in the popover, so their toasts must not cover it.
+  useEffect(() => peopleShown(specificationId), [peopleShown, specificationId]);
   const self = presentPerson(presence, { isSelf: true, pin: null });
   return createPortal(
     <div
@@ -89,16 +97,7 @@ export function PeoplePopover({
         <h3 className="share-section-title">In this specification</h3>
         <ul className="share-people">
           <li className="share-person">
-            <Avatar
-              entry={{
-                key: "self",
-                pin: null,
-                name: hostName,
-                isSelf: true,
-                connected: true,
-                openFile: self?.open_file ?? null,
-              }}
-            />
+            <Avatar entry={selfAvatar(hostName, ownPin, true, self?.open_file ?? null)} />
             <span className="share-person-name">{hostName}</span>
             <span className="share-person-role">Owner</span>
           </li>
@@ -106,16 +105,7 @@ export function PeoplePopover({
             const present = presentPerson(presence, { isSelf: false, pin: person.pin });
             return (
               <li key={person.pin} className="share-person">
-                <Avatar
-                  entry={{
-                    key: person.pin,
-                    pin: person.pin,
-                    name: person.label,
-                    isSelf: false,
-                    connected: present !== null,
-                    openFile: present?.open_file ?? null,
-                  }}
-                />
+                <Avatar entry={personAvatar(person, present !== null, present?.open_file ?? null)} />
                 <span className="share-person-name">{person.label}</span>
                 <span className="share-person-role">{personMeta(person, presence)}</span>
               </li>
