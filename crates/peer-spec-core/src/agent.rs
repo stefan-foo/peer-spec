@@ -1511,30 +1511,44 @@ impl Workbench {
         specification_ids: &[String],
         store: &crate::storage::Store,
     ) -> Result<(), WorkbenchError> {
-        for id in specification_ids {
-            let reserved: bool = store.connection.query_row(
-                "SELECT EXISTS(SELECT 1 FROM agent_reservations WHERE specification_id=?1)",
-                [id],
-                |row| row.get(0),
-            )?;
-            if reserved {
-                return Err(WorkbenchError::Conflict(
-                    "Stop this project's active agent turns before closing it.".into(),
-                ));
-            }
-        }
-        let active = recover_lock(&self.agents.active);
-        if active.values().any(|r| {
-            r.specification_id
-                .as_ref()
-                .is_some_and(|id| specification_ids.contains(id))
-                && !r.worker.is_finished()
-        }) {
+        if self.agent_active_for_specifications(specification_ids, &store.connection)? {
             return Err(WorkbenchError::Conflict(
                 "Stop this project's active agent turns before closing it.".into(),
             ));
         }
         Ok(())
+    }
+
+    /// Whether an agent turn is reserved or still running for one of `specification_ids`: the
+    /// rule [`Self::require_no_agent_for_specifications`] refuses on, readable without the writer
+    /// for a control that explains why a command would be refused.
+    pub(crate) fn agent_active_for_specifications(
+        &self,
+        specification_ids: &[String],
+        connection: &Connection,
+    ) -> Result<bool, WorkbenchError> {
+        if specification_ids.is_empty() {
+            return Ok(false);
+        }
+        // One read of the few reserved specifications, however many are asked about.
+        let reserved: Vec<Option<String>> = connection
+            .prepare_cached("SELECT DISTINCT specification_id FROM agent_reservations")?
+            .query_map([], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
+        if reserved
+            .iter()
+            .flatten()
+            .any(|id| specification_ids.contains(id))
+        {
+            return Ok(true);
+        }
+        let active = recover_lock(&self.agents.active);
+        Ok(active.values().any(|r| {
+            r.specification_id
+                .as_ref()
+                .is_some_and(|id| specification_ids.contains(id))
+                && !r.worker.is_finished()
+        }))
     }
 }
 

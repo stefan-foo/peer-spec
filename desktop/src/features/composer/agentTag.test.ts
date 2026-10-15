@@ -99,6 +99,9 @@ describe("first entry (SCN-369)", () => {
 describe("editUnavailableWording", () => {
   it("words the core's reason as the greyed Edit tooltip", () => {
     expect(editUnavailableWording("SharedDiscussionRequired")).toBe("Edits need a shared discussion");
+    expect(editUnavailableWording("SharedSpecificationCopy")).toBe(
+      "This copy of a shared specification is read only",
+    );
     expect(editUnavailableWording(null)).toBeNull();
   });
 });

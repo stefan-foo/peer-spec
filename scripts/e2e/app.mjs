@@ -103,27 +103,29 @@ function endLeftoverGit(dataDirectory) {
   return ended;
 }
 
-function git(directory, ...args) {
-  const result = spawnSync("git", args, { cwd: directory, encoding: "utf8" });
+/**
+ * Runs Git in `directory` and returns its trimmed output. Commits use a disposable identity and are
+ * unsigned, set for this command only, so no configuration changes.
+ */
+export function git(directory, ...args) {
+  const result = spawnSync(
+    "git",
+    ["-c", "user.name=Peer Spec E2E", "-c", "user.email=e2e@peer-spec.invalid", "-c", "commit.gpgsign=false", ...args],
+    { cwd: directory, encoding: "utf8" },
+  );
   if (result.status !== 0) throw new StepFailure(`git ${args.join(" ")} failed: ${result.stderr.trim()}`);
+  return result.stdout.trim();
 }
 
 /**
  * Copies the fixture project into `directory` and commits it, so the project is a Git repository
- * as a real one is. The repository is disposable: the identity and the unsigned commit are local
- * to this command and change no configuration.
+ * as a real one is. The repository is disposable.
  */
 function createFixtureProject(directory) {
   cpSync(FIXTURE_PROJECT, directory, { recursive: true });
   git(directory, "init", "--quiet", "--initial-branch=main");
   git(directory, "add", "--all");
-  git(
-    directory,
-    "-c", "user.name=Peer Spec E2E",
-    "-c", "user.email=e2e@peer-spec.invalid",
-    "-c", "commit.gpgsign=false",
-    "commit", "--quiet", "-m", "Add the reading fixture",
-  );
+  git(directory, "commit", "--quiet", "-m", "Add the reading fixture");
 }
 
 /**

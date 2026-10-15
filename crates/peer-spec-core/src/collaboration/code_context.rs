@@ -7,18 +7,26 @@
 //!   specification roots; branch names are informational only;
 //! - the status interfaces show ([`CodeContextStatus`], [`Workbench::collaboration_context`]),
 //!   computed against the host's state for a host's share and a guest's replica alike;
+//! - [`CommitFacts`]: how many commits each person's HEAD is ahead of and behind the host's, and
+//!   whether this device's own repository (the host's project, or the guest's linked checkout)
+//!   holds each HEAD and has it on a remote-tracking branch of the person's branch name, read by
+//!   Git on the code watch's thread and from memory by interfaces;
 //! - [`CodeWatch`]: the per-share and per-replica thread that refreshes a checkout's
-//!   [`RepositoryState`] off the execution lanes, at start, when woken and at least every
-//!   [`REFRESH_INTERVAL`], each read bounded by Git's inspection time limit and cancelled on stop.
+//!   [`RepositoryState`] and this device's [`LocalCode`] off the execution lanes, at start, when
+//!   woken and at least every [`REFRESH_INTERVAL`], each read bounded by Git's inspection time
+//!   limit and cancelled on stop.
 //!
 //! Repository state is transient presence: it is never stored or logged.
 //!
 //! Dependency direction: uses `share` (the wire state), `repository` (Git inspection) and the
 //! catalog; `hosting` and `replica` use it; nothing it uses depends on it.
 use super::identity::KeyPin;
+use super::local_code::{self, CheckoutMissing, LocalCode};
 use super::share::RepositoryState;
-use crate::repository::{CheckoutState, checkout_state};
-use crate::{Cancellation, CatalogSnapshot, CoreState, Workbench, WorkbenchError};
+use crate::execution::recover_lock;
+use crate::repository::{CheckoutState, HeadPresence, checkout_state, inspect_repository};
+use crate::{Cancellation, CatalogSnapshot, ChangeKind, CoreState, Workbench, WorkbenchError};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
@@ -64,8 +72,94 @@ pub struct PersonContext {
     pub branch: Option<String>,
     /// The first seven characters of the HEAD commit.
     pub head_short: Option<String>,
+    /// The full HEAD commit (lowercase hex), for copying and for opening the person's code; rows
+    /// show `head_short`.
+    pub head: Option<String>,
     pub outside_spec_changes: bool,
     pub state: CodeContextState,
+    /// How far this person's HEAD is from the host's, when both HEADs are known and differ and
+    /// this device's repository could count it. `None` otherwise: for the host and anyone on the
+    /// host's commit, an unknown HEAD, a commit this device's repository does not hold (the
+    /// other side's commit is known only by its name), unrelated histories, a guest without a
+    /// linked checkout, or before it was counted.
+    pub distance: Option<CommitDistance>,
+    /// Whether this device's repository holds the person's HEAD commit, so it can be checked
+    /// out here without a fetch.
+    pub commit: CommitAvailability,
+    /// Whether the person's branch is on a remote with their HEAD, as of this device's last
+    /// fetch.
+    pub remote_branch: RemoteBranchState,
+}
+
+/// Whether this device's repository holds a person's HEAD commit, as the code watch last
+/// checked with Git.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum CommitAvailability {
+    Present,
+    Missing,
+    /// No HEAD, no repository on this device (a guest without a linked checkout, a
+    /// specification outside Git), or not checked yet.
+    Unknown,
+}
+
+/// Whether a person's branch is on a remote, as of this device's last fetch: no network is
+/// used to tell, so a push after that fetch shows only after the next one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum RemoteBranchState {
+    /// A remote-tracking branch with the person's branch name contains their HEAD.
+    Pushed,
+    /// No remote-tracking branch with that name contains it, or this repository lacks the
+    /// commit.
+    NotPushed,
+    /// This device's repository has no remote.
+    NoRemote,
+    /// Not known: a detached HEAD, a branch name that cannot name a local branch, no repository
+    /// on this device, or not checked yet.
+    Unknown,
+}
+
+/// What this device's repository knows about one HEAD, as last checked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct HeadFacts {
+    pub commit: CommitAvailability,
+    pub remote_branch: RemoteBranchState,
+}
+
+impl HeadFacts {
+    const UNKNOWN: Self = Self {
+        commit: CommitAvailability::Unknown,
+        remote_branch: RemoteBranchState::Unknown,
+    };
+}
+
+impl From<HeadPresence> for HeadFacts {
+    fn from(presence: HeadPresence) -> Self {
+        Self {
+            commit: if presence.present {
+                CommitAvailability::Present
+            } else {
+                CommitAvailability::Missing
+            },
+            remote_branch: match (presence.has_remote, presence.on_remote) {
+                (false, _) => RemoteBranchState::NoRemote,
+                (true, None) => RemoteBranchState::Unknown,
+                (true, Some(true)) => RemoteBranchState::Pushed,
+                (true, Some(false)) => RemoteBranchState::NotPushed,
+            },
+        }
+    }
+}
+
+/// How far one person's HEAD commit is from the host's, as Git counted it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct CommitDistance {
+    /// Commits of the person's HEAD that the host's HEAD does not contain.
+    pub ahead: u32,
+    /// Commits of the host's HEAD that the person's HEAD does not contain.
+    pub behind: u32,
 }
 
 /// Everyone's code context in a shared specification, compared with the host's.
@@ -78,6 +172,9 @@ pub struct CodeContextStatus {
     /// False when someone present has a different commit or uncommitted code changes; always
     /// true while only one person is present. Interfaces warn, never block, when false.
     pub aligned: bool,
+    /// This device's checkouts of the repository, from which another person's version is
+    /// matched ([`LocalCode`]).
+    pub local: LocalCode,
 }
 
 /// A present person's code context as the host's share or the guest's replica collected it.
@@ -89,6 +186,11 @@ pub(crate) struct PresentPerson {
     pub is_self: bool,
     pub is_host: bool,
     pub repository: Option<RepositoryState>,
+    /// The person's distance from the host as last counted ([`CommitFacts::attach`]).
+    pub distance: Option<CommitDistance>,
+    /// What this device's repository knows about the person's HEAD, as last checked; `None`
+    /// before it was ([`CommitFacts::attach`]).
+    pub head_facts: Option<HeadFacts>,
 }
 
 /// The divergence rule (D16): how `person`'s code compares with the host's `host` state. Spec
@@ -111,12 +213,29 @@ pub(crate) fn context_state(
     }
 }
 
-/// The status of the present `people`, or `None` when this device's person is not among them.
-pub(crate) fn status(people: Vec<PresentPerson>) -> Option<CodeContextStatus> {
-    let host = people
+/// The two HEADs to count between: the host's and the person's, when both are known and differ.
+fn compared_heads<'a>(
+    host: Option<&'a RepositoryState>,
+    person: Option<&'a RepositoryState>,
+) -> Option<(&'a str, &'a str)> {
+    match (host?.head.as_deref(), person?.head.as_deref()) {
+        (Some(host), Some(head)) if host != head => Some((host, head)),
+        _ => None,
+    }
+}
+
+/// The host's code context among the present `people`.
+fn host_repository(people: &[PresentPerson]) -> Option<RepositoryState> {
+    people
         .iter()
         .find(|person| person.is_host)
-        .and_then(|person| person.repository.clone());
+        .and_then(|person| person.repository.clone())
+}
+
+/// The status of the present `people` with this device's `local` checkouts, or `None` when this
+/// device's person is not among them.
+pub(crate) fn status(people: Vec<PresentPerson>, local: LocalCode) -> Option<CodeContextStatus> {
+    let host = host_repository(&people);
     let people: Vec<PersonContext> = people
         .into_iter()
         .map(|person| PersonContext {
@@ -130,6 +249,10 @@ pub(crate) fn status(people: Vec<PresentPerson>) -> Option<CodeContextStatus> {
                 .as_ref()
                 .and_then(|repository| repository.head.as_ref())
                 .map(|head| head.chars().take(SHORT_HEAD).collect()),
+            head: person
+                .repository
+                .as_ref()
+                .and_then(|repository| repository.head.clone()),
             outside_spec_changes: person
                 .repository
                 .as_ref()
@@ -138,6 +261,13 @@ pub(crate) fn status(people: Vec<PresentPerson>) -> Option<CodeContextStatus> {
             pin: person.pin,
             is_self: person.is_self,
             is_host: person.is_host,
+            distance: person.distance,
+            commit: person
+                .head_facts
+                .map_or(CommitAvailability::Unknown, |facts| facts.commit),
+            remote_branch: person
+                .head_facts
+                .map_or(RemoteBranchState::Unknown, |facts| facts.remote_branch),
         })
         .collect();
     let you = people.iter().find(|person| person.is_self)?.clone();
@@ -152,14 +282,294 @@ pub(crate) fn status(people: Vec<PresentPerson>) -> Option<CodeContextStatus> {
         you,
         people,
         aligned,
+        local,
     })
 }
 
-impl From<CheckoutState> for RepositoryState {
-    fn from(state: CheckoutState) -> Self {
+/// A HEAD and the branch it was checked out on, the key of [`HeadFacts`].
+type HeadKey = (String, Option<String>);
+
+/// The key of a code context with a HEAD.
+fn head_key(repository: &RepositoryState) -> Option<HeadKey> {
+    Some((repository.head.clone()?, repository.branch.clone()))
+}
+
+/// The commit facts of a share or replica (D16), as this device's repository found them: each
+/// person's distance from the host, by host HEAD and person HEAD, and what the repository knows
+/// about each HEAD ([`HeadFacts`], by HEAD and branch). The owner's code watch reads Git on its
+/// own thread ([`Self::count`]); status reads only memory ([`Self::attach`]). A count between two
+/// commits never changes, so the [`KEPT_PAIRS`] most recently used pairs are kept, even after a
+/// person left or the host committed; a pair Git could not count because this repository lacked
+/// a commit is counted again once it holds both (a fetch brought it). HEAD facts are checked
+/// again on each refresh, because a fetch changes them.
+#[derive(Default)]
+pub(crate) struct CommitFacts {
+    counted: Mutex<CountedPairs>,
+    checked: Mutex<HashMap<HeadKey, HeadFacts>>,
+}
+
+/// How many pairs of HEADs [`CommitFacts`] keeps counted.
+const KEPT_PAIRS: usize = 64;
+
+/// A pair of HEADs (host's, person's) as Git last counted it.
+#[derive(Clone, Copy, Debug)]
+enum Counted {
+    Distance(CommitDistance),
+    /// Git could not count. `held`: this device's repository held both commits, so their
+    /// histories share no commit and the pair is never counted again; otherwise it is counted
+    /// again once the repository holds both.
+    Uncountable {
+        held: bool,
+    },
+}
+
+/// The counted pairs of HEADs with the refresh that last used each, by (host HEAD, person HEAD).
+#[derive(Default)]
+struct CountedPairs {
+    pairs: HashMap<(String, String), (Counted, u64)>,
+    refresh: u64,
+}
+
+impl CountedPairs {
+    fn get(&self, host: &str, head: &str) -> Option<Counted> {
+        self.pairs
+            .get(&(host.to_owned(), head.to_owned()))
+            .map(|(counted, _)| *counted)
+    }
+
+    /// Whether Git should count the pair now: never counted, or not counted while this
+    /// repository lacked one of its commits.
+    fn due(&self, host: &str, head: &str) -> bool {
+        matches!(
+            self.get(host, head),
+            None | Some(Counted::Uncountable { held: false })
+        )
+    }
+
+    /// Records `counts` and marks every pair of `used` as used by this refresh, then forgets the
+    /// least recently used pairs beyond [`KEPT_PAIRS`] (never one in use).
+    fn update(
+        &mut self,
+        counts: impl IntoIterator<Item = ((String, String), Counted)>,
+        used: &HashSet<(&str, &str)>,
+    ) {
+        self.refresh += 1;
+        let refresh = self.refresh;
+        for (pair, counted) in counts {
+            self.pairs.insert(pair, (counted, refresh));
+        }
+        for (host, head) in used {
+            if let Some((_, last)) = self
+                .pairs
+                .get_mut(&((*host).to_owned(), (*head).to_owned()))
+            {
+                *last = refresh;
+            }
+        }
+        while self.pairs.len() > KEPT_PAIRS {
+            let Some(oldest) = self
+                .pairs
+                .iter()
+                .filter(|(_, (_, last))| *last != refresh)
+                .min_by_key(|(_, (_, last))| *last)
+                .map(|(pair, _)| pair.clone())
+            else {
+                break;
+            };
+            self.pairs.remove(&oldest);
+        }
+    }
+}
+
+impl CommitFacts {
+    /// Gives each of `people` their distance from the host as last counted and the facts about
+    /// their HEAD as last checked. Returns true when a pair of different HEADs was not counted,
+    /// or a HEAD not checked, yet, so the owner should wake its code watch.
+    pub(crate) fn attach(&self, people: &mut [PresentPerson]) -> bool {
+        let host = host_repository(people);
+        let counted = recover_lock(&self.counted);
+        let checked = recover_lock(&self.checked);
+        let mut uncounted = false;
+        for person in people.iter_mut() {
+            person.distance = None;
+            person.head_facts = None;
+            if let Some(key) = person.repository.as_ref().and_then(head_key) {
+                person.head_facts = checked.get(&key).copied();
+                uncounted |= person.head_facts.is_none();
+            }
+            let Some((host, head)) = compared_heads(host.as_ref(), person.repository.as_ref())
+            else {
+                continue;
+            };
+            match counted.get(host, head) {
+                Some(Counted::Distance(distance)) => person.distance = Some(distance),
+                Some(Counted::Uncountable { .. }) => {}
+                None => uncounted = true,
+            }
+        }
+        uncounted
+    }
+
+    /// Checks every HEAD (the host's too) and counts the distance of each of `people`'s HEADs
+    /// from the `host`'s where Git has not counted it yet ([`CommitFacts`]), in the repository
+    /// enclosing `folder` (`None`: this device has no checkout, so nothing can be counted and
+    /// every HEAD is unknown), and forgets the facts of HEADs no longer present. Runs Git without
+    /// network, bound once to the repository: call it off the execution lanes. Returns true when
+    /// a distance was newly counted or a HEAD's facts changed, which interfaces should read
+    /// again. A failed or cancelled count changes nothing.
+    pub(crate) fn count<'a>(
+        &self,
+        data_directory: &Path,
+        folder: Option<&Path>,
+        host: Option<&'a RepositoryState>,
+        people: impl IntoIterator<Item = Option<&'a RepositoryState>>,
+        cancellation: &Cancellation,
+    ) -> Result<bool, WorkbenchError> {
+        let people: Vec<Option<&RepositoryState>> = people.into_iter().collect();
+        let keys: Vec<HeadKey> = host
+            .into_iter()
+            .chain(people.iter().copied().flatten())
+            .filter_map(head_key)
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+        let pairs: HashSet<(&str, &str)> = people
+            .iter()
+            .filter_map(|person| compared_heads(host, *person))
+            .collect();
+        let due: Vec<(&str, &str)> = {
+            let counted = recover_lock(&self.counted);
+            pairs
+                .iter()
+                .copied()
+                .filter(|(host, head)| counted.due(host, head))
+                .collect()
+        };
+        let read = match folder {
+            Some(folder) if !keys.is_empty() => {
+                inspect_repository(data_directory, folder, cancellation, |reader| {
+                    let heads: Vec<(&str, Option<&str>)> = keys
+                        .iter()
+                        .map(|(head, branch)| (head.as_str(), branch.as_deref()))
+                        .collect();
+                    let presence = reader.head_presence(&heads, cancellation)?;
+                    let held: HashSet<&str> = heads
+                        .iter()
+                        .zip(&presence)
+                        .filter(|(_, found)| found.present)
+                        .map(|((head, _), _)| *head)
+                        .collect();
+                    let counts = due
+                        .iter()
+                        .map(|&(host, head)| {
+                            if !(held.contains(host) && held.contains(head)) {
+                                return Ok(Counted::Uncountable { held: false });
+                            }
+                            Ok(match reader.commit_distance(head, host, cancellation)? {
+                                Some((ahead, behind)) => {
+                                    Counted::Distance(CommitDistance { ahead, behind })
+                                }
+                                None => Counted::Uncountable { held: true },
+                            })
+                        })
+                        .collect::<Result<Vec<_>, WorkbenchError>>()?;
+                    Ok((presence, counts))
+                })?
+            }
+            _ => None,
+        };
+        let (checked, counts): (HashMap<HeadKey, HeadFacts>, Vec<Counted>) = match read {
+            Some((presence, counts)) => (
+                keys.into_iter()
+                    .zip(presence.into_iter().map(HeadFacts::from))
+                    .collect(),
+                counts,
+            ),
+            None => (
+                keys.into_iter()
+                    .map(|key| (key, HeadFacts::UNKNOWN))
+                    .collect(),
+                vec![Counted::Uncountable { held: false }; due.len()],
+            ),
+        };
+        let found = counts
+            .iter()
+            .any(|counted| matches!(counted, Counted::Distance(_)));
+        recover_lock(&self.counted).update(
+            due.iter()
+                .map(|(host, head)| ((*host).to_owned(), (*head).to_owned()))
+                .zip(counts),
+            &pairs,
+        );
+        let changed = {
+            let mut current = recover_lock(&self.checked);
+            let changed = *current != checked;
+            *current = checked;
+            changed
+        };
+        Ok(found || changed)
+    }
+}
+
+/// Logs a code watch's failing step once per distinct failure: a failure that repeats on every
+/// refresh is logged once, and again only after the step succeeded or failed differently.
+pub(crate) struct FailureLog {
+    component: &'static str,
+    /// What failed, the start of the logged message.
+    what: &'static str,
+    last: Option<String>,
+}
+
+impl FailureLog {
+    pub(crate) fn new(component: &'static str, what: &'static str) -> Self {
         Self {
-            branch: state.branch,
-            head: state.head,
+            component,
+            what,
+            last: None,
+        }
+    }
+
+    /// The value of the step's `result`; `None` for a failure, logged unless it is the one
+    /// logged last or the watch was cancelled (`cancellation`).
+    pub(crate) fn check<T>(
+        &mut self,
+        result: Result<T, WorkbenchError>,
+        cancellation: &Cancellation,
+    ) -> Option<T> {
+        match result {
+            Ok(value) => {
+                self.last = None;
+                Some(value)
+            }
+            Err(_) if cancellation.is_cancelled() => None,
+            Err(error) => {
+                let message = error.to_string();
+                if self.last.as_ref() != Some(&message) {
+                    crate::diagnostics_log::warning(
+                        self.component,
+                        format_args!("{}: {message}", self.what),
+                    );
+                    self.last = Some(message);
+                }
+                None
+            }
+        }
+    }
+}
+
+/// Announces that the code context of `specification_id` changed: interfaces read it again
+/// with the sharing (`useCodeContext`).
+pub(crate) fn announce_code_changed(core: &CoreState, specification_id: &str) {
+    core.changes().publish(ChangeKind::ShareChanged {
+        specification_id: specification_id.to_owned(),
+    });
+}
+
+impl From<&CheckoutState> for RepositoryState {
+    fn from(state: &CheckoutState) -> Self {
+        Self {
+            branch: state.branch.clone(),
+            head: state.head.clone(),
             outside_spec_changes: state.outside_spec_changes,
         }
     }
@@ -187,49 +597,48 @@ pub(crate) fn specification_code_folder(
     })
 }
 
-/// The specification roots inside a checkout at `root`: those of every opened project in it, or
-/// the roots a newly added project would get when none is.
-pub(crate) fn checkout_specification_roots(catalog: &CatalogSnapshot, root: &Path) -> Vec<PathBuf> {
-    let roots: Vec<PathBuf> = catalog
-        .projects
-        .iter()
-        .filter(|project| Path::new(&project.path).starts_with(root))
-        .flat_map(|project| {
-            project
-                .roots
-                .iter()
-                .map(|relative| Path::new(&project.path).join(relative))
-        })
-        .collect();
-    if roots.is_empty() {
-        crate::projects::DEFAULT_ROOTS
-            .iter()
-            .map(|relative| root.join(relative))
-            .collect()
-    } else {
-        roots
-    }
-}
-
-/// The code context of the local specification `specification_id` (the host's own): `None`
-/// outside a Git repository.
-pub(crate) fn local_repository_state(
+/// The checkout of the local specification `specification_id` (the host's own): `None` outside
+/// a Git repository.
+pub(crate) fn local_checkout_state(
     core: &CoreState,
     specification_id: &str,
     cancellation: &Cancellation,
-) -> Result<Option<RepositoryState>, WorkbenchError> {
+) -> Result<Option<CheckoutState>, WorkbenchError> {
     let (folder, roots) = specification_code_folder(&core.catalog(), specification_id)?;
-    Ok(checkout_state(core.directory(), &folder, &roots, cancellation)?.map(Into::into))
+    checkout_state(core.directory(), &folder, &roots, cancellation)
 }
 
-/// The code context of a checkout at `root` (a guest's linked checkout).
-pub(crate) fn checkout_repository_state(
+/// The host's own [`LocalCode`] for the specification `specification_id` whose checkout is
+/// `state` (`None`: outside Git): the specification's project, which must be trusted.
+pub(crate) fn host_local_code(
     core: &CoreState,
-    root: &Path,
+    specification_id: &str,
+    state: Option<&CheckoutState>,
     cancellation: &Cancellation,
-) -> Result<Option<RepositoryState>, WorkbenchError> {
-    let roots = checkout_specification_roots(&core.catalog(), root);
-    Ok(checkout_state(core.directory(), root, &roots, cancellation)?.map(Into::into))
+) -> Result<LocalCode, WorkbenchError> {
+    let catalog = core.catalog();
+    let Some(project_id) = crate::specification(&catalog, specification_id)?.project_id else {
+        return Ok(LocalCode::missing(
+            CheckoutMissing::NotInProject,
+            Vec::new(),
+        ));
+    };
+    let project = crate::project(&catalog, &project_id)?;
+    if project.trust != crate::ProjectTrust::Trusted {
+        return Ok(LocalCode::missing(
+            CheckoutMissing::Untrusted {
+                project_id: project.id,
+                project_label: project.label,
+            },
+            Vec::new(),
+        ));
+    }
+    match state {
+        Some(state) if state.head.is_some() => {
+            local_code::read_checkout(core, &project, state, Vec::new(), cancellation)
+        }
+        _ => Ok(LocalCode::missing(CheckoutMissing::NotGit, Vec::new())),
+    }
 }
 
 /// Refreshes one checkout's state on its own thread: once at start, then whenever woken and at
@@ -290,7 +699,7 @@ impl CodeWatch {
         })
     }
 
-    /// Asks for a refresh now (a change notice, a linked or unlinked checkout).
+    /// Asks for a refresh now (a change notice, a newly linked checkout, a HEAD not counted yet).
     pub(crate) fn wake(&self) {
         self.shared
             .signal
@@ -334,12 +743,14 @@ impl Workbench {
         &self,
         specification_id: &str,
     ) -> Result<Option<CodeContextStatus>, WorkbenchError> {
-        if let Some(people) = self.host_code_context(specification_id)? {
-            return Ok(status(people));
-        }
-        Ok(self
-            .replica_code_context(specification_id)?
-            .and_then(status))
+        let found = match self.host_code_context(specification_id)? {
+            Some(found) => Some(found),
+            None => self.replica_code_context(specification_id)?,
+        };
+        let Some((people, local)) = found else {
+            return Ok(None);
+        };
+        Ok(status(people, self.with_agent_state(local)?))
     }
 }
 

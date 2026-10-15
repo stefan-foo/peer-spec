@@ -1,12 +1,14 @@
 //! Repository inspection and the explicit Git commands: one project's Git snapshot (branches,
-//! worktrees, local changes), a branch's committed specifications, and fetch, branch switch and
-//! worktree create, open and delete. The core runs Git with its policy and refuses Git older than
+//! worktrees, local changes), a branch's committed specifications, and fetch, branch switch,
+//! fast-forward and worktree create, open and delete. The core runs Git with its policy and refuses Git older than
 //! its minimum (`Unavailable`); it owns the identity and revision checks, the agent and recovery
 //! admission, progress (`OperationProgressed` notices) and the leftover-lock guidance in the
 //! error of a stopped command. The long commands run on the external lane under an
 //! interface-chosen operation identifier that `cancel_operation` can reach, as the FFI does.
 
-use peer_spec_core::repository::{RepositoryBranchPreview, RepositorySnapshot};
+use peer_spec_core::repository::{
+    CommitSource, RepositoryBranchPreview, RepositorySnapshot, SwitchCarry,
+};
 use peer_spec_core::{AddProjectResult, CatalogSnapshot, Lane, OperationId, WorkbenchFailure};
 use tauri::State;
 
@@ -38,6 +40,40 @@ pub async fn repository_branch_preview(
     let workbench = workbench(&launched)?;
     submit(Lane::External, move |cancellation| {
         workbench.repository_branch_preview(&project_id, &reference, &cancellation)
+    })
+    .await
+}
+
+/// What switching or fast-forwarding the project's checkout to the full commit `commit` would do
+/// with its uncommitted work (outside changes, specification files carried along or in the way).
+/// Passive inspection, never the network; the interface reads it after a person chose to match
+/// another person's version.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn repository_switch_carry(
+    launched: State<'_, LaunchedWorkbench>,
+    project_id: String,
+    commit: String,
+) -> Result<SwitchCarry, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::External, move |cancellation| {
+        workbench.repository_switch_carry(&project_id, &commit, &cancellation)
+    })
+    .await
+}
+
+/// Where the full commit `commit`, last seen on a branch named `branch` (`null`: detached), can be
+/// checked out from in the project's repository: the ref at the commit, the commit itself, or the
+/// branch as a remote has it. Reads refs and objects only, never the network.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn repository_commit_source(
+    launched: State<'_, LaunchedWorkbench>,
+    project_id: String,
+    branch: Option<String>,
+    commit: String,
+) -> Result<CommitSource, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::External, move |cancellation| {
+        workbench.repository_commit_source(&project_id, branch.as_deref(), &commit, &cancellation)
     })
     .await
 }
@@ -112,6 +148,38 @@ pub async fn switch_repository_branch(
         .map_err(failure)
 }
 
+/// Moves the project's current branch forward to the full commit `commit` (`git merge
+/// --ff-only`), against the generation and snapshot revision the interface displayed; refused
+/// when the branch has commits `commit` lacks. Cancellable under `operation_id`, with progress as
+/// for fetch. Returns the catalog afterwards.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn fast_forward_repository_branch(
+    launched: State<'_, LaunchedWorkbench>,
+    operation_id: String,
+    project_id: String,
+    expected_generation: u64,
+    expected_revision: String,
+    commit: String,
+) -> Result<CatalogSnapshot, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    let operation = OperationId::new(operation_id).map_err(failure)?;
+    let reported = operation.clone();
+    let runner = workbench.clone();
+    runner
+        .run_operation(Lane::External, operation, move |cancellation| {
+            workbench.fast_forward_repository_branch(
+                &project_id,
+                expected_generation,
+                &expected_revision,
+                &commit,
+                &reported,
+                &cancellation,
+            )
+        })
+        .await
+        .map_err(failure)
+}
+
 /// Opens a worktree Git lists as its own project, keeping its catalog identity and history.
 /// Cancellable under `operation_id`.
 #[tauri::command(rename_all = "snake_case")]
@@ -167,6 +235,34 @@ pub async fn create_repository_worktree(
                 destination.as_deref(),
                 new_branch.as_deref(),
                 detached,
+                &cancellation,
+            )
+        },
+    )
+    .await
+}
+
+/// Creates a detached worktree at the full commit `commit` in a folder the core allocates and opens
+/// it as a project, as for `create_repository_worktree`. Cancellable under `operation_id`.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn create_commit_worktree(
+    launched: State<'_, LaunchedWorkbench>,
+    operation_id: String,
+    project_id: String,
+    expected_generation: u64,
+    expected_revision: String,
+    commit: String,
+) -> Result<AddProjectResult, WorkbenchFailure> {
+    run_operation(
+        workbench(&launched)?,
+        Lane::External,
+        operation_id,
+        move |workbench, cancellation| {
+            workbench.create_commit_worktree(
+                &project_id,
+                expected_generation,
+                &expected_revision,
+                &commit,
                 &cancellation,
             )
         },

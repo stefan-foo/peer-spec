@@ -1312,7 +1312,8 @@ enum SourceWrite {
 /// The one source-write boundary of agent edits and accepted proposals: both
 /// [`apply_agent_candidate`] and [`accept_review`] reach the files only through here, after every
 /// review check, so a replica's files are never written by a local decision. Only applying the
-/// host's published manifests writes a replica's folder.
+/// host's published manifests writes a replica's folder. A local copy of a joined specification
+/// in the guest's checkout on the host's code is refused here too (`Conflict`).
 fn write_source(
     core: &CoreState,
     prepared: &preview::PreparedPreview,
@@ -1323,6 +1324,12 @@ fn write_source(
         crate::collaboration::replica::authority(&*core.reads()?, &summary.specification_id)?;
     match authority {
         crate::collaboration::replica::Authority::Local => {
+            // A copy of a joined specification in the checkout on its host's code is the
+            // host's, so it is read only here (D16).
+            crate::collaboration::replica::checkout::require_not_shared_copy(
+                &*core.reads()?,
+                &summary.specification_id,
+            )?;
             source_changes::apply(core, prepared, root_path).map(SourceWrite::Applied)
         }
         crate::collaboration::replica::Authority::Replica { .. } => {

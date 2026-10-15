@@ -6,7 +6,11 @@ mod locks;
 mod policy;
 mod process;
 mod selection;
-pub(crate) use checkout::{CheckoutState, checkout_state, repository_identity};
+pub use checkout::SwitchCarry;
+pub(crate) use checkout::{
+    CheckoutState, HeadPresence, checkout_state, inspect_repository, repository_identity,
+    repository_layout,
+};
 pub use selection::ProjectSpecificationSelection;
 #[cfg(test)]
 mod hardening_tests;
@@ -72,6 +76,38 @@ pub struct RepositoryBranchPreview {
     pub relative_paths: Vec<String>,
 }
 
+/// Where a commit known by its branch name and full commit name can be checked out from in one
+/// repository, as read by [`Workbench::repository_commit_source`].
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct CommitSource {
+    /// The exact ref to check out: among the local branch of that name and each remote's
+    /// tracking branch of that name (local first, then remotes in Git's order), the first whose
+    /// tip is the commit; when none is and the repository lacks the commit, the first tracking
+    /// branch, else the local branch, of that name. `None` when no ref of that name exists, or
+    /// when the repository holds the commit but no ref of that name points at it (check the
+    /// commit out instead).
+    pub reference: Option<String>,
+    /// Whether `reference`'s tip is the commit itself.
+    pub reference_at_commit: bool,
+    /// Whether this repository holds the commit, so it can be checked out by its name.
+    pub commit_present: bool,
+}
+
+/// What a new worktree checks out.
+enum WorktreeSource<'a> {
+    /// A branch of the snapshot, whose tip must still be `expected_head`; `detached` checks out a
+    /// detached copy of it, and `new_branch` names a new branch at it.
+    Branch {
+        reference: &'a str,
+        expected_head: &'a str,
+        detached: bool,
+        new_branch: Option<&'a str>,
+    },
+    /// A commit the repository holds (a full commit name), checked out detached.
+    Commit { commit: &'a str },
+}
+
 impl Workbench {
     /// Local Git for one operation, with its empty hooks folder under this data directory.
     fn git(&self) -> Result<Git, WorkbenchError> {
@@ -134,6 +170,102 @@ impl Workbench {
         })
     }
 
+    /// What switching (or fast-forwarding) the project's checkout to the commit `commit` (a full
+    /// commit name the repository holds) would do with its uncommitted work: see [`SwitchCarry`].
+    /// The specification roots are those of every opened project in the checkout. Passive
+    /// inspection, no network; `Conflict` when the repository lacks the commit, `Unavailable`
+    /// outside Git. Advisory: Git's own protection of local changes applies again when the
+    /// command runs.
+    pub fn repository_switch_carry(
+        &self,
+        project_id: &str,
+        commit: &str,
+        cancellation: &Cancellation,
+    ) -> Result<SwitchCarry, WorkbenchError> {
+        let row = project(&self.core.catalog(), project_id)?;
+        let identity = storage::project_identity(&*self.core.reads()?, project_id)?;
+        files::open_root(Path::new(&row.path), Some(&identity))?;
+        let snapshot = self
+            .repository_snapshot(project_id, cancellation)?
+            .ok_or_else(non_git)?;
+        let roots = checkout_specification_roots(&self.core.catalog(), Path::new(&snapshot.root));
+        checkout::switch_carry(
+            self.core.directory(),
+            Path::new(&snapshot.root),
+            &roots,
+            commit,
+            cancellation,
+        )?
+        .ok_or_else(non_git)
+    }
+
+    /// Whether an agent turn is reserved or running for a specification inside the checkout at
+    /// `root`, which a switch or fast-forward there would refuse (read without Git).
+    pub(crate) fn agent_working_in_checkout(&self, root: &Path) -> Result<bool, WorkbenchError> {
+        let catalog = self.core.catalog();
+        let specifications: Vec<String> = catalog
+            .projects
+            .iter()
+            .flat_map(|project| &project.specifications)
+            .chain(&catalog.standalone_specs)
+            .filter(|specification| Path::new(&specification.path).starts_with(root))
+            .map(|specification| specification.id.clone())
+            .collect();
+        self.agent_active_for_specifications(&specifications, &*self.core.reads()?)
+    }
+
+    /// Where the commit `commit` (a full commit name), last seen checked out on a branch named
+    /// `branch` (`None`: detached), can be checked out from in the project's repository: see
+    /// [`CommitSource`]. Reads refs and objects only; never fetches. A branch name that is not a
+    /// valid local branch name has no refs. `InvalidInput` unless `commit` is a full commit name
+    /// (an abbreviation or a ref name is refused); `Unavailable` outside Git.
+    pub fn repository_commit_source(
+        &self,
+        project_id: &str,
+        branch: Option<&str>,
+        commit: &str,
+        cancellation: &Cancellation,
+    ) -> Result<CommitSource, WorkbenchError> {
+        let snapshot = self
+            .repository_snapshot(project_id, cancellation)?
+            .ok_or_else(non_git)?;
+        let git = self.git()?;
+        let repository = git.at(
+            Path::new(&snapshot.root),
+            GitAccess::Inspection,
+            cancellation,
+        )?;
+        let commit_present = resolve_commit(&repository, commit, cancellation)?;
+        let mut candidates = Vec::new();
+        if let Some(branch) = branch.filter(|name| branch_name(name)) {
+            candidates.push(format!("refs/heads/{branch}"));
+            for remote in remotes(&repository, cancellation)? {
+                candidates.push(format!("refs/remotes/{remote}/{branch}"));
+            }
+        }
+        let tips = ref_tips(&repository, &candidates, cancellation)?;
+        let existing = || {
+            candidates
+                .iter()
+                .filter_map(|reference| tips.get(reference).map(|tip| (reference, tip)))
+        };
+        let at_commit = existing().find(|(_, tip)| tip.as_str() == commit);
+        let reference = match at_commit {
+            Some((reference, _)) => Some(reference.clone()),
+            None if commit_present => None,
+            None => existing()
+                .map(|(reference, _)| reference)
+                .find(|reference| reference.starts_with("refs/remotes/"))
+                .or_else(|| existing().map(|(reference, _)| reference).next())
+                .cloned(),
+        };
+        Ok(CommitSource {
+            reference_at_commit: at_commit.is_some(),
+            reference,
+            commit_present,
+        })
+    }
+
     /// Explicitly fetches each configured remote without checking out or changing source.
     /// Authentication uses Git's normal credential helpers, askpass and SSH configuration (D33);
     /// interactive terminal prompts are disabled. Every remote is attempted and the first failure
@@ -157,16 +289,17 @@ impl Workbench {
             .ok_or_else(non_git)?;
         let git = self.git()?;
         let root = Path::new(&snapshot.root);
-        let remotes = git
-            .at(root, GitAccess::Inspection, cancellation)?
-            .text(&["remote"], cancellation)?;
+        let remotes = remotes(
+            &git.at(root, GitAccess::Inspection, cancellation)?,
+            cancellation,
+        )?;
         let repository = git.at(
             root,
             GitAccess::UserCommand(UserOperation::Fetch),
             cancellation,
         )?;
         let mut first_failure = None;
-        for remote in remotes.lines().filter(|line| !line.is_empty()) {
+        for remote in &remotes {
             cancellation.check()?;
             match repository.run_reporting(
                 &policy::fetch_arguments(remote)?,
@@ -251,6 +384,95 @@ impl Workbench {
                 reference.into()
             },
         ]);
+        self.run_in_checkout(
+            project_id,
+            expected_generation,
+            &snapshot,
+            &args,
+            UserOperation::Switch,
+            operation,
+            cancellation,
+        )
+    }
+
+    /// Moves the checkout's current branch forward to the commit `commit` (a full commit name
+    /// the repository holds), as `git merge --ff-only` does: never a merge commit, a reset or a
+    /// stash. Uncommitted work has Git's normal protection: a file that is the same in both
+    /// commits comes along, and anything else makes Git refuse. `Conflict` when the checkout is
+    /// detached or its branch has commits that `commit` does not contain (only another worktree
+    /// can reach it then). Admission, reservation, progress, cancellation and the refreshed
+    /// catalog are as for [`Self::switch_repository_branch`].
+    pub fn fast_forward_repository_branch(
+        &self,
+        project_id: &str,
+        expected_generation: u64,
+        expected_revision: &str,
+        commit: &str,
+        operation: &OperationId,
+        cancellation: &Cancellation,
+    ) -> Result<CatalogSnapshot, WorkbenchError> {
+        let row = project(&self.core.catalog(), project_id)?;
+        let identity = {
+            let reads = self.core.reads()?;
+            projects::require_trusted_project(&reads, project_id)?;
+            storage::project_identity(&reads, project_id)?
+        };
+        files::open_root(Path::new(&row.path), Some(&identity))?;
+        let git = self.git()?;
+        let snapshot =
+            require_snapshot(&git, Path::new(&row.path), expected_revision, cancellation)?;
+        let (Some(branch), Some(head)) = (&snapshot.branch, &snapshot.head) else {
+            return Err(WorkbenchError::Conflict(
+                "Your checkout isn't on a branch, so there is nothing to move forward.".into(),
+            ));
+        };
+        let inspection = git.at(
+            Path::new(&snapshot.root),
+            GitAccess::Inspection,
+            cancellation,
+        )?;
+        require_commit(&inspection, commit, cancellation)?;
+        if !checkout::is_ancestor(&inspection, head, commit, cancellation)? {
+            return Err(WorkbenchError::Conflict(format!(
+                "Your {branch} has commits that their version doesn't have, so it can't simply move to their commit. Open their version in a new worktree instead."
+            )));
+        }
+        let args = vec![
+            "merge".to_owned(),
+            "--ff-only".into(),
+            "--progress".into(),
+            commit.into(),
+        ];
+        self.run_in_checkout(
+            project_id,
+            expected_generation,
+            &snapshot,
+            &args,
+            UserOperation::FastForward,
+            operation,
+            cancellation,
+        )
+    }
+
+    /// Runs the user command `args` (`kind`) that changes the files of the checkout of
+    /// `snapshot` in place (a switch or a fast-forward), then refreshes every project inside it.
+    ///
+    /// Git runs without the writer. Admission is one short transaction that rechecks durable
+    /// source, agent and creation reservations and then reserves the checkout root; while the
+    /// reservation is held, new source, agent, creation and checkout admissions for paths under
+    /// the root are refused. The reservation is released after Git finishes, including on error.
+    #[allow(clippy::too_many_arguments)]
+    fn run_in_checkout(
+        &self,
+        project_id: &str,
+        expected_generation: u64,
+        snapshot: &RepositorySnapshot,
+        args: &[String],
+        kind: UserOperation,
+        operation: &OperationId,
+        cancellation: &Cancellation,
+    ) -> Result<CatalogSnapshot, WorkbenchError> {
+        let git = self.git()?;
         let root = PathBuf::from(&snapshot.root);
         let (affected, reservation) = {
             let mut state = self.writer()?;
@@ -312,14 +534,10 @@ impl Workbench {
             }
         });
         let result = git
-            .at(
-                &root,
-                GitAccess::UserCommand(UserOperation::Switch),
-                cancellation,
-            )
+            .at(&root, GitAccess::UserCommand(kind), cancellation)
             .and_then(|repository| {
                 repository.run_reporting(
-                    &args,
+                    args,
                     &mut |progress| self.publish_progress(operation, progress),
                     cancellation,
                 )
@@ -330,7 +548,7 @@ impl Workbench {
         for id in affected {
             if catalog.projects.iter().any(|p| p.id == id) {
                 catalog = self.refresh_project(&id).map_err(|e| WorkbenchError::RecoveryRequired(
-                    format!("Git switched the branch, but specification discovery failed. Refresh the project. {e}")))?;
+                    format!("Git changed the checkout, but specification discovery failed. Refresh the project. {e}")))?;
             }
         }
         self.refresh_standalone_specifications(&Cancellation::new())
@@ -387,6 +605,57 @@ impl Workbench {
         detached: bool,
         cancellation: &Cancellation,
     ) -> Result<AddProjectResult, WorkbenchError> {
+        self.create_worktree(
+            project_id,
+            expected_generation,
+            expected_revision,
+            WorktreeSource::Branch {
+                reference,
+                expected_head: expected_branch_head,
+                detached,
+                new_branch,
+            },
+            relative_paths,
+            destination,
+            cancellation,
+        )
+    }
+
+    /// [`Self::create_repository_worktree`] for a commit the repository holds (a full commit
+    /// name), as another person's detached HEAD gives it: a detached checkout in a folder this
+    /// application allocates, showing every specification. `Conflict` when the repository lacks
+    /// the commit.
+    pub fn create_commit_worktree(
+        &self,
+        project_id: &str,
+        expected_generation: u64,
+        expected_revision: &str,
+        commit: &str,
+        cancellation: &Cancellation,
+    ) -> Result<AddProjectResult, WorkbenchError> {
+        self.create_worktree(
+            project_id,
+            expected_generation,
+            expected_revision,
+            WorktreeSource::Commit { commit },
+            None,
+            None,
+            cancellation,
+        )
+    }
+
+    /// The worktree creation both public commands share; see [`Self::create_repository_worktree`].
+    #[allow(clippy::too_many_arguments)]
+    fn create_worktree(
+        &self,
+        project_id: &str,
+        expected_generation: u64,
+        expected_revision: &str,
+        worktree_source: WorktreeSource<'_>,
+        relative_paths: Option<Vec<String>>,
+        destination: Option<&str>,
+        cancellation: &Cancellation,
+    ) -> Result<AddProjectResult, WorkbenchError> {
         let source = project(&self.core.catalog(), project_id)?;
         let identity = {
             let reads = self.core.reads()?;
@@ -401,19 +670,32 @@ impl Workbench {
             expected_revision,
             cancellation,
         )?;
-        let branch = require_branch(&snapshot, reference)?;
         let inspection = git.at(
             Path::new(&snapshot.root),
             GitAccess::Inspection,
             cancellation,
         )?;
-        let branch_head = inspection.text(
-            &["rev-parse", "--verify", &format!("{reference}^{{commit}}")],
-            cancellation,
-        )?;
-        if branch_head != expected_branch_head {
-            return Err(WorkbenchError::Conflict("The selected branch changed after its specification preview. Refresh the preview before creating a worktree.".into()));
-        }
+        let branch_head = match worktree_source {
+            WorktreeSource::Branch {
+                reference,
+                expected_head,
+                ..
+            } => {
+                require_branch(&snapshot, reference)?;
+                let head = inspection.text(
+                    &["rev-parse", "--verify", &format!("{reference}^{{commit}}")],
+                    cancellation,
+                )?;
+                if head != expected_head {
+                    return Err(WorkbenchError::Conflict("The selected branch changed after its specification preview. Refresh the preview before creating a worktree.".into()));
+                }
+                head
+            }
+            WorktreeSource::Commit { commit } => {
+                require_commit(&inspection, commit, cancellation)?;
+                commit.to_owned()
+            }
+        };
         if let Some(paths) = &relative_paths {
             selection::validate(project_id, paths)?;
             let available = branch_specifications(
@@ -488,30 +770,41 @@ impl Workbench {
         }
         let target_text = files::path_string(&target)?;
         let mut args = vec!["worktree".into(), "add".into()];
-        if detached {
-            if new_branch.is_some() {
-                return Err(WorkbenchError::InvalidInput(
-                    "A detached copy cannot also create a branch.".into(),
-                ));
+        let checked_out = match worktree_source {
+            WorktreeSource::Branch {
+                reference,
+                detached,
+                new_branch,
+                ..
+            } => {
+                let branch = require_branch(&snapshot, reference)?;
+                if detached {
+                    if new_branch.is_some() {
+                        return Err(WorkbenchError::InvalidInput(
+                            "A detached copy cannot also create a branch.".into(),
+                        ));
+                    }
+                    args.push("--detach".into());
+                } else if let Some(name) = new_branch {
+                    validate_branch(&inspection, name, cancellation)?;
+                    args.extend(["--no-track".into(), "-b".into(), name.into()]);
+                } else if branch.remote {
+                    let name = remote_local_name(branch)?;
+                    validate_branch(&inspection, name, cancellation)?;
+                    args.extend(["--track".into(), "-b".into(), name.into()]);
+                }
+                if new_branch.is_none() && !branch.remote && !detached {
+                    branch.name.clone()
+                } else {
+                    reference.into()
+                }
             }
-            args.push("--detach".into());
-        } else if let Some(name) = new_branch {
-            validate_branch(&inspection, name, cancellation)?;
-            args.extend(["--no-track".into(), "-b".into(), name.into()]);
-        } else if branch.remote {
-            let name = remote_local_name(branch)?;
-            validate_branch(&inspection, name, cancellation)?;
-            args.extend(["--track".into(), "-b".into(), name.into()]);
-        }
-        args.extend([
-            "--".into(),
-            target_text.clone(),
-            if new_branch.is_none() && !branch.remote && !detached {
-                branch.name.clone()
-            } else {
-                reference.into()
-            },
-        ]);
+            WorktreeSource::Commit { commit } => {
+                args.push("--detach".into());
+                commit.into()
+            }
+        };
+        args.extend(["--".into(), target_text.clone(), checked_out]);
         let reservation = {
             let state = self.writer()?;
             projects::require_generation(&state.store, project_id, expected_generation)?;
@@ -716,6 +1009,128 @@ pub(super) fn worktree_location(path: &str) -> Result<PathBuf, WorkbenchError> {
         Ok(location) => Ok(location),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(PathBuf::from(path)),
         Err(error) => Err(error.into()),
+    }
+}
+
+/// The names of the repository's configured remotes, in Git's order.
+fn remotes(
+    repository: &RepositoryGit,
+    cancellation: &Cancellation,
+) -> Result<Vec<String>, WorkbenchError> {
+    Ok(repository
+        .text(&["remote"], cancellation)?
+        .lines()
+        .filter(|line| !line.is_empty())
+        .map(str::to_owned)
+        .collect())
+}
+
+/// Whether the repository holds the commit `commit`, which must be a full commit name (the
+/// spelling presence carries); anything else, an abbreviation or a ref name, is refused.
+fn resolve_commit(
+    repository: &RepositoryGit,
+    commit: &str,
+    cancellation: &Cancellation,
+) -> Result<bool, WorkbenchError> {
+    if !crate::collaboration::protocol::presence::is_commit(commit) {
+        return Err(WorkbenchError::InvalidInput(
+            "Give a full commit name.".into(),
+        ));
+    }
+    let object = format!("{commit}^{{commit}}");
+    Ok(repository
+        .optional_text(&["rev-parse", "--verify", "--quiet", &object], cancellation)?
+        .is_some())
+}
+
+/// Refuses a commit the repository lacks (or that is not a full commit name).
+fn require_commit(
+    repository: &RepositoryGit,
+    commit: &str,
+    cancellation: &Cancellation,
+) -> Result<(), WorkbenchError> {
+    if resolve_commit(repository, commit, cancellation)? {
+        Ok(())
+    } else {
+        Err(WorkbenchError::Conflict(
+            "This repository doesn't have that commit. Fetch, then try again.".into(),
+        ))
+    }
+}
+
+/// Whether `name` can name a local branch (`git check-ref-format --branch` without Git's
+/// `@{-n}` shorthand), so `refs/heads/<name>` and `refs/remotes/<remote>/<name>` are exact ref
+/// names and never an option, a pattern or a revision expression. A name another device sent
+/// that fails is treated as having no refs.
+fn branch_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with('-')
+        && name != "HEAD"
+        && !name.ends_with('/')
+        && !name.ends_with('.')
+        && !name.contains("..")
+        && !name.contains("@{")
+        && !name.contains("//")
+        && name.chars().all(|character| {
+            !character.is_control()
+                && !matches!(character, ' ' | '~' | '^' | ':' | '?' | '*' | '[' | '\\')
+        })
+        && name
+            .split('/')
+            .all(|part| !part.starts_with('.') && !part.ends_with(".lock"))
+}
+
+/// The tips of those of `references` (exact ref names) that exist, by ref name.
+fn ref_tips(
+    repository: &RepositoryGit,
+    references: &[String],
+    cancellation: &Cancellation,
+) -> Result<std::collections::HashMap<String, String>, WorkbenchError> {
+    if references.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+    let mut args = vec![
+        "for-each-ref".to_owned(),
+        "--format=%(refname)%00%(objectname)".into(),
+    ];
+    args.extend(references.iter().cloned());
+    let bytes = repository.run(&args, cancellation)?;
+    let text = std::str::from_utf8(&bytes)
+        .map_err(|_| WorkbenchError::InvalidEncoding("Git returned an invalid ref.".into()))?;
+    let mut tips = std::collections::HashMap::new();
+    for line in text.lines().filter(|line| !line.is_empty()) {
+        let (reference, tip) = line.split_once('\0').ok_or_else(|| {
+            WorkbenchError::InvalidEncoding("Git returned an invalid ref record.".into())
+        })?;
+        // A pattern also matches refs below it (`refs/heads/x` matches `refs/heads/x/y`).
+        if references.iter().any(|asked| asked == reference) {
+            tips.insert(reference.to_owned(), tip.to_owned());
+        }
+    }
+    Ok(tips)
+}
+
+/// The specification roots inside a checkout at `root`: those of every opened project in it, or
+/// the roots a newly added project would get when none is.
+pub(crate) fn checkout_specification_roots(catalog: &CatalogSnapshot, root: &Path) -> Vec<PathBuf> {
+    let roots: Vec<PathBuf> = catalog
+        .projects
+        .iter()
+        .filter(|project| Path::new(&project.path).starts_with(root))
+        .flat_map(|project| {
+            project
+                .roots
+                .iter()
+                .map(|relative| Path::new(&project.path).join(relative))
+        })
+        .collect();
+    if roots.is_empty() {
+        projects::DEFAULT_ROOTS
+            .iter()
+            .map(|relative| root.join(relative))
+            .collect()
+    } else {
+        roots
     }
 }
 

@@ -111,19 +111,77 @@ this version of Peer Spec.
 for everyone; the code each person's agents read comes from their own checkout. The host shares
 its repository's identity (its root commit, never a remote URL or path). Everyone's branch, commit
 and whether they have uncommitted code changes travel with their presence and are never stored.
-Avatar tooltips add `‹branch› @‹commit›` and `uncommitted code changes`. When people's code
+Avatar tooltips add `‹branch› @‹commit›` and `uncommitted code changes`. In the people rows a
+checkout on another commit than the host's says how far it is, for example `feature/x · 2 commits
+ahead`, `main · 1 commit behind` or `main · 2 ahead, 1 behind`, counted by Git in your own
+repository (the host's project, or your linked checkout); when your repository does not have one
+of the commits, the histories are unrelated or you have no linked checkout it says `different
+commit`, and `same as host` when the commits are equal. When people's code
 differs, a warning under the title bar names who is on what, for example `Different code: Ana is
 on feature/x @abc1234 · you are on main @def5678`, with an info icon explaining why; nothing is
 blocked. Code matches when the commits are equal, whatever the branch names (a new branch from
 `dev` with no commits of its own matches `dev`); uncommitted changes count only outside the
-project's specification roots, so editing specification files never warns. In a joined
-specification the navigator footer shows **Link your checkout…** (your local projects of the same
-repository first, then **Choose folder…**); once linked it shows the checkout's branch, and its
-menu shows the path with **Unlink**. A different repository is refused, and so is a folder that is
-not the checkout of a local project you trust: add it as a project and trust it first. Your agents
-then read the linked checkout as their read-only code; without a link they read no code. They stop
-when that project is no longer trusted or is closed, as for the project itself. The state is read off
-the agent lanes, at most every 10 seconds and after file changes.
+project's specification roots, so editing specification files never warns.
+
+**Your checkout of a joined specification.** A guest's checkout is found by repository identity:
+when exactly one trusted local project has the host's repository, the app links it by itself and
+your agents read it as their read-only code. The navigator footer shows its branch (or `Detached ·
+abc1234`), and its menu shows the folder, **Use ‹project›** for your other checkouts of the same
+repository, and **Add your checkout…**. Without one the footer says why and offers the fix: **No
+checkout** (**Add your checkout…** opens Add project), **Checkout not trusted** (**Trust
+‹project›**), or **Choose checkout** when several trusted projects qualify. A folder of another
+repository, or one that is not a trusted local project, is never linked. Without a checkout your
+agents read no code. They stop when that project is no longer trusted or is closed, as for the
+project itself. The state is read off the agent lanes, at most every 10 seconds and after file
+changes; nothing runs Git when a menu opens.
+
+**Your copy of the shared specification is read only.** When your checkout also holds the host's
+specification folder (a local specification with the same folder name inside the linked checkout),
+that local copy shows **Read only** in the document bar, with a tooltip naming the host. Its agent
+edits are unavailable ("This copy of a shared specification is read only") and accepting or
+applying a suggestion there is refused: suggest the change in the shared specification instead. Git
+operations and edits outside Peer Spec are not blocked.
+
+**Match another person's version.** On a guest whose commit differs from the host's, the
+Different code warning has a **Match ‹host›'s version** split button; its arrow lists every way.
+Each other person's row whose branch or commit is known also has a **…** menu at its end (shown on
+hover and keyboard focus; a right-click on the row opens it too), and their avatar's popover has the
+same menu beside the name. The ways, in order:
+
+- **Use your worktree ‹name›**: a worktree of yours already on their commit, or one that has their
+  branch checked out (then moved forward to their commit). It is opened as a project when it is not
+  one yet; on a guest it becomes the checkout your agents read.
+- **Switch to ‹branch›**: switches your current checkout. **Update your ‹branch›** instead when you
+  are on a branch of their branch's name: it moves it forward to their commit (never a merge; a
+  branch with commits of its own is refused).
+- **Open ‹branch› in new worktree** (or **Open ‹commit› in new worktree** for a detached HEAD):
+  never touches your current checkout. It creates a worktree on the branch at their commit, or a
+  detached copy when that branch name is already taken here, or on the commit itself.
+- **Copy branch name** and **Copy commit hash** (the full hash).
+
+The default is the first available of: an existing worktree; on a guest, Switch or Update when your
+checkout has no uncommitted code changes and no agent is working in it; a new worktree. On the host
+a new worktree is always the default, because the host's branch is what everyone in the shared
+specification reads (Switch says so in its tooltip). Uncommitted changes inside the specification
+folders never decide it: before Git runs, the flow asks which of them would come along. Those whose
+files are the same in both commits come along and the confirmation says so; any that their version
+changes stop the flow ("Your uncommitted changes to ‹file› differ in their version. Commit them
+first, or open their version in a new worktree."). Nothing is stashed, reset or overwritten.
+
+The chosen way runs with progress and **Cancel**. It fetches only when your repository lacks their
+commit or a branch at it and has a remote; when the fetch brings neither it stops with "Their
+branch isn't on the remote. Ask them to push it." (or "Their latest commit isn't on the remote").
+Every stop says what to do, and one that a new worktree avoids offers **Open in new worktree**.
+When it succeeds the warning becomes "You're on feature/x, same as Ana." (with "in a worktree" and
+**Show worktree** for a worktree) and **Switch back**, which switches back to your previous branch
+or, on a guest that moved to a worktree, makes the previous checkout the one your agents read again.
+
+Before anything runs, the menu says what cannot work: no checkout (with the fix, as in the
+navigator footer), their commit missing from a repository with no remote, or a detached commit your
+repository lacks. Whether their branch was on the remote is known from your last fetch, without
+network: when it was not, the ways say "Their branch may not be pushed yet" and still try. Opening
+or reading the menu never runs Git or touches the network. When the host shares no repository the
+menu says so.
 
 The interface holds no sharing rules: roles, access, codes, presence, code context and message
 states are the core's. The title bar reports the file you have open so the others' avatars can
@@ -132,10 +190,12 @@ show it.
 Validation: from `desktop/`, `npx vitest run src/features/collaboration src/features/settings
 src/features/discussions`; `pwsh scripts/test-core.ps1 -p peer-spec-desktop --lib` (commands and
 bindings); code context: `pwsh scripts/test-core.ps1 -p peer-spec-core collaboration repository
-storage`; agent edits with entry kinds: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib --
-collaboration::hosting collaboration::replica`; on screen, after `pwsh scripts/run-desktop.ps1 -BuildOnly`, `node scripts/e2e/run.mjs
-share share-join` (the second needs two apps on one computer and the host's listener allowed by
-the firewall).
+storage`; your checkout, matching and the read-only copy: `pwsh scripts/test-core.ps1 -p
+peer-spec-core --lib -- local_code code_context checkout repository collaboration::replica
+collaboration::hosting review` and, from `desktop/`, `npx vitest run src/features/collaboration
+src/features/repositories`; on screen, after `pwsh scripts/run-desktop.ps1 -BuildOnly`, `node
+scripts/e2e/run.mjs share share-join match-version` (the last two need two apps on one computer and
+the host's listener allowed by the firewall).
 
 Validation of the settings switch: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- storage collaboration change_feed
 wire`; `pwsh scripts/test-core.ps1 -p peer-spec-core --test baseline_store`; in `desktop/`,
