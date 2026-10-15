@@ -720,6 +720,8 @@ fn schema_14_store_upgrades_owner_columns_preserving_rows_ordinals_and_triggers(
             "agent_workspaces_specification",
             "sqlite_autoindex_message_agent_outcomes_1",
             "message_agent_outcome_message_deleted",
+            "sqlite_autoindex_agent_request_auto_start_failures_1",
+            "agent_request_auto_start_failure_message_deleted",
         ]
         .map(str::to_owned),
     );
@@ -2377,4 +2379,107 @@ fn schema_30_upgrade_keeps_rows_and_asks_each_time() {
     );
     drop(store);
     assert_eq!(inspect_for(&scratch.0, 30).unwrap(), StoreGeneration::Newer);
+}
+
+/// A populated store at schema 31: the schema 28 data upgraded by the addressed agent,
+/// visibility and agent request steps, with one owner's outcome and "Without asking".
+fn populated_schema_31(scratch: &Scratch) {
+    populated_schema_28(scratch);
+    let db = database(&scratch.0);
+    db.execute_batch("PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;")
+        .unwrap();
+    for version in 28..31 {
+        (UPGRADES[(version - BASELINE_VERSION) as usize].apply)(&db).unwrap();
+    }
+    db.execute_batch(
+        "INSERT INTO message_agent_outcomes(message_id,agent_owner,outcome) VALUES('m3','self','declined');
+         UPDATE agent_talk_settings SET policy='without_asking';
+         PRAGMA user_version=31; COMMIT; PRAGMA foreign_keys=ON;",
+    )
+    .unwrap();
+}
+
+fn agent_request_rows(db: &Connection) -> (Vec<String>, String) {
+    let outcomes = db
+        .prepare(
+            "SELECT json_array(message_id,agent_owner,outcome) FROM message_agent_outcomes
+             ORDER BY message_id",
+        )
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let policy = db
+        .query_row("SELECT policy FROM agent_talk_settings", [], |r| r.get(0))
+        .unwrap();
+    (outcomes, policy)
+}
+
+/// Schema 32 adds the record of requests your agent could not start without asking: every
+/// existing row (outcomes and the policy included) is kept, the new table starts empty, a
+/// failure goes with its message, and a schema 31 build refuses the upgraded store as newer.
+#[test]
+fn schema_31_upgrade_keeps_rows_and_records_no_failed_start() {
+    let scratch = Scratch::new("auto-start-failure-upgrade");
+    populated_schema_31(&scratch);
+    let (owned, requests) = {
+        let db = database(&scratch.0);
+        (owned_rows(&db), agent_request_rows(&db))
+    };
+    let store = scratch.open().unwrap();
+    let db = &store.connection;
+    assert_eq!(
+        db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
+            .unwrap(),
+        SCHEMA_VERSION
+    );
+    assert_eq!(owned_rows(db), owned);
+    assert_eq!(agent_request_rows(db), requests);
+    let failures = |db: &Connection| -> i64 {
+        db.query_row(
+            "SELECT COUNT(*) FROM agent_request_auto_start_failures",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    assert_eq!(failures(db), 0);
+    db.execute(
+        "INSERT INTO agent_request_auto_start_failures(message_id,error_code) VALUES('m2','unavailable')",
+        [],
+    )
+    .unwrap();
+    db.execute_batch(
+        "DELETE FROM message_versions WHERE message_id='m2'; DELETE FROM messages WHERE id='m2';",
+    )
+    .unwrap();
+    assert_eq!(failures(db), 0, "a failure goes with its message");
+    drop(store);
+    assert_eq!(inspect_for(&scratch.0, 31).unwrap(), StoreGeneration::Newer);
+}
+
+#[test]
+fn a_failed_schema_32_upgrade_leaves_the_schema_31_store_unmodified() {
+    let scratch = Scratch::new("auto-start-failure-rollback");
+    populated_schema_31(&scratch);
+    let db = database(&scratch.0);
+    // The step fails at its trigger, after its table was created.
+    db.execute_batch(
+        "CREATE TRIGGER agent_request_auto_start_failure_message_deleted AFTER INSERT ON projects
+         BEGIN SELECT 1; END;",
+    )
+    .unwrap();
+    let schema = schema_entries(&db);
+    let rows = (owned_rows(&db), agent_request_rows(&db));
+    drop(db);
+    assert!(scratch.open().is_err());
+    let db = database(&scratch.0);
+    assert_eq!(schema_entries(&db), schema);
+    assert_eq!((owned_rows(&db), agent_request_rows(&db)), rows);
+    assert_eq!(
+        db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
+            .unwrap(),
+        31
+    );
 }

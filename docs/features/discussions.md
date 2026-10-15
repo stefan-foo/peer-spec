@@ -186,7 +186,10 @@ On the owner's computer, **Let others talk to my agent** decides what happens:
   runs until the owner approves. Everyone else sees "Waiting for ‹Owner›" where the answer will
   appear, and "Declined" if the owner declines.
 - **Without asking**: the owner's agent starts on the message when it arrives, with the owner's
-  model choice for that discussion.
+  model choice for that discussion. If the agent cannot start (for example, no model is set up),
+  the request waits with Approve and Decline as with "Ask me each time" and is not started
+  automatically again, also not after a restart; Approve starts it once the cause is fixed.
+  This is kept in the schema 32 store, which older builds cannot open.
 
 While the owner's agent is cooking in that discussion, an approved request, or one that runs without
 asking, waits as a follow-up ("From ‹Name›: …") and runs after the current turn; it never steers by

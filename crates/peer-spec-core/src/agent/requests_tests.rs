@@ -504,3 +504,79 @@ fn steering_an_unsteerable_turn_keeps_the_message_as_a_follow_up() {
         None
     );
 }
+
+/// The recorded failed automatic starts, as message and error code.
+fn auto_start_failures(app: &Workbench) -> Vec<(String, String)> {
+    app.core
+        .reads()
+        .unwrap()
+        .prepare("SELECT message_id,error_code FROM agent_request_auto_start_failures")
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+/// With "Without asking", a request whose start fails is recorded once and not started again
+/// automatically, even after the cause is gone; it stays pending and needs the owner, whose
+/// Approve still starts it.
+#[test]
+fn a_request_that_could_not_start_without_asking_is_not_started_again() {
+    let fixture = ProposalFixture::new();
+    // No agent is configured, so the automatic start fails.
+    let app = fixture.app();
+    let ana = ana(&app);
+    app.set_agent_talk_policy(crate::conversations::AgentTalkPolicy::WithoutAsking)
+        .unwrap();
+    let conversation = discussion(&app, &fixture.specification_id);
+    let own = PersonId::own();
+    let message = received(
+        &app,
+        &conversation,
+        &ana,
+        "Explain",
+        Some((AddressedAction::Ask, &own)),
+    );
+    let before = runs(&app);
+    app.answer_agent_requests_without_asking(&fixture.specification_id);
+    let failures = auto_start_failures(&app);
+    assert_eq!(
+        failures
+            .iter()
+            .map(|(id, _)| id.as_str())
+            .collect::<Vec<_>>(),
+        [message.as_str()]
+    );
+
+    // The cause is gone, yet the next pass does not start it again.
+    configure(&fixture);
+    app.answer_agent_requests_without_asking(&fixture.specification_id);
+    assert_eq!(runs(&app), before);
+    assert_eq!(auto_start_failures(&app), failures);
+    assert_eq!(
+        request_state(&app, &conversation, &message),
+        Some(AgentRequestState::Waiting)
+    );
+    assert_eq!(
+        attention(&app, &fixture.specification_id, &conversation),
+        Some(DiscussionAttention::AgentRequest)
+    );
+
+    let receipt = app.approve_agent_request(&message).unwrap();
+    let AgentRequestReceipt::Acted {
+        action: SubmitAction::TurnStarted { run_id },
+    } = receipt
+    else {
+        panic!("approving starts a turn: {receipt:?}");
+    };
+    assert_eq!(
+        request_state(&app, &conversation, &message),
+        Some(AgentRequestState::Approved)
+    );
+    await_terminal(&app, &run_id);
+    assert!(
+        app.wait_for_agents_to_stop(Duration::from_secs(10))
+            .unwrap()
+    );
+}

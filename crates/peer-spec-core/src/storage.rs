@@ -139,6 +139,12 @@ const UPGRADES: &[Upgrade] = &[
         apply: crate::conversations::upgrade_to_31,
         rebuilds_tables: false,
     },
+    // The requests your agent could not start without asking, so they are not retried
+    // automatically; a new table only. A schema 31 build refuses the upgraded store.
+    Upgrade {
+        apply: crate::conversations::upgrade_to_32,
+        rebuilds_tables: false,
+    },
 ];
 /// The schema this build writes. A store above it is refused as newer, unmodified.
 pub(crate) const SCHEMA_VERSION: i64 = BASELINE_VERSION + UPGRADES.len() as i64;
