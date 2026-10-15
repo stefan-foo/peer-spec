@@ -650,6 +650,15 @@ button.thread-participant {
   min-height: 0;
 }
 
+/*
+ * A transcript keeps no empty scroll bar strip, so its messages line up with the composer and the
+ * bar at both edges; a thin bar appears only once it scrolls (bubbles reflow, nothing is lost).
+ */
+.discussion-transcript-area .content-surface-scroller {
+  scrollbar-width: thin;
+  scrollbar-gutter: auto;
+}
+
 /* No messages: the (hidden) frame stays loaded without taking space. */
 .discussion-transcript-area[data-empty] {
   flex: 0 0 0;
