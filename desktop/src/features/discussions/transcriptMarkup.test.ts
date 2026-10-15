@@ -147,7 +147,7 @@ describe("transcriptMarkup", () => {
       new Map(),
       false,
       {
-        waiting: null,
+        working: null,
         reasoning: new Map([
           ["mine", "high"],
           ["theirs", "low"],
@@ -179,7 +179,7 @@ describe("transcriptMarkup in a shared specification", () => {
   const articles = (markup: string): string[] => markup.match(/<article [\s\S]*?<\/article>/g) ?? [];
   const render = (messages: Message[], work = new Map<string, ReturnType<typeof workLineModel>>()) =>
     transcriptMarkup(messages, work, new Map(), true, {
-      waiting: null,
+      working: null,
       ownPin,
     });
 
@@ -244,7 +244,7 @@ describe("transcriptMarkup in a shared specification", () => {
     expect(grouped).toEqual([false, true, false, false, false]);
   });
 
-  it("opens your own agent's work to its reasoning and gives another agent's as a duration, SCN-341", () => {
+  it("folds a settled turn's duration into the name line, which toggles its steps, SCN-341", () => {
     const steps = [
       {
         kind: "ReasoningSummary" as const,
@@ -258,34 +258,34 @@ describe("transcriptMarkup in a shared specification", () => {
         label: "cat a.md",
         detail: null,
         started_at: "2026-10-05T10:00:03.000Z",
-        ended_at: "2026-10-05T10:00:06.000Z",
-      },
-      {
-        kind: "Command" as const,
-        label: "cat b.md",
-        detail: null,
-        started_at: "2026-10-05T10:00:06.000Z",
-        ended_at: "2026-10-05T10:00:09.000Z",
+        ended_at: "2026-10-05T10:01:12.000Z",
       },
     ];
     const model = workLineModel("Completed", steps, Date.now());
     const [own, other] = articles(
       render(
         [message({ id: "own", author: provider }), message({ id: "other", person: jana, author: provider })],
-        new Map([
-          ["own", model],
-          ["other", model],
-        ]),
+        new Map([["own", model]]),
       ),
     ) as [string, string];
-    expect(own).toContain("Worked for 9 s · 2 commands");
-    expect(own).toContain('<details class="discussion-work-line"');
+    expect(own).toContain('<span class="discussion-message-meta discussion-work-toggle">gpt · 1m 12s</span>');
+    expect(own).toContain('<div class="discussion-work" id="work-own"><ol class="discussion-work-steps">');
     expect(own).toContain("Found the list in REQ-012");
-    expect(other).toContain('<p class="discussion-worked">Worked for 9 s</p>');
-    expect(other).not.toContain("commands");
-    expect(other).not.toContain("<details");
-    expect(other).not.toContain("Found the list in REQ-012");
-    expect(other).not.toContain("cat a.md");
+    expect(own).not.toContain("Worked for");
+    expect(own).not.toContain("Cooking");
+    // Another person's agent has no run here, so no steps: its name line is the plain model.
+    expect(other).toContain('<span class="discussion-message-meta">gpt</span>');
+    expect(other).not.toContain("discussion-work");
+  });
+
+  it("keeps a settled turn without a reported duration to the model", () => {
+    const model = workLineModel(
+      "Completed",
+      [{ kind: "Command" as const, label: "ls", detail: null, started_at: null, ended_at: null }],
+      Date.now(),
+    );
+    const [own] = articles(render([message({ id: "own", author: provider })], new Map([["own", model]])));
+    expect(own).toContain('<span class="discussion-message-meta discussion-work-toggle">gpt</span>');
   });
 
   it("keeps a message the host has not confirmed marked next to its author", () => {
@@ -342,7 +342,7 @@ describe("markers of messages to an agent (SPEC-018 §4.4)", () => {
       new Map(),
       new Map(),
       false,
-      { waiting: null },
+      { working: null },
     );
     expect(markup).toContain('<span class="discussion-addressed">Asked agent</span></header>');
     expect(markup).toContain('<span class="discussion-addressed">Asked agent for edit</span></header>');
@@ -364,16 +364,34 @@ describe("markers of messages to an agent (SPEC-018 §4.4)", () => {
     expect(markup).toContain('<span class="discussion-addressed">Asked agent</span></header>');
   });
 
-  it("shows the waiting line where the answer will appear while your agent works (SCN-370)", () => {
-    const markup = transcriptMarkup([message({})], new Map(), new Map(), false, {
-      waiting: { elapsed: "0:12" },
+  it("shows the running line under the agent's name where the answer will appear (SCN-370)", () => {
+    const steps = [
+      {
+        kind: "Command" as const,
+        label: "cat a.md",
+        detail: null,
+        started_at: "2026-10-05T10:00:00.000Z",
+        ended_at: null,
+      },
+    ];
+    const working = {
+      runId: "run-1",
+      work: workLineModel("Running", steps, Date.parse("2026-10-05T10:00:42Z")),
+    };
+    const markup = transcriptMarkup([message({})], new Map(), new Map(), false, { working });
+    expect(markup).toContain("<header><strong>Agent</strong></header>");
+    expect(markup).toContain(
+      '<p class="discussion-work-summary"><span class="discussion-work-toggle"><span class="discussion-work-label">Cooking…</span> ' +
+        '<time class="discussion-work-clock" datetime="2026-10-05T10:00:00.000Z" aria-hidden="true"></time></span>',
+    );
+    expect(markup).toContain('<span class="visually-hidden" role="status">The agent is cooking</span>');
+    expect(markup).toContain('<div class="discussion-work is-running" id="work-run-1">');
+    expect(markup).toContain("cat a.md");
+    // No step has begun yet: the line has no clock to count from.
+    const early = transcriptMarkup([message({})], new Map(), new Map(), false, {
+      working: { runId: "run-1", work: workLineModel("Preparing", null, 0) },
     });
-    expect(
-      markup.endsWith('<p class="discussion-waiting" role="status">The agent is working… 0:12</p></section>'),
-    ).toBe(true);
-    const unreported = transcriptMarkup([message({})], new Map(), new Map(), false, {
-      waiting: { elapsed: null },
-    });
-    expect(unreported).toContain(">The agent is working…</p>");
+    expect(early).toContain("Cooking…");
+    expect(early).not.toContain("discussion-work-clock");
   });
 });

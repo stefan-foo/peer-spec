@@ -10,9 +10,9 @@ import { isActiveStatus } from "../agent/runPresentation";
 
 /**
  * The work lines of a transcript's agent answers. Local answers use their run identity as message
- * identity (core output commit); peers have no local run. `waiting` is the work of your agent's
- * turn in progress that has not answered yet (no message has its run's identity), for the line
- * where its answer will appear (SPEC-018 REQ-114.7); `null` when none is. `reasoning` is the
+ * identity (core output commit); peers have no local run. `working` is your agent's turn in
+ * progress that has not answered yet (no message has its run's identity), shown as the message its
+ * answer will become (SPEC-018 REQ-114.7); `null` when none is. `reasoning` is the
  * reasoning level of each of your own agent's answers, by message identity (REQ-113.3).
  */
 export function useTranscriptWork(conversationId: string | null, messages: readonly Message[] | undefined) {
@@ -22,7 +22,7 @@ export function useTranscriptWork(conversationId: string | null, messages: reado
     id: string;
     work: ReadonlyMap<string, WorkLineModel>;
     reasoning: ReadonlyMap<string, string>;
-    waiting: WorkLineModel | null;
+    working: { runId: string; work: WorkLineModel } | null;
     failure: string | null;
   } | null>(null);
   const refresh = useCoalescedRead(conversationId, entityKeys.conversation, async (id, current) => {
@@ -44,10 +44,13 @@ export function useTranscriptWork(conversationId: string | null, messages: reado
       );
       const answered = new Set((messages ?? []).map((message) => message.id));
       const running = batch.find((run) => isActiveStatus(run.status) && !answered.has(run.run_id));
-      const waiting = running === undefined ? null : workLineModel(running.status, running.steps, Date.now());
+      const working =
+        running === undefined
+          ? null
+          : { runId: running.run_id, work: workLineModel(running.status, running.steps, Date.now()) };
       if (current()) {
         runs.current = { id, ids: new Set(byRun.keys()) };
-        setState({ id, work: new Map(entries), reasoning, waiting, failure: null });
+        setState({ id, work: new Map(entries), reasoning, working, failure: null });
       }
     } catch (error: unknown) {
       if (current())
@@ -55,7 +58,7 @@ export function useTranscriptWork(conversationId: string | null, messages: reado
           id,
           work: new Map(),
           reasoning: new Map(),
-          waiting: null,
+          working: null,
           failure: describeFailure(error),
         });
     }

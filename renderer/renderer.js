@@ -638,6 +638,77 @@
     });
   }
 
+  // --- Agent work -----------------------------------------------------------------------------------------------
+  // An agent's work steps (`.discussion-work`, emitted with the steps hidden) are opened by a control the renderer
+  // makes of text the host emitted, because content carries no buttons: the line "Cooking… 0:42" while the turn runs,
+  // the model line of the answer once it has settled. The container's id names its message; the ones the person
+  // opened stay open across renders until another document is shown. The running clock counts from the instant in
+  // its `datetime`, so the host does not render again for it.
+  const openedWork = new Set();
+  let workClockTimer = null;
+
+  function workClockText(milliseconds) {
+    const seconds = Math.floor(Math.max(0, milliseconds) / 1000);
+    return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+  }
+
+  // Ticks once a second while a clock is shown; the timer stops itself when the last one is gone.
+  function updateWorkClocks(root) {
+    const clocks = root.querySelectorAll("time.discussion-work-clock");
+    clocks.forEach(clock => {
+      const start = Date.parse(clock.getAttribute("datetime") ?? "");
+      if (Number.isFinite(start)) clock.textContent = workClockText(Date.now() - start);
+    });
+    if (clocks.length > 0 && workClockTimer === null) {
+      workClockTimer = setInterval(() => updateWorkClocks(documentRoot), 1000);
+    } else if (clocks.length === 0 && workClockTimer !== null) {
+      clearInterval(workClockTimer);
+      workClockTimer = null;
+    }
+  }
+
+  function showWorkOpen(toggle, work, open) {
+    work.classList.toggle("is-expanded", open);
+    toggle.setAttribute("aria-expanded", String(open));
+  }
+
+  function installWorkToggles(root) {
+    root.querySelectorAll(":scope > .discussion-transcript > article.discussion-message").forEach(message => {
+      const work = message.querySelector(":scope > .discussion-bubble > .discussion-message-body > .discussion-work");
+      if (!work) return;
+      const toggle = work.querySelector(":scope > .discussion-work-summary > .discussion-work-toggle")
+        ?? message.querySelector(":scope > .discussion-bubble > header > .discussion-work-toggle");
+      if (!toggle) return;
+      toggle.peerSpecWork = work;
+      toggle.setAttribute("role", "button");
+      toggle.tabIndex = 0;
+      showWorkOpen(toggle, work, openedWork.has(work.id));
+    });
+    updateWorkClocks(root);
+  }
+
+  function toggleWork(toggle) {
+    const work = toggle.peerSpecWork;
+    if (!work) return;
+    const open = !work.classList.contains("is-expanded");
+    showWorkOpen(toggle, work, open);
+    if (open) openedWork.add(work.id);
+    else openedWork.delete(work.id);
+  }
+
+  const workToggleOf = event => event.target instanceof Element ? event.target.closest(".discussion-work-toggle") : null;
+  documentRoot.addEventListener("click", event => {
+    const toggle = workToggleOf(event);
+    if (toggle) toggleWork(toggle);
+  });
+  documentRoot.addEventListener("keydown", event => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    const toggle = workToggleOf(event);
+    if (!toggle) return;
+    event.preventDefault();
+    toggleWork(toggle);
+  });
+
   // A message's time in its hover row reads relative to now ("5 minutes ago"); the host gives the instant
   // (`datetime`) and the full date and time (`title`). The words are drawn when the row shows (the pointer enters the
   // message or focus moves into it), so they stay current while the transcript stays open without rendering it
@@ -732,6 +803,8 @@
     await renderDiagramsIn(stage, generation, pendingViewports, new Set());
     if (generation !== renderGeneration) return { generation, superseded: true };
     installCopyControls(stage);
+    if (nextSourceGeneration !== sourceGeneration) openedWork.clear();
+    installWorkToggles(stage);
     refreshRevealedMessageTime(stage);
     const retainedView = retainsSelection ? captureReadingState() : null;
     const retainedPosition = preservePosition && renderedMarkup !== null ? captureRefreshPosition() : null;

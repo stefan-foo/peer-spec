@@ -27,7 +27,7 @@ describe("provider work line", () => {
       ],
       Date.parse(end),
     );
-    expect(model.summary).toBe("Worked for 1 min 12 s · 4 files · 2 commands · 1 edit");
+    expect(model.summary).toBe("Worked for 1m 12s · 4 files · 2 commands · 1 edit");
     expect(model.active).toBe(false);
   });
   it("states what a settled run did not report and never reads it as a clean success", () => {

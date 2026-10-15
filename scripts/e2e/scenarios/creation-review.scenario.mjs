@@ -122,26 +122,31 @@ export async function run(app) {
   // Adding a project shows its page. The first proposal is rejected: nothing is written, the
   // card stays as read-only history and the review offers no decision.
   await askForSpecification(window, REQUEST, async () => {
-    await window.waitUntil("SCN-301 live work steps and elapsed time", () => window.evaluate(`(() => {
-      const work = document.querySelector(${JSON.stringify(`${THREAD} .agent-work-line details`)});
-      const summary = work?.querySelector('summary')?.textContent ?? '';
-      const live = work?.querySelector('li[data-live]')?.textContent ?? '';
-      // Prototype workBlock: a running line reads "Working · 0:05" and lists the step the agent is on.
-      return work?.open === true && /^Working · \\d+:\\d{2}$/.test(summary) && live.includes('fixture reported command');
+    const frame = `${THREAD} iframe.content-surface-frame`;
+    // The running line sits under the agent's name: "Cooking… 0:05", folded, with a ticking clock.
+    await window.waitUntil("SCN-301 the running line and its elapsed time", () => window.evaluateInFrame(frame, `(() => {
+      const toggle = document.querySelector('.discussion-work.is-running .discussion-work-toggle');
+      return toggle !== null && toggle.getAttribute('aria-expanded') === 'false' && /^Cooking… \d+:\d{2}$/.test(toggle.textContent);
     })()`));
-    await window.screenshot("00-live-agent-work");
+    await window.screenshot("00-live-agent-work-collapsed");
+    await window.evaluateInFrame(frame, `document.querySelector('.discussion-work-toggle').click()`);
+    await window.waitUntil("SCN-301 live work steps", () => window.evaluateInFrame(frame, `(() => {
+      const work = document.querySelector('.discussion-work.is-running');
+      return work?.classList.contains('is-expanded') === true && work.querySelector('li:last-child')?.textContent.includes('fixture reported command');
+    })()`));
+    await window.screenshot("00-live-agent-work-expanded");
     writeFileSync(releaseFile, "release");
   });
-  // SCN-301: the committed answer starts with a collapsed summary of reported work only.
-  await window.waitUntil("the agent reply's work summary", () => window.evaluateInFrame(
-    `${THREAD} iframe.content-surface-frame`, `(() => {
-      const work = document.querySelector('.discussion-work-line');
-      return work !== null && !work.open && work.querySelector('summary').textContent.includes('1 command');
-    })()`));
-  const reportedWork = await window.evaluateInFrame(`${THREAD} iframe.content-surface-frame`, `(() => {
-    const work = document.querySelector('.discussion-work-line');
-    work.open = true;
-    return work.textContent;
+  // SCN-301: the committed answer carries its duration in the name line, with the steps folded.
+  const frame = `${THREAD} iframe.content-surface-frame`;
+  await window.waitUntil("the agent reply's work duration", () => window.evaluateInFrame(frame, `(() => {
+    const toggle = document.querySelector('header > .discussion-work-toggle');
+    return toggle !== null && /· \d+(m \d+)?s$/.test(toggle.textContent) && toggle.getAttribute('aria-expanded') === 'false';
+  })()`));
+  await window.screenshot("00-finished-agent-work");
+  const reportedWork = await window.evaluateInFrame(frame, `(() => {
+    document.querySelector('header > .discussion-work-toggle').click();
+    return document.querySelector('.discussion-work-steps').textContent;
   })()`);
   if (!reportedWork.includes("fixture reported command") || reportedWork.includes("1 edit")) {
     throw new StepFailure(`SCN-301 reported work: ${JSON.stringify(reportedWork)}`);

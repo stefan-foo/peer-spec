@@ -243,7 +243,7 @@ export function DiscussionThread({
   );
   const workLines = work?.work;
   const reasoning = work?.reasoning;
-  const waiting = work?.waiting ?? null;
+  const working = work?.working ?? null;
   const content = useMemo(
     () =>
       selectedId === null || messages === undefined || messages.length === 0
@@ -251,12 +251,12 @@ export function DiscussionThread({
         : {
             document: transcriptKey(selectedId),
             markup: transcriptMarkup(messages, workLines, proposals.messageSpans, shared, {
-              waiting: waiting === null ? null : { elapsed: waiting.elapsed },
+              working,
               reasoning,
               ownPin,
             }),
           },
-    [selectedId, messages, workLines, reasoning, waiting, proposals.messageSpans, shared, ownPin],
+    [selectedId, messages, workLines, reasoning, working, proposals.messageSpans, shared, ownPin],
   );
   // The person's own messages the host refused, each offered again under the transcript.
   const unsent = useMemo(() => (messages === undefined ? [] : unsentMessages(messages)), [messages]);

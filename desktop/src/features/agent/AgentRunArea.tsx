@@ -18,7 +18,6 @@ import {
 import { useRunContainment, useRunOutcome } from "./useRunData";
 
 import "./agent.css";
-import { WorkLine } from "./WorkLine";
 import { WorkspaceResult } from "./WorkspaceResult";
 
 /** The tallest the streamed provisional answer grows before it scrolls (`agent.md` §5). */
@@ -92,10 +91,8 @@ export function AgentRunArea({
               />
             </div>
           )}
-          <WorkLine run={shown} />
           <WorkspaceResult run={shown} />
-          {/* While the turn runs the work line carries the interim text as its newest row. */}
-          {!active && shown.provisional_text !== "" && shown.status !== "Completed" && (
+          {shown.provisional_text !== "" && shown.status !== "Completed" && (
             <ProvisionalText text={shown.provisional_text} />
           )}
           <RunFailure run={shown} />
