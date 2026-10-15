@@ -15,6 +15,9 @@ const mocks = vi.hoisted(() => ({
   read: vi.fn(),
   register: vi.fn().mockResolvedValue(undefined),
   openReference: vi.fn(),
+  openExternalLink: vi.fn(),
+  list: vi.fn(),
+  openDocumentExternally: vi.fn(),
   surface: vi.fn(),
   defaults: vi.fn(),
   resolve: vi.fn(),
@@ -52,9 +55,13 @@ vi.mock("../../ipc/documents", () => ({
   readDocument: mocks.read,
   setOpenDocuments: mocks.register,
   describeImage: vi.fn(),
-  listDocuments: vi.fn(),
+  listDocuments: mocks.list,
 }));
-vi.mock("../../ipc/references", () => ({ openReference: mocks.openReference }));
+vi.mock("../../ipc/references", () => ({
+  openReference: mocks.openReference,
+  openExternalLink: mocks.openExternalLink,
+  openDocumentExternally: mocks.openDocumentExternally,
+}));
 vi.mock("./ContentSurface", () => ({
   ContentSurface: (props: unknown) => {
     mocks.surface(props);
@@ -260,6 +267,126 @@ describe("reader file citations", () => {
       { Specification: { specification_id: "s1" } },
       "/other/private.rs#L1",
     );
+    view.unmount();
+  });
+});
+
+describe("reader document links", () => {
+  it("opens a Markdown document in the reader at its heading and any other file in an external application", async () => {
+    mocks.read.mockResolvedValue(snapshot("r1"));
+    mocks.list.mockResolvedValue([
+      { relative_path: "tasks.md", title: "tasks.md", kind: "Markdown", size: 10 },
+      { relative_path: "adrs/ADR-001.md", title: "ADR-001.md", kind: "Markdown", size: 10 },
+      { relative_path: "diagrams/flow.png", title: "flow.png", kind: "Image", size: 10 },
+    ]);
+    mocks.openDocumentExternally.mockResolvedValue({ OpenInEditor: { path: "C:/spec/diagrams/flow.png", line: 1 } });
+    const onOpenDocument = vi.fn();
+    const view = mount(
+      h(
+        OpenDocumentsProvider,
+        null,
+        h(DocumentReader, {
+          specification,
+          document: { relative_path: "tasks.md", title: "tasks.md", kind: "Markdown", size: 10 },
+          onOpenDocument,
+        }),
+      ),
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const follow = (path: string, fragment: string | null) => {
+      const surface = mocks.surface.mock.calls.at(-1)?.[0] as {
+        onOpenDocument: (path: string, fragment: string | null) => void;
+      };
+      surface.onOpenDocument(path, fragment);
+    };
+    await act(async () => {
+      follow("adrs/ADR-001.md", "md-decision");
+      await Promise.resolve();
+    });
+    expect(onOpenDocument).toHaveBeenLastCalledWith("s1", "adrs/ADR-001.md");
+    expect(mocks.surface.mock.calls.at(-1)?.[0]).toMatchObject({
+      reveal: { path: "adrs/ADR-001.md", anchor: "md-decision" },
+    });
+    expect(mocks.openDocumentExternally).not.toHaveBeenCalled();
+
+    onOpenDocument.mockClear();
+    await act(async () => {
+      follow("diagrams/flow.png", null);
+      await Promise.resolve();
+    });
+    expect(mocks.openDocumentExternally).toHaveBeenLastCalledWith("s1", "diagrams/flow.png", false);
+    expect(onOpenDocument).not.toHaveBeenCalled();
+    view.unmount();
+  });
+});
+
+describe("reader links opened outside the reader", () => {
+  it("opens web links through the host and documents or outside files in an external application", async () => {
+    mocks.read.mockResolvedValue(snapshot("r1"));
+    mocks.openExternalLink.mockResolvedValue(undefined);
+    mocks.openDocumentExternally.mockResolvedValue({ OpenInEditor: { path: "C:/spec/design.md", line: 1 } });
+    const view = mount(
+      h(
+        OpenDocumentsProvider,
+        null,
+        h(DocumentReader, {
+          specification,
+          document: { relative_path: "tasks.md", title: "tasks.md", kind: "Markdown", size: 10 },
+          onOpenDocument: vi.fn(),
+        }),
+      ),
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const surface = () =>
+      mocks.surface.mock.calls.at(-1)?.[0] as {
+        onOpenExternalLink: (url: string) => void;
+        onOpenLinkExternally: (link: unknown) => void;
+      };
+    await act(async () => {
+      surface().onOpenExternalLink("https://example.com/a");
+      await Promise.resolve();
+    });
+    expect(mocks.openExternalLink).toHaveBeenLastCalledWith("https://example.com/a");
+
+    await act(async () => {
+      surface().onOpenLinkExternally({ kind: "document", path: "design.md", fragment: "md-goals" });
+      await Promise.resolve();
+    });
+    expect(mocks.openDocumentExternally).toHaveBeenLastCalledWith("s1", "design.md", false);
+
+    // A file outside the specification is resolved by the core, which opens it unless it is a
+    // document of a specification; then that document opens in the external application.
+    mocks.openReference.mockResolvedValueOnce({ OpenInEditor: { path: "/repo/src/A.java", line: 1 } });
+    await act(async () => {
+      surface().onOpenLinkExternally({ kind: "citation", path: "../src/A.java", line: 1 });
+      await Promise.resolve();
+    });
+    expect(mocks.openReference).toHaveBeenLastCalledWith(
+      { Specification: { specification_id: "s1" } },
+      "../src/A.java#L1",
+    );
+    mocks.openDocumentExternally.mockClear();
+    mocks.openReference.mockResolvedValueOnce({
+      Specification: { specification_id: "s2", relative_path: "design.md", revision: "r", start_utf8: 0, end_utf8: 1 },
+    });
+    await act(async () => {
+      surface().onOpenLinkExternally({ kind: "citation", path: "../other/design.md", line: 1 });
+      await Promise.resolve();
+    });
+    await settle();
+    expect(mocks.openDocumentExternally).toHaveBeenLastCalledWith("s2", "design.md", false);
+
+    // A refusal is shown, with the link left unopened.
+    mocks.openExternalLink.mockRejectedValueOnce(new Error("This link cannot be opened: no host."));
+    await act(async () => {
+      surface().onOpenExternalLink("https://");
+      await Promise.resolve();
+    });
+    expect(view.container.textContent).toContain("This link cannot be opened: no host.");
     view.unmount();
   });
 });
