@@ -250,6 +250,7 @@ pub fn run() {
             commands::composer::reference_candidates,
             commands::composer::rank_references,
             commands::composer::locate_references,
+            commands::composer::passage_reference,
             commands::composer::encode_peer_token,
             commands::agent_settings::configure_agent,
             commands::agent_settings::agent_switches,

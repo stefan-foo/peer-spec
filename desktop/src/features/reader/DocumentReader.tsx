@@ -14,6 +14,7 @@ import type {
 } from "../../generated/bindings";
 import { effectiveDiagramRepairDefaults } from "../../ipc/agentSettings";
 import {
+  passageReference,
   readDraftAnchor,
   saveComposerPreferences,
   specificationOwner,
@@ -26,6 +27,7 @@ import { openReference } from "../../ipc/references";
 import { isCollaborating } from "../collaboration/collaborationModel";
 import { useSavedDisplayName, useSharing } from "../collaboration/useSharing";
 import { useComposerRegistry } from "../composer/ComposerSessions";
+import { insertionForReference } from "../composer/mentionProjection";
 import { waitsForPerson } from "../discussions/discussionModel";
 import { useReaderReview } from "../review/useReaderReview";
 import { anchoredSpans, SourceSpanMap } from "./anchoredSpans";
@@ -275,11 +277,13 @@ export function DocumentReader({
       selectAtPassage,
       showDraftInDocument,
       revealed: passageRevealed,
+      insertInOpenComposer,
     },
   } = useDocumentDiscussions();
   const [reattachFailure, setReattachFailure] = useState<string | null>(null);
   const [repairFailure, setRepairFailure] = useState<string | null>(null);
   const [startFailure, setStartFailure] = useState<string | null>(null);
+  const [referenceFailure, setReferenceFailure] = useState<string | null>(null);
   const shownRevision = result?.kind === "text" ? result.snapshot.revision : null;
   const review = useReaderReview(specification.id, path, shownRevision, document.title, onOpenDocument);
   const shownSpans = result?.kind === "text" ? result.snapshot.source_spans : null;
@@ -429,6 +433,24 @@ export function DocumentReader({
       });
     },
     [shownRevision, specification.id, path, beginInlineDraft, openDraft],
+  );
+  // Reference in message (SPEC-018 D19): the core writes the passage's reference and the open
+  // discussion's composer receives it as a chip.
+  const referenceSelection = useCallback(
+    (selection: RenderedSelection) => {
+      if (shownRevision === null) return;
+      setSelection(null);
+      const reference = async () => {
+        const range = await resolveRenderedSelection(specification.id, path, shownRevision, selection);
+        const candidate = await passageReference(specification.id, path, shownRevision, range);
+        await insertInOpenComposer(insertionForReference(candidate));
+        setReferenceFailure(null);
+      };
+      reference().catch((error: unknown) => {
+        setReferenceFailure(describeFailure(error));
+      });
+    },
+    [shownRevision, specification.id, path, insertInOpenComposer],
   );
   // One repair request per saved diagram; another click focuses its retained draft or discussion.
   const repairDrafts = useRef(new Map<string, string>());
@@ -646,6 +668,13 @@ export function DocumentReader({
         onChoose={(chosen) => {
           startNewDiscussion({ mode: chosen, kind: "selection", selection: selected.selection, rect });
         }}
+        onReference={
+          openId === null
+            ? null
+            : () => {
+                referenceSelection(selected.selection);
+              }
+        }
       />
     );
   }, [
@@ -657,6 +686,8 @@ export function DocumentReader({
     selected,
     offersSelection,
     startNewDiscussion,
+    openId,
+    referenceSelection,
   ]);
   // A marker opens its discussion's thread (or unposted composer) in the Discussions panel.
   const openMarker = useCallback(
@@ -806,6 +837,16 @@ export function DocumentReader({
           }}
         >
           {startFailure}
+        </InlineNotice>
+      )}
+      {referenceFailure !== null && (
+        <InlineNotice
+          title="Couldn’t reference the selection"
+          onDismiss={() => {
+            setReferenceFailure(null);
+          }}
+        >
+          {referenceFailure}
         </InlineNotice>
       )}
       {repairFailure !== null && (

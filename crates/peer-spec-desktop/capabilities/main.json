@@ -151,6 +151,7 @@
     "allow-reference-candidates",
     "allow-rank-references",
     "allow-locate-references",
+    "allow-passage-reference",
     "allow-encode-peer-token",
     "allow-configure-agent",
     "allow-agent-switches",

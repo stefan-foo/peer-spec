@@ -14,6 +14,7 @@ describe("messageText", () => {
         {
           kind: "requirement" as const,
           label: "#REQ-012",
+          passage: null,
           start_utf8: start,
           end_utf8: start + reference.length,
           start_utf16: start,

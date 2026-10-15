@@ -9,10 +9,15 @@
 //!   edits and moves that keep the ID;
 //! - `[#Retries](peer-ref:heading/requirements.md#md-retries)`: a heading by its slug anchor
 //!   (`heading_anchor` grammar), which survives edits that keep its title;
-//! - `[#design.md](peer-ref:file/design.md)`: a file of the specification by path.
+//! - `[#design.md](peer-ref:file/design.md)`: a file of the specification by path;
+//! - `[#retries stop on a hard…](peer-ref:passage/design.md?text=…&before=…&after=…)`: a passage
+//!   of a text document by its exact quoted source and a little of the source around it (D19). It
+//!   is self-contained: it is found while the quoted text exists in the document, at the
+//!   occurrence whose surroundings still match when one does (`anchors::locate_quote`).
 //!
-//! Paths and slugs are percent-encoded as skill mention paths are (`skill_mentions::encode_path`).
-//! A target that is gone resolves as [`Resolution::Missing`]; nothing is ever re-pointed.
+//! Paths, slugs and passage parts are percent-encoded as skill mention paths are
+//! (`skill_mentions::encode_path`). A target that is gone resolves as [`Resolution::Missing`];
+//! nothing is ever re-pointed.
 //!
 //! - [`encode`] builds a reference; [`decode`] finds the references of a body (real Markdown links
 //!   outside block quotes; a link with the scheme but an invalid target is ordinary text, because
@@ -51,6 +56,12 @@ const MAXIMUM_WORDS_CHARACTERS: usize = 80;
 const MAXIMUM_CANDIDATES: usize = 2_000;
 /// The most ranked entries one completion query returns.
 const MAXIMUM_RANKED: usize = 50;
+/// The longest passage a reference quotes, in bytes of source.
+pub(crate) const MAXIMUM_PASSAGE_BYTES: usize = 4 * 1024;
+/// The most source a passage reference keeps on each side of its quote, in bytes.
+const PASSAGE_CONTEXT_BYTES: usize = 64;
+/// The most words of a passage its chip shows.
+const PASSAGE_LABEL_WORDS: usize = 5;
 /// The most references of one message the agent receives; later ones are recorded as omitted.
 pub(crate) const MAXIMUM_CAPTURED_REFERENCES: usize = 20;
 /// The most referenced text one message gives the agent, in bytes; a longer text is cut and
@@ -65,6 +76,7 @@ pub enum SpecReferenceKind {
     Requirement,
     Heading,
     File,
+    Passage,
 }
 
 /// The stable target of a reference.
@@ -76,6 +88,14 @@ pub(crate) enum SpecReferenceTarget {
     Heading { path: SpecPath, slug: String },
     /// A file of the specification.
     File(SpecPath),
+    /// A passage of a text document: its exact source and up to [`PASSAGE_CONTEXT_BYTES`] of the
+    /// source before and after it when it was chosen.
+    Passage {
+        path: SpecPath,
+        quote: String,
+        before: String,
+        after: String,
+    },
 }
 
 impl SpecReferenceTarget {
@@ -84,6 +104,7 @@ impl SpecReferenceTarget {
             Self::Requirement(_) => SpecReferenceKind::Requirement,
             Self::Heading { .. } => SpecReferenceKind::Heading,
             Self::File(_) => SpecReferenceKind::File,
+            Self::Passage { .. } => SpecReferenceKind::Passage,
         }
     }
 
@@ -97,6 +118,18 @@ impl SpecReferenceTarget {
                 encode_path(&HeadingAnchor::Slug(slug.clone()).to_string())
             ),
             Self::File(path) => format!("{SCHEME}file/{}", encode_path(path.as_str())),
+            Self::Passage {
+                path,
+                quote,
+                before,
+                after,
+            } => format!(
+                "{SCHEME}passage/{}?text={}&before={}&after={}",
+                encode_path(path.as_str()),
+                encode_path(quote),
+                encode_path(before),
+                encode_path(after)
+            ),
         }
     }
 }
@@ -143,6 +176,29 @@ pub(crate) fn target(destination: &str) -> Option<SpecReferenceTarget> {
         "file" => SpecPath::parse(&decoded(value)?)
             .ok()
             .map(SpecReferenceTarget::File),
+        "passage" => {
+            let (path, parts) = value.split_once('?')?;
+            let mut parts = parts.split('&');
+            let mut part = |name: &str| {
+                let (key, value) = parts.next()?.split_once('=')?;
+                if key == name { decoded(value) } else { None }
+            };
+            let (quote, before, after) = (part("text")?, part("before")?, part("after")?);
+            let valid = parts.next().is_none()
+                && !quote.trim().is_empty()
+                && quote.len() <= MAXIMUM_PASSAGE_BYTES
+                && before.len() <= PASSAGE_CONTEXT_BYTES
+                && after.len() <= PASSAGE_CONTEXT_BYTES;
+            if !valid {
+                return None;
+            }
+            Some(SpecReferenceTarget::Passage {
+                path: SpecPath::parse(&decoded(path)?).ok()?,
+                quote,
+                before,
+                after,
+            })
+        }
         _ => None,
     }
 }
@@ -194,6 +250,8 @@ pub struct LocatedSpecReference {
     pub kind: SpecReferenceKind,
     /// The link's words: the chip's label.
     pub label: String,
+    /// The quoted source of a passage reference (the chip's tooltip); `None` for another kind.
+    pub passage: Option<String>,
     pub start_utf8: u64,
     pub end_utf8: u64,
     pub start_utf16: u64,
@@ -209,6 +267,10 @@ pub fn locate(body: &str) -> Vec<LocatedSpecReference> {
             let start_utf16 = body[..reference.range.start].encode_utf16().count();
             LocatedSpecReference {
                 kind: reference.target.kind(),
+                passage: match &reference.target {
+                    SpecReferenceTarget::Passage { quote, .. } => Some(quote.clone()),
+                    _ => None,
+                },
                 start_utf8: reference.range.start as u64,
                 end_utf8: reference.range.end as u64,
                 start_utf16: start_utf16 as u64,
@@ -431,6 +493,43 @@ impl SpecificationText {
                     text,
                 }
             }
+            SpecReferenceTarget::Passage {
+                path,
+                quote,
+                before,
+                after,
+            } => {
+                let kind = files::kind(path.as_str());
+                if !self.files.contains(path)
+                    || !matches!(kind, DocumentKind::Markdown | DocumentKind::SourceText)
+                {
+                    return Resolution::Missing;
+                }
+                let source = match self.source(path, cancellation) {
+                    Ok(source) => source,
+                    Err(reason) => return Resolution::Unreadable(reason),
+                };
+                let Some(range) = crate::anchors::locate_quote(&source, quote, before, after)
+                else {
+                    return Resolution::Missing;
+                };
+                // The reader opens the passage at the innermost heading that holds it.
+                let start = range.start() as usize;
+                let anchor = if matches!(kind, DocumentKind::Markdown) {
+                    headings(&source)
+                        .into_iter()
+                        .rev()
+                        .find(|heading| heading.section.contains(&start))
+                        .map(|heading| HeadingAnchor::Slug(heading.slug).to_string())
+                } else {
+                    None
+                };
+                Resolution::Found {
+                    path: path.clone(),
+                    anchor,
+                    text: Some(Rc::from(quote.as_str())),
+                }
+            }
         }
     }
 
@@ -485,7 +584,8 @@ impl SpecificationText {
     }
 }
 
-/// One entry of the `#` list: the canonical link to insert, its label and what the row shows.
+/// One entry of the `#` list, or a passage chosen in the reader: the canonical link to insert, its
+/// label and what the row or the chip's tooltip shows.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ReferenceCandidate {
@@ -494,9 +594,9 @@ pub struct ReferenceCandidate {
     pub source: String,
     /// What the chip shows: `#` and the name.
     pub label: String,
-    /// The requirement ID, heading title or file name.
+    /// The requirement ID, heading title, file name or a passage's first words.
     pub name: String,
-    /// The rest of a requirement's title; empty otherwise.
+    /// The rest of a requirement's title or a passage's whole quoted source; empty otherwise.
     pub title: String,
     /// The specification-relative path of the document or file.
     pub path: String,
@@ -534,6 +634,7 @@ pub fn rank<'a>(candidates: &'a [ReferenceCandidate], query: &str) -> Vec<&'a Re
         SpecReferenceKind::Requirement => 0u8,
         SpecReferenceKind::Heading => 1,
         SpecReferenceKind::File => 2,
+        SpecReferenceKind::Passage => 3,
     };
     if query.is_empty() {
         let mut all: Vec<_> = candidates.iter().collect();
@@ -727,7 +828,112 @@ pub(crate) fn capture(
     Ok(result)
 }
 
+/// The chip label of a passage: `#` and its first [`PASSAGE_LABEL_WORDS`] words (Markdown
+/// emphasis and list or heading markers left out), with `…` when there are more.
+fn passage_label(quote: &str) -> String {
+    let words: Vec<&str> = quote
+        .split_whitespace()
+        .map(|word| word.trim_matches(|c: char| matches!(c, '*' | '_' | '~' | '`')))
+        .filter(|word| word.chars().any(char::is_alphanumeric))
+        .collect();
+    if words.is_empty() {
+        return "#passage".into();
+    }
+    let shown = words[..words.len().min(PASSAGE_LABEL_WORDS)].join(" ");
+    if words.len() > PASSAGE_LABEL_WORDS {
+        format!("#{shown}…")
+    } else {
+        format!("#{shown}")
+    }
+}
+
+/// The source of `text` before byte `start` and after byte `end`, each at most
+/// [`PASSAGE_CONTEXT_BYTES`] and cut at character boundaries; a byte order mark is not context.
+fn passage_context(text: &str, start: usize, end: usize) -> (String, String) {
+    let mut before = start.saturating_sub(PASSAGE_CONTEXT_BYTES);
+    while !text.is_char_boundary(before) {
+        before += 1;
+    }
+    let mut after = (end + PASSAGE_CONTEXT_BYTES).min(text.len());
+    while !text.is_char_boundary(after) {
+        after -= 1;
+    }
+    (
+        text[before..start]
+            .trim_start_matches('\u{feff}')
+            .to_owned(),
+        text[end..after].to_owned(),
+    )
+}
+
+impl ReferenceCandidate {
+    /// The reference to the passage `range` of `text`, the saved source of `path`.
+    fn passage(path: SpecPath, text: &str, range: Range<usize>) -> Self {
+        let quote = text[range.clone()].to_owned();
+        let (before, after) = passage_context(text, range.start, range.end);
+        let target = SpecReferenceTarget::Passage {
+            path: path.clone(),
+            quote: quote.clone(),
+            before,
+            after,
+        };
+        let label = passage_label(&quote);
+        Self {
+            kind: SpecReferenceKind::Passage,
+            source: encode(&target, &label),
+            name: label.trim_start_matches('#').to_owned(),
+            label,
+            title: quote,
+            path: path.into_string(),
+        }
+    }
+}
+
 impl Workbench {
+    /// The reference to the `selection` of `relative_path` as the reader showed it at
+    /// `expected_revision` (D19), for the person to put in a message. Reads the saved document,
+    /// takes no lock and stores nothing.
+    ///
+    /// # Errors
+    ///
+    /// A conflict when the document changed since it was shown, and invalid input for a selection
+    /// that is blank, outside the source or longer than [`MAXIMUM_PASSAGE_BYTES`].
+    pub fn passage_reference(
+        &self,
+        specification_id: &str,
+        relative_path: &str,
+        expected_revision: &str,
+        selection: crate::anchors::Utf16Range,
+        cancellation: &Cancellation,
+    ) -> Result<ReferenceCandidate, WorkbenchError> {
+        let snapshot =
+            self.source_snapshot_with_cancellation(specification_id, relative_path, cancellation)?;
+        snapshot
+            .require_revision(expected_revision)
+            .map_err(crate::anchor_error)?;
+        let range = crate::anchors::utf16_range_to_utf8(snapshot.source(), selection)
+            .map_err(crate::anchor_error)?;
+        let text = std::str::from_utf8(snapshot.source()).map_err(|_| {
+            WorkbenchError::InvalidEncoding("The document is not UTF-8 text.".into())
+        })?;
+        let range = range.start() as usize..range.end() as usize;
+        if text[range.clone()].trim().is_empty() {
+            return Err(WorkbenchError::InvalidInput(
+                "Select the text to reference.".into(),
+            ));
+        }
+        if range.len() > MAXIMUM_PASSAGE_BYTES {
+            return Err(WorkbenchError::InvalidInput(
+                "Select a shorter passage to reference, at most 4 KB.".into(),
+            ));
+        }
+        Ok(ReferenceCandidate::passage(
+            SpecPath::parse(relative_path)?,
+            text,
+            range,
+        ))
+    }
+
     /// What `#` offers for `specification_id` (see [`SpecificationText::candidates`]): reads its
     /// inventory and Markdown documents, takes no lock and stores nothing.
     pub fn reference_candidates(

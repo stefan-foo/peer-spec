@@ -70,6 +70,7 @@ describe("# references", () => {
     const located: LocatedSpecReference = {
       kind: "requirement",
       label: "#REQ-012",
+      passage: null,
       start_utf8: 4,
       end_utf8: 4 + candidate.source.length,
       start_utf16: 4,
@@ -80,5 +81,34 @@ describe("# references", () => {
     expect(shown.mentions[0]).toMatchObject({ reference: "requirement", path: "Requirement REQ-012" });
     expect(sourceOf(shown)).toBe(body);
     expect(projectBody("", [])).toEqual(emptyProjection);
+  });
+
+  it("shows a passage reference as its first words, with the whole passage as its tooltip", () => {
+    const passage: ReferenceCandidate = {
+      kind: "passage",
+      source: "[#retries stop on a hard…](peer-ref:passage/design.md?text=x&before=&after=)",
+      label: "#retries stop on a hard…",
+      name: "retries stop on a hard…",
+      title: "retries stop on a hard failure after three attempts",
+      path: "design.md",
+    };
+    const inserted = insertionForReference(passage);
+    expect(inserted.text).toBe("#retries stop on a hard… ");
+    expect(inserted.mentions[0]).toMatchObject({ reference: "passage", path: passage.title });
+    const body = `See ${passage.source}`;
+    const shown = projectBody(body, [], [], [
+      {
+        kind: "passage",
+        label: passage.label,
+        passage: passage.title,
+        start_utf8: 4,
+        end_utf8: body.length,
+        start_utf16: 4,
+        end_utf16: body.length,
+      },
+    ]);
+    expect(shown.text).toBe(`See ${passage.label}`);
+    expect(shown.mentions[0]?.path).toBe(passage.title);
+    expect(sourceOf(shown)).toBe(body);
   });
 });

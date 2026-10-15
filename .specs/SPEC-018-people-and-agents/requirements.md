@@ -64,6 +64,7 @@ Out of scope: suggested next steps under an answer (5C, later idea); streaming a
 | D16 | Typing `@`, `/` or `#` opens an autocomplete list (who, action, reference), filtered as you type, keyboard-first. |
 | D17 | A message sent while another person's agent is cooking can steer that agent, but only when its owner chooses to: the owner gets "Steer my agent" on the message (D13 stands). |
 | D18 | (2026-10-15, replaces D10.) What matters is who owns the agent, not who owns the specification. Others can tag your agent only in a discussion where you have introduced it (your first tagged message there). After that, anyone in the discussion can tag it with Ask or Edit to continue the conversation with it on their own, and the tag stays on for their follow-ups like your own (REQ-114.4). Whether it answers without you depends on "Let others talk to my agent": **Ask me each time** (default) or **Without asking**, a global setting in Settings › Agents that you can override for one person in that person's card; the override applies in every specification. Untagged messages never reach your agent. |
+| D19 | (2026-10-15.) Discuss on a selection stays as it is. A separate Reference in message item puts a passage chip in the open discussion's message box; without an open discussion it is unavailable, with a tooltip. The chip shows the passage's first words ("#retries stop on a hard…") and the whole passage on hover. It is stored as a self-contained link (path, quoted text, surrounding context; no schema change), stays valid while the text exists and shows as missing once it is gone. Design §10. |
 $line
 
 ### Open questions for the user (proposed defaults apply until answered)
@@ -297,7 +298,8 @@ $line
 
 1. Typing `#` in the message box SHALL open the same kind of autocomplete list (REQ-114.3) with the
    specification's requirements, headings and files, filtered as you type; choosing one inserts a reference chip. Selecting text in the document and choosing Discuss SHALL attach the passage as a
-   reference.
+   reference. (D19, design §10: Discuss stays as it is; a separate Reference in message item adds the passage to
+   the open discussion's composer.)
 2. A reference SHALL point at a stable target (requirement ID, heading anchor or anchored passage) and survive edits
    that keep the target; a reference whose target is gone SHALL show as missing, never silently re-point.
 3. A tagged agent SHALL receive the referenced content as context. People SHALL see the chip and be able to open the

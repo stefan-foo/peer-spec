@@ -78,6 +78,32 @@ pub(super) fn locate(
     Ok(range)
 }
 
+/// Where `quote` is in `current` for a self-contained passage reference, which keeps its quote and
+/// a little surrounding source but no original revision (SPEC-018 D19): the one occurrence whose
+/// surroundings still match `before` and `after` when exactly one does, else the first occurrence.
+/// `None` when the quoted text is gone. Unlike a discussion anchor, a reference never needs a
+/// unique attachment: every occurrence shows the same text.
+pub(crate) fn locate_quote(
+    current: &str,
+    quote: &str,
+    before: &str,
+    after: &str,
+) -> Option<Utf8Range> {
+    let candidates = occurrences(current, quote, MAX_CANDIDATES);
+    let context = super::SourceContext {
+        before: before.to_owned(),
+        after: after.to_owned(),
+    };
+    let mut contextual = candidates
+        .iter()
+        .copied()
+        .filter(|range| context_matches(current, *range, &context));
+    match (contextual.next(), contextual.next()) {
+        (Some(only), None) => Some(only),
+        _ => candidates.first().copied(),
+    }
+}
+
 /// Includes overlapping matches, but stops before repetitive input can allocate
 /// an unbounded candidate list. String search preserves UTF-8 boundaries.
 fn occurrences(text: &str, quote: &str, limit: usize) -> Vec<Utf8Range> {
