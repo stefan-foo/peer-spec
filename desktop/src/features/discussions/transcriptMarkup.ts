@@ -1,10 +1,9 @@
 import type { AddressedAction, Message, MessageSync, PersonRef } from "../../generated/bindings";
-import { pluralize } from "../../components/pluralize";
 import { reasoningLabel } from "../settings/agentChoice";
 import { initials } from "../collaboration/collaborationModel";
 import { personColorOf } from "../collaboration/personColor";
 import { requestStatusText } from "./agentRequestModel";
-import { authorLabel } from "./discussionModel";
+import { agentLabel, authorLabel } from "./discussionModel";
 import { type WorkLineModel, workLineModel } from "../agent/workLineModel";
 
 /**
@@ -68,7 +67,6 @@ export function unsentMessages(messages: ReadonlyArray<Message>): Message[] {
 
 function workStepMarkup(step: WorkLineModel["steps"][number]): string {
   const thought = step.kind === "ReasoningSummary";
-  const classes = [thought ? "work-thought" : "", step.live ? "work-live" : ""].filter((name) => name !== "");
   const text = thought
     ? `<p class="work-text">${escapeText(step.detail ?? step.label)}</p>`
     : `<span class="work-verb">${escapeText(step.verb)}</span><code>${escapeText(step.label)}</code>`;
@@ -77,36 +75,46 @@ function workStepMarkup(step: WorkLineModel["steps"][number]): string {
       ? ""
       : `<details class="work-response"><summary>${step.kind === "Command" ? "Command details" : "Details"}</summary><pre>${escapeText(step.detail)}</pre></details>`;
   return (
-    `<li${classes.length === 0 ? "" : ` class="${classes.join(" ")}"`}>${text}` +
+    `<li${thought ? ' class="work-thought"' : ""}>${text}` +
     (step.completion === null ? "" : `<small>${escapeText(step.completion)}</small>`) +
     `${response}</li>`
   );
 }
 
-/**
- * The work line of an agent reply: the summary, and the steps on a thin rail with a verb column. The
- * `summary` is the line's own unless given.
- */
-function workMarkup(model: WorkLineModel, summary: string = model.summary): string {
-  if (!model.visible) return "";
-  return `<details class="discussion-work-line"${model.active ? " data-active open" : ""}><summary title="Duration of reported work, from provider step observation times">${escapeText(summary)}</summary><ol>${model.steps
-    .map(workStepMarkup)
-    .join("")}</ol></details>`;
+/** The line "Cooking… ‹clock›" of a running turn; the clock is absent until a step has begun. */
+function runningSummary(startedAt: number | null): string {
+  const clock =
+    startedAt === null
+      ? ""
+      : ` <time class="discussion-work-clock" datetime="${new Date(startedAt).toISOString()}" aria-hidden="true"></time>`;
+  return `<p class="discussion-work-summary"><span class="discussion-work-toggle"><span class="discussion-work-label">Cooking…</span>${clock}</span><span class="visually-hidden" role="status">The agent is cooking</span></p>`;
 }
 
 /**
- * What an agent answer says about its work (REQ-113.4). Your own agent's settled answer reads "Worked for
- * ‹duration› · ‹n› commands" and opens to the reported reasoning summaries and commands; another person's
- * reads "Worked for ‹duration›" only (SPEC-018 D13). A running line keeps its live summary, and a run
- * whose duration was not reported keeps the model's own wording, which says what was not reported.
+ * The work of an agent turn: the steps it reported, hidden until the renderer's toggle opens them. While
+ * the turn runs the toggle is the line "Cooking… ‹clock›" under the agent's name; the clock counts from
+ * the first reported step and the renderer ticks it. Once the turn settled the toggle is the name line's
+ * metadata ({@link workMeta}) instead. `runId` names the container, which the renderer remembers open.
+ * The status span is the one polite announcement; the ticking clock stays out of it.
  */
-function workedMarkup(model: WorkLineModel, own: boolean): string {
+function workMarkup(runId: string, model: WorkLineModel): string {
   if (!model.visible) return "";
-  if (model.active || model.elapsed === null) return own ? workMarkup(model) : "";
-  const duration = `Worked for ${model.elapsed}`;
-  if (!own) return `<p class="discussion-worked">${escapeText(duration)}</p>`;
-  const commands = model.steps.filter((step) => step.kind === "Command").length;
-  return workMarkup(model, commands === 0 ? duration : `${duration} · ${pluralize(commands, "command")}`);
+  const summary = model.active ? runningSummary(model.startedAt) : "";
+  return `<div class="discussion-work${model.active ? " is-running" : ""}" id="work-${escapeText(runId)}">${summary}<ol class="discussion-work-steps">${model.steps
+    .map(workStepMarkup)
+    .join("")}</ol></div>`;
+}
+
+/**
+ * The name-line metadata of an agent answer: the model, its reasoning level and, once the turn settled
+ * with reported steps, how long it worked ("Sonnet 5.5 · Low · 1m 12s"), which the renderer turns into
+ * the toggle of the steps.
+ */
+function workMeta(meta: string, model: WorkLineModel): string {
+  if (!model.visible || model.active)
+    return `<span class="discussion-message-meta">${escapeText(meta)}</span>`;
+  const text = model.elapsed === null ? meta : `${meta} · ${model.elapsed}`;
+  return `<span class="discussion-message-meta discussion-work-toggle">${escapeText(text)}</span>`;
 }
 
 /** Consecutive messages of one author within this many minutes are one run (REQ-113.1). */
@@ -122,11 +130,11 @@ function continuesRun(message: Message, previous: Message | undefined): boolean 
 
 /**
  * What the transcript marks about messages to an agent besides their labels, which come with each
- * message (`Message.addressed`, SPEC-018 design §4.4, REQ-114.7): `waiting` is your agent's turn in
- * progress that has not answered yet, with its reported working time.
+ * message (`Message.addressed`, SPEC-018 design §4.4, REQ-114.7): `working` is your agent's turn in
+ * progress that has not answered yet, which the transcript shows as the agent's message in the making.
  */
 export interface TranscriptMarkers {
-  waiting: { elapsed: string | null } | null;
+  working: { runId: string; work: WorkLineModel } | null;
   /**
    * The reasoning level of your own agent's answers by message identity, from their runs
    * (`ConversationRunWorkSteps.reasoning_effort`), shown after the model ("Opus 5.5 · High",
@@ -137,7 +145,7 @@ export interface TranscriptMarkers {
   ownPin?: string | null;
 }
 
-const noMarkers: TranscriptMarkers = { waiting: null };
+const noMarkers: TranscriptMarkers = { working: null };
 
 /** The model of an agent answer, with its reasoning level when known: "Opus 5.5 · High". */
 export function modelMeta(model: string, effort: string | undefined): string {
@@ -153,12 +161,7 @@ export function addressedLabel(action: AddressedAction, owner: PersonRef): strin
   return action === "ask" ? `Asked ${agent}` : `Asked ${agent} for edit`;
 }
 
-/** The line where your agent's answer will appear while its turn works (REQ-114.7). */
-export function waitingText(elapsed: string | null): string {
-  return elapsed === null ? "The agent is working…" : `The agent is working… ${elapsed}`;
-}
-
-/** The work line of an answer whose run is not known: a settled line has nothing to measure. */
+/** The work of an answer whose run is not known: nothing to show. */
 const unknownWork = workLineModel(null, null, 0);
 
 function messageMarkup(
@@ -202,9 +205,10 @@ function messageMarkup(
     agent || addressed === null
       ? ""
       : `<span class="discussion-addressed">${escapeText(addressedLabel(addressed.action, addressed.agent_owner))}</span>`;
+  const agentWork = work.get(message.id) ?? unknownWork;
   const header =
     `<header title="${escapeText(authorTitle)}"><strong>${escapeText(author)}</strong>` +
-    (model === null ? "" : `<span class="discussion-message-meta">${escapeText(model)}</span>`) +
+    (model === null ? "" : workMeta(model, agentWork)) +
     `${syncMarkup}${label}</header>`;
   // A request to another person's agent, or a steer, says where it stands (REQ-115.3, .7).
   const requestStatus = requestStatusText(message);
@@ -217,17 +221,28 @@ function messageMarkup(
       ? ""
       : `<time class="discussion-message-time" datetime="${instant.datetime}" title="${escapeText(instant.full)}"></time>`;
   const actions = `<div class="discussion-message-actions">${time}</div>`;
-  const body = `<div class="discussion-message-body">${agent ? workedMarkup(work.get(message.id) ?? unknownWork, own) : ""}${message.html}</div>`;
+  const body = `<div class="discussion-message-body">${agent ? workMarkup(message.id, agentWork) : ""}${message.html}</div>`;
   const open = `<article id="message-${escapeText(message.id)}" class="${classes.join(" ")}" tabindex="0"${spanIndex === undefined ? "" : ` data-ps-source="${String(spanIndex)}"`}>`;
   // Agent answers are unboxed under their name; people's messages are bubbles with the avatar beside.
   return `${open}${avatar}<div class="discussion-bubble">${header}${body}${status}</div>${actions}</article>`;
 }
 
 /**
- * The transcript of `messages` in their given (submission) order, with the agents' work lines
- * `work` by message. `shared` says the specification is shared or
+ * Your agent's turn that has not answered yet, as the message it will become: the agent's name with the
+ * running work line beneath. The answer replaces it, and its work keeps the container's id.
+ */
+function workingMarkup(runId: string, work: WorkLineModel): string {
+  return (
+    `<article class="discussion-message is-agent is-own"><div class="discussion-bubble">` +
+    `<header><strong>${escapeText(agentLabel)}</strong></header>` +
+    `<div class="discussion-message-body">${workMarkup(runId, work)}</div></div></article>`
+  );
+}
+
+/**
+ * The transcript of `messages` in their given (submission) order, with the agents' `work` by message. `shared` says the specification is shared or
  * joined, which adds the person colours (see {@link personColorOf}), avatars and run grouping.
- * `markers` adds the labels of messages to an agent, the waiting line and the reasoning levels.
+ * `markers` adds the labels of messages to an agent, the turn in progress and the reasoning levels.
  */
 export function transcriptMarkup(
   messages: ReadonlyArray<Message>,
@@ -249,9 +264,6 @@ export function transcriptMarkup(
       ),
     )
     .join("");
-  const waiting =
-    markers.waiting === null
-      ? ""
-      : `<p class="discussion-waiting" role="status">${escapeText(waitingText(markers.waiting.elapsed))}</p>`;
-  return `<section class="discussion-transcript">${articles}${waiting}</section>`;
+  const working = markers.working === null ? "" : workingMarkup(markers.working.runId, markers.working.work);
+  return `<section class="discussion-transcript">${articles}${working}</section>`;
 }

@@ -42,10 +42,10 @@ describe("peer activity lines (SPEC-018 REQ-117, REQ-119)", () => {
     const id = discussion.toUpperCase();
     const turn = { name: "Jana", elapsedMs: 12_000 };
     expect(peerActivityLines(status, id, names)).toEqual([{ key: `agent-${janaPin}`, counting: turn }]);
-    expect(countedText(turn, 1_000, 1_000)).toBe("Jana's agent is cooking… 12 s");
-    expect(countedText(turn, 1_000, 4_500)).toBe("Jana's agent is cooking… 15 s");
+    expect(countedText(turn, 1_000, 1_000)).toBe("Jana's agent is cooking… 12s");
+    expect(countedText(turn, 1_000, 4_500)).toBe("Jana's agent is cooking… 15s");
     // A clock that reads earlier than the reading never counts back.
-    expect(countedText(turn, 1_000, 0)).toBe("Jana's agent is cooking… 12 s");
+    expect(countedText(turn, 1_000, 0)).toBe("Jana's agent is cooking… 12s");
     expect(peerActivityLines(status, "another", names)).toEqual([]);
   });
 
@@ -71,7 +71,7 @@ describe("peer activity lines (SPEC-018 REQ-117, REQ-119)", () => {
       { key: `typing-${janaPin}`, text: "Jana is typing…" },
     ]);
     expect(typingText("Jana")).toBe("Jana is typing…");
-    expect(cookingText("Jana", 72_000)).toBe("Jana's agent is cooking… 1 min 12 s");
+    expect(cookingText("Jana", 72_000)).toBe("Jana's agent is cooking… 1m 12s");
   });
 
   it("shows nothing without presence, as from a peer without the capability (SCN-358)", () => {

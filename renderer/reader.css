@@ -52,7 +52,7 @@ body {
 /* Compact spacing: 16 px between messages, within a run of one author too, and 20 px around agent answers and the
    cards placed after a message. The hover row (16 px, flush under its message) fits in that gap, so it never covers
    what follows. */
-.discussion-message + .discussion-message, .discussion-message + .discussion-waiting { margin-top: 16px; }
+.discussion-message + .discussion-message { margin-top: 16px; }
 .discussion-message + .discussion-message.is-agent, .discussion-message.is-agent + .discussion-message,
 .discussion-message + .peer-spec-inline-slot, .peer-spec-inline-slot + .discussion-message { margin-top: 20px; }
 .discussion-message:focus { outline: none; }
@@ -103,7 +103,6 @@ body {
 .discussion-message.is-continued .discussion-avatar { visibility: hidden; }
 .discussion-message-meta { color: color-mix(in srgb, CanvasText 52%, Canvas); font-size: 11px; }
 .discussion-message-sync { color: var(--warning-accent); font-size: 11px; }
-.discussion-worked { margin: 0 0 6px; font-size: 12px; color: color-mix(in srgb, CanvasText 65%, Canvas); }
 /* SPEC-018 §4.4: the label of a message to an agent and the line where its answer will appear. */
 .discussion-addressed { margin: 0 0 2px; font-size: 11px; font-weight: 600; line-height: 1.4; color: color-mix(in srgb, CanvasText 58%, Canvas); }
 .discussion-message header > .discussion-addressed { margin-bottom: 0; white-space: nowrap; }
@@ -126,7 +125,6 @@ body {
   .peer-ref { border: 1px solid LinkText; }
   .peer-ref.is-missing, .peer-ref.is-unreadable { border-color: GrayText; color: GrayText; }
 }
-.discussion-waiting { margin: 0; font-size: 11.5px; color: color-mix(in srgb, CanvasText 60%, Canvas); }
 /* The hover row under a message, as in Claude: its time ("5 minutes ago", the exact local time in the tooltip) and
    Copy, under your own bubble at the right and under the others' at the left edge of their text. It sits in the gap
    below the message instead of adding space, flush with it so the pointer moves onto it without leaving the message,
@@ -195,23 +193,40 @@ body {
 .person-5 { --person: var(--person-5, LinkText); }
 .person-6 { --person: var(--person-6, LinkText); }
 .person-7 { --person: var(--person-7, LinkText); }
-.discussion-work-line { font-size: 0.86em; color: color-mix(in srgb, CanvasText 65%, Canvas); }
-.discussion-work-line summary { cursor: pointer; padding-block: 4px; }
-.discussion-work-line summary:focus-visible { outline: 2px solid LinkText; }
-.discussion-work-line ol { border-left: 1px solid color-mix(in srgb, CanvasText 15%, Canvas); padding-left: 16px; margin-left: 4px; }
-.discussion-work-line li { margin-block: 4px; overflow-wrap: anywhere; }
-.discussion-work-line li p { margin-block: 2px; white-space: pre-wrap; }
-.discussion-work-line li { list-style: none; }
-.discussion-work-line li code { white-space: pre-wrap; overflow-wrap: anywhere; }
-.discussion-work-line .work-verb { margin-right: 6px; }
-.discussion-work-line .work-text { color: CanvasText; }
-.discussion-work-line small { margin-left: 6px; }
-.discussion-work-line .work-response pre {
-  padding: 8px;
-  margin-block: 2px;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+/* An agent's work: the steps on a thin hairline under the name, opened by a toggle the renderer makes of the
+   "Cooking… 0:42" line (while the turn runs) or of the name line's metadata (once it settled). */
+.discussion-work-summary { margin: 0; font-size: 12px; line-height: 1.5; color: color-mix(in srgb, CanvasText 60%, Canvas); }
+.discussion-work-toggle[role="button"] { cursor: default; border-radius: 3px; }
+.discussion-work-toggle[role="button"]:hover { color: CanvasText; }
+.discussion-work-toggle[role="button"]:focus-visible { outline: 2px solid LinkText; outline-offset: 2px; }
+.discussion-work-toggle[aria-expanded]::after {
+  content: ""; display: inline-block; width: 4px; height: 4px; margin: 0 2px 1px 5px;
+  border-top: 1.5px solid currentColor; border-right: 1.5px solid currentColor; transform: rotate(45deg);
 }
+.discussion-work-toggle[aria-expanded="true"]::after { transform: rotate(135deg); }
+.discussion-work-clock { font-variant-numeric: tabular-nums; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.discussion-work-steps {
+  display: none; gap: 5px; margin: 4px 0 6px 4px; padding: 0 0 0 12px; list-style: none; font-size: 12px;
+  border-left: 1px solid color-mix(in srgb, CanvasText 15%, Canvas); color: color-mix(in srgb, CanvasText 60%, Canvas);
+}
+.discussion-work.is-expanded .discussion-work-steps { display: grid; }
+.discussion-work.is-running .discussion-work-steps li:last-child { color: CanvasText; }
+.discussion-work-steps li { display: flex; flex-wrap: wrap; gap: 0 6px; align-items: baseline; min-width: 0; margin: 0; overflow-wrap: anywhere; list-style: none; }
+.discussion-work-steps li p { flex: 1 1 0; min-width: 0; margin: 0; font-style: italic; line-height: 1.45; white-space: pre-wrap; }
+.discussion-work-steps .work-verb { flex: none; min-width: 58px; }
+.discussion-work-steps li code { padding: 0; font-size: 11.5px; white-space: pre-wrap; overflow-wrap: anywhere; background: none; color: inherit; }
+.discussion-work-steps small { font-size: 11.5px; }
+.discussion-work-steps .work-response { flex-basis: 100%; margin-left: 64px; }
+.discussion-work-steps .work-response pre { padding: 8px; margin-block: 2px; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* "Cooking…" shimmers slowly while the turn runs; Reduce Motion keeps it still. */
+@media (prefers-reduced-motion: no-preference) {
+  .discussion-work.is-running .discussion-work-label {
+    color: transparent; background: linear-gradient(90deg, color-mix(in srgb, CanvasText 55%, Canvas) 0%, CanvasText 50%, color-mix(in srgb, CanvasText 55%, Canvas) 100%);
+    background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; animation: work-shimmer 2.4s linear infinite;
+  }
+}
+@keyframes work-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
 
 /* Native message rows own their rounded surface; keep the web canvas transparent.
    Padding belongs to the measured root so font changes cannot clip the last line. */

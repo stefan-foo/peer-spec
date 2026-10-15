@@ -5,8 +5,10 @@ import { isActiveStatus } from "./runPresentation";
 /** Display metadata for reported work; duration covers observed steps, never an inferred turn. */
 export interface WorkLineModel {
   summary: string;
-  /** The reported working time: a clock ("0:42") while active, "41 s" once settled; `null` when unreported. */
+  /** The reported working time: a clock ("0:42") while active, "41s" once settled; `null` when unreported. */
   elapsed: string | null;
+  /** When the first reported step began (epoch milliseconds), from which a running clock counts; `null` before one did. */
+  startedAt: number | null;
   active: boolean;
   /** Whether there is anything to show: a settled run without reported steps has none. */
   visible: boolean;
@@ -60,11 +62,11 @@ export function currentActivity(steps: readonly RunWorkStep[] | null): string | 
   return latest.kind === "ReasoningSummary" ? activity : `${activity} ${latest.label}`;
 }
 
-/** Settled elapsed time ("41 s", "1 min 12 s"), rounded down so a second is never reported early. */
+/** Settled elapsed time ("41s", "1m 12s"), rounded down so a second is never reported early. */
 export function workDuration(milliseconds: number): string {
   const seconds = Math.floor(Math.max(0, milliseconds) / 1000);
   const minutes = Math.floor(seconds / 60);
-  return minutes === 0 ? `${String(seconds)} s` : `${String(minutes)} min ${String(seconds % 60)} s`;
+  return minutes === 0 ? `${String(seconds)}s` : `${String(minutes)}m ${String(seconds % 60)}s`;
 }
 
 /** Running elapsed time as a clock ("0:05", "12:40"), rounded down. */
@@ -131,6 +133,7 @@ export function workLineModel(
   return {
     active,
     elapsed: duration,
+    startedAt: start,
     visible: active || reported.length > 0,
     // While the agent works the line reads "Working · 0:05"; the counts follow once it settles.
     summary: active ? timing : [timing, ...activities].join(" · "),

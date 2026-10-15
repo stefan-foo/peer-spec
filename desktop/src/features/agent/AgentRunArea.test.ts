@@ -36,7 +36,6 @@ vi.mock("./useRunData", () => ({
   useRunOutcome: () => ({ outcome: null }),
 }));
 vi.mock("./QuestionSessions", () => ({ useQuestionSessions: () => ({ sessions: [], failure: null }) }));
-vi.mock("./WorkLine", () => ({ WorkLine: () => null }));
 
 const run: AgentRun = {
   run_id: "run-1",

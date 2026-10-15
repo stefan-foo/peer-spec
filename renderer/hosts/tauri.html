@@ -93,8 +93,8 @@
     .discussion-message header { color: var(--text-3); }
     .discussion-message header strong { color: var(--text); }
     .discussion-message.is-person header strong { color: var(--person, var(--text)); }
-    .discussion-message-meta, .discussion-message-time, .discussion-waiting { color: var(--text-3); }
-    .discussion-addressed, .discussion-worked { color: var(--text-2); }
+    .discussion-message-meta, .discussion-message-time { color: var(--text-3); }
+    .discussion-addressed { color: var(--text-2); }
     .discussion-message-sync { color: var(--attention); }
     .discussion-message-body { margin-left: 0; }
     .discussion-transcript .discussion-message-body pre { border-color: var(--line); background: var(--surface-chrome); }
@@ -103,37 +103,17 @@
     .copy-control:hover { color: var(--text); }
     .copy-control:focus-visible { outline-color: var(--accent); }
     .code-copy-control { border-color: var(--line); background: var(--surface-paper); }
-    /* The work line: a disclosure in tertiary text (accent while the agent works) whose chevron turns 90 degrees. */
-    .discussion-work-line { margin: 0 0 6px; font-size: 12px; color: var(--text-3); }
-    .discussion-work-line[data-active] { color: var(--accent); }
-    .discussion-work-line summary { display: inline-flex; align-items: center; gap: 6px; padding: 2px 4px 2px 0; list-style: none; cursor: default; }
-    .discussion-work-line summary::-webkit-details-marker { display: none; }
-    .discussion-work-line summary:hover { color: var(--text); }
-    .discussion-work-line summary::before {
-      content: ""; flex: none; width: 5px; height: 5px; margin: 0 2px 0 -1px;
-      border-top: 1.5px solid currentColor; border-right: 1.5px solid currentColor;
-      transform: rotate(45deg); transition: transform 120ms cubic-bezier(0.2, 0, 0, 1);
-    }
-    .discussion-work-line[open] > summary::before { transform: rotate(135deg); }
-    .discussion-work-line ol { display: grid; gap: 5px; margin: 4px 0 0 5px; padding: 0 0 0 12px; list-style: none; border-left-color: var(--line); }
-    /* A step on the rail: the verb column, the path in monospace, its meta. The transcript is drawn again on every
-       update, so only the newest step of a running line slides in, and the live one shimmers; Reduce Motion keeps them still. */
-    .discussion-work-line li { display: flex; flex-wrap: wrap; gap: 0 6px; align-items: baseline; min-width: 0; margin-block: 0; color: var(--text-2); }
-    .discussion-work-line .work-verb { flex: none; min-width: 58px; color: var(--text-3); }
-    .discussion-work-line li code { min-width: 0; overflow: hidden; padding: 0; font-size: 11.5px; color: var(--text); text-overflow: ellipsis; white-space: nowrap; background: none; }
-    .discussion-work-line li.work-thought .work-text { flex: 1 1 0; min-width: 0; font-style: italic; line-height: 1.45; color: var(--text-3); }
-    .discussion-work-line li p { flex-basis: 100%; margin: 2px 0 0 64px; }
-    .discussion-work-line li small { font-size: 11.5px; color: var(--text-3); }
+    /* An agent's work: tertiary text whose toggle only brightens on hover; the steps on a hairline, the newest in the text colour. */
+    .discussion-work-summary { color: var(--text-3); }
+    .discussion-work-toggle[role="button"]:hover { color: var(--text); }
+    .discussion-work-toggle[role="button"]:focus-visible { outline-color: var(--accent); }
+    .discussion-work-steps { border-left-color: var(--line); color: var(--text-3); }
+    .discussion-work.is-running .discussion-work-steps li:last-child { color: var(--text); }
     @media (prefers-reduced-motion: no-preference) {
-      .discussion-work-line[data-active] li:last-child { animation: work-step-in 160ms cubic-bezier(0.2, 0, 0, 1); }
-      .discussion-work-line li.work-live code, .discussion-work-line li.work-live .work-text {
-        color: transparent; background: linear-gradient(90deg, var(--text-3) 0%, var(--text) 50%, var(--text-3) 100%);
-        background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; animation: work-shimmer 1.4s linear infinite;
+      .discussion-work.is-running .discussion-work-label {
+        background-image: linear-gradient(90deg, var(--text-3) 0%, var(--text) 50%, var(--text-3) 100%);
       }
     }
-    @keyframes work-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
-    @keyframes work-step-in { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: none; } }
-    @media (prefers-reduced-motion: reduce) { .discussion-work-line summary::before { transition: none; } }
     .image-unavailable {
       display: inline-block; margin-block: 1em; padding: 0.5em 0.8em; border-radius: 6px; font-size: 0.92em;
       color: color-mix(in srgb, CanvasText 72%, transparent);
