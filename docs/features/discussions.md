@@ -128,7 +128,7 @@ level, for example "Opus 5.5 · High"; another person's answers show the model. 
 appears below it only while it is hovered or focused.
 
 Your agent's answer has a **Worked for** disclosure with its duration and commands; it opens to
-the reasoning summary. Another person's answer shows only its duration. The thread bar lists
+the reasoning summary. Another person's answer shows only its duration, when one is reported. The thread bar lists
 everyone who has written, with connected people marked. A specification that is not shared shows
 no avatars, participants or colours.
 
