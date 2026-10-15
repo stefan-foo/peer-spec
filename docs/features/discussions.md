@@ -108,7 +108,7 @@ Row status words come from the core's summaries and queue, never from timing: **
 
 **Composer (desktop).** Every thread has a composer under its transcript, in the panel and in the detached window; a target chosen in the document opens a floating one. A discussion with no message yet is an unposted discussion: it shows first in the list as a draft, and its first message makes it a discussion. Text is saved after a 200 ms pause through the core's `save_draft` and returns after navigation and after a restart; clearing the text and leaving forgets an unposted draft. The input grows from two to fifteen lines and then scrolls; **Enter** sends, **Shift+Enter** adds a line, and neither Enter nor Escape acts while an input method is composing. The agent tag chooses what the next message does (see [Desktop message box](#desktop-message-box)). Whether Send is possible, and why not, is the core's answer (`composer_state`): the reason shows as a notice beside the draft (the agent not set up, unavailable, no model, a model it no longer advertises, an unsupported effort, a pending editing-mode change) and holds back Ask and Edit only; a comment always posts. Choosing a model needs the provider's model list, which starts only when you press **Choose model** or **Refresh models**. Choosing a model keeps the options menu open so you can choose its reasoning level; choosing a level closes it, and Escape or an outside press dismisses it. Home and project start composers use the same menu. The model and **Reasoning** pop-ups save this discussion's own choice without changing the Settings defaults, and offer only the models and levels shown in Settings › Agent › Models; a picker with one choice is plain text such as "astra · low". **Refine** rewrites the draft with your global refinement instructions in a fresh provider thread, with a cancel while it runs and **Undo refinement** until you edit. Typing `$` after whitespace offers the specification's skills at the caret (**Up** and **Down** move, **Enter** or **Tab** chooses, **Escape** hides the list); a chosen skill is a compact `$name` saved as the core's pinned Markdown link and checked again when you send. Typing `@agent` tags your own agent; there is no way to address another person's agent. Where the core refuses agent runs (not set up, an untrusted project, a containment property that failed its probe) its typed reason shows and a comment still posts. A send that fails with an unknown outcome is settled by the core's receipt before anything is sent again.
 
-Agent work lines, questions, run details, Stop, steering, the editing queue, review and Agent work are in [Agent runs in the desktop app](agent-and-proposals.md#agent-runs-in-the-desktop-app). Not in the desktop app yet: the list's file filter, the sharing interface of SPEC-015 REQ-093, deleting an unposted draft (clear its text instead).
+Agent work steps, questions, run details, Stop, steering, the editing queue, review and Agent work are in [Agent runs in the desktop app](agent-and-proposals.md#agent-runs-in-the-desktop-app). Not in the desktop app yet: the list's file filter, the sharing interface of SPEC-015 REQ-093, deleting an unposted draft (clear its text instead).
 
 Validate with `npx vitest run src/features/discussions src/features/composer src/features/reader src/app` in `desktop/`, `cargo test -p peer-spec-desktop` (capabilities, the composer wire test and the bindings check) and `cargo test -p peer-spec-core renderer_protocol wire`. On screen, after `pwsh scripts/run-desktop.ps1 -BuildOnly`, `node scripts/e2e/run.mjs discussions-panel discussions comment-anywhere` covers the panel, its width priority, threads, pointer modes and pins.
 
@@ -134,12 +134,16 @@ message or a card below it. Every code block, in messages and documents, shows *
 right while it is hovered or focused; once the clipboard holds the text, the copy glyph turns into a
 check for a moment, without words.
 
-Your agent's answer has a **Worked for** disclosure with its duration and commands; it opens to
-the reasoning summary. Another person's answer shows only its duration, when one is reported. The thread bar lists
+While your agent's turn runs, the agent's name is followed by one quiet line, **Cooking… 0:42 ›**: "Cooking…"
+shimmers slowly (still with Reduce Motion) and the clock counts up. Clicking the line (or Enter or Space when it
+has focus) opens the work steps below it on a thin hairline, the newest in the text colour; they start folded and
+stay as you left them while the discussion is open. When the turn ends the line goes and its duration joins the
+name line's metadata, **Sonnet 5.5 · Low · 1m 12s ›**; clicking that opens the same steps above the answer.
+Another person's answer has no steps. The thread bar lists
 everyone who has written: people connected now first (with a dot), then the others (greyed), then you. A specification that is not shared shows
 no avatars, participants or colours.
 
-Validation: from `desktop/`, `npx vitest run src/features/discussions src/features/reader/ContentSurface.test.ts src/features/reader/sharedRenderer.test.ts`; the copy messages: `./scripts/test-core.sh -p peer-spec-core renderer_protocol`.
+Validation: from `desktop/`, `npx vitest run src/features/discussions src/features/reader/ContentSurface.test.ts src/features/reader/sharedRenderer.test.ts src/features/reader/workToggle.test.ts`; the copy messages: `./scripts/test-core.sh -p peer-spec-core renderer_protocol`.
 
 ## Desktop message box
 
