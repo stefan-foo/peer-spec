@@ -360,13 +360,7 @@ function GuestControls({
             <span className="guest-trigger-state-label">{state}</span>
           </span>
         )}
-        {others.length > 0 && (
-          <span className="avatar-row">
-            {others.map((person) => (
-              <Avatar key={person.key} entry={person} decorative />
-            ))}
-          </span>
-        )}
+        {others.length > 0 && <AvatarRow entries={others} decorative />}
         <Icon name="menu" size={9} />
       </Button>
       {canReconnect(replica.link) && (
