@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type {
   AgentRun,
+  ComposerPreferences,
   ComposerState,
   ConversationSnapshot,
   Draft,
@@ -497,7 +498,7 @@ describe("a request for another person's agent (REQ-115.2)", () => {
     );
     await session.load();
     await new Promise((resolve) => setTimeout(resolve, 0));
-    return { session, submitted };
+    return { session, submitted, host };
   }
 
   it("posts the message marked for that person's agent with the chosen action, runs nothing here, and stays tagged for the follow-up", async () => {
@@ -560,6 +561,51 @@ describe("a request for another person's agent (REQ-115.2)", () => {
     );
     expect(session.getProjection().text).toBe("@Jana's agent check REQ-012");
     expect(session.tag).toEqual({ tagged: true, action: "ask", owner: jana });
+  });
+
+  it("saves the Edit chosen for another person's agent and shows it again with the saved draft", async () => {
+    const { session, host } = await requestingSession();
+    const saved: ComposerPreferences[] = [];
+    host.api.saveComposerPreferences = (_id, preferences) => {
+      saved.push(preferences);
+      return Promise.resolve(null);
+    };
+    session.setProjection({ text: "@", mentions: [] });
+    session.address((current) => chooseOtherAgent(current, 0, 1, janaAgentToken, jana));
+    session.address((current) => selectAction(current, "edit"));
+    await session.save();
+    expect(saved.at(-1)).toMatchObject({ mode: "comment", request_action: "edit" });
+
+    session.address((current) => selectAction(current, "ask"));
+    await session.save();
+    expect(saved.at(-1)).toMatchObject({ mode: "comment", request_action: null });
+  });
+
+  it("shows Edit again for a saved draft whose preferences carry it", async () => {
+    const length = janaAgentToken.source.length;
+    const { session } = await requestingSession(
+      {
+        ...draft,
+        body: `${janaAgentToken.source} check REQ-012`,
+        composer_preferences: { mode: "comment", model: null, request_action: "edit" },
+      },
+      () =>
+        Promise.resolve([
+          {
+            kind: "agent",
+            pin: janaPin,
+            label: "@Jana's agent",
+            names_reader: false,
+            person: jana,
+            start_utf8: 0,
+            end_utf8: length,
+            start_utf16: 0,
+            end_utf16: length,
+          },
+        ]),
+    );
+    expect(session.tag).toEqual({ tagged: true, action: "edit", owner: jana });
+    expect(session.getSnapshot().unsaved).toBe(false);
   });
 
   it("sends a plain message and your own agent's tag without a request", async () => {

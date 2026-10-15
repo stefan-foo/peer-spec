@@ -468,6 +468,7 @@ mod tests {
                 reasoning_effort: "high".into(),
             }),
             automatically_apply_edits: None,
+            request_action: None,
         };
         let save = |preferences: &ComposerPreferences| {
             fixture

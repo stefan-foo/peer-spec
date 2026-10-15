@@ -151,8 +151,10 @@ final class ConversationSession: ObservableObject, Identifiable {
         )
     }
     private var composerPreferences: ComposerPreferences {
+        // This app does not request another person's agent; a request action saved by another interface is kept.
         ComposerPreferences(mode: composerMode.stored, model: modelSelection,
-                            automaticallyApplyEdits: automaticallyApplyEdits)
+                            automaticallyApplyEdits: automaticallyApplyEdits,
+                            requestAction: savedComposerPreferences.requestAction)
     }
 
     var effectiveAutomaticEditApproval: Bool { automaticallyApplyEdits ?? agentSettings.automaticallyApplyEdits }
