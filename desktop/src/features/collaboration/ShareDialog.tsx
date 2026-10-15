@@ -367,7 +367,6 @@ function ActiveShare({
       <PeopleWithAccess
         hostName={hostName}
         hostConnected
-        hostOpenFile={share.host_open_file}
         people={share.people}
         busy={busy}
         onRole={changeRole}

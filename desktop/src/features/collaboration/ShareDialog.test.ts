@@ -50,8 +50,7 @@ const active: ShareStatus = {
   general_access: "PeopleWithAccess",
   auto_apply: true,
   join_mode: "secured",
-  host_open_file: null,
-  people: [{ pin: "p".repeat(64), label: "Ben", role: "viewer", connected: true, open_file: "design.md" }],
+  people: [{ pin: "p".repeat(64), label: "Ben", role: "viewer", connected: true }],
   pending: [
     {
       request: 7,
@@ -98,7 +97,7 @@ describe("the Share dialog of a shared specification", () => {
     expect(view.container.textContent).toContain('Share "Checkout flow"');
     expect(view.container.textContent).toContain("People with access");
     expect(view.container.textContent).toContain("Ben");
-    expect(view.container.textContent).toContain("Viewing design.md");
+    expect(view.container.textContent).toContain("Connected");
     const role = queryOf(view.container, "select[aria-label='Role of Ben']", HTMLSelectElement);
     expect(role.value).toBe("viewer");
     view.unmount();

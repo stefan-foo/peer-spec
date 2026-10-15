@@ -79,6 +79,12 @@ pub enum ChangeKind {
     ProviderLimitsChanged {
         provider: crate::agent::ProviderKind,
     },
+    /// A shared specification's presence changed (SPEC-018 ADR-001). Presence is not presented
+    /// natively yet, so the app ignores it; it is never a resync (REQ-118.7).
+    PresenceChanged {
+        specification_id: String,
+        version: u64,
+    },
     /// Notices were missed; re-read every visible snapshot, then continue from this notice's
     /// sequence.
     Resync,
@@ -134,6 +140,13 @@ impl From<core::ChangeKind> for ChangeKind {
             core::ChangeKind::CollaborationChanged { .. } => Self::Resync,
             // Sharing is not presented natively yet; a resync refreshes adopted snapshots.
             core::ChangeKind::ShareChanged { .. } => Self::Resync,
+            core::ChangeKind::PresenceChanged {
+                specification_id,
+                version,
+            } => Self::PresenceChanged {
+                specification_id,
+                version,
+            },
             core::ChangeKind::CatalogChanged { generation } => Self::CatalogChanged { generation },
             core::ChangeKind::DocumentChanged {
                 specification_id,
@@ -263,5 +276,22 @@ impl Workbench {
     /// visible snapshots, then wait after it.
     pub fn latest_change_sequence(&self) -> u64 {
         self.inner.latest_change_sequence()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_presence_notice_is_its_own_kind_and_never_a_resync() {
+        let kind = ChangeKind::from(core::ChangeKind::PresenceChanged {
+            specification_id: "s".into(),
+            version: 3,
+        });
+        assert!(matches!(
+            kind,
+            ChangeKind::PresenceChanged { specification_id, version: 3 } if specification_id == "s"
+        ));
     }
 }

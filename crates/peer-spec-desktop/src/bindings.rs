@@ -81,6 +81,8 @@ fn types() -> Types {
         .register::<peer_spec_core::preferences::CollaborationProfile>()
         .register::<peer_spec_core::collaboration::hosting::ShareOptions>()
         .register::<peer_spec_core::collaboration::hosting::ShareStatus>()
+        .register::<peer_spec_core::collaboration::hosting::PendingJoinCount>()
+        .register::<peer_spec_core::collaboration::presence::PresenceStatus>()
         .register::<peer_spec_core::collaboration::replica::NearbyShare>()
         .register::<peer_spec_core::collaboration::replica::JoinTarget>()
         .register::<peer_spec_core::collaboration::replica::JoinId>()

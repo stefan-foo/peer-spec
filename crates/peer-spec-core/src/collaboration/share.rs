@@ -58,6 +58,11 @@ pub trait SessionAuthority: Send + Sync {
     /// The bytes of an object referenced by a committed source manifest of this session; `None`
     /// when unknown or not part of this session (no existence disclosure).
     fn object(&self, digest: &Sha256Digest) -> Option<Vec<u8>>;
+    /// The session's presence changed; `version` is its new presence version
+    /// ([`super::host::HostSession::presence_version`]). Called by the session itself, from a
+    /// worker or the API, while it holds its state lock, so calls arrive in version order: it
+    /// must only announce the change, never call back into the session or wait.
+    fn presence_changed(&self, version: u64);
 }
 
 /// Where a guest replica reconnects: everything the link needs after an app restart.

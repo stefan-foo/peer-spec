@@ -67,7 +67,7 @@ describe("row details", () => {
   it("names only the agent in the preview of its message", () => {
     const fromAgent = {
       author: { Provider: { provider: "codex", model: "m" } },
-      person: { id: "self", label: "", is_self: true },
+      person: { id: "self", label: "", is_self: true, pin: null },
       text: "Done",
     } as const;
     expect(previewLine(fromAgent)).toBe("Agent: Done");
@@ -153,8 +153,8 @@ describe("discussion rows", () => {
 });
 
 describe("who a message is from", () => {
-  const me = { id: "self", label: "", is_self: true };
-  const anna = { id: "p-anna", label: "Anna", is_self: false };
+  const me = { id: "self", label: "", is_self: true, pin: null as string | null };
+  const anna = { id: "p-anna", label: "Anna", is_self: false, pin: "a".repeat(64) };
   const codex = (person: typeof me) => authorLabel({ Provider: { provider: "codex", model: "gpt" } }, person);
 
   it("calls the own message You and another person's message by their name", () => {

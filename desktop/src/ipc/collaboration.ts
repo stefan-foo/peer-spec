@@ -8,6 +8,8 @@ import type {
   JoinTarget,
   MemberRole,
   NearbyShare,
+  PendingJoinCount,
+  PresenceStatus,
   ReplicaStatus,
   ShareOptions,
   ShareStatus,
@@ -111,6 +113,21 @@ export function stopSharing(specificationId: string): Promise<null> {
 /** `set_host_open_file`: the file the host has open (`null`: none), shown to everyone in the share. */
 export function setHostOpenFile(specificationId: string, relativePath: string | null): Promise<null> {
   return call("set_host_open_file", { specification_id: specificationId, relative_path: relativePath });
+}
+
+/** `pending_join_counts`: pending join requests per hosted specification (only those with some); re-read on `ShareChanged`. */
+export function pendingJoinCounts(): Promise<PendingJoinCount[]> {
+  return call("pending_join_counts");
+}
+
+/** `presence_status`: who is present, from memory; `null` while not shared now or not connected. Re-read on `PresenceChanged`. */
+export function presenceStatus(specificationId: string): Promise<PresenceStatus | null> {
+  return call("presence_status", { specification_id: specificationId });
+}
+
+/** `own_key_pin`: this device's key pin once a collaboration key exists; never creates one. */
+export function ownKeyPin(): Promise<string | null> {
+  return call("own_key_pin");
 }
 
 // The Join dialog and joined specifications (guest).

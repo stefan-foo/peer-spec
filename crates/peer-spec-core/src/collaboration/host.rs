@@ -52,7 +52,9 @@
 //!   [`PresenceState`] on attach and on change, at most every 200 ms, and compares the presence
 //!   version before it locks or copies the state. A member's entry exists while its presence
 //!   path is attached and is hidden after [`HostTimings::presence_expiry`] without any frame on
-//!   that path (guests send a heartbeat every 2 seconds), until its next frame.
+//!   that path (guests send a heartbeat every 2 seconds), until its next frame. Every change of
+//!   the presence (and the session's end) is announced to [`SessionAuthority::presence_changed`]
+//!   with the new presence version.
 //!
 //! Ending and resuming (revision 2026-10-10): the share domain persists members and ports;
 //! [`HostSession::restore_member`] restores a member under its earlier ID when a share resumes on
@@ -772,6 +774,13 @@ impl HostSession {
         state.by_pin.remove(&record.pin);
         state.revoked.insert(record.pin);
         state.membership_version += 1;
+        if record
+            .presence
+            .as_ref()
+            .is_some_and(MemberPresence::is_visible)
+        {
+            self.shared.presence_changed();
+        }
         state.close_member(member);
         if forget {
             self.shared.known_people().forget(&record.pin);
@@ -854,6 +863,22 @@ impl HostSession {
     /// skip copying an unchanged presence.
     pub fn presence_version(&self) -> u64 {
         self.shared.presence_version.load(Ordering::SeqCst)
+    }
+
+    /// [`Self::presence`] with each entry's device key pin (the host's own for the host entry)
+    /// and the presence version it belongs to, read under one lock.
+    pub fn presence_snapshot(&self) -> (u64, Vec<(KeyPin, PresenceEntry)>) {
+        let state = self.shared.state();
+        let version = self.shared.presence_version.load(Ordering::SeqCst);
+        let entries = state
+            .presence()
+            .into_iter()
+            .filter_map(|entry| match entry.member {
+                None => Some((self.shared.host_pin, entry)),
+                Some(member) => state.members.get(&member).map(|record| (record.pin, entry)),
+            })
+            .collect();
+        (version, entries)
     }
 
     /// The next host notice, waiting up to `timeout`.
@@ -948,6 +973,8 @@ impl CollaborationComponent for HostShutdown {
             for registered in state.connections.values() {
                 registered.close();
             }
+            // Nobody is present in an ended session.
+            shared.presence_changed();
             shared.changed.notify_all();
         }
         if acceptor.join().is_err() {
@@ -1000,9 +1027,11 @@ impl Shared {
         self.committed.fetch_add(1, Ordering::SeqCst);
     }
 
-    /// Records a presence change; call while holding the state lock.
+    /// Records a presence change and announces its version to the authority; call while holding
+    /// the state lock, so announcements follow version order.
     fn presence_changed(&self) {
-        self.presence_version.fetch_add(1, Ordering::SeqCst);
+        let version = self.presence_version.fetch_add(1, Ordering::SeqCst) + 1;
+        self.authority.presence_changed(version);
     }
 
     /// The member's identity for one command or request with its current `role`, which is also
@@ -1415,7 +1444,7 @@ impl Shared {
             return;
         };
         if let (Some(member), Some(group)) = (registered.member, registered.group)
-            && state.end_group(member, group, &self.presence_version)
+            && state.end_group(member, group, self)
         {
             self.push_event(&mut state, HostEvent::MemberDisconnected { member });
         }
@@ -1448,7 +1477,7 @@ impl Shared {
                     .and_then(|record| record.group.as_ref())
                     .map(|group| group.id);
                 if let Some(old) = old {
-                    state.end_group(member, old, &self.presence_version);
+                    state.end_group(member, old, self);
                 }
                 let mut tag = [0; 32];
                 tag.copy_from_slice(hmac::sign(&self.group_key, &token.0).as_ref());
@@ -1671,9 +1700,9 @@ impl State {
     }
 
     /// Ends `member`'s group `group` if it is still the active one: closes its sockets and
-    /// discards the member's unsent queue; a visible presence entry leaving moves
-    /// `presence_version`. Returns whether it was active.
-    fn end_group(&mut self, member: WireUuid, group: u64, presence_version: &AtomicU64) -> bool {
+    /// discards the member's unsent queue; a visible presence entry leaving is a presence change
+    /// of `shared`, whose state this is. Returns whether it was active.
+    fn end_group(&mut self, member: WireUuid, group: u64, shared: &Shared) -> bool {
         let Some(record) = self.members.get_mut(&member) else {
             return false;
         };
@@ -1688,7 +1717,7 @@ impl State {
             .take()
             .is_some_and(|presence| presence.is_visible())
         {
-            presence_version.fetch_add(1, Ordering::SeqCst);
+            shared.presence_changed();
         }
         for registered in self.connections.values() {
             if registered.group == Some(group) {
