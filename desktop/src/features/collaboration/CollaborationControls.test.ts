@@ -3,8 +3,14 @@ import { act, createElement as h } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { click, mount, pressKey, query } from "../../components/mountForTest";
-import type { PresenceStatus, ShareRequest, ShareStatus } from "../../generated/bindings";
-import { admitShareRequest, setHostOpenFile, showShareCode } from "../../ipc/collaboration";
+import type { PresenceStatus, ReplicaStatus, ShareRequest, ShareStatus } from "../../generated/bindings";
+import {
+  admitShareRequest,
+  leaveShare,
+  reconnectShare,
+  setHostOpenFile,
+  showShareCode,
+} from "../../ipc/collaboration";
 import { CollaborationControls } from "./CollaborationControls";
 
 const hooks = vi.hoisted(() => ({
@@ -169,6 +175,108 @@ describe("the host title-bar sharing controls", () => {
     const avatar = query(view.container, "button.avatar");
     expect(avatar.getAttribute("title")).toBe("Ana · viewing design.md");
     expect(avatar.dataset["connected"]).toBe("true");
+    view.unmount();
+  });
+});
+
+function joinedAs(link: ReplicaStatus["link"]): void {
+  const replica: ReplicaStatus = {
+    specification_id: "s1",
+    host_label: "example-user",
+    role: "Commenter",
+    link,
+    people: [
+      {
+        person: { id: "h", label: "example-user", is_self: false, pin: "h".repeat(64) },
+        pin: "h".repeat(64),
+        role: "Owner",
+        present: true,
+      },
+      {
+        person: { id: "self", label: "", is_self: true, pin: null },
+        pin: null,
+        role: "Commenter",
+        present: true,
+      },
+    ],
+    pending_count: 0,
+    refused_proposals: [],
+    host_shares_repository: false,
+    linked_checkout: null,
+  };
+  hooks.sharing.mockReturnValue({
+    sharing: { specificationId: "s1", share: null, replica, failure: null },
+    reload: vi.fn(),
+  });
+}
+
+describe("the guest title-bar trigger", () => {
+  it("shows the host and keeps the role, the people and Leave in its popover", async () => {
+    joinedAs("Connected");
+    const view = controls();
+    await settle();
+
+    const trigger = query(view.container, "button[data-guest-trigger]");
+    expect(query(trigger, ".guest-trigger-name").textContent).toBe("example-user");
+    expect(trigger.getAttribute("aria-label")).toBe(
+      "Shared by example-user · Connected · You are a commenter",
+    );
+    expect(trigger.querySelector(".guest-trigger-state")).toBeNull();
+    expect([...view.container.querySelectorAll("button")].map((button) => button.textContent)).not.toContain(
+      "Reconnect",
+    );
+
+    click(trigger);
+    const popover = query(document.body, ".guest-popover");
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    expect(popover.textContent).toContain("Shared by example-user");
+    expect(popover.textContent).toContain("Commenter");
+    expect(popover.textContent).toContain("Owner");
+    expect(buttonNamed(popover, "Leave")).toBeDefined();
+    expect([...popover.querySelectorAll("button")].map((button) => button.textContent)).not.toContain(
+      "Reconnect",
+    );
+
+    pressKey(popover, "Escape");
+    expect(document.body.querySelector(".guest-popover")).toBeNull();
+    view.unmount();
+  });
+
+  it("names a paused link and reconnects from the button beside the trigger", async () => {
+    vi.mocked(reconnectShare).mockResolvedValue(null);
+    joinedAs("Paused");
+    const view = controls();
+    await settle();
+
+    expect(query(view.container, ".guest-trigger-state").textContent).toBe("Paused");
+    click(query(view.container, "button[aria-label='Reconnect']"));
+    expect(reconnectShare).toHaveBeenCalledExactlyOnceWith("s1");
+    view.unmount();
+  });
+
+  it("leaves from the popover and closes it", async () => {
+    vi.mocked(leaveShare).mockResolvedValue(null);
+    joinedAs("Connected");
+    const view = controls();
+    await settle();
+
+    const trigger = query(view.container, "button[data-guest-trigger]");
+    click(trigger);
+    click(buttonNamed(query(document.body, ".guest-popover"), "Leave"));
+    expect(leaveShare).toHaveBeenCalledExactlyOnceWith("s1");
+    expect(document.body.querySelector(".guest-popover")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+    view.unmount();
+  });
+
+  it("offers neither action once the sharing ended", async () => {
+    joinedAs("Ended");
+    const view = controls();
+    await settle();
+
+    click(query(view.container, "button[data-guest-trigger]"));
+    expect(query(document.body, ".guest-popover").querySelector(".guest-popover-actions")).toBeNull();
+    expect(query(view.container, ".guest-trigger-state").textContent).toBe("Sharing ended");
     view.unmount();
   });
 });
