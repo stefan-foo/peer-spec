@@ -31,12 +31,7 @@ export function LinkMenu({
   const anchorRef = useRef<HTMLSpanElement>(null);
   return (
     <>
-      <span
-        ref={anchorRef}
-        className="reader-link-menu-anchor"
-        style={{ left, top }}
-        aria-hidden="true"
-      />
+      <span ref={anchorRef} className="reader-link-menu-anchor" style={{ left, top }} aria-hidden="true" />
       <MenuPopup
         label={label}
         actions={actions}

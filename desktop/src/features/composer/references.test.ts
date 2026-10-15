@@ -96,17 +96,22 @@ describe("# references", () => {
     expect(inserted.text).toBe("#retries stop on a hard… ");
     expect(inserted.mentions[0]).toMatchObject({ reference: "passage", path: passage.title });
     const body = `See ${passage.source}`;
-    const shown = projectBody(body, [], [], [
-      {
-        kind: "passage",
-        label: passage.label,
-        passage: passage.title,
-        start_utf8: 4,
-        end_utf8: body.length,
-        start_utf16: 4,
-        end_utf16: body.length,
-      },
-    ]);
+    const shown = projectBody(
+      body,
+      [],
+      [],
+      [
+        {
+          kind: "passage",
+          label: passage.label,
+          passage: passage.title,
+          start_utf8: 4,
+          end_utf8: body.length,
+          start_utf16: 4,
+          end_utf16: body.length,
+        },
+      ],
+    );
     expect(shown.text).toBe(`See ${passage.label}`);
     expect(shown.mentions[0]?.path).toBe(passage.title);
     expect(sourceOf(shown)).toBe(body);

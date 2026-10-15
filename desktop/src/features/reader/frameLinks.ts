@@ -73,14 +73,29 @@ export function linkMenuActions(link: FrameLink, actions: LinkActions): MenuActi
   if (link.kind === "external") {
     const label = link.url.toLowerCase().startsWith("mailto:") ? "Open in mail app" : "Open in browser";
     if (open !== undefined) {
-      entries.push({ label, onSelect: () => open(link) });
+      entries.push({
+        label,
+        onSelect: () => {
+          open(link);
+        },
+      });
     }
   } else {
     if (open !== undefined) {
-      entries.push({ label: "Open", onSelect: () => open(link) });
+      entries.push({
+        label: "Open",
+        onSelect: () => {
+          open(link);
+        },
+      });
     }
     if (openExternally !== undefined) {
-      entries.push({ label: "Open in external app", onSelect: () => openExternally(link) });
+      entries.push({
+        label: "Open in external app",
+        onSelect: () => {
+          openExternally(link);
+        },
+      });
     }
   }
   return entries;

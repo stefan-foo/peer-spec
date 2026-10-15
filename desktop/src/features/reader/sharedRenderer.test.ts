@@ -131,25 +131,19 @@ describe("Mermaid loading", () => {
     expect(missing?.hasAttribute("href")).toBe(false);
   });
 
-  it("keeps a web or mail reference and drops one that is not a link the core would emit", async () => {
+  // The sanitizer's rejection of a web or mail reference the core would not emit needs a real engine
+  // (see above); the document-links e2e scenario checks it in the Tauri reader frame.
+  it("lets a web or mail reference on a link reach the host and leaves one on another element inert", async () => {
     await render(
       '<p><a data-ps-external="https://example.com/a?b=1">web</a> <a data-ps-external="mailto:team@example.com">mail</a> ' +
-        '<a data-ps-external="javascript:alert(1)">script</a> <a data-ps-external="https://trusted.example@evil.example/">user</a> ' +
-        '<a data-ps-external="file:///C:/Windows/notepad.exe">file</a> <a data-ps-external="https://exa mple.com">space</a> ' +
         '<span data-ps-external="https://example.com">span</span></p>',
     );
     const links = Array.from(documentRoot().querySelectorAll("a"));
-    expect(links.map((link) => link.getAttribute("data-ps-external"))).toEqual([
-      "https://example.com/a?b=1",
-      "mailto:team@example.com",
-      null,
-      null,
-      null,
-      null,
+    expect(links.map((link) => link.getAttribute("href"))).toEqual([
+      "external:https://example.com/a?b=1",
+      "external:mailto:team@example.com",
     ]);
-    expect(links[0]?.getAttribute("href")).toBe("external:https://example.com/a?b=1");
-    expect(links[2]?.hasAttribute("href")).toBe(false);
-    expect(documentRoot().querySelector("span")?.hasAttribute("data-ps-external")).toBe(false);
+    expect(documentRoot().querySelector("span")?.hasAttribute("href")).toBe(false);
   });
 
   it("does not load Mermaid for a document without a diagram", async () => {
