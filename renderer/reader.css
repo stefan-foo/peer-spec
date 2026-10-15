@@ -314,10 +314,14 @@ pre[data-peer-spec-copyable] > code.hljs { padding: calc(14px + 1em); }
   transition: opacity 120ms;
 }
 .code-copy-control svg { width: 14px; height: 14px; }
+/* Opaque on hover too: the pill sits over code and stays hovered after a click. */
+.code-copy-control:hover { background: color-mix(in srgb, CanvasText 10%, Canvas); }
 pre:hover > .code-copy-control, pre:focus-within > .code-copy-control, .code-copy-control[data-peer-spec-copy] { opacity: 1; }
 @media (prefers-reduced-motion: reduce) { .code-copy-control { transition: none; } }
 /* A transcript's code block is the compact snippet, so its Copy is smaller and closer to the corner. */
 .discussion-transcript .code-copy-control { top: 4px; right: 4px; min-width: 22px; height: 22px; }
+/* The snippet is only as wide as its code, so its first line keeps clear of Copy. */
+.discussion-transcript .discussion-message-body pre[data-peer-spec-copyable] > code { padding-right: 30px; }
 
 /* The packaged syntax theme is dark; light appearance supplies the corresponding readable palette. */
 pre code.hljs { background: transparent; }
