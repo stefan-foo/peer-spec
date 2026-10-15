@@ -1,4 +1,4 @@
-// SPEC-018 T9 (REQ-114, REQ-115), two apps: the guest talks to the host's agent. The `@` list offers
+// SPEC-018 T9 (REQ-115), two apps: the guest talks to the host's agent. The `@` list offers
 // "Alex's agent", the request waits ("Waiting for Alex"), the host sees Approve / Decline under the
 // transcript with the attention badge and the row status, "Declined" reaches the guest, an approved
 // request cooks and a later message offers "Steer my agent"; Settings > Agent > "Let others talk to my

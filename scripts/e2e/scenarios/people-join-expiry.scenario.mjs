@@ -1,4 +1,4 @@
-// SPEC-018 T4 (REQ-111.2), two apps: the host's join request reads "· N s ago" with Admit enabled and,
+// SPEC-018 T4 (REQ-111, REQ-112), two apps: the host's join request reads "· N s ago" with Admit enabled and,
 // unanswered for the pairing lifetime (fixed at 120 s, so this waits about two minutes), "· Expired"
 // with its actions disabled, while the guest's waiting chip fails. See people-steps.mjs.
 

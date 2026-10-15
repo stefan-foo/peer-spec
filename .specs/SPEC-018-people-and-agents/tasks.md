@@ -804,6 +804,21 @@ Passage references, 2026-10-15 (D19, design §10; no schema, wire-capability or 
 - At the end, run the e2e scenarios (`share`, `share-join`, `discussion-people`) and store screenshots in
   `evidence/`.
 - Covers REQ-122.5.
+- Batch pass 2026-10-15 (Windows, Tauri debug build from `.build/e2e-build-018.ps1`): `discussion-people` was split
+  into `people-private` (T7), `people-activity` (T8), `people-agent-requests` (T9, person card, Settings),
+  `people-change-card` (T10), `people-references` (T11), `people-popout` (the popped-out window) and
+  `people-join-expiry` (T4, the 120 s wait) over one shared two-app session (`scripts/e2e/scenarios/people-steps.mjs`).
+  `node scripts/e2e/run.mjs` ran every scenario once: all passed except `copy-actions`, which timed out on a code block's
+  hover Copy and passed when rerun alone (it also passed in the first full run). Screenshots in
+  `evidence/e2e-2026-10-15/` (people-*, with `guest/` and `popout/`, share, share-join, copy-actions, document-links),
+  light and dark where the scenario captures both.
+- Fixed in this pass: a join request now expires on the host (the guest waits one step past its own lifetime);
+  the people popover keeps the focus after Admit or Decline; the composer's end controls and the agent request
+  actions wrap as one group in a narrow panel instead of clipping at 1200 px.
+- Not verified: the Commenter's thread shows no change card at all (the host's proposal does not reach a replica), so
+  the Commenter's card was not compared; the guest's row of an Edit discussion shows the request text, not the
+  host's title; the reader is not scrolled to a `#` reference's heading (not claimed by the documentation);
+  macOS (no Apple host).
 
 ## Requirement coverage
 
