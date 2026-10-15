@@ -372,6 +372,11 @@ pub fn join(
         connection.send(&PairCodeShown {}, step())?;
     }
 
+    // The host's clock decides expiry: its lifetime started when it accepted this connection, a
+    // moment after ours, and it then tells us and lists the request as expired (REQ-111.7). Closing
+    // at our own lifetime would reach the host first and withdraw the request instead, so we wait
+    // one more step for its answer before giving up on a silent host.
+    let verdict = lifetime + timings.step;
     let result = loop {
         if cancel.load(Ordering::SeqCst) {
             // Closing tells the host the request is withdrawn; the cancellation is the result.
@@ -379,10 +384,10 @@ pub fn join(
             return Err(JoinError::Cancelled);
         }
         let now = Instant::now();
-        if now >= lifetime {
+        if now >= verdict {
             return Err(JoinError::Expired);
         }
-        let frame = match connection.receive((now + POLL_SLICE).min(lifetime)) {
+        let frame = match connection.receive((now + POLL_SLICE).min(verdict)) {
             Ok(frame) => frame,
             Err(TransportError::TimedOut) => continue,
             Err(error) => return Err(error.into()),

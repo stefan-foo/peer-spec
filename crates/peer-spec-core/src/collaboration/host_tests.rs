@@ -166,6 +166,16 @@ impl Guest {
 
     /// Joins on a new thread; the result carries every comparison code the guest showed.
     fn join(&self, label: &str, target: JoinTarget) -> JoinHandle<JoinOutcome> {
+        self.join_timed(label, target, JoinTimings::default())
+    }
+
+    /// Joins on a new thread with the guest's own `timings`.
+    fn join_timed(
+        &self,
+        label: &str,
+        target: JoinTarget,
+        timings: JoinTimings,
+    ) -> JoinHandle<JoinOutcome> {
         let installation = Arc::clone(&self.installation);
         let identity = Arc::clone(&self.identity);
         let known_hosts = Arc::clone(&self.known_hosts);
@@ -178,7 +188,7 @@ impl Guest {
                     identity: &identity,
                     name: &label,
                     target: &target,
-                    timings: JoinTimings::default(),
+                    timings,
                 },
                 &known_hosts,
                 &mut |code| codes.push(code),
@@ -966,6 +976,41 @@ fn an_expired_request_is_listed_as_expired_before_it_leaves() {
     );
     assert!(host.session.pending().is_empty());
     wait_until(|| host.session.listed().is_empty().then_some(()));
+}
+
+/// REQ-111.7 with the protocol's equal lifetimes on both sides: the guest's lifetime starts a
+/// moment before the host's, yet the guest waits for the host's verdict instead of closing first,
+/// so the host lists the request as expired rather than withdrawn.
+#[test]
+fn a_request_expires_on_the_host_when_both_sides_have_the_same_lifetime() {
+    let lifetime = Duration::from_millis(1500);
+    let host = host_with(
+        JoinMode::Open,
+        HostTimings {
+            pairing_lifetime: lifetime,
+            expired_shown: Duration::from_millis(1000),
+            ..HostTimings::default()
+        },
+    );
+    let guest = Guest::new();
+    let joining = guest.join_timed(
+        "Bob",
+        discovered(&host.session, None),
+        JoinTimings {
+            pairing_lifetime: lifetime,
+            ..JoinTimings::default()
+        },
+    );
+    let request = wait_until(|| host.session.pending().pop());
+
+    let expired = wait_until(|| {
+        host.session
+            .listed()
+            .pop()
+            .filter(|pending| pending.expired)
+    });
+    assert_eq!(expired.id, request.id);
+    assert!(matches!(join_error(joining), JoinError::Expired));
 }
 
 /// Reads presence states on `connection` until one satisfies `wanted`.
