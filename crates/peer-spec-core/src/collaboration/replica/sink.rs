@@ -34,7 +34,7 @@ use crate::spec_path::SpecPath;
 use crate::{ChangeKind, CoreState, ProjectTrust, WorkbenchError, files};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::de::DeserializeOwned;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 /// The sink of one replica link.
 pub(crate) struct Sink {
@@ -45,9 +45,6 @@ pub(crate) struct Sink {
     pub(super) join: Option<Arc<JoinSlot>>,
     /// Serializes folder materialization between the control and object threads.
     pub(super) materializing: Mutex<()>,
-    /// The replica's specification once read from its binding; a session's binding never
-    /// changes its specification, so announcements read it at most until it is known.
-    pub(super) specification: OnceLock<String>,
 }
 
 /// How a local error answers the link: storage faults retry after reconnecting; anything else
@@ -76,6 +73,8 @@ struct Effects {
     /// Specifications whose proposals the host decided.
     decided: Vec<String>,
     manifest: bool,
+    /// Members admitted by the batch, with their device key pins, for presence.
+    admitted: Vec<(WireUuid, KeyPin)>,
 }
 
 impl Sink {
@@ -83,9 +82,11 @@ impl Sink {
         self.target.session
     }
 
-    /// The replica's specification, once genesis registered it.
+    /// The replica's specification, once genesis registered it. A session's binding never
+    /// changes its specification, so it is read from the binding at most until it is known.
     pub(super) fn specification_id(&self) -> Option<String> {
-        if let Some(specification_id) = self.specification.get() {
+        let known = &self.status.specification;
+        if let Some(specification_id) = known.get() {
             return Some(specification_id.clone());
         }
         let reads = self.core.reads().ok()?;
@@ -93,7 +94,7 @@ impl Sink {
             .ok()
             .flatten()?
             .specification_id;
-        Some(self.specification.get_or_init(|| specification_id).clone())
+        Some(known.get_or_init(|| specification_id).clone())
     }
 
     pub(super) fn announce(&self) {
@@ -101,6 +102,18 @@ impl Sink {
             self.core
                 .changes()
                 .publish(ChangeKind::ShareChanged { specification_id });
+        }
+    }
+
+    /// Announces a presence change of the replica at `version` (`None`: nothing changed).
+    /// Presence is announced only once the specification is known, which genesis provides
+    /// before anyone can be present.
+    fn announce_presence(&self, version: Option<u64>) {
+        if let (Some(version), Some(specification_id)) = (version, self.specification_id()) {
+            self.core.changes().publish(ChangeKind::PresenceChanged {
+                specification_id,
+                version,
+            });
         }
     }
 
@@ -385,6 +398,7 @@ impl Applying<'_> {
             PersonId::own()
         } else {
             let pin = KeyPin::parse(&admitted.pin).map_err(|_| ReplicaFailure::Invalid)?;
+            self.effects.admitted.push((admitted.member, pin));
             crate::people::upsert_remote(self.connection, &pin, &admitted.label).map_err(failure)?
         };
         self.connection
@@ -646,10 +660,14 @@ impl ReplicaSink for Sink {
 
     fn apply(&self, records: &[EventRecord]) -> Result<(), ReplicaFailure> {
         let effects = self.apply_batch(records)?;
-        if let (Some(specification_id), Some(join)) = (&effects.registered, &self.join) {
-            join.joined(specification_id.clone());
+        if let Some(specification_id) = &effects.registered {
+            let _known = self.status.specification.set(specification_id.clone());
+            if let Some(join) = &self.join {
+                join.joined(specification_id.clone());
+            }
         }
         self.announce();
+        self.announce_presence(self.status.remember_members(effects.admitted));
         if effects.manifest {
             materialize::if_complete(self)?;
         }
@@ -715,16 +733,16 @@ impl ReplicaSink for Sink {
                 join.ended(*reason);
             }
         }
-        self.status.set_link(state);
+        let presence = self.status.set_link(state);
         self.announce();
+        self.announce_presence(presence);
     }
 
-    /// Announces only a change of someone else's presence: the host's echo of this person's own
-    /// update reads nothing and publishes nothing.
+    /// Announces only a change of someone else's presence, as `PresenceChanged`: the host's echo
+    /// of this person's own update publishes nothing. Reads nothing once the specification is
+    /// known.
     fn presence(&self, entries: Vec<PresenceEntry>) {
-        if self.status.set_presence(entries, self.target.member) {
-            self.announce();
-        }
+        self.announce_presence(self.status.set_presence(entries));
     }
 }
 

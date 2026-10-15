@@ -36,7 +36,6 @@ const active: ShareStatus = {
   general_access: "PeopleWithAccess",
   auto_apply: true,
   join_mode: "secured",
-  host_open_file: "design.md",
   people: [],
   pending: [],
   invite_link: null,
@@ -92,7 +91,6 @@ describe("the host title-bar sharing controls", () => {
               label: "Ana Petrović",
               role: "commenter",
               connected: true,
-              open_file: "requirements.md",
             },
           ],
         },
@@ -116,7 +114,6 @@ describe("the host title-bar sharing controls", () => {
     click(avatar);
     const popover = query(document.body, ".avatar-popover");
     expect(popover.textContent).toContain("Ana Petrović");
-    expect(popover.textContent).toContain("Viewing requirements.md");
     expect(avatar.getAttribute("aria-expanded")).toBe("true");
 
     pressKey(popover, "Escape");

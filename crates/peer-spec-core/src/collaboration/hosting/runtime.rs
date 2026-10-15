@@ -5,10 +5,11 @@
 //! without an invitation while only people with access may join, discloses the host's own
 //! discussion and file changes when the feed reports one (a discussion change, a document,
 //! catalog or recovery change of the specification, or a Resync), asks for a fresh read of the
-//! host's code context on such a change, and publishes `ShareChanged` when the session's people,
-//! requests or presence (code context included) changed. An idle tick reads nothing from SQLite:
-//! decisions on peers' agent edits are looked up only after the review decision path signalled
-//! one ([`super::Shares::proposal_decided`]), and presence is compared by its in-memory version.
+//! host's code context on such a change, and publishes `ShareChanged` when the session's people
+//! or requests changed. Presence is not its concern: the session announces it through
+//! [`crate::collaboration::share::SessionAuthority::presence_changed`]. An idle tick reads
+//! nothing from SQLite: decisions on peers' agent edits are looked up only after the review
+//! decision path signalled one ([`super::Shares::proposal_decided`]).
 //! Disabling collaboration or Stop sharing stops the component, which joins the thread.
 use super::{ActiveShare, GeneralAccess};
 use crate::collaboration::host::{Arrival, HostError, HostEvent};
@@ -77,7 +78,6 @@ fn run(
     stopping: Arc<AtomicBool>,
     mut cursor: u64,
 ) {
-    let mut presence = None;
     while !stopping.load(Ordering::SeqCst) {
         let (Some(core), Some(share)) = (core.upgrade(), share.upgrade()) else {
             return;
@@ -132,11 +132,6 @@ fn run(
             if decided {
                 share.proposal_decided();
             }
-        }
-        let current = Some(share.host.presence_version());
-        if current != presence {
-            presence = current;
-            changed = true;
         }
         if changed {
             core.changes().publish(ChangeKind::ShareChanged {

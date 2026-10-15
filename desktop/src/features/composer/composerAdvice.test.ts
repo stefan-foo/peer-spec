@@ -81,7 +81,7 @@ const comment: Message = {
   html: "<p>Please look</p>",
   actor: "local-human",
   author: "LocalHuman",
-  person: { id: "self", label: "", is_self: true },
+  person: { id: "self", label: "", is_self: true, pin: null },
   sync: "Committed",
   recorded_at: "2026-10-06T10:00:00Z",
 };

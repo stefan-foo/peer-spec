@@ -1031,7 +1031,7 @@ fn a_shared_specification_carries_the_hosts_code_context() {
 }
 
 /// SCN-355: an idle share's runtime reads nothing from SQLite, and a presence change is
-/// announced from memory alone.
+/// announced (as `PresenceChanged`) from memory alone.
 #[test]
 fn an_idle_share_and_its_presence_changes_read_nothing_from_the_store() {
     let fixture = Fixture::new();
@@ -1046,18 +1046,132 @@ fn an_idle_share_and_its_presence_changes_read_nothing_from_the_store() {
 
     let cursor = core.changes().latest_sequence();
     fixture.active().host.set_presence(Some("README.md".into()));
-    assert!(crate::test_support::wait_until(
-        Duration::from_secs(5),
-        || {
-            core.changes().notices_after(cursor).iter().any(|notice| {
-                notice.kind
-                    == ChangeKind::ShareChanged {
-                        specification_id: fixture.specification_id.clone(),
-                    }
-            })
-        }
-    ));
+    assert!(core.changes().notices_after(cursor).iter().any(|notice| {
+        matches!(&notice.kind, ChangeKind::PresenceChanged { specification_id, .. }
+            if specification_id == &fixture.specification_id)
+    }));
     assert_eq!(core.store_accesses(), before);
+}
+
+/// REQ-118.3 (SPEC-018 T2): the host's open file is a presence change only: it publishes
+/// `PresenceChanged` with the version `presence_status` then reports, never `ShareChanged`, and
+/// both read nothing from the store. Stopping the share ends its presence.
+#[test]
+fn the_hosts_open_file_publishes_presence_changed_and_no_share_changed() {
+    let fixture = Fixture::new();
+    fixture.share(false);
+    let app = fixture.app();
+    let core = &app.core;
+    let specification_id = &fixture.specification_id;
+    let pin = core.shares.device(app).unwrap().identity.pin();
+    // The runtime's first ticks check once for decisions made before the share started.
+    std::thread::sleep(Duration::from_millis(500));
+    let cursor = core.changes().latest_sequence();
+    let before = core.store_accesses();
+
+    app.set_host_open_file(specification_id, Some("README.md".into()))
+        .unwrap();
+    let status = app.presence_status(specification_id).unwrap();
+    assert_eq!(core.store_accesses(), before);
+    assert_eq!(
+        status.people,
+        vec![PresencePerson {
+            pin,
+            is_self: true,
+            is_host: true,
+            open_file: Some("README.md".into()),
+            repository: None,
+        }]
+    );
+    // Three runtime ticks.
+    std::thread::sleep(Duration::from_millis(300));
+    let kinds: Vec<ChangeKind> = core
+        .changes()
+        .notices_after(cursor)
+        .into_iter()
+        .map(|notice| notice.kind)
+        .collect();
+    assert_eq!(
+        kinds,
+        vec![ChangeKind::PresenceChanged {
+            specification_id: specification_id.clone(),
+            version: status.version,
+        }]
+    );
+
+    let cursor = core.changes().latest_sequence();
+    app.stop_sharing(specification_id).unwrap();
+    assert_eq!(app.presence_status(specification_id), None);
+    assert!(core.changes().notices_after(cursor).iter().any(|notice| {
+        matches!(&notice.kind, ChangeKind::PresenceChanged { specification_id: changed, .. }
+            if changed == specification_id)
+    }));
+}
+
+/// REQ-111.8: the pending join requests are counted per hosted specification from the session
+/// in memory, without a store read.
+#[test]
+fn pending_join_counts_come_from_the_hosted_sessions() {
+    use crate::collaboration::guest::{self, JoinRequest, JoinTarget, JoinTimings};
+    use crate::collaboration::test_fixture::Installation;
+    use crate::collaboration::trust::KnownHosts;
+    use std::sync::atomic::AtomicBool;
+
+    let fixture = Fixture::new();
+    fixture.share(false);
+    let app = fixture.app();
+    assert_eq!(app.pending_join_counts(), Vec::new());
+    let share = fixture.active();
+    let invitation = share.host.invite(wall_clock_ms()).unwrap();
+    let guest = Arc::new(Installation::new());
+    let identity = Arc::new(DeviceIdentity::ephemeral());
+    let pin = identity.pin();
+    let joining = {
+        let (guest, identity) = (Arc::clone(&guest), Arc::clone(&identity));
+        std::thread::spawn(move || {
+            let known_hosts = Mutex::new(KnownHosts::new());
+            let name = DisplayName::new("Ana").unwrap();
+            // Declined below: the guest is never a member.
+            let _outcome = guest::join(
+                &guest,
+                JoinRequest {
+                    identity: &identity,
+                    name: &name,
+                    target: &JoinTarget::Invitation(invitation),
+                    timings: JoinTimings::default(),
+                },
+                &known_hosts,
+                &mut |_code| {},
+                &AtomicBool::new(false),
+            );
+        })
+    };
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let request = loop {
+        if let Some(pending) = share
+            .host
+            .pending()
+            .into_iter()
+            .find(|pending| pending.pin == pin)
+        {
+            break pending.id;
+        }
+        assert!(std::time::Instant::now() < deadline, "no pending request");
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    let before = app.core.store_accesses();
+    assert_eq!(
+        app.pending_join_counts(),
+        vec![PendingJoinCount {
+            specification_id: fixture.specification_id.clone(),
+            pending: 1,
+        }]
+    );
+    assert_eq!(app.core.store_accesses(), before);
+    app.decline_share_request(&fixture.specification_id, request.number())
+        .unwrap();
+    assert_eq!(app.pending_join_counts(), Vec::new());
+    joining.join().unwrap();
 }
 
 /// A host rejection changes no file and its notices may be deduplicated; the review decision

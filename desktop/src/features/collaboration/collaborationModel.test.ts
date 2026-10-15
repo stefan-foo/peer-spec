@@ -39,7 +39,6 @@ const share = (overrides: Partial<ShareStatus>): ShareStatus => ({
   general_access: "PeopleWithAccess",
   auto_apply: true,
   join_mode: "secured",
-  host_open_file: "design.md",
   people: [],
   pending: [],
   invite_link: null,
@@ -69,25 +68,23 @@ describe("the avatar row", () => {
 
   it("shows the host alone as themselves, and otherwise only the people with access", () => {
     const alone = hostAvatars(share({ people: [] }), "Alex");
-    expect(alone.map((entry) => [entry.name, entry.isSelf, entry.openFile])).toEqual([
-      ["Alex", true, "design.md"],
-    ]);
+    expect(alone.map((entry) => [entry.name, entry.isSelf])).toEqual([["Alex", true]]);
     expect(hostAvatars(share({ people: [] }), null)[0]?.name).toBe("You");
   });
 
-  it("lists the people with access with their connection and open file", () => {
+  it("lists the people with access with their connection", () => {
     const entries = hostAvatars(
       share({
         people: [
-          { pin: "p1", label: "Anna", role: "editor", connected: true, open_file: "tasks.md" },
-          { pin: "p2", label: "Ben", role: "viewer", connected: false, open_file: null },
+          { pin: "p1", label: "Anna", role: "editor", connected: true },
+          { pin: "p2", label: "Ben", role: "viewer", connected: false },
         ],
       }),
       "Alex",
     );
-    expect(entries.map((entry) => [entry.name, entry.connected, entry.openFile])).toEqual([
-      ["Anna", true, "tasks.md"],
-      ["Ben", false, null],
+    expect(entries.map((entry) => [entry.name, entry.connected])).toEqual([
+      ["Anna", true],
+      ["Ben", false],
     ]);
   });
 
@@ -95,18 +92,16 @@ describe("the avatar row", () => {
     const replica = {
       people: [
         {
-          person: { id: "h", label: "Alex", is_self: false },
+          person: { id: "h", label: "Alex", is_self: false, pin: "h".repeat(64) },
           pin: "h".repeat(64),
           role: "Owner",
           present: true,
-          open_file: "design.md",
         },
         {
-          person: { id: "self", label: "", is_self: true },
+          person: { id: "self", label: "", is_self: true, pin: null },
           pin: null,
           role: "Editor",
           present: true,
-          open_file: null,
         },
       ],
     } as ReplicaStatus;

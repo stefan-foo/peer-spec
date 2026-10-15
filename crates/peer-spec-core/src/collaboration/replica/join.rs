@@ -6,7 +6,7 @@
 //! starts the replica link, whose genesis record registers the replica and completes the join.
 use super::binding;
 use super::outbox::Follower;
-use super::runtime::{Live, LiveStatus};
+use super::runtime::{Live, LiveStatus, PresenceIdentities};
 use super::sink::Sink;
 use crate::collaboration::discovery::{Browser, InterfacePolicy, JoinModeHint};
 use crate::collaboration::enrollment::{DenyReason, DisplayName};
@@ -24,7 +24,7 @@ use crate::execution::recover_lock;
 use crate::{Workbench, WorkbenchError};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -340,14 +340,32 @@ pub(super) fn start_live(
     join: Option<Arc<JoinSlot>>,
 ) -> Result<(), WorkbenchError> {
     let session = target.session;
-    let status = LiveStatus::new();
+    let host_pin = KeyPin::parse(&target.host_pin).map_err(|_| {
+        WorkbenchError::RecoveryRequired("A replica binding names an invalid host.".into())
+    })?;
+    // Read once here, so presence names people from memory while the link runs.
+    let (specification, members) = {
+        let reads = workbench.core.reads()?;
+        (
+            binding::by_session(&reads, session)?.map(|binding| binding.specification_id),
+            super::member_pins(&reads, session)?,
+        )
+    };
+    let status = LiveStatus::new(
+        PresenceIdentities {
+            host_pin,
+            own_member: target.member,
+            own_pin: identity.pin(),
+            members: Mutex::new(members),
+        },
+        specification,
+    );
     let sink = Arc::new(Sink {
         core: Arc::clone(&workbench.core),
         target: target.clone(),
         status: Arc::clone(&status),
         join,
         materializing: Mutex::new(()),
-        specification: OnceLock::new(),
     });
     let known = Mutex::new(known_hosts(workbench)?);
     let link = ReplicaLink::start(workbench, identity, target, &known, sink).map_err(|error| {

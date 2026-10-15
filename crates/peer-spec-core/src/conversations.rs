@@ -1492,7 +1492,7 @@ fn conversation_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Conversation> {
 }
 /// The columns [`message_row`] maps, over `messages m`, one of its versions `v` and that
 /// version's person `p` ([`PERSON_JOIN`]).
-pub(super) const MESSAGE_COLUMNS: &str = "m.id,m.conversation_id,m.ordinal,v.version,v.body,v.actor,v.recorded_at,p.id,p.label,p.is_self,m.sync";
+pub(super) const MESSAGE_COLUMNS: &str = "m.id,m.conversation_id,m.ordinal,v.version,v.body,v.actor,v.recorded_at,p.id,p.label,p.is_self,p.pin,m.sync";
 /// Joins the person of message version `v` as `p`.
 pub(super) const PERSON_JOIN: &str = "JOIN people p ON p.id=v.person_id";
 
@@ -1509,7 +1509,7 @@ fn message_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Message> {
         author: r.get(5)?,
         recorded_at: r.get(6)?,
         person: crate::people::person_ref(r, 7)?,
-        sync: r.get(10)?,
+        sync: r.get(11)?,
     })
 }
 fn submission_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Submission> {

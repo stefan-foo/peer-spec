@@ -24,7 +24,7 @@ const summary = (overrides: Partial<DiscussionSummary>): DiscussionSummary => ({
   last_activity_at: null,
   preview: {
     author: "LocalHuman",
-    person: { id: "self", label: "", is_self: true },
+    person: { id: "self", label: "", is_self: true, pin: null },
     text: "What do we call it?",
   },
   starter: null,
