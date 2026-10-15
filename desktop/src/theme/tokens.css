@@ -43,6 +43,22 @@
   /* The discussion tether's amber: the renderer's --anchor-line hue, opaque; the ribbon sets its opacity */
   --tether: light-dark(rgb(214, 140, 0), rgb(240, 180, 60));
 
+  /*
+   * Person colours (SPEC-018 REQ-113.2): one of eight per person, chosen from the key pin by
+   * features/collaboration/personColor.ts. Each is at least 4.8:1 as text on paper and on chrome in both
+   * appearances, and carries --person-on text as a fill at 5.2:1 or more. The renderer repeats them in
+   * renderer/hosts/tauri.html, which cannot read these tokens.
+   */
+  --person-0: light-dark(#1d5fd0, #6aa8ff);
+  --person-1: light-dark(#b3197a, #f08ac6);
+  --person-2: light-dark(#0b7a6b, #4cc7a2);
+  --person-3: light-dark(#6d43d6, #a99bff);
+  --person-4: light-dark(#9a5b00, #e0a64a);
+  --person-5: light-dark(#2f7a2a, #7fcf6a);
+  --person-6: light-dark(#0b6f8f, #4fc8db);
+  --person-7: light-dark(#b4432f, #f08b73);
+  --person-on: light-dark(#ffffff, #101114);
+
   /* Surfaces in the names the components use */
   --color-window: var(--surface-chrome);
   --color-sidebar: var(--surface-chrome);

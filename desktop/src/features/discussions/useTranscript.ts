@@ -32,7 +32,12 @@ function sameMessages(a: ReadonlyArray<Message>, b: ReadonlyArray<Message>): boo
     a.length === b.length &&
     a.every((message, index) => {
       const other = b[index];
-      return other?.id === message.id && other.version === message.version;
+      // An owner's decision on a request changes the message without a new version (REQ-115.3).
+      return (
+        other?.id === message.id &&
+        other.version === message.version &&
+        other.agent_request?.state === message.agent_request?.state
+      );
     })
   );
 }

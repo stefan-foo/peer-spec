@@ -6,12 +6,23 @@
 //! arrive less than 200 ms after the member's previous accepted one and sends every attached
 //! member the whole [`PresenceState`] on attach and on change, at most five times per second.
 //!
+//! With the `presence-activity` capability (SPEC-018 design §8) both messages also carry agent
+//! activity and typing; a side whose peer lacks it strips them before encoding
+//! ([`PresenceUpdate::for_peer`], [`PresenceState::for_peer`]). Typing is a lease: the sender
+//! refreshes it at most every 3 s and the host clears it [`TYPING_LEASE`] after the last refresh.
+//!
 //! Dependency direction: uses `frame` and the shared [`PresenceEntry`] and [`RepositoryState`]
 //! contracts.
 use super::frame::FrameKind;
 use super::{ControlMessage, DecodeError};
-use crate::collaboration::share::{PresenceEntry, RepositoryState};
+use crate::collaboration::share::{
+    MAX_ELAPSED_MS, PresenceActivity, PresenceEntry, PresenceTyping, RepositoryState,
+};
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
+
+/// How long a typing report lasts without a refresh (REQ-119.3); the host enforces it.
+pub const TYPING_LEASE: Duration = Duration::from_secs(5);
 
 /// Longest open-file path in UTF-8 bytes. A longer path is reported as no open file, so a full
 /// [`PresenceState`] always fits the protocol's presence frame.
@@ -37,6 +48,25 @@ pub struct PresenceUpdate {
     pub file: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repository: Option<RepositoryState>,
+    /// The sender's agent turn in a shared discussion (`presence-activity`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity: Option<PresenceActivity>,
+    /// The shared discussion the sender is typing in (`presence-activity`); each update that
+    /// carries it refreshes the lease.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub typing: Option<PresenceTyping>,
+}
+
+impl PresenceUpdate {
+    /// This update as a peer may receive it: without activity and typing unless `activity`
+    /// (the negotiated `presence-activity` capability).
+    pub fn for_peer(mut self, activity: bool) -> Self {
+        if !activity {
+            self.activity = None;
+            self.typing = None;
+        }
+        self
+    }
 }
 
 impl ControlMessage for PresenceUpdate {
@@ -44,7 +74,8 @@ impl ControlMessage for PresenceUpdate {
 
     fn check(&self) -> Result<(), DecodeError> {
         check_file(self.file.as_deref())?;
-        check_repository(self.repository.as_ref())
+        check_repository(self.repository.as_ref())?;
+        check_activity(self.activity.as_ref())
     }
 }
 
@@ -54,6 +85,20 @@ impl ControlMessage for PresenceUpdate {
 #[serde(deny_unknown_fields)]
 pub struct PresenceState {
     pub entries: Vec<PresenceEntry>,
+}
+
+impl PresenceState {
+    /// This state as a peer may receive it: without activity and typing unless `activity` (the
+    /// negotiated `presence-activity` capability).
+    pub fn for_peer(mut self, activity: bool) -> Self {
+        if !activity {
+            for entry in &mut self.entries {
+                entry.activity = None;
+                entry.typing = None;
+            }
+        }
+        self
+    }
 }
 
 impl ControlMessage for PresenceState {
@@ -67,7 +112,8 @@ impl ControlMessage for PresenceState {
         }
         self.entries.iter().try_for_each(|entry| {
             check_file(entry.file.as_deref())?;
-            check_repository(entry.repository.as_ref())
+            check_repository(entry.repository.as_ref())?;
+            check_activity(entry.activity.as_ref())
         })
     }
 }
@@ -112,6 +158,14 @@ pub fn is_commit(name: &str) -> bool {
 
 fn check_file(file: Option<&str>) -> Result<(), DecodeError> {
     if file.is_some_and(|file| file.len() > MAX_PRESENCE_FILE_BYTES) {
+        Err(DecodeError::Schema)
+    } else {
+        Ok(())
+    }
+}
+
+fn check_activity(activity: Option<&PresenceActivity>) -> Result<(), DecodeError> {
+    if activity.is_some_and(|activity| activity.elapsed_ms > MAX_ELAPSED_MS) {
         Err(DecodeError::Schema)
     } else {
         Ok(())

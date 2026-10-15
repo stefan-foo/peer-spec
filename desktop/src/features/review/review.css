@@ -561,3 +561,62 @@
     border-inline-start: 3px solid CanvasText;
   }
 }
+
+/*
+ * The change card of an outstanding suggestion in the transcript (SPEC-018 REQ-120): one header
+ * line above the first changed lines, one action row below. Colours come from the diff rows.
+ */
+.change-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.change-card-header {
+  display: flex;
+  gap: var(--space-2);
+  align-items: baseline;
+  min-width: 0;
+  font-size: var(--font-size-caption);
+  white-space: nowrap;
+}
+
+.change-card-file {
+  flex: none;
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: var(--font-family-mono);
+  user-select: text;
+}
+
+/* The section is what gives way when the line is too narrow. */
+.change-card-section {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--color-text-secondary);
+}
+
+.change-card-header .proposal-secondary {
+  flex: none;
+}
+
+.change-card-count {
+  flex: none;
+  margin-inline-start: auto;
+  font-family: var(--font-family-mono);
+  color: var(--color-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.change-card .proposal-diff {
+  min-height: 0;
+}
+
+.change-card .proposal-decisions {
+  flex-wrap: wrap;
+  gap: 6px;
+}

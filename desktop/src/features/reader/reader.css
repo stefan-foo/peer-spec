@@ -402,6 +402,13 @@
   background: var(--color-borderless-hover);
 }
 
+/* Reference in message without an open discussion: it looks disabled and keeps its tooltip. */
+.selection-comment-choice[aria-disabled="true"],
+.selection-comment-choice[aria-disabled="true"]:hover {
+  background: transparent;
+  color: var(--color-text-disabled);
+}
+
 .selection-comment-choice:focus-visible {
   outline: 2px solid var(--color-focus-ring);
   outline-offset: -2px;
@@ -602,4 +609,12 @@
 .find-bar-flipped {
   display: inline-flex;
   transform: rotate(180deg);
+}
+
+/* A point-sized anchor at the place a link menu was asked for, in window coordinates; the menu opens under it. */
+.reader-link-menu-anchor {
+  position: fixed;
+  width: 0;
+  height: 0;
+  pointer-events: none;
 }

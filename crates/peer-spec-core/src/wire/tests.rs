@@ -7,7 +7,7 @@ use crate::conversations::{
     Actor, BellPage, DiscussionAttention, DiscussionCursor, DiscussionFilter, DiscussionGroup,
     DiscussionGroupCounts, DiscussionInboxCursor, DiscussionInboxFilter, DiscussionInboxPage,
     DiscussionInboxRow, DiscussionOwner, DiscussionPage, DiscussionPreview, DiscussionScope,
-    DiscussionSort, DiscussionSummary, ReadTarget, ResolutionTarget,
+    DiscussionSort, DiscussionSummary, DiscussionVisibility, ReadTarget, ResolutionTarget,
 };
 use crate::references::ReferenceTarget;
 use crate::review::SourceRecoveryKind;
@@ -40,7 +40,8 @@ fn submit_json() -> Value {
             "reasoning_effort": "high",
             "integrations": {"mcp_servers_enabled": false, "plugins_enabled": true, "skills_enabled": true}
         },
-        "refinement_id": null
+        "refinement_id": null,
+        "request_for": null
     })
 }
 
@@ -324,6 +325,7 @@ fn submit_requests_round_trip_and_keep_absent_and_null_distinct() {
                 }),
             }),
             refinement_id: None,
+            request_for: None,
         }
     );
     pinned(request, submit_json());
@@ -333,7 +335,7 @@ fn submit_requests_round_trip_and_keep_absent_and_null_distinct() {
     assert!(serde_json::from_value::<SubmitRequest>(bare).is_err());
 
     // `null` is none; an absent field is an error, never a silent none.
-    for field in ["choice", "refinement_id"] {
+    for field in ["choice", "refinement_id", "request_for"] {
         let mut value = submit_json();
         value[field] = Value::Null;
         assert!(serde_json::from_value::<SubmitRequest>(value.clone()).is_ok());
@@ -411,6 +413,8 @@ fn discussion_inputs_round_trip() {
                 specification_id: Some("s".into()),
                 project_id: None,
                 scope: DiscussionScope::Inline,
+                visibility: DiscussionVisibility::OnlyMe,
+                may_delete: true,
                 title: "t".into(),
                 ordinal: 1,
                 message_version: 2,
@@ -430,6 +434,7 @@ fn discussion_inputs_round_trip() {
                         id: "self".into(),
                         label: String::new(),
                         is_self: true,
+                        pin: None,
                     },
                     text: "Done".into(),
                 }),
@@ -437,6 +442,7 @@ fn discussion_inputs_round_trip() {
                     id: "p1".into(),
                     label: "Ana".into(),
                     is_self: false,
+                    pin: Some("a".repeat(64)),
                 }),
                 attention: Some(DiscussionAttention::RunFailed),
                 group: Some(DiscussionGroup::NeedsInput),
@@ -444,13 +450,13 @@ fn discussion_inputs_round_trip() {
             next_cursor: None,
             has_more: false,
         },
-        json!({"items": [{"id": "c", "specification_id": "s", "project_id": null, "scope": "Inline", "title": "t",
+        json!({"items": [{"id": "c", "specification_id": "s", "project_id": null, "scope": "Inline", "visibility": "OnlyMe", "may_delete": true, "title": "t",
             "ordinal": 1, "message_version": 2, "resolution_version": 0,
             "read_message_version": 1, "resolved": false, "latest_message_ordinal": 9,
             "is_unread": true, "has_unread_agent_reply": true, "last_activity_at": "2026-10-06T08:15:00.000Z",
             "preview": {"author": {"Provider": {"provider": "codex", "model": "m"}},
-                "person": {"id": "self", "label": "", "is_self": true}, "text": "Done"},
-            "starter": {"id": "p1", "label": "Ana", "is_self": false},
+                "person": {"id": "self", "label": "", "is_self": true, "pin": null}, "text": "Done"},
+            "starter": {"id": "p1", "label": "Ana", "is_self": false, "pin": "a".repeat(64)},
             "attention": "RunFailed", "group": "NeedsInput"}], "next_cursor": null, "has_more": false}),
     );
 }
@@ -541,6 +547,8 @@ fn inbox_types_have_pinned_wire_shapes() {
                 specification_id: None,
                 project_id: Some("p".into()),
                 scope: DiscussionScope::Global,
+                visibility: DiscussionVisibility::Everyone,
+                may_delete: true,
                 title: "t".into(),
                 ordinal: 1,
                 message_version: 1,
@@ -561,7 +569,7 @@ fn inbox_types_have_pinned_wire_shapes() {
             specification_id: None,
             specification_title: None,
         },
-        json!({"discussion": {"id": "c", "specification_id": null, "project_id": "p", "scope": "Global",
+        json!({"discussion": {"id": "c", "specification_id": null, "project_id": "p", "scope": "Global", "visibility": "Everyone", "may_delete": true,
             "title": "t", "ordinal": 1, "message_version": 1, "resolution_version": 0,
             "read_message_version": 1, "resolved": false, "latest_message_ordinal": 3,
             "is_unread": false, "has_unread_agent_reply": false,

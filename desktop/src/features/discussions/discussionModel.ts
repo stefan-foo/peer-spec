@@ -192,6 +192,13 @@ export function attentionBadge(attention: DiscussionAttention): AttentionBadge {
         description: "The agent is waiting for your answer",
         tone: "accent",
       };
+    case "AgentRequest":
+      return {
+        icon: "agent",
+        label: "Agent request",
+        description: "Another person asked your agent and is waiting for your approval",
+        tone: "accent",
+      };
     case "Review":
       return {
         icon: "review",
@@ -247,12 +254,29 @@ export function isOwnMessage(author: Actor, person: PersonRef): boolean {
 export const agentLabel = "Agent";
 
 /**
- * Who a message is from, as the transcript names it (SPEC-009 revision 2026-10-10, "Names", with
- * SPEC-015 D8): the person's own message is "You"; another person's is their name; an agent of this
- * person is "Agent"; another person's agent is "Agent · ‹Name›'s agent". The provider is named only
- * in Settings.
+ * Who a message is from, as the transcript names it (SPEC-018 REQ-113.3, with SPEC-015 D8): the
+ * person's own message is "You"; another person's is their name; an agent of this person is "Agent";
+ * another person's agent is "‹Name›'s agent". The provider is named only in Settings.
  */
 export function authorLabel(author: Actor, person: PersonRef): string {
   if (author === "LocalHuman") return person.is_self ? "You" : person.label;
-  return person.is_self ? agentLabel : `${agentLabel} · ${person.label}'s agent`;
+  return person.is_self ? agentLabel : `${person.label}'s agent`;
 }
+
+/**
+ * The distinct people of a loaded transcript in order of first appearance (REQ-113.5): a person and
+ * their agent count once.
+ */
+export function transcriptParticipants(messages: ReadonlyArray<{ person: PersonRef }>): PersonRef[] {
+  const seen = new Set<string>();
+  const participants: PersonRef[] = [];
+  for (const { person } of messages) {
+    if (seen.has(person.id)) continue;
+    seen.add(person.id);
+    participants.push(person);
+  }
+  return participants;
+}
+
+/** The words of the lock on a discussion only you can see (SPEC-018 REQ-116.2), its tooltip and spoken name. */
+export const onlyYouCanSee = "Only you can see this discussion";

@@ -317,7 +317,8 @@ fn active_run_refuses_creation_before_reservation_and_preparing_guards_every_dec
                 content_digest: "guards".into(),
                 mode,
                 choice: None,
-                refinement_id: (mode == SubmitMode::Agent).then(|| p.summary.proposal_id.clone())
+                refinement_id: (mode == SubmitMode::Agent).then(|| p.summary.proposal_id.clone()),
+                request_for: None,
             }),
             Err(WorkbenchError::Conflict(_))
         ));

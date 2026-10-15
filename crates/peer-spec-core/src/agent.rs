@@ -23,8 +23,9 @@ mod questions;
 mod reconciliation;
 pub mod refinement;
 pub(crate) mod repository;
+mod requests;
 mod review_comments;
-mod run_summaries;
+pub(crate) mod run_summaries;
 mod runner;
 #[cfg(test)]
 mod runtime_tests;
@@ -76,6 +77,8 @@ pub use providers::{
     UsageCapabilities, UsageSupport,
 };
 pub(crate) use questions::AWAITING_ANSWER;
+pub(crate) use requests::steerable_after_ordinal;
+pub use requests::{AgentRequestReceipt, SteerWithMessage};
 pub use run_summaries::AgentRunSummary;
 pub(crate) use run_summaries::{
     ACTIVE_RUN, DISCUSSION_TURN, ENDED_WITHOUT_RESULT, WORKER_RUN, discussion_turn_id,
@@ -92,7 +95,9 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
-pub use submission::{SubmitAction, SubmitMode, SubmitReceipt, SubmitRequest, TurnStartReason};
+pub use submission::{
+    AgentRequestFor, SubmitAction, SubmitMode, SubmitReceipt, SubmitRequest, TurnStartReason,
+};
 pub use types::*;
 pub use usage::{
     ContextObservation, ContextScope, ContextState, ContextUsage, TokenCounts, UsageGap,
@@ -923,8 +928,14 @@ impl Workbench {
             [run_id],
             |r| r.get(0),
         )?;
-        let admitted_owner =
-            crate::conversations::required_conversation(transaction, conversation_id)?.owner()?;
+        let admitted_conversation =
+            crate::conversations::required_conversation(transaction, conversation_id)?;
+        // A guest's owner-only discussion takes no edit (SPEC-018 REQ-116.5), before anything
+        // else about the turn is judged.
+        if action_request.0 == AgentActionIntent::RequestEdit {
+            crate::conversations::require_edit_allowed(transaction, &admitted_conversation)?;
+        }
+        let admitted_owner = admitted_conversation.owner()?;
         match &admitted_owner {
             DiscussionOwner::Specification { specification_id } => {
                 // A Git checkout that is changing this specification's folder refuses new turns.

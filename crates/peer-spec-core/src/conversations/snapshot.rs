@@ -36,6 +36,14 @@ pub struct ConversationSnapshot {
     /// Present when the discussion's agent context runs under an older containment policy than
     /// a new context would (D20, SCN-258); starting a new agent context applies the newer one.
     pub newer_containment_policy: Option<crate::agent::ContainmentPolicyNotice>,
+    /// Other people whose agents are introduced here, so others may tag them (SPEC-018
+    /// REQ-115.1): each posted a message here addressed to their own agent. Empty in a
+    /// discussion nobody else takes part in.
+    pub introduced_agents: Vec<crate::people::PersonRef>,
+    /// While this device's agent cooks here (the discussion's own turn), the ordinal of the
+    /// message that started the turn: another person's later human message may steer it
+    /// (REQ-115.7, "Steer my agent"). `None` while nothing runs.
+    pub steerable_after_ordinal: Option<i64>,
 }
 
 /// One transcript page. `after` is the cursor that produced it: the ordinal of the message
@@ -63,12 +71,18 @@ impl Workbench {
             crate::agent::personal_run_ids(&transaction, conversation_id)?;
         let newer_containment_policy =
             crate::agent::containment_notice(&transaction, conversation_id)?;
+        let introduced_agents =
+            super::agent_requests::introduced_agents(&transaction, conversation_id)?;
+        let steerable_after_ordinal =
+            crate::agent::steerable_after_ordinal(&transaction, conversation_id)?;
         Ok(ConversationSnapshot {
             conversation,
             editable_message_id,
             active_run_id,
             latest_run_id,
             newer_containment_policy,
+            introduced_agents,
+            steerable_after_ordinal,
         })
     }
 
@@ -80,8 +94,13 @@ impl Workbench {
     ) -> Result<MessagePage, WorkbenchError> {
         let reads = self.core.reads()?;
         let transaction = reads.unchecked_transaction()?;
-        required_conversation(&transaction, conversation_id)?;
-        page_after(&transaction, conversation_id, after)
+        let conversation = required_conversation(&transaction, conversation_id)?;
+        page_after(
+            &transaction,
+            &self.message_readers(&transaction, &conversation)?,
+            conversation_id,
+            after,
+        )
     }
 
     /// The page of the forward walk from the first page that holds the newest message; the first
@@ -92,14 +111,19 @@ impl Workbench {
     ) -> Result<MessagePage, WorkbenchError> {
         let reads = self.core.reads()?;
         let transaction = reads.unchecked_transaction()?;
-        required_conversation(&transaction, conversation_id)?;
+        let conversation = required_conversation(&transaction, conversation_id)?;
         let count: i64 = transaction.query_row(
             "SELECT COUNT(*) FROM messages WHERE conversation_id=?1",
             [conversation_id],
             |row| row.get(0),
         )?;
         let after = page_start(&transaction, conversation_id, count.saturating_sub(1))?;
-        page_after(&transaction, conversation_id, after)
+        page_after(
+            &transaction,
+            &self.message_readers(&transaction, &conversation)?,
+            conversation_id,
+            after,
+        )
     }
 
     /// The page of the forward walk that holds `message_id`, for revealing a search result or an
@@ -111,7 +135,7 @@ impl Workbench {
     ) -> Result<MessagePage, WorkbenchError> {
         let reads = self.core.reads()?;
         let transaction = reads.unchecked_transaction()?;
-        required_conversation(&transaction, conversation_id)?;
+        let conversation = required_conversation(&transaction, conversation_id)?;
         let exists: bool = transaction.query_row(
             "SELECT EXISTS(SELECT 1 FROM messages WHERE id=?1 AND conversation_id=?2)",
             params![message_id, conversation_id],
@@ -129,7 +153,12 @@ impl Workbench {
             |row| row.get(0),
         )?;
         let after = page_start(&transaction, conversation_id, position)?;
-        page_after(&transaction, conversation_id, after)
+        page_after(
+            &transaction,
+            &self.message_readers(&transaction, &conversation)?,
+            conversation_id,
+            after,
+        )
     }
 }
 
@@ -153,6 +182,7 @@ fn page_start(
 
 fn page_after(
     connection: &Connection,
+    readers: &MessageReaders,
     conversation_id: &str,
     after: i64,
 ) -> Result<MessagePage, WorkbenchError> {
@@ -164,7 +194,7 @@ fn page_after(
     let mut messages = query
         .query_map(
             params![conversation_id, after, MESSAGE_PAGE_SIZE as i64 + 1],
-            message_row,
+            message_row(readers),
         )?
         .collect::<Result<Vec<_>, _>>()?;
     let has_more = messages.len() > MESSAGE_PAGE_SIZE;

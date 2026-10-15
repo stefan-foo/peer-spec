@@ -10,6 +10,7 @@ import {
 import { describeFailure } from "../../ipc/host";
 import { chooseProjectFolder } from "../../ipc/projects";
 import { checkoutLabel, codeContextExplanation, divergenceText } from "./codeContextModel";
+import { usePresence } from "./usePresence";
 import { useCodeContext, useSharing } from "./useSharing";
 
 import "./collaboration.css";
@@ -18,14 +19,15 @@ import "./collaboration.css";
  * The non-blocking warning under the title bar of a shared or joined specification whose people
  * work from different code (SPEC-009 D16): who is on which commit, with an info icon saying why
  * it matters. Nothing is drawn while everyone's code matches or nothing is shared. Dismissing it
- * hides that one wording; a new divergence shows again.
+ * hides that one wording; a new divergence shows again. It follows presence, which carries
+ * everyone's checkout, so a checkout change re-renders this notice and not the reader.
  */
 export function CodeContextNotice({
   specificationId,
 }: {
   specificationId: string | null;
 }): ReactElement | null {
-  const context = useCodeContext(specificationId);
+  const context = useCodeContext(specificationId, usePresence(specificationId));
   const [dismissed, setDismissed] = useState<string | null>(null);
   const text = context === null ? null : divergenceText(context);
   if (text === null || text === dismissed) return null;
@@ -57,7 +59,7 @@ export function LinkedCheckoutFooter({
   specificationId: string | null;
 }): ReactElement | null {
   const { sharing, reload } = useSharing(specificationId);
-  const context = useCodeContext(specificationId);
+  const context = useCodeContext(specificationId, usePresence(specificationId));
   const [open, setOpen] = useState(false);
   const [suggested, setSuggested] = useState<SuggestedCheckout[] | null>(null);
   const [busy, setBusy] = useState(false);

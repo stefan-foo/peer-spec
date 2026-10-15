@@ -15,13 +15,17 @@
 //! Pins are lowercase-hex key pins as text ([`KeyPin`](super::identity::KeyPin) `Display`/`parse`);
 //! every integer stays below 2^53.
 use super::identity::KeyPin;
-use super::protocol::command::{CommandEnvelope, Receipt};
+use super::protocol::command::{CommandEnvelope, CommandKind, Receipt};
 use super::protocol::control::ErrorCategory;
 use super::protocol::events::EventRecord;
+use super::protocol::frame::FrameKind;
+use super::protocol::presence::TYPING_LEASE;
 use super::protocol::scalar::{Sequence, Sha256Digest, WireUuid};
+use super::protocol::{ControlMessage, DecodeError, wire_names};
 use super::trust::MemberRole;
 use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
+use std::time::{Duration, Instant};
 
 /// A member as the transport authenticated it for one command or request.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,6 +62,18 @@ pub trait SessionAuthority: Send + Sync {
     /// The bytes of an object referenced by a committed source manifest of this session; `None`
     /// when unknown or not part of this session (no existence disclosure).
     fn object(&self, digest: &Sha256Digest) -> Option<Vec<u8>>;
+    /// The session's presence changed; `version` is its new presence version
+    /// ([`super::host::HostSession::presence_version`]). Called by the session itself, from a
+    /// worker or the API, while it holds its state lock, so calls arrive in version order: it
+    /// must only announce the change, never call back into the session or wait.
+    fn presence_changed(&self, version: u64);
+    /// The notes on the messages that `records` post (`agent-requests`, SPEC-018 §5): which
+    /// agent each was sent to and its owner's outcome, read from the host's store. Sent after
+    /// the batch that holds them, only to members that negotiated the capability.
+    fn agent_notes(&self, records: &[EventRecord]) -> Vec<AgentNote>;
+    /// Every owner's outcome the session's messages carry, sent once when a capable member
+    /// resumes, so an outcome decided while it was away still reaches it.
+    fn agent_outcomes(&self) -> Vec<AgentNote>;
 }
 
 /// Where a guest replica reconnects: everything the link needs after an app restart.
@@ -104,7 +120,118 @@ pub struct PresenceEntry {
     /// checkout, or a specification outside a Git repository).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repository: Option<RepositoryState>,
+    /// Their agent's turn in a shared discussion (`presence-activity` capability only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity: Option<PresenceActivity>,
+    /// The shared discussion they are typing in (`presence-activity` capability only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub typing: Option<PresenceTyping>,
 }
+
+/// A person's agent turn in progress in a shared discussion (SPEC-018 REQ-117, REQ-119.2): only
+/// the fact of the run, its discussion and its age; never its text, commands or files.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PresenceActivity {
+    pub discussion: WireUuid,
+    /// How long the turn has run when the message was sent; the receiver counts on from there.
+    pub elapsed_ms: u64,
+    /// The agent waits for its owner's answer to a question (Q4).
+    #[serde(default)]
+    pub waiting_for_owner: bool,
+}
+
+/// A person typing in a shared discussion (REQ-119.3); no draft content.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PresenceTyping {
+    pub discussion: WireUuid,
+}
+
+/// A person's agent turn as presence keeps it in memory: its start on this device's monotonic
+/// clock, so its age is computed when it is sent or read. Never stored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ActivityRecord {
+    pub discussion: WireUuid,
+    pub started_at: Instant,
+    pub waiting_for_owner: bool,
+}
+
+/// Starts closer than this are the same turn: a received age has transfer and rounding jitter.
+const SAME_START: Duration = Duration::from_secs(1);
+
+impl ActivityRecord {
+    /// The record of a received `activity`, counted from `received`.
+    pub fn received(activity: &PresenceActivity, received: Instant) -> Self {
+        Self {
+            discussion: activity.discussion,
+            started_at: received
+                .checked_sub(Duration::from_millis(activity.elapsed_ms))
+                .unwrap_or(received),
+            waiting_for_owner: activity.waiting_for_owner,
+        }
+    }
+
+    /// The wire form at `now`.
+    pub fn at(&self, now: Instant) -> PresenceActivity {
+        let elapsed = now.saturating_duration_since(self.started_at).as_millis();
+        PresenceActivity {
+            discussion: self.discussion,
+            elapsed_ms: u64::try_from(elapsed).map_or(MAX_ELAPSED_MS, |ms| ms.min(MAX_ELAPSED_MS)),
+            waiting_for_owner: self.waiting_for_owner,
+        }
+    }
+
+    /// Whether `other` shows the same turn: same discussion and waiting state, and a start within
+    /// a second.
+    pub fn same_as(&self, other: &Self) -> bool {
+        let apart = if self.started_at > other.started_at {
+            self.started_at - other.started_at
+        } else {
+            other.started_at - self.started_at
+        };
+        self.discussion == other.discussion
+            && self.waiting_for_owner == other.waiting_for_owner
+            && apart < SAME_START
+    }
+
+    /// Whether `current` and `new` show the same turn ([`Self::same_as`]), or both none.
+    pub fn same_turn(current: Option<&Self>, new: Option<&Self>) -> bool {
+        match (current, new) {
+            (Some(current), Some(new)) => current.same_as(new),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+}
+
+/// A person typing as presence keeps it in memory: the discussion and when the lease of the
+/// last report ends ([`TYPING_LEASE`] after it). Never stored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TypingLease {
+    pub discussion: WireUuid,
+    pub until: Instant,
+}
+
+impl TypingLease {
+    /// The lease a report of typing in `discussion` at `now` holds.
+    pub fn renew(discussion: WireUuid, now: Instant) -> Self {
+        Self {
+            discussion,
+            until: now + TYPING_LEASE,
+        }
+    }
+
+    /// The wire form while the lease holds at `now`; `None` once it ran out.
+    pub fn active(&self, now: Instant) -> Option<PresenceTyping> {
+        (self.until > now).then_some(PresenceTyping {
+            discussion: self.discussion,
+        })
+    }
+}
+
+/// Largest `elapsed_ms` on the wire (every integer stays below 2^53).
+pub const MAX_ELAPSED_MS: u64 = (1 << 53) - 1;
 
 /// One person's code context (D16): their checkout's branch and HEAD and whether it has
 /// uncommitted changes outside the project's specification roots. Transient presence only.
@@ -153,6 +280,10 @@ pub trait ReplicaSink: Send + Sync {
     fn resends_exhausted(&self, receipt: &Receipt);
     fn link_state(&self, state: LinkState);
     fn presence(&self, entries: Vec<PresenceEntry>);
+    /// The host's notes on shared messages (`agent-requests`): applied to messages the replica
+    /// holds; a note on a message not applied yet is dropped, because the batch that carries the
+    /// message is followed by its notes again.
+    fn agent_notes(&self, notes: &[AgentNote]);
 }
 
 // ---- Event bodies (host → guests) ----
@@ -342,6 +473,9 @@ pub struct CreateDiscussionInput {
     pub anchor: Option<SharedAnchor>,
     pub message: WireUuid,
     pub body: String,
+    /// The agent the first message was sent to (`agent-requests` only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub addressed: Option<WireAddressed>,
 }
 
 /// `PostMessage` (Commenter): a human message, or the author's own agent's answer.
@@ -353,6 +487,10 @@ pub struct PostMessageInput {
     pub body: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<AgentAuthor>,
+    /// The agent a human message was sent to (`agent-requests` only; [`for_host`] removes it
+    /// for a host without the capability).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub addressed: Option<WireAddressed>,
 }
 
 /// `CorrectOwnMessage` (Commenter, own human messages only).
@@ -426,4 +564,123 @@ pub struct PublishProposalInput {
     pub rationale: String,
     pub agent: AgentAuthor,
     pub edits: Vec<RemoteEdit>,
+}
+
+// ---- Agent requests (`agent-requests` capability, SPEC-018 REQ-115, design §5) ----
+
+wire_names! {
+    /// What a message asked an agent to do.
+    pub enum WireAgentAction {
+        Ask,
+        Edit,
+    }
+}
+
+wire_names! {
+    /// An agent owner's outcome of a message: a request approved (also without asking) or
+    /// declined, or another person's message steered into the owner's running turn.
+    pub enum AgentOutcome {
+        Approved,
+        Declined,
+        Steered,
+    }
+}
+
+/// The agent a message was sent to: its owner by key pin (lowercase hex) and the action.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WireAddressed {
+    pub action: WireAgentAction,
+    pub agent_owner: String,
+}
+
+/// An owner's outcome and whose agent it concerns (key pin, lowercase hex).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WireOutcome {
+    pub outcome: AgentOutcome,
+    pub agent_owner: String,
+}
+
+/// The host's note on one shared message: which agent it was sent to, and the owner's outcome.
+/// At least one of them is present.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentNote {
+    pub message: WireUuid,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub addressed: Option<WireAddressed>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<WireOutcome>,
+}
+
+/// Most notes in one [`AgentNotes`] message; a longer list is sent as several messages. A
+/// maximal note is about 260 bytes, so a full message stays below the minimum control bound.
+pub const MAX_AGENT_NOTES: usize = 128;
+
+/// A host-to-guest control message (`agent-requests` only) with notes on shared messages. It is
+/// not durable and not part of the hash-chained log: `MessagePosted` records keep their exact
+/// bytes, and an older replica never receives it (REQ-122.2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentNotes {
+    pub notes: Vec<AgentNote>,
+}
+
+impl ControlMessage for AgentNotes {
+    const KIND: FrameKind = FrameKind::AgentNotes;
+
+    fn check(&self) -> Result<(), DecodeError> {
+        if self.notes.len() > MAX_AGENT_NOTES {
+            return Err(DecodeError::TooManyItems {
+                limit: MAX_AGENT_NOTES,
+            });
+        }
+        let valid_pin =
+            |pin: &str| KeyPin::parse(pin).is_ok_and(|parsed| parsed.to_string() == pin);
+        let valid = self.notes.iter().all(|note| {
+            (note.addressed.is_some() || note.outcome.is_some())
+                && note
+                    .addressed
+                    .as_ref()
+                    .is_none_or(|addressed| valid_pin(&addressed.agent_owner))
+                && note
+                    .outcome
+                    .as_ref()
+                    .is_none_or(|outcome| valid_pin(&outcome.agent_owner))
+        });
+        if valid {
+            Ok(())
+        } else {
+            Err(DecodeError::Inconsistent)
+        }
+    }
+}
+
+/// `ReportAgentOutcome` (Commenter, `agent-requests` only): the submitting member, an agent's
+/// owner, decided a request for its agent or steered its running turn with another person's
+/// message. Produces no record; the host keeps the outcome and sends it in [`AgentNotes`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReportAgentOutcomeInput {
+    pub message: WireUuid,
+    pub outcome: AgentOutcome,
+}
+
+/// `command` as sent to a host that did (`agent_requests`) or did not negotiate
+/// `agent-requests`. Without it a message's `addressed` field is removed (its strict decoder
+/// would refuse it) and a `ReportAgentOutcome` is not sent at all (`None`).
+pub fn for_host(command: &CommandEnvelope, agent_requests: bool) -> Option<CommandEnvelope> {
+    if agent_requests {
+        return Some(command.clone());
+    }
+    match command.kind {
+        CommandKind::ReportAgentOutcome => None,
+        CommandKind::PostMessage | CommandKind::CreateDiscussion => {
+            let mut stripped = command.clone();
+            stripped.input.remove("addressed");
+            Some(stripped)
+        }
+        _ => Some(command.clone()),
+    }
 }

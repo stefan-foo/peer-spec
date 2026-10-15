@@ -17,7 +17,7 @@ use crate::collaboration::share::{
     MessageCorrectedBody, MessagePostedBody, ProposalRejectedBody, Scope, SharedAnchor,
     SourceRevisionBody, Space,
 };
-use crate::conversations::Actor as Author;
+use crate::conversations::{Actor as Author, VISIBLE_TO_EVERYONE};
 use crate::{Cancellation, CoreState, WorkbenchError, files};
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -165,7 +165,8 @@ struct StoredConversation {
 
 /// Appends records for every change of the shared spaces' discussions that the session does not
 /// hold. Discussions that existed when sharing started are disclosed only when the share
-/// included existing discussions (`scope.disclosed_after_ordinal`).
+/// included existing discussions (`scope.disclosed_after_ordinal`); an owner-only discussion
+/// is never disclosed, nor anything about it (SPEC-018 REQ-116.3, SPEC-009 REQ-044.1).
 pub(super) fn disclose_discussions(
     log: &mut LogWriter<'_>,
     scope: &ShareScope,
@@ -205,7 +206,7 @@ pub(super) fn disclose_discussions(
                     } else {
                         Scope::Global
                     },
-                    title: (!conversation.provisional_title).then(|| conversation.title.clone()),
+                    title: disclosed_title(connection, &conversation)?,
                     anchor,
                     resolved: false,
                 };
@@ -234,6 +235,27 @@ pub(super) fn disclose_discussions(
         }
     }
     Ok(())
+}
+
+/// The title a new discussion is disclosed with. A provisional title that is the name of its
+/// first message is left out: each guest names the discussion from that message as this device
+/// did. Any other title, including a provisional one taken from the draft (an Edit request,
+/// "Fix Mermaid diagram"), is what this device shows, so it is disclosed.
+fn disclosed_title(
+    connection: &Connection,
+    conversation: &StoredConversation,
+) -> Result<Option<String>, WorkbenchError> {
+    // An empty provisional title is not a name yet.
+    if conversation.title.is_empty() {
+        return Ok(None);
+    }
+    if conversation.provisional_title
+        && crate::conversations::first_message_title(connection, &conversation.id)?.as_deref()
+            == Some(conversation.title.as_str())
+    {
+        return Ok(None);
+    }
+    Ok(Some(conversation.title.clone()))
 }
 
 /// Messages and corrections of one discussion that the session does not hold.
@@ -306,14 +328,14 @@ fn stored_conversations(
     connection: &Connection,
     scope: &ShareScope,
 ) -> Result<Vec<StoredConversation>, WorkbenchError> {
-    let mut statement = connection.prepare(
+    let mut statement = connection.prepare(&format!(
         "SELECT c.id,c.ordinal,c.title,c.title_origin='fallback',c.resolved,c.scope='inline',
                 c.specification_id IS NOT NULL,
                 EXISTS(SELECT 1 FROM discussion_deletions d WHERE d.conversation_id=c.id)
          FROM conversations c
-         WHERE c.specification_id=?1 OR (?2 IS NOT NULL AND c.project_id=?2)
-         ORDER BY c.ordinal",
-    )?;
+         WHERE (c.specification_id=?1 OR (?2 IS NOT NULL AND c.project_id=?2)) AND {VISIBLE_TO_EVERYONE}
+         ORDER BY c.ordinal"
+    ))?;
     let rows = statement.query_map(params![scope.specification_id, scope.project_id], |row| {
         Ok(StoredConversation {
             id: row.get(0)?,
@@ -398,7 +420,7 @@ pub(super) fn person_actor(
 }
 
 /// The wire identity of a stored UUID (canonical lowercase); `None` for a non-UUID identity.
-pub(super) fn wire_id(local: &str) -> Option<WireUuid> {
+pub(crate) fn wire_id(local: &str) -> Option<WireUuid> {
     uuid::Uuid::parse_str(local).ok().map(WireUuid)
 }
 

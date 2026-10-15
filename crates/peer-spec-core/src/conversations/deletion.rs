@@ -35,6 +35,18 @@ pub struct DraftDeletionPreview {
     pub revision_token: String,
 }
 
+/// The SQL condition, over `conversations c`, that this person may delete the discussion
+/// ([`Conversation::may_delete`]): a joined specification's discussions visible to everyone, and
+/// those of its project, are the host's; deleting the local copy would only hide it here while
+/// everyone else keeps it, so only the host deletes them and a replica never sends or applies a
+/// deletion (D14). An owner-only one never left this device and stays deletable.
+pub(crate) static MAY_DELETE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    format!(
+        "(NOT {VISIBLE_TO_EVERYONE} OR NOT EXISTS(SELECT 1 FROM replica_bindings b
+             WHERE b.specification_id=c.specification_id OR b.project_id=c.project_id))"
+    )
+});
+
 pub(crate) const SCHEMA: &str = "
 CREATE TABLE discussion_deletions (
         conversation_id TEXT PRIMARY KEY REFERENCES conversations(id), revision_token TEXT NOT NULL);
@@ -339,13 +351,7 @@ fn discussion_preview(
     id: &str,
 ) -> Result<DiscussionDeletionPreview, WorkbenchError> {
     let conversation = required_conversation(&store.connection, id)?;
-    // A joined specification's discussions are the host's; deleting the local copy would only
-    // hide it here while everyone else keeps it.
-    if crate::collaboration::replica::owns_discussion(
-        &store.connection,
-        conversation.specification_id.as_deref(),
-        conversation.project_id.as_deref(),
-    )? {
+    if !conversation.may_delete {
         return Err(conflict(
             "Only the host can delete a discussion of a shared specification.",
         ));

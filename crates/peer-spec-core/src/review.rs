@@ -22,8 +22,8 @@ pub use creation::{
 };
 pub use presentation::{
     DecisionAvailability, DecisionBlocker, InlinePassage, InlinePlacement, InlineUnplacedReason,
-    MAXIMUM_INLINE_PASSAGES, ProposalDecisions, ProposalFilePresentation, ProposalPresentation,
-    ProposalTranscriptPlacement,
+    MAXIMUM_EXCERPT_ROWS, MAXIMUM_INLINE_PASSAGES, ProposalDecisions, ProposalFilePresentation,
+    ProposalOverview, ProposalOverviewKind, ProposalPresentation, ProposalTranscriptPlacement,
 };
 pub use revert::Revertibility;
 use rusqlite::{OptionalExtension, params};
@@ -1452,6 +1452,9 @@ fn publish_decision(
 ) -> Result<(), WorkbenchError> {
     crate::agent::scheduling::publish_editing(state, specification_id)?;
     state.queue_wakeups().raise(specification_id);
+    // A rejection changes no file and its notices above are deduplicated, so a hosted share
+    // learns of the decision here rather than by reading the store on every tick.
+    state.shares().proposal_decided(specification_id);
     // A decided or recovered proposal no longer waits for review.
     crate::conversations::publish_groups(
         state,

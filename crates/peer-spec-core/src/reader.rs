@@ -1,11 +1,15 @@
 //! Saved Markdown presentation. Source bytes remain authoritative; HTML never grants file authority.
+use crate::collaboration::identity::KeyPin;
 use crate::heading_anchor::{self, HeadingAnchor};
+use crate::peer_tokens::{PeerTokenKind, PeerTokenReader};
 use crate::platform::NameCase;
 use crate::renderer_protocol::{
     ASSET_ATTRIBUTE, ASSET_REVISION_ATTRIBUTE, ASSET_SPECIFICATION_ATTRIBUTE, CITATION_ATTRIBUTE,
-    CITATION_LINE_ATTRIBUTE, DOCUMENT_ATTRIBUTE, DOCUMENT_FRAGMENT_ATTRIBUTE,
+    CITATION_LINE_ATTRIBUTE, DOCUMENT_ATTRIBUTE, DOCUMENT_FRAGMENT_ATTRIBUTE, EXTERNAL_ATTRIBUTE,
+    PEER_TOKEN_ATTRIBUTE, PEER_TOKEN_PIN_ATTRIBUTE, checked_external_url,
 };
 use crate::spec_path::SpecPath;
+use crate::spec_references::{MessageReferences, Resolution, SpecReferenceTarget};
 use crate::{Cancellation, domain::*, files};
 use pulldown_cmark::{CowStr, Event, Options, Parser, Tag, TagEnd, html};
 use std::collections::HashSet;
@@ -13,70 +17,250 @@ use std::fs::File;
 
 mod selection;
 
-/// Formats messages and inert file citations without reading files or granting asset access.
+/// The Markdown extensions of messages; the token codec (`peer_tokens`) parses with the same ones.
+pub(crate) const MESSAGE_MARKDOWN: Options = Options::ENABLE_TABLES
+    .union(Options::ENABLE_STRIKETHROUGH)
+    .union(Options::ENABLE_TASKLISTS);
+
+/// The Markdown extensions of specification documents.
+pub(crate) const DOCUMENT_MARKDOWN: Options = MESSAGE_MARKDOWN.union(Options::ENABLE_FOOTNOTES);
+
+/// The titles of the headings whose sections contain the UTF-8 `offset` of a Markdown document,
+/// outermost first, as the reader's outline names them; empty before the first heading. A heading
+/// that starts at `offset` is included.
+pub(crate) fn heading_path(source: &str, offset: usize) -> Vec<String> {
+    let parsed_source = source.strip_prefix('\u{feff}').unwrap_or(source);
+    let offset = offset.saturating_sub(source.len() - parsed_source.len());
+    let mut path: Vec<(u32, String)> = Vec::new();
+    let mut heading: Option<(u32, String)> = None;
+    for (event, range) in Parser::new_ext(parsed_source, DOCUMENT_MARKDOWN).into_offset_iter() {
+        match event {
+            Event::Start(Tag::Heading { level, .. }) => {
+                if range.start > offset {
+                    break;
+                }
+                heading = Some((level as u32, String::new()));
+            }
+            Event::End(TagEnd::Heading(_)) => {
+                if let Some((level, title)) = heading.take() {
+                    path.retain(|(outer, _)| *outer < level);
+                    path.push((level, title));
+                }
+            }
+            Event::Text(text) | Event::Code(text) => {
+                if let Some((_, title)) = &mut heading {
+                    title.push_str(&text);
+                }
+            }
+            Event::SoftBreak | Event::HardBreak => {
+                if let Some((_, title)) = &mut heading {
+                    title.push(' ');
+                }
+            }
+            _ => {}
+        }
+    }
+    path.into_iter().map(|(_, title)| title).collect()
+}
+
+/// Formats Markdown that is not a discussion message (proposed specification files) with inert
+/// file citations, without reading files or granting asset access. A token link there is plain
+/// text, like any other link that is not a citation.
 ///
 /// A citation is emitted as `<a data-ps-citation="<path>" data-ps-citation-line="<line>">`; the
 /// host maps it to a URL (see [`crate::renderer_protocol`]).
 pub(crate) fn render_message(source: &str) -> String {
-    let options =
-        Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
+    render(source, None)
+}
+
+/// [`render_message`] for a discussion message read on this device: each agent or person token
+/// (`peer_tokens`) outside code and quotes becomes
+/// `<span class="peer-token" data-ps-peer="agent|person" data-ps-peer-pin="<pin>">` holding its
+/// label for this reader; a token that names the reader as a person also has the class
+/// `is-reader`. Each specification reference (`spec_references`) becomes a chip holding its words:
+/// `<a class="peer-ref" data-ps-doc="<path>" data-ps-doc-fragment="md-<slug>">` (the fragment only
+/// for a requirement or heading, and for a passage the heading that holds it) when its target
+/// exists, which opens like a document link, `<span class="peer-ref is-missing">` when it is gone
+/// (REQ-121.2) and `<span class="peer-ref is-unreadable">` when the specification could not be
+/// read, each with a tooltip that says so. A passage's tooltip is its quoted text (D19).
+pub(crate) fn render_discussion_message(
+    source: &str,
+    tokens: &PeerTokenReader,
+    references: &MessageReferences,
+) -> String {
+    render(source, Some((tokens, references)))
+}
+
+fn render(source: &str, readers: Option<(&PeerTokenReader, &MessageReferences)>) -> String {
     let mut literal_depth = 0;
+    let mut quoted = 0usize;
     let mut wrappers = Vec::new();
-    let events = Parser::new_ext(source, options).map(|event| match event {
-        Event::Html(raw) | Event::InlineHtml(raw) => Event::Text(raw),
-        Event::Start(Tag::CodeBlock(_)) => {
-            literal_depth += 1;
-            event
+    // Inside a token or reference: its words are replaced by its label, then its element closes.
+    let mut replaced: Option<&'static str> = None;
+    let parser = Parser::new_ext(source, MESSAGE_MARKDOWN).into_offset_iter();
+    let events = parser.map(|(event, range)| {
+        if let Some(closing) = replaced {
+            if matches!(event, Event::End(TagEnd::Link)) {
+                replaced = None;
+                return Event::Html(closing.into());
+            }
+            return Event::Html(CowStr::Borrowed(""));
         }
-        Event::End(TagEnd::CodeBlock) => {
-            literal_depth -= 1;
-            event
+        if let Event::Start(Tag::Link { dest_url, .. }) = &event
+            && literal_depth == 0
+            && quoted == 0
+            && let Some((tokens, references)) = readers
+        {
+            if let Some((kind, pin)) = crate::peer_tokens::target(dest_url) {
+                replaced = Some("</span>");
+                return Event::Html(token_element(tokens, kind, &pin, &source[range]).into());
+            }
+            if let Some(target) = crate::spec_references::target(dest_url) {
+                let (element, closing) = reference_element(references, &target, &source[range]);
+                replaced = Some(closing);
+                return Event::Html(element.into());
+            }
         }
-        Event::Start(Tag::Link { dest_url, .. }) => {
-            let attributes = (literal_depth == 0)
-                .then(|| {
-                    decode(&dest_url)
-                        .ok()
-                        .and_then(|url| citation_attributes(&url))
-                })
-                .flatten();
-            wrappers.push(attributes.is_some());
-            literal_depth += 1;
-            Event::Html(
-                attributes
-                    .map(|attributes| format!("<a {attributes}>"))
-                    .unwrap_or_else(|| "<span>".into())
+        match event {
+            Event::Html(raw) | Event::InlineHtml(raw) => Event::Text(raw),
+            Event::Start(Tag::BlockQuote(_)) => {
+                quoted += 1;
+                event
+            }
+            Event::End(TagEnd::BlockQuote(_)) => {
+                quoted = quoted.saturating_sub(1);
+                event
+            }
+            Event::Start(Tag::CodeBlock(_)) => {
+                literal_depth += 1;
+                event
+            }
+            Event::End(TagEnd::CodeBlock) => {
+                literal_depth -= 1;
+                event
+            }
+            Event::Start(Tag::Link { dest_url, .. }) => {
+                let attributes = (literal_depth == 0)
+                    .then(|| {
+                        decode(&dest_url)
+                            .ok()
+                            .and_then(|url| citation_attributes(&url))
+                    })
+                    .flatten();
+                wrappers.push(attributes.is_some());
+                literal_depth += 1;
+                Event::Html(
+                    attributes
+                        .map(|attributes| format!("<a {attributes}>"))
+                        .unwrap_or_else(|| "<span>".into())
+                        .into(),
+                )
+            }
+            Event::Start(Tag::Image { .. }) => {
+                wrappers.push(false);
+                literal_depth += 1;
+                Event::Html("<span>".into())
+            }
+            Event::End(TagEnd::Link) | Event::End(TagEnd::Image) => {
+                literal_depth -= 1;
+                Event::Html(
+                    if wrappers.pop() == Some(true) {
+                        "</a>"
+                    } else {
+                        "</span>"
+                    }
                     .into(),
-            )
+                )
+            }
+            Event::Text(text) if literal_depth == 0 => Event::Html(link_citations(&text).into()),
+            Event::Code(text) if literal_depth == 0 => {
+                let body = citation_attributes(&text)
+                    .map(|attributes| format!("<a {attributes}>{}</a>", escape(&text)))
+                    .unwrap_or_else(|| escape(&text));
+                Event::Html(format!("<code>{body}</code>").into())
+            }
+            other => other,
         }
-        Event::Start(Tag::Image { .. }) => {
-            wrappers.push(false);
-            literal_depth += 1;
-            Event::Html("<span>".into())
-        }
-        Event::End(TagEnd::Link) | Event::End(TagEnd::Image) => {
-            literal_depth -= 1;
-            Event::Html(
-                if wrappers.pop() == Some(true) {
-                    "</a>"
-                } else {
-                    "</span>"
-                }
-                .into(),
-            )
-        }
-        Event::Text(text) if literal_depth == 0 => Event::Html(link_citations(&text).into()),
-        Event::Code(text) if literal_depth == 0 => {
-            let body = citation_attributes(&text)
-                .map(|attributes| format!("<a {attributes}>{}</a>", escape(&text)))
-                .unwrap_or_else(|| escape(&text));
-            Event::Html(format!("<code>{body}</code>").into())
-        }
-        other => other,
     });
     let mut html = String::new();
     html::push_html(&mut html, events);
     html
+}
+
+/// The opening element of a token and its label for this reader; `link` is the token's source.
+fn token_element(
+    tokens: &PeerTokenReader,
+    kind: PeerTokenKind,
+    pin: &KeyPin,
+    link: &str,
+) -> String {
+    let shown = tokens.presentation(kind, pin, link_words(link));
+    let class = if shown.names_reader {
+        "peer-token is-reader"
+    } else {
+        "peer-token"
+    };
+    let kind = match kind {
+        PeerTokenKind::Agent => "agent",
+        PeerTokenKind::Person => "person",
+    };
+    format!(
+        "<span class=\"{class}\" {PEER_TOKEN_ATTRIBUTE}=\"{kind}\" {PEER_TOKEN_PIN_ATTRIBUTE}=\"{pin}\">{}",
+        escape(&shown.label)
+    )
+}
+
+/// The opening element of a reference chip and its closing tag; `link` is the reference's source.
+fn reference_element(
+    references: &MessageReferences,
+    target: &SpecReferenceTarget,
+    link: &str,
+) -> (String, &'static str) {
+    let words = escape(link_words(link));
+    let passage = match target {
+        SpecReferenceTarget::Passage { quote, .. } => Some(quote.as_str()),
+        _ => None,
+    };
+    match references.resolve(target) {
+        Resolution::Found { path, anchor, .. } => {
+            let title =
+                escape(&passage.map_or_else(|| format!("Open {}", path.as_str()), str::to_owned));
+            let path = escape(path.as_str());
+            let fragment = anchor
+                .map(|anchor| format!(" {DOCUMENT_FRAGMENT_ATTRIBUTE}=\"{}\"", escape(&anchor)))
+                .unwrap_or_default();
+            (
+                format!(
+                    "<a class=\"peer-ref\" {DOCUMENT_ATTRIBUTE}=\"{path}\"{fragment} title=\"{title}\">{words}"
+                ),
+                "</a>",
+            )
+        }
+        Resolution::Missing => {
+            let title = escape(&passage.map_or_else(
+                || "This is no longer in the specification".to_owned(),
+                |quote| format!("This passage is no longer in the specification: {quote}"),
+            ));
+            (
+                format!("<span class=\"peer-ref is-missing\" title=\"{title}\">{words}"),
+                "</span>",
+            )
+        }
+        Resolution::Unreadable(reason) => (
+            format!(
+                "<span class=\"peer-ref is-unreadable\" title=\"{}\">{words}",
+                escape(&format!("Couldn’t check this reference: {reason}"))
+            ),
+            "</span>",
+        ),
+    }
+}
+
+/// The words of an inline link `[words](destination)`; another link form has none.
+fn link_words(link: &str) -> &str {
+    link.strip_prefix('[')
+        .and_then(|rest| rest.rfind("](").map(|end| &rest[..end]))
+        .unwrap_or("")
 }
 
 /// The scheme-neutral attributes of a citation: its raw path and first line.
@@ -229,6 +413,53 @@ fn document_link_opening(path: &str, fragment: Option<&str>, title: &str) -> Str
     opening
 }
 
+/// `<a <attributes> [title="…"]>`: the opening of a link that carries a reference in place of a URL.
+fn reference_link_opening(attributes: &str, title: &str) -> String {
+    if title.is_empty() {
+        format!("<a {attributes}>")
+    } else {
+        format!("<a {attributes} title=\"{}\">", escape(title))
+    }
+}
+
+/// The path, from the specification folder, of a file outside the specification that a relative
+/// link destination in `document` names (`../src/App.java`, `../../README.md#install`), or `None`
+/// when the destination stays inside the specification, is not relative, or does not form a
+/// citable path (a name without an extension, a scheme, a backslash, a drive letter).
+///
+/// The link renders as a file citation of its first line, so the host asks the core to resolve it
+/// (`resolve_reference`): the core alone checks that the file is a regular file inside the
+/// originating repository and how it may be opened. Nothing here reads the file system.
+fn outside_file_locator(document: &SpecPath, destination: &str) -> Option<String> {
+    if destination.contains([':', '\\']) || destination.starts_with('/') {
+        return None;
+    }
+    let raw = destination.split('#').next().unwrap_or(destination);
+    let decoded = decode(raw).ok()?;
+    if decoded.contains(['\0', '\\']) {
+        return None;
+    }
+    // The names from the specification folder, with the steps above it kept as leading "..".
+    let mut names: Vec<String> = document.parent().map_or_else(Vec::new, |folder| {
+        folder.names().map(str::to_owned).collect()
+    });
+    for name in decoded.split('/') {
+        match name {
+            "" | "." => {}
+            ".." if names.last().is_some_and(|last| last != "..") => {
+                names.pop();
+            }
+            ".." => names.push("..".to_owned()),
+            name => names.push(name.to_owned()),
+        }
+    }
+    if names.first().is_none_or(|first| first != "..") {
+        return None;
+    }
+    let path = names.join("/");
+    crate::references::parse(&format!("{path}#L1")).map(|_| path)
+}
+
 /// An image whose reference is known at its start event and whose alternative text is complete only
 /// at its end event.
 struct PendingImage {
@@ -263,6 +494,11 @@ enum LinkTarget {
         path: String,
         fragment: Option<String>,
     },
+    /// A web page or mail address, opened in the system's default application.
+    External(String),
+    /// A file outside the specification, as a specification-folder-relative path the core
+    /// resolves when the link is followed.
+    OutsideFile(String),
 }
 
 fn require_text_document(relative: &str) -> Result<DocumentKind, WorkbenchError> {
@@ -342,13 +578,6 @@ pub(crate) fn render_with_cancellation(
             source_spans: Vec::new(),
         });
     }
-    let mut options = Options::empty();
-    options.insert(
-        Options::ENABLE_TABLES
-            | Options::ENABLE_STRIKETHROUGH
-            | Options::ENABLE_TASKLISTS
-            | Options::ENABLE_FOOTNOTES,
-    );
     let mut events = Vec::new();
     let mut outline = Vec::new();
     let mut heading: Option<OutlineEntry> = None;
@@ -361,7 +590,7 @@ pub(crate) fn render_with_cancellation(
     // A UTF-8 BOM is encoding metadata, not Markdown text. Keep offsets in the original saved bytes.
     let parsed_source = source.strip_prefix('\u{feff}').unwrap_or(&source);
     let source_offset = source.len() - parsed_source.len();
-    for (event, range) in Parser::new_ext(parsed_source, options).into_offset_iter() {
+    for (event, range) in Parser::new_ext(parsed_source, DOCUMENT_MARKDOWN).into_offset_iter() {
         let range = range.start + source_offset..range.end + source_offset;
         cancellation.check()?;
         // Inside an image only its text survives, as the alternative text.
@@ -544,6 +773,10 @@ pub(crate) fn render_with_cancellation(
                     } else {
                         format!("#{}", encode(&fragment_anchor(fragment)?))
                     })
+                } else if let Ok(url) = checked_external_url(&dest_url) {
+                    LinkTarget::External(url.to_owned())
+                } else if let Some(path) = outside_file_locator(&path, &dest_url) {
+                    LinkTarget::OutsideFile(path)
                 } else {
                     match resolve(&path, &dest_url) {
                         Ok(target) => {
@@ -567,7 +800,9 @@ pub(crate) fn render_with_cancellation(
                             }
                         }
                         Err(_) => {
-                            warnings.push(format!("Link {dest_url}: external links are not opened by the contained reader."));
+                            warnings.push(format!(
+                                "Link {dest_url}: this kind of link is not opened by the reader."
+                            ));
                             LinkTarget::Href(String::new())
                         }
                     }
@@ -581,6 +816,23 @@ pub(crate) fn render_with_cancellation(
                     }),
                     LinkTarget::Document { path, fragment } => Event::Html(
                         document_link_opening(&path, fragment.as_deref(), &title).into(),
+                    ),
+                    LinkTarget::External(url) => Event::Html(
+                        reference_link_opening(
+                            &format!("{EXTERNAL_ATTRIBUTE}=\"{}\"", escape(&url)),
+                            &title,
+                        )
+                        .into(),
+                    ),
+                    LinkTarget::OutsideFile(path) => Event::Html(
+                        reference_link_opening(
+                            &format!(
+                                "{CITATION_ATTRIBUTE}=\"{}\" {CITATION_LINE_ATTRIBUTE}=\"1\"",
+                                escape(&path)
+                            ),
+                            &title,
+                        )
+                        .into(),
                     ),
                 }
             }
@@ -609,7 +861,7 @@ pub(crate) fn render_with_cancellation(
 
 #[cfg(test)]
 mod tests {
-    use super::{inventory_entry, render_message, render_with_cancellation};
+    use super::{inventory_entry, outside_file_locator, render_message, render_with_cancellation};
     use crate::platform::NameCase;
     use crate::spec_path::SpecPath;
     use crate::{Cancellation, files};
@@ -656,6 +908,40 @@ mod tests {
         assert!(html.contains("data-ps-asset=\"images/a.png\""), "{html}");
         drop(directory);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Only a relative destination that leaves the specification becomes a file locator, written
+    /// from the specification folder; it never names a scheme, a backslash or an uncitable name.
+    #[test]
+    fn only_destinations_that_leave_the_specification_are_file_locators() {
+        let locator = |document: &str, destination: &str| {
+            outside_file_locator(&SpecPath::parse(document).unwrap(), destination)
+        };
+        assert_eq!(
+            locator("README.md", "../src/App.java"),
+            Some("../src/App.java".into())
+        );
+        assert_eq!(
+            locator("docs/guide/README.md", "../../../src/./a/../App.java#L10"),
+            Some("../src/App.java".into())
+        );
+        assert_eq!(
+            locator("docs/README.md", "../../../x/y%20z.rs"),
+            Some("../../x/y z.rs".into())
+        );
+        for (document, destination) in [
+            ("docs/README.md", "../other.md"),
+            ("README.md", "docs/App.java"),
+            ("README.md", "../Makefile"),
+            ("README.md", "/etc/hosts.conf"),
+            ("README.md", "..\\src\\App.java"),
+            ("README.md", "..%5Csrc%5CApp.java"),
+            ("README.md", "../C:/App.java"),
+            ("README.md", "../src/%00.java"),
+            ("README.md", "file:///../App.java"),
+        ] {
+            assert_eq!(locator(document, destination), None, "{destination}");
+        }
     }
 
     /// Entries that differ only in letter case collide in a case-insensitive comparison, so a

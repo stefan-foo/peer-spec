@@ -83,10 +83,20 @@ pub enum ChangeKind {
     /// several runtime phases can change without another preference commit.
     CollaborationChanged { generation: Option<u64> },
     /// A shared specification changed on this device: as host, its state, options, people with
-    /// access, connections, open files, pending requests or invite link; as guest, the replica's
-    /// link, people, presence, role or pending commands. Not versioned and not tied to one commit;
-    /// re-read `Workbench::share_status` or `Workbench::replica_status`.
+    /// access, connections, pending requests or invite link; as guest, the replica's link, people,
+    /// role or pending commands. Presence alone never publishes it ([`Self::PresenceChanged`]).
+    /// Not versioned and not tied to one commit; re-read `Workbench::share_status` or
+    /// `Workbench::replica_status`.
     ShareChanged { specification_id: String },
+    /// The presence of a shared specification changed (who is present, their open file and code
+    /// context), as this device hosts or joined it: re-read `Workbench::presence_status`, which is
+    /// served from memory. `version` is the hosted session's or the replica link's presence
+    /// version, which that read returns at least; it starts again with a new session or link, so
+    /// it orders presence of one session only. Not tied to a commit and never deduplicated.
+    PresenceChanged {
+        specification_id: String,
+        version: u64,
+    },
     /// Immutable creation evidence was published or its review decision changed.
     CreationProposalChanged {
         conversation_id: String,
@@ -185,6 +195,8 @@ pub enum SettingsArea {
     PromptRefinement,
     /// The person's name shown to the people they share with (`collaboration-profile.json`).
     Collaboration,
+    /// "Let others talk to my agent" and its per-person overrides (SPEC-018 REQ-115.4).
+    AgentTalk,
 }
 
 /// How a registered operation settled.

@@ -6,8 +6,9 @@
 //! starts the replica link, whose genesis record registers the replica and completes the join.
 use super::binding;
 use super::outbox::Follower;
-use super::runtime::{Live, LiveStatus};
+use super::runtime::{Live, LiveStatus, PresenceIdentities};
 use super::sink::Sink;
+use crate::collaboration::activity;
 use crate::collaboration::discovery::{Browser, InterfacePolicy, JoinModeHint};
 use crate::collaboration::enrollment::{DenyReason, DisplayName};
 use crate::collaboration::guest::{self, JoinError, JoinRequest, JoinTimings, ReplicaLink};
@@ -312,7 +313,10 @@ fn require_collaboration(workbench: &Workbench) -> Result<(), WorkbenchError> {
 }
 
 /// The user key of the data directory: created on the first Join (protocol §2.1).
-fn device_identity(workbench: &Workbench, create: bool) -> Result<DeviceIdentity, WorkbenchError> {
+pub(super) fn device_identity(
+    workbench: &Workbench,
+    create: bool,
+) -> Result<DeviceIdentity, WorkbenchError> {
     let data_directory = workbench.data_directory();
     let identity = if create {
         Some(DeviceIdentity::load_or_create(data_directory))
@@ -321,9 +325,7 @@ fn device_identity(workbench: &Workbench, create: bool) -> Result<DeviceIdentity
     };
     match identity {
         Some(Ok(identity)) => Ok(identity),
-        Some(Err(error)) => Err(WorkbenchError::Unavailable(format!(
-            "Your collaboration key is unavailable: {error}"
-        ))),
+        Some(Err(error)) => Err(error.unavailable()),
         None => Err(WorkbenchError::Unavailable(
             "There is no collaboration key in this data directory; join the specification again."
                 .into(),
@@ -340,7 +342,24 @@ pub(super) fn start_live(
     join: Option<Arc<JoinSlot>>,
 ) -> Result<(), WorkbenchError> {
     let session = target.session;
-    let status = LiveStatus::new();
+    let host_pin = super::parse_host_pin(&target.host_pin)?;
+    // Read once here, so presence names people from memory while the link runs.
+    let (specification, members) = {
+        let reads = workbench.core.reads()?;
+        (
+            binding::by_session(&reads, session)?.map(|binding| binding.specification_id),
+            super::member_pins(&reads, session)?,
+        )
+    };
+    let status = LiveStatus::new(
+        PresenceIdentities {
+            host_pin,
+            own_member: target.member,
+            own_pin: identity.pin(),
+            members: Mutex::new(members),
+        },
+        specification,
+    );
     let sink = Arc::new(Sink {
         core: Arc::clone(&workbench.core),
         target: target.clone(),
@@ -352,7 +371,7 @@ pub(super) fn start_live(
     let link = ReplicaLink::start(workbench, identity, target, &known, sink).map_err(|error| {
         WorkbenchError::Unavailable(format!("The share could not connect: {error}"))
     })?;
-    let follower = match Follower::start(workbench, session) {
+    let follower = match Follower::start(workbench, session, identity.pin()) {
         Ok(follower) => follower,
         Err(error) => {
             link.stop();
@@ -381,7 +400,49 @@ pub(super) fn start_live(
     }
     // The first read may have run before the replica was live.
     workbench.core.replicas().refresh_code(session);
+    seed_activity(workbench, session);
     Ok(())
+}
+
+/// Seeds the live replica's shared discussions and agent activity once from the store
+/// (SPEC-018 design §6), under the writer so no run publication interleaves. A failure is
+/// logged; the link's next refresh and the next run commit correct them.
+fn seed_activity(workbench: &Workbench, session: WireUuid) {
+    let seeded = (|| -> Result<(), WorkbenchError> {
+        let state = workbench.core.writer()?;
+        let connection = &state.store.connection;
+        let replicas = workbench.core.replicas();
+        let Some(status) = replicas.status(session) else {
+            return Ok(());
+        };
+        status.set_shared_discussions(super::shared_discussions(connection, session)?);
+        let mut version = None;
+        for (run_id, conversation_id, waiting_for_owner) in activity::active_turns(connection)? {
+            let turn = crate::collaboration::hosting::wire_id(&conversation_id).map(|discussion| {
+                activity::Turn {
+                    discussion,
+                    waiting_for_owner,
+                }
+            });
+            version = replicas
+                .session_run_activity(session, &run_id, turn)
+                .or(version);
+        }
+        let specification = status.specification.get().cloned();
+        if let (Some(version), Some(specification_id)) = (version, specification) {
+            state.publish(crate::ChangeKind::PresenceChanged {
+                specification_id,
+                version,
+            })?;
+        }
+        Ok(())
+    })();
+    if let Err(error) = seeded {
+        crate::diagnostics_log::warning(
+            "replica",
+            format_args!("The agent activity could not be read: {error}"),
+        );
+    }
 }
 
 /// The join thread: pairing and admission, then the replica link.
@@ -577,7 +638,7 @@ impl Workbench {
         }
         let id = JoinId(uuid::Uuid::new_v4().to_string());
         let slot = Arc::new(JoinSlot::new(Instant::now()));
-        let handle = self.replica_handle();
+        let handle = self.thread_handle();
         let thread_slot = Arc::clone(&slot);
         let thread = std::thread::Builder::new()
             .name("peerspec-replica-join".into())

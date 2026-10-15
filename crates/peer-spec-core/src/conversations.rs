@@ -4,6 +4,8 @@ use crate::people::{PersonId, PersonRef};
 use crate::{ChangeKind, Workbench, WorkbenchError, WriterSection};
 use rusqlite::{Connection, OptionalExtension, params};
 mod actor;
+mod addressed;
+pub(crate) mod agent_requests;
 pub(crate) mod deletion;
 mod drafts;
 mod export;
@@ -13,7 +15,15 @@ pub(crate) mod preferences;
 pub(crate) mod shared;
 mod snapshot;
 mod summaries;
+mod visibility;
 pub use actor::Actor;
+pub use addressed::{AddressedAction, MessageAddressed};
+pub(crate) use addressed::{mark_sent_to_own_agent, upgrade_to_29};
+pub(crate) use agent_requests::upgrade_to_31;
+pub use agent_requests::{
+    AgentRequestOutcome, AgentRequestState, AgentTalkOverride, AgentTalkPolicy, AgentTalkSettings,
+    MessageAgentRequest,
+};
 pub use deletion::{DiscussionDeletionPreview, DraftDeletionPreview};
 pub(crate) use drafts::{TransientDraft, TransientInlineAnchor, append_to_reply};
 pub use inbox::{
@@ -71,6 +81,10 @@ pub use summaries::{
     BellPage, DISCUSSION_PAGE_SIZE, DISCUSSION_PREVIEW_CHARACTERS, DiscussionAttention,
     DiscussionCursor, DiscussionFilter, DiscussionGroup, DiscussionPage, DiscussionPreview,
     DiscussionSort, DiscussionSummary,
+};
+pub use visibility::{AgentModeUnavailableReason, DiscussionAudience, DiscussionVisibility};
+pub(crate) use visibility::{
+    VISIBLE_TO_EVERYONE, agent_mode_unavailable, require_edit_allowed, upgrade_to_30,
 };
 
 pub(crate) const SCHEMA: &str = "
@@ -335,6 +349,8 @@ impl rusqlite::types::FromSql for DiscussionScope {
 pub struct Draft {
     pub composer_preferences: ComposerPreferences,
     pub scope: DiscussionScope,
+    /// Who can read the discussion: chosen while unposted, then the posted discussion's own.
+    pub visibility: DiscussionVisibility,
     pub id: String,
     /// Exactly one of `specification_id` and `project_id` is set ([`Draft::owner`]).
     pub specification_id: Option<String>,
@@ -364,6 +380,8 @@ impl Draft {
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Conversation {
     pub scope: DiscussionScope,
+    /// Who can read the discussion; fixed when it was posted.
+    pub visibility: DiscussionVisibility,
     pub read_message_version: i64,
     pub id: String,
     /// Exactly one of `specification_id` and `project_id` is set ([`Conversation::owner`]).
@@ -376,6 +394,9 @@ pub struct Conversation {
     pub resolved: bool,
     /// Global committed message order; absent until the first posted message.
     pub latest_message_ordinal: Option<i64>,
+    /// This person may delete the discussion: every discussion except one visible to everyone
+    /// of a joined specification or its project, which is the host's.
+    pub may_delete: bool,
 }
 
 impl Conversation {
@@ -432,6 +453,12 @@ pub struct Message {
     /// Whether the message is confirmed by a shared specification's host. Local messages, and
     /// every message outside a shared specification, are `Committed`.
     pub sync: MessageSync,
+    /// The agent the message was sent to and how; `None` for a plain message, agent output and
+    /// messages of builds before SPEC-018 that no run evidence marks.
+    pub addressed: Option<MessageAddressed>,
+    /// The message's request to another person's agent, or its steer of one, and where it
+    /// stands (SPEC-018 REQ-115.3, .7); `None` otherwise.
+    pub agent_request: Option<MessageAgentRequest>,
     pub recorded_at: String,
 }
 
@@ -560,9 +587,10 @@ impl Workbench {
             return Ok(existing.draft.clone());
         }
         let (specification_id, project_id) = owner.columns();
-        let draft = Draft {
+        let mut draft = Draft {
             composer_preferences: ComposerPreferences::default(),
             scope: DiscussionScope::Global,
+            visibility: DiscussionVisibility::Everyone,
             id: draft_id.to_owned(),
             specification_id: specification_id.map(str::to_owned),
             project_id: project_id.map(str::to_owned),
@@ -571,6 +599,7 @@ impl Workbench {
             title: String::new(),
             body: String::new(),
         };
+        draft.composer_preferences = self.new_draft_preferences(&state.store.connection, &draft)?;
         state.transient_drafts.insert(
             draft_id.to_owned(),
             TransientDraft {
@@ -629,6 +658,7 @@ impl Workbench {
         let draft = Draft {
             composer_preferences: preferences::for_conversation(connection, conversation_id)?,
             scope: conversation.scope,
+            visibility: conversation.visibility,
             id: draft_id.to_owned(),
             specification_id: conversation.specification_id,
             project_id: conversation.project_id,
@@ -904,8 +934,8 @@ pub(crate) fn post_submission(
             // The discussion takes the draft's owner; the store's checks refuse a project
             // discussion with an inline scope.
             transaction.execute(
-                    "INSERT INTO conversations(id,specification_id,project_id,title,title_origin,scope,composer_preferences) VALUES(?1,?2,?3,?4,'fallback',?5,?6)",
-                    params![id, draft.specification_id, draft.project_id, title, draft.scope.as_str(), serde_json::to_string(&draft.composer_preferences)?],
+                    "INSERT INTO conversations(id,specification_id,project_id,title,title_origin,scope,composer_preferences,visibility) VALUES(?1,?2,?3,?4,'fallback',?5,?6,?7)",
+                    params![id, draft.specification_id, draft.project_id, title, draft.scope.as_str(), serde_json::to_string(&draft.composer_preferences)?, draft.visibility.as_str()],
                 )?;
             transaction.execute(
                 "UPDATE drafts SET conversation_id=?2 WHERE id=?1",
@@ -996,11 +1026,11 @@ impl Workbench {
     ) -> Result<Vec<Conversation>, WorkbenchError> {
         let state = self.writer()?;
         state.store.spec_identity(specification_id)?;
-        let mut query = state.store.connection.prepare(
-            "SELECT id,specification_id,project_id,title,ordinal,message_version,resolution_version,resolved,scope,read_message_version,
-             (SELECT MAX(ordinal) FROM messages WHERE conversation_id=conversations.id)
-             FROM conversations WHERE NOT EXISTS(SELECT 1 FROM discussion_deletions WHERE conversation_id=conversations.id) AND specification_id=?1 AND ordinal>?2 ORDER BY ordinal LIMIT 50",
-        )?;
+        let mut query = state.store.connection.prepare(&format!(
+            "SELECT {} FROM conversations c
+             WHERE NOT EXISTS(SELECT 1 FROM discussion_deletions WHERE conversation_id=c.id) AND c.specification_id=?1 AND c.ordinal>?2 ORDER BY c.ordinal LIMIT 50",
+            *CONVERSATION_COLUMNS
+        ))?;
         Ok(query
             .query_map(params![specification_id, after], conversation_row)?
             .collect::<Result<Vec<_>, _>>()?)
@@ -1015,10 +1045,11 @@ impl Workbench {
     ) -> Result<Vec<Conversation>, WorkbenchError> {
         let state = self.writer()?;
         state.store.spec_identity(specification_id)?;
-        let mut query = state.store.connection.prepare(
-            "SELECT id,specification_id,project_id,title,ordinal,message_version,resolution_version,resolved,scope,read_message_version,
-             (SELECT MAX(ordinal) FROM messages WHERE conversation_id=conversations.id)
-             FROM conversations WHERE NOT EXISTS(SELECT 1 FROM discussion_deletions WHERE conversation_id=conversations.id) AND specification_id=?1 AND scope=?2 AND ordinal>?3 ORDER BY ordinal LIMIT 50")?;
+        let mut query = state.store.connection.prepare(&format!(
+            "SELECT {} FROM conversations c
+             WHERE NOT EXISTS(SELECT 1 FROM discussion_deletions WHERE conversation_id=c.id) AND c.specification_id=?1 AND c.scope=?2 AND c.ordinal>?3 ORDER BY c.ordinal LIMIT 50",
+            *CONVERSATION_COLUMNS
+        ))?;
         Ok(query
             .query_map(
                 params![specification_id, scope.as_str(), after],
@@ -1100,14 +1131,15 @@ impl Workbench {
         after: i64,
     ) -> Result<Vec<Message>, WorkbenchError> {
         let state = self.writer()?;
-        required_conversation(&state.store.connection, conversation_id)?;
+        let conversation = required_conversation(&state.store.connection, conversation_id)?;
+        let readers = self.message_readers(&state.store.connection, &conversation)?;
         let mut query = state.store.connection.prepare(&format!(
             "SELECT {MESSAGE_COLUMNS}
              FROM messages m JOIN message_versions v ON v.message_id=m.id AND v.version=m.version
              {PERSON_JOIN} WHERE m.conversation_id=?1 AND m.ordinal>?2 ORDER BY m.ordinal LIMIT 50"
         ))?;
         Ok(query
-            .query_map(params![conversation_id, after], message_row)?
+            .query_map(params![conversation_id, after], message_row(&readers))?
             .collect::<Result<Vec<_>, _>>()?)
     }
 
@@ -1118,7 +1150,8 @@ impl Workbench {
         conversation_id: &str,
     ) -> Result<Option<Message>, WorkbenchError> {
         let state = self.writer()?;
-        required_conversation(&state.store.connection, conversation_id)?;
+        let conversation = required_conversation(&state.store.connection, conversation_id)?;
+        let readers = self.message_readers(&state.store.connection, &conversation)?;
         Ok(state
             .store
             .connection
@@ -1130,7 +1163,7 @@ impl Workbench {
              ORDER BY m.ordinal DESC LIMIT 1"
                 ),
                 [conversation_id],
-                message_row,
+                message_row(&readers),
             )
             .optional()?)
     }
@@ -1177,6 +1210,8 @@ impl Workbench {
                 "This message has already been sent to an agent. Post a new message to correct it.",
             ));
         }
+        let conversation = required_conversation(&transaction, &conversation_id)?;
+        let readers = self.message_readers(&transaction, &conversation)?;
         record_correction(&transaction, message_id, &target, body, RecordedAt::Now)?;
         let result = transaction.query_row(
             &format!(
@@ -1185,7 +1220,7 @@ impl Workbench {
                  {PERSON_JOIN} WHERE m.id=?1"
             ),
             [message_id],
-            message_row,
+            message_row(&readers),
         )?;
         transaction.commit()?;
         publish_changed(&state, &conversation_id)?;
@@ -1199,23 +1234,29 @@ impl Workbench {
         after_version: i64,
     ) -> Result<Vec<Message>, WorkbenchError> {
         let state = self.writer()?;
-        let exists: bool = state.store.connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM messages WHERE id=?1)",
-            [message_id],
-            |r| r.get(0),
-        )?;
-        if !exists {
+        let conversation_id: Option<String> = state
+            .store
+            .connection
+            .query_row(
+                "SELECT conversation_id FROM messages WHERE id=?1",
+                [message_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(conversation_id) = conversation_id else {
             return Err(WorkbenchError::Unavailable(
                 "The message does not exist.".into(),
             ));
-        }
+        };
+        let conversation = required_conversation(&state.store.connection, &conversation_id)?;
+        let readers = self.message_readers(&state.store.connection, &conversation)?;
         let mut query = state.store.connection.prepare(&format!(
             "SELECT {MESSAGE_COLUMNS}
              FROM messages m JOIN message_versions v ON v.message_id=m.id
              {PERSON_JOIN} WHERE m.id=?1 AND v.version>?2 ORDER BY v.version LIMIT 50"
         ))?;
         Ok(query
-            .query_map(params![message_id, after_version], message_row)?
+            .query_map(params![message_id, after_version], message_row(&readers))?
             .collect::<Result<Vec<_>, _>>()?)
     }
 
@@ -1354,9 +1395,9 @@ fn record_resolution(
 
 fn load_draft(connection: &Connection, id: &str) -> Result<Option<Draft>, WorkbenchError> {
     Ok(connection.query_row(
-        "SELECT d.id,d.specification_id,d.conversation_id,d.revision,COALESCE(c.title,v.title),v.body,d.scope,COALESCE(c.composer_preferences,d.composer_preferences),d.project_id
+        "SELECT d.id,d.specification_id,d.conversation_id,d.revision,COALESCE(c.title,v.title),v.body,d.scope,COALESCE(c.composer_preferences,d.composer_preferences),d.project_id,COALESCE(c.visibility,d.visibility)
          FROM drafts d JOIN draft_versions v ON v.draft_id=d.id AND v.revision=d.revision LEFT JOIN conversations c ON c.id=d.conversation_id WHERE d.id=?1", [id],
-        |r| Ok(Draft { id:r.get(0)?,specification_id:r.get(1)?,project_id:r.get(8)?,conversation_id:r.get(2)?,revision:r.get(3)?,title:r.get(4)?,body:r.get(5)?,scope:r.get(6)?,composer_preferences:r.get(7)? }),
+        |r| Ok(Draft { id:r.get(0)?,specification_id:r.get(1)?,project_id:r.get(8)?,conversation_id:r.get(2)?,revision:r.get(3)?,title:r.get(4)?,body:r.get(5)?,scope:r.get(6)?,composer_preferences:r.get(7)?,visibility:r.get(9)? }),
     ).optional()?)
 }
 pub(crate) fn required_draft(connection: &Connection, id: &str) -> Result<Draft, WorkbenchError> {
@@ -1369,10 +1410,17 @@ pub(crate) fn required_conversation(
     id: &str,
 ) -> Result<Conversation, WorkbenchError> {
     deletion::require_live(connection, id)?;
-    connection.query_row(
-        "SELECT id,specification_id,project_id,title,ordinal,message_version,resolution_version,resolved,scope,read_message_version,
-         (SELECT MAX(ordinal) FROM messages WHERE conversation_id=conversations.id) FROM conversations WHERE id=?1", [id], conversation_row,
-    ).optional()?.ok_or_else(|| WorkbenchError::Unavailable("The conversation does not exist.".into()))
+    connection
+        .query_row(
+            &format!(
+                "SELECT {} FROM conversations c WHERE c.id=?1",
+                *CONVERSATION_COLUMNS
+            ),
+            [id],
+            conversation_row,
+        )
+        .optional()?
+        .ok_or_else(|| WorkbenchError::Unavailable("The conversation does not exist.".into()))
 }
 
 /// Publishes `ConversationChanged` with the discussion's committed change version. Call inside
@@ -1405,6 +1453,24 @@ pub(crate) fn publish_changed(
     }))?;
     let owner = DiscussionOwner::from_columns(specification_id.as_deref(), project_id.as_deref())?;
     publish_groups(state, &owner, Some(conversation_id))
+}
+
+/// The provisional name a discussion gets from its first committed message, as a replica names a
+/// shared discussion that arrives without a title; `None` while it has no committed message.
+pub(crate) fn first_message_title(
+    connection: &Connection,
+    conversation_id: &str,
+) -> Result<Option<String>, WorkbenchError> {
+    let body: Option<String> = connection
+        .query_row(
+            "SELECT v.body FROM messages m JOIN message_versions v
+                ON v.message_id=m.id AND v.version=1
+             WHERE m.conversation_id=?1 AND m.sync='committed' ORDER BY m.ordinal LIMIT 1",
+            [conversation_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(body.as_deref().map(initial_title))
 }
 
 /// Uses the opening sentence (or its first 80 Unicode characters) as the provisional name.
@@ -1472,11 +1538,23 @@ pub(crate) fn adopt_provider_title(
     }
     Ok(Some(required_conversation(connection, conversation_id)?))
 }
+/// The columns [`conversation_row`] maps, over `conversations c`.
+static CONVERSATION_COLUMNS: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    format!(
+        "c.id,c.specification_id,c.project_id,c.title,c.ordinal,c.message_version,c.resolution_version,c.resolved,c.scope,c.read_message_version,
+         (SELECT MAX(ordinal) FROM messages WHERE conversation_id=c.id),c.visibility AS visibility,{} AS may_delete",
+        *deletion::MAY_DELETE
+    )
+});
+
 /// Maps the conversation columns `id, specification_id, project_id, title, ordinal,
 /// message_version, resolution_version, resolved, scope, read_message_version` and the latest
-/// message ordinal, in that order.
+/// message ordinal, in that order, and the columns named `visibility` and `may_delete`
+/// ([`CONVERSATION_COLUMNS`]).
 fn conversation_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Conversation> {
     Ok(Conversation {
+        visibility: r.get("visibility")?,
+        may_delete: r.get("may_delete")?,
         id: r.get(0)?,
         specification_id: r.get(1)?,
         project_id: r.get(2)?,
@@ -1490,27 +1568,74 @@ fn conversation_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Conversation> {
         latest_message_ordinal: r.get(10)?,
     })
 }
-/// The columns [`message_row`] maps, over `messages m`, one of its versions `v` and that
-/// version's person `p` ([`PERSON_JOIN`]).
-pub(super) const MESSAGE_COLUMNS: &str = "m.id,m.conversation_id,m.ordinal,v.version,v.body,v.actor,v.recorded_at,p.id,p.label,p.is_self,m.sync";
-/// Joins the person of message version `v` as `p`.
-pub(super) const PERSON_JOIN: &str = "JOIN people p ON p.id=v.person_id";
+/// The columns [`message_row`] maps, over `messages m`, one of its versions `v`, that version's
+/// person `p` and the owner `a` of the agent the message addressed ([`PERSON_JOIN`]).
+pub(super) const MESSAGE_COLUMNS: &str = "m.id,m.conversation_id,m.ordinal,v.version,v.body,v.actor,v.recorded_at,p.id,p.label,p.is_self,p.pin,m.sync,m.addressed_action,a.id,a.label,a.is_self,a.pin,o.outcome,op.id,op.label,op.is_self,op.pin";
+/// Joins the person of message version `v` as `p`, the addressed agent's owner as `a` and the
+/// owner's outcome `o` with its owner `op`.
+pub(super) const PERSON_JOIN: &str = "JOIN people p ON p.id=v.person_id LEFT JOIN people a ON a.id=m.addressed_agent_owner
+     LEFT JOIN message_agent_outcomes o ON o.message_id=m.id LEFT JOIN people op ON op.id=o.agent_owner";
 
-fn message_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Message> {
-    let body: String = r.get(4)?;
-    Ok(Message {
-        id: r.get(0)?,
-        conversation_id: r.get(1)?,
-        ordinal: r.get(2)?,
-        version: r.get(3)?,
-        html: crate::reader::render_message(&body),
-        body,
-        actor: r.get(5)?,
-        author: r.get(5)?,
-        recorded_at: r.get(6)?,
-        person: crate::people::person_ref(r, 7)?,
-        sync: r.get(10)?,
-    })
+/// What renders the messages of one read: the reader of agent and person tokens on this device and
+/// the specification references resolve against (`spec_references`). Built once per read, never
+/// kept across reads.
+pub(super) struct MessageReaders {
+    tokens: crate::peer_tokens::PeerTokenReader,
+    references: crate::spec_references::MessageReferences,
+}
+
+/// Maps [`MESSAGE_COLUMNS`], rendering the body's tokens and references for `readers`.
+fn message_row(
+    readers: &MessageReaders,
+) -> impl Fn(&rusqlite::Row<'_>) -> rusqlite::Result<Message> + '_ {
+    move |r| {
+        let body: String = r.get(4)?;
+        let person = crate::people::person_ref(r, 7)?;
+        let addressed = addressed::addressed(r, 12)?;
+        let agent_request = agent_requests::request(
+            r,
+            17,
+            addressed.as_ref().map(|addressed| &addressed.agent_owner),
+            &person,
+        )?;
+        Ok(Message {
+            id: r.get(0)?,
+            conversation_id: r.get(1)?,
+            ordinal: r.get(2)?,
+            version: r.get(3)?,
+            html: crate::reader::render_discussion_message(
+                &body,
+                &readers.tokens,
+                &readers.references,
+            ),
+            body,
+            actor: r.get(5)?,
+            author: r.get(5)?,
+            recorded_at: r.get(6)?,
+            person,
+            sync: r.get(11)?,
+            addressed,
+            agent_request,
+        })
+    }
+}
+
+impl Workbench {
+    /// The readers of the messages of `conversation` read now on `connection`.
+    pub(super) fn message_readers(
+        &self,
+        connection: &Connection,
+        conversation: &Conversation,
+    ) -> Result<MessageReaders, WorkbenchError> {
+        Ok(MessageReaders {
+            tokens: crate::peer_tokens::PeerTokenReader::load(connection, self.data_directory())?,
+            references: crate::spec_references::MessageReferences::new(
+                &self.core.catalog(),
+                connection,
+                conversation.specification_id.as_deref(),
+            ),
+        })
+    }
 }
 fn submission_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Submission> {
     Ok(Submission {

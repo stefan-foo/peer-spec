@@ -73,6 +73,9 @@ pub enum FrameKind {
     GroupAccepted = 0x09,
     /// [`super::replication::Resume`]: the guest's first control message after attach.
     Resume = 0x0a,
+    /// `AgentNotes` (`collaboration::share`, `agent-requests` capability only): the host's
+    /// non-durable notes on shared messages, host to guest.
+    AgentNotes = 0x0b,
     /// [`ObjectChunk`]: binary header and raw bytes.
     ObjectChunk = 0x10,
     /// [`super::replication::ObjectRequest`].
@@ -113,6 +116,7 @@ impl FrameKind {
             0x08 => Self::GroupAttach,
             0x09 => Self::GroupAccepted,
             0x0a => Self::Resume,
+            0x0b => Self::AgentNotes,
             0x10 => Self::ObjectChunk,
             0x11 => Self::ObjectRequest,
             0x12 => Self::ObjectReply,
@@ -219,7 +223,7 @@ impl FrameLimits {
             (ConnectionPath::Control, Command) => Some(COMMAND_MAX_PAYLOAD),
             (
                 ConnectionPath::Control,
-                Resume | Receipt | Error | EventBatch | Checkpoint | Heartbeat,
+                Resume | Receipt | Error | EventBatch | Checkpoint | Heartbeat | AgentNotes,
             )
             | (ConnectionPath::Objects, Error | Heartbeat | ObjectRequest | ObjectReply) => {
                 Some(self.control_payload)

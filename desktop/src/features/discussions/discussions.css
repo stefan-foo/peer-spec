@@ -305,6 +305,14 @@
   min-width: 0;
 }
 
+/* A discussion only you can see (SPEC-018 REQ-116.2), before its title in the row and the header. */
+.discussion-lock {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-self: center;
+  color: var(--color-text-secondary);
+}
+
 .discussion-row[data-unread] .discussion-row-title {
   font-weight: var(--font-weight-semibold);
 }
@@ -447,6 +455,63 @@
   min-width: 0;
 }
 
+/*
+ * The people who have written in a shared discussion; overlapping initials in their colours (REQ-113.5).
+ * The design's 8 px separate them from the title and from Resolve (the bar's own gap is 2 px).
+ */
+.thread-participants {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  margin-inline: var(--space-2-5);
+}
+
+.thread-participant {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 22px;
+  height: 22px;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--person-on);
+  background: var(--person);
+  border-radius: var(--radius-round);
+  box-shadow: 0 0 0 2px var(--color-content);
+}
+
+/* Another person's avatar is a button that opens their card (SPEC-018 REQ-115.4). */
+button.thread-participant {
+  padding: 0;
+  font-family: inherit;
+  cursor: default;
+  border: 0;
+}
+
+.thread-participant + .thread-participant {
+  margin-inline-start: -5px;
+}
+
+/* Present in the specification now: the title-bar avatars' connected dot. */
+.thread-participant[data-connected] {
+  position: relative;
+}
+
+.thread-participant[data-connected]::after {
+  content: "";
+  position: absolute;
+  inset-inline-end: -2px;
+  inset-block-end: -2px;
+  width: 7px;
+  height: 7px;
+  background: var(--color-accent);
+  border: 1.5px solid var(--color-content);
+  border-radius: var(--radius-round);
+}
+
 .discussion-title {
   min-width: 0;
   margin: 0;
@@ -510,6 +575,24 @@
 }
 
 /* The person's own messages the host refused, each with Retry, under the transcript. */
+/* Others' cooking and typing lines where the answer will appear (SPEC-018 D12): grey, small, no icon. */
+.discussion-peer-activity {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--thread-gutter, var(--space-3-5));
+}
+
+.discussion-peer-activity-line {
+  margin: 0;
+  overflow: hidden;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-caption);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .discussion-unsent {
   display: flex;
   flex: 0 0 auto;

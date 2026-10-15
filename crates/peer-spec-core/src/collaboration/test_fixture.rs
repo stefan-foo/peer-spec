@@ -6,7 +6,8 @@ use super::protocol::events::{Actor, EventKind, EventRecord, KnownEventKind};
 use super::protocol::hello::ProtocolVersion;
 use super::protocol::scalar::{Sequence, Sha256Digest, WireUuid};
 use super::share::{
-    LinkState, MemberIdentity, PresenceEntry, ReplicaFailure, ReplicaSink, SessionAuthority,
+    AgentNote, LinkState, MemberIdentity, PresenceEntry, ReplicaFailure, ReplicaSink,
+    SessionAuthority,
 };
 use super::trust::MemberRole;
 use crate::Workbench;
@@ -65,6 +66,10 @@ pub(super) struct FakeAuthority {
     notifier: Mutex<Option<CommitNotifier>>,
     /// Commands executed (not retries).
     pub(super) executed: AtomicUsize,
+    /// The notes sent after every delivered batch and on resume (`agent-requests`).
+    notes: Mutex<Vec<AgentNote>>,
+    /// The commands received, as decoded (to check what a guest sent).
+    commands: Mutex<Vec<CommandEnvelope>>,
 }
 
 impl FakeAuthority {
@@ -80,7 +85,17 @@ impl FakeAuthority {
             objects: Mutex::new(HashMap::new()),
             notifier: Mutex::new(None),
             executed: AtomicUsize::new(0),
+            notes: Mutex::new(Vec::new()),
+            commands: Mutex::new(Vec::new()),
         }
+    }
+
+    pub(super) fn set_notes(&self, notes: Vec<AgentNote>) {
+        *self.notes.lock().unwrap() = notes;
+    }
+
+    pub(super) fn commands(&self) -> Vec<CommandEnvelope> {
+        self.commands.lock().unwrap().clone()
     }
 
     pub(super) fn set_notifier(&self, notifier: CommitNotifier) {
@@ -151,6 +166,7 @@ impl SessionAuthority for FakeAuthority {
     }
 
     fn command(&self, member: &MemberIdentity, command: &CommandEnvelope) -> Receipt {
+        self.commands.lock().unwrap().push(command.clone());
         if let Some(receipt) = self.receipts.lock().unwrap().get(&command.op) {
             return receipt.clone();
         }
@@ -190,6 +206,17 @@ impl SessionAuthority for FakeAuthority {
     fn object(&self, digest: &Sha256Digest) -> Option<Vec<u8>> {
         self.objects.lock().unwrap().get(digest).cloned()
     }
+
+    /// Transport tests read presence from the session itself; nothing listens here.
+    fn presence_changed(&self, _version: u64) {}
+
+    fn agent_notes(&self, _records: &[EventRecord]) -> Vec<AgentNote> {
+        self.notes.lock().unwrap().clone()
+    }
+
+    fn agent_outcomes(&self) -> Vec<AgentNote> {
+        self.notes.lock().unwrap().clone()
+    }
 }
 
 pub(super) fn sha256(bytes: &[u8]) -> Sha256Digest {
@@ -211,6 +238,7 @@ pub(super) struct FakeSink {
     receipts: Mutex<Vec<Receipt>>,
     states: Mutex<Vec<LinkState>>,
     presence: Mutex<Vec<PresenceEntry>>,
+    notes: Mutex<Vec<AgentNote>>,
 }
 
 impl FakeSink {
@@ -247,6 +275,10 @@ impl FakeSink {
 
     pub(super) fn last_presence(&self) -> Vec<PresenceEntry> {
         self.presence.lock().unwrap().clone()
+    }
+
+    pub(super) fn notes(&self) -> Vec<AgentNote> {
+        self.notes.lock().unwrap().clone()
     }
 }
 
@@ -311,5 +343,9 @@ impl ReplicaSink for FakeSink {
 
     fn presence(&self, entries: Vec<PresenceEntry>) {
         *self.presence.lock().unwrap() = entries;
+    }
+
+    fn agent_notes(&self, notes: &[AgentNote]) {
+        self.notes.lock().unwrap().extend_from_slice(notes);
     }
 }

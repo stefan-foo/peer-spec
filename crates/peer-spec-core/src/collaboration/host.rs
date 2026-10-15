@@ -46,10 +46,18 @@
 //!   heartbeat after 2 seconds without other control output.
 //! - Objects: [`ObjectRequest`]s are answered per digest with an [`ObjectReply`] and the object's
 //!   chunks from [`SessionAuthority::object`].
-//! - Presence: [`PresenceUpdate`]s (open file and code context, D16) closer than 200 ms per
-//!   member are dropped; every presence worker sends the whole [`PresenceState`] on attach and
-//!   on change, at most every 200 ms. A member's entry exists while its presence path is
-//!   attached.
+//! - Presence: a member's [`PresenceUpdate`]s (open file and code context, D16) are accepted at
+//!   most every 200 ms; one that arrives sooner is kept as the member's pending latest update and
+//!   accepted once the interval allows (protocol §6). Every presence worker sends the whole
+//!   [`PresenceState`] on attach and on change, at most every 200 ms, and compares the presence
+//!   version before it locks or copies the state. A member's entry exists while its presence
+//!   path is attached and is hidden after [`HostTimings::presence_expiry`] without any frame on
+//!   that path (guests send a heartbeat every 2 seconds), until its next frame. Every change of
+//!   the presence (and the session's end) is announced to [`SessionAuthority::presence_changed`]
+//!   with the new presence version. Agent activity and typing (SPEC-018 §8) are sent to, and
+//!   taken from, only members that negotiated `presence-activity`; activity keeps its start on
+//!   this device's clock and goes out with its age, and typing is a [`TypingLease`] the host
+//!   clears after its last refresh ([`HostSession::expire_typing`]).
 //!
 //! Ending and resuming (revision 2026-10-10): the share domain persists members and ports;
 //! [`HostSession::restore_member`] restores a member under its earlier ID when a share resumes on
@@ -86,13 +94,16 @@ use super::protocol::command::{CommandEnvelope, Receipt, ReceiptState};
 use super::protocol::control::{ErrorCategory, ErrorMessage, Heartbeat, Retry};
 use super::protocol::events::{EventBatch, EventRecord};
 use super::protocol::frame::{CHUNK_SIZE, ConnectionPath, FrameKind, FrameLimits, ObjectChunk};
-use super::protocol::hello::{Hello, ReceiveLimits};
+use super::protocol::hello::{AGENT_REQUESTS, Hello, PRESENCE_ACTIVITY, ReceiveLimits};
 use super::protocol::presence::{
     PresenceState, PresenceUpdate, presence_file, presence_repository,
 };
 use super::protocol::replication::{MAX_OBJECT_BYTES, ObjectReply, ObjectRequest, Resume};
 use super::protocol::scalar::{Sequence, Sha256Digest, WireUuid};
-use super::share::{MemberIdentity, PresenceEntry, RepositoryState, SessionAuthority};
+use super::share::{
+    ActivityRecord, AgentNote, AgentNotes, MAX_AGENT_NOTES, MemberIdentity, PresenceEntry,
+    RepositoryState, SessionAuthority, TypingLease,
+};
 use super::tls::{self, AdmittedKeys};
 use super::transport::{self, FramedConnection, OwnedFrame, PREFACE_DEADLINE, TransportError};
 use super::trust::{AdmissionRefusal, AdmissionRoute, KnownPeople, MemberRole, TrustStoreError};
@@ -171,6 +182,12 @@ pub struct HostTimings {
     /// heartbeat every 2 seconds (protocol §6).
     // Provisional until P0 freezes the field tables (SPEC-009 D5).
     pub idle: Duration,
+    /// A member whose presence path received no frame for this long is hidden from presence
+    /// until its next frame (protocol §6: 2 s heartbeat, 6 s expiry).
+    pub presence_expiry: Duration,
+    /// How long a request whose pairing lifetime passed stays listed as expired before it
+    /// leaves, so the host app can say so (SPEC-018 REQ-111.7).
+    pub expired_shown: Duration,
 }
 
 impl Default for HostTimings {
@@ -181,6 +198,8 @@ impl Default for HostTimings {
             pairing_lifetime: Duration::from_secs(120),
             attach_window: super::group::GROUP_ATTACH_WINDOW,
             idle: Duration::from_secs(10),
+            presence_expiry: Duration::from_secs(6),
+            expired_shown: Duration::from_secs(5),
         }
     }
 }
@@ -304,6 +323,11 @@ pub struct PendingRequest {
     pub host_code_shown: bool,
     /// The guest reported showing the code.
     pub guest_code_shown: bool,
+    /// Wall-clock time the request arrived, in milliseconds since the Unix epoch.
+    pub arrived_at_ms: u64,
+    /// The pairing lifetime passed: the guest was told, Admit and Decline are refused, and the
+    /// request leaves after [`HostTimings::expired_shown`].
+    pub expired: bool,
 }
 
 /// A current member, as the host records it.
@@ -325,6 +349,8 @@ pub enum HostEvent {
     RequestPending { request: RequestId },
     /// A pending request left without a decision (guest cancelled, disconnected or timed out).
     RequestWithdrawn { request: RequestId },
+    /// A pending request's pairing lifetime passed; it is listed as expired until withdrawn.
+    RequestExpired { request: RequestId },
     /// A known person joined directly with its role for this specification (D9, D10).
     Joined {
         member: WireUuid,
@@ -520,8 +546,11 @@ impl HostSession {
                 events: VecDeque::new(),
                 host_presence: None,
                 host_repository: None,
-                presence_version: 0,
+                host_activity: None,
+                host_typing: None,
             }),
+            presence_version: AtomicU64::new(0),
+            typing_leases: AtomicBool::new(false),
             changed: Condvar::new(),
         });
         let configs = Configs {
@@ -600,11 +629,21 @@ impl HostSession {
 
     /// Requests waiting for Admit or Decline, oldest first.
     pub fn pending(&self) -> Vec<PendingRequest> {
+        self.listed_where(Pending::is_open)
+    }
+
+    /// What the host's request list shows, oldest first: the requests waiting for Admit or
+    /// Decline and those that expired a moment ago (`expired`), which refuse both.
+    pub fn listed(&self) -> Vec<PendingRequest> {
+        self.listed_where(|pending| pending.ready && pending.decision.is_none())
+    }
+
+    fn listed_where(&self, listed: impl Fn(&Pending) -> bool) -> Vec<PendingRequest> {
         self.shared
             .state()
             .pending
             .iter()
-            .filter(|pending| pending.is_open())
+            .filter(|pending| listed(pending))
             .map(Pending::summary)
             .collect()
     }
@@ -765,6 +804,13 @@ impl HostSession {
         state.by_pin.remove(&record.pin);
         state.revoked.insert(record.pin);
         state.membership_version += 1;
+        if record
+            .presence
+            .as_ref()
+            .is_some_and(MemberPresence::is_visible)
+        {
+            self.shared.presence_changed();
+        }
         state.close_member(member);
         if forget {
             self.shared.known_people().forget(&record.pin);
@@ -822,7 +868,7 @@ impl HostSession {
         let file = presence_file(file);
         if state.host_presence != file {
             state.host_presence = file;
-            state.presence_version += 1;
+            self.shared.presence_changed();
         }
     }
 
@@ -833,13 +879,91 @@ impl HostSession {
         let repository = presence_repository(repository);
         if state.host_repository != repository {
             state.host_repository = repository;
-            state.presence_version += 1;
+            self.shared.presence_changed();
         }
     }
 
-    /// Everyone's presence: the host first, then each member whose presence path is attached.
+    /// Sets the host's own agent turn in a shared discussion (`None`: none). Only the domain's
+    /// disclosed discussions may be named here (REQ-117.4).
+    pub fn set_presence_activity(&self, activity: Option<ActivityRecord>) {
+        let mut state = self.shared.state();
+        if !ActivityRecord::same_turn(state.host_activity.as_ref(), activity.as_ref()) {
+            state.host_activity = activity;
+            self.shared.presence_changed();
+        }
+    }
+
+    /// Reports that the host is typing in the disclosed discussion `discussion` (`None`: stopped).
+    /// Each report renews a [`TypingLease`]; only a change of discussion is a presence change.
+    pub fn set_presence_typing(&self, discussion: Option<WireUuid>) {
+        let mut state = self.shared.state();
+        let changed = state.host_typing.map(|typing| typing.discussion) != discussion;
+        let now = Instant::now();
+        state.host_typing = discussion.map(|discussion| TypingLease::renew(discussion, now));
+        if discussion.is_some() {
+            self.shared.typing_leases.store(true, Ordering::SeqCst);
+        }
+        if changed {
+            self.shared.presence_changed();
+        }
+    }
+
+    /// Clears every typing lease (the host's and the members') that ran out; a cleared one is a
+    /// presence change. Reads only an atomic while no lease is held.
+    pub fn expire_typing(&self) {
+        if !self.shared.typing_leases.load(Ordering::SeqCst) {
+            return;
+        }
+        let now = Instant::now();
+        let mut state = self.shared.state();
+        let mut expired = false;
+        let mut held = false;
+        let mut check = |typing: &mut Option<TypingLease>| match typing {
+            Some(lease) if lease.active(now).is_none() => {
+                *typing = None;
+                expired = true;
+            }
+            Some(_) => held = true,
+            None => {}
+        };
+        check(&mut state.host_typing);
+        for record in state.members.values_mut() {
+            if let Some(presence) = record.presence.as_mut() {
+                check(&mut presence.typing);
+            }
+        }
+        self.shared.typing_leases.store(held, Ordering::SeqCst);
+        if expired {
+            self.shared.presence_changed();
+        }
+    }
+
+    /// Everyone's presence: the host first, then each member whose presence path is attached
+    /// and not expired.
     pub fn presence(&self) -> Vec<PresenceEntry> {
         self.shared.state().presence()
+    }
+
+    /// Increases with every change of [`Self::presence`]; read without a lock, so a caller can
+    /// skip copying an unchanged presence.
+    pub fn presence_version(&self) -> u64 {
+        self.shared.presence_version.load(Ordering::SeqCst)
+    }
+
+    /// [`Self::presence`] with each entry's device key pin (the host's own for the host entry)
+    /// and the presence version it belongs to, read under one lock.
+    pub fn presence_snapshot(&self) -> (u64, Vec<(KeyPin, PresenceEntry)>) {
+        let state = self.shared.state();
+        let version = self.shared.presence_version.load(Ordering::SeqCst);
+        let entries = state
+            .presence()
+            .into_iter()
+            .filter_map(|entry| match entry.member {
+                None => Some((self.shared.host_pin, entry)),
+                Some(member) => state.members.get(&member).map(|record| (record.pin, entry)),
+            })
+            .collect();
+        (version, entries)
     }
 
     /// The next host notice, waiting up to `timeout`.
@@ -906,6 +1030,14 @@ impl CommitNotifier {
             shared.notify_committed();
         }
     }
+
+    /// Queues `notes` for every connected member that negotiated `agent-requests`; others never
+    /// receive them. A member whose queue is full misses them until it resumes.
+    pub fn queue_agent_notes(&self, notes: &AgentNotes) {
+        if let Some(shared) = self.shared.upgrade() {
+            shared.queue_agent_notes(notes);
+        }
+    }
 }
 
 /// Runtime ownership of the acceptor and all its workers, independent of the caller's handle.
@@ -934,6 +1066,8 @@ impl CollaborationComponent for HostShutdown {
             for registered in state.connections.values() {
                 registered.close();
             }
+            // Nobody is present in an ended session.
+            shared.presence_changed();
             shared.changed.notify_all();
         }
         if acceptor.join().is_err() {
@@ -974,6 +1108,11 @@ struct Shared {
     /// Counts commit notifications; control writers pull records when it changes.
     committed: AtomicU64,
     state: Mutex<State>,
+    /// Increases with every presence change, always while `state` is held; presence writers
+    /// compare it before they lock `state` or copy the presence.
+    presence_version: AtomicU64,
+    /// Some typing lease may be held: [`HostSession::expire_typing`] locks only then.
+    typing_leases: AtomicBool,
     /// Signals events and decisions.
     changed: Condvar,
 }
@@ -981,6 +1120,33 @@ struct Shared {
 impl Shared {
     fn notify_committed(&self) {
         self.committed.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn queue_agent_notes(&self, notes: &AgentNotes) {
+        if self.session_ended() {
+            return;
+        }
+        let mut state = self.state();
+        for record in state.members.values_mut() {
+            let Some(group) = record.group.as_ref().filter(|group| group.agent_requests) else {
+                continue;
+            };
+            let mut encoded = Vec::new();
+            if notes.encode(&group.control_limits, &mut encoded).is_err()
+                || record.queued_bytes + encoded.len() > CONTROL_QUEUE_BYTES
+            {
+                continue;
+            }
+            record.queued_bytes += encoded.len();
+            record.queue.push_back(encoded);
+        }
+    }
+
+    /// Records a presence change and announces its version to the authority; call while holding
+    /// the state lock, so announcements follow version order.
+    fn presence_changed(&self) {
+        let version = self.presence_version.fetch_add(1, Ordering::SeqCst) + 1;
+        self.authority.presence_changed(version);
     }
 
     /// The member's identity for one command or request with its current `role`, which is also
@@ -1019,16 +1185,68 @@ impl Shared {
         };
         state.by_pin.remove(&record.pin);
         state.membership_version += 1;
-        if record.presence.is_some() {
-            state.presence_version += 1;
+        if record
+            .presence
+            .as_ref()
+            .is_some_and(MemberPresence::is_visible)
+        {
+            self.presence_changed();
         }
         state.close_member(member);
         self.push_event(&mut state, HostEvent::MemberDisconnected { member });
     }
 
-    /// Records a member's presence update unless it follows the previous accepted one within
-    /// [`PRESENCE_INTERVAL`].
-    fn update_presence(&self, member: WireUuid, update: PresenceUpdate) {
+    /// Accepts a member's presence update, or keeps it as the member's pending latest update
+    /// (replacing an earlier pending one) when it follows the previous accepted one within
+    /// [`PRESENCE_INTERVAL`]. Returns when the pending update is due for
+    /// [`Self::accept_pending_presence`]; `None` when nothing is pending.
+    fn update_presence(&self, member: WireUuid, update: PresenceUpdate) -> Option<Instant> {
+        let mut state = self.state();
+        let presence = state
+            .members
+            .get_mut(&member)
+            .and_then(|record| record.presence.as_mut())?;
+        let now = Instant::now();
+        if let Some(due) = presence.next_accept(now) {
+            presence.pending = Some(update);
+            return Some(due);
+        }
+        presence.pending = None;
+        if presence.accept(update, now) {
+            self.presence_changed();
+        }
+        if presence.typing.is_some() {
+            self.typing_leases.store(true, Ordering::SeqCst);
+        }
+        None
+    }
+
+    /// Accepts the member's pending presence update once [`PRESENCE_INTERVAL`] allows. Returns
+    /// when it is due while it is still early; `None` when nothing is pending any more.
+    fn accept_pending_presence(&self, member: WireUuid) -> Option<Instant> {
+        let mut state = self.state();
+        let presence = state
+            .members
+            .get_mut(&member)
+            .and_then(|record| record.presence.as_mut())?;
+        let now = Instant::now();
+        if presence.pending.is_some()
+            && let Some(due) = presence.next_accept(now)
+        {
+            return Some(due);
+        }
+        let update = presence.pending.take()?;
+        if presence.accept(update, now) {
+            self.presence_changed();
+        }
+        if presence.typing.is_some() {
+            self.typing_leases.store(true, Ordering::SeqCst);
+        }
+        None
+    }
+
+    /// Hides (`expired`) or shows again the member's presence entry (protocol §6 expiry).
+    fn set_presence_expired(&self, member: WireUuid, expired: bool) {
         let mut state = self.state();
         let Some(presence) = state
             .members
@@ -1037,18 +1255,9 @@ impl Shared {
         else {
             return;
         };
-        let now = Instant::now();
-        if presence
-            .accepted
-            .is_some_and(|accepted| now.duration_since(accepted) < PRESENCE_INTERVAL)
-        {
-            return;
-        }
-        presence.accepted = Some(now);
-        if presence.file != update.file || presence.repository != update.repository {
-            presence.file = update.file;
-            presence.repository = update.repository;
-            state.presence_version += 1;
+        if presence.expired != expired {
+            presence.expired = expired;
+            self.presence_changed();
         }
     }
 
@@ -1209,7 +1418,7 @@ impl Shared {
         let open = state
             .pending
             .iter()
-            .filter(|pending| pending.decision.is_none())
+            .filter(|pending| pending.is_undecided())
             .count();
         if open >= MAX_PENDING_REQUESTS {
             return Err(DenyReason::PendingLimit);
@@ -1253,6 +1462,8 @@ impl Shared {
             host_code_shown: false,
             guest_code_shown: false,
             decision: None,
+            arrived_at_ms: wall_clock_ms(),
+            expired: false,
         });
         Ok(RequestDecision::Offer {
             request: id,
@@ -1315,6 +1526,22 @@ impl Shared {
             .and_then(|pending| pending.decision)
     }
 
+    /// Marks a listed request whose pairing lifetime passed as expired, unless a decision came at
+    /// the last moment: that decision is returned and still wins.
+    fn expire(&self, request: RequestId) -> Option<AdmissionResult> {
+        let mut state = self.state();
+        let pending = state
+            .pending
+            .iter_mut()
+            .find(|pending| pending.id == request)?;
+        if pending.decision.is_some() || !pending.ready {
+            return pending.decision;
+        }
+        pending.expired = true;
+        self.push_event(&mut state, HostEvent::RequestExpired { request });
+        None
+    }
+
     /// Ends a request whose connection is ending. Returns its decision if one was made, so the
     /// worker can still deliver it; otherwise the request is withdrawn.
     fn finish_request(&self, request: RequestId) -> Option<AdmissionResult> {
@@ -1356,7 +1583,7 @@ impl Shared {
             return;
         };
         if let (Some(member), Some(group)) = (registered.member, registered.group)
-            && state.end_group(member, group)
+            && state.end_group(member, group, self)
         {
             self.push_event(&mut state, HostEvent::MemberDisconnected { member });
         }
@@ -1369,6 +1596,7 @@ impl Shared {
         pin: KeyPin,
         attach: &GroupAttach,
         control_limits: FrameLimits,
+        agent_requests: bool,
     ) -> Result<GroupAccepted, ErrorCategory> {
         let mut state = self.state();
         let membership = state
@@ -1389,7 +1617,7 @@ impl Shared {
                     .and_then(|record| record.group.as_ref())
                     .map(|group| group.id);
                 if let Some(old) = old {
-                    state.end_group(member, old);
+                    state.end_group(member, old, self);
                 }
                 let mut tag = [0; 32];
                 tag.copy_from_slice(hmac::sign(&self.group_key, &token.0).as_ref());
@@ -1401,6 +1629,7 @@ impl Shared {
                         objects: false,
                         presence: false,
                         control_limits,
+                        agent_requests,
                         delivered: None,
                     });
                 }
@@ -1435,9 +1664,13 @@ impl Shared {
                     record.presence = Some(MemberPresence {
                         file: None,
                         repository: None,
+                        activity: None,
+                        typing: None,
                         accepted: None,
+                        pending: None,
+                        expired: false,
                     });
-                    state.presence_version += 1;
+                    self.presence_changed();
                 }
                 (id, None)
             }
@@ -1536,21 +1769,28 @@ struct State {
     host_presence: Option<String>,
     /// The host's own code context (D16).
     host_repository: Option<RepositoryState>,
-    /// Increases with every presence change; presence writers send when it moved.
-    presence_version: u64,
+    /// The host's own agent turn in a disclosed discussion.
+    host_activity: Option<ActivityRecord>,
+    /// The disclosed discussion the host is typing in, until its lease ends.
+    host_typing: Option<TypingLease>,
 }
 
 impl State {
-    /// The host first, then members with an attached presence path by ID.
+    /// The host first, then members with an attached presence path that has not expired, by ID.
     fn presence(&self) -> Vec<PresenceEntry> {
+        let now = Instant::now();
+        let typing = |typing: &Option<TypingLease>| typing.and_then(|typing| typing.active(now));
         let mut members: Vec<_> = self
             .members
             .iter()
             .filter_map(|(member, record)| {
-                record.presence.as_ref().map(|presence| PresenceEntry {
+                let presence = record.presence.as_ref().filter(|p| p.is_visible())?;
+                Some(PresenceEntry {
                     member: Some(*member),
                     file: presence.file.clone(),
                     repository: presence.repository.clone(),
+                    activity: presence.activity.map(|activity| activity.at(now)),
+                    typing: typing(&presence.typing),
                 })
             })
             .collect();
@@ -1559,6 +1799,8 @@ impl State {
             member: None,
             file: self.host_presence.clone(),
             repository: self.host_repository.clone(),
+            activity: self.host_activity.map(|activity| activity.at(now)),
+            typing: typing(&self.host_typing),
         }];
         entries.extend(members);
         entries
@@ -1611,8 +1853,9 @@ impl State {
     }
 
     /// Ends `member`'s group `group` if it is still the active one: closes its sockets and
-    /// discards the member's unsent queue. Returns whether it was active.
-    fn end_group(&mut self, member: WireUuid, group: u64) -> bool {
+    /// discards the member's unsent queue; a visible presence entry leaving is a presence change
+    /// of `shared`, whose state this is. Returns whether it was active.
+    fn end_group(&mut self, member: WireUuid, group: u64, shared: &Shared) -> bool {
         let Some(record) = self.members.get_mut(&member) else {
             return false;
         };
@@ -1622,8 +1865,12 @@ impl State {
         record.group = None;
         record.queue.clear();
         record.queued_bytes = 0;
-        if record.presence.take().is_some() {
-            self.presence_version += 1;
+        if record
+            .presence
+            .take()
+            .is_some_and(|presence| presence.is_visible())
+        {
+            shared.presence_changed();
         }
         for registered in self.connections.values() {
             if registered.group == Some(group) {
@@ -1659,8 +1906,52 @@ struct Member {
 struct MemberPresence {
     file: Option<String>,
     repository: Option<RepositoryState>,
-    /// When the last update was accepted; updates within [`PRESENCE_INTERVAL`] are dropped.
+    /// The member's agent turn, counted from the age its update gave.
+    activity: Option<ActivityRecord>,
+    /// The discussion the member is typing in, until its lease ends.
+    typing: Option<TypingLease>,
+    /// When the last update was accepted; the next is accepted [`PRESENCE_INTERVAL`] later.
     accepted: Option<Instant>,
+    /// The latest update that arrived within [`PRESENCE_INTERVAL`] of the accepted one.
+    pending: Option<PresenceUpdate>,
+    /// No frame arrived on the presence path for [`HostTimings::presence_expiry`].
+    expired: bool,
+}
+
+impl MemberPresence {
+    fn is_visible(&self) -> bool {
+        !self.expired
+    }
+
+    /// When the next update may be accepted, if not yet at `now`.
+    fn next_accept(&self, now: Instant) -> Option<Instant> {
+        let due = self.accepted? + PRESENCE_INTERVAL;
+        (now < due).then_some(due)
+    }
+
+    /// Accepts `update` at `now`; whether the visible presence changed.
+    /// The activity's start is kept while the update names the same turn, and typing renews its
+    /// lease without a change unless the discussion changed.
+    fn accept(&mut self, update: PresenceUpdate, now: Instant) -> bool {
+        self.accepted = Some(now);
+        let activity = update
+            .activity
+            .as_ref()
+            .map(|activity| ActivityRecord::received(activity, now));
+        let same_activity = ActivityRecord::same_turn(self.activity.as_ref(), activity.as_ref());
+        let typing = update.typing.map(|typing| typing.discussion);
+        let changed = self.file != update.file
+            || self.repository != update.repository
+            || !same_activity
+            || self.typing.map(|typing| typing.discussion) != typing;
+        self.file = update.file;
+        self.repository = update.repository;
+        if !same_activity {
+            self.activity = activity;
+        }
+        self.typing = typing.map(|discussion| TypingLease::renew(discussion, now));
+        changed && self.is_visible()
+    }
 }
 
 /// A member's active connection group. The token itself is not kept, only its HMAC tag.
@@ -1671,6 +1962,8 @@ struct Group {
     objects: bool,
     presence: bool,
     control_limits: FrameLimits,
+    /// The control path negotiated `agent-requests`: it receives [`AgentNotes`].
+    agent_requests: bool,
     /// The last record the group's control path sent.
     delivered: Option<Sequence>,
 }
@@ -1691,11 +1984,21 @@ struct Pending {
     host_code_shown: bool,
     guest_code_shown: bool,
     decision: Option<AdmissionResult>,
+    arrived_at_ms: u64,
+    /// The pairing lifetime passed; listed until the worker ends the request.
+    expired: bool,
 }
 
 impl Pending {
+    /// Neither decided nor expired: counts toward [`MAX_PENDING_REQUESTS`] even before its
+    /// reveal is verified.
+    fn is_undecided(&self) -> bool {
+        self.decision.is_none() && !self.expired
+    }
+
+    /// Waiting for the host person's Admit or Decline.
     fn is_open(&self) -> bool {
-        self.ready && self.decision.is_none()
+        self.ready && self.is_undecided()
     }
 
     fn summary(&self) -> PendingRequest {
@@ -1707,6 +2010,8 @@ impl Pending {
             needs_code: self.needs_code,
             host_code_shown: self.host_code_shown,
             guest_code_shown: self.guest_code_shown,
+            arrived_at_ms: self.arrived_at_ms,
+            expired: self.expired,
         }
     }
 }
@@ -2074,10 +2379,22 @@ impl Worker {
             }
         }
         // The lifetime passed: a decision made at the last moment still wins.
-        let result = guard
-            .finish()
-            .unwrap_or(AdmissionResult::refused(AdmissionState::Expired));
-        connection.send(&result, deadline())?;
+        if let Some(result) = self.shared.expire(request_id) {
+            connection.send(&result, deadline())?;
+            return Ok(());
+        }
+        connection.send(
+            &AdmissionResult::refused(AdmissionState::Expired),
+            deadline(),
+        )?;
+        drop(connection);
+        // The request stays listed as expired for a moment (REQ-111.7); the worker keeps its
+        // enrollment slot meanwhile.
+        let shown = Instant::now() + timings.expired_shown;
+        while Instant::now() < shown && !self.shared.stopping.load(Ordering::SeqCst) {
+            std::thread::sleep(POLL_SLICE);
+        }
+        let _undecided = guard.finish();
         Ok(())
     }
 
@@ -2097,10 +2414,13 @@ impl Worker {
         };
         let control_limits =
             FrameLimits::negotiated(ConnectionPath::Control, connection.negotiated());
-        let accepted = match self
-            .shared
-            .attach(self.connection, pin, &attach, control_limits)
-        {
+        let accepted = match self.shared.attach(
+            self.connection,
+            pin,
+            &attach,
+            control_limits,
+            connection.negotiated().has(AGENT_REQUESTS),
+        ) {
             Ok(accepted) => accepted,
             Err(category) => {
                 send_error(&mut connection, category);
@@ -2221,6 +2541,9 @@ impl Worker {
                 (FrameKind::Resume, slot) if slot.is_none() => {
                     let resume: Resume = Self::decode(path, &frame)?;
                     *slot = Some(self.resume(path, &resume)?);
+                    // Outcomes may have changed while the member was away.
+                    let outcomes = self.agent_notes(path, |authority| authority.agent_outcomes());
+                    self.send_notes(path, outcomes)?;
                 }
                 (FrameKind::Command, Some(position)) => {
                     let command: CommandEnvelope = Self::decode(path, &frame)?;
@@ -2326,6 +2649,8 @@ impl Worker {
                 }
             };
             path.connection.send_encoded(&frames, deadline())?;
+            let notes = self.agent_notes(path, |authority| authority.agent_notes(&records));
+            self.send_notes(path, notes)?;
             sent = true;
             delivery.after = Some(last);
             self.shared.record_delivered(path.member, last);
@@ -2336,6 +2661,37 @@ impl Worker {
         }
         delivery.caught_up = false;
         Ok(sent)
+    }
+
+    /// The authority's notes from `read` for a control path that negotiated `agent-requests`;
+    /// none for another.
+    fn agent_notes(
+        &self,
+        path: &PathConnection,
+        read: impl FnOnce(&dyn SessionAuthority) -> Vec<AgentNote>,
+    ) -> Vec<AgentNote> {
+        if path.connection.negotiated().has(AGENT_REQUESTS) {
+            read(self.shared.authority.as_ref())
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Sends `notes` in messages of at most [`MAX_AGENT_NOTES`].
+    fn send_notes(
+        &self,
+        path: &mut PathConnection,
+        notes: Vec<AgentNote>,
+    ) -> Result<(), WorkerEnd> {
+        for chunk in notes.chunks(MAX_AGENT_NOTES) {
+            path.connection.send(
+                &AgentNotes {
+                    notes: chunk.to_vec(),
+                },
+                deadline(),
+            )?;
+        }
+        Ok(())
     }
 
     /// The object path: each request is answered per digest with a reply and the object's chunks.
@@ -2392,24 +2748,43 @@ impl Worker {
         Ok(())
     }
 
-    /// The presence path: accepts throttled updates and sends the whole state on attach and on
-    /// change, at most every [`PRESENCE_INTERVAL`].
+    /// The presence path: accepts throttled updates (the latest pending one once the interval
+    /// allows), hides the member's entry after [`HostTimings::presence_expiry`] without a frame,
+    /// and sends the whole state on attach and on change, at most every [`PRESENCE_INTERVAL`].
     fn serve_presence(&self, path: &mut PathConnection) -> Result<(), WorkerEnd> {
+        let expiry = self.timings().presence_expiry;
         let mut sent_version = None;
         let mut last_sent: Option<Instant> = None;
+        let mut pending_due: Option<Instant> = None;
+        let mut expired = false;
         loop {
-            let (version, entries) = {
-                let state = self.shared.state();
-                (state.presence_version, state.presence())
-            };
+            if pending_due.is_some_and(|due| Instant::now() >= due) {
+                pending_due = self.shared.accept_pending_presence(path.member);
+            }
+            if !expired && path.last_received.elapsed() >= expiry {
+                self.shared.set_presence_expired(path.member, true);
+                expired = true;
+            }
             let due = last_sent.is_none_or(|sent| sent.elapsed() >= PRESENCE_INTERVAL);
-            if sent_version != Some(version) && due {
+            if due && sent_version != Some(self.shared.presence_version.load(Ordering::SeqCst)) {
+                let (version, entries) = {
+                    let state = self.shared.state();
+                    let version = self.shared.presence_version.load(Ordering::SeqCst);
+                    (version, state.presence())
+                };
+                let activity = path.connection.negotiated().has(PRESENCE_ACTIVITY);
                 path.connection
-                    .send(&PresenceState { entries }, deadline())?;
+                    .send(&PresenceState { entries }.for_peer(activity), deadline())?;
                 sent_version = Some(version);
                 last_sent = Some(Instant::now());
             }
-            let Some(frame) = self.next_frame(path, POLL_SLICE)? else {
+            let received = path.last_received;
+            let frame = self.next_frame(path, POLL_SLICE)?;
+            if expired && path.last_received != received {
+                self.shared.set_presence_expired(path.member, false);
+                expired = false;
+            }
+            let Some(frame) = frame else {
                 continue;
             };
             if frame.kind != FrameKind::PresenceUpdate {
@@ -2417,7 +2792,9 @@ impl Worker {
                 return Err(WorkerEnd::Protocol);
             }
             let update: PresenceUpdate = Self::decode(path, &frame)?;
-            self.shared.update_presence(path.member, update);
+            // A peer without the capability never sends these; ignore them if it does.
+            let update = update.for_peer(path.connection.negotiated().has(PRESENCE_ACTIVITY));
+            pending_due = self.shared.update_presence(path.member, update);
         }
     }
 }

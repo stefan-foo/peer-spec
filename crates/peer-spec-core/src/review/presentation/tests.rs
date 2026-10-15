@@ -500,8 +500,12 @@ fn added_and_deleted_files_are_whole_file_changes_not_missing_documents() {
     let fixture = Fixture::new();
     let app = fixture.app();
     let proposal = fixture.propose_workspace(&app, |workspace| {
-        std::fs::write(workspace.join("added.md"), "# Added
-").unwrap();
+        std::fs::write(
+            workspace.join("added.md"),
+            "# Added
+",
+        )
+        .unwrap();
         std::fs::remove_file(workspace.join("rules.yaml")).unwrap();
     });
 
@@ -539,6 +543,17 @@ fn presentation_of_a_real_proposal_places_it_and_offers_its_decisions() {
     assert_eq!(presentation.decisions.accept_all, available());
     assert_eq!(presentation.decisions.reject, available());
     assert!(presentation.detail.acceptance_digest.is_some());
+    // This device's own specification: its person decides.
+    assert!(presentation.may_decide);
+    assert_eq!(
+        presentation.overview,
+        overview(&presentation.detail.files),
+        "the presentation carries the card of its own files"
+    );
+    assert_eq!(
+        presentation.overview.as_ref().unwrap().relative_path,
+        "README.md"
+    );
     assert_eq!(
         presentation
             .files
@@ -795,4 +810,90 @@ fn outstanding_proposals_drop_fully_accepted_file_after_partial_decision_and_res
             .affected_paths
             .is_empty()
     );
+}
+
+fn whole_file(path: &str, kind: crate::review::EntryKind, source: &str) -> ProposalFile {
+    let added = kind == crate::review::EntryKind::Added;
+    ProposalFile {
+        relative_path: path.into(),
+        kind,
+        before_source: (!added).then(|| source.into()),
+        after_source: added.then(|| source.into()),
+        after_html: None,
+        before_revision: (!added).then(|| "before".into()),
+        after_revision: added.then(|| "after".into()),
+        renamed_from: None,
+        blocks: vec![blocks::whole_file_block(
+            "block".into(),
+            (!added).then_some(source),
+            added.then_some(source),
+        )],
+    }
+}
+
+/// SPEC-018 REQ-120.1, .4: the card names the section of the first change, counts every changed
+/// line of every file and shows at most six changed rows.
+#[test]
+fn the_overview_names_the_first_changes_section_and_counts_every_file() {
+    let before = "# Plan\n\nIntro\n\n## Scope\n\n### Limits\n\none\ntwo\nthree\nfour\n";
+    let after = "# Plan\n\nIntro\n\n## Scope\n\n### Limits\n\n1\n2\n3\n4\n";
+    let added = whole_file(
+        "notes.md",
+        crate::review::EntryKind::Added,
+        "a\nb\nc\nd\ne\nf\ng\nh",
+    );
+    let overview = overview(&[file(before, after, "base"), added]).unwrap();
+    assert_eq!(overview.relative_path, "review.md");
+    assert_eq!(overview.section, ["Plan", "Scope", "Limits"]);
+    // Four replaced lines, plus eight added in the new file.
+    assert_eq!((overview.added, overview.removed), (12, 4));
+    assert_eq!(overview.excerpt.len(), MAXIMUM_EXCERPT_ROWS);
+    assert!(
+        overview
+            .excerpt
+            .iter()
+            .all(|row| row.kind != ProposalDiffRowKind::Context)
+    );
+    assert_eq!(overview.excerpt[0].source, "one");
+
+    let first_line = overview_of_change("Intro\n", "Changed\n");
+    assert!(first_line.section.is_empty(), "before any heading");
+    assert_eq!(
+        overview_of_change("# Title\n", "# Renamed title\n").section,
+        ["Title"]
+    );
+}
+
+fn overview_of_change(before: &str, after: &str) -> ProposalOverview {
+    overview(&[file(before, after, "base")]).unwrap()
+}
+
+/// Whole-file changes have no block rows: the card shows their first lines, an added file's as
+/// added, a deleted file's as removed, a rename's unchanged ones as context, counted once.
+#[test]
+fn whole_file_changes_have_a_bounded_excerpt_and_a_rename_counts_once() {
+    use crate::review::EntryKind;
+    let source = "1\n2\n3\n4\n5\n6\n7\n";
+    let added = overview(&[whole_file("new.md", EntryKind::Added, source)]).unwrap();
+    assert_eq!((added.added, added.removed), (7, 0));
+    assert_eq!(added.excerpt.len(), MAXIMUM_EXCERPT_ROWS);
+    assert_eq!(added.excerpt[0].kind, ProposalDiffRowKind::Added);
+    assert_eq!(added.excerpt[0].after_line_number, Some(1));
+    assert_eq!(added.excerpt[0].before_line_number, None);
+    assert!(added.section.is_empty());
+
+    let deleted = overview(&[whole_file("old.md", EntryKind::Deleted, "x\r\ny")]).unwrap();
+    assert_eq!((deleted.added, deleted.removed), (0, 2));
+    assert_eq!(deleted.excerpt[0].kind, ProposalDiffRowKind::Removed);
+    assert_eq!(deleted.excerpt[0].line_ending, ProposalDiffLineEnding::Crlf);
+    assert_eq!(deleted.excerpt[1].line_ending, ProposalDiffLineEnding::None);
+
+    let mut new_name = whole_file("renamed.md", EntryKind::Added, source);
+    new_name.renamed_from = Some("old.md".into());
+    let renamed = overview(&[whole_file("old.md", EntryKind::Deleted, source), new_name]).unwrap();
+    assert_eq!(renamed.relative_path, "renamed.md");
+    assert_eq!((renamed.added, renamed.removed), (0, 0));
+    assert_eq!(renamed.excerpt.len(), MAXIMUM_EXCERPT_ROWS);
+    assert_eq!(renamed.excerpt[0].kind, ProposalDiffRowKind::Context);
+    assert!(overview(&[]).is_none());
 }

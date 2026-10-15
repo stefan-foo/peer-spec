@@ -32,6 +32,8 @@ type RendererWindow = Window & {
   peerSpecSetDiscussionTether: (enabled: boolean) => boolean;
   peerSpecSetPointerMode: (mode: string | null) => boolean;
   peerSpecSetDiscussionCreationEnabled: (enabled: boolean, generation: string) => boolean;
+  peerSpecPostToHost: (name: string, payload: unknown) => void;
+  peerSpecCopyFinished: (copyID: number, copied: boolean) => boolean;
 };
 
 const rendererWindow = window as unknown as RendererWindow;
@@ -93,6 +95,7 @@ beforeAll(() => {
     assetURL: () => "asset:",
     documentURL: () => "document:",
     citationURL: () => "citation:",
+    externalURL: (reference: { url: string }) => `external:${reference.url}`,
   };
   // The scripts the renderer adds are recorded, not loaded: happy-dom has no packaged directory.
   const append = document.head.appendChild.bind(document.head);
@@ -115,6 +118,34 @@ afterEach(() => {
 
 // The order matters: Mermaid is loaded once per renderer document, by the second test.
 describe("Mermaid loading", () => {
+  it("lets a found # reference chip open its document and leaves a missing one inert (SPEC-018 §10)", async () => {
+    await render(
+      '<p>Check <a class="peer-ref" data-ps-doc="requirements.md" data-ps-doc-fragment="md-req-012-retries" ' +
+        'title="Open requirements.md">#REQ-012</a> and <span class="peer-ref is-missing">#REQ-099</span></p>',
+    );
+    const found = documentRoot().querySelector<HTMLAnchorElement>("a.peer-ref");
+    expect(found?.getAttribute("href")).toBe("document:");
+    expect(found?.textContent).toBe("#REQ-012");
+    const missing = documentRoot().querySelector(".peer-ref.is-missing");
+    expect(missing?.tagName).toBe("SPAN");
+    expect(missing?.hasAttribute("href")).toBe(false);
+  });
+
+  // The sanitizer's rejection of a web or mail reference the core would not emit needs a real engine
+  // (see above); the document-links e2e scenario checks it in the Tauri reader frame.
+  it("lets a web or mail reference on a link reach the host and leaves one on another element inert", async () => {
+    await render(
+      '<p><a data-ps-external="https://example.com/a?b=1">web</a> <a data-ps-external="mailto:team@example.com">mail</a> ' +
+        '<span data-ps-external="https://example.com">span</span></p>',
+    );
+    const links = Array.from(documentRoot().querySelectorAll("a"));
+    expect(links.map((link) => link.getAttribute("href"))).toEqual([
+      "external:https://example.com/a?b=1",
+      "external:mailto:team@example.com",
+    ]);
+    expect(documentRoot().querySelector("span")?.hasAttribute("href")).toBe(false);
+  });
+
   it("does not load Mermaid for a document without a diagram", async () => {
     await render(
       '<p data-ps-source="0">Plain text</p><pre><code class="language-rust">fn main() {}</code></pre>',
@@ -459,5 +490,57 @@ describe("Discussion tether", () => {
       placements().filter((placement) => placement.markerID === "first" && placement.pin !== null),
     ).toEqual([]);
     rendererWindow.peerSpecSetFocusedDiscussion(null);
+  });
+});
+
+describe("Copy controls", () => {
+  it("offers Copy on every code block and transcript message, and says Copied only once the host copied", async () => {
+    const post = vi.fn();
+    const bridgePost = rendererWindow.peerSpecPostToHost;
+    rendererWindow.peerSpecPostToHost = post;
+    try {
+      const instant = new Date(Date.now() - 5 * 60_000).toISOString();
+      const markup =
+        '<pre data-ps-source="0"><code>let answer = 42;</code></pre>' +
+        '<section class="discussion-transcript"><article id="message-m1" class="discussion-message is-own">' +
+        '<div class="discussion-bubble"><div class="discussion-message-body"><p>Hi</p></div></div>' +
+        `<div class="discussion-message-actions"><time class="discussion-message-time" datetime="${instant}" title="Full"></time></div>` +
+        "</article></section>";
+      await render(markup);
+      // The time reads relative to now once the message's row shows; the button adds no text to the block it copies.
+      expect(renderedElement("time.discussion-message-time").textContent).toBe("");
+      renderedElement("article").dispatchEvent(new Event("pointerenter"));
+      expect(renderedElement("time.discussion-message-time").textContent).toBe("5 minutes ago");
+      // A render words the message whose row showed last at once, as the pointer may rest on it.
+      await render(markup);
+      expect(renderedElement("time.discussion-message-time").textContent).toBe("5 minutes ago");
+      expect(renderedElement("pre").textContent).toBe("let answer = 42;");
+
+      const code = renderedElement("pre > .code-copy-control");
+      code.click();
+      expect(post).toHaveBeenCalledWith("copyCode", {
+        generation: "generation",
+        copyID: 1,
+        text: "let answer = 42;",
+      });
+      expect(code.dataset.peerSpecCopy).toBeUndefined();
+      expect(rendererWindow.peerSpecCopyFinished(1, true)).toBe(true);
+      expect(code.dataset.peerSpecCopy).toBe("copied");
+      expect(code.getAttribute("aria-label")).toBe("Copied");
+
+      const message = renderedElement(".discussion-message-actions > .message-copy-control");
+      message.click();
+      expect(post).toHaveBeenCalledWith("copyMessage", {
+        generation: "generation",
+        copyID: 2,
+        messageID: "m1",
+      });
+      rendererWindow.peerSpecCopyFinished(2, false);
+      expect(message.dataset.peerSpecCopy).toBe("failed");
+      // An answer to no pending request changes nothing.
+      expect(rendererWindow.peerSpecCopyFinished(2, true)).toBe(false);
+    } finally {
+      rendererWindow.peerSpecPostToHost = bridgePost;
+    }
   });
 });

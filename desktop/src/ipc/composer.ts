@@ -1,15 +1,23 @@
 import type {
   AgentConfiguration,
+  AgentRequestReceipt,
   AgentSetup,
   AgentSkill,
   ComposerPreferences,
   ComposerState,
   DiscussionAnchor,
   DiscussionOwner,
+  DiscussionVisibility,
   DocumentSelection,
   Draft,
+  EncodedPeerToken,
+  LocatedPeerToken,
   LocatedSkillMention,
+  LocatedSpecReference,
+  PeerTokenKind,
+  ReferenceCandidate,
   SkillCatalog,
+  SteerWithMessage,
   SubmitReceipt,
   SubmitRequest,
 } from "../generated/bindings";
@@ -106,6 +114,14 @@ export function saveComposerPreferences(draftId: string, preferences: ComposerPr
   return call("save_composer_preferences", { draft_id: draftId, preferences });
 }
 
+/**
+ * `set_draft_visibility`: who can read the discussion an unposted draft starts ("Visible to:
+ * Everyone / Only me"); the returned draft has its new audience's composer default.
+ */
+export function setDraftVisibility(draftId: string, visibility: DiscussionVisibility): Promise<Draft> {
+  return call("set_draft_visibility", { draft_id: draftId, visibility });
+}
+
 /** `composer_state`: what a posted discussion's composer offers and why a send is unavailable. */
 export function composerState(conversationId: string): Promise<ComposerState> {
   return call("composer_state", { conversation_id: conversationId });
@@ -171,4 +187,80 @@ export function rankSkills(skills: readonly AgentSkill[], query: string): Promis
 /** `locate_skill_mentions`: the active skill mentions of a body, in UTF-8 and UTF-16 offsets. */
 export function locateSkillMentions(body: string): Promise<LocatedSkillMention[]> {
   return call("locate_skill_mentions", { body });
+}
+
+/**
+ * `locate_peer_tokens`: the agent and person tokens of a body (SPEC-018 §4.1), in UTF-8 and UTF-16
+ * offsets, each with its label for this reader and the local person its key pin names.
+ */
+export function locatePeerTokens(body: string): Promise<LocatedPeerToken[]> {
+  return call("locate_peer_tokens", { body });
+}
+
+/**
+ * `reference_candidates`: what `#` offers in a specification (SPEC-018 §10): its requirements,
+ * headings and files, each with the canonical reference the composer inserts.
+ */
+export function referenceCandidates(specificationId: string): Promise<ReferenceCandidate[]> {
+  return call("reference_candidates", { specification_id: specificationId });
+}
+
+/** `rank_references`: the candidates that match the completion query, best first (the core's ranking). */
+export function rankReferences(
+  candidates: readonly ReferenceCandidate[],
+  query: string,
+): Promise<ReferenceCandidate[]> {
+  return call("rank_references", { candidates, query });
+}
+
+/**
+ * `passage_reference`: the `#` reference to a resolved selection of a document as the reader shows
+ * it at `expectedRevision` (SPEC-018 D19), for "Reference in message".
+ */
+export function passageReference(
+  specificationId: string,
+  relativePath: string,
+  expectedRevision: string,
+  selection: DocumentSelection,
+): Promise<ReferenceCandidate> {
+  return call("passage_reference", {
+    specification_id: specificationId,
+    relative_path: relativePath,
+    expected_revision: expectedRevision,
+    selection,
+  });
+}
+
+/** `locate_references`: the `#` references of a body, in UTF-8 and UTF-16 offsets. */
+export function locateReferences(body: string): Promise<LocatedSpecReference[]> {
+  return call("locate_references", { body });
+}
+
+/**
+ * `encode_peer_token`: the token of a local person (or of their agent) as the composer inserts it.
+ * Your own agent's token creates this device's collaboration key when none exists yet.
+ */
+export function encodePeerToken(kind: PeerTokenKind, personId: string): Promise<EncodedPeerToken> {
+  return call("encode_peer_token", { kind, person_id: personId });
+}
+
+/**
+ * `approve_agent_request`: the owner approves another person's request for their agent (SPEC-018
+ * REQ-115.3): the agent starts on that message, or keeps it as a follow-up while it cooks there.
+ */
+export function approveAgentRequest(messageId: string): Promise<AgentRequestReceipt> {
+  return call("approve_agent_request", { message_id: messageId });
+}
+
+/** `decline_agent_request`: the owner declines the request; nothing runs and the author sees "Declined". */
+export function declineAgentRequest(messageId: string): Promise<null> {
+  return call("decline_agent_request", { message_id: messageId });
+}
+
+/**
+ * `steer_agent_with_message`: "Steer my agent" (REQ-115.7) hands another person's message to the
+ * running turn, or keeps it as a follow-up and says why.
+ */
+export function steerAgentWithMessage(messageId: string): Promise<SteerWithMessage> {
+  return call("steer_agent_with_message", { message_id: messageId });
 }

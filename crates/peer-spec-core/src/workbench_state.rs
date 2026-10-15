@@ -98,6 +98,10 @@ pub(crate) struct CoreState {
     provider_limits: ProviderLimitsStore,
     writer_hold: Histogram,
     directory: PathBuf,
+    /// Writer sections and read connections handed out, for tests that prove a path reads
+    /// nothing from SQLite; absent from production builds.
+    #[cfg(test)]
+    store_accesses: std::sync::atomic::AtomicU64,
 }
 
 /// Everything that must change together with SQLite rows, owned by the writer mutex.
@@ -226,6 +230,8 @@ impl CoreState {
             provider_limits: ProviderLimitsStore::default(),
             writer_hold: Histogram::new(),
             directory,
+            #[cfg(test)]
+            store_accesses: std::sync::atomic::AtomicU64::new(0),
         })
     }
 
@@ -236,6 +242,8 @@ impl CoreState {
     /// continues. Only a failed rollback reports [`WorkbenchError::RecoveryRequired`]. A closed
     /// core refuses with [`WorkbenchError::Closed`].
     pub(crate) fn writer(&self) -> Result<WriterSection<'_>, WorkbenchError> {
+        #[cfg(test)]
+        self.count_store_access();
         let guard = match self.writer.lock() {
             Ok(guard) => guard,
             Err(poisoned) => {
@@ -331,7 +339,22 @@ impl CoreState {
 
     /// Borrows a read-only connection for one query.
     pub(crate) fn reads(&self) -> Result<ReadConnection<'_>, WorkbenchError> {
+        #[cfg(test)]
+        self.count_store_access();
         self.reads.connection()
+    }
+
+    #[cfg(test)]
+    fn count_store_access(&self) {
+        self.store_accesses
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// How many writer sections and read connections were requested so far (tests only).
+    #[cfg(test)]
+    pub(crate) fn store_accesses(&self) -> u64 {
+        self.store_accesses
+            .load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// The current published catalog snapshot.
@@ -521,6 +544,16 @@ impl<'a> WriterSection<'a> {
     /// This session's recovery blockers without a durable record.
     pub(crate) fn recovery(&self) -> &'a RecoveryRegistry {
         &self.core.recovery
+    }
+
+    /// The shared specifications this process hosts.
+    pub(crate) fn shares(&self) -> &'a crate::collaboration::hosting::Shares {
+        &self.core.shares
+    }
+
+    /// The live guest replicas of this workbench.
+    pub(crate) fn replicas(&self) -> &'a crate::collaboration::replica::ReplicaRuntime {
+        &self.core.replicas
     }
 
     fn require_committed(&self, what: &str) -> Result<(), WorkbenchError> {

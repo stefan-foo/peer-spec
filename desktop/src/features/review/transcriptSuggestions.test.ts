@@ -15,8 +15,10 @@ const message = (id: string, ordinal: number, html: string, human = false): Mess
   body: "Message",
   actor: human ? "local-human" : "codex:gpt",
   author: human ? "LocalHuman" : { Provider: { provider: "codex", model: "gpt" } },
-  person: { id: "self", label: "", is_self: true },
+  person: { id: "self", label: "", is_self: true, pin: null },
   sync: "Committed",
+  addressed: null,
+  agent_request: null,
   recorded_at: "2026-10-13T10:00:00Z",
 });
 
@@ -50,7 +52,7 @@ describe("proposal transcript placement", () => {
       ["pending", "Pending", 3],
     ]);
     const root = document.createElement("div");
-    root.innerHTML = transcriptMarkup(messages, new Date(), new Map(), placement.spans);
+    root.innerHTML = transcriptMarkup(messages, new Map(), placement.spans);
     expect(root.querySelector('article[data-ps-source="2"]')?.textContent).toContain("First answer");
     expect(root.querySelector('article[data-ps-source="2"]')?.nextElementSibling?.textContent).toContain(
       "Continue",

@@ -10,38 +10,16 @@ import type { ComposerSnapshot } from "./composerSession";
 /**
  * What the composer tells the person about sending (`conversations-review.md` §6, §10). Whether a
  * send is possible, and why not, is the core's answer (`composer_state`); this file only words the
- * core's typed reasons, names the modes and decides when the interface-local states (a post in
+ * core's typed reasons, words the modes and decides when the interface-local states (a post in
  * flight, an empty draft) hold Send back.
  */
 
-/** The modes of the next message, as the pop-up lists them. */
-export const composerModes: ReadonlyArray<{ value: DiscussionComposerMode; label: string; help: string }> = [
-  { value: "comment", label: "Comment", help: "Save a note without starting the agent" },
-  { value: "ask", label: "Ask", help: "Post your message and ask the agent to discuss it" },
-  {
-    value: "agent",
-    label: "Edit",
-    help: "Post your message and ask the agent to propose changes for review",
-  },
-];
-
-/**
- * The modes the composer offers: the core leaves Agent out where it is not available. The current
- * mode always stays listed, so a saved choice is shown as it is and its send is judged by the core.
- */
-export function offeredModes(
-  mode: DiscussionComposerMode,
-  state: ComposerState | null,
-): ReadonlyArray<(typeof composerModes)[number]> {
-  return composerModes.filter(
-    (entry) => entry.value !== "agent" || entry.value === mode || state?.agent_mode_available !== false,
-  );
-}
-
-/** Message modes keep their names independently of the session destination. */
-export function modeLabel(mode: DiscussionComposerMode): string {
-  return composerModes.find((entry) => entry.value === mode)?.label ?? mode;
-}
+/** What each stored mode does with the next message, for Send's tooltip (the agent tag, SPEC-018 §4.1). */
+const modeHelp: Readonly<Record<DiscussionComposerMode, string>> = {
+  comment: "Post your message without starting your agent",
+  ask: "Post your message and ask the agent to discuss it",
+  agent: "Post your message and ask the agent to propose changes for review",
+};
 
 /**
  * What the empty input suggests for the mode (an improvement over the native composer, which has
@@ -55,7 +33,7 @@ export function placeholderFor(
 ): string {
   switch (mode) {
     case "comment":
-      return "Add a comment";
+      return "Write a message";
     case "ask":
       return "Ask the agent about this";
     case "agent":
@@ -187,7 +165,7 @@ export function isModeChangePending(reason: SendUnavailableReason | null): boole
 function helpFor(snapshot: ComposerSnapshot, reason: string | null): string {
   const { mode, state } = snapshot;
   if (reason !== null) return reason;
-  const base = composerModes.find((entry) => entry.value === mode)?.help ?? "";
+  const base = modeHelp[mode];
   if (mode === "agent" && state !== null && isModeChangePending(state.send_unavailable)) {
     return "New edits are paused until existing work finishes or is resolved. Ask remains available.";
   }

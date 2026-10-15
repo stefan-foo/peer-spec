@@ -269,6 +269,31 @@ impl From<core::MessageSync> for MessageSync {
     }
 }
 
+/// What a message asked its agent to do.
+#[derive(uniffi::Enum)]
+pub enum AddressedAction {
+    Ask,
+    Edit,
+}
+
+/// The agent a message was sent to: its owner and the action.
+#[derive(uniffi::Record)]
+pub struct MessageAddressed {
+    pub action: AddressedAction,
+    pub agent_owner: MessagePerson,
+}
+impl From<core::MessageAddressed> for MessageAddressed {
+    fn from(value: core::MessageAddressed) -> Self {
+        Self {
+            action: match value.action {
+                core::AddressedAction::Ask => AddressedAction::Ask,
+                core::AddressedAction::Edit => AddressedAction::Edit,
+            },
+            agent_owner: value.agent_owner.into(),
+        }
+    }
+}
+
 /// An attributed immutable version presented in submission order.
 #[derive(uniffi::Record)]
 pub struct Message {
@@ -283,6 +308,8 @@ pub struct Message {
     pub author: crate::domain_rules::MessageActor,
     pub person: MessagePerson,
     pub sync: MessageSync,
+    /// The agent the message was sent to and how; `None` for a plain message (SPEC-018 §4.4).
+    pub addressed: Option<MessageAddressed>,
     /// Core ownership rule: this person's human message, never another person's or an agent's.
     pub is_own: bool,
     pub recorded_at: String,
@@ -301,6 +328,7 @@ impl From<core::Message> for Message {
             author: value.author.into(),
             person: value.person.into(),
             sync: value.sync.into(),
+            addressed: value.addressed.map(Into::into),
             is_own,
             recorded_at: value.recorded_at,
         }
@@ -709,6 +737,7 @@ mod tests {
         core::Draft {
             composer_preferences: core::ComposerPreferences::default(),
             scope: core::DiscussionScope::Global,
+            visibility: core::DiscussionVisibility::Everyone,
             id: "d".into(),
             specification_id: specification_id.map(str::to_owned),
             project_id: project_id.map(str::to_owned),
@@ -725,6 +754,8 @@ mod tests {
     ) -> core::Conversation {
         core::Conversation {
             scope: core::DiscussionScope::Global,
+            visibility: core::DiscussionVisibility::Everyone,
+            may_delete: true,
             read_message_version: 0,
             id: "c".into(),
             specification_id: specification_id.map(str::to_owned),
