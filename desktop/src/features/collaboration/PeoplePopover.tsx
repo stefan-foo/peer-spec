@@ -3,12 +3,16 @@ import { createPortal } from "react-dom";
 
 import { Button, InlineNotice } from "../../components";
 import { useAnchoredOverlay, useDismissOnOutsidePress } from "../../components/anchoredOverlay";
-import type { PresenceStatus, ShareStatus } from "../../generated/bindings";
+import type { ShareStatus } from "../../generated/bindings";
 import { Avatar } from "./Avatar";
+import { personAvatar, selfAvatar } from "./collaborationModel";
+import { useJoinRequests } from "./JoinRequests";
 import { personMeta, visibleNearby } from "./joinRequestModel";
 import { presentPerson } from "./presenceModel";
 import { PendingRequests } from "./ShareSections";
 import { type InviteCopy, useShareActions } from "./useShareActions";
+import { usePresence } from "./usePresence";
+import { useOwnKeyPin, useSavedDisplayName } from "./useSharing";
 
 import "./collaboration.css";
 
@@ -23,8 +27,6 @@ import "./collaboration.css";
 export function PeoplePopover({
   specificationId,
   share,
-  presence,
-  hostName,
   anchor,
   reload,
   onClose,
@@ -32,14 +34,16 @@ export function PeoplePopover({
 }: {
   specificationId: string;
   share: ShareStatus;
-  presence: PresenceStatus | null;
-  hostName: string;
   anchor: RefObject<HTMLElement | null>;
   reload: () => void;
   onClose: () => void;
   onSettings: () => void;
 }): ReactElement {
   const actions = useShareActions(specificationId, reload);
+  const presence = usePresence(specificationId);
+  const selfName = useSavedDisplayName();
+  const ownPin = useOwnKeyPin();
+  const { peopleShown } = useJoinRequests();
   const popover = useRef<HTMLDivElement>(null);
   const titleId = useId();
   const [copied, setCopied] = useState<InviteCopy | null>(null);
@@ -52,7 +56,14 @@ export function PeoplePopover({
   useEffect(() => {
     popover.current?.focus();
   }, []);
-  const self = presentPerson(presence, { isSelf: true, pin: null });
+  // The requests are in the popover, so their toasts must not cover it.
+  useEffect(() => peopleShown(specificationId), [peopleShown, specificationId]);
+  const self = selfAvatar(
+    selfName,
+    ownPin,
+    true,
+    presentPerson(presence, { isSelf: true, pin: null })?.open_file ?? null,
+  );
   return createPortal(
     <div
       ref={popover}
@@ -89,33 +100,15 @@ export function PeoplePopover({
         <h3 className="share-section-title">In this specification</h3>
         <ul className="share-people">
           <li className="share-person">
-            <Avatar
-              entry={{
-                key: "self",
-                pin: null,
-                name: hostName,
-                isSelf: true,
-                connected: true,
-                openFile: self?.open_file ?? null,
-              }}
-            />
-            <span className="share-person-name">{hostName}</span>
+            <Avatar entry={self} />
+            <span className="share-person-name">{self.name}</span>
             <span className="share-person-role">Owner</span>
           </li>
           {share.people.map((person) => {
             const present = presentPerson(presence, { isSelf: false, pin: person.pin });
             return (
               <li key={person.pin} className="share-person">
-                <Avatar
-                  entry={{
-                    key: person.pin,
-                    pin: person.pin,
-                    name: person.label,
-                    isSelf: false,
-                    connected: present !== null,
-                    openFile: present?.open_file ?? null,
-                  }}
-                />
+                <Avatar entry={personAvatar(person, present !== null, present?.open_file ?? null)} />
                 <span className="share-person-name">{person.label}</span>
                 <span className="share-person-role">{personMeta(person, presence)}</span>
               </li>

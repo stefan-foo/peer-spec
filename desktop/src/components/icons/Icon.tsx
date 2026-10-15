@@ -52,6 +52,7 @@ const glyphs = {
   question: "Question", // questionmark.bubble, an agent question waiting for an answer
   review: "PencilSimple", // pencil, a suggestion waiting for review
   person: "User", // person.fill
+  private: "Lock", // lock, a discussion visible only to you
   agent: "Sparkle", // sparkles
   activity: "ListBullets", // list.bullet.rectangle
   openExternally: "ArrowSquareOut", // arrow.up.forward.app

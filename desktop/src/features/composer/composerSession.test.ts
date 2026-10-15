@@ -18,6 +18,7 @@ import { editProjection } from "./mentionProjection";
 const draft: Draft = {
   composer_preferences: { mode: "ask", model: null, automatically_apply_edits: null },
   scope: "Global",
+  visibility: "Everyone",
   id: "d1",
   specification_id: "s1",
   project_id: null,
@@ -34,7 +35,9 @@ const state: ComposerState = {
   waiting_job_id: null,
   selection: { model: { provider: "Codex", model_id: "m" }, reasoning_effort: "high" },
   send_unavailable: null,
-  agent_mode_available: true,
+  agent_mode_unavailable: null,
+  offers_visibility_choice: false,
+  audience: "Solo",
   turn_run_id: null,
 };
 
@@ -96,6 +99,7 @@ function fakeApi() {
     saveDraft: never,
     readDraft: never,
     saveComposerPreferences: never,
+    setDraftVisibility: never,
     composerState: () => Promise.resolve(state),
     composerStateForDraft: never,
     conversationSnapshot: () =>
@@ -562,5 +566,47 @@ describe("a request for another person's agent (REQ-115.2)", () => {
     session.setProjection({ text: "Why?", mentions: [] });
     await session.submit();
     expect(submitted[0]).toMatchObject({ mode: "Ask", request_for: null });
+  });
+});
+
+describe("Visible to", () => {
+  it("applies the core's choice and the default mode of the new audience, and keeps a refusal visible", async () => {
+    const host = fakeApi();
+    const unposted: Draft = {
+      ...draft,
+      conversation_id: null,
+      composer_preferences: { ...draft.composer_preferences, mode: "comment" },
+    };
+    const chosen: string[] = [];
+    let refuse = false;
+    host.api.saveDraft = (_id, _revision, title, body) => Promise.resolve({ ...unposted, title, body });
+    host.api.composerStateForDraft = () => Promise.resolve({ ...state, offers_visibility_choice: true });
+    host.api.setDraftVisibility = (_id, visibility) => {
+      chosen.push(visibility);
+      if (refuse) return Promise.reject(failure("invalid_input", "Not shared"));
+      return Promise.resolve({
+        ...unposted,
+        visibility,
+        composer_preferences: { ...unposted.composer_preferences, mode: "ask" },
+      });
+    };
+    const session = new ComposerSession(
+      unposted,
+      { api: host.api, newId: () => "id", later: () => () => undefined },
+      { Specification: { specification_id: "s1" } },
+    );
+    await session.load();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    await session.setVisibility("OnlyMe");
+    expect(chosen).toEqual(["OnlyMe"]);
+    expect(session.getSnapshot().draft.visibility).toBe("OnlyMe");
+    expect(session.getSnapshot().mode).toBe("ask");
+    expect(session.getSnapshot().failure).toBeNull();
+
+    refuse = true;
+    await session.setVisibility("Everyone");
+    expect(session.getSnapshot().draft.visibility).toBe("OnlyMe");
+    expect(session.getSnapshot().failure).toBe("Visibility not changed: Not shared");
   });
 });

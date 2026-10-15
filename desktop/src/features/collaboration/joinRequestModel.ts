@@ -32,11 +32,19 @@ export function requestKey(
   return `${share.session}:${String(request.request)}`;
 }
 
-/** Every pending request of `shares`, in the core's order. */
+/**
+ * The requests still asking to join: the core lists an expired request for a moment so its row can
+ * say so (REQ-111.7), but it no longer counts, announces or needs anyone.
+ */
+export function askingRequests(pending: ReadonlyArray<ShareRequest>): ShareRequest[] {
+  return pending.filter((request) => !request.expired);
+}
+
+/** Every request of `shares` still asking to join, in the core's order. */
 export function joinRequestEntries(shares: ReadonlyArray<ShareStatus>): JoinRequestEntry[] {
   return shares.flatMap((share) =>
     share.state === "Active"
-      ? share.pending.map((request) => ({
+      ? askingRequests(share.pending).map((request) => ({
           key: requestKey(share, request),
           specificationId: share.specification_id,
           request,
@@ -122,6 +130,16 @@ export function shareButtonTooltip(pending: ReadonlyArray<ShareRequest>, paused:
 /** The second line of a request: a first-time device, and how it found the share. */
 export function requestDetail(request: ShareRequest): string {
   return `New device · ${request.invited ? "invite link" : "nearby"}`;
+}
+
+/**
+ * A request's age (REQ-111.2), from the arrival time the core recorded: "40 s ago", "2 min ago";
+ * "Expired" once the core marked it so (REQ-111.7). The age never decides expiry.
+ */
+export function requestAge(request: Pick<ShareRequest, "arrived_at_ms" | "expired">, nowMs: number): string {
+  if (request.expired) return "Expired";
+  const seconds = Math.max(0, Math.floor((nowMs - request.arrived_at_ms) / 1000));
+  return seconds < 60 ? `${String(seconds)} s ago` : `${String(Math.floor(seconds / 60))} min ago`;
 }
 
 /**

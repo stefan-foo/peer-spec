@@ -4,6 +4,7 @@ import type {
   JoinMode,
   JoinStatus,
   MemberRole,
+  PersonRef,
   PresenceStatus,
   ReplicaLinkStatus,
   ReplicaRole,
@@ -12,6 +13,7 @@ import type {
   ShareStatus,
 } from "../../generated/bindings";
 import type { PopUpOption } from "../../components";
+import { personColor, personColorOf } from "./personColor";
 import { presentPerson } from "./presenceModel";
 
 /**
@@ -75,11 +77,74 @@ export interface AvatarEntry {
   pin: string | null;
   /** Display only: two people may share a name. */
   name: string;
+  /** The person's palette index (`personColor`), the same in every avatar and message (REQ-113.2). */
+  color: number;
   isSelf: boolean;
-  connected: boolean;
+  /**
+   * Whether the person is connected now; `null` where that does not apply (a device asking to join),
+   * whose circle is drawn neither connected nor dimmed. Only a connected person reports a file.
+   */
+  connected: boolean | null;
   openFile: string | null;
   /** The person's code context (D16), for example "feature/x @abc1234 · uncommitted code changes". */
   code?: string | null;
+}
+
+/**
+ * This device's own person as an avatar: their own name (`name`, "You" only while none is saved) and
+ * the colour of their key pin (`ownPin`, `own_key_pin`), as every other device colours them.
+ */
+export function selfAvatar(
+  name: string | null,
+  ownPin: string | null,
+  connected: boolean,
+  openFile: string | null,
+): AvatarEntry {
+  return {
+    key: "self",
+    pin: null,
+    name: name ?? "You",
+    color: personColor(ownPin ?? "self"),
+    isSelf: true,
+    connected,
+    openFile,
+  };
+}
+
+/** Another person with access (or asking to join) as an avatar, coloured by their key pin. */
+export function personAvatar(
+  person: { pin: string; label: string },
+  connected: boolean | null,
+  openFile: string | null,
+): AvatarEntry {
+  return {
+    key: person.pin,
+    pin: person.pin,
+    name: person.label,
+    color: personColor(person.pin),
+    isSelf: false,
+    connected,
+    openFile,
+  };
+}
+
+/**
+ * A person of a transcript or of a joined specification (`PersonRef`, with their device key pin
+ * `pin`) as an avatar: this device's own person as {@link selfAvatar} names them, anyone else by
+ * their label; coloured as their messages are ({@link personColorOf}).
+ */
+export function personRefAvatar(
+  person: PersonRef,
+  pin: string | null,
+  selfName: string | null,
+  ownPin: string | null,
+  connected: boolean,
+  openFile: string | null,
+): AvatarEntry {
+  const shown = person.is_self
+    ? selfAvatar(selfName, ownPin, connected, openFile)
+    : personAvatar({ pin: pin ?? person.id, label: person.label }, connected, openFile);
+  return { ...shown, key: person.id, pin, color: personColorOf(person, ownPin) };
 }
 
 /** The person's full name as an avatar names it: "‹Name› (you)" for this device's person. */
@@ -116,55 +181,47 @@ export function avatarTooltip(entry: AvatarEntry): string {
  * The avatar row of a specification the person shares: the people with access, and the person
  * themselves only while nobody else has access (the bar is narrow, and the host needs no avatar
  * to know who they are). `selfName` is the name the person gave; it falls back to "You". Who is
- * connected and which file they view come from `presence` (SPEC-018 §7.7), matched by key pin.
+ * connected and which file they view come from `presence` (SPEC-018 §7.7), matched by key pin. Each
+ * person is coloured by their key pin, the person themselves by `ownPin`.
  */
 export function hostAvatars(
   share: ShareStatus,
   selfName: string | null,
   presence: PresenceStatus | null,
+  ownPin: string | null,
 ): AvatarEntry[] {
   if (share.people.length === 0) {
     const self = presentPerson(presence, { isSelf: true, pin: null });
-    return [
-      {
-        key: "self",
-        pin: null,
-        name: selfName ?? "You",
-        isSelf: true,
-        connected: true,
-        openFile: self?.open_file ?? null,
-      },
-    ];
+    return [selfAvatar(selfName, ownPin, true, self?.open_file ?? null)];
   }
   return share.people.map((person) => {
     const present = presentPerson(presence, { isSelf: false, pin: person.pin });
-    return {
-      key: person.pin,
-      pin: person.pin,
-      name: person.label,
-      isSelf: false,
-      connected: present !== null,
-      openFile: present?.open_file ?? null,
-    };
+    return personAvatar(person, present !== null, present?.open_file ?? null);
   });
 }
 
 /**
  * The avatar row of a joined specification: the host first, as the core lists the people. Who is
  * connected and which file they view come from `presence`, which is `null` while the link is not
- * connected, so then nobody shows as connected.
+ * connected, so then nobody shows as connected. The person themselves is named `selfName` and coloured
+ * by `ownPin`, like on every other device.
  */
-export function guestAvatars(replica: ReplicaStatus, presence: PresenceStatus | null): AvatarEntry[] {
+export function guestAvatars(
+  replica: ReplicaStatus,
+  presence: PresenceStatus | null,
+  selfName: string | null,
+  ownPin: string | null,
+): AvatarEntry[] {
   return replica.people.map((entry) => {
     const present = presentPerson(presence, { isSelf: entry.person.is_self, pin: entry.pin });
-    return {
-      key: entry.person.id,
-      pin: entry.pin,
-      name: entry.person.is_self ? "You" : entry.person.label,
-      isSelf: entry.person.is_self,
-      connected: present !== null,
-      openFile: present?.open_file ?? null,
-    };
+    return personRefAvatar(
+      entry.person,
+      entry.pin,
+      selfName,
+      ownPin,
+      present !== null,
+      present?.open_file ?? null,
+    );
   });
 }
 
@@ -198,23 +255,6 @@ export function canLeave(link: ReplicaLinkStatus): boolean {
 /** Whether the person may post in this joined specification's discussions (a Viewer reads only). */
 export function canComment(replica: ReplicaStatus | null): boolean {
   return replica === null || replica.role !== "Viewer";
-}
-
-/**
- * Whether the person may accept or reject suggestions of this specification (SPEC-018 REQ-120.3):
- * the host and an Editor; a Viewer or Commenter sees them without the decision buttons. The core
- * still revalidates every decision it receives.
- */
-export function canDecideSuggestions(replica: ReplicaStatus | null): boolean {
-  return replica === null || replica.role === "Owner" || replica.role === "Editor";
-}
-
-/**
- * Whether the person may delete discussions of this specification: only of their own, never of
- * a joined one (Viewer, Commenter and Editor alike), whose discussions are the host's.
- */
-export function canDeleteDiscussions(replica: ReplicaStatus | null): boolean {
-  return replica === null;
 }
 
 /**

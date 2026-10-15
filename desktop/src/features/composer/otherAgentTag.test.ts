@@ -197,8 +197,8 @@ describe("the tag of another person's agent as the box shows and sends it", () =
 
   it("never brings your own agent in on a request, and dims by your last request to that agent", () => {
     const evidence = transcriptEvidence([]);
-    expect(bringsAgentIn({ tagged: true, action: "ask" }, "shared", evidence, false)).toBe(true);
-    expect(bringsAgentIn(request, "shared", evidence, false)).toBe(false);
+    expect(bringsAgentIn({ tagged: true, action: "ask" }, "Shared", evidence, false)).toBe(true);
+    expect(bringsAgentIn(request, "Shared", evidence, false)).toBe(false);
 
     const message = (ordinal: number, person: PersonRef, owner: PersonRef | null): Message => ({
       id: `m${String(ordinal)}`,
@@ -219,8 +219,8 @@ describe("the tag of another person's agent as the box shows and sends it", () =
     expect(asked.lastRequested.get(jana.id)).toBe(1);
     expect(asked.lastAddressed).toBeNull();
     // Mina wrote after your request to Jana's agent: dimmed; the same message does not dim a tag for your own agent.
-    expect(isTagStale(request, "shared", asked, null)).toBe(true);
-    expect(isTagStale({ ...request, owner: mina }, "shared", asked, null)).toBe(false);
-    expect(isTagStale(request, "shared", asked, 2)).toBe(false);
+    expect(isTagStale(request, "Shared", asked, null)).toBe(true);
+    expect(isTagStale({ ...request, owner: mina }, "Shared", asked, null)).toBe(false);
+    expect(isTagStale(request, "Shared", asked, 2)).toBe(false);
   });
 });

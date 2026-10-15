@@ -286,6 +286,10 @@ pub enum WorkbenchError {
     /// (Codex on Windows: its elevated sandbox, D14). Nothing started; the message names the
     /// setup, which whoever installs the provider performs, never Peer Spec.
     ProviderSetupRequired(String),
+    /// An agent edit was refused in an owner-only discussion of a joined specification: edits
+    /// reach the host with their discussion, so they need one visible to everyone (SPEC-018
+    /// REQ-116.5). Nothing was posted or started; Ask is still possible.
+    SharedDiscussionRequired(String),
 }
 
 /// How a Git command failed. `Other` is the explicit unclassified case, used when Git's
@@ -342,6 +346,7 @@ impl WorkbenchError {
     /// | `closed` | [`Self::Closed`] |
     /// | `project_not_trusted` | [`Self::ProjectNotTrusted`] |
     /// | `provider_setup_required` | [`Self::ProviderSetupRequired`] |
+    /// | `shared_discussion_required` | [`Self::SharedDiscussionRequired`] |
     pub fn code(&self) -> &'static str {
         match self {
             Self::InvalidInput(_) => "invalid_input",
@@ -363,6 +368,7 @@ impl WorkbenchError {
             Self::Closed(_) => "closed",
             Self::ProjectNotTrusted(_) => "project_not_trusted",
             Self::ProviderSetupRequired(_) => "provider_setup_required",
+            Self::SharedDiscussionRequired(_) => "shared_discussion_required",
         }
     }
 }
@@ -397,6 +403,7 @@ impl WorkbenchError {
             Self::Closed(s) => Self::Closed(append(s)),
             Self::ProjectNotTrusted(s) => Self::ProjectNotTrusted(append(s)),
             Self::ProviderSetupRequired(s) => Self::ProviderSetupRequired(append(s)),
+            Self::SharedDiscussionRequired(s) => Self::SharedDiscussionRequired(append(s)),
         }
     }
 }
@@ -434,6 +441,7 @@ impl std::fmt::Display for WorkbenchError {
             Self::Closed(s) => ("Workbench closed", s),
             Self::ProjectNotTrusted(s) => ("Project not trusted", s),
             Self::ProviderSetupRequired(s) => ("Provider setup required", s),
+            Self::SharedDiscussionRequired(s) => ("Shared discussion required", s),
         };
         write!(f, "{kind}: {detail}")
     }

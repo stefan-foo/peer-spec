@@ -263,24 +263,20 @@ export function authorLabel(author: Actor, person: PersonRef): string {
   return person.is_self ? agentLabel : `${person.label}'s agent`;
 }
 
-/** A person who has written in a discussion, or whose agent has. */
-export interface Participant {
-  person: PersonRef;
-  /** "You" for this device's person, else their name. */
-  name: string;
-}
-
 /**
  * The distinct people of a loaded transcript in order of first appearance (REQ-113.5): a person and
  * their agent count once.
  */
-export function transcriptParticipants(messages: ReadonlyArray<{ person: PersonRef }>): Participant[] {
+export function transcriptParticipants(messages: ReadonlyArray<{ person: PersonRef }>): PersonRef[] {
   const seen = new Set<string>();
-  const participants: Participant[] = [];
+  const participants: PersonRef[] = [];
   for (const { person } of messages) {
     if (seen.has(person.id)) continue;
     seen.add(person.id);
-    participants.push({ person, name: person.is_self ? "You" : person.label });
+    participants.push(person);
   }
   return participants;
 }
+
+/** The words of the lock on a discussion only you can see (SPEC-018 REQ-116.2), its tooltip and spoken name. */
+export const onlyYouCanSee = "Only you can see this discussion";

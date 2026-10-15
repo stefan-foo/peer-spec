@@ -22,6 +22,8 @@ const waiting = (id: string, overrides: Partial<DiscussionSummary> = {}): Discus
     specification_id: "s",
     project_id: null,
     scope: "Global",
+    visibility: "Everyone",
+    may_delete: true,
     title: `Discussion ${id}`,
     ordinal: 1,
     message_version: 1,

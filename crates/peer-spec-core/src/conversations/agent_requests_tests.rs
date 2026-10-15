@@ -81,6 +81,20 @@ fn an_agent_is_introduced_by_its_owners_own_tag_only() {
         .map(|person| person.label)
         .collect();
     assert_eq!(introduced, ["Ana", "Bo"], "in order of introduction");
+    drop(reads);
+    // A discussion only you can read never has another person's agent (T7).
+    app.writer()
+        .unwrap()
+        .store
+        .connection
+        .execute(
+            "UPDATE conversations SET visibility='only_me' WHERE id=?1",
+            [conversation],
+        )
+        .unwrap();
+    let reads = app.core.reads().unwrap();
+    assert!(!is_introduced(&reads, conversation, &ana).unwrap());
+    assert!(introduced_agents(&reads, conversation).unwrap().is_empty());
 }
 
 #[test]

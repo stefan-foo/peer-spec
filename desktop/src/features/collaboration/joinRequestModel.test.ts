@@ -3,10 +3,12 @@ import { describe, expect, it } from "vitest";
 import type { ShareRequest, ShareStatus } from "../../generated/bindings";
 import {
   announce,
+  askingRequests,
   joinRequestEntries,
   pendingBySpecification,
   personMeta,
   requestAdmission,
+  requestAge,
   shareButtonTooltip,
   sidebarJoinCount,
   visibleNearby,
@@ -23,6 +25,8 @@ const request = (overrides: Partial<ShareRequest>): ShareRequest => ({
   needs_code: true,
   comparison_code: null,
   name_conflict: null,
+  arrived_at_ms: 1_000,
+  expired: false,
   ...overrides,
 });
 
@@ -91,6 +95,24 @@ describe("the counts of the sidebar and the Share button (REQ-111.1, .5)", () =>
     );
     expect(shareButtonTooltip([], false)).toBe("Share this specification");
     expect(shareButtonTooltip([], true)).toBe("Sharing is paused");
+  });
+});
+
+describe("an expiring request (REQ-111.2, .7)", () => {
+  it("says its age from the core's arrival time, and Expired only once the core says so", () => {
+    const arrived = request({ arrived_at_ms: 100_000 });
+    expect(requestAge(arrived, 100_400)).toBe("0 s ago");
+    expect(requestAge(arrived, 140_000)).toBe("40 s ago");
+    expect(requestAge(arrived, 230_000)).toBe("2 min ago");
+    expect(requestAge({ ...arrived, expired: true }, 100_000)).toBe("Expired");
+  });
+
+  it("no longer counts or announces an expired request", () => {
+    const expired = request({ request: 2, expired: true });
+    const asking = request({ request: 3 });
+    expect(askingRequests([expired, asking])).toEqual([asking]);
+    const entries = joinRequestEntries([share({ pending: [expired, asking] })]);
+    expect(entries.map((entry) => entry.request.request)).toEqual([3]);
   });
 });
 

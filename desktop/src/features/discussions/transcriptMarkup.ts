@@ -1,4 +1,3 @@
-import { calendarDaysBetween, shortDate, yesterdayWord } from "../../components/localTime";
 import type { AddressedAction, Message, MessageSync, PersonRef } from "../../generated/bindings";
 import { pluralize } from "../../components/pluralize";
 import { reasoningLabel } from "../settings/agentChoice";
@@ -15,6 +14,9 @@ import { type WorkLineModel, workLineModel } from "../agent/workLineModel";
  * REQ-113 (role classes, person colour class, avatar, run grouping, author and time). The renderer
  * sanitizes the whole markup again, which drops `style` and `data-*` attributes, so the person
  * colour is a class (`person-0` to `person-7`) that `renderer/reader.css` turns into `--person`.
+ * Each message ends with its hover row (`discussion-message-actions`): its time, which the renderer
+ * words relative to now when the row shows, and the Copy button the renderer adds; the message's
+ * `id` (`message-<id>`) names it to the host when the person copies it.
  */
 
 const escapes: Readonly<Record<string, string>> = {
@@ -28,27 +30,17 @@ function escapeText(text: string): string {
   return text.replace(/[&<>"]/g, (character) => escapes[character] ?? character);
 }
 
-const messageTime = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
 const messageFullTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "long" });
 
 /**
- * The short local label of a recorded instant, and its full date and time for the tooltip. A
- * message from today shows its time only ("14:05"); one from yesterday adds "Yesterday", an older
- * one its date ("3 Oct 14:05"), with the year when it is not this year, so a discussion that
- * spans days reads unambiguously. `now` is the current instant.
+ * A message's recorded instant for its hover row: the instant itself (`datetime`, from which the
+ * renderer words the time relative to now, so it stays current without rendering the transcript
+ * again) and the full local date and time for the tooltip. `null` for an instant that cannot be read.
  */
-export function messageTimes(recordedAt: string, now: Date = new Date()): { short: string; full: string } {
+export function messageInstant(recordedAt: string): { datetime: string; full: string } | null {
   const instant = new Date(recordedAt);
-  if (Number.isNaN(instant.getTime())) {
-    return { short: "", full: "" };
-  }
-  const time = messageTime.format(instant);
-  const days = calendarDaysBetween(instant.getTime(), now.getTime());
-  const day = days === 0 ? "" : days === 1 ? yesterdayWord() : shortDate(instant, now);
-  return {
-    short: day === "" ? time : `${day} ${time}`,
-    full: messageFullTime.format(instant),
-  };
+  if (Number.isNaN(instant.getTime())) return null;
+  return { datetime: instant.toISOString(), full: messageFullTime.format(instant) };
 }
 
 /**
@@ -169,10 +161,12 @@ export function waitingText(elapsed: string | null): string {
 /** The glyph of an agent's square avatar. */
 const agentGlyph = "›_";
 
+/** The work line of an answer whose run is not known: a settled line has nothing to measure. */
+const unknownWork = workLineModel(null, null, 0);
+
 function messageMarkup(
   message: Message,
   previous: Message | undefined,
-  now: Date,
   shared: boolean,
   ownPin: string | null,
   work: ReadonlyMap<string, WorkLineModel>,
@@ -187,7 +181,7 @@ function messageMarkup(
       ? null
       : modelMeta(message.author.Provider.model, own ? effort : undefined);
   const authorTitle = model === null ? author : `${author} · ${model}`;
-  const times = messageTimes(message.recorded_at, now);
+  const instant = messageInstant(message.recorded_at);
   const sync = syncText(message.sync);
   // Shared layout only: the person's colour, the avatar and the run grouping. A specification that is not
   // shared shows your messages on the right and the agent's on the left, and nothing that implies other people.
@@ -221,22 +215,25 @@ function messageMarkup(
     requestStatus === null
       ? ""
       : `<p class="discussion-addressed discussion-request-status">${escapeText(requestStatus)}</p>`;
-  const time = `<span class="discussion-message-time" title="${escapeText(times.full)}">${escapeText(times.short)}</span>`;
-  const body = `<div class="discussion-message-body">${agent ? workedMarkup(work.get(message.id) ?? workLineModel(null, null, now.getTime()), own) : ""}${message.html}</div>`;
-  const open = `<article class="${classes.join(" ")}" tabindex="0"${spanIndex === undefined ? "" : ` data-ps-source="${String(spanIndex)}"`}>`;
+  const time =
+    instant === null
+      ? ""
+      : `<time class="discussion-message-time" datetime="${instant.datetime}" title="${escapeText(instant.full)}"></time>`;
+  const actions = `<div class="discussion-message-actions">${time}</div>`;
+  const body = `<div class="discussion-message-body">${agent ? workedMarkup(work.get(message.id) ?? unknownWork, own) : ""}${message.html}</div>`;
+  const open = `<article id="message-${escapeText(message.id)}" class="${classes.join(" ")}" tabindex="0"${spanIndex === undefined ? "" : ` data-ps-source="${String(spanIndex)}"`}>`;
   // Agent answers are unboxed with the avatar leading the header; people's messages are bubbles with the avatar beside.
-  return `${open}${agent ? "" : avatar}<div class="discussion-bubble">${label}${header}${body}${status}</div>${time}</article>`;
+  return `${open}${agent ? "" : avatar}<div class="discussion-bubble">${label}${header}${body}${status}</div>${actions}</article>`;
 }
 
 /**
- * The transcript of `messages` in their given (submission) order; `now` decides which messages are
- * from today or yesterday (see {@link messageTimes}). `shared` says the specification is shared or
+ * The transcript of `messages` in their given (submission) order, with the agents' work lines
+ * `work` by message. `shared` says the specification is shared or
  * joined, which adds the person colours (see {@link personColorOf}), avatars and run grouping.
  * `markers` adds the labels of messages to an agent, the waiting line and the reasoning levels.
  */
 export function transcriptMarkup(
   messages: ReadonlyArray<Message>,
-  now: Date = new Date(),
   work: ReadonlyMap<string, WorkLineModel> = new Map(),
   messageSpans: ReadonlyMap<string, number> = new Map(),
   shared = false,
@@ -247,7 +244,6 @@ export function transcriptMarkup(
       messageMarkup(
         message,
         messages[index - 1],
-        now,
         shared,
         markers.ownPin ?? null,
         work,

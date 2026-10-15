@@ -9,7 +9,7 @@
 //!   ([`mark_request`]); it never runs anything on its author's device. On the owner's device a
 //!   request without an outcome is pending: it counts as "needs you" ([`PENDING_FOR_OWN_AGENT`])
 //!   until the owner approves or declines it.
-//! - **Outcomes** (`message_agent_outcomes`, schema 30) record, per message, an owner's
+//! - **Outcomes** (`message_agent_outcomes`, schema 31) record, per message, an owner's
 //!   approval, decline or steer ([`record_outcome`]). They are shared through the host's
 //!   non-durable `AgentNotes` (`collaboration::share`), so every device keeps the same outcome.
 //! - **Policy**: "Let others talk to my agent" is one setting of this device
@@ -19,17 +19,18 @@
 //!
 //! Starting the owner's turn for a request belongs to `agent::requests`; this module owns the
 //! stored rules only. Dependency direction: uses `people` and the store.
+use super::VISIBLE_TO_EVERYONE;
 use super::addressed::AddressedAction;
 use crate::people::{PersonId, PersonRef};
 use crate::{Workbench, WorkbenchError};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
-/// Schema 29 → 30 (SPEC-018 T9): the owners' outcomes of messages, the device's policy for
+/// Schema 30 → 31 (SPEC-018 T9): the owners' outcomes of messages, the device's policy for
 /// requests to its agent (one row, "Ask me each time" until changed) and the per-person override
 /// (nullable; never on `self`). Only new tables and a nullable column; existing rows are kept. A
-/// schema 29 build refuses the upgraded store as newer.
-pub(crate) fn upgrade_to_30(connection: &Connection) -> Result<(), WorkbenchError> {
+/// schema 30 build refuses the upgraded store as newer.
+pub(crate) fn upgrade_to_31(connection: &Connection) -> Result<(), WorkbenchError> {
     connection.execute_batch(
         "CREATE TABLE message_agent_outcomes (
             message_id TEXT PRIMARY KEY REFERENCES messages(id),
@@ -224,12 +225,14 @@ pub(crate) fn introduced_agents(
     connection: &Connection,
     conversation_id: &str,
 ) -> Result<Vec<PersonRef>, WorkbenchError> {
-    let mut query = connection.prepare(
+    // A discussion only you can read never has another person's agent (T7).
+    let mut query = connection.prepare(&format!(
         "SELECT p.id,p.label,p.is_self,p.pin FROM messages m JOIN people p ON p.id=m.person_id
+         JOIN conversations c ON c.id=m.conversation_id
          WHERE m.conversation_id=?1 AND m.actor='local-human' AND p.is_self=0
-           AND m.addressed_agent_owner=m.person_id
-         GROUP BY p.id ORDER BY MIN(m.ordinal)",
-    )?;
+           AND m.addressed_agent_owner=m.person_id AND {VISIBLE_TO_EVERYONE}
+         GROUP BY p.id ORDER BY MIN(m.ordinal)"
+    ))?;
     let people = query
         .query_map([conversation_id], |row| crate::people::person_ref(row, 0))?
         .collect::<Result<Vec<_>, _>>()?;
@@ -243,8 +246,11 @@ pub(crate) fn is_introduced(
     owner: &PersonId,
 ) -> Result<bool, WorkbenchError> {
     Ok(connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM messages WHERE conversation_id=?1 AND actor='local-human'
-             AND person_id=?2 AND addressed_agent_owner=?2)",
+        &format!(
+            "SELECT EXISTS(SELECT 1 FROM messages m JOIN conversations c ON c.id=m.conversation_id
+                 WHERE m.conversation_id=?1 AND m.actor='local-human' AND m.person_id=?2
+                 AND m.addressed_agent_owner=?2 AND {VISIBLE_TO_EVERYONE})"
+        ),
         params![conversation_id, owner.as_str()],
         |row| row.get(0),
     )?)
@@ -417,7 +423,7 @@ pub(crate) fn pending_without_asking(
     connection: &Connection,
     specification_id: &str,
 ) -> Result<Vec<String>, WorkbenchError> {
-    let mut query = connection.prepare(
+    let mut query = connection.prepare(&format!(
         "SELECT rq.id FROM messages rq JOIN conversations c ON c.id=rq.conversation_id
          JOIN people p ON p.id=rq.person_id
          WHERE (c.specification_id=?1 OR c.project_id=(SELECT project_id FROM specifications WHERE id=?1))
@@ -425,8 +431,9 @@ pub(crate) fn pending_without_asking(
            AND NOT EXISTS(SELECT 1 FROM message_agent_outcomes o WHERE o.message_id=rq.id)
            AND NOT EXISTS(SELECT 1 FROM discussion_deletions d WHERE d.conversation_id=c.id)
            AND COALESCE(p.agent_talk,(SELECT policy FROM agent_talk_settings WHERE id=1))='without_asking'
-         ORDER BY rq.ordinal",
-    )?;
+           AND {VISIBLE_TO_EVERYONE}
+         ORDER BY rq.ordinal"
+    ))?;
     let messages = query
         .query_map([specification_id], |row| row.get(0))?
         .collect::<Result<Vec<String>, _>>()?;

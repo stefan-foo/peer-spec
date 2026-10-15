@@ -587,6 +587,11 @@
   user-select: text;
 }
 
+.change-card-section {
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+}
+
 .change-card-count {
   margin-inline-start: auto;
   font-family: var(--font-family-mono);

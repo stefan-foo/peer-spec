@@ -126,6 +126,7 @@
     "allow-read-draft-anchor",
     "allow-save-draft",
     "allow-save-composer-preferences",
+    "allow-set-draft-visibility",
     "allow-composer-state",
     "allow-composer-state-for-draft",
     "allow-submit-and-act",

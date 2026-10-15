@@ -242,6 +242,27 @@ Desktop part done 2026-10-15 (no Rust or generated bindings changed; one capabil
   between the two apps, so `share-join` joins by link and the nearby path of SCN-339 is covered by unit tests only.
   `docs/features/collaboration.md` is left for T12.
 
+Core part done 2026-10-15 (arrival time and expiry; closes the two missing core pieces above):
+
+- `PendingRequest` (host session) and `ShareRequest` gain `arrived_at_ms` (the host's wall clock at arrival) and
+  `expired`. When the pairing lifetime passes without a decision, the host marks the request expired and pushes the
+  new `HostEvent::RequestExpired` (so `ShareChanged` is published). It tells the guest `Expired`. The request stays
+  listed for `HostTimings::expired_shown` (5 s; the worker keeps its enrollment slot meanwhile), then leaves with
+  `RequestWithdrawn`. A decision made at the last moment still wins.
+- An expired request refuses Admit, Decline and Show code (`AdmitError::NotPending`). It does not count towards the
+  pending limit or `pending_join_counts`, so the badge drops at once.
+- Desktop: `RequestRow` reads "New device · nearby · 40 s ago" (`requestAge`, from `arrived_at_ms` with the new
+  shared `useSecondClock`) and "· Expired" with Admit, Decline, the role pop-up and Show code disabled. Only the
+  core's `expired` decides expiry; the age never does. `askingRequests` leaves expired requests out of the Share
+  button badge and tooltip, the toasts and Home.
+- No schema change. FFI does not map `ShareRequest`.
+- Validated: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib` with filters `collaboration::` (210 passed, including
+  the new `an_expired_request_is_listed_as_expired_before_it_leaves`), plus
+  `-p peer-spec-desktop bindings` (bindings regenerated). From `desktop/`: `npm run typecheck`, and `npx vitest run`
+  over review, collaboration, discussions, components, projects and home (318 passed; new tests: `requestAge`,
+  `askingRequests`, and the Share dialog's expired row for SCN-337). Eslint and prettier ran on the changed files.
+- Not run: e2e (`share-join` has no expiry step), the rebuilt app, macOS suites.
+
 ### T5 — Transcript layout B and agent naming (M)
 
 Owner: `features/discussions/transcriptMarkup.ts`, `discussionModel.ts`, `renderer/reader.css`, `theme/tokens.css`,
@@ -395,6 +416,48 @@ replica submission guard.
   - Sharing a spec keeps existing discussions private unless included.
 - Covers REQ-116.
 
+Done 2026-10-15:
+
+- Verification finding: the core did not model owner-only discussions. Host disclosure sent every discussion created
+  after sharing (or all of them when the share included existing ones), the replica outbox sent every new discussion
+  whose first message was the person's own, and `disclosed_conversation` only refused guest commands for undisclosed
+  discussions. A schema change was needed.
+- Schema 29 → 30 (`conversations/visibility.rs` `upgrade_to_30`, adds columns only, no table rebuild):
+  `conversations.visibility` and `drafts.visibility` (`everyone` | `only_me`, default `everyone`). Every existing
+  discussion stays visible to everyone. Older builds cannot open the upgraded state.
+- `DiscussionVisibility { Everyone, OnlyMe }` on `Draft`, `Conversation` and `DiscussionSummary`. The new command
+  `set_draft_visibility(draft_id, visibility)` applies only to an unposted specification draft while the specification
+  is shared or joined (`ComposerState.offers_visibility_choice`); otherwise it returns `InvalidInput`, and a posted
+  discussion returns `Conflict`. It resets the draft's composer default: "Only me" behaves like solo and starts with your
+  agent tagged with Ask, "Everyone" in a shared specification starts plain.
+- Nothing private leaves the device: host disclosure and the guest outbox skip `only_me` discussions, also when a
+  share includes existing discussions. A turn in a discussion visible to everyone does not capture owner-only
+  discussions. A guest may delete its own owner-only discussion in the core (the desktop `canDeleteDiscussions` rule
+  still hides that action for guests).
+- Guest Edit refusal: in an owner-only discussion of a joined specification, `ComposerState.agent_mode_unavailable` is
+  `SharedDiscussionRequired`. Edit admission (`admit_captured`) and queueing (`enqueue_queued`) refuse it with
+  `WorkbenchError::SharedDiscussionRequired` (code `shared_discussion_required`). The host may Ask and Edit in its own
+  owner-only discussion.
+- Desktop: the composer of a new discussion in a shared specification shows "Visible to: Everyone / Only me". The
+  tagged Edit choice is greyed with the tooltip "Edits need a shared discussion" when the core reports it unavailable.
+  Private discussions show a lock ("Only you can see this discussion") in the list row and the thread header; the
+  Phosphor `Lock` glyph comes from the approved 2.1.10 package.
+- FFI maps the new error and fields; the Swift error presentation is updated (unvalidated on macOS).
+- Not covered: project discussions on Home are never offered the choice. T8 activity must also leave private
+  discussions out.
+- Validated (`pwsh scripts/test-core.ps1`, private target):
+  - `-p peer-spec-core` with filters `conversations::`, `collaboration::`, `storage::`, `wire::`, `agent::` and
+    `discussions`. The tests include SCN-350 (`an_only_me_discussion_and_its_answer_never_reach_the_session`), SCN-351
+    (`a_guests_only_me_discussion_stays_local_and_refuses_edits`), share keeps private
+    (`sharing_with_existing_discussions_keeps_only_me_discussions_private`), the visibility choice and the schema 29
+    upgrade.
+  - The integration tests `error_codes`, `conversations`, `discussion_rules`, `agent_runs` and `workbench_flows`.
+  - `-p peer-spec-ffi conversations`.
+  - `-p peer-spec-desktop bindings` (bindings regenerated).
+- Validated (desktop): `npm run typecheck`, `npx vitest run` over composer, discussions, agent, home, reader, review and
+  components (479 passed), and eslint and prettier on the changed files.
+- Not run: e2e, the rebuilt app, macOS suites.
+
 ### T8 — `presence-activity` capability: cooking, typing, addressed (L)
 
 Owner: `protocol/presence.rs`, `hello.rs`, `host.rs`, `guest.rs`, `agent/persistence.rs` (wake hint), the composer
@@ -521,12 +584,11 @@ Done 2026-10-15 (core, wire, desktop; macOS/FFI best effort):
   marked received so it is not reported back). The outbox sends `addressed` for the person's human messages (own
   agent by this device's pin) and reports the own agent's outcomes (`outcome:<message>:<outcome>` keys);
   `retry_message` reads the device key only for a message it sends again.
-- Schema 30 (`conversations/agent_requests.rs` `upgrade_to_30`, transactional, only new tables and a nullable
-  column): `message_agent_outcomes(message_id, agent_owner, outcome)`, `agent_talk_settings` (one row,
-  `ask_each_time`), `people.agent_talk` (nullable; never on `self`). A schema 29 build refuses the upgraded store.
-  **Merge note:** T7 (feature/SPEC-018-core2) also takes schema 30 (`conversations/visibility.rs`); at merge this
-  upgrade becomes `upgrade_to_31`, placed after visibility in `storage.rs` `UPGRADES`, with the storage tests'
-  `inspect_for(.., 29)` and the doc comments renumbered (30 → 31, 29 → 30).
+- Schema 31 (`conversations/agent_requests.rs` `upgrade_to_31`, after T7's visibility schema 30; transactional, only
+  new tables and a nullable column): `message_agent_outcomes(message_id, agent_owner, outcome)`, `agent_talk_settings`
+  (one row, `ask_each_time`), `people.agent_talk` (nullable; never on `self`). A schema 30 build refuses the upgraded
+  store. A discussion only you can read (T7) never has another person's agent: introductions, pending requests and
+  posting a request all require `c.visibility='everyone'` (`VISIBLE_TO_EVERYONE`, `leaves_device()`).
 - Owner side (`agent/requests.rs`): a request is pending while it is addressed to `self`, by another person, without
   an outcome; derived and durable (not held in memory as design §5 said), so it survives a restart. It is part of
   the one "needs you" rule (`PENDING_FOR_OWN_AGENT` in `summaries::NEEDS_YOU`) and shows as
@@ -622,6 +684,34 @@ Done 2026-10-15 (desktop; no Rust, generated bindings or `renderer/protocol.json
   new: `changeCardModel.test.ts`, the change card block in `SuggestionCard.test.ts`, `canDecideSuggestions`),
   `npm run typecheck`, `npx eslint` and `npx prettier --check` on the changed files. Not run: e2e and a visual check
   of the card in light and dark in the rebuilt app, macOS suites.
+
+Core part done 2026-10-15 (closes the missing core pieces 1 to 4 above):
+
+- `ProposalPresentation.overview: Option<ProposalOverview>` (`review/presentation.rs` `overview`) has these fields:
+  - `relative_path`: the first file; a rename appears once, by its new path.
+  - `section`: the heading path of the first change of a modified Markdown file, read from its before source by
+    `reader::heading_path` (the document's Markdown options, now the `DOCUMENT_MARKDOWN` constant).
+  - `added` and `removed`: counts over every file, from the block rows (a block holds all its changed rows), every
+    line of an added or deleted file, and nothing for a rename.
+  - `excerpt`: at most `MAXIMUM_EXCERPT_ROWS` (6) rows: a modified file's changed rows, or the first lines of an added
+    (`Added`), deleted (`Removed`) or renamed (`Context`) file (`source_diff::whole_file_rows`).
+- `ProposalPresentation.may_decide`: `collaboration::replica::decides_proposals`, true on this device's own
+  specification and for a replica's Editor only. This is the existing `submit_edit` rule. The decision commands still
+  revalidate.
+- Desktop: `canDecideSuggestions` is deleted. `ChangeCard` shows Accept and Reject from `may_decide`. The header reads
+  "file · section", with the innermost heading and the full path as its tooltip. The counts and excerpt come from
+  the core (`changeCardModel(presentation)`); only the kind label and the other-file count still come from the review
+  entries. `canDecide` is gone from `SuggestionCard` and `useTranscriptSuggestions`.
+- FFI maps `overview` and `may_decide` (unvalidated on macOS).
+- Validated (`pwsh scripts/test-core.ps1`): `-p peer-spec-core --lib` with filters `review::`, `reader::`,
+  `source_diff` and `wire::` (153 passed), and `collaboration::` (210 passed). New tests:
+  - `the_overview_names_the_first_changes_section_and_counts_every_file`
+  - `whole_file_changes_have_a_bounded_excerpt_and_a_rename_counts_once`
+  - `only_an_editor_decides_proposals_of_a_joined_specification` (SCN-360 core rule)
+  - the real-proposal presentation test, extended
+- Also validated: `-p peer-spec-ffi conversations` (the crate compiles) and `-p peer-spec-desktop bindings`. Desktop
+  checks are as for T4 above (`changeCardModel.test.ts` and the section test in `SuggestionCard.test.ts`).
+- Not run: e2e, a visual check of the card in the rebuilt app, macOS suites.
 
 ### T11 — `#` references (L)
 

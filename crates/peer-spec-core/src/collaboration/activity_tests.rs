@@ -56,7 +56,7 @@ fn only_a_provider_turn_in_progress_is_activity() {
     assert_eq!(in_progress(Some(AgentRunStatus::Completed)), None);
     assert_eq!(in_progress(None), None);
     assert_eq!(
-        wire_discussion("0A0A0A0A-0A0A-0A0A-0A0A-0A0A0A0A0A0A"),
+        wire_id("0A0A0A0A-0A0A-0A0A-0A0A-0A0A0A0A0A0A"),
         Some(WireUuid(uuid::Uuid::from_bytes([10; 16])))
     );
 }

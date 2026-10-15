@@ -62,6 +62,9 @@ pub(crate) const MAXIMUM_SPAN_INDEX: u64 = 65_535;
 pub(crate) const MAXIMUM_TEXT_OFFSET: u64 = 2_097_152;
 /// Largest focused-placement sequence number: the largest integer a JavaScript number holds.
 pub(crate) const MAXIMUM_PLACEMENT_SEQUENCE: u64 = 9_007_199_254_740_991;
+/// Longest text a `copyCode` request carries, in UTF-8 bytes: the 2 MiB text limit, which no
+/// rendered code block exceeds.
+pub(crate) const MAXIMUM_COPY_TEXT_BYTES: u64 = MAXIMUM_TEXT_OFFSET;
 /// Most inline slots in one `inlineSlots` report or `peerSpecSetInlineSlots` call.
 pub(crate) const MAXIMUM_INLINE_SLOTS: u64 = 128;
 /// Most diagram viewports in one `diagramViewports` report.
@@ -112,6 +115,7 @@ const LIMITS: &[(&str, u64)] = &[
     ("maximumAnchorBytes", MAXIMUM_ANCHOR_BYTES),
     ("maximumAnchorSlugScalars", MAXIMUM_ANCHOR_SLUG_SCALARS),
     ("maximumCitationLine", u32::MAX as u64),
+    ("maximumCopyTextBytes", MAXIMUM_COPY_TEXT_BYTES),
     ("maximumDiagnosticBytes", MAXIMUM_DIAGNOSTIC_BYTES),
     ("maximumDiagnosticCharacters", MAXIMUM_DIAGNOSTIC_CHARACTERS),
     ("maximumDiagramCharacters", MAXIMUM_DIAGRAM_CHARACTERS),
@@ -388,6 +392,24 @@ const MESSAGES: &[Message] = &[
         ],
     },
     Message {
+        name: "copyCode",
+        purpose: "The person chose Copy on a rendered code block. The host writes the text to the clipboard and answers with copyFinished for the same copyID.",
+        fields: &[
+            GENERATION,
+            Field::new("copyID", Kind::Integer).limited("maximumPlacementSequence"),
+            Field::new("text", Kind::String).limited("maximumCopyTextBytes"),
+        ],
+    },
+    Message {
+        name: "copyMessage",
+        purpose: "The person chose Copy on a message of a discussion transcript (the `id` of its `article`, `message-<message id>`). The renderer has only the message's markup, so the host copies the message's text as its author wrote it and answers with copyFinished for the same copyID.",
+        fields: &[
+            GENERATION,
+            Field::new("copyID", Kind::Integer).limited("maximumPlacementSequence"),
+            Field::new("messageID", Kind::String).limited("maximumIdentifierBytes"),
+        ],
+    },
+    Message {
         name: "cycleFocus",
         purpose: "F6 or Shift+F6 in the Tauri frame asks the shell to focus the next or previous region. The shell owns region order; the macOS shim does not post it.",
         fields: &[GENERATION, Field::new("backward", Kind::Boolean)],
@@ -566,6 +588,15 @@ const HOST_MESSAGES: &[HostMessage] = &[
         function: "peerSpecClearFind",
         purpose: "Removes the find highlights from the document. Defined by the Tauri host's shim only.",
         arguments: &[],
+    },
+    HostMessage {
+        name: "copyFinished",
+        function: "peerSpecCopyFinished",
+        purpose: "Tells the renderer whether the text of a copyCode or copyMessage request reached the clipboard, so its Copy control says Copied, or that copying failed, for a moment.",
+        arguments: &[
+            Field::new("copyID", Kind::Integer).limited("maximumPlacementSequence"),
+            Field::new("copied", Kind::Boolean),
+        ],
     },
     HostMessage {
         name: "discussionTexts",
@@ -1082,6 +1113,9 @@ fn check_renderer_message(name: &str, payload: &Value, generation: &str) -> Fram
 fn check_meaning(name: &str, payload: &Map<String, Value>) -> Result<(), String> {
     match name {
         "openDocumentLink" => check_document_link(payload),
+        "copyMessage" if payload["messageID"].as_str().unwrap_or_default().is_empty() => {
+            Err("messageID is empty".into())
+        }
         "openFileCitation" => {
             let path = payload["path"].as_str().unwrap_or_default();
             if path.is_empty() || path.chars().any(char::is_control) {
@@ -1613,13 +1647,15 @@ mod tests {
     }
 
     #[test]
-    fn the_message_names_are_the_seventeen_the_renderer_and_the_tauri_shim_send() {
+    fn the_message_names_are_the_nineteen_the_renderer_and_the_tauri_shim_send() {
         let names: Vec<_> = MESSAGES.iter().map(|message| message.name).collect();
         assert_eq!(
             names,
             [
                 "commentTarget",
                 "contentHeight",
+                "copyCode",
+                "copyMessage",
                 "cycleFocus",
                 "diagramViewports",
                 "discussionMarker",
@@ -1637,6 +1673,62 @@ mod tests {
                 "startDiscussion",
             ]
         );
+    }
+
+    #[test]
+    fn a_copy_request_names_its_copy_and_bounded_text_or_a_message() {
+        let check = |name: &str, payload: Value| {
+            check_frame_message(
+                &json!({ "peerSpecProtocol": 1, "kind": "message", "name": name, "payload": payload }),
+                "3",
+            )
+        };
+        assert!(matches!(
+            check(
+                "copyCode",
+                json!({ "generation": "3", "copyID": 1, "text": "let x = 1;" })
+            ),
+            FrameMessage::RendererMessage { .. }
+        ));
+        assert!(matches!(
+            check(
+                "copyMessage",
+                json!({ "generation": "3", "copyID": 2, "messageID": "m-1" })
+            ),
+            FrameMessage::RendererMessage { .. }
+        ));
+        let too_long = "x".repeat(MAXIMUM_COPY_TEXT_BYTES as usize + 1);
+        for (name, payload) in [
+            (
+                "copyCode",
+                json!({ "generation": "3", "copyID": 1, "text": too_long }),
+            ),
+            (
+                "copyCode",
+                json!({ "generation": "3", "copyID": -1, "text": "x" }),
+            ),
+            ("copyCode", json!({ "generation": "3", "text": "x" })),
+            (
+                "copyMessage",
+                json!({ "generation": "3", "copyID": 1, "messageID": "" }),
+            ),
+            (
+                "copyMessage",
+                json!({ "generation": "3", "copyID": 1, "messageID": null }),
+            ),
+        ] {
+            assert!(
+                matches!(check(name, payload.clone()), FrameMessage::Rejected { .. }),
+                "{name} {payload}"
+            );
+        }
+        assert!(matches!(
+            check(
+                "copyMessage",
+                json!({ "generation": "2", "copyID": 1, "messageID": "m-1" })
+            ),
+            FrameMessage::Superseded { .. }
+        ));
     }
 
     #[test]

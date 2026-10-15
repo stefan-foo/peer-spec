@@ -224,6 +224,7 @@ const repairDraft: Draft = {
   title: "",
   body: "",
   scope: "Inline",
+  visibility: "Everyone",
   composer_preferences: { mode: "comment", model: null },
 };
 const repairModel = { model: { provider: "Codex", model_id: "repair-model" }, reasoning_effort: "high" };

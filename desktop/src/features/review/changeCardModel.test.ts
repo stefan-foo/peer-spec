@@ -1,58 +1,85 @@
 import { describe, expect, it } from "vitest";
 
-import type { ProposalDiffRow } from "../../generated/bindings";
-import { changeCardExcerptLimit, changeCardModel } from "./changeCardModel";
-import { reviewPresentation, wholeFile } from "./reviewFixtures";
+import type { ProposalDiffRow, ProposalOverview } from "../../generated/bindings";
+import { changeCardModel } from "./changeCardModel";
+import { reviewPresentation, wholeFile, wholeFilePresentation } from "./reviewFixtures";
 
-function row(kind: ProposalDiffRow["kind"], source: string): ProposalDiffRow {
-  return {
-    kind,
-    source,
-    before_line_number: kind === "Added" ? null : 1,
-    after_line_number: kind === "Removed" ? null : 1,
-    line_ending: "Lf",
-  };
-}
+const removed: ProposalDiffRow = {
+  kind: "Removed",
+  source: "Old",
+  before_line_number: 1,
+  after_line_number: null,
+  line_ending: "Lf",
+};
 
-function withRows(rows: ProposalDiffRow[]) {
-  const presentation = reviewPresentation();
-  const [file] = presentation.detail.files;
-  const [block] = file?.blocks ?? [];
-  if (file === undefined || block === undefined) throw new Error("fixture has a block");
-  block.rows = rows;
-  return presentation.detail;
+function withOverview(overview: ProposalOverview | null) {
+  return { ...reviewPresentation(), overview };
 }
 
 describe("the change card of a suggestion", () => {
-  it("shows the first file with its removed and added lines and their count", () => {
+  it("shows the core's file, innermost section, rows and counts", () => {
     const model = changeCardModel(
-      withRows([row("Context", "Keep"), row("Removed", "Old"), row("Added", "New"), row("Added", "More")]),
+      withOverview({
+        relative_path: "requirements.md",
+        kind: "Modified",
+        file_count: 1,
+        section: ["Plan", "Scope", "Limits"],
+        added: 12,
+        removed: 4,
+        excerpt: [removed],
+      }),
     );
-    expect(model).toMatchObject({ file: "requirements.md", otherFiles: 0, kind: null, removed: 1, added: 2 });
-    expect(model?.excerpt.map((line) => line.source)).toEqual(["Old", "New", "More"]);
+    expect(model).toEqual({
+      file: "requirements.md",
+      section: "Limits",
+      sectionPath: "Plan › Scope › Limits",
+      otherFiles: 0,
+      kind: null,
+      excerpt: [removed],
+      removed: 4,
+      added: 12,
+    });
   });
 
-  it("caps the excerpt but counts every changed line", () => {
-    const rows = Array.from({ length: 10 }, (_, index) => row("Added", `Line ${String(index)}`));
-    const model = changeCardModel(withRows(rows));
-    expect(model?.excerpt).toHaveLength(changeCardExcerptLimit);
-    expect(changeCardExcerptLimit).toBe(6);
-    expect(model?.excerpt.at(-1)?.source).toBe("Line 5");
-    expect(model?.added).toBe(10);
+  it("has no section before the first heading", () => {
+    const model = changeCardModel(
+      withOverview({
+        relative_path: "requirements.md",
+        kind: "Modified",
+        file_count: 1,
+        section: [],
+        added: 1,
+        removed: 0,
+        excerpt: [],
+      }),
+    );
+    expect(model?.section).toBeNull();
   });
 
-  it("names a whole-file change without lines and counts the other files", () => {
-    const presentation = reviewPresentation("p1", "c1", [
-      { path: "requirements.md", spans: [2] },
-      { path: "design.md", spans: [3] },
+  it("names the core's kind of the first file and counts the other files", () => {
+    const presentation = wholeFilePresentation([
+      wholeFile("Added", "notes.md"),
+      wholeFile("Deleted", "old.md"),
+      wholeFile("Added", "new.md", { renamedFrom: "old.md" }),
     ]);
-    presentation.detail.files.unshift(wholeFile("Added", "notes.md"));
-    const model = changeCardModel(presentation.detail);
-    expect(model).toMatchObject({ file: "notes.md", otherFiles: 2, kind: "New file", excerpt: [] });
+    const model = changeCardModel(presentation);
+    expect(model).toMatchObject({ file: "notes.md", otherFiles: 1, kind: "New file" });
+    const renamed = changeCardModel(
+      withOverview({
+        relative_path: "new.md",
+        kind: { Renamed: { from: "old.md" } },
+        file_count: 1,
+        section: [],
+        added: 0,
+        removed: 0,
+        excerpt: [],
+      }),
+    );
+    expect(renamed).toMatchObject({ otherFiles: 0, kind: "Renamed from old.md" });
   });
 
-  it("is absent for a suggestion without files", () => {
-    const presentation = reviewPresentation("p1", "c1", []);
-    expect(changeCardModel(presentation.detail)).toBeNull();
+  it("is absent without the core's overview", () => {
+    expect(changeCardModel(withOverview(null))).toBeNull();
+    expect(changeCardModel(reviewPresentation("p1", "c1", []))).toBeNull();
   });
 });

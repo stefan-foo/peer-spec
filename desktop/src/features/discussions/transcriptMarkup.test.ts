@@ -3,7 +3,13 @@ import { describe, expect, it } from "vitest";
 import type { Message } from "../../generated/bindings";
 import { workLineModel } from "../agent/workLineModel";
 import { personColor } from "../collaboration/personColor";
-import { addressedLabel, messageTimes, syncText, transcriptMarkup, unsentMessages } from "./transcriptMarkup";
+import {
+  addressedLabel,
+  messageInstant,
+  syncText,
+  transcriptMarkup,
+  unsentMessages,
+} from "./transcriptMarkup";
 
 const message = (overrides: Partial<Message>): Message => ({
   id: "m1",
@@ -35,7 +41,7 @@ describe("transcriptMarkup", () => {
       }),
     ]);
     expect(markup.startsWith('<section class="discussion-transcript">')).toBe(true);
-    expect(markup.match(/<article class="discussion-message /g)).toHaveLength(2);
+    expect(markup.match(/<article id="message-m\d" class="discussion-message /g)).toHaveLength(2);
     expect(markup.indexOf("<p>Hello</p>")).toBeLessThan(markup.indexOf("<p>An answer</p>"));
     expect(markup).toContain("<strong>You</strong>");
     expect(markup).toContain("<strong>Agent</strong>");
@@ -114,7 +120,6 @@ describe("transcriptMarkup", () => {
     );
     const markup = transcriptMarkup(
       [message({ id: "run", author: { Provider: { provider: "codex", model: "gpt" } } })],
-      new Date(),
       new Map([["run", model]]),
     );
     expect(markup.indexOf("Inspect &lt;requirements&gt;")).toBeLessThan(
@@ -138,7 +143,6 @@ describe("transcriptMarkup", () => {
           person: { id: "p-jana", label: "Jana", is_self: false, pin: "ab".repeat(32) },
         }),
       ],
-      new Date(),
       new Map(),
       new Map(),
       false,
@@ -174,7 +178,7 @@ describe("transcriptMarkup in a shared specification", () => {
   const provider = { Provider: { provider: "codex", model: "gpt" } };
   const articles = (markup: string): string[] => markup.match(/<article [\s\S]*?<\/article>/g) ?? [];
   const render = (messages: Message[], work = new Map<string, ReturnType<typeof workLineModel>>()) =>
-    transcriptMarkup(messages, new Date("2026-10-05T12:00:00.000Z"), work, new Map(), true, {
+    transcriptMarkup(messages, work, new Map(), true, {
       waiting: null,
       ownPin,
     });
@@ -190,7 +194,7 @@ describe("transcriptMarkup in a shared specification", () => {
     ) as [string, string, string, string];
     const colour = `person-${String(personColor(pin))}`;
     expect(mine).toContain(
-      `<article class="discussion-message is-own person-${String(personColor(ownPin))}"`,
+      `<article id="message-mine" class="discussion-message is-own person-${String(personColor(ownPin))}"`,
     );
     expect(mine).not.toContain("discussion-avatar");
     expect(hers).toContain(`class="discussion-message is-person ${colour}"`);
@@ -205,11 +209,13 @@ describe("transcriptMarkup in a shared specification", () => {
       '<span class="discussion-avatar" aria-hidden="true">›_</span><strong>Jana\'s agent</strong>',
     );
     expect(herAgent).toContain('<span class="discussion-message-meta">gpt</span>');
-    // The time is its own element after the message, which the renderer shows only on hover or focus.
+    // The hover row ends the message, after its bubble: the instant, which the renderer words, with its full
+    // date as the tooltip. The renderer adds the Copy button, which names the message by its id.
     for (const article of [mine, hers, myAgent, herAgent]) {
       expect(article).toMatch(
-        /<\/div><span class="discussion-message-time" title="[^"]+">[^<]+<\/span><\/article>$/,
+        /<\/div><div class="discussion-message-actions"><time class="discussion-message-time" datetime="2026-10-05T1\d:\d\d:00\.000Z" title="[^"]+"><\/time><\/div><\/article>$/,
       );
+      expect(article).toMatch(/^<article id="message-[a-z-]+" /);
       expect(article).toContain('tabindex="0"');
     }
   });
@@ -305,38 +311,24 @@ describe("transcriptMarkup in a specification that is not shared", () => {
   });
 });
 
-describe("messageTimes", () => {
-  // Local times, so the calendar days do not depend on the machine's time zone.
-  const now = new Date(2026, 9, 6, 15, 30);
-  const at = (year: number, month: number, day: number, hour: number, minute: number) =>
-    new Date(year, month, day, hour, minute).toISOString();
-  const time = (hour: number, minute: number) =>
-    new Date(2026, 0, 1, hour, minute).toLocaleTimeString(undefined, { timeStyle: "short" });
-
-  it("shows only the time for a message from today", () => {
-    expect(messageTimes(at(2026, 9, 6, 9, 5), now).short).toBe(time(9, 5));
+describe("messageInstant", () => {
+  it("keeps the instant for the renderer and the full date and time for the tooltip", () => {
+    const instant = messageInstant("2026-10-05T12:42:00+02:00");
+    expect(instant?.datetime).toBe("2026-10-05T10:42:00.000Z");
+    expect(instant?.full).toMatch(/2026/);
   });
 
-  it("adds the day for yesterday and the date for older messages, the year only when it is not this year", () => {
-    const yesterday = messageTimes(at(2026, 9, 5, 14, 5), now).short;
-    expect(yesterday).toMatch(/^Yesterday /);
-    expect(yesterday.endsWith(time(14, 5))).toBe(true);
-    const older = messageTimes(at(2026, 8, 3, 14, 5), now).short;
-    expect(older).not.toMatch(/2026/);
-    expect(older.endsWith(time(14, 5))).toBe(true);
-    expect(messageTimes(at(2025, 8, 3, 14, 5), now).short).toMatch(/2025/);
-  });
-
-  it("keeps the full timestamp for the tooltip and shows nothing for an unreadable instant", () => {
-    expect(messageTimes(at(2026, 9, 6, 9, 5), now).full).toMatch(/2026/);
-    expect(messageTimes("not a date", now)).toEqual({ short: "", full: "" });
+  it("gives no time for an instant that cannot be read, and the message keeps an empty hover row", () => {
+    expect(messageInstant("not a date")).toBeNull();
+    expect(transcriptMarkup([message({ recorded_at: "not a date" })])).toContain(
+      '<div class="discussion-message-actions"></div></article>',
+    );
   });
 });
 
 describe("markers of messages to an agent (SPEC-018 §4.4)", () => {
   const jana = { id: "p-jana", label: "Jana", is_self: false, pin: "b".repeat(64) };
   const self = { id: "self", label: "", is_self: true, pin: null };
-  const now = new Date("2026-10-05T12:00:00.000Z");
 
   it("starts your own message to your agent with its label, and a plain message with none (SCN-346)", () => {
     const markup = transcriptMarkup(
@@ -346,7 +338,6 @@ describe("markers of messages to an agent (SPEC-018 §4.4)", () => {
         message({ id: "m3", ordinal: 3, person: jana, addressed: { action: "ask", agent_owner: jana } }),
         message({ id: "m4", ordinal: 4 }),
       ],
-      now,
       new Map(),
       new Map(),
       false,
@@ -358,7 +349,7 @@ describe("markers of messages to an agent (SPEC-018 §4.4)", () => {
     expect(markup).toContain('<p class="discussion-addressed">Edit by agent</p>');
     expect(markup).toContain(`<p class="discussion-addressed">Asked Jana's agent</p>`);
     expect(markup.match(/discussion-addressed/g)).toHaveLength(3);
-    expect(transcriptMarkup([message({})], now)).not.toContain("discussion-addressed");
+    expect(transcriptMarkup([message({})])).not.toContain("discussion-addressed");
   });
 
   it("names another person's agent for every reader (SCN-346 peers)", () => {
@@ -366,25 +357,22 @@ describe("markers of messages to an agent (SPEC-018 §4.4)", () => {
     expect(addressedLabel("edit", jana)).toBe("Edit by Jana's agent");
     expect(addressedLabel("ask", self)).toBe("Asked agent");
     // Your message to Jana's agent, and Jana's to yours (T9), are named by the agent's owner.
-    const markup = transcriptMarkup(
-      [
-        message({ addressed: { action: "edit", agent_owner: jana } }),
-        message({ id: "m2", ordinal: 2, person: jana, addressed: { action: "ask", agent_owner: self } }),
-      ],
-      now,
-    );
+    const markup = transcriptMarkup([
+      message({ addressed: { action: "edit", agent_owner: jana } }),
+      message({ id: "m2", ordinal: 2, person: jana, addressed: { action: "ask", agent_owner: self } }),
+    ]);
     expect(markup).toContain("Edit by Jana's agent");
     expect(markup).toContain('<p class="discussion-addressed">Asked agent</p>');
   });
 
   it("shows the waiting line where the answer will appear while your agent works (SCN-370)", () => {
-    const markup = transcriptMarkup([message({})], now, new Map(), new Map(), false, {
+    const markup = transcriptMarkup([message({})], new Map(), new Map(), false, {
       waiting: { elapsed: "0:12" },
     });
     expect(
       markup.endsWith('<p class="discussion-waiting" role="status">The agent is working… 0:12</p></section>'),
     ).toBe(true);
-    const unreported = transcriptMarkup([message({})], now, new Map(), new Map(), false, {
+    const unreported = transcriptMarkup([message({})], new Map(), new Map(), false, {
       waiting: { elapsed: null },
     });
     expect(unreported).toContain(">The agent is working…</p>");

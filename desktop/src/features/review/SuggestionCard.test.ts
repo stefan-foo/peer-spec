@@ -19,10 +19,22 @@ function buttonNamed(container: HTMLElement, name: string): HTMLElement {
   return button;
 }
 
-function card(options: { canDecide: boolean; rows?: ProposalDiffRow[] }) {
-  const presentation = reviewPresentation();
-  const block = presentation.detail.files[0]?.blocks[0];
-  if (block !== undefined) block.rows = options.rows ?? [];
+/** A card whose core overview has `rows` and the core's `may_decide`. */
+function card(options: { mayDecide: boolean; rows?: ProposalDiffRow[]; section?: string[] }) {
+  const rows = options.rows ?? [];
+  const presentation = {
+    ...reviewPresentation(),
+    may_decide: options.mayDecide,
+    overview: {
+      relative_path: "requirements.md",
+      kind: "Modified" as const,
+      file_count: 1,
+      section: options.section ?? [],
+      added: rows.filter((row) => row.kind === "Added").length,
+      removed: rows.filter((row) => row.kind === "Removed").length,
+      excerpt: rows,
+    },
+  };
   const review = new ReviewStore(new EntityCache()).of("c1");
   const view = { ...review.getSnapshot(), presentations: new Map([["p1", presentation]]) };
   vi.spyOn(review, "want").mockImplementation(() => undefined);
@@ -33,7 +45,6 @@ function card(options: { canDecide: boolean; rows?: ProposalDiffRow[] }) {
       view,
       review,
       resolution: null,
-      canDecide: options.canDecide,
       onFullReview: vi.fn(),
     }),
   );
@@ -47,7 +58,7 @@ describe("the change card of an Edit answer", () => {
   ];
 
   it("accepts and rejects through the review decisions (SCN-359)", () => {
-    const { mounted, decide, presentation } = card({ canDecide: true, rows });
+    const { mounted, decide, presentation } = card({ mayDecide: true, rows });
     expect(mounted.container.textContent).toContain("+1 −1");
     expect(mounted.container.querySelectorAll(".proposal-diff-row")).toHaveLength(2);
     click(buttonNamed(mounted.container, "Accept"));
@@ -58,12 +69,20 @@ describe("the change card of an Edit answer", () => {
   });
 
   it("shows a Commenter the card without Accept or Reject (SCN-360)", () => {
-    const { mounted } = card({ canDecide: false, rows });
+    const { mounted } = card({ mayDecide: false, rows });
     expect(mounted.container.textContent).toContain("requirements.md");
     expect(mounted.container.querySelectorAll(".proposal-diff-row")).toHaveLength(2);
     expect(mounted.container.textContent).toContain("Open in review");
     expect(mounted.container.textContent).not.toContain("Accept");
     expect(mounted.container.textContent).not.toContain("Reject");
+    mounted.unmount();
+  });
+
+  it("names the file and the section of the first change, with its path as the tooltip", () => {
+    const { mounted } = card({ mayDecide: true, rows, section: ["Plan", "Scope"] });
+    const section = query(mounted.container, ".change-card-section");
+    expect(section.textContent).toBe("· Scope");
+    expect(section.getAttribute("title")).toBe("Plan › Scope");
     mounted.unmount();
   });
 });
@@ -84,7 +103,6 @@ describe("suggestion publication record", () => {
         view,
         review,
         resolution: null,
-        canDecide: true,
         onFullReview,
       });
     }

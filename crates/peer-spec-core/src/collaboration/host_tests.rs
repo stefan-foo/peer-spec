@@ -8,7 +8,8 @@ use crate::collaboration::guest::{
 use crate::collaboration::invitation::INVITATION_LIFETIME;
 use crate::collaboration::lifecycle::CollaborationConnectionScope;
 use crate::collaboration::protocol::hello::{Hello, PROTOCOL_MINOR};
-use crate::collaboration::share::PresenceActivity;
+use crate::collaboration::protocol::presence::TYPING_LEASE;
+use crate::collaboration::share::{PresenceActivity, PresenceTyping};
 use crate::collaboration::test_fixture::{FakeAuthority, Installation};
 use crate::collaboration::tls::HostKeyExpectation;
 use crate::collaboration::trust::KnownHosts;
@@ -923,6 +924,48 @@ fn a_silent_presence_path_expires_and_its_next_frame_restores_the_entry() {
         .send(&Heartbeat {}, Instant::now() + WAIT)
         .unwrap();
     wait_until(|| host.session.presence().contains(&bob).then_some(()));
+}
+
+/// SPEC-018 REQ-111.7, SCN-337: a request whose pairing lifetime passes is told so, then stays
+/// listed as expired with its arrival time, refusing Admit and Decline, before it leaves.
+#[test]
+fn an_expired_request_is_listed_as_expired_before_it_leaves() {
+    let host = host_with(
+        JoinMode::Open,
+        HostTimings {
+            pairing_lifetime: Duration::from_millis(1500),
+            expired_shown: Duration::from_millis(1000),
+            ..HostTimings::default()
+        },
+    );
+    let guest = Guest::new();
+    let before = wall_clock_ms();
+    let joining = guest.join("Bob", discovered(&host.session, None));
+    let request = wait_until(|| host.session.pending().pop());
+    assert!(!request.expired);
+    assert!((before..=wall_clock_ms()).contains(&request.arrived_at_ms));
+
+    assert!(matches!(join_error(joining), JoinError::Expired));
+    let expired = wait_until(|| {
+        host.session
+            .listed()
+            .pop()
+            .filter(|pending| pending.expired)
+    });
+    assert_eq!(
+        (expired.id, expired.arrived_at_ms),
+        (request.id, request.arrived_at_ms)
+    );
+    assert!(matches!(
+        host.session.admit(request.id, MemberRole::Viewer),
+        Err(AdmitError::NotPending)
+    ));
+    assert_eq!(
+        host.session.decline(request.id),
+        Err(AdmitError::NotPending)
+    );
+    assert!(host.session.pending().is_empty());
+    wait_until(|| host.session.listed().is_empty().then_some(()));
 }
 
 /// Reads presence states on `connection` until one satisfies `wanted`.

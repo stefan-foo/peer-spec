@@ -19,6 +19,11 @@
 //! proposes a new specification for review (a creation proposal, SPEC-014 T6–T8), so it is
 //! offered as in a specification's discussion.
 //!
+//! **Visibility** (SPEC-018 T7). An unposted discussion of a shared or joined specification
+//! offers "Visible to: Everyone / Only me" (`offers_visibility_choice`); a guest's owner-only
+//! discussion does not offer agent edits (`agent_mode_unavailable`), which its admission also
+//! refuses.
+//!
 //! **No process starts.** Provider readiness comes from the discovery cache
 //! ([`ProviderCache::advertised_models`](super::provider_cache::ProviderCache::advertised_models)
 //! for the specification's working directory, which a project-level Codex configuration can make
@@ -42,7 +47,10 @@ use super::{
 };
 use crate::{
     Workbench, WorkbenchError,
-    conversations::{ComposerPreferences, DiscussionComposerMode, DiscussionOwner},
+    conversations::{
+        AgentModeUnavailableReason, ComposerPreferences, DiscussionAudience,
+        DiscussionComposerMode, DiscussionOwner, DiscussionVisibility,
+    },
 };
 use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
@@ -107,10 +115,18 @@ pub struct ComposerState {
     /// The choice the next submission would use; absent while no provider is configured.
     pub selection: Option<ComposerSelection>,
     pub send_unavailable: Option<SendUnavailableReason>,
-    /// The composer offers Agent mode. Every discussion offers it: a specification's proposes
-    /// edits, a project's proposes a new specification (SPEC-014 T8). Kept so interfaces read the
-    /// offer from the core rather than assume it.
-    pub agent_mode_available: bool,
+    /// Why the composer does not offer Agent mode (Edit), or `None` when it does. A
+    /// specification's discussion proposes edits and a project's proposes a new specification
+    /// (SPEC-014 T8); a guest's owner-only discussion offers Ask only (SPEC-018 REQ-116.5).
+    /// Interfaces read the offer from the core rather than assume it.
+    pub agent_mode_unavailable: Option<AgentModeUnavailableReason>,
+    /// Starting this discussion offers "Visible to: Everyone / Only me": an unposted discussion
+    /// of a specification that is shared now or joined (SPEC-018 REQ-116.1, .6). The draft holds
+    /// the choice ([`Workbench::set_draft_visibility`]).
+    pub offers_visibility_choice: bool,
+    /// Who reads the discussion besides you ([`Workbench::audience`]): decides the tag a new
+    /// message starts with, whether a stale tag is flagged and whether typing is reported.
+    pub audience: DiscussionAudience,
     /// The discussion's turn in progress that a sent Ask or Agent message waits for as a
     /// follow-up and Steer now reaches (SPEC-016 D22): its own run, or the Single worker's run of
     /// the job it queued; `None` when none runs.
@@ -152,6 +168,9 @@ pub(super) struct ComposerFacts {
     /// The discussion's turn in progress ([`super::DISCUSSION_TURN`]).
     pub turn_run_id: Option<String>,
     pub provider: Provider,
+    pub agent_mode_unavailable: Option<AgentModeUnavailableReason>,
+    pub offers_visibility_choice: bool,
+    pub audience: DiscussionAudience,
 }
 
 /// Applies the composer rules. A pure function of the gathered facts.
@@ -212,7 +231,9 @@ pub(super) fn compose(facts: &ComposerFacts) -> ComposerState {
         waiting_job_id: facts.waiting_job_id.clone(),
         selection,
         send_unavailable,
-        agent_mode_available: true,
+        agent_mode_unavailable: facts.agent_mode_unavailable,
+        offers_visibility_choice: facts.offers_visibility_choice,
+        audience: facts.audience,
         turn_run_id: facts.turn_run_id.clone(),
     }
 }
@@ -275,10 +296,25 @@ struct Rows {
     worker_override: Option<(ModelRef, String)>,
     waiting_job_id: Option<String>,
     turn_run_id: Option<String>,
+    agent_mode_unavailable: Option<AgentModeUnavailableReason>,
+    offers_visibility_choice: bool,
+    audience: DiscussionAudience,
 }
 
-/// Reads a posted discussion's rows.
+/// The discussion-specific facts both targets read around their owner's editing state.
+struct DiscussionFacts {
+    preferences: ComposerPreferences,
+    visibility: DiscussionVisibility,
+    waiting_job_id: Option<String>,
+    turn_run_id: Option<String>,
+    offers_visibility_choice: bool,
+    audience: DiscussionAudience,
+}
+
+/// Reads a posted discussion's rows. A posted discussion's visibility is fixed, so it offers no
+/// visibility choice.
 fn read_conversation_rows(
+    workbench: &Workbench,
     connection: &Connection,
     conversation_id: &str,
 ) -> Result<Rows, WorkbenchError> {
@@ -294,9 +330,21 @@ fn read_conversation_rows(
     read_rows(
         connection,
         conversation.owner()?,
-        crate::conversations::preferences::for_conversation(connection, conversation_id)?,
-        waiting_job_id,
-        super::discussion_turn_id(connection, conversation_id)?,
+        DiscussionFacts {
+            preferences: crate::conversations::preferences::for_conversation(
+                connection,
+                conversation_id,
+            )?,
+            visibility: conversation.visibility,
+            waiting_job_id,
+            turn_run_id: super::discussion_turn_id(connection, conversation_id)?,
+            offers_visibility_choice: false,
+            audience: workbench.audience(
+                connection,
+                conversation.specification_id.as_deref(),
+                conversation.visibility,
+            )?,
+        },
     )
 }
 
@@ -306,10 +354,16 @@ fn read_conversation_rows(
 fn read_rows(
     connection: &Connection,
     owner: DiscussionOwner,
-    preferences: ComposerPreferences,
-    waiting_job_id: Option<String>,
-    turn_run_id: Option<String>,
+    discussion: DiscussionFacts,
 ) -> Result<Rows, WorkbenchError> {
+    let DiscussionFacts {
+        preferences,
+        visibility,
+        waiting_job_id,
+        turn_run_id,
+        offers_visibility_choice,
+        audience,
+    } = discussion;
     let specification_id = match &owner {
         DiscussionOwner::Specification { specification_id } => specification_id.clone(),
         DiscussionOwner::Project { .. } => {
@@ -321,6 +375,9 @@ fn read_rows(
                 worker_override: None,
                 waiting_job_id,
                 turn_run_id,
+                agent_mode_unavailable: None,
+                offers_visibility_choice,
+                audience,
             });
         }
     };
@@ -342,6 +399,13 @@ fn read_rows(
         worker_override: options.worker_model.zip(options.worker_reasoning),
         waiting_job_id,
         turn_run_id,
+        agent_mode_unavailable: crate::conversations::agent_mode_unavailable(
+            connection,
+            Some(specification_id),
+            visibility,
+        )?,
+        offers_visibility_choice,
+        audience,
     })
 }
 
@@ -361,7 +425,7 @@ impl Workbench {
         let rows = {
             let reads = self.core.reads()?;
             let transaction = reads.unchecked_transaction()?;
-            read_conversation_rows(&transaction, conversation_id)?
+            read_conversation_rows(self, &transaction, conversation_id)?
         };
         self.compose_rows(rows)
     }
@@ -392,7 +456,19 @@ impl Workbench {
         let rows = {
             let reads = self.core.reads()?;
             let transaction = reads.unchecked_transaction()?;
-            read_rows(&transaction, owner, draft.composer_preferences, None, None)?
+            let facts = DiscussionFacts {
+                offers_visibility_choice: self.offers_visibility_choice(&transaction, &draft)?,
+                audience: self.audience(
+                    &transaction,
+                    draft.specification_id.as_deref(),
+                    draft.visibility,
+                )?,
+                preferences: draft.composer_preferences,
+                visibility: draft.visibility,
+                waiting_job_id: None,
+                turn_run_id: None,
+            };
+            read_rows(&transaction, owner, facts)?
         };
         self.compose_rows(rows)
     }
@@ -407,6 +483,9 @@ impl Workbench {
             waiting_job_id: rows.waiting_job_id,
             turn_run_id: rows.turn_run_id,
             provider,
+            agent_mode_unavailable: rows.agent_mode_unavailable,
+            offers_visibility_choice: rows.offers_visibility_choice,
+            audience: rows.audience,
         }))
     }
 

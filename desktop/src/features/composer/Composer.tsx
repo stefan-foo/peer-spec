@@ -27,7 +27,6 @@ import {
   sendAdvice,
   steersTurn,
 } from "./composerAdvice";
-import { isCollaborating } from "../collaboration/collaborationModel";
 import { presentPerson } from "../collaboration/presenceModel";
 import { usePresence } from "../collaboration/usePresence";
 import { type Sharing, useSharing } from "../collaboration/useSharing";
@@ -44,8 +43,8 @@ import {
 } from "./agentAddressing";
 import {
   type AgentAction,
-  type ComposerAudience,
   bringsAgentIn,
+  editUnavailableWording,
   isTagStale,
   sendLabel,
   tagOfDraft,
@@ -59,6 +58,7 @@ import { ComposerOptions } from "./ComposerOptions";
 import { useComposerSession, useComposerSnapshot } from "./ComposerSessions";
 import { FollowUpList, useFollowUps } from "./FollowUps";
 import { SkillInput } from "./SkillInput";
+import { VisibilityChoice } from "./VisibilityChoice";
 import { useTypingReport } from "./useTypingReport";
 
 /** The steering shortcut as this platform spells it. */
@@ -142,48 +142,47 @@ export function Composer({
   useEffect(() => {
     if (specificationId === null && snapshot.loaded && snapshot.mode === "comment") session.setMode("ask");
   }, [specificationId, snapshot.loaded, snapshot.mode, session]);
-  // Who reads the discussion decides the tag a new message starts with (REQ-114.4); unknown until read.
+  // Who reads the discussion besides you, from the core (REQ-114.4); only you until it is read.
+  const audience = snapshot.state?.audience ?? "Solo";
+  // A joined specification's replica names the people a message can address.
   const ownSharing = useSharing(sharing === undefined ? specificationId : null).sharing;
   const shown = sharing === undefined ? ownSharing : sharing;
   const sharingRead = shown?.specificationId === specificationId ? shown : null;
-  const audience: ComposerAudience | null =
-    specificationId === null
-      ? "solo"
-      : sharingRead === null
-        ? null
-        : isCollaborating(sharingRead.share, sharingRead.replica)
-          ? "shared"
-          : "solo";
   const tag = tagOfDraft(snapshot.mode, snapshot.untaggedAction, snapshot.requestOwner);
   const messages = transcript ?? noMessages;
   const evidence = useMemo(() => transcriptEvidence(messages), [messages]);
-  const stale = isTagStale(tag, audience ?? "solo", evidence, snapshot.tagAcknowledged);
+  const stale = isTagStale(tag, audience, evidence, snapshot.tagAcknowledged);
   const agentTokenPresent = hasAgentToken(snapshot.projection);
   const replica = sharingRead?.replica ?? null;
   const peopleShown = useMemo(
-    () => (audience === "shared" ? addressablePeople(messages, replica) : []),
+    () => (audience === "Shared" ? addressablePeople(messages, replica) : []),
     [audience, messages, replica],
   );
   const { people, failure: peopleFailure } = useAddressablePeople(peopleShown);
   // Other people's agents introduced in the discussion (REQ-115.1), greyed out while their owner is away (REQ-115.6).
-  const introducedShown = audience === "shared" ? snapshot.introducedAgents : noPeople;
+  const introducedShown = audience === "Shared" ? snapshot.introducedAgents : noPeople;
   const { people: introducedAgents, failure: agentsFailure } = useAddressablePeople(introducedShown, "agent");
-  const presence = usePresence(audience === "shared" ? specificationId : null);
+  const presence = usePresence(audience === "Shared" ? specificationId : null);
   const taggedAgent = taggedAgentOf(agentTokenOwner(snapshot.projection));
   const activeRunId = snapshot.activeRunId;
-  useTypingReport(specificationId, conversationId, snapshot.projection.text, audience === "shared");
+  useTypingReport(specificationId, conversationId, snapshot.projection.text, audience === "Shared");
 
   useEffect(() => (onPosted === undefined ? undefined : session.handlePosted(onPosted)), [session, onPosted]);
 
   // The core's answer follows what it depends on: the discussion, the specification’s editing
-  // state, the turn in progress, and the models the provider advertises.
+  // state and sharing, the turn in progress, and the models the provider advertises.
   useEffect(() => {
     session.requestState();
     const refresh = () => {
       session.requestState();
     };
     const unsubscribe = [
-      ...(specificationId === null ? [] : [cache.subscribe(entityKeys.editing(specificationId), refresh)]),
+      ...(specificationId === null
+        ? []
+        : [
+            cache.subscribe(entityKeys.editing(specificationId), refresh),
+            cache.subscribe(entityKeys.sharing(specificationId), refresh),
+          ]),
       ...(conversationId === null ? [] : [cache.subscribe(entityKeys.conversation(conversationId), refresh)]),
       ...(activeRunId === null ? [] : [cache.subscribe(entityKeys.run(activeRunId), refresh)]),
     ];
@@ -269,14 +268,14 @@ export function Composer({
       return;
     }
     session.acknowledgeTag(evidence.newest);
-    void session.submit("default", bringsAgentIn(tag, audience ?? "solo", evidence, agentTokenPresent));
+    void session.submit("default", bringsAgentIn(tag, audience, evidence, agentTokenPresent));
   };
   const steer = () => {
     if (steerable) void session.submit("steer");
   };
   const modeLocked = busy || snapshot.submissionPending;
   // Edit is left out where the core does not offer it; a saved Edit choice stays as it is.
-  const editAvailable = snapshot.state?.agent_mode_available !== false;
+  const editUnavailable = editUnavailableWording(snapshot.state?.agent_mode_unavailable ?? null);
   // A project discussion always addresses your agent (REQ-091.6).
   const removable = specificationId !== null;
   const toggle = () => {
@@ -285,7 +284,7 @@ export function Composer({
     session.acknowledgeTag(evidence.newest);
   };
   const chooseAction = (action: AgentAction) => {
-    if (action === "edit" && !editAvailable && tag.action !== "edit") return;
+    if (action === "edit" && editUnavailable !== null && tag.action !== "edit") return;
     session.address((state) => selectAction(state, action));
   };
   const switchTagByKey = (event: KeyboardEvent<HTMLElement>) => {
@@ -454,12 +453,22 @@ export function Composer({
       />
       <div className="composer-controls">
         {leading}
+        {/* A new discussion of a shared specification chooses who can read it (REQ-116.1). */}
+        {snapshot.state?.offers_visibility_choice === true && (
+          <VisibilityChoice
+            value={snapshot.draft.visibility}
+            disabled={modeLocked}
+            onChange={(visibility) => {
+              void session.setVisibility(visibility);
+            }}
+          />
+        )}
         {!starting && (
           <AgentTagBar
             tag={tag}
             stale={stale}
             disabled={modeLocked}
-            editAvailable={editAvailable}
+            editUnavailable={editUnavailable}
             removable={removable}
             onToggle={toggle}
             onAction={chooseAction}
