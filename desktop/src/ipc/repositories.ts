@@ -1,6 +1,7 @@
 import type {
   AddProjectResult,
   CatalogSnapshot,
+  CommitSource,
   RepositoryBranchPreview,
   RepositorySnapshot,
 } from "../generated/bindings";
@@ -21,6 +22,19 @@ export function repositoryBranchPreview(
   reference: string,
 ): Promise<RepositoryBranchPreview> {
   return call("repository_branch_preview", { project_id: projectId, reference });
+}
+
+/**
+ * `repository_commit_source`: where the full commit `commit`, last seen on a branch named `branch`
+ * (`null`: detached), can be checked out from: the ref at the commit, the commit itself, or the
+ * branch as a remote has it. Reads refs and objects only, never the network.
+ */
+export function repositoryCommitSource(
+  projectId: string,
+  branch: string | null,
+  commit: string,
+): Promise<CommitSource> {
+  return call("repository_commit_source", { project_id: projectId, branch, commit });
 }
 
 /**

@@ -10,6 +10,7 @@ use peer_spec_core::collaboration::hosting::{
     GeneralAccess, PendingJoinCount, ShareOptions, ShareStatus,
 };
 use peer_spec_core::collaboration::lifecycle::CollaborationState;
+use peer_spec_core::collaboration::person_code::SharedCheckout;
 use peer_spec_core::collaboration::presence::PresenceStatus;
 use peer_spec_core::collaboration::replica::{
     JoinId, JoinStatus, JoinTarget, NearbyShare, ReplicaStatus, SuggestedCheckout,
@@ -417,6 +418,22 @@ pub async fn collaboration_context(
     let workbench = workbench(&launched)?;
     submit(Lane::Interactive, move |_| {
         workbench.collaboration_context(&specification_id)
+    })
+    .await
+}
+
+/// Where this device would act on the code of a person on `branch` (`null`: detached) in a
+/// shared specification, and why a switch would be refused now. Reads Git metadata, never the
+/// network; the interface reads it when a person's menu opens.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn shared_checkout(
+    launched: State<'_, LaunchedWorkbench>,
+    specification_id: String,
+    branch: Option<String>,
+) -> Result<SharedCheckout, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::External, move |cancellation| {
+        workbench.shared_checkout(&specification_id, branch.as_deref(), &cancellation)
     })
     .await
 }

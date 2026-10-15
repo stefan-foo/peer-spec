@@ -1,6 +1,7 @@
 import {
   type CSSProperties,
   type ReactElement,
+  type ReactNode,
   useCallback,
   useEffect,
   useId,
@@ -49,16 +50,46 @@ export function Avatar({
 }
 
 /**
- * An avatar of the title bar's row as a button: it opens a popover with the person's full name,
- * the file they view and their checkout. Escape, a press outside or the avatar again closes it.
+ * What a person's avatar popover offers beside their name (their code menu), given a way to close
+ * the popover and return the focus to the avatar once an entry is chosen; `null` for nothing.
  */
-function AvatarButton({ entry }: { entry: AvatarEntry }): ReactElement {
+export type AvatarActions<Entry extends AvatarEntry> = (entry: Entry, closePopover: () => void) => ReactNode;
+
+/** What `actions` render for one person, given the way back to their avatar once one is chosen. */
+function AvatarActionsSlot<Entry extends AvatarEntry>({
+  actions,
+  entry,
+  onDone,
+}: {
+  actions: AvatarActions<Entry>;
+  entry: Entry;
+  onDone: () => void;
+}): ReactNode {
+  return actions(entry, onDone);
+}
+
+/**
+ * An avatar of the title bar's row as a button: it opens a popover with the person's full name,
+ * the file they view and their checkout, and `actions` beside the name. Escape, a press outside or
+ * the avatar again closes it.
+ */
+function AvatarButton<Entry extends AvatarEntry>({
+  entry,
+  actions,
+}: {
+  entry: Entry;
+  actions?: AvatarActions<Entry> | undefined;
+}): ReactElement {
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const popover = useRef<HTMLDivElement>(null);
   const nameId = useId();
   const close = useCallback(() => {
     setOpen(false);
+  }, []);
+  const closeToAvatar = useCallback(() => {
+    setOpen(false);
+    button.current?.focus();
   }, []);
   useDismissOnOutsidePress(open, popover, button, close);
   useAnchoredOverlay(open, popover, button, "end", 6);
@@ -108,8 +139,13 @@ function AvatarButton({ entry }: { entry: AvatarEntry }): ReactElement {
             data-tauri-drag-region="false"
             tabIndex={-1}
           >
-            <span id={nameId} className="avatar-popover-name">
-              {name}
+            <span className="avatar-popover-head">
+              <span id={nameId} className="avatar-popover-name">
+                {name}
+              </span>
+              {actions !== undefined && (
+                <AvatarActionsSlot actions={actions} entry={entry} onDone={closeToAvatar} />
+              )}
             </span>
             {avatarDetails(entry).map((detail) => (
               <span key={detail} className="avatar-popover-detail">
@@ -124,15 +160,19 @@ function AvatarButton({ entry }: { entry: AvatarEntry }): ReactElement {
 }
 
 /**
- * The people of a shared specification, as overlapping avatars that each name their person. A
- * decorative row sits inside a control that names the people itself, so its avatars are plain.
+ * The people of a shared specification, as overlapping avatars that each name their person and
+ * open a popover with `actions`. A decorative row sits inside a control that names the people
+ * itself, so its avatars are plain.
  */
-export function AvatarRow({
+export function AvatarRow<Entry extends AvatarEntry>({
   entries,
   decorative = false,
+  actions,
 }: {
-  entries: ReadonlyArray<AvatarEntry>;
+  entries: ReadonlyArray<Entry>;
   decorative?: boolean;
+  /** What each person's popover offers beside their name; not for a decorative row. */
+  actions?: AvatarActions<Entry>;
 }): ReactElement {
   if (decorative)
     return (
@@ -145,7 +185,7 @@ export function AvatarRow({
   return (
     <span className="avatar-row" role="group" aria-label="People in this specification">
       {entries.map((entry) => (
-        <AvatarButton key={entry.key} entry={entry} />
+        <AvatarButton key={entry.key} entry={entry} actions={actions} />
       ))}
     </span>
   );

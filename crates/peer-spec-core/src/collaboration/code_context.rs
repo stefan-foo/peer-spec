@@ -69,6 +69,9 @@ pub struct PersonContext {
     pub branch: Option<String>,
     /// The first seven characters of the HEAD commit.
     pub head_short: Option<String>,
+    /// The full HEAD commit (lowercase hex), for copying and for opening the person's code; rows
+    /// show `head_short`.
+    pub head: Option<String>,
     pub outside_spec_changes: bool,
     pub state: CodeContextState,
     /// How far this person's HEAD is from the host's, when both HEADs are known and differ and
@@ -169,6 +172,10 @@ pub(crate) fn status(people: Vec<PresentPerson>) -> Option<CodeContextStatus> {
                 .as_ref()
                 .and_then(|repository| repository.head.as_ref())
                 .map(|head| head.chars().take(SHORT_HEAD).collect()),
+            head: person
+                .repository
+                .as_ref()
+                .and_then(|repository| repository.head.clone()),
             outside_spec_changes: person
                 .repository
                 .as_ref()

@@ -6,7 +6,7 @@
 //! error of a stopped command. The long commands run on the external lane under an
 //! interface-chosen operation identifier that `cancel_operation` can reach, as the FFI does.
 
-use peer_spec_core::repository::{RepositoryBranchPreview, RepositorySnapshot};
+use peer_spec_core::repository::{CommitSource, RepositoryBranchPreview, RepositorySnapshot};
 use peer_spec_core::{AddProjectResult, CatalogSnapshot, Lane, OperationId, WorkbenchFailure};
 use tauri::State;
 
@@ -38,6 +38,23 @@ pub async fn repository_branch_preview(
     let workbench = workbench(&launched)?;
     submit(Lane::External, move |cancellation| {
         workbench.repository_branch_preview(&project_id, &reference, &cancellation)
+    })
+    .await
+}
+
+/// Where the full commit `commit`, last seen on a branch named `branch` (`null`: detached), can be
+/// checked out from in the project's repository: the ref at the commit, the commit itself, or the
+/// branch as a remote has it. Reads refs and objects only, never the network.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn repository_commit_source(
+    launched: State<'_, LaunchedWorkbench>,
+    project_id: String,
+    branch: Option<String>,
+    commit: String,
+) -> Result<CommitSource, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::External, move |cancellation| {
+        workbench.repository_commit_source(&project_id, branch.as_deref(), &commit, &cancellation)
     })
     .await
 }

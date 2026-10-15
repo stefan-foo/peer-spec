@@ -37,6 +37,8 @@ interface MenuEntry {
   separated?: boolean;
   /** A quiet second line under the label. */
   description?: string;
+  /** The entry's tooltip: why a disabled entry is unavailable, or a caution about an enabled one. */
+  title?: string | undefined;
 }
 
 /** An entry that does something when chosen. */
@@ -559,6 +561,7 @@ function MenuPanel({
                     : undefined
                 }
                 disabled={action.disabled}
+                title={action.title}
                 tabIndex={-1}
                 onPointerEnter={(event) => {
                   if (action.disabled !== true) {

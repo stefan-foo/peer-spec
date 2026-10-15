@@ -1,11 +1,21 @@
 import { type ReactElement, useCallback, useEffect, useRef, useState } from "react";
 
 import { commandShortcutLabel, runAppCommand } from "../../app/appCommands";
+import { entityKeys } from "../../app/entityCache";
+import { useWorkbenchData } from "../../app/workbenchData";
 import { Button, Icon, type MenuAction, MenuButton } from "../../components";
-import type { CodeContextStatus, NearbyShare, PresenceStatus, ReplicaStatus } from "../../generated/bindings";
+import type {
+  CodeContextStatus,
+  NearbyShare,
+  PersonContext,
+  PresenceStatus,
+  ReplicaStatus,
+} from "../../generated/bindings";
 import { leaveShare, reconnectShare, setHostOpenFile, setReplicaOpenFile } from "../../ipc/collaboration";
 import { describeFailure } from "../../ipc/host";
-import { Avatar, AvatarRow } from "./Avatar";
+import { firstChosenSpecification } from "../repositories/repositoryModel";
+import type { OpenedWorktree } from "../repositories/WorktreeCheckoutDialog";
+import { Avatar, type AvatarActions, AvatarRow } from "./Avatar";
 import { codeNote, codeSummary, personFor } from "./codeContextModel";
 import {
   type AvatarEntry,
@@ -21,6 +31,9 @@ import { JoinDialog } from "./JoinDialog";
 import { useJoinRequests } from "./JoinRequests";
 import { askingRequests, shareButtonTooltip } from "./joinRequestModel";
 import { PeoplePopover } from "./PeoplePopover";
+import { PersonCheckoutFlow, type PersonCheckoutRequest } from "./PersonCheckoutFlow";
+import { type PersonCodeChoice, PersonCodeMenu } from "./PersonCodeMenu";
+import { hasPersonCode } from "./personCodeModel";
 import { ShareDialog } from "./ShareDialog";
 import { useNearbyShares } from "./useNearbyShares";
 import { usePresence } from "./usePresence";
@@ -50,16 +63,27 @@ const joinShortcut = commandShortcutLabel("join_specification");
  * trigger while the link is paused. A specification that is not shared and not joined shows nothing,
  * so the single-user title bar is unchanged.
  *
+ * Another person whose branch or commit is known has a code menu ({@link PersonCodeMenu}) in their
+ * avatar's popover and their people row: Open ‹branch› in new worktree… and Switch to ‹branch› run
+ * here ({@link PersonCheckoutFlow}), and Copy branch name and Copy commit hash write the clipboard.
+ * A worktree that opens is shown like one opened from the Git dialog.
+ *
  * It also reports the file the person has open to the core for the others' avatars. That signal
  * is advisory: a failure to send it is shown as the avatar row's tooltip and nothing else stops.
  */
 export function CollaborationControls({
   specification,
   shownPath,
+  onSelectSpecification,
+  onShowProject,
 }: {
   specification: { id: string; title: string } | null;
   /** The specification-relative path of the document the reader shows, or `null`. */
   shownPath: string | null;
+  /** Shows a specification (the first chosen one of a worktree that opened from a code menu). */
+  onSelectSpecification: (specificationId: string) => void;
+  /** Shows a project's page (a worktree that opened from a code menu without a chosen specification). */
+  onShowProject: (projectId: string) => void;
 }): ReactElement | null {
   const enabled = useCollaborationEnabled();
   const selfName = useSavedDisplayName();
@@ -73,7 +97,9 @@ export function CollaborationControls({
   const [joining, setJoining] = useState<string | null>(null);
   const [openFileFailure, setOpenFileFailure] = useState<string | null>(null);
   const [actionFailure, setActionFailure] = useState<string | null>(null);
+  const [checkoutFlow, setCheckoutFlow] = useState<PersonCheckoutRequest | null>(null);
   const shareButton = useRef<HTMLButtonElement>(null);
+  const { cache } = useWorkbenchData();
 
   const share = sharing?.share ?? null;
   const replica = sharing?.replica ?? null;
@@ -115,6 +141,56 @@ export function CollaborationControls({
     [followReview, specificationId],
   );
 
+  // A code-menu choice: the Copy entries write the clipboard here; Open and Switch run the flow.
+  const choosePersonCode = ({ action, person, checkout }: PersonCodeChoice) => {
+    setActionFailure(null);
+    if (action === "copyBranch" || action === "copyCommit") {
+      const text = action === "copyBranch" ? person.branch : person.head;
+      if (text === null) return;
+      navigator.clipboard.writeText(text).catch((error: unknown) => {
+        setActionFailure(`Could not copy: ${describeFailure(error)}`);
+      });
+      return;
+    }
+    if (checkout !== null) setCheckoutFlow({ action, person, checkout });
+  };
+  const personMenu: AvatarActions<AvatarEntry> = (entry, closePopover) => {
+    const person = personFor(context, entry);
+    if (specificationId === null || person === null || !hasPersonCode(person)) return null;
+    return (
+      <AvatarCodeMenu
+        specificationId={specificationId}
+        person={person}
+        name={entry.name}
+        onChoose={(choice) => {
+          closePopover();
+          choosePersonCode(choice);
+        }}
+      />
+    );
+  };
+  // A worktree that opened is a new project, shown as when it opens from the Git dialog.
+  const worktreeOpened = ({ result, paths }: OpenedWorktree) => {
+    setCheckoutFlow(null);
+    cache.refresh(entityKeys.catalog);
+    const opened = result.catalog.projects.find((project) => project.id === result.project_id);
+    const chosen = firstChosenSpecification(opened, paths);
+    if (chosen === undefined) onShowProject(result.project_id);
+    else onSelectSpecification(chosen.id);
+  };
+  const flow = checkoutFlow !== null && (
+    <PersonCheckoutFlow
+      request={checkoutFlow}
+      onOpened={worktreeOpened}
+      onSwitched={() => {
+        cache.refresh(entityKeys.catalog);
+      }}
+      onClose={() => {
+        setCheckoutFlow(null);
+      }}
+    />
+  );
+
   if (specification === null || sharing === null) return null;
 
   if (replica !== null) {
@@ -130,6 +206,7 @@ export function CollaborationControls({
           failure={actionFailure}
           onFailure={setActionFailure}
         />
+        {flow}
       </div>
     );
   }
@@ -179,13 +256,17 @@ export function CollaborationControls({
         <span
           title={openFileFailure === null ? undefined : `Your open file is not shown: ${openFileFailure}`}
         >
-          <AvatarRow entries={withCode(hostAvatars(share, selfName, presence, ownPin), context)} />
+          <AvatarRow
+            entries={withCode(hostAvatars(share, selfName, presence, ownPin), context)}
+            actions={personMenu}
+          />
         </span>
       )}
       {shown === "people" && share !== null && hosting && (
         <PeoplePopover
           specificationId={specification.id}
           share={share}
+          context={context}
           anchor={shareButton}
           reload={reload}
           onClose={() => {
@@ -194,6 +275,7 @@ export function CollaborationControls({
           onSettings={() => {
             setOpen("dialog");
           }}
+          onPersonCode={choosePersonCode}
         />
       )}
       {shown === "dialog" && (
@@ -212,7 +294,38 @@ export function CollaborationControls({
           }}
         />
       )}
+      {flow}
+      {actionFailure !== null && (
+        <span className="toolbar-note" role="alert" title={actionFailure}>
+          Could not complete
+        </span>
+      )}
     </div>
+  );
+}
+
+/** A person's code menu in their avatar's popover, open from its button. */
+function AvatarCodeMenu({
+  specificationId,
+  person,
+  name,
+  onChoose,
+}: {
+  specificationId: string;
+  person: PersonContext;
+  name: string;
+  onChoose: (choice: PersonCodeChoice) => void;
+}): ReactElement {
+  const [open, setOpen] = useState(false);
+  return (
+    <PersonCodeMenu
+      specificationId={specificationId}
+      person={person}
+      name={name}
+      open={open}
+      onOpenChange={setOpen}
+      onChoose={onChoose}
+    />
   );
 }
 

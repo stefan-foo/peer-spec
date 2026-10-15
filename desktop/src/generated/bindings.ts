@@ -581,6 +581,15 @@ export type ChangeNotice = {
 	kind: ChangeKind,
 };
 
+/**  Why no Git command can act on this device's code for a shared specification. */
+export type CheckoutUnavailable = 
+/**  The specification is an independent folder, not part of a project. */
+"NotInProject" | 
+/**  The project is not in a Git repository. */
+"NotGit" | 
+/**  The project is not trusted, so network Git and checkouts are turned off for it (D39). */
+"Untrusted";
+
 /**  A folder the user chose in the native dialog. */
 export type ChosenFolder = {
 	/**  The absolute path, as the dialog returned it. */
@@ -694,6 +703,26 @@ export type CommitDistance = {
 	ahead: number,
 	/**  Commits of the host's HEAD that the person's HEAD does not contain. */
 	behind: number,
+};
+
+/**
+ *  Where a commit known by its branch name and full commit name can be checked out from in one
+ *  repository, as read by [`Workbench::repository_commit_source`].
+ */
+export type CommitSource = {
+	/**
+	 *  The exact ref to check out: among the local branch of that name and each remote's
+	 *  tracking branch of that name (local first, then remotes in Git's order), the first whose
+	 *  tip is the commit; when none is and the repository lacks the commit, the first tracking
+	 *  branch, else the local branch, of that name. `None` when no ref of that name exists, or
+	 *  when the repository holds the commit but no ref of that name points at it (check the
+	 *  commit out instead).
+	 */
+	reference: string | null,
+	/**  Whether `reference`'s tip is the commit itself. */
+	reference_at_commit: boolean,
+	/**  Whether this repository holds the commit, so it can be checked out by its name. */
+	commit_present: boolean,
 };
 
 /**  Durable discussion choices. An absent model uses the saved provider defaults until selected. */
@@ -2323,6 +2352,11 @@ export type PersonContext = {
 	branch: string | null,
 	/**  The first seven characters of the HEAD commit. */
 	head_short: string | null,
+	/**
+	 *  The full HEAD commit (lowercase hex), for copying and for opening the person's code; rows
+	 *  show `head_short`.
+	 */
+	head: string | null,
 	outside_spec_changes: boolean,
 	state: CodeContextState,
 	/**
@@ -3343,6 +3377,27 @@ export type ShareStatus = {
 	invite_link: string | null,
 };
 
+/**  Where this device would act on another person's code in a shared specification. */
+export type SharedCheckout = 
+/**
+ *  The catalog project whose repository holds this device's code for the specification; the
+ *  repository commands take it.
+ */
+({ Ready: {
+	project_id: string,
+	/**  The repository has a configured remote, so a fetch can bring the person's commits. */
+	has_remote: boolean,
+	/**
+	 *  Why switching this checkout to the person's branch would be refused now; `None` when
+	 *  it may be tried.
+	 */
+	switch_blocker: SwitchBlocker | null,
+} }) & { Unavailable?: never } | 
+/**  No Git command can act on the code here. */
+({ Unavailable: {
+	reason: CheckoutUnavailable,
+} }) & { Ready?: never };
+
 /**
  *  A live composer with unsaved text, which closing would lose. A composer with no content yet
  *  (including an inline composer holding only its captured selection) is not listed: quitting
@@ -3732,6 +3787,28 @@ export type SuggestedCheckout = {
 	path: string,
 	project_label: string,
 };
+
+/**
+ *  Why switching a checkout to a branch would be refused or would carry work along now, read
+ *  before the switch so a control can say why it is unavailable. The switch itself checks agents,
+ *  reservations and Git's protection of local changes again.
+ */
+export type SwitchBlocker = 
+/**  There is no branch to switch to: the other checkout's HEAD is detached. */
+"NoBranch" | 
+/**  The checkout is on that branch already. */
+"AlreadyOnBranch" | 
+/**  Another worktree has the branch checked out, and Git never takes a branch from one. */
+{ CheckedOutElsewhere: {
+	path: string,
+} } | 
+/**
+ *  Uncommitted changes, untracked files included, which a switch would carry to the branch
+ *  or refuse.
+ */
+"UncommittedChanges" | 
+/**  An agent turn is reserved or running for a specification in the checkout. */
+"AgentRunning";
 
 /**
  *  Token counts as the provider reported them for one scope; `None` is unavailable, never zero.

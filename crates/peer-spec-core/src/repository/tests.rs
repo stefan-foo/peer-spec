@@ -1405,3 +1405,82 @@ fn cancelling_a_hanging_fetch_interrupts_git_and_reports_leftover_locks() {
     assert!(lock.exists(), "lock files are reported, never deleted");
     drop(connection);
 }
+
+/// A person's branch and commit resolve to the ref whose tip is their commit, local first; a
+/// commit held without such a ref is checked out by name; a missing commit falls back to the
+/// tracking branch of that name. Nothing is fetched and invalid names find nothing.
+#[test]
+fn a_commit_source_prefers_the_ref_at_the_commit_and_never_guesses() {
+    let f = Fixture::new();
+    let remote = f.base.join("remote.git");
+    git(
+        &f.base,
+        &[
+            "clone",
+            "--bare",
+            f.repo.to_str().unwrap(),
+            remote.to_str().unwrap(),
+        ],
+    );
+    git(
+        &f.repo,
+        &["remote", "add", "origin", remote.to_str().unwrap()],
+    );
+    git(&f.repo, &["fetch", "origin"]);
+    let main = git(&f.repo, &["rev-parse", "main"]);
+    let feature = git(&f.repo, &["rev-parse", "feature/review"]);
+    let source = |branch: Option<&str>, commit: &str| {
+        f.app()
+            .repository_commit_source(&f.project_id, branch, commit, &Cancellation::new())
+    };
+    let found = |reference: Option<&str>, at_commit: bool, present: bool| CommitSource {
+        reference: reference.map(Into::into),
+        reference_at_commit: at_commit,
+        commit_present: present,
+    };
+
+    assert_eq!(
+        source(Some("feature/review"), &feature).unwrap(),
+        found(Some("refs/heads/feature/review"), true, true)
+    );
+    // A stale local branch of that name gives way to the tracking branch at the commit.
+    git(&f.repo, &["branch", "-f", "feature/review", "main"]);
+    assert_eq!(
+        source(Some("feature/review"), &feature).unwrap(),
+        found(Some("refs/remotes/origin/feature/review"), true, true)
+    );
+    // A commit this repository holds but no ref of that name points at is checked out by name.
+    assert_eq!(
+        source(Some("unpushed"), &main).unwrap(),
+        found(None, false, true)
+    );
+    assert_eq!(source(None, &main).unwrap(), found(None, false, true));
+    // A commit missing here: the branch as the remote has it, else nothing.
+    let missing = "f".repeat(40);
+    assert_eq!(
+        source(Some("feature/review"), &missing).unwrap(),
+        found(Some("refs/remotes/origin/feature/review"), false, false)
+    );
+    assert_eq!(
+        source(Some("unpushed"), &missing).unwrap(),
+        found(None, false, false)
+    );
+    // A name another device sent that is not a branch name finds no ref; only full commit
+    // names count.
+    for invalid in ["-x", "a..b", "x*", "main@{1}", "HEAD"] {
+        assert_eq!(
+            source(Some(invalid), &missing).unwrap(),
+            found(None, false, false),
+            "{invalid}"
+        );
+    }
+    for commit in ["HEAD", "main", &main[..7], "--all"] {
+        assert!(
+            matches!(
+                source(Some("main"), commit),
+                Err(WorkbenchError::InvalidInput(_))
+            ),
+            "{commit}"
+        );
+    }
+}
