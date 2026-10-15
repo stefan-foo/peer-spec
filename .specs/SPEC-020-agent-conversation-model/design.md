@@ -4,6 +4,13 @@ Short on purpose. [Requirements](requirements.md) decide behaviour; this file li
 worker must verify before editing. Facts below come from `docs/features/discussions.md`,
 `docs/features/collaboration.md` and a quick read of the code; check them in the source first.
 
+## Visual reference
+
+[design/proposal.html](design/proposal.html) holds the mockups (Package 1 panels 1a to 1i: composer states, key
+hints, request card, receipt card, review page). It is a static prototype with approximate sizes and colours taken
+from `desktop/src/theme/tokens.css`; match the real app's components and measure against the running UI, not the
+mockup. Decisions made after it was exported are in requirements.md and win.
+
 ## Where the work lands
 
 | Area | Files (start points) | Change |
