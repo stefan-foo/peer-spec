@@ -83,8 +83,8 @@ Paused, Sharing ended), the avatar row, **Reconnect** while the link is paused o
 and **Leave**. A Viewer reads: the composers and the new-discussion controls are replaced by a
 short note.
 
-**Discussions.** A message shows its author: `You`, `‹Name›`, `‹Agent›` for your own agent
-(Codex, Claude Code) and `‹Agent› · ‹Name›'s agent` for another person's. In a joined
+**Discussions.** A message shows its author: `You`, `‹Name›`, `Agent` for your own agent and
+`‹Name›'s agent` for another person's. In a joined
 specification a message shows **Sending…** until the host confirms it and **Not sent** if the host
 refused it; **Retry** under the messages sends your own refused message again. When the host only
 could not store it right now (for example its storage was unavailable), the message stays
@@ -134,6 +134,33 @@ Validation of the settings switch: `pwsh scripts/test-core.ps1 -p peer-spec-core
 wire`; `pwsh scripts/test-core.ps1 -p peer-spec-core --test baseline_store`; in `desktop/`,
 `npx vitest run src/features/settings`, `npm run typecheck`, `npm run lint`. Native Swift Settings
 adoption and real app visual checks are tracked in SPEC-008's mac-session record, section 35.
+
+## Join requests, joining and presence (desktop)
+
+**Join requests.** A pending request shows on the Share button as a count badge in the accent
+tint; its tooltip reads `‹Name› is asking to join` (or `‹Name› and n others`). The main part of the
+split button opens the people popover, which lists the requests, the people with their role and
+open file, and **Copy invite link**. A Secured request shows its code in the popover, and
+**Admit** is enabled once that code is on screen. Each request raises one toast, with **Review**
+(opens the popover) and **Close**; it leaves with the request or after 12 seconds. While the
+window is not focused, a new request requests taskbar attention. A specification you are not
+viewing gets a dot on its navigator row, and Home lists the request under **Needs you**.
+
+**Joining.** The Join dialog lists nearby shares first, then the invite link, then **Your name**;
+it searches for nearby shares only while it is open. Closing the dialog during a join keeps the
+join running: the title bar shows a chip that reads `Connecting to ‹Host›…`, then
+`Waiting for ‹Host› to admit you · ‹code›`, with **Cancel**. A failed join stays in the chip until
+**Dismiss**.
+
+**Presence.** The avatar row, the Share dialog, the people popover and a discussion's participants
+show who is connected and which file each person has open. Presence is read from memory and
+updates when it changes; an open file may take about a second to appear. A peer that vanishes
+without leaving disappears within about 6 seconds, and one that leaves or disconnects disappears
+at once.
+
+Validation: from `desktop/`, `npx vitest run src/features/collaboration src/features/home`;
+`pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- collaboration::`; on screen, after
+`pwsh scripts/run-desktop.ps1 -BuildOnly`, `node scripts/e2e/run.mjs share share-join`.
 
 ## Native macOS settings
 
