@@ -1,12 +1,14 @@
 // Links in a document: document links open the document (and reveal its heading), a heading link
-// scrolls within the document, web links go to the host, a link to a file outside the specification
-// is a link the core resolves, and every link has a menu (right click, Shift+F10).
+// scrolls within the document, web links go to the host, a link that leaves the specification folder
+// is resolved by the core (a document of another specification opens in the reader, any other file
+// goes to the host's external opening), and every link has a menu (right click, Shift+F10).
 //
 // The host's effects are not launched: the page's Tauri invoke is wrapped so that the commands that
-// would start another application (`open_external_link`, `open_document_externally`) are recorded
-// and answered with null. What reaches them is the proof; no browser or editor starts.
+// would start another application (`open_external_link`, `open_document_externally`, and, once the
+// other specification's link was followed, `open_reference`) are recorded and answered with null.
+// What reaches them is the proof; no browser or editor starts.
 
-import { appendFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { StepFailure } from "../window.mjs";
@@ -20,6 +22,8 @@ const SCROLLER = "main.reader .content-surface-scroller";
 const MENU = '[role="menu"]';
 const WEB_LINK = "https://example.com/peer-spec";
 const OUTSIDE_FILE = "../../README.md";
+const OTHER_SPECIFICATION = "E2E-002-linked-fixture";
+const OTHER_DOCUMENT = `../${OTHER_SPECIFICATION}/requirements.md`;
 
 /** Appended to the run's copy of requirements.md; the fixture in the repository stays as it is. */
 const LINKS_SECTION = `
@@ -29,6 +33,7 @@ const LINKS_SECTION = `
 - [Back to the requirements](#requirements)
 - [Peer Spec site](${WEB_LINK})
 - [Project readme](${OUTSIDE_FILE})
+- [Linked specification](${OTHER_DOCUMENT})
 `;
 
 /** Chooses the Light or Dark appearance in Settings > General, then returns to the reader. */
@@ -138,6 +143,8 @@ async function rightClickLink(window, selector) {
 /** Tauri's isolation frame: every invoke passes through it as plain text before it is encrypted. */
 const ISOLATION_FRAME = "iframe#__tauri_isolation__";
 const EXTERNAL_COMMANDS = ["open_external_link", "open_document_externally"];
+/** The stubbed `open_reference` answer: a file the host would open in an editor; nothing starts. */
+const STUB_REFERENCE_TARGET = { OpenInEditor: { path: "README.md", line: 1 } };
 
 /**
  * Keeps the commands that start another application from running and records what they were sent.
@@ -145,14 +152,16 @@ const EXTERNAL_COMMANDS = ["open_external_link", "open_document_externally"];
  * their IPC requests with null, and the isolation frame, which receives each invoke before it
  * encrypts it, records the command and its arguments.
  */
-async function stubExternalCommands(window) {
-  const commands = JSON.stringify(EXTERNAL_COMMANDS);
+async function stubExternalCommands(window, names = EXTERNAL_COMMANDS) {
+  const commands = JSON.stringify(names);
   const stubbed = await window.evaluate(`(() => {
     const original = window.fetch;
     const wrapper = function (input, init) {
       const url = String(input instanceof Request ? input.url : input);
       if (${commands}.some((command) => url === "http://ipc.localhost/" + command)) {
-        return Promise.resolve(new Response("null", { status: 200, headers: { "Content-Type": "application/json", "Tauri-Response": "ok" } }));
+        // open_reference answers a typed target (the reader reads it); the others' answers are not read.
+        const body = url.endsWith("/open_reference") ? ${JSON.stringify(JSON.stringify(STUB_REFERENCE_TARGET))} : "null";
+        return Promise.resolve(new Response(body, { status: 200, headers: { "Content-Type": "application/json", "Tauri-Response": "ok" } }));
       }
       return original.apply(this, arguments);
     };
@@ -160,7 +169,7 @@ async function stubExternalCommands(window) {
     return window.fetch === wrapper;
   })()`);
   const recording = await window.evaluateInFrame(ISOLATION_FRAME, `(() => {
-    window.__e2eInvocations = [];
+    window.__e2eInvocations ??= [];
     window.addEventListener("message", (event) => {
       const message = event.data;
       if (message !== null && typeof message === "object" && ${commands}.includes(message.cmd)) {
@@ -181,6 +190,9 @@ export async function run(app) {
   // Short enough that the fixture overflows, so a heading link has somewhere to scroll.
   await window.send("Emulation.setDeviceMetricsOverride", { width: 1200, height: 460, deviceScaleFactor: 1, mobile: false });
   appendFileSync(join(app.projectDirectory, ".specs", "E2E-001-reading-fixture", "requirements.md"), LINKS_SECTION);
+  // A second specification of the project, which the requirements link to across the folder.
+  mkdirSync(join(app.projectDirectory, ".specs", OTHER_SPECIFICATION), { recursive: true });
+  writeFileSync(join(app.projectDirectory, ".specs", OTHER_SPECIFICATION, "requirements.md"), "# E2E-002 Linked fixture\n\nA second specification.\n");
   await addFixtureProject(app);
   await openFixtureDocument(window, "requirements.md", "E2E-001 Reading fixture");
   await setAppearance(window, "Light");
@@ -272,6 +284,26 @@ export async function run(app) {
   await rightClickLink(window, outside);
   await expectMenu(window, ["Open", "Open in external app"], "a link to a file outside the specification");
   await closeMenu(window, "a link to a file outside the specification");
+
+  // 6a. A link to a document of another specification leaves the folder, and the core resolves it to
+  // that specification's document, which opens in the reader; nothing external starts.
+  await clickLink(window, `a[data-ps-citation="${OTHER_DOCUMENT}"]`);
+  await window.waitUntil("the linked specification's document to open in the reader", () =>
+    window.evaluateInFrame(READER_FRAME, `document.querySelector("h1")?.textContent.includes("E2E-002 Linked fixture") ?? false`),
+  { timeout: 20_000 });
+  await window.screenshot("09-other-specification-document");
+  if ((await invocations(window)).length !== 2) throw new StepFailure("Following the other specification's link started something external.");
+  await openFixtureDocument(window, "requirements.md", "E2E-001 Reading fixture");
+
+  // 6b. Any other file outside the specification goes to the host's resolution and external opening
+  // (open_reference), answered here without launching an application.
+  await stubExternalCommands(window, ["open_reference"]);
+  await clickLink(window, outside);
+  await window.waitUntil("the outside file link to reach the host", async () => (await invocations(window)).length === 3);
+  const [, , reference] = await invocations(window);
+  if (reference.command !== "open_reference" || reference.args.reference !== `${OUTSIDE_FILE}#L1`) {
+    throw new StepFailure(`Clicking the link to ${OUTSIDE_FILE} sent ${JSON.stringify(reference)}.`);
+  }
 
   // The menu in Dark.
   await setAppearance(window, "Dark");
