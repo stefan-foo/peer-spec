@@ -105,6 +105,13 @@ No event bus, no new framework, and no new dependency (Q6–Q8 defaults).
   everyone including Jana, highlighted for her). The codec lives
   in a core module beside `skill_mentions.rs` (shared with §10 if that keeps one owner of link formats). No fallback
   for older app versions (D7).
+- Token identity (decided 2026-10-15 during T6): the `<person id>` in a token is the person's key pin, the identity
+  that is the same on every device. Device-local person ids (`self`, local UUIDs) never appear in message text,
+  because message text replicates byte for byte and is never rewritten. The core codec maps pin ↔ local person when
+  encoding and decoding. In a specification that was never shared, the device's own pin is used.
+- Transcript tokens need a renderer element: `render_message` today turns non-citation links into plain spans, so the
+  core renders a token as an element carrying the pin and kind through a renderer-protocol attribute
+  (`renderer_protocol.rs`, regenerated `renderer/protocol.json`), and the renderer draws the per-reader label.
 - The agent token is presentation only: whether the agent runs comes from the tag state at submission, never from
   parsing the text. A person token notifies that person and runs nothing.
 - Defaults:
