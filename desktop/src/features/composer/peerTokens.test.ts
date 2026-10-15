@@ -34,14 +34,16 @@ describe("the token codec", () => {
 describe("labels per reader (SCN-368)", () => {
   it("reads your own agent as @agent and another person's as @‹Name›'s agent", () => {
     // On Alex's device his own person is `self`.
-    const peopleOnAlexDevice = new Map<string, PersonRef>([["p-jana", { id: "p-jana", label: "Jana", is_self: false }]]);
+    const peopleOnAlexDevice = new Map<string, PersonRef>([
+      ["p-jana", { id: "p-jana", label: "Jana", is_self: false, pin: "pin-p-jana" }],
+    ]);
     expect(peerTokenLabel({ kind: "agent", personId: "self" }, peopleOnAlexDevice)).toBe("@agent");
     expect(peerTokenLabel({ kind: "person", personId: "p-jana" }, peopleOnAlexDevice)).toBe("@Jana");
 
     // On Jana's device Alex is a remote person and she is `self`.
     const janas = new Map<string, PersonRef>([
-      ["p-alex", { id: "p-alex", label: "Alex", is_self: false }],
-      ["self", { id: "self", label: "", is_self: true }],
+      ["p-alex", { id: "p-alex", label: "Alex", is_self: false, pin: "pin-p-alex" }],
+      ["self", { id: "self", label: "", is_self: true, pin: null }],
     ]);
     expect(peerTokenLabel({ kind: "agent", personId: "p-alex" }, janas)).toBe("@Alex's agent");
     // Her own person has no stored name: the words she was tagged with stand, highlighted for her.

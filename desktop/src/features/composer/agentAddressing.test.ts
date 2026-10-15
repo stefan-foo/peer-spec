@@ -17,7 +17,7 @@ import { addressingSource, commandSource } from "./completion";
 import { type Projection, editProjectionAt, sourceOf } from "./mentionProjection";
 import { findCompletionToken } from "./skillToken";
 
-const jana: PersonRef = { id: "p-jana", label: "Jana", is_self: false };
+const jana: PersonRef = { id: "p-jana", label: "Jana", is_self: false, pin: "pin-p-jana" };
 const plain = (text: string): Projection => ({ text, mentions: [] });
 const untagged = (text: string): Addressed => ({
   projection: plain(text),
@@ -39,7 +39,7 @@ function backspace(state: Addressed, caret: number): Addressed {
 
 describe("the @ list (SCN-363)", () => {
   it("lists your agent first and the people of a shared discussion, filtered by what was typed", () => {
-    const source = addressingSource([jana, { id: "self", label: "", is_self: true }], false);
+    const source = addressingSource([jana, { id: "self", label: "", is_self: true, pin: null }], false);
     expect(source.items("")).toEqual([{ kind: "agent" }, { kind: "person", person: jana }]);
     expect(source.items("a")).toEqual([{ kind: "agent" }]);
     expect(source.items("ja")).toEqual([{ kind: "person", person: jana }]);
