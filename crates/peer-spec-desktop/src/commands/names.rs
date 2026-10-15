@@ -69,6 +69,7 @@ pub const COMMANDS: &[&str] = &[
     "read_document",
     "set_open_documents",
     "open_document_externally",
+    "open_external_link",
     "describe_image",
     "check_frame_message",
     "storage_usage",

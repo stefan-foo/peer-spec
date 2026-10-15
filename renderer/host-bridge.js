@@ -2,7 +2,8 @@
 
 // The renderer's only contact with its host. Every host supplies, before the renderer loads:
 //   window.peerSpecProtocol  the content of protocol.json (generated from the Rust constants);
-//   window.peerSpecHost      { post(name, payload), assetURL(ref), documentURL(ref), citationURL(ref) }, and
+//   window.peerSpecHost      { post(name, payload), assetURL(ref), documentURL(ref), citationURL(ref),
+//                            externalURL(ref) }, and
 //                            optionally viewport, when the host owns scrolling and sizes the frame to the
 //                            document: { offset() -> { x, y }, height(), scrollTo(x, y) } in document CSS
 //                            pixels (hosts/tauri.js). Without it the window scrolls the document.
@@ -44,10 +45,10 @@
     return true;
   };
 
-  const resolverNames = { asset: "assetURL", document: "documentURL", citation: "citationURL" };
+  const resolverNames = { asset: "assetURL", document: "documentURL", citation: "citationURL", external: "externalURL" };
 
   // Maps a scheme-neutral reference to the URL the host serves it from, or null (after a console error)
-  // when the host cannot. `kind` is "asset", "document" or "citation".
+  // when the host cannot. `kind` is "asset", "document", "citation" or "external".
   window.peerSpecHostURL = function (kind, reference) {
     const name = resolverNames[kind];
     const host = window.peerSpecHost;
