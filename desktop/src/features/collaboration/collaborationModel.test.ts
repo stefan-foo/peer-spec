@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { ReplicaStatus, ShareRequest, ShareStatus } from "../../generated/bindings";
 import {
+  type AvatarEntry,
   avatarTooltip,
   canAdmit,
   canComment,
@@ -68,25 +69,34 @@ describe("the avatar row", () => {
   });
 
   it("shows the host alone as themselves, and otherwise only the people with access", () => {
-    const alone = hostAvatars(share({ people: [] }), "Alex");
+    const alone = hostAvatars(share({ people: [] }), "Alex", null);
     expect(alone.map((entry) => [entry.name, entry.isSelf])).toEqual([["Alex", true]]);
-    expect(hostAvatars(share({ people: [] }), null)[0]?.name).toBe("You");
+    expect(hostAvatars(share({ people: [] }), null, null)[0]?.name).toBe("You");
   });
 
-  it("lists the people with access with their connection", () => {
+  it("takes who is connected and the file they view from presence, not from the share (REQ-118.6)", () => {
     const entries = hostAvatars(
       share({
         people: [
-          { pin: "p1", label: "Anna", role: "editor", connected: true },
-          { pin: "p2", label: "Ben", role: "viewer", connected: false },
+          // The share's own flag is stale since presence has its own notice.
+          { pin: "p1", label: "Anna", role: "editor", connected: false },
+          { pin: "p2", label: "Ben", role: "viewer", connected: true },
         ],
       }),
       "Alex",
+      {
+        version: 3,
+        people: [
+          { pin: "host", is_self: true, is_host: true, open_file: "requirements.md", repository: null },
+          { pin: "p1", is_self: false, is_host: false, open_file: "design.md", repository: null },
+        ],
+      },
     );
-    expect(entries.map((entry) => [entry.name, entry.connected])).toEqual([
-      ["Anna", true],
-      ["Ben", false],
+    expect(entries.map((entry) => [entry.name, entry.connected, entry.openFile])).toEqual([
+      ["Anna", true, "design.md"],
+      ["Ben", false, null],
     ]);
+    expect(avatarTooltip(entries[0] as AvatarEntry)).toBe("Anna · viewing design.md");
   });
 
   it("shows a guest the people the core lists, themselves as You", () => {
@@ -106,9 +116,20 @@ describe("the avatar row", () => {
         },
       ],
     } as ReplicaStatus;
-    expect(guestAvatars(replica).map((entry) => [entry.name, entry.isSelf])).toEqual([
-      ["Alex", false],
-      ["You", true],
+    expect(guestAvatars(replica, null).map((entry) => [entry.name, entry.isSelf, entry.connected])).toEqual([
+      ["Alex", false, false],
+      ["You", true, false],
+    ]);
+    const present = guestAvatars(replica, {
+      version: 1,
+      people: [
+        { pin: "h".repeat(64), is_self: false, is_host: true, open_file: "design.md", repository: null },
+        { pin: "s".repeat(64), is_self: true, is_host: false, open_file: null, repository: null },
+      ],
+    });
+    expect(present.map((entry) => [entry.connected, entry.openFile])).toEqual([
+      [true, "design.md"],
+      [true, null],
     ]);
   });
 });

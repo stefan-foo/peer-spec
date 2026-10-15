@@ -1,26 +1,8 @@
-import { type ReactElement, useCallback, useState } from "react";
+import { type ReactElement, useState } from "react";
 
 import { Button, InfoButton, InlineNotice, ModalDialog, PopUpButton, Switch } from "../../components";
-import type {
-  GeneralAccess,
-  JoinMode,
-  MemberRole,
-  SharePerson,
-  ShareRequest,
-  ShareStatus,
-} from "../../generated/bindings";
-import {
-  admitShareRequest,
-  createShareInvitation,
-  declineShareRequest,
-  resumeSharing,
-  setShareAccess,
-  setShareOptions,
-  shareSpecification,
-  showShareCode,
-  stopSharing,
-} from "../../ipc/collaboration";
-import { describeFailure } from "../../ipc/host";
+import type { GeneralAccess, JoinMode, ShareStatus } from "../../generated/bindings";
+import { resumeSharing, setShareOptions, shareSpecification, stopSharing } from "../../ipc/collaboration";
 import {
   generalAccessOptions,
   joinModeExplanation,
@@ -29,6 +11,8 @@ import {
   usableName,
 } from "./collaborationModel";
 import { PeopleWithAccess, PendingRequests } from "./ShareSections";
+import { type InviteCopy, type ShareActions, useShareActions } from "./useShareActions";
+import { usePresence } from "./usePresence";
 import { useDisplayName, useSharing } from "./useSharing";
 
 import "./collaboration.css";
@@ -57,27 +41,8 @@ export function ShareDialog({
   const displayName = useDisplayName();
   const share = sharing?.share ?? null;
   const stage = shareStage(share);
-  const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
-
-  // One core action at a time; the share is read again after it, and a failure stays visible.
-  const run = useCallback(
-    async (action: () => Promise<unknown>): Promise<boolean> => {
-      setBusy(true);
-      setFailure(null);
-      try {
-        await action();
-        reload();
-        return true;
-      } catch (error: unknown) {
-        setFailure(describeFailure(error));
-        return false;
-      } finally {
-        setBusy(false);
-      }
-    },
-    [reload],
-  );
+  const actions = useShareActions(specification.id, reload);
+  const { busy, failure, run } = actions;
 
   return (
     <ModalDialog
@@ -108,8 +73,7 @@ export function ShareDialog({
             specificationId={specification.id}
             share={share}
             hostName={displayName.saved ?? "You"}
-            busy={busy}
-            run={run}
+            actions={actions}
             onClose={onClose}
           />
         )}
@@ -315,51 +279,22 @@ function ActiveShare({
   specificationId,
   share,
   hostName,
-  busy,
-  run,
+  actions,
   onClose,
 }: {
   specificationId: string;
   share: ShareStatus;
   hostName: string;
-  busy: boolean;
-  run: Run;
+  actions: ShareActions;
   onClose: () => void;
 }): ReactElement {
+  const { busy, run } = actions;
+  const presence = usePresence(specificationId);
   const [confirmingStop, setConfirmingStop] = useState(false);
-  const [copied, setCopied] = useState<"copied" | "failed" | null>(null);
-
-  const changeRole = (person: SharePerson, role: MemberRole) => {
-    void run(() => setShareAccess(specificationId, person.pin, role));
-  };
-  const remove = (person: SharePerson) => {
-    void run(() => setShareAccess(specificationId, person.pin, null));
-  };
-  const showCode = async (request: ShareRequest): Promise<string | null> => {
-    let code: string | null = null;
-    await run(async () => {
-      code = await showShareCode(specificationId, request.request);
-    });
-    return code;
-  };
-  const admit = (request: ShareRequest, role: MemberRole) => {
-    void run(() => admitShareRequest(specificationId, request.request, role));
-  };
-  const decline = (request: ShareRequest) => {
-    void run(() => declineShareRequest(specificationId, request.request));
-  };
+  const [copied, setCopied] = useState<InviteCopy | null>(null);
   const copyInvite = () => {
     setCopied(null);
-    void run(async () => {
-      const link = await createShareInvitation(specificationId);
-      try {
-        await navigator.clipboard.writeText(link);
-        setCopied("copied");
-      } catch {
-        // The link stays selectable in its field below.
-        setCopied("failed");
-      }
-    });
+    void actions.copyInvite().then(setCopied);
   };
 
   return (
@@ -368,16 +303,17 @@ function ActiveShare({
         hostName={hostName}
         hostConnected
         people={share.people}
+        presence={presence}
         busy={busy}
-        onRole={changeRole}
-        onRemove={remove}
+        onRole={actions.changeRole}
+        onRemove={actions.remove}
       />
       <PendingRequests
         requests={share.pending}
         busy={busy}
-        onShowCode={showCode}
-        onAdmit={admit}
-        onDecline={decline}
+        onShowCode={actions.showCode}
+        onAdmit={actions.admit}
+        onDecline={actions.decline}
       />
       <section className="share-section" aria-labelledby="share-access-title">
         <h3 id="share-access-title" className="share-section-title">
