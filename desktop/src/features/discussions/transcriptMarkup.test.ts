@@ -297,3 +297,48 @@ describe("messageTimes", () => {
     expect(messageTimes("not a date", now)).toEqual({ short: "", full: "" });
   });
 });
+
+describe("markers of messages to an agent (SPEC-018 §4.4)", () => {
+  const jana = { id: "p-jana", label: "Jana", is_self: false };
+  const now = new Date("2026-10-05T12:00:00.000Z");
+
+  it("starts your own message to your agent with its label, and a plain message with none (SCN-346)", () => {
+    const markup = transcriptMarkup(
+      [message({}), message({ id: "m2", ordinal: 2 }), message({ id: "m3", ordinal: 3, person: jana })],
+      now,
+      new Map(),
+      new Map(),
+      null,
+      {
+        addressed: new Map([
+          ["m1", "ask"],
+          ["m2", "edit"],
+          // Others' labels need the intent on the wire (T8); none shows yet.
+          ["m3", "ask"],
+        ]),
+        waiting: null,
+      },
+    );
+    expect(markup).toContain(
+      '<div class="discussion-bubble"><p class="discussion-addressed">Asked agent</p><header',
+    );
+    expect(markup).toContain('<p class="discussion-addressed">Edit by agent</p>');
+    expect(markup.match(/discussion-addressed/g)).toHaveLength(2);
+    expect(transcriptMarkup([message({})], now)).not.toContain("discussion-addressed");
+  });
+
+  it("shows the waiting line where the answer will appear while your agent works (SCN-370)", () => {
+    const markup = transcriptMarkup([message({})], now, new Map(), new Map(), null, {
+      addressed: new Map(),
+      waiting: { elapsed: "0:12" },
+    });
+    expect(
+      markup.endsWith('<p class="discussion-waiting" role="status">The agent is working… 0:12</p></section>'),
+    ).toBe(true);
+    const unreported = transcriptMarkup([message({})], now, new Map(), new Map(), null, {
+      addressed: new Map(),
+      waiting: { elapsed: null },
+    });
+    expect(unreported).toContain(">The agent is working…</p>");
+  });
+});

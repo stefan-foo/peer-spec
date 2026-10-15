@@ -12,6 +12,7 @@ import type {
 } from "../../generated/bindings";
 import { CommandError } from "../../ipc/host";
 import { type ComposerApi, ComposerSession } from "./composerSession";
+import { editProjection } from "./mentionProjection";
 
 const draft: Draft = {
   composer_preferences: { mode: "ask", model: null, automatically_apply_edits: null },
@@ -341,5 +342,105 @@ describe("diagram repair composer", () => {
     expect(session.getProjection().text).toBe("My draft");
     const posted = await readySession(fakeApi());
     expect(posted.prepareDiagramRepair("Error", model)).toBe(false);
+  });
+});
+
+describe("the agent tag", () => {
+  /** A posted discussion with no turn running; records each submission and clears the draft after it. */
+  async function postingSession(start: Draft = draft) {
+    const host = fakeApi();
+    const submitted: SubmitRequest[] = [];
+    const bodies: string[] = [];
+    let saved = start;
+    host.api.saveDraft = (_id, expected, title, body) => {
+      bodies.push(body);
+      saved = { ...saved, revision: expected + 1, title, body };
+      return Promise.resolve(saved);
+    };
+    host.api.saveComposerPreferences = () => Promise.resolve(null);
+    host.api.readDraft = () => Promise.resolve({ ...saved, revision: saved.revision + 1, body: "" });
+    host.api.composerStateForDraft = () => Promise.resolve(state);
+    host.api.submitAndAct = (request) => {
+      submitted.push(request);
+      return Promise.resolve({
+        submission_id: request.submission_id,
+        draft_id: request.draft_id,
+        draft_revision: request.draft_revision,
+        conversation_id: "c1",
+        message_id: "m2",
+        action: { TurnStarted: { run_id: "r2" } },
+      });
+    };
+    let counter = 0;
+    const session = new ComposerSession(
+      start,
+      { api: host.api, newId: () => `id-${String((counter += 1))}`, later: () => () => undefined },
+      { Specification: { specification_id: "s1" } },
+    );
+    await session.load();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return { session, submitted, bodies };
+  }
+
+  it("starts a new message in a spec that is not shared tagged with Ask, and sends it as Ask (SCN-343)", async () => {
+    const fresh: Draft = {
+      ...draft,
+      conversation_id: null,
+      composer_preferences: { mode: "comment", model: null },
+    };
+    const { session, submitted } = await postingSession(fresh);
+    session.startWithDefault("solo");
+    expect(session.tag).toEqual({ tagged: true, action: "ask" });
+    session.setProjection({ text: "What changed?", mentions: [] });
+    await session.submit();
+    expect(submitted[0]).toMatchObject({ mode: "Ask" });
+  });
+
+  it("leaves a new message in a shared discussion untagged, and applies the default once", async () => {
+    const fresh: Draft = {
+      ...draft,
+      conversation_id: null,
+      composer_preferences: { mode: "comment", model: null },
+    };
+    const { session } = await postingSession(fresh);
+    session.startWithDefault("shared");
+    expect(session.tag.tagged).toBe(false);
+    session.startWithDefault("solo");
+    expect(session.tag.tagged).toBe(false);
+  });
+
+  it("keeps the tag on for the follow-up and sends a removed tag as a plain message (SCN-344)", async () => {
+    const { session, submitted } = await postingSession();
+    session.setProjection({ text: "Why?", mentions: [] });
+    await session.submit();
+    expect(session.tag).toEqual({ tagged: true, action: "ask" });
+    session.setProjection({ text: "And this?", mentions: [] });
+    await session.submit();
+    session.address((current) => ({ ...current, tag: { ...current.tag, tagged: false } }));
+    session.setProjection({ text: "Jana, agreed.", mentions: [] });
+    await session.submit();
+    expect(submitted.map((request) => request.mode)).toEqual(["Ask", "Ask", "Post"]);
+    expect(submitted[2]?.choice).toBeNull();
+  });
+
+  it("turns a typed /edit into an Edit turn whose text starts with the agent token (SCN-345)", async () => {
+    const { session, submitted } = await postingSession();
+    session.setProjection({ text: "/edit ", mentions: [] });
+    session.setProjection(
+      editProjection(session.getProjection(), `${session.getProjection().text}tighten REQ-012`),
+    );
+    expect(session.getProjection().text).toBe("@agent tighten REQ-012");
+    await session.submit();
+    expect(submitted[0]).toMatchObject({ mode: "Agent" });
+    expect(session.getSnapshot().draft.body).toBe("");
+  });
+
+  it("leads the message that brings your agent in with its token, once (SCN-369)", async () => {
+    const { session, bodies } = await postingSession();
+    session.setProjection({ text: "What changed?", mentions: [] });
+    await session.submit("default", true);
+    session.setProjection({ text: "And then?", mentions: [] });
+    await session.submit("default", false);
+    expect(bodies).toEqual(["[@agent](peer-agent:self) What changed?", "And then?"]);
   });
 });

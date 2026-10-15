@@ -5,6 +5,7 @@ import { initials } from "../collaboration/collaborationModel";
 import { personColorOf } from "../collaboration/personColor";
 import { authorLabel } from "./discussionModel";
 import { type WorkLineModel, workLineModel } from "../agent/workLineModel";
+import type { AddressedMessages, AgentAction } from "../composer/agentTag";
 
 /**
  * The markup of a discussion transcript for the content surface (design §7.3: all messages of a
@@ -126,6 +127,29 @@ function continuesRun(message: Message, previous: Message | undefined): boolean 
   return gap >= 0 && gap <= runGroupMinutes * 60_000;
 }
 
+/**
+ * What the transcript marks about messages to an agent (SPEC-018 design §4.4, REQ-114.7).
+ * `addressed` names your own messages that went to your agent and how; the core does not report it
+ * yet (`addressed` on messages), so until it does the map is empty and no label shows. `waiting` is
+ * your agent's turn in progress that has not answered yet, with its reported working time.
+ */
+export interface TranscriptMarkers {
+  addressed: AddressedMessages;
+  waiting: { elapsed: string | null } | null;
+}
+
+const noMarkers: TranscriptMarkers = { addressed: new Map(), waiting: null };
+
+/** The label at the top of your own message to your agent (D8): "Asked agent" or "Edit by agent". */
+export function addressedLabel(action: AgentAction): string {
+  return action === "ask" ? "Asked agent" : "Edit by agent";
+}
+
+/** The line where your agent's answer will appear while its turn works (REQ-114.7). */
+export function waitingText(elapsed: string | null): string {
+  return elapsed === null ? "The agent is working…" : `The agent is working… ${elapsed}`;
+}
+
 /** The glyph of an agent's square avatar. */
 const agentGlyph = "›_";
 
@@ -136,6 +160,7 @@ function messageMarkup(
   sharedPins: ReadonlyMap<string, string> | null,
   work: ReadonlyMap<string, WorkLineModel>,
   spanIndex: number | undefined,
+  addressed: AgentAction | undefined,
 ): string {
   const agent = message.author !== "LocalHuman";
   const own = message.person.is_self;
@@ -164,18 +189,23 @@ function messageMarkup(
     `<header title="${escapeText(authorTitle)}">${agent ? avatar : ""}<strong>${escapeText(author)}</strong>` +
     (model === null ? "" : `<span class="discussion-message-meta">${escapeText(model)}</span>`) +
     `${syncMarkup}</header>`;
+  // Others' labels need the intent on the wire (T8); your own come from `addressed`.
+  const label =
+    agent || !own || addressed === undefined
+      ? ""
+      : `<p class="discussion-addressed">${escapeText(addressedLabel(addressed))}</p>`;
   const time = `<span class="discussion-message-time" title="${escapeText(times.full)}">${escapeText(times.short)}</span>`;
   const body = `<div class="discussion-message-body">${agent ? workedMarkup(work.get(message.id) ?? workLineModel(null, null, now.getTime()), own) : ""}${message.html}</div>`;
   const open = `<article class="${classes.join(" ")}" tabindex="0"${spanIndex === undefined ? "" : ` data-ps-source="${String(spanIndex)}"`}>`;
   // Agent answers are unboxed with the avatar leading the header; people's messages are bubbles with the avatar beside.
-  return `${open}${agent ? "" : avatar}<div class="discussion-bubble">${header}${body}</div>${time}</article>`;
+  return `${open}${agent ? "" : avatar}<div class="discussion-bubble">${label}${header}${body}</div>${time}</article>`;
 }
 
 /**
  * The transcript of `messages` in their given (submission) order; `now` decides which messages are
  * from today or yesterday (see {@link messageTimes}). `sharedPins` is `null` when the specification
  * is not shared; otherwise it maps person identifiers to key pins for the person colours (see
- * {@link personColorOf}).
+ * {@link personColorOf}). `markers` adds the labels of messages to an agent and the waiting line.
  */
 export function transcriptMarkup(
   messages: ReadonlyArray<Message>,
@@ -183,11 +213,24 @@ export function transcriptMarkup(
   work: ReadonlyMap<string, WorkLineModel> = new Map(),
   messageSpans: ReadonlyMap<string, number> = new Map(),
   sharedPins: ReadonlyMap<string, string> | null = null,
+  markers: TranscriptMarkers = noMarkers,
 ): string {
   const articles = messages
     .map((message, index) =>
-      messageMarkup(message, messages[index - 1], now, sharedPins, work, messageSpans.get(message.id)),
+      messageMarkup(
+        message,
+        messages[index - 1],
+        now,
+        sharedPins,
+        work,
+        messageSpans.get(message.id),
+        markers.addressed.get(message.id),
+      ),
     )
     .join("");
-  return `<section class="discussion-transcript">${articles}</section>`;
+  const waiting =
+    markers.waiting === null
+      ? ""
+      : `<p class="discussion-waiting" role="status">${escapeText(waitingText(markers.waiting.elapsed))}</p>`;
+  return `<section class="discussion-transcript">${articles}${waiting}</section>`;
 }
