@@ -56,6 +56,8 @@ function presentation(evidence: ProposalDetail = detail()): ProposalPresentation
     },
     files: [],
     may_contain_rejected: null,
+    overview: null,
+    may_decide: true,
   };
 }
 

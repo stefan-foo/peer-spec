@@ -61,6 +61,8 @@ const mina: ShareRequest = {
   needs_code: true,
   comparison_code: null,
   name_conflict: null,
+  arrived_at_ms: 1_000,
+  expired: false,
 };
 
 function sharingWith(share: ShareStatus): void {

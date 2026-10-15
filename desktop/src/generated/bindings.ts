@@ -2446,6 +2446,32 @@ export type ProposalOrigin =
 ({ reverted_proposal_id: string; actor_person_id: string }) & { publication?: never; run_id?: never };
 
 /**
+ *  What a change card shows of a proposal (SPEC-018 REQ-120): where its first change is, its
+ *  size and its first lines. The old name of a rename is not a file of its own here.
+ */
+export type ProposalOverview = {
+	/**  The first affected file; a rename by its new path. */
+	relative_path: string,
+	/**
+	 *  The headings above the first change of a modified Markdown file, outermost first. Empty
+	 *  for a change before the first heading, a whole-file change and source text.
+	 */
+	section: string[],
+	/**
+	 *  Lines added and removed over every file: a modified file's changed lines, every line of an
+	 *  added or deleted file; a rename changes none.
+	 */
+	added: number,
+	removed: number,
+	/**
+	 *  The first file's first rows, at most [`MAXIMUM_EXCERPT_ROWS`]: a modified file's removed
+	 *  and added rows, the first lines of an added (`Added`), deleted (`Removed`) or renamed
+	 *  (`Context`) file.
+	 */
+	excerpt: ProposalDiffRow[],
+};
+
+/**
  *  One proposal as the interface shows it: the retained or current evidence plus every derived
  *  rule, from one read.
  */
@@ -2464,6 +2490,13 @@ export type ProposalPresentation = {
 	 *  proposal's changes, which were rejected while the turn ran (SPEC-016 REQ-102.6).
 	 */
 	may_contain_rejected: string | null,
+	/**  The change card's file, section, counts and first lines; `None` without files. */
+	overview: ProposalOverview | null,
+	/**
+	 *  Whether this person may accept or reject it at all (SPEC-018 REQ-120.3): on a joined
+	 *  specification only an Editor. `decisions` says which decisions the evidence permits.
+	 */
+	may_decide: boolean,
 };
 
 /**
@@ -3068,6 +3101,13 @@ export type ShareRequest = {
 	comparison_code: string | null,
 	/**  A recorded person with the same name on another device: "Not the device you know as …". */
 	name_conflict: string | null,
+	/**  When the request arrived, in milliseconds since the Unix epoch (wall clock). */
+	arrived_at_ms: number,
+	/**
+	 *  The request expired: the guest was told, Admit and Decline are refused, and it leaves the
+	 *  list shortly (REQ-111.7).
+	 */
+	expired: boolean,
 };
 
 /**  Where a share stands. */

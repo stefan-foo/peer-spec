@@ -15,7 +15,9 @@
 //! operation, group digest, base revision and reviewed acceptance digest under the writer; the
 //! eligibility here only says what the displayed evidence permits, so a stale answer can enable a
 //! control whose command is then refused, never the other way round.
-use super::{ProposalDetail, ProposalFile, ProposalStatus, ProposalSummary, SourceOperationStatus};
+use super::{
+    EntryKind, ProposalDetail, ProposalFile, ProposalStatus, ProposalSummary, SourceOperationStatus,
+};
 use crate::{
     DocumentSnapshot, SourceSpan, Workbench, WorkbenchError,
     renderer_protocol::MAXIMUM_INLINE_SLOT_MARKUP_CHARACTERS,
@@ -25,6 +27,9 @@ use serde::Serialize;
 
 /// Most changed passages one file places inline; a larger proposal is reviewed as a whole.
 pub const MAXIMUM_INLINE_PASSAGES: usize = 64;
+
+/// Most rows a change card shows (SPEC-018 REQ-120.4); larger changes are reviewed in full.
+pub const MAXIMUM_EXCERPT_ROWS: usize = 6;
 
 /// Why a decision cannot be made from the displayed evidence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -217,6 +222,99 @@ pub struct ProposalFilePresentation {
     pub placement: InlinePlacement,
 }
 
+/// What a change card shows of a proposal (SPEC-018 REQ-120): where its first change is, its
+/// size and its first lines. The old name of a rename is not a file of its own here.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct ProposalOverview {
+    /// The first affected file; a rename by its new path.
+    pub relative_path: String,
+    /// The headings above the first change of a modified Markdown file, outermost first. Empty
+    /// for a change before the first heading, a whole-file change and source text.
+    pub section: Vec<String>,
+    /// Lines added and removed over every file: a modified file's changed lines, every line of an
+    /// added or deleted file; a rename changes none.
+    pub added: u64,
+    pub removed: u64,
+    /// The first file's first rows, at most [`MAXIMUM_EXCERPT_ROWS`]: a modified file's removed
+    /// and added rows, the first lines of an added (`Added`), deleted (`Removed`) or renamed
+    /// (`Context`) file.
+    pub excerpt: Vec<ProposalDiffRow>,
+}
+
+/// The change card of `files` (in proposal order); `None` without files.
+pub fn overview(files: &[ProposalFile]) -> Option<ProposalOverview> {
+    let renamed: std::collections::HashSet<&str> = files
+        .iter()
+        .filter_map(|file| file.renamed_from.as_deref())
+        .collect();
+    let shown: Vec<&ProposalFile> = files
+        .iter()
+        .filter(|file| {
+            !(file.kind == EntryKind::Deleted && renamed.contains(file.relative_path.as_str()))
+        })
+        .collect();
+    let first = *shown.first()?;
+    let (mut added, mut removed) = (0, 0);
+    for file in &shown {
+        for row in file_rows(file) {
+            match row.kind {
+                ProposalDiffRowKind::Added => added += 1,
+                ProposalDiffRowKind::Removed => removed += 1,
+                ProposalDiffRowKind::Context => {}
+            }
+        }
+    }
+    let excerpt = match first.kind {
+        EntryKind::Modified => file_rows(first)
+            .filter(|row| row.kind != ProposalDiffRowKind::Context)
+            .take(MAXIMUM_EXCERPT_ROWS)
+            .collect(),
+        EntryKind::Added | EntryKind::Deleted => {
+            whole_file_rows(first).take(MAXIMUM_EXCERPT_ROWS).collect()
+        }
+    };
+    let section = match (first.kind, &first.before_source, first.blocks.first()) {
+        (EntryKind::Modified, Some(before), Some(block))
+            if matches!(
+                crate::files::kind(&first.relative_path),
+                crate::DocumentKind::Markdown
+            ) =>
+        {
+            crate::reader::heading_path(before, block.before_start as usize)
+        }
+        _ => Vec::new(),
+    };
+    Some(ProposalOverview {
+        relative_path: first.relative_path.clone(),
+        section,
+        added,
+        removed,
+        excerpt,
+    })
+}
+
+/// Every row a file contributes to its counts: a modified file's block rows (each block holds all
+/// of its changed rows), every line of an added or deleted file, none of a rename.
+fn file_rows(file: &ProposalFile) -> Box<dyn Iterator<Item = ProposalDiffRow> + '_> {
+    match file.kind {
+        EntryKind::Modified => Box::new(file.blocks.iter().flat_map(|block| block.rows.clone())),
+        EntryKind::Added if file.renamed_from.is_some() => Box::new(std::iter::empty()),
+        EntryKind::Added | EntryKind::Deleted => Box::new(whole_file_rows(file)),
+    }
+}
+
+/// The lines of a whole-file change: an added file's after source, a deleted file's before
+/// source, and the unchanged bytes of a rename as context.
+fn whole_file_rows(file: &ProposalFile) -> impl Iterator<Item = ProposalDiffRow> + '_ {
+    let (source, kind) = match (file.kind, &file.renamed_from) {
+        (EntryKind::Added, Some(_)) => (&file.after_source, ProposalDiffRowKind::Context),
+        (EntryKind::Added, None) => (&file.after_source, ProposalDiffRowKind::Added),
+        _ => (&file.before_source, ProposalDiffRowKind::Removed),
+    };
+    crate::source_diff::whole_file_rows(source.as_deref().unwrap_or_default(), kind)
+}
+
 /// One proposal as the interface shows it: the retained or current evidence plus every derived
 /// rule, from one read.
 #[derive(Clone, Debug, Serialize)]
@@ -232,6 +330,11 @@ pub struct ProposalPresentation {
     /// The rejected proposal whose edits this one may still contain: its turn started from that
     /// proposal's changes, which were rejected while the turn ran (SPEC-016 REQ-102.6).
     pub may_contain_rejected: Option<String>,
+    /// The change card's file, section, counts and first lines; `None` without files.
+    pub overview: Option<ProposalOverview>,
+    /// Whether this person may accept or reject it at all (SPEC-018 REQ-120.3): on a joined
+    /// specification only an Editor. `decisions` says which decisions the evidence permits.
+    pub may_decide: bool,
 }
 
 /// Places a file's changed passages over the source spans of `document`, and prepares their markup.
@@ -439,7 +542,7 @@ impl Workbench {
     ) -> Result<ProposalPresentation, WorkbenchError> {
         let detail = self.proposal_preview(proposal_id)?;
         let summary = &detail.summary;
-        let (has_following_person_message, may_contain_rejected) = {
+        let (has_following_person_message, may_contain_rejected, may_decide) = {
             let reads = self.core.reads()?;
             let placement_message = placement_message_id(summary);
             let following = crate::conversations::has_following_person_message(
@@ -452,7 +555,11 @@ impl Workbench {
                     .and_then(|run| run.may_contain_rejected().map(str::to_owned)),
                 None => None,
             };
-            (following, rejected)
+            let may_decide = crate::collaboration::replica::decides_proposals(
+                &reads,
+                &summary.specification_id,
+            )?;
+            (following, rejected, may_decide)
         };
         let outstanding = is_outstanding(summary.status);
         let files = detail
@@ -476,8 +583,10 @@ impl Workbench {
             decisions: decisions(summary, detail.acceptance_digest.is_some()),
             transcript: transcript_placement(summary, has_following_person_message),
             files,
+            overview: overview(&detail.files),
             detail,
             may_contain_rejected,
+            may_decide,
         })
     }
 

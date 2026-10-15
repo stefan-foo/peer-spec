@@ -74,6 +74,17 @@ pub(crate) fn authority(
     })
 }
 
+/// Whether this person may accept or reject proposals of `specification_id` (SPEC-018 REQ-120.3):
+/// always for a specification of this device; for a replica only as an Editor, the one role whose
+/// agent edits reach the host ([`submit_edit`]). The decision commands still revalidate.
+pub(crate) fn decides_proposals(
+    connection: &Connection,
+    specification_id: &str,
+) -> Result<bool, WorkbenchError> {
+    Ok(binding::by_specification(connection, specification_id)?
+        .is_none_or(|binding| binding.role == MemberRole::Editor))
+}
+
 /// Whether a discussion with these owner columns belongs to a joined specification or to the
 /// project of one. Shared discussions are the host's: only the host deletes them, and a replica
 /// never sends or applies a deletion (D14).

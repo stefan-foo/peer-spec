@@ -192,6 +192,11 @@ pub struct ShareRequest {
     pub comparison_code: Option<String>,
     /// A recorded person with the same name on another device: "Not the device you know as …".
     pub name_conflict: Option<String>,
+    /// When the request arrived, in milliseconds since the Unix epoch (wall clock).
+    pub arrived_at_ms: u64,
+    /// The request expired: the guest was told, Admit and Decline are refused, and it leaves the
+    /// list shortly (REQ-111.7).
+    pub expired: bool,
 }
 
 /// How many people are asking to join one hosted specification ([`Workbench::pending_join_counts`]).
@@ -954,7 +959,12 @@ impl Workbench {
             .filter(|(_, share)| share.is_live())
             .filter_map(|(specification_id, share)| {
                 // At most `MAX_PENDING_REQUESTS` (5) are pending, so the count fits.
-                let pending = share.host.pending().len() as u32;
+                let pending = share
+                    .host
+                    .pending()
+                    .iter()
+                    .filter(|pending| !pending.expired)
+                    .count() as u32;
                 (pending > 0).then_some(PendingJoinCount {
                     specification_id,
                     pending,
@@ -1087,6 +1097,8 @@ impl Workbench {
                 needs_code: pending.needs_code,
                 comparison_code: codes.get(&pending.id).cloned(),
                 name_conflict,
+                arrived_at_ms: pending.arrived_at_ms,
+                expired: pending.expired,
             });
         }
         status.invite_link = lock(&share.invite).clone();
@@ -1251,7 +1263,7 @@ impl Workbench {
             .host
             .pending()
             .into_iter()
-            .find(|pending| pending.id == request)
+            .find(|pending| pending.id == request && !pending.expired)
             .ok_or_else(|| admit_error(AdmitError::NotPending))?;
         let previous = share.authority.access(&pending.pin);
         let previously_known = lock(&device.known_people).get(&pending.pin).cloned();

@@ -13,14 +13,14 @@ import type { DiscussionReview } from "./reviewStore";
  * The change card of an Edit turn's outstanding proposal (SPEC-018 REQ-120): file, the first
  * changed lines, the "+n −m" count and Accept, Reject and Open in review. It is a front for the
  * existing review: its decisions are the review's own `DecisionButtons`, enabled only as the
- * core's decisions say; the core revalidates every decision. Without `canDecide` (a Viewer or Commenter) the card has no Accept or Reject.
+ * core's decisions say; the core revalidates every decision. Without the core's `may_decide` (a
+ * Viewer or Commenter of a joined specification) the card has no Accept or Reject.
  */
 export function ChangeCard({
   presentation,
   review,
   busy,
   acceptUnavailable,
-  canDecide,
   onShowInDocument,
   onOpenInReview,
 }: {
@@ -29,12 +29,11 @@ export function ChangeCard({
   busy: boolean;
   /** Why the core refused to accept this suggestion earlier, or `null`. */
   acceptUnavailable: string | null;
-  canDecide: boolean;
   /** Shows the first passage in its document, or `null` when that is not possible here. */
   onShowInDocument: (() => void) | null;
   onOpenInReview: () => void;
 }): ReactElement | null {
-  const model = changeCardModel(presentation.detail);
+  const model = changeCardModel(presentation);
   if (model === null) return null;
   const { summary } = presentation.detail;
   const state = summary.status === "Pending" ? null : proposalStateLabel(summary);
@@ -43,6 +42,11 @@ export function ChangeCard({
     <div className="change-card">
       <div className="change-card-header">
         <span className="change-card-file">{model.file}</span>
+        {model.section !== null && (
+          <span className="change-card-section" title={model.sectionPath}>
+            · {model.section}
+          </span>
+        )}
         {model.kind !== null && <span className="proposal-secondary">{model.kind}</span>}
         {more !== null && <span className="proposal-secondary">{more}</span>}
         {state !== null && <span className="proposal-secondary">{state}</span>}
@@ -58,7 +62,7 @@ export function ChangeCard({
       {model.excerpt.length > 0 && (
         <ProposalDiffBlock rows={model.excerpt} label={`Changes in ${model.file}`} />
       )}
-      {canDecide && (
+      {presentation.may_decide && (
         <DecisionButtons
           presentation={presentation}
           review={review}
