@@ -16,6 +16,9 @@
 //!   (`agent_talk_settings`, never absent after the upgrade) and an optional override per remote
 //!   person (`people.agent_talk`), which applies in every specification. There is no
 //!   per-specification setting.
+//! - **Failed automatic starts** (`agent_request_auto_start_failures`, schema 32) record, per
+//!   request, that starting it without asking failed ([`record_auto_start_failure`]); it is not
+//!   started automatically again but stays pending for the owner. They stay on this device.
 //!
 //! Starting the owner's turn for a request belongs to `agent::requests`; this module owns the
 //! stored rules only. Dependency direction: uses `people` and the store.
@@ -48,6 +51,24 @@ pub(crate) fn upgrade_to_31(connection: &Connection) -> Result<(), WorkbenchErro
          INSERT INTO agent_talk_settings(id,policy) VALUES(1,'ask_each_time');
          ALTER TABLE people ADD COLUMN agent_talk TEXT
              CHECK(agent_talk IS NULL OR (is_self=0 AND agent_talk IN ('ask_each_time','without_asking')));",
+    )?;
+    Ok(())
+}
+
+/// Schema 31 → 32: the requests this device's agent could not start without asking
+/// (`agent_request_auto_start_failures`), so they are not started automatically again. A new
+/// table only; existing rows are kept. A schema 31 build refuses the upgraded store as newer.
+pub(crate) fn upgrade_to_32(connection: &Connection) -> Result<(), WorkbenchError> {
+    connection.execute_batch(
+        "CREATE TABLE agent_request_auto_start_failures (
+            message_id TEXT PRIMARY KEY REFERENCES messages(id),
+            failed_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+            error_code TEXT NOT NULL
+         );
+         -- A failure is kept as long as its message.
+         CREATE TRIGGER agent_request_auto_start_failure_message_deleted BEFORE DELETE ON messages BEGIN
+             DELETE FROM agent_request_auto_start_failures WHERE message_id=OLD.id;
+         END;",
     )?;
     Ok(())
 }
@@ -418,7 +439,8 @@ pub(crate) fn pending_request(
 
 /// The pending requests for this device's agent in the discussions of `specification_id` and of
 /// its project whose author may talk to it without asking (their override, else the device's
-/// policy), oldest first.
+/// policy), oldest first. A request whose automatic start already failed
+/// ([`record_auto_start_failure`]) is left out: it stays pending for the owner's own decision.
 pub(crate) fn pending_without_asking(
     connection: &Connection,
     specification_id: &str,
@@ -430,6 +452,7 @@ pub(crate) fn pending_without_asking(
            AND rq.addressed_agent_owner='self' AND rq.person_id<>'self' AND rq.actor='local-human'
            AND NOT EXISTS(SELECT 1 FROM message_agent_outcomes o WHERE o.message_id=rq.id)
            AND NOT EXISTS(SELECT 1 FROM discussion_deletions d WHERE d.conversation_id=c.id)
+           AND NOT EXISTS(SELECT 1 FROM agent_request_auto_start_failures f WHERE f.message_id=rq.id)
            AND COALESCE(p.agent_talk,(SELECT policy FROM agent_talk_settings WHERE id=1))='without_asking'
            AND {VISIBLE_TO_EVERYONE}
          ORDER BY rq.ordinal"
@@ -438,6 +461,25 @@ pub(crate) fn pending_without_asking(
         .query_map([specification_id], |row| row.get(0))?
         .collect::<Result<Vec<String>, _>>()?;
     Ok(messages)
+}
+
+/// Records that starting the request `message_id` without asking failed with `error_code`, so
+/// [`pending_without_asking`] no longer offers it; the request itself stays pending. Nothing is
+/// recorded for a request that has an outcome meanwhile (answered elsewhere, so not a failure)
+/// or whose failure is already recorded. Returns whether it recorded the failure. The row is
+/// kept after a later Approve or Decline, as history of the failed start.
+pub(crate) fn record_auto_start_failure(
+    connection: &Connection,
+    message_id: &str,
+    error_code: &str,
+) -> Result<bool, WorkbenchError> {
+    let recorded = connection.execute(
+        "INSERT INTO agent_request_auto_start_failures(message_id,error_code) SELECT ?1,?2
+         WHERE NOT EXISTS(SELECT 1 FROM message_agent_outcomes o WHERE o.message_id=?1)
+         ON CONFLICT(message_id) DO NOTHING",
+        params![message_id, error_code],
+    )?;
+    Ok(recorded == 1)
 }
 
 /// The device's policy and every remote person's override.

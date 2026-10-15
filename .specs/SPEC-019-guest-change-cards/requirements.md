@@ -47,7 +47,7 @@ Follow.
 
 | ID | Decision |
 |---|---|
-| D3 | (Q1) Keep them: the guest keeps received cards on its computer (schema upgrade 31 → 32), so they survive a restart and show their last known state while the host is offline; they are brought up to date on reconnect. |
+| D3 | (Q1) Keep them: the guest keeps received cards on its computer (schema upgrade 32 → 33; 32 is taken by the record of requests that could not start without asking), so they survive a restart and show their last known state while the host is offline; they are brought up to date on reconnect. |
 | D7 | (Q2) Full read-only review: a guest can open a host change in the full review screen, with every file and diff, read-only: no Accept, Reject, Refresh or Revert. A change once fetched stays on the guest and opens offline; one never fetched opens only while the host is online. |
 | D8 | (Q3) An Editor's published edit waiting for the host's review shows to other guests as the same read-only card. The Editor keeps their own card as today. |
 | D4 | (Q4) Keep the lines: a decided card (accepted, rejected, reverted) keeps its changed lines on the guest and shows its state. Cards and fetched content are kept as long as the guest keeps the shared specification. |
@@ -113,8 +113,8 @@ Follow.
 1. Card summaries and change content SHALL be negotiated as the optional capability `change-cards` (SPEC-009
    protocol §8). A peer without it SHALL neither receive nor send them, and nothing else SHALL change for it;
    durable event bytes SHALL NOT change (SPEC-018 REQ-122.2).
-2. The guest's storage of cards SHALL come with a transactional upgrade from schema 31 that preserves all data;
-   builds at schema 31 refuse the upgraded store (AGENTS.md).
+2. The guest's storage of cards SHALL come with a transactional upgrade from schema 32 that preserves all data;
+   builds at schema 32 refuse the upgraded store (AGENTS.md).
 3. Generated Tauri bindings SHALL be regenerated, never edited; the FFI SHALL be updated best-effort for macOS.
 4. `docs/features/collaboration.md` and `docs/features/discussions.md` SHALL describe guest cards and the read-only
    review with their focused validation commands.
@@ -150,7 +150,7 @@ Follow.
 | SCN-383 | 125 | A proposal with long lines and many headings | The host sends its summary | Rows and headings are cut to their bounds; a maximal message fits 80 KiB |
 | SCN-384 | 126 | Jana's app lacks `change-cards` | Alex's agent proposes an edit | Jana sees what she sees today (no card) and her replica keeps applying events |
 | SCN-385 | 123, 126 | Jana restarts her app while Alex is offline | She opens the discussion | The card is shown with its last known state (D3) |
-| SCN-386 | 126 | A schema-31 store with replicas | The app upgrades | All rows are kept; the new table is empty |
+| SCN-386 | 126 | A schema-32 store with replicas | The app upgrades | All rows are kept; the new table is empty |
 | SCN-387 | 127 | Jana sees Alex's pending card | She chooses Open in review | The review screen shows every file and diff of the change, "Waiting for Alex" and Close, and no decision or Revert control |
 | SCN-388 | 127 | Jana opened the review once | Alex goes offline and Jana restarts and opens it again | It opens from her computer |
 | SCN-389 | 127 | Jana never opened a change's review | Alex is offline | Open in review is unavailable with "Available while Alex is online" |

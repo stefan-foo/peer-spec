@@ -19,7 +19,7 @@
 
 ```text
 T1 → T2 → T3 → T4 → T5 → T6
-T1 wire, selection, content list; T2 guest store (schema 32); T3 host triggers and object allow-list;
+T1 wire, selection, content list; T2 guest store (schema 33); T3 host triggers and object allow-list;
 T4 guest fetch and review read model; T5 desktop card and read-only review; T6 e2e and documentation
 ```
 
@@ -54,11 +54,11 @@ Suggested worker: opus, medium effort (wire contract, privacy rule).
 Owner: `collaboration/replica/change_cards.rs` (new), `replica/sink.rs`, `collaboration/guest.rs`,
 `collaboration/replica.rs`, `storage.rs` (upgrade entry). Suggested worker: opus, medium effort (schema, sink).
 
-- Implement design §6: `upgrade_to_32` (new table only, `rebuilds_tables: false`), `ReplicaSink::change_cards`,
+- Implement design §6: `upgrade_to_33` (new table only, `rebuilds_tables: false`), `ReplicaSink::change_cards`,
   apply in one writer transaction with the skip rules, `ConversationChanged` per touched discussion,
   `Workbench::shared_change_cards` (newest per chain, `content_available`), cleanup with the replica session.
 - Tests:
-  - `storage` upgrade 31 → 32 keeps every row and creates an empty table (SCN-386);
+  - `storage` upgrade 32 → 33 keeps every row and creates an empty table (SCN-386);
   - apply: unknown conversation or message skipped; own submission skipped (SCN-377, Mina's side); update replaces
     and keeps lines and `content_fetched` in every state (SCN-378, SCN-379, SCN-380); conflicted (SCN-381);
   - read model: placement after the message, newest version only, `ProposalOverview` shape, restart keeps cards

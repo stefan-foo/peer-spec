@@ -21,7 +21,7 @@ also wants guests to open the whole change read-only, and changes can be far lar
   the existing verified object path when a guest opens the review. The host serves those digests only to sessions it
   sent the card to (an in-memory allow-list beside the disclosed manifest objects).
 - Durable event bytes and kinds are unchanged; `ProposalPublished` keeps its meaning (an Editor's edit).
-- The guest stores the latest summary per proposal in a new table (schema 32) and keeps it, its lines and any fetched
+- The guest stores the latest summary per proposal in a new table (schema 33; 32 is taken by the record of requests that could not start without asking) and keeps it, its lines and any fetched
   content, in every state, until it leaves or forgets the shared specification.
 
 ## Consequences
@@ -31,7 +31,7 @@ also wants guests to open the whole change read-only, and changes can be far lar
 - No second transfer mechanism: chunking, flow control, the 16 MiB object limit and digest checks are reused.
 - A change's full text leaves the host only when a guest opens it; once fetched (and for every card's lines, decided
   or not) it stays on that guest, rejected changes included (the user's choice, Q4).
-- A schema upgrade; schema-31 builds cannot open upgraded state.
+- A schema upgrade; schema-32 builds cannot open upgraded state.
 - Rejected: a new durable kind (stops older guests); reusing `ProposalPublished` with a new body field (reuses an old
   kind with a new meaning, needs more kinds for revert and out-of-date); sending whole changes with every card (sends
   unopened content to everyone, exceeds control frames); a separate content request/response command (duplicates the
