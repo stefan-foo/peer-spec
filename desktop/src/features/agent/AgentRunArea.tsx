@@ -58,8 +58,9 @@ export function AgentRunArea({
   const { sessions: questions, failure: questionFailure } = useQuestionSessions(shown);
   const { pendingAction: pending, stopFailure } = snapshot;
   const details = shown === null ? "" : runDetailsText(shown, containment, containmentFailure);
-  // A completed answer speaks for itself; its model is in Run details.
-  const states = shown !== null && shown.status !== "Completed";
+  // A completed answer speaks for itself; its model is in Run details. A running turn is the transcript's
+  // "Cooking…" line, so the composer adds no second indicator for it.
+  const states = shown !== null && shown.status !== "Completed" && shown.status !== "Running";
 
   const nothing = shown === null && readFailure === null && pending === null && stopFailure === null;
   if (nothing) return null;
@@ -75,7 +76,7 @@ export function AgentRunArea({
         <>
           {(active || showsRunLine(shown.status, weakest !== null)) && (
             <div className="agent-run-line" data-active={active || undefined}>
-              {active && <span className="composer-progress" aria-hidden="true" />}
+              {active && states && <span className="composer-progress" aria-hidden="true" />}
               {/* A run of another discussion is another element, so a switch is not announced as a change. */}
               {states && (
                 <span key={shown.run_id} className="agent-run-status" role="status">
