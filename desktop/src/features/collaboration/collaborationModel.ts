@@ -124,7 +124,7 @@ export function hostAvatars(share: ShareStatus, selfName: string | null): Avatar
         name: selfName ?? "You",
         isSelf: true,
         connected: true,
-        openFile: share.host_open_file,
+        openFile: null,
       },
     ];
   }
@@ -134,7 +134,7 @@ export function hostAvatars(share: ShareStatus, selfName: string | null): Avatar
     name: person.label,
     isSelf: false,
     connected: person.connected,
-    openFile: person.open_file,
+    openFile: null,
   }));
 }
 
@@ -146,7 +146,7 @@ export function guestAvatars(replica: ReplicaStatus): AvatarEntry[] {
     name: entry.person.is_self ? "You" : entry.person.label,
     isSelf: entry.person.is_self,
     connected: entry.present,
-    openFile: entry.open_file,
+    openFile: null,
   }));
 }
 

@@ -527,9 +527,9 @@ pub(super) static SUMMARY_ROWS: std::sync::LazyLock<String> = std::sync::LazyLoc
                 CASE WHEN c.message_version>c.read_message_version AND head.actor!='{local_human}'
                      THEN 1 ELSE 0 END AS has_unread_agent_reply,
                 hp.id AS preview_person_id,hp.label AS preview_person_label,
-                hp.is_self AS preview_person_is_self,
+                hp.is_self AS preview_person_is_self,hp.pin AS preview_person_pin,
                 sp.id AS starter_person_id,sp.label AS starter_person_label,
-                sp.is_self AS starter_person_is_self
+                sp.is_self AS starter_person_is_self,sp.pin AS starter_person_pin
          FROM conversations c LEFT JOIN specifications s ON s.id=c.specification_id
          LEFT JOIN projects p ON p.id=COALESCE(c.project_id,s.project_id)
          LEFT JOIN messages m ON m.ordinal=(SELECT MAX(ordinal) FROM messages WHERE conversation_id=c.id)
@@ -556,6 +556,7 @@ pub(super) fn summary_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Discussio
                 id: row.get("preview_person_id")?,
                 label: row.get("preview_person_label")?,
                 is_self: row.get("preview_person_is_self")?,
+                pin: row.get("preview_person_pin")?,
             },
             text: preview_text(&body, DISCUSSION_PREVIEW_CHARACTERS),
         }),
@@ -566,6 +567,7 @@ pub(super) fn summary_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Discussio
             id,
             label: row.get("starter_person_label")?,
             is_self: row.get("starter_person_is_self")?,
+            pin: row.get("starter_person_pin")?,
         }),
         None => None,
     };

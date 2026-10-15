@@ -2,15 +2,17 @@
 //! runs one pass at a time and receipts are settled directly, with no network.
 use super::materialize;
 use super::outbox::{follow_once, outgoing, settle_exhausted_resends, settle_receipt};
-use super::runtime::LiveStatus;
+use super::runtime::{LiveStatus, PresenceIdentities};
 use super::sink::Sink;
+use crate::collaboration::identity::KeyPin;
+use crate::collaboration::presence::PresencePerson;
 use crate::collaboration::protocol::command::{CommandKind, Receipt, ReceiptState};
 use crate::collaboration::protocol::control::ErrorCategory;
 use crate::collaboration::protocol::events::{Actor, EventKind, EventRecord, KnownEventKind};
 use crate::collaboration::protocol::hello::ProtocolVersion;
 use crate::collaboration::protocol::scalar::{Sequence, Sha256Digest, WireUuid};
 use crate::collaboration::share::{
-    DiscussionCreatedBody, DiscussionRef, GenesisBody, LinkTarget, ManifestFile,
+    DiscussionCreatedBody, DiscussionRef, GenesisBody, LinkState, LinkTarget, ManifestFile,
     MemberAdmittedBody, MessagePostedBody, PresenceEntry, ReplicaFailure, ReplicaSink, Scope,
     SourceRevisionBody, Space,
 };
@@ -20,11 +22,14 @@ use crate::review::test_support::ProposalFixture;
 use crate::{ProjectTrust, Workbench, WorkbenchError, files};
 use rusqlite::params;
 use serde::Serialize;
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 const HOST_PIN: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const OTHER_PIN: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+/// This device's own key pin, which the host's admission of this person names.
+const OWN_PIN: &str = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
 
 fn uuid() -> WireUuid {
     WireUuid(uuid::Uuid::new_v4())
@@ -52,13 +57,21 @@ impl Replica {
             data_address: "127.0.0.1:1".parse().unwrap(),
             role: role.into(),
         };
+        let status = LiveStatus::new(
+            PresenceIdentities {
+                host_pin: KeyPin::parse(HOST_PIN).unwrap(),
+                own_member: target.member,
+                own_pin: KeyPin::parse(OWN_PIN).unwrap(),
+                members: Mutex::new(HashMap::new()),
+            },
+            None,
+        );
         let sink = Sink {
             core: Arc::clone(&app.core),
             target,
-            status: LiveStatus::new(),
+            status,
             join: None,
             materializing: Mutex::new(()),
-            specification: OnceLock::new(),
         };
         Self {
             app,
@@ -118,7 +131,7 @@ impl Replica {
         );
         let own = MemberAdmittedBody {
             member: self.target().member,
-            pin: OTHER_PIN.replace('b', "c"),
+            pin: OWN_PIN.into(),
             label: "Me".into(),
             role: self.target().role.clone(),
         };
@@ -1090,8 +1103,9 @@ fn projects_of_the_hosts_repository_are_suggested() {
     let _ = std::fs::remove_dir_all(&checkouts);
 }
 
-/// REQ-118.5: the host's echo of this person's own presence reads nothing from the store and
-/// publishes no share change; someone else's presence change is announced without a read.
+/// REQ-118.3/.5: someone else's presence change is announced as `PresenceChanged` without a
+/// read and never as `ShareChanged`; the host's echo of this person's own presence reads and
+/// announces nothing.
 #[test]
 fn the_echo_of_own_presence_reads_and_announces_nothing() {
     let mut replica = Replica::new("editor");
@@ -1103,17 +1117,21 @@ fn the_echo_of_own_presence_reads_and_announces_nothing() {
         repository: None,
     };
     let core = &replica.app.core;
-    let share_changes = |after: u64| {
-        core.changes()
-            .notices_after(after)
-            .into_iter()
+    let notices = |after: u64| {
+        let notices = core.changes().notices_after(after);
+        let presence = notices
+            .iter()
             .filter(|notice| {
-                notice.kind
-                    == crate::ChangeKind::ShareChanged {
-                        specification_id: specification_id.clone(),
-                    }
+                matches!(&notice.kind, crate::ChangeKind::PresenceChanged {
+                    specification_id: changed, ..
+                } if changed == &specification_id)
             })
-            .count()
+            .count();
+        let share = notices
+            .iter()
+            .filter(|notice| matches!(&notice.kind, crate::ChangeKind::ShareChanged { .. }))
+            .count();
+        (presence, share)
     };
     let before = core.store_accesses();
 
@@ -1121,17 +1139,112 @@ fn the_echo_of_own_presence_reads_and_announces_nothing() {
     replica
         .sink
         .presence(vec![entry(None, "a.md"), entry(Some(own), "x.md")]);
-    assert_eq!(share_changes(cursor), 1);
+    assert_eq!(notices(cursor), (1, 0));
 
     let cursor = core.changes().latest_sequence();
     replica
         .sink
         .presence(vec![entry(None, "a.md"), entry(Some(own), "y.md")]);
-    assert_eq!(share_changes(cursor), 0);
+    assert_eq!(notices(cursor), (0, 0));
 
     replica
         .sink
         .presence(vec![entry(None, "b.md"), entry(Some(own), "y.md")]);
-    assert_eq!(share_changes(cursor), 1);
+    assert_eq!(notices(cursor), (1, 0));
     assert_eq!(core.store_accesses(), before);
+}
+
+/// REQ-118.3: a guest's presence is read from memory: the host and the other members by device
+/// key pin, and this person's own entry from its own state rather than the host's echo. A member
+/// the host lists before its admission was applied is named once it is.
+#[test]
+fn the_guest_presence_names_everyone_from_memory() {
+    let mut replica = Replica::new("editor");
+    let specification_id = replica.joined();
+    let own = replica.target().member;
+    let other = uuid();
+    let core = Arc::clone(&replica.app.core);
+    let entry = |member: Option<WireUuid>, file: &str| PresenceEntry {
+        member,
+        file: Some(file.into()),
+        repository: None,
+    };
+    let person = |pin: &str, is_self: bool, is_host: bool, file: &str| PresencePerson {
+        pin: KeyPin::parse(pin).unwrap(),
+        is_self,
+        is_host,
+        open_file: Some(file.into()),
+        repository: None,
+    };
+    let latest_presence = |after: u64| {
+        core.changes()
+            .notices_after(after)
+            .into_iter()
+            .filter_map(|notice| match notice.kind {
+                crate::ChangeKind::PresenceChanged {
+                    specification_id: changed,
+                    version,
+                } if changed == specification_id => Some(version),
+                _ => None,
+            })
+            .last()
+    };
+    // Not connected: nobody is present for this device.
+    assert_eq!(replica.sink.status.presence_status(), None);
+    let cursor = core.changes().latest_sequence();
+    replica.sink.link_state(LinkState::Connected);
+    assert!(latest_presence(cursor).is_some());
+
+    let before = core.store_accesses();
+    assert!(
+        replica
+            .sink
+            .status
+            .set_file(Some("mine.md".into()))
+            .is_some()
+    );
+    replica.sink.presence(vec![
+        entry(None, "a.md"),
+        entry(Some(own), "echo.md"),
+        entry(Some(other), "b.md"),
+    ]);
+    let status = replica.sink.status.presence_status().unwrap();
+    assert_eq!(
+        status.people,
+        vec![
+            person(HOST_PIN, false, true, "a.md"),
+            person(OWN_PIN, true, false, "mine.md"),
+        ]
+    );
+    assert_eq!(core.store_accesses(), before);
+
+    let cursor = core.changes().latest_sequence();
+    let admitted = replica.record(
+        KnownEventKind::MemberAdmitted,
+        Actor::Host,
+        MemberAdmittedBody {
+            member: other,
+            pin: OTHER_PIN.into(),
+            label: "Ben".into(),
+            role: "commenter".into(),
+        },
+    );
+    replica.sink.apply(&[admitted]).unwrap();
+    let status = replica.sink.status.presence_status().unwrap();
+    assert_eq!(latest_presence(cursor), Some(status.version));
+    assert_eq!(
+        status.people,
+        vec![
+            person(HOST_PIN, false, true, "a.md"),
+            person(OWN_PIN, true, false, "mine.md"),
+            person(OTHER_PIN, false, false, "b.md"),
+        ]
+    );
+
+    let cursor = core.changes().latest_sequence();
+    replica
+        .sink
+        .link_state(LinkState::Reconnecting { attempt: 1 });
+    assert!(latest_presence(cursor).is_some());
+    assert_eq!(replica.sink.status.presence_status(), None);
 }

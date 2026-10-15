@@ -89,6 +89,50 @@ Owner: `change_feed.rs`, `collaboration/hosting.rs`, `replica.rs`, the bindings,
   - The FFI maps the notice to a no-op.
 - Covers REQ-118.3 and .7.
 
+Done 2026-10-15:
+- `ChangeKind::PresenceChanged { specification_id, version }` (`change_feed.rs`), not deduplicated: versions start
+  again with a new session or link. `ShareChanged` no longer stands for presence.
+- Host: `SessionAuthority::presence_changed(version)` is the callback. `Shared::presence_changed` (every presence
+  change, under the state lock, so in version order) calls it, and `ShareAuthority` publishes the notice. `end_group`,
+  `revoke` (it did not move the version before) and the session's end (`HostShutdown`) go through it too, and a share
+  that starts or resumes announces its presence once. The runtime's presence diff is gone.
+- Guest: `LiveStatus` owns presence: the host's last state, this person's own file and code context, the key pins its
+  entries name (host, own, members read once when the link starts and grown by applied admissions) and its presence
+  version. The sink publishes `PresenceChanged` for others' changes, connected / not connected and a present member
+  named by its admission; `set_replica_open_file`, the linked-checkout watch and `leave_share` publish it for this
+  person. The own entry is the local state, never the echo.
+- `Workbench::presence_status(spec) -> Option<PresenceStatus>` (`collaboration/presence.rs`): `{ version, people:
+  [{ pin, is_self, is_host, open_file, repository: { branch, head, outside_spec_changes } | null }] }`, host first,
+  from memory; `None` unless hosted now or the replica link runs and is connected. `activity` and `typing` are left
+  for T8.
+- Removed `SharePerson.open_file`, `ShareStatus.host_open_file` and `ReplicaPerson.open_file` (binding change).
+- FFI: a `PresenceChanged` variant the Swift app ignores (`WorkbenchChanges.swift`, `case .presenceChanged: break`),
+  never `Resync`.
+- Desktop: commands `presence_status`, `pending_join_counts`, `own_key_pin`; `ipc/collaboration.ts` wrappers;
+  `entityKeys.presence(spec)` for `PresenceChanged` (no version: it restarts per session). Minimal call-site fixes
+  only: avatars and the Share dialog show no open file until T3 reads presence.
+- Also authorized with T2 (gaps found by T5):
+  - REQ-113.3: `ConversationRunWorkSteps.reasoning_effort` (the effective level, else the requested one).
+  - REQ-113.2: `PersonRef.pin` (remote person's key pin, `null` for this device's person) on messages, previews and
+    starters; `Workbench::own_key_pin()` reads the device key without creating it. No schema change.
+- Tests:
+  - `hosting/tests.rs`: `the_hosts_open_file_publishes_presence_changed_and_no_share_changed` (zero store accesses,
+    notice version equals `presence_status().version`, Stop ends presence); the SCN-355 test now expects
+    `PresenceChanged`.
+  - `replica/tests.rs`: `the_echo_of_own_presence_reads_and_announces_nothing` (now `PresenceChanged`, never
+    `ShareChanged`) and `the_guest_presence_names_everyone_from_memory`.
+  - `peer-spec-ffi` `changes::tests::a_presence_notice_is_its_own_kind_and_never_a_resync`.
+  - `work_steps` batch test (reasoning level), `people` and summaries tests (pin), `wire` format test,
+    `entityCache.test.ts` (presence kind).
+- Validation run on Windows: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib collaboration::` (203 passed,
+  3 ignored), `--lib people::`, `work_steps`, `summaries`, `wire::`, `conversations::` passed;
+  `pwsh scripts/test-core.ps1 -p peer-spec-ffi --lib changes` passed; bindings regenerated with
+  `PEER_SPEC_UPDATE_DESKTOP_BINDINGS=1 pwsh scripts/test-core.ps1 -p peer-spec-desktop bindings`, then
+  `-p peer-spec-desktop --lib` passed (47); `npm run typecheck` and
+  `npx vitest run src/app src/features/collaboration src/features/discussions src/features/composer` (plus the
+  reader and review tests touched) passed. Not run: macOS build and Swift (`CARGO_BIN="$(command -v cargo)"
+  ./scripts/build-app.sh`), e2e.
+
 ### T3 — UI presence consumers (S)
 
 Owner: `desktop/src/features/collaboration/` (`usePresence`, `useSharing`, avatar row, `CodeContext`).
@@ -115,6 +159,11 @@ Owner:
   - e2e `share-join` extended for SCN-335 to SCN-339: badge, toast once, sidebar dot, Home row, expiry, the
     known-person rejoin and the waiting chip.
 - Covers REQ-111 and REQ-112.
+
+Core part done 2026-10-15 (with T2): `Workbench::pending_join_counts() -> Vec<PendingJoinCount { specification_id,
+pending }>` from the live host sessions (only specifications with requests; no store access), the desktop command
+`pending_join_counts` and `pendingJoinCounts()` in `ipc/collaboration.ts`; test
+`pending_join_counts_come_from_the_hosted_sessions` passed. The UI part is open.
 
 ### T5 — Transcript layout B and agent naming (M)
 

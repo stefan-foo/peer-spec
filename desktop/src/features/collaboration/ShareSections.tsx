@@ -9,7 +9,6 @@ import { canAdmit, memberRoleOptions, nameConflictText, roleExplanation } from "
 export function PeopleWithAccess({
   hostName,
   hostConnected,
-  hostOpenFile,
   people,
   busy,
   onRole,
@@ -17,7 +16,6 @@ export function PeopleWithAccess({
 }: {
   hostName: string;
   hostConnected: boolean;
-  hostOpenFile: string | null;
   people: ReadonlyArray<SharePerson>;
   busy: boolean;
   onRole: (person: SharePerson, role: MemberRole) => void;
@@ -38,7 +36,7 @@ export function PeopleWithAccess({
               name: hostName,
               isSelf: true,
               connected: hostConnected,
-              openFile: hostOpenFile,
+              openFile: null,
             }}
           />
           <span className="share-person-name">
@@ -56,17 +54,13 @@ export function PeopleWithAccess({
                 name: person.label,
                 isSelf: false,
                 connected: person.connected,
-                openFile: person.open_file,
+                openFile: null,
               }}
             />
             <span className="share-person-name">
               {person.label}
               <span className="share-person-detail">
-                {person.connected
-                  ? person.open_file === null
-                    ? "Connected"
-                    : `Viewing ${person.open_file}`
-                  : "Not connected"}
+                {person.connected ? "Connected" : "Not connected"}
               </span>
             </span>
             <PopUpButton<MemberRole>

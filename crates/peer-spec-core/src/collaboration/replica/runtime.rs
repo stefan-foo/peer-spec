@@ -3,16 +3,24 @@
 //!
 //! Lock rule: a map lock is held only to insert, remove or read entries, never while a link or
 //! follower stops (both join threads that may themselves take a map lock to wake a link).
+//!
+//! Presence (SPEC-018 ADR-001) lives here only: a [`LiveStatus`] keeps the host's last presence
+//! state, this person's own open file and code context, and the key pins its entries name, with
+//! a presence version that moves whenever [`LiveStatus::presence_status`] would change. Nothing
+//! on the presence path reads the store.
 use super::join::JoinSlot;
 use super::outbox::Follower;
 use crate::collaboration::code_context::CodeWatch;
 use crate::collaboration::discovery::Browser;
 use crate::collaboration::guest::ReplicaLink;
+use crate::collaboration::identity::KeyPin;
+use crate::collaboration::presence::{PresencePerson, PresenceStatus};
 use crate::collaboration::protocol::scalar::WireUuid;
 use crate::collaboration::share::{LinkState, PresenceEntry, RepositoryState};
 use crate::execution::recover_lock;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// Owned by `CoreState`; every entry is also a registered collaboration component, so disabling
 /// Collaboration or closing the workbench stops it even when its entry is still here.
@@ -48,28 +56,74 @@ pub(crate) struct LiveStatus {
     presence: Mutex<Vec<PresenceEntry>>,
     /// This person's own code context as last read (D16).
     repository: Mutex<Option<RepositoryState>>,
+    /// This person's own open file as last set.
+    file: Mutex<Option<String>>,
+    /// The replica's specification once known: from the binding when the link started, or
+    /// from Genesis. A session's binding never changes its specification.
+    pub(super) specification: OnceLock<String>,
+    /// Who the presence entries are.
+    identities: PresenceIdentities,
+    /// Increases whenever [`Self::presence_status`] changes.
+    presence_version: AtomicU64,
+}
+
+/// The key pins presence entries name: the host, this person and the recorded members.
+pub(super) struct PresenceIdentities {
+    pub host_pin: KeyPin,
+    pub own_member: WireUuid,
+    pub own_pin: KeyPin,
+    /// Other members by session member ID, as their admission recorded them; grows with
+    /// admissions applied while the link runs.
+    pub members: Mutex<HashMap<WireUuid, KeyPin>>,
 }
 
 impl LiveStatus {
-    pub(super) fn new() -> Arc<Self> {
+    pub(super) fn new(identities: PresenceIdentities, specification: Option<String>) -> Arc<Self> {
+        let known = OnceLock::new();
+        if let Some(specification) = specification {
+            let _set = known.set(specification);
+        }
         Arc::new(Self {
             link: Mutex::new(LinkState::Connecting),
             presence: Mutex::new(Vec::new()),
             repository: Mutex::new(None),
+            file: Mutex::new(None),
+            specification: known,
+            identities,
+            presence_version: AtomicU64::new(0),
         })
     }
 
-    pub(super) fn set_link(&self, state: LinkState) {
-        *recover_lock(&self.link) = state;
+    /// Moves the presence version; returns the new one.
+    fn presence_changed(&self) -> u64 {
+        self.presence_version.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    /// The link left the runtime, so nobody is present for this device any more; returns the
+    /// presence version to announce.
+    pub(super) fn presence_ended(&self) -> u64 {
+        self.presence_changed()
+    }
+
+    /// Records the link's state; the new presence version when the link became or stopped being
+    /// connected, which shows or hides everyone's presence.
+    pub(super) fn set_link(&self, state: LinkState) -> Option<u64> {
+        let mut link = recover_lock(&self.link);
+        let was_connected = *link == LinkState::Connected;
+        let connected = state == LinkState::Connected;
+        *link = state;
+        (was_connected != connected).then(|| self.presence_changed())
     }
 
     pub(super) fn link(&self) -> LinkState {
         recover_lock(&self.link).clone()
     }
 
-    /// Records the host's presence state; whether it differs from the previous one in an entry
-    /// other than `own` (this person's own, which the host echoes back).
-    pub(super) fn set_presence(&self, entries: Vec<PresenceEntry>, own: WireUuid) -> bool {
+    /// Records the host's presence state; the new presence version when it differs from the
+    /// previous one in an entry other than this person's own, which the host echoes back and
+    /// which this device already knows.
+    pub(super) fn set_presence(&self, entries: Vec<PresenceEntry>) -> Option<u64> {
+        let own = self.identities.own_member;
         let mut current = recover_lock(&self.presence);
         let others = |list: &[PresenceEntry]| {
             list.iter()
@@ -79,23 +133,102 @@ impl LiveStatus {
         };
         let changed = others(&current) != others(&entries);
         *current = entries;
-        changed
+        changed.then(|| self.presence_changed())
     }
 
     pub(super) fn presence(&self) -> Vec<PresenceEntry> {
         recover_lock(&self.presence).clone()
     }
 
-    /// Records this person's code context; whether it changed.
-    pub(super) fn set_repository(&self, repository: Option<RepositoryState>) -> bool {
+    /// Records this person's code context; the new presence version when it changed.
+    pub(super) fn set_repository(&self, repository: Option<RepositoryState>) -> Option<u64> {
         let mut current = recover_lock(&self.repository);
         let changed = *current != repository;
         *current = repository;
-        changed
+        changed.then(|| self.presence_changed())
     }
 
     pub(super) fn repository(&self) -> Option<RepositoryState> {
         recover_lock(&self.repository).clone()
+    }
+
+    /// Records this person's open file; the new presence version when it changed.
+    pub(super) fn set_file(&self, file: Option<String>) -> Option<u64> {
+        let mut current = recover_lock(&self.file);
+        let changed = *current != file;
+        *current = file;
+        changed.then(|| self.presence_changed())
+    }
+
+    /// Records the key pins of members whose admission was applied; the new presence version
+    /// when one of them is present already (its entry could not be named before).
+    pub(super) fn remember_members(&self, admitted: Vec<(WireUuid, KeyPin)>) -> Option<u64> {
+        if admitted.is_empty() {
+            return None;
+        }
+        let presence = recover_lock(&self.presence);
+        let mut members = recover_lock(&self.identities.members);
+        let mut named = false;
+        for (member, pin) in admitted {
+            if member == self.identities.own_member {
+                continue;
+            }
+            let present = presence.iter().any(|entry| entry.member == Some(member));
+            named |= members.insert(member, pin) != Some(pin) && present;
+        }
+        named.then(|| self.presence_changed())
+    }
+
+    /// Everyone present while the link is connected, host first in the host's order; this
+    /// person's entry carries their own open file and code context, not the host's echo, and is
+    /// listed even before the host echoed it. A member whose admission has not been applied yet
+    /// cannot be named and is left out until it is ([`Self::remember_members`]).
+    pub(super) fn presence_status(&self) -> Option<PresenceStatus> {
+        if *recover_lock(&self.link) != LinkState::Connected {
+            return None;
+        }
+        let presence = recover_lock(&self.presence);
+        let version = self.presence_version.load(Ordering::SeqCst);
+        let members = recover_lock(&self.identities.members);
+        let own = || PresencePerson {
+            pin: self.identities.own_pin,
+            is_self: true,
+            is_host: false,
+            open_file: recover_lock(&self.file).clone(),
+            repository: recover_lock(&self.repository).clone().map(Into::into),
+        };
+        let mut people = Vec::with_capacity(presence.len() + 1);
+        let mut listed_own = false;
+        for entry in presence.iter() {
+            match entry.member {
+                None => people.push(PresencePerson {
+                    pin: self.identities.host_pin,
+                    is_self: false,
+                    is_host: true,
+                    open_file: entry.file.clone(),
+                    repository: entry.repository.clone().map(Into::into),
+                }),
+                Some(member) if member == self.identities.own_member => {
+                    listed_own = true;
+                    people.push(own());
+                }
+                Some(member) => {
+                    if let Some(pin) = members.get(&member) {
+                        people.push(PresencePerson {
+                            pin: *pin,
+                            is_self: false,
+                            is_host: false,
+                            open_file: entry.file.clone(),
+                            repository: entry.repository.clone().map(Into::into),
+                        });
+                    }
+                }
+            }
+        }
+        if !listed_own {
+            people.push(own());
+        }
+        Some(PresenceStatus { version, people })
     }
 }
 
@@ -116,27 +249,39 @@ impl ReplicaRuntime {
         }
     }
 
-    /// Sets the open file of a live replica; a replica that is not live sends nothing.
-    pub(super) fn set_presence(&self, session: WireUuid, file: Option<String>) {
-        if let Some(live) = recover_lock(&self.live).get(&session) {
-            live.link.set_presence(file);
-        }
+    /// Sets the open file of a live replica and records it; the new presence version when it
+    /// changed. A replica that is not live sends nothing.
+    pub(super) fn set_presence(&self, session: WireUuid, file: Option<String>) -> Option<u64> {
+        let live = recover_lock(&self.live);
+        let live = live.get(&session)?;
+        live.link.set_presence(file.clone());
+        live.status.set_file(file)
     }
 
-    /// Sends this person's code context on the link of a live replica and records it; whether
-    /// it changed. A replica that is not live sends nothing.
+    /// Sends this person's code context on the link of a live replica and records it; the new
+    /// presence version when it changed. A replica that is not live sends nothing.
     pub(super) fn set_presence_repository(
         &self,
         session: WireUuid,
         repository: Option<RepositoryState>,
-    ) -> bool {
-        match recover_lock(&self.live).get(&session) {
-            Some(live) => {
-                live.link.set_presence_repository(repository.clone());
-                live.status.set_repository(repository)
-            }
-            None => false,
-        }
+    ) -> Option<u64> {
+        let live = recover_lock(&self.live);
+        let live = live.get(&session)?;
+        live.link.set_presence_repository(repository.clone());
+        live.status.set_repository(repository)
+    }
+
+    /// The presence of the replica of `specification_id` while its link runs and is connected,
+    /// from memory ([`crate::Workbench::presence_status`]).
+    pub(crate) fn presence_status(&self, specification_id: &str) -> Option<PresenceStatus> {
+        let status = recover_lock(&self.live)
+            .values()
+            .find(|live| {
+                live.link.is_active()
+                    && live.status.specification.get().map(String::as_str) == Some(specification_id)
+            })
+            .map(|live| Arc::clone(&live.status))?;
+        status.presence_status()
     }
 
     /// Whether `session` has a live link that still runs.

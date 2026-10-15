@@ -190,6 +190,9 @@ impl SessionAuthority for FakeAuthority {
     fn object(&self, digest: &Sha256Digest) -> Option<Vec<u8>> {
         self.objects.lock().unwrap().get(digest).cloned()
     }
+
+    /// Transport tests read presence from the session itself; nothing listens here.
+    fn presence_changed(&self, _version: u64) {}
 }
 
 pub(super) fn sha256(bytes: &[u8]) -> Sha256Digest {

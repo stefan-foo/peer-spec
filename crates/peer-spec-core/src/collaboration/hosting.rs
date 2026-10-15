@@ -47,6 +47,7 @@ use super::identity::{DeviceIdentity, KeyPin};
 use super::lifecycle::{CollaborationPhase, CollaborationRegistration};
 use super::pairing::JoinMode;
 use super::persistence::{SqliteTrustStore, role_from_stored, stored_role};
+use super::presence::{PresencePerson, PresenceStatus};
 use super::protocol::events::{Actor, KnownEventKind};
 use super::protocol::scalar::WireUuid;
 use super::share::{GenesisBody, MemberRevokedBody, MemberRoleChangedBody};
@@ -169,8 +170,6 @@ pub struct SharePerson {
     pub label: String,
     pub role: MemberRole,
     pub connected: bool,
-    /// The specification-relative path of the file they have open.
-    pub open_file: Option<String>,
 }
 
 /// A first-time device asking to join.
@@ -195,6 +194,15 @@ pub struct ShareRequest {
     pub name_conflict: Option<String>,
 }
 
+/// How many people are asking to join one hosted specification ([`Workbench::pending_join_counts`]).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct PendingJoinCount {
+    pub specification_id: String,
+    /// At least one.
+    pub pending: u32,
+}
+
 /// A shared specification as the Share dialog shows it.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -205,8 +213,6 @@ pub struct ShareStatus {
     pub general_access: GeneralAccess,
     pub auto_apply: bool,
     pub join_mode: JoinMode,
-    /// The host's own open file.
-    pub host_open_file: Option<String>,
     pub people: Vec<SharePerson>,
     pub pending: Vec<ShareRequest>,
     /// The last invite link created in this session.
@@ -803,7 +809,13 @@ impl Workbench {
                 }
             }
         }
+        let version = share.host.presence_version();
         lock(&self.core.shares.active).insert(specification_id.to_owned(), share);
+        // The session's presence is readable from now on.
+        self.core.changes().publish(ChangeKind::PresenceChanged {
+            specification_id: specification_id.to_owned(),
+            version,
+        });
         Ok(())
     }
 
@@ -908,6 +920,50 @@ impl Workbench {
         ))
     }
 
+    /// The presence of the share of `specification_id` while this device hosts it now, from
+    /// memory; the host's entry is this device's person ([`Workbench::presence_status`]).
+    pub(crate) fn host_presence(&self, specification_id: &str) -> Option<PresenceStatus> {
+        let share = self.core.shares.live(specification_id)?;
+        let (version, entries) = share.host.presence_snapshot();
+        Some(PresenceStatus {
+            version,
+            people: entries
+                .into_iter()
+                .map(|(pin, entry)| PresencePerson {
+                    pin,
+                    is_self: entry.member.is_none(),
+                    is_host: entry.member.is_none(),
+                    open_file: entry.file,
+                    repository: entry.repository.map(Into::into),
+                })
+                .collect(),
+        })
+    }
+
+    /// The number of pending join requests of each specification this device hosts now, for
+    /// specifications with at least one, from the sessions in memory (REQ-111.8). Requests
+    /// change with `ShareChanged`.
+    pub fn pending_join_counts(&self) -> Vec<PendingJoinCount> {
+        let active: Vec<(String, Arc<ActiveShare>)> = lock(&self.core.shares.active)
+            .iter()
+            .map(|(specification_id, share)| (specification_id.clone(), Arc::clone(share)))
+            .collect();
+        let mut counts: Vec<PendingJoinCount> = active
+            .into_iter()
+            .filter(|(_, share)| share.is_live())
+            .filter_map(|(specification_id, share)| {
+                // At most `MAX_PENDING_REQUESTS` (5) are pending, so the count fits.
+                let pending = share.host.pending().len() as u32;
+                (pending > 0).then_some(PendingJoinCount {
+                    specification_id,
+                    pending,
+                })
+            })
+            .collect();
+        counts.sort_by(|a, b| a.specification_id.cmp(&b.specification_id));
+        counts
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn start_host(
         &self,
@@ -990,7 +1046,6 @@ impl Workbench {
             general_access: stored.general_access,
             auto_apply: stored.auto_apply,
             join_mode: stored.join_mode,
-            host_open_file: None,
             people: access
                 .into_iter()
                 .map(|(pin, access)| SharePerson {
@@ -998,7 +1053,6 @@ impl Workbench {
                     label: access.label,
                     role: access.role,
                     connected: false,
-                    open_file: None,
                 })
                 .collect(),
             pending: Vec::new(),
@@ -1008,20 +1062,11 @@ impl Workbench {
             return Ok(Some(status));
         };
         let members = share.host.members();
-        let presence = share.host.presence();
         for person in &mut status.people {
             if let Some(member) = members.iter().find(|member| member.pin == person.pin) {
                 person.connected = member.connected;
-                person.open_file = presence
-                    .iter()
-                    .find(|entry| entry.member == Some(member.member))
-                    .and_then(|entry| entry.file.clone());
             }
         }
-        status.host_open_file = presence
-            .iter()
-            .find(|entry| entry.member.is_none())
-            .and_then(|entry| entry.file.clone());
         let codes = lock(&share.codes).clone();
         for pending in share.host.pending() {
             let name_conflict: Option<String> = reads

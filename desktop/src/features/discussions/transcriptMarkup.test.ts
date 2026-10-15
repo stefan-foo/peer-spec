@@ -13,7 +13,7 @@ const message = (overrides: Partial<Message>): Message => ({
   html: "<p>Hello</p>",
   actor: "local-human",
   author: "LocalHuman",
-  person: { id: "self", label: "", is_self: true },
+  person: { id: "self", label: "", is_self: true, pin: null },
   sync: "Committed",
   recorded_at: "2026-10-05T10:42:00.000Z",
   ...overrides,
@@ -40,7 +40,7 @@ describe("transcriptMarkup", () => {
   });
 
   it("names another person and another person's agent, and the own agent by itself", () => {
-    const anna = { id: "p-anna", label: "Anna", is_self: false };
+    const anna = { id: "p-anna", label: "Anna", is_self: false, pin: "a".repeat(64) };
     const markup = transcriptMarkup([
       message({ person: anna }),
       message({
@@ -72,7 +72,7 @@ describe("transcriptMarkup", () => {
   });
 
   it("offers Retry only for the person's own messages that were not sent", () => {
-    const anna = { id: "anna", label: "Anna", is_self: false };
+    const anna = { id: "anna", label: "Anna", is_self: false, pin: "a".repeat(64) };
     const unsent = unsentMessages([
       message({ id: "sent" }),
       message({ id: "sending", sync: "Pending" }),

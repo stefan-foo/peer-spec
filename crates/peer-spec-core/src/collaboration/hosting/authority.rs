@@ -854,6 +854,16 @@ impl SessionAuthority for ShareAuthority {
         let bytes = std::fs::read(path).ok()?;
         (files::digest(&bytes) == digest).then_some(bytes)
     }
+
+    /// Publishes `PresenceChanged` from memory: presence never reaches the store (REQ-118.3).
+    fn presence_changed(&self, version: u64) {
+        if let Some(core) = self.core.upgrade() {
+            core.changes().publish(ChangeKind::PresenceChanged {
+                specification_id: self.scope.specification_id.clone(),
+                version,
+            });
+        }
+    }
 }
 
 /// Records a member in the session (`share_members` and a `MemberAdmitted` record) unless the

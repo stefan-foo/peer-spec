@@ -6,8 +6,11 @@
 use super::{submit, workbench};
 use crate::state::LaunchedWorkbench;
 use peer_spec_core::collaboration::code_context::CodeContextStatus;
-use peer_spec_core::collaboration::hosting::{GeneralAccess, ShareOptions, ShareStatus};
+use peer_spec_core::collaboration::hosting::{
+    GeneralAccess, PendingJoinCount, ShareOptions, ShareStatus,
+};
 use peer_spec_core::collaboration::lifecycle::CollaborationState;
+use peer_spec_core::collaboration::presence::PresenceStatus;
 use peer_spec_core::collaboration::replica::{
     JoinId, JoinStatus, JoinTarget, NearbyShare, ReplicaStatus, SuggestedCheckout,
 };
@@ -224,6 +227,42 @@ pub async fn set_host_open_file(
         workbench.set_host_open_file(&specification_id, relative_path)
     })
     .await
+}
+
+/// The number of pending join requests per specification this device hosts now (only those
+/// with requests), from memory; re-read on `ShareChanged`.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn pending_join_counts(
+    launched: State<'_, LaunchedWorkbench>,
+) -> Result<Vec<PendingJoinCount>, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| {
+        Ok(workbench.pending_join_counts())
+    })
+    .await
+}
+
+/// Who is present in a shared or joined specification, from memory; `null` while it is not
+/// shared now or not connected. Re-read on `PresenceChanged`.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn presence_status(
+    launched: State<'_, LaunchedWorkbench>,
+    specification_id: String,
+) -> Result<Option<PresenceStatus>, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| {
+        Ok(workbench.presence_status(&specification_id))
+    })
+    .await
+}
+
+/// This device's key pin once a collaboration key exists; `null` before. Never creates the key.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn own_key_pin(
+    launched: State<'_, LaunchedWorkbench>,
+) -> Result<Option<String>, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| workbench.own_key_pin()).await
 }
 
 /// Starts looking for nearby shares; the Join dialog calls it on open.
