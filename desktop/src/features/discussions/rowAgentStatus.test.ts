@@ -39,6 +39,10 @@ describe("a row's agent status in words", () => {
       ]),
     ).toEqual({ text: "Changes to review", tone: "review" });
     expect(rowAgentStatus(summary({ attention: "RunFailed" }), [])?.tone).toBe("error");
+    expect(rowAgentStatus(summary({ attention: "AgentRequest" }), [])).toEqual({
+      text: "Waiting for your approval",
+      tone: "attention",
+    });
   });
 
   it("words one at a time: the running edit, then the next one in the queue (SCN-299)", () => {

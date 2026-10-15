@@ -195,6 +195,8 @@ pub enum SettingsArea {
     PromptRefinement,
     /// The person's name shown to the people they share with (`collaboration-profile.json`).
     Collaboration,
+    /// "Let others talk to my agent" and its per-person overrides (SPEC-018 REQ-115.4).
+    AgentTalk,
 }
 
 /// How a registered operation settled.

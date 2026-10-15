@@ -14,6 +14,7 @@ import type {
   EncodedPeerToken,
   LocatedPeerToken,
   LocatedSkillMention,
+  PersonRef,
 } from "../../generated/bindings";
 import { type PeerToken, isOwnAgentToken, peerTokenTitle } from "./peerTokens";
 
@@ -71,7 +72,7 @@ export function projectBody(
       end: token.end_utf16,
       shown: token.label,
       path: peerTokenTitle(token.label, isOwnAgentToken(token)),
-      peer: { kind: token.kind, pin: token.pin },
+      peer: { kind: token.kind, pin: token.pin, person: token.person },
     })),
   ].sort((a, b) => a.start - b.start);
   let text = "";
@@ -258,9 +259,10 @@ export function insertionForSkill(skill: Pick<AgentSkill, "name" | "path" | "men
 
 /**
  * A token the core encoded (`encode_peer_token`) as it is inserted: its label and a space, standing
- * for its canonical link. `ownAgent` is whether it names your own agent, for its tooltip.
+ * for its canonical link. `ownAgent` is whether it names your own agent, for its tooltip; `person`
+ * is the person it names, when known.
  */
-export function insertionForPeer(token: EncodedPeerToken, ownAgent: boolean): Insertion {
+export function insertionForPeer(token: EncodedPeerToken, ownAgent: boolean, person?: PersonRef): Insertion {
   return {
     text: `${token.label} `,
     mentions: [
@@ -269,7 +271,7 @@ export function insertionForPeer(token: EncodedPeerToken, ownAgent: boolean): In
         end: token.label.length,
         source: token.source,
         path: peerTokenTitle(token.label, ownAgent),
-        peer: { kind: token.kind, pin: token.pin },
+        peer: { kind: token.kind, pin: token.pin, ...(person === undefined ? {} : { person }) },
       },
     ],
   };

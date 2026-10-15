@@ -6,15 +6,20 @@
  * here and its rows; the list, its keyboard and its placement stay the same.
  */
 import type { AgentSkill, EncodedPeerToken, PersonRef } from "../../generated/bindings";
-import type { AgentAction } from "./agentTag";
+import { type AgentAction, agentOf } from "./agentTag";
 import { agentCommands } from "./agentAddressing";
 import type { CompletionTrigger } from "./skillToken";
 
 /** One row of the list. */
 export type CompletionItem =
   | { kind: "skill"; skill: AgentSkill }
-  /** Your own agent. Other people's agents join the list only where their owner introduced them (T9). */
+  /** Your own agent. */
   | { kind: "agent" }
+  /**
+   * Another person's agent, offered only where its owner introduced it (REQ-115.1), with its token
+   * as the core encoded it. `offline` greys it out: it can't be chosen while its owner is away (REQ-115.6).
+   */
+  | { kind: "otherAgent"; person: PersonRef; token: EncodedPeerToken; offline: boolean }
   /** A person with their token as the core encoded it. */
   | { kind: "person"; person: PersonRef; token: EncodedPeerToken }
   | { kind: "command"; command: AgentAction; name: string; description: string };
@@ -33,6 +38,8 @@ export function itemKey(item: CompletionItem): string {
       return `skill:${item.skill.path}`;
     case "agent":
       return "agent";
+    case "otherAgent":
+      return `agent:${item.person.id}`;
     case "person":
       return `person:${item.person.id}`;
     case "command":
@@ -46,6 +53,8 @@ export function itemPresentation(item: CompletionItem): {
   note: string;
   description: string;
   title: string;
+  /** Why the row can't be chosen (it is greyed out and the tooltip says so); `null` when it can. */
+  unavailable: string | null;
 } {
   switch (item.kind) {
     case "skill":
@@ -54,18 +63,42 @@ export function itemPresentation(item: CompletionItem): {
         note: item.skill.origin,
         description: item.skill.description,
         title: item.skill.path,
+        unavailable: null,
       };
     case "agent":
-      return { name: "Agent", note: "", description: "Your agent", title: "Ask your agent" };
+      return {
+        name: "Agent",
+        note: "",
+        description: "Your agent",
+        title: "Ask your agent",
+        unavailable: null,
+      };
+    case "otherAgent": {
+      const unavailable = item.offline ? `${item.person.label} is offline` : null;
+      return {
+        name: agentOf(item.person),
+        note: "",
+        description: `Send this to ${agentOf(item.person)}`,
+        title: unavailable ?? agentOf(item.person),
+        unavailable,
+      };
+    }
     case "person":
       return {
         name: item.person.label,
         note: "",
         description: "Notify this person",
         title: item.person.label,
+        unavailable: null,
       };
     case "command":
-      return { name: item.name, note: "", description: item.description, title: item.description };
+      return {
+        name: item.name,
+        note: "",
+        description: item.description,
+        title: item.description,
+        unavailable: null,
+      };
   }
 }
 
@@ -85,18 +118,38 @@ export interface AddressablePerson {
   token: EncodedPeerToken;
 }
 
+/** The agent the text already tags, so the list does not offer that agent again; a plain value, so it compares by content. */
+export type TaggedAgent = "own" | `person:${string}` | null;
+
+/** The {@link TaggedAgent} of the agent token the text holds: yours, another person's, or none. */
+export function taggedAgentOf(owner: PersonRef | "own" | null): TaggedAgent {
+  return owner === null || owner === "own" ? owner : `person:${owner.id}`;
+}
+
 /**
  * The `@` source: your agent first (unless the text already holds its token, REQ-114.3), then the
- * people of a shared discussion by name.
+ * other people's agents introduced in this discussion (REQ-115.1; `isOffline` greys out an owner who
+ * is away, REQ-115.6; the tagged one is not offered again), then the people of a shared discussion
+ * by name.
  */
 export function addressingSource(
   people: ReadonlyArray<AddressablePerson>,
-  agentTokenPresent: boolean,
+  introducedAgents: ReadonlyArray<AddressablePerson>,
+  tagged: TaggedAgent,
+  isOffline: (person: PersonRef) => boolean,
 ): LocalCompletionSource {
   return {
     trigger: "@",
     items: (query) => [
-      ...(agentTokenPresent || !matches("agent", query) ? [] : [{ kind: "agent" } as const]),
+      ...(tagged === "own" || !matches("agent", query) ? [] : [{ kind: "agent" } as const]),
+      ...introducedAgents
+        .filter(
+          ({ person }) =>
+            !person.is_self && tagged !== `person:${person.id}` && matches(agentOf(person), query),
+        )
+        .map(
+          ({ person, token }) => ({ kind: "otherAgent", person, token, offline: isOffline(person) }) as const,
+        ),
       ...people
         .filter(({ person }) => !person.is_self && matches(person.label, query))
         .map(({ person, token }) => ({ kind: "person", person, token }) as const),

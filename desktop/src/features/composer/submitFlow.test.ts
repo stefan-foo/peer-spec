@@ -12,6 +12,7 @@ const request: SubmitRequest = {
   mode: "Post",
   choice: null,
   refinement_id: null,
+  request_for: null,
 };
 
 const receipt: SubmitReceipt = {

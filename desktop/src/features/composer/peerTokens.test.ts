@@ -41,8 +41,8 @@ describe("tokens in the composer", () => {
     const shown = projectBody(body, [], located);
     expect(shown.text).toBe("Can @agent check REQ-012, and @Jana confirm 57?");
     expect(shown.mentions.map((mention) => [mention.peer, mention.path])).toEqual([
-      [{ kind: "agent", pin: selfPin }, "Your agent"],
-      [{ kind: "person", pin: janaPin }, "Jana"],
+      [{ kind: "agent", pin: selfPin, person: located[0]?.person }, "Your agent"],
+      [{ kind: "person", pin: janaPin, person: located[1]?.person }, "Jana"],
     ]);
     expect(sourceOf(shown)).toBe(body);
   });

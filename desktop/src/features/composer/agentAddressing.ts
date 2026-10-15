@@ -3,13 +3,16 @@
  * REQ-114.3, 3a): typed `@agent`, `/ask` and `/edit`, the `@` and `/` suggestions, the chip, its ✕
  * and Alt+1–3. It keeps the agent token in the text and the chip in sync: at most one agent token,
  * deleting it turns the tag off, ✕ removes it, and tagging from the chip or a shortcut adds none.
+ * Another person's agent (REQ-115.2) is tagged by its own token and takes the place of the token
+ * before it: one agent tag per message.
  * Ask / Edit is set only here, never by the token's position. Every function returns the new text
  * and tag together; the composer session applies both. Tokens come encoded by the core
  * (`encode_peer_token`); until your agent's token is known (`agentToken` is `null`) nothing inserts
  * one and a typed `@agent` stays text.
  */
-import type { EncodedPeerToken } from "../../generated/bindings";
+import type { EncodedPeerToken, PersonRef } from "../../generated/bindings";
 import type { AgentAction, AgentTag } from "./agentTag";
+import { otherAgentOwner } from "./peerTokens";
 import {
   type Insertion,
   type Projection,
@@ -36,9 +39,20 @@ export function hasAgentToken(projection: Projection): boolean {
   return projection.mentions.some((mention) => mention.peer?.kind === "agent");
 }
 
-/** Tagging by the token: Ask, unless Edit is already selected (REQ-114.3). */
-function taggedByToken(tag: AgentTag): AgentTag {
-  return { tagged: true, action: tag.tagged ? tag.action : "ask" };
+/**
+ * Whose agent the text's agent token names: `"own"` for yours, the person for another person's
+ * agent, `null` when the text holds none.
+ */
+export function agentTokenOwner(projection: Projection): PersonRef | "own" | null {
+  const token = projection.mentions.find((mention) => mention.peer?.kind === "agent");
+  if (token === undefined) return null;
+  return otherAgentOwner(token.peer) ?? "own";
+}
+
+/** Tagging by the token: Ask, unless Edit is already selected (REQ-114.3); `owner` is another person's agent. */
+function taggedByToken(tag: AgentTag, owner?: PersonRef): AgentTag {
+  const action = tag.tagged ? tag.action : "ask";
+  return owner === undefined ? { tagged: true, action } : { tagged: true, action, owner };
 }
 
 /**
@@ -68,10 +82,27 @@ function withAgentToken(state: Addressed, start: number, end: number): Projectio
 
 /** The text without its agent token (and the space after it). */
 function withoutAgentToken(projection: Projection): Projection {
+  return droppingAgentToken(projection, 0, 0).projection;
+}
+
+/**
+ * The text without its agent token (and the space after it), and where the typed `start..end`
+ * (which lies outside the token) is in it.
+ */
+function droppingAgentToken(
+  projection: Projection,
+  start: number,
+  end: number,
+): { projection: Projection; start: number; end: number } {
   const token = projection.mentions.find((mention) => mention.peer?.kind === "agent");
-  if (token === undefined) return projection;
-  const end = projection.text.charAt(token.end) === " " ? token.end + 1 : token.end;
-  return replaceRange(projection, token.start, end, { text: "", mentions: [] });
+  if (token === undefined) return { projection, start, end };
+  const tokenEnd = projection.text.charAt(token.end) === " " ? token.end + 1 : token.end;
+  const shift = tokenEnd <= start ? tokenEnd - token.start : 0;
+  return {
+    projection: replaceRange(projection, token.start, tokenEnd, { text: "", mentions: [] }),
+    start: start - shift,
+    end: end - shift,
+  };
 }
 
 const agentWord = "@agent";
@@ -89,7 +120,7 @@ const typedCommand = /^\/(ask|edit)\s/;
 export function addressEdit(previous: Addressed, next: Projection): Addressed {
   const { tag, agentToken } = previous;
   if (hasAgentToken(previous.projection) && !hasAgentToken(next)) {
-    return { projection: next, tag: { ...tag, tagged: false }, agentToken };
+    return { projection: next, tag: { tagged: false, action: tag.action }, agentToken };
   }
   const command = next.text.startsWith("/") ? typedCommand.exec(next.text) : null;
   if (command !== null && mentionAt(next, 0) === undefined) {
@@ -113,13 +144,42 @@ export function addressEdit(previous: Addressed, next: Projection): Addressed {
  */
 export function chooseAgent(state: Addressed, start: number, end: number, typed = false): Addressed {
   const { agentToken } = state;
+  // Another person's agent tagged before is replaced: one agent tag per message.
+  const replacing = agentTokenOwner(state.projection) !== "own" && hasAgentToken(state.projection);
+  const base = replacing
+    ? droppingAgentToken(state.projection, start, end)
+    : { projection: state.projection, start, end };
   const projection =
-    typed && agentToken !== null && !hasAgentToken(state.projection)
-      ? insertToken(state.projection, start, end, insertionForPeer(agentToken, true), true)
+    typed && agentToken !== null && !hasAgentToken(base.projection)
+      ? insertToken(base.projection, base.start, base.end, insertionForPeer(agentToken, true), true)
       : typed
-        ? state.projection
-        : withAgentToken(state, start, end);
+        ? base.projection
+        : withAgentToken({ ...state, projection: base.projection }, base.start, base.end);
   return { projection, tag: taggedByToken(state.tag), agentToken };
+}
+
+/**
+ * Another person's agent chosen from the `@` list for the typed `start..end` (REQ-115.2): its token
+ * as the core encoded it, in place of the agent token the text held, and that agent tagged (Ask,
+ * unless Edit is already selected). It runs nothing here: the message is posted for `owner`'s agent.
+ */
+export function chooseOtherAgent(
+  state: Addressed,
+  start: number,
+  end: number,
+  token: EncodedPeerToken,
+  owner: PersonRef,
+): Addressed {
+  const base = hasAgentToken(state.projection)
+    ? droppingAgentToken(state.projection, start, end)
+    : { projection: state.projection, start, end };
+  const projection = insertToken(
+    base.projection,
+    base.start,
+    base.end,
+    insertionForPeer(token, false, owner),
+  );
+  return { ...state, projection, tag: taggedByToken(state.tag, owner) };
 }
 
 /**
@@ -141,9 +201,11 @@ export function choosePerson(
  * text; `/ask` adds none.
  */
 export function chooseCommand(state: Addressed, action: AgentAction, start: number, end: number): Addressed {
-  const tag: AgentTag = { tagged: true, action };
+  // Another person's agent that is tagged stays the target; `/edit` adds no token of yours for it.
+  const { owner } = state.tag;
+  const tag: AgentTag = owner === undefined ? { tagged: true, action } : { tagged: true, action, owner };
   const projection =
-    action === "ask"
+    action === "ask" || owner !== undefined
       ? replaceRange(state.projection, start, end, { text: "", mentions: [] })
       : withAgentToken(state, start, end);
   return { projection, tag, agentToken: state.agentToken };
@@ -155,7 +217,7 @@ export function toggleTag(state: Addressed): Addressed {
     return {
       ...state,
       projection: withoutAgentToken(state.projection),
-      tag: { ...state.tag, tagged: false },
+      tag: { tagged: false, action: state.tag.action },
     };
   }
   return { ...state, tag: { ...state.tag, tagged: true } };
@@ -163,7 +225,7 @@ export function toggleTag(state: Addressed): Addressed {
 
 /** Ask or Edit chosen in the bar, or Alt+2 / Alt+3: tags your agent if needed, adds no token. */
 export function selectAction(state: Addressed, action: AgentAction): Addressed {
-  return { ...state, tag: { tagged: true, action } };
+  return { ...state, tag: { ...state.tag, tagged: true, action } };
 }
 
 /** The text with your agent's token at its start, for the message that brings your agent in (REQ-114.3c). */

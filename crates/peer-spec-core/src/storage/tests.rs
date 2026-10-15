@@ -718,6 +718,8 @@ fn schema_14_store_upgrades_owner_columns_preserving_rows_ordinals_and_triggers(
             "proposals_reverted",
             "sqlite_autoindex_agent_workspaces_1",
             "agent_workspaces_specification",
+            "sqlite_autoindex_message_agent_outcomes_1",
+            "message_agent_outcome_message_deleted",
         ]
         .map(str::to_owned),
     );
@@ -2268,7 +2270,7 @@ fn schema_28_upgrade_keeps_messages_and_marks_those_sent_to_the_agent() {
     assert_eq!(
         db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
             .unwrap(),
-        29
+        SCHEMA_VERSION
     );
     assert_eq!(owned_rows(db), owned);
     let addressed: Vec<(String, Option<String>, Option<String>)> = db
@@ -2302,4 +2304,45 @@ fn schema_28_upgrade_keeps_messages_and_marks_those_sent_to_the_agent() {
     assert_eq!(violations, 0);
     drop(store);
     assert_eq!(inspect_for(&scratch.0, 28).unwrap(), StoreGeneration::Newer);
+}
+
+/// Schema 30 (SPEC-018 T9) adds the owners' outcomes of messages, the device's "Let others talk
+/// to my agent" (one row, "Ask me each time") and a per-person override: every existing row is
+/// kept, nothing is decided, nobody has an override, the own person may never have one, and a
+/// schema 29 build refuses the upgraded store as newer.
+#[test]
+fn schema_29_upgrade_keeps_rows_and_asks_each_time() {
+    let scratch = Scratch::new("agent-talk-upgrade");
+    populated_schema_28(&scratch);
+    let owned = owned_rows(&database(&scratch.0));
+    let store = scratch.open().unwrap();
+    let db = &store.connection;
+    assert_eq!(owned_rows(db), owned);
+    let policy: String = db
+        .query_row("SELECT policy FROM agent_talk_settings", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(policy, "ask_each_time");
+    let outcomes: i64 = db
+        .query_row("SELECT COUNT(*) FROM message_agent_outcomes", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(outcomes, 0);
+    let overrides: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM people WHERE agent_talk IS NOT NULL",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(overrides, 0);
+    assert!(
+        db.execute(
+            "UPDATE people SET agent_talk='without_asking' WHERE id='self'",
+            []
+        )
+        .is_err()
+    );
+    drop(store);
+    assert_eq!(inspect_for(&scratch.0, 29).unwrap(), StoreGeneration::Newer);
 }

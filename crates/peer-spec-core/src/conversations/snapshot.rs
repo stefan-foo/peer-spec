@@ -36,6 +36,14 @@ pub struct ConversationSnapshot {
     /// Present when the discussion's agent context runs under an older containment policy than
     /// a new context would (D20, SCN-258); starting a new agent context applies the newer one.
     pub newer_containment_policy: Option<crate::agent::ContainmentPolicyNotice>,
+    /// Other people whose agents are introduced here, so others may tag them (SPEC-018
+    /// REQ-115.1): each posted a message here addressed to their own agent. Empty in a
+    /// discussion nobody else takes part in.
+    pub introduced_agents: Vec<crate::people::PersonRef>,
+    /// While this device's agent cooks here (the discussion's own turn), the ordinal of the
+    /// message that started the turn: another person's later human message may steer it
+    /// (REQ-115.7, "Steer my agent"). `None` while nothing runs.
+    pub steerable_after_ordinal: Option<i64>,
 }
 
 /// One transcript page. `after` is the cursor that produced it: the ordinal of the message
@@ -63,12 +71,18 @@ impl Workbench {
             crate::agent::personal_run_ids(&transaction, conversation_id)?;
         let newer_containment_policy =
             crate::agent::containment_notice(&transaction, conversation_id)?;
+        let introduced_agents =
+            super::agent_requests::introduced_agents(&transaction, conversation_id)?;
+        let steerable_after_ordinal =
+            crate::agent::steerable_after_ordinal(&transaction, conversation_id)?;
         Ok(ConversationSnapshot {
             conversation,
             editable_message_id,
             active_run_id,
             latest_run_id,
             newer_containment_policy,
+            introduced_agents,
+            steerable_after_ordinal,
         })
     }
 

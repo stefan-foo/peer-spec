@@ -13,7 +13,7 @@ import {
 import type { AgentSkill } from "../../generated/bindings";
 import { describeFailure } from "../../ipc/host";
 import { locatePeerTokens, locateSkillMentions } from "../../ipc/composer";
-import type { CompletionItem, LocalCompletionSource } from "./completion";
+import { type CompletionItem, type LocalCompletionSource, itemPresentation } from "./completion";
 import { composerHeight } from "./composerHeight";
 import { ImeGuard } from "./imeGuard";
 import {
@@ -277,6 +277,8 @@ export function SkillInput({
 
   const choose = (item: CompletionItem | undefined) => {
     if (item === undefined || completion.token === null) return;
+    // A row greyed out (an agent whose owner is offline) can't be chosen; the list stays open.
+    if (itemPresentation(item).unavailable !== null) return;
     const { start, end } = completion.token;
     if (item.kind === "skill") chooseSkill(item.skill, start, end);
     else {

@@ -96,6 +96,8 @@ pub struct DiscussionPreview {
 #[derive(uniffi::Enum)]
 pub enum DiscussionAttention {
     Question,
+    /// Another person's request for this device's agent waits for Approve or Decline (SPEC-018).
+    AgentRequest,
     Review,
     RunFailed,
     QueuePaused,
@@ -104,6 +106,7 @@ impl From<core::DiscussionAttention> for DiscussionAttention {
     fn from(value: core::DiscussionAttention) -> Self {
         match value {
             core::DiscussionAttention::Question => Self::Question,
+            core::DiscussionAttention::AgentRequest => Self::AgentRequest,
             core::DiscussionAttention::Review => Self::Review,
             core::DiscussionAttention::RunFailed => Self::RunFailed,
             core::DiscussionAttention::QueuePaused => Self::QueuePaused,

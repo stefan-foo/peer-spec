@@ -99,6 +99,7 @@ fn submit(draft: &crate::conversations::Draft, mode: SubmitMode) -> SubmitReques
         mode,
         choice: None,
         refinement_id: None,
+        request_for: None,
     }
 }
 

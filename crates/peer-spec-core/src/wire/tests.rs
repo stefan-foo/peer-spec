@@ -40,7 +40,8 @@ fn submit_json() -> Value {
             "reasoning_effort": "high",
             "integrations": {"mcp_servers_enabled": false, "plugins_enabled": true, "skills_enabled": true}
         },
-        "refinement_id": null
+        "refinement_id": null,
+        "request_for": null
     })
 }
 
@@ -324,6 +325,7 @@ fn submit_requests_round_trip_and_keep_absent_and_null_distinct() {
                 }),
             }),
             refinement_id: None,
+            request_for: None,
         }
     );
     pinned(request, submit_json());
@@ -333,7 +335,7 @@ fn submit_requests_round_trip_and_keep_absent_and_null_distinct() {
     assert!(serde_json::from_value::<SubmitRequest>(bare).is_err());
 
     // `null` is none; an absent field is an error, never a silent none.
-    for field in ["choice", "refinement_id"] {
+    for field in ["choice", "refinement_id", "request_for"] {
         let mut value = submit_json();
         value[field] = Value::Null;
         assert!(serde_json::from_value::<SubmitRequest>(value.clone()).is_ok());

@@ -46,6 +46,8 @@ export function rowAgentStatus(
   switch (summary.attention) {
     case "Question":
       return { text: "Waiting for your answer", tone: "attention" };
+    case "AgentRequest":
+      return { text: "Waiting for your approval", tone: "attention" };
     case "Review":
       return { text: "Changes to review", tone: "review" };
     case "RunFailed":

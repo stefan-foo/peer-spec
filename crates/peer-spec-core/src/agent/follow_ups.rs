@@ -237,6 +237,7 @@ impl FollowUpRequest {
             mode: self.mode.submit_mode(),
             choice: self.choice.clone(),
             refinement_id: None,
+            request_for: None,
         }
     }
 }
@@ -867,6 +868,30 @@ pub(crate) fn publish_follow_ups(
         project_id.as_deref(),
     )?;
     crate::conversations::publish_groups(state, &owner, Some(conversation_id))
+}
+
+/// Keeps `body` as a follow-up row of its own in `conversation_id` inside the caller's
+/// transaction, for another person's message the owner's agent takes while its turn runs
+/// (SPEC-018 REQ-115.7, `agent::requests`). Never appended to another row, so a steer can carry
+/// it. Refused like a queued follow-up: too many follow-ups or too much text.
+pub(super) fn keep_for_turn(
+    connection: &Connection,
+    conversation_id: &str,
+    body: &str,
+    mode: FollowUpMode,
+) -> Result<String, WorkbenchError> {
+    if load_all(connection, conversation_id)?.len() >= MAX_FOLLOW_UPS {
+        return Err(WorkbenchError::Limit(format!(
+            "A discussion keeps at most {MAX_FOLLOW_UPS} follow-ups. Send or remove one first."
+        )));
+    }
+    require_size(body)?;
+    let id = uuid::Uuid::new_v4().to_string();
+    connection.execute(
+        "INSERT INTO discussion_follow_ups(id,conversation_id,body,mode,choice) VALUES(?1,?2,?3,?4,NULL)",
+        params![id, conversation_id, body, mode.stored()],
+    )?;
+    Ok(id)
 }
 
 /// The stored outcome of `request`'s identity: a follow-up receipt, or the submission receipt of

@@ -1,5 +1,6 @@
 import type {
   AgentConfiguration,
+  AgentRequestReceipt,
   AgentSetup,
   AgentSkill,
   ComposerPreferences,
@@ -13,6 +14,7 @@ import type {
   LocatedSkillMention,
   PeerTokenKind,
   SkillCatalog,
+  SteerWithMessage,
   SubmitReceipt,
   SubmitRequest,
 } from "../generated/bindings";
@@ -190,4 +192,25 @@ export function locatePeerTokens(body: string): Promise<LocatedPeerToken[]> {
  */
 export function encodePeerToken(kind: PeerTokenKind, personId: string): Promise<EncodedPeerToken> {
   return call("encode_peer_token", { kind, person_id: personId });
+}
+
+/**
+ * `approve_agent_request`: the owner approves another person's request for their agent (SPEC-018
+ * REQ-115.3): the agent starts on that message, or keeps it as a follow-up while it cooks there.
+ */
+export function approveAgentRequest(messageId: string): Promise<AgentRequestReceipt> {
+  return call("approve_agent_request", { message_id: messageId });
+}
+
+/** `decline_agent_request`: the owner declines the request; nothing runs and the author sees "Declined". */
+export function declineAgentRequest(messageId: string): Promise<null> {
+  return call("decline_agent_request", { message_id: messageId });
+}
+
+/**
+ * `steer_agent_with_message`: "Steer my agent" (REQ-115.7) hands another person's message to the
+ * running turn, or keeps it as a follow-up and says why.
+ */
+export function steerAgentWithMessage(messageId: string): Promise<SteerWithMessage> {
+  return call("steer_agent_with_message", { message_id: messageId });
 }

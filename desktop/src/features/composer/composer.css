@@ -303,6 +303,11 @@
   background: color-mix(in srgb, var(--color-accent) 18%, transparent);
 }
 
+/* An agent whose owner is offline: listed, greyed out and not selectable (REQ-115.6). */
+.skill-popup-row[aria-disabled="true"] {
+  opacity: 0.5;
+}
+
 .skill-popup-heading {
   display: flex;
   gap: var(--space-3);
