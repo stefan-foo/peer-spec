@@ -145,7 +145,7 @@ export function modelMeta(model: string, effort: string | undefined): string {
 }
 
 /**
- * The label at the top of a message to an agent (D8, REQ-114.7): "Asked agent" or "Edit by agent"
+ * The label on the name line of a message to an agent (D8, REQ-114.7): "Asked agent" or "Edit by agent"
  * for your own agent, "Asked ‹Name›'s agent" or "Edit by ‹Name›'s agent" for another person's.
  */
 export function addressedLabel(action: AddressedAction, owner: PersonRef): string {
@@ -199,16 +199,16 @@ function messageMarkup(
     sync === null
       ? ""
       : `<span class="discussion-message-sync" title="${escapeText(sync.title)}">${escapeText(sync.text)}</span>`;
-  const header =
-    `<header title="${escapeText(authorTitle)}">${agent ? avatar : ""}<strong>${escapeText(author)}</strong>` +
-    (model === null ? "" : `<span class="discussion-message-meta">${escapeText(model)}</span>`) +
-    `${syncMarkup}</header>`;
-  // Every person's message to an agent, named by the agent's owner.
+  // Every person's message to an agent, named by the agent's owner, at the end of the name line.
   const addressed = message.addressed;
   const label =
     agent || addressed === null
       ? ""
-      : `<p class="discussion-addressed">${escapeText(addressedLabel(addressed.action, addressed.agent_owner))}</p>`;
+      : `<span class="discussion-addressed">${escapeText(addressedLabel(addressed.action, addressed.agent_owner))}</span>`;
+  const header =
+    `<header title="${escapeText(authorTitle)}">${agent ? avatar : ""}<strong>${escapeText(author)}</strong>` +
+    (model === null ? "" : `<span class="discussion-message-meta">${escapeText(model)}</span>`) +
+    `${syncMarkup}${label}</header>`;
   // A request to another person's agent, or a steer, says where it stands (REQ-115.3, .7).
   const requestStatus = requestStatusText(message);
   const status =
@@ -223,7 +223,7 @@ function messageMarkup(
   const body = `<div class="discussion-message-body">${agent ? workedMarkup(work.get(message.id) ?? unknownWork, own) : ""}${message.html}</div>`;
   const open = `<article id="message-${escapeText(message.id)}" class="${classes.join(" ")}" tabindex="0"${spanIndex === undefined ? "" : ` data-ps-source="${String(spanIndex)}"`}>`;
   // Agent answers are unboxed with the avatar leading the header; people's messages are bubbles with the avatar beside.
-  return `${open}${agent ? "" : avatar}<div class="discussion-bubble">${label}${header}${body}${status}</div>${actions}</article>`;
+  return `${open}${agent ? "" : avatar}<div class="discussion-bubble">${header}${body}${status}</div>${actions}</article>`;
 }
 
 /**

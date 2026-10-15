@@ -65,8 +65,9 @@ the title-bar search field. It opens **Share "‹specification›"**:
   dialog offers **Resume sharing** and **Stop sharing**; nothing resumes by itself.
 
 While a specification is shared its title bar shows an avatar row (initials in the person's colour, a dot for people
-connected now; the tooltip reads `‹Name› · viewing ‹file›`) after the Share button; it lists the
-people with access, and you alone only while nobody else has access. Clicking an avatar opens a
+connected now, greyed for people who are not; the tooltip reads `‹Name› · viewing ‹file›`) after the Share button; it
+lists the people with access, those connected first, and you alone only while nobody else has access. In a joined
+specification you come last, without a dot. The row overlaps its circles like a discussion's participants. Clicking an avatar opens a
 small popover with the person's full name, the file they view and their checkout. A person has one colour
 and their own initials everywhere (title bar, people popover, Share dialog, discussion participants,
 transcript), on every device; you are shown under your own name, never as "You". In narrower
@@ -81,7 +82,7 @@ host could not be reached, its key changed, it declined or the request expired.
 
 A joined specification is an ordinary specification in the navigator whose files only the host
 changes. Its title bar shows `Shared by ‹host›` with the link state (Connected, Reconnecting…,
-Paused, Sharing ended), the avatar row, **Reconnect** while the link is paused or the person left,
+Paused, Sharing ended; a dot marks every state but Connected), the avatar row, **Reconnect** while the link is paused or the person left,
 and **Leave**. A Viewer reads: the composers and the new-discussion controls are replaced by a
 short note.
 
@@ -141,8 +142,8 @@ adoption and real app visual checks are tracked in SPEC-008's mac-session record
 
 ## Join requests, joining and presence (desktop)
 
-**Join requests.** A pending request shows on the Share button as a count badge in the accent
-tint; its tooltip reads `‹Name› is asking to join` (or `‹Name› and n others`). The main part of the
+**Join requests.** While requests are pending the Share button takes the accent tint and shows its
+icon and the number of people asking, in place of the word Share; its tooltip reads `‹Name› is asking to join` (or `‹Name› and n others`). The main part of the
 split button opens the people popover, which lists the requests, the people with their role and
 open file, and **Copy invite link**. A Secured request shows its code in the popover, and
 **Admit** is enabled once that code is on screen. Each request raises one toast, with **Review**
@@ -152,8 +153,8 @@ viewing gets a dot on its navigator row, and Home lists the request under **Need
 
 **Joining.** The Join dialog lists nearby shares first, then the invite link, then **Your name**;
 it searches for nearby shares only while it is open. Closing the dialog during a join keeps the
-join running: the title bar shows a chip that reads `Connecting to ‹Host›…`, then
-`Waiting for ‹Host› to admit you · ‹code›`, with **Cancel**. A failed join stays in the chip until
+join running: the title bar shows a short status that reads `Connecting to ‹Host›…`, then
+`Waiting for ‹Host›` and the code to compare (the tooltip says it in full), with **Cancel**. A failed join stays in the chip until
 **Dismiss**.
 
 **Presence.** The avatar row, the Share dialog, the people popover and a discussion's participants

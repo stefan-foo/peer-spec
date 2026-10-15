@@ -31,8 +31,17 @@
   flex: 0 0 auto;
 }
 
+/* The title bar's row stacks like a discussion's participants (discussions.css `.thread-participant`):
+   5 px overlap, each circle ringed 2 px in the bar's colour, the same initials. */
+.avatar-row .avatar {
+  font-size: 10px;
+  font-weight: 700;
+  border: 0;
+  box-shadow: 0 0 0 2px var(--color-toolbar);
+}
+
 .avatar-row .avatar-anchor + .avatar-anchor {
-  margin-inline-start: -6px;
+  margin-inline-start: -5px;
 }
 
 /* A title-bar avatar is a button that opens its person's popover. */
@@ -47,6 +56,13 @@ button.avatar[aria-expanded="true"] {
   /* Above its overlapping neighbour, so the whole circle shows. */
   z-index: 1;
   box-shadow: 0 0 0 1px var(--color-control-border);
+}
+
+.avatar-row button.avatar:hover,
+.avatar-row button.avatar[aria-expanded="true"] {
+  box-shadow:
+    0 0 0 2px var(--color-toolbar),
+    0 0 0 3px var(--color-control-border);
 }
 
 button.avatar:focus-visible {
@@ -85,9 +101,11 @@ button.avatar:focus-visible {
   overflow-wrap: anywhere;
 }
 
-/* Not connected; a person asking to join has no connection state, so their circle shows in full colour. */
+/* Not connected: grey and faded, so the people connected now stand out; a person asking to join has no
+   connection state, so their circle shows in full colour. */
 .avatar[data-connected="false"] {
-  opacity: 0.55;
+  filter: grayscale(1);
+  opacity: 0.45;
 }
 
 /* Connected: a small dot at the lower end, ringed in the surface color. */
@@ -103,8 +121,9 @@ button.avatar:focus-visible {
   border-radius: var(--radius-round);
 }
 
+/* The person themselves is always here; a dot would only read as someone else's state. */
 .avatar[data-self][data-connected="true"]::after {
-  background: var(--color-text-secondary);
+  content: none;
 }
 
 .share-dialog .avatar,
@@ -169,21 +188,14 @@ button.avatar:focus-visible {
   border-color: var(--color-accent);
 }
 
+/* While people ask to join, Share is its icon and the count of people asking, in the button's own text. */
+.share-split[data-attention] .share-button-label {
+  display: none;
+}
+
 .share-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 16px;
-  height: 16px;
-  padding: 0 var(--space-2);
-  box-sizing: border-box;
-  font-size: var(--font-size-mini);
   font-weight: var(--font-weight-semibold);
-  line-height: 1;
   font-variant-numeric: tabular-nums;
-  color: var(--color-accent-text);
-  background: var(--attention);
-  border-radius: var(--radius-pill);
 }
 
 /* The people popover under the Share button (REQ-111.2). */
@@ -331,18 +343,23 @@ button.avatar:focus-visible {
   min-width: 0;
 }
 
+/* Plain text like "Shared by ‹Host›", not a pill: the dot and the words, the code in tabular figures. */
 .join-waiting-chip {
   display: inline-flex;
   flex: 0 1 auto;
-  gap: var(--space-2-5);
+  gap: var(--space-2);
   align-items: center;
   min-width: 0;
-  height: 24px;
-  padding: 0 var(--space-3-5);
   font-size: var(--font-size-callout);
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+}
+
+.join-waiting-code {
+  flex: 0 0 auto;
+  font-weight: var(--font-weight-semibold);
+  font-variant-numeric: tabular-nums;
   color: var(--color-text);
-  background: var(--color-accent-soft);
-  border-radius: var(--radius-pill);
 }
 
 .join-waiting-text {
@@ -361,7 +378,6 @@ button.avatar:focus-visible {
 
 .join-waiting-chip[data-failed] {
   color: var(--color-error);
-  background: var(--color-notice-fill);
 }
 
 .join-waiting-chip[data-failed] .join-waiting-dot {
@@ -414,6 +430,11 @@ button.avatar:focus-visible {
   height: 7px;
   background: var(--color-accent);
   border-radius: var(--radius-round);
+}
+
+/* A healthy link needs no mark; the dot shows only while the link is not connected. */
+.shared-by[data-link="Connected"] .shared-by-dot {
+  display: none;
 }
 
 .shared-by[data-link="Reconnecting"] .shared-by-dot,

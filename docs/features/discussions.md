@@ -124,17 +124,19 @@ avatar and colour; each person has one of eight colours, derived from their key.
 messages from one author within five minutes share one avatar and name. Agent answers are
 unboxed full-width text with a square avatar in the owner's colour. Your agent is named **Agent**
 and another person's is **‹Name›'s agent**. Your agent's answers show its model and reasoning
-level, for example "Opus 5.5 · High"; another person's answers show the model. While a message is
-hovered or focused, a small row below it (under your bubble at the right, under others' at the
-left) shows how long ago it was written ("5 minutes ago", the full date in its tooltip) and
-**Copy**, which copies the message's text as its author wrote it, with tags as their names. The
-row sits in the space between messages and never covers another message. Every code block, in
-messages and documents, shows **Copy** in its upper right while it is hovered or focused; a
-button says **Copied** once the clipboard holds the text.
+level, for example "Opus 5.5 · High", at the right end of the name line; another person's answers
+show the model. While a message is hovered or focused, a small row directly below it (under your
+bubble at the right, under others' at the left) shows how long ago it was written ("5 minutes ago",
+the exact local date and time in its tooltip) and **Copy**, which copies the message's text as its
+author wrote it, with tags as their names. The row touches its message, so the pointer can move onto
+it without the row disappearing, and it sits in the space between messages without covering another
+message or a card below it. Every code block, in messages and documents, shows **Copy** in its upper
+right while it is hovered or focused; once the clipboard holds the text, the copy glyph turns into a
+check for a moment, without words.
 
 Your agent's answer has a **Worked for** disclosure with its duration and commands; it opens to
 the reasoning summary. Another person's answer shows only its duration, when one is reported. The thread bar lists
-everyone who has written, with connected people marked. A specification that is not shared shows
+everyone who has written: people connected now first (with a dot), then the others (greyed), then you. A specification that is not shared shows
 no avatars, participants or colours.
 
 Validation: from `desktop/`, `npx vitest run src/features/discussions src/features/reader/ContentSurface.test.ts src/features/reader/sharedRenderer.test.ts`; the copy messages: `./scripts/test-core.sh -p peer-spec-core renderer_protocol`.
@@ -158,12 +160,12 @@ agent; choosing a person inserts a mention, which runs nothing. A message holds 
 token, and removing it turns the tag off. `/ask` tags Ask and `/edit` tags Edit; both remove the
 command from the text.
 
-The send button says what will happen: **Send** or **Start** for an untagged message, **Ask agent**
-or **Edit with agent** for a tagged one, and **Start with agent** for a new discussion.
+Send is an icon button (an arrow, named **Send**); the agent tag beside it already says where the
+message goes.
 
-A message sent to an agent starts with a small label for every reader: "Asked agent" or "Edit by
-agent" when it went to your own agent, "Asked ‹Name›'s agent" or "Edit by ‹Name›'s agent" when it
-went to another person's. In a shared specification the label travels with the message to people on
+A message sent to an agent carries a small label for every reader at the right end of its name line:
+"Asked agent" or "Edit by agent" when it went to your own agent, "Asked ‹Name›'s agent" or "Edit by
+‹Name›'s agent" when it went to another person's. In a shared specification the label travels with the message to people on
 a build that supports talking to another person's agent.
 
 Validation: from `desktop/`, `npx vitest run src/features/composer`.

@@ -97,27 +97,38 @@ export function usePendingJoinFollower(onJoined: (specificationId: string) => vo
 }
 
 /**
- * The title-bar chip's wording of a pending join: "Waiting for ‹Host› to admit you · ‹code›" while a
- * Secured host compares the code, "Connecting to ‹Host›…" before, "Joining…" once admitted, and the
- * failure; `null` when nothing is shown (no join, joined, or cancelled).
+ * The title-bar chip's wording of a pending join: "Waiting for ‹Host›" and the `code` to compare while a
+ * Secured host compares it, "Connecting to ‹Host›…" before, "Joining…" once admitted, and the failure;
+ * `title` says it in full ("Waiting for ‹Host› to admit you · ‹code›"). `null` when nothing is shown
+ * (no join, joined, or cancelled).
  */
-export function waitingChipText(pending: PendingJoin | null): { text: string; failed: boolean } | null {
+export function waitingChipText(
+  pending: PendingJoin | null,
+): { text: string; code: string | null; title: string; failed: boolean } | null {
   if (pending === null) return null;
   const host = pending.hostName ?? "the host";
   const { view } = pending;
   switch (view.kind) {
-    case "connecting":
-      return { text: `Connecting to ${host}…`, failed: false };
+    case "connecting": {
+      const text = `Connecting to ${host}…`;
+      return { text, code: null, title: text, failed: false };
+    }
     case "compare":
-      return { text: `Waiting for ${host} to admit you · ${view.code}`, failed: false };
-    case "waiting":
       return {
-        text: `Joining ${pending.hostName === null ? "the" : `${host}'s`} specification…`,
+        text: `Waiting for ${host}`,
+        code: view.code,
+        title: `Waiting for ${host} to admit you · ${view.code}`,
         failed: false,
       };
+    case "waiting": {
+      const text = `Joining ${pending.hostName === null ? "the" : `${host}'s`} specification…`;
+      return { text, code: null, title: text, failed: false };
+    }
     case "joined":
       return null;
     case "failed":
-      return view.cancelled ? null : { text: "Could not join", failed: true };
+      return view.cancelled
+        ? null
+        : { text: "Could not join", code: null, title: view.message, failed: true };
   }
 }

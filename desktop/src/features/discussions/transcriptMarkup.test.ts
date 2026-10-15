@@ -330,7 +330,7 @@ describe("markers of messages to an agent (SPEC-018 §4.4)", () => {
   const jana = { id: "p-jana", label: "Jana", is_self: false, pin: "b".repeat(64) };
   const self = { id: "self", label: "", is_self: true, pin: null };
 
-  it("starts your own message to your agent with its label, and a plain message with none (SCN-346)", () => {
+  it("ends the name line of a message to an agent with its label, and a plain message with none (SCN-346)", () => {
     const markup = transcriptMarkup(
       [
         message({ addressed: { action: "ask", agent_owner: self } }),
@@ -343,11 +343,9 @@ describe("markers of messages to an agent (SPEC-018 §4.4)", () => {
       false,
       { waiting: null },
     );
-    expect(markup).toContain(
-      '<div class="discussion-bubble"><p class="discussion-addressed">Asked agent</p><header',
-    );
-    expect(markup).toContain('<p class="discussion-addressed">Edit by agent</p>');
-    expect(markup).toContain(`<p class="discussion-addressed">Asked Jana's agent</p>`);
+    expect(markup).toContain('<span class="discussion-addressed">Asked agent</span></header>');
+    expect(markup).toContain('<span class="discussion-addressed">Edit by agent</span></header>');
+    expect(markup).toContain(`<span class="discussion-addressed">Asked Jana's agent</span></header>`);
     expect(markup.match(/discussion-addressed/g)).toHaveLength(3);
     expect(transcriptMarkup([message({})])).not.toContain("discussion-addressed");
   });
@@ -362,7 +360,7 @@ describe("markers of messages to an agent (SPEC-018 §4.4)", () => {
       message({ id: "m2", ordinal: 2, person: jana, addressed: { action: "ask", agent_owner: self } }),
     ]);
     expect(markup).toContain("Edit by Jana's agent");
-    expect(markup).toContain('<p class="discussion-addressed">Asked agent</p>');
+    expect(markup).toContain('<span class="discussion-addressed">Asked agent</span></header>');
   });
 
   it("shows the waiting line where the answer will appear while your agent works (SCN-370)", () => {

@@ -4,7 +4,7 @@
 
 import { StepFailure } from "../window.mjs";
 import { installFakeProvider } from "./fake-provider.mjs";
-import { FIXTURE_PROJECT_NAME, sendButton } from "./fixture-project.mjs";
+import { FIXTURE_PROJECT_NAME } from "./fixture-project.mjs";
 
 export const name = "project-discussions";
 export const description =
@@ -13,7 +13,7 @@ export const description =
 const HOME_ROW = "button.sidebar-home-row";
 const PROJECT_BUTTON = ".home-project-button";
 const START = ".home-start-composer";
-const UNBOUND_SEND = `${START} button[aria-label="Send"]`;
+const SEND = `${START} button[data-variant="prominent"][aria-label="Send"]`;
 const AGENT_TAG_CONTROLS = '[aria-label="Agent action"], .composer-tag';
 const THREAD = "section.home-project-thread";
 const PROJECT_ROW = `[role=treeitem][aria-label^=${JSON.stringify(FIXTURE_PROJECT_NAME)}]`;
@@ -22,22 +22,23 @@ const UNSENT = "An unsent thought about exports";
 
 /**
  * Whether the start composer's Send is disabled, and what it says about why. With no project chosen
- * Send is the icon button naming its reason; with one it is the text button "Start with agent".
+ * Send is the icon button naming its reason; with one it is the icon button "Send".
  */
-const sendState = async (window) => {
-  const bound = await sendButton(window, START);
-  if (bound !== null) return { disabled: bound.disabled, label: bound.label, reason: null };
-  return window.evaluate(`(() => {
-    const send = document.querySelector(${JSON.stringify(UNBOUND_SEND)});
+// Both Sends are icon buttons named "Send"; only the unbound one describes itself with a hidden reason.
+const sendState = (window) =>
+  window.evaluate(`(() => {
+    const send = document.querySelector(${JSON.stringify(SEND)});
     if (send === null) return null;
-    const reason = send.getAttribute("aria-describedby");
+    const reason = (send.getAttribute("aria-describedby") ?? "")
+      .split(" ")
+      .map((id) => document.getElementById(id))
+      .find((element) => element?.classList.contains("ps-visually-hidden"));
     return {
       disabled: send.disabled || send.getAttribute("aria-disabled") === "true",
       label: send.getAttribute("aria-label"),
-      reason: reason === null ? null : document.getElementById(reason)?.textContent ?? null,
+      reason: reason?.textContent ?? null,
     };
   })()`);
-};
 
 /** The start composer's field text. */
 const startText = (window) => window.evaluate(`document.querySelector(${JSON.stringify(`${START} textarea`)})?.value ?? null`);
@@ -107,12 +108,10 @@ export async function run(app) {
     (await startText(window))?.includes(FIRST_COMMENT) === true,
   );
   // Everything typed on Home and on a project page goes to the agent (SPEC-015 D6): no agent tag
-  // controls (the button reads "Start with agent"), and Send needs an agent.
+  // controls, and Send needs an agent.
   if ((await tagControls(window)) !== 0) throw new StepFailure("The start composer offers agent tag controls.");
   await installFakeProvider(app, JSON.stringify({ answer: "I can answer from the project." }));
   await window.waitUntil("Send to be available", async () => (await sendState(window))?.disabled === false);
-  const startLabel = (await sendState(window)).label;
-  if (startLabel !== "Start with agent") throw new StepFailure(`The start composer's Send reads ${JSON.stringify(startLabel)}; expected "Start with agent".`);
   await window.screenshot("02-project-page-text-moved");
 
   // On Home the composer keeps the project; its menu lists it checked, then Open project…, and

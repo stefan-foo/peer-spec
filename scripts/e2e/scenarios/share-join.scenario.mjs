@@ -162,9 +162,14 @@ export async function run(app) {
     await guest.clickByName("Close", { role: "button" });
     await guest.waitUntil("the Join dialog to close", () => guest.evaluate(`document.querySelector("dialog.join-dialog") === null`));
     const chip = await guest.waitUntil("the waiting chip with the code", () =>
-      guest.evaluate(`document.querySelector(".join-waiting-chip")?.textContent ?? null`),
+      guest.evaluate(`(() => {
+        const chip = document.querySelector(".join-waiting-chip");
+        return chip === null ? null : { text: chip.querySelector(".join-waiting-text")?.textContent, code: chip.querySelector(".join-waiting-code")?.textContent, title: chip.title };
+      })()`),
     { timeout: 20_000 });
-    if (chip !== `Waiting for the host to admit you · ${guestCode}`) throw new StepFailure(`The waiting chip says ${JSON.stringify(chip)}.`);
+    if (chip.text !== "Waiting for the host" || chip.code !== guestCode || chip.title !== `Waiting for the host to admit you · ${guestCode}`) {
+      throw new StepFailure(`The waiting chip says ${JSON.stringify(chip)}.`);
+    }
     await guest.screenshot("02b-guest-waiting-chip");
 
     // SCN-335: the host, on Home, sees the request once as a toast, a sidebar dot and a Needs you row.

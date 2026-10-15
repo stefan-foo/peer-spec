@@ -2,7 +2,7 @@
 // SPEC-018 T12, REQ-122.5): a host ("Alex") shares the fixture specification and a guest ("Anna",
 // its own app and data directory) joins it as a Commenter; the Discussions panel helpers, scripted Ask
 // turns, and the layout checks against the approved mockup `desktop/design/people-and-agents/index.html`
-// (20 px between messages, 28 px around agent answers, nothing clipped at 1200 and 1000 px). Needs the
+// (16 px between messages, 20 px around agent answers, nothing clipped at 1200 and 1000 px). Needs the
 // host's listener allowed on its local network address and the fake-codex binary (see README.md).
 
 import { randomUUID } from "node:crypto";
@@ -132,13 +132,12 @@ export async function clearComposer(window) {
   await window.waitUntil("the composer to be empty", () => window.evaluate(`document.querySelector(${JSON.stringify(`${COMPOSER} textarea`)}).value === ""`));
 }
 
-/** What the thread's composer shows: the agent tag's name, the send button's words and the reference chips. */
+/** What the thread's composer shows: the agent tag's name and the reference chips. */
 export const composerFacts = (window) =>
   window.evaluate(`(() => {
     const root = document.querySelector(${JSON.stringify(COMPOSER)});
     return {
       tag: root.querySelector(".composer-tag-name")?.textContent ?? null,
-      send: root.querySelector('.composer-controls button[data-variant="prominent"]')?.textContent.trim() ?? null,
       references: [...root.querySelectorAll("mark.composer-reference")].map((mark) => mark.textContent),
       text: root.querySelector("textarea")?.value ?? "",
     };
@@ -312,14 +311,14 @@ export async function assertLayoutAtWidths(window, what, screenshot = null) {
   }
 }
 
-/** The gaps between the shown transcript's messages and the 20 px / 28 px each should have. */
+/** The gaps between the shown transcript's messages and the 16 px / 20 px each should have. */
 export const transcriptGaps = (window, frame) =>
   window.evaluateInFrame(frame, `(() => {
     const messages = [...document.querySelectorAll(${JSON.stringify(MESSAGE)})];
     return messages.slice(1).map((entry, at) => {
       const previous = messages[at];
       const aroundAgent = entry.classList.contains("is-agent") || previous.classList.contains("is-agent");
-      return { gap: entry.getBoundingClientRect().top - previous.getBoundingClientRect().bottom, expected: aroundAgent ? 28 : 20 };
+      return { gap: entry.getBoundingClientRect().top - previous.getBoundingClientRect().bottom, expected: aroundAgent ? 20 : 16 };
     });
   })()`);
 
