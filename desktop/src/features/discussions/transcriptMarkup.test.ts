@@ -205,9 +205,10 @@ describe("transcriptMarkup in a shared specification", () => {
     expect(myAgent).toContain('class="discussion-message is-agent is-own ');
     expect(myAgent).toContain("<strong>Agent</strong>");
     expect(herAgent).toContain(`class="discussion-message is-agent ${colour}"`);
-    expect(herAgent).toContain(
-      '<span class="discussion-avatar" aria-hidden="true">›_</span><strong>Jana\'s agent</strong>',
-    );
+    // An agent has no avatar; its name says whose it is.
+    expect(myAgent).not.toContain("discussion-avatar");
+    expect(herAgent).not.toContain("discussion-avatar");
+    expect(herAgent).toContain("<header title=\"Jana's agent · gpt\"><strong>Jana's agent</strong>");
     expect(herAgent).toContain('<span class="discussion-message-meta">gpt</span>');
     // The hover row ends the message, after its bubble: the instant, which the renderer words, with its full
     // date as the tooltip. The renderer adds the Copy button, which names the message by its id.
@@ -344,7 +345,7 @@ describe("markers of messages to an agent (SPEC-018 §4.4)", () => {
       { waiting: null },
     );
     expect(markup).toContain('<span class="discussion-addressed">Asked agent</span></header>');
-    expect(markup).toContain('<span class="discussion-addressed">Edit by agent</span></header>');
+    expect(markup).toContain('<span class="discussion-addressed">Asked agent for edit</span></header>');
     expect(markup).toContain(`<span class="discussion-addressed">Asked Jana's agent</span></header>`);
     expect(markup.match(/discussion-addressed/g)).toHaveLength(3);
     expect(transcriptMarkup([message({})])).not.toContain("discussion-addressed");
@@ -352,14 +353,14 @@ describe("markers of messages to an agent (SPEC-018 §4.4)", () => {
 
   it("names another person's agent for every reader (SCN-346 peers)", () => {
     expect(addressedLabel("ask", jana)).toBe("Asked Jana's agent");
-    expect(addressedLabel("edit", jana)).toBe("Edit by Jana's agent");
+    expect(addressedLabel("edit", jana)).toBe("Asked Jana's agent for edit");
     expect(addressedLabel("ask", self)).toBe("Asked agent");
     // Your message to Jana's agent, and Jana's to yours (T9), are named by the agent's owner.
     const markup = transcriptMarkup([
       message({ addressed: { action: "edit", agent_owner: jana } }),
       message({ id: "m2", ordinal: 2, person: jana, addressed: { action: "ask", agent_owner: self } }),
     ]);
-    expect(markup).toContain("Edit by Jana's agent");
+    expect(markup).toContain("Asked Jana's agent for edit");
     expect(markup).toContain('<span class="discussion-addressed">Asked agent</span></header>');
   });
 
