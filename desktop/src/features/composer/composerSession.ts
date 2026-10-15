@@ -1,4 +1,12 @@
-import { addressedMode } from "./agentAddressing";
+import { type Addressed, addressEdit, leadWithAgentToken } from "./agentAddressing";
+import {
+  type AgentAction,
+  type AgentTag,
+  type ComposerAudience,
+  defaultMode,
+  modeOfTag,
+  tagOfMode,
+} from "./agentTag";
 import type {
   AgentActionIntent,
   AgentChoice,
@@ -137,6 +145,13 @@ export interface ComposerSnapshot {
   draft: Draft;
   projection: Projection;
   mode: DiscussionComposerMode;
+  /** The Ask / Edit choice a plain draft shows greyed and tagging restores (the tag of `mode` otherwise). */
+  untaggedAction: AgentAction;
+  /**
+   * The newest transcript ordinal when the person last sent, removed or toggled the tag; a newer
+   * message of another person dims the tag (`isTagStale`). Not saved.
+   */
+  tagAcknowledged: number | null;
   /** The discussion’s own model choice; `null` follows the Settings defaults. */
   model: InlineChatDefaults | null;
   /** The core's answer for the choices shown now; `null` while unknown (not yet read, or a choice just changed). */
@@ -181,7 +196,8 @@ interface FrozenSubmission {
   identity: { id: string; revision: number; digest: string } | null;
 }
 
-function submitModeOf(mode: DiscussionComposerMode): SubmitMode {
+/** What the core submits for a stored mode: a plain message is a Post, Ask an Ask, Edit an Agent request. */
+export function submitModeOf(mode: DiscussionComposerMode): SubmitMode {
   switch (mode) {
     case "comment":
       return "Post";
@@ -244,6 +260,8 @@ export class ComposerSession {
   /** Counts edits, so a refinement of older text is never applied over newer text. */
   private edits = 0;
 
+  /** The box's default was considered (`startWithDefault`). */
+  private defaulted = false;
   private posted: ((receipt: SubmitReceipt) => void) | null = null;
   private repairTitle: string | null = null;
 
@@ -269,6 +287,8 @@ export class ComposerSession {
       draft,
       projection: { text: draft.body, mentions: [] },
       mode: draft.composer_preferences.mode,
+      untaggedAction: "ask",
+      tagAcknowledged: null,
       model: draft.composer_preferences.model,
       state: null,
       stateFailure: null,
@@ -345,8 +365,59 @@ export class ComposerSession {
       ...(this.current.saveFailure === null ? {} : { saveFailure: null }),
     });
     this.scheduleSave();
-    this.setMode(addressedMode(this.current.mode, projection.text));
+    // Typed `@agent`, `/ask` and `/edit` and a deleted agent token change the tag (SPEC-018 §4.1).
+    const addressed = addressEdit({ projection: this.current.projection, tag: this.tag }, projection);
+    if (addressed.projection !== this.current.projection) this.patch({ projection: addressed.projection });
+    this.applyTag(addressed.tag);
     return true;
+  }
+
+  /** The draft's agent tag, as its mode stores it. */
+  get tag(): AgentTag {
+    return tagOfMode(this.current.mode, this.current.untaggedAction);
+  }
+
+  /**
+   * Applies a change of the text and the tag together (a suggestion chosen, the chip, ✕, Alt+1–3;
+   * see `agentAddressing.ts`). Returns whether it was applied: nothing changes while a message is
+   * being sent or a send is retained.
+   */
+  address(change: (state: Addressed) => Addressed): boolean {
+    if (this.current.posting || this.current.submissionPending) return false;
+    const before = this.current.projection;
+    const next = change({ projection: before, tag: this.tag });
+    if (next.projection !== before) {
+      this.edits += 1;
+      this.cancelRunningRefinement();
+      this.patch({ projection: next.projection, refinement: { kind: "idle" } });
+      this.scheduleSave();
+    }
+    this.applyTag(next.tag);
+    return true;
+  }
+
+  /** Remembers that the tag was confirmed with the transcript at `ordinal`, which clears its dimming. */
+  acknowledgeTag(ordinal: number | null): void {
+    if (ordinal !== this.current.tagAcknowledged) this.patch({ tagAcknowledged: ordinal });
+  }
+
+  /**
+   * Gives a new, empty, unposted draft, once, the box's default for its audience (REQ-114.4): your agent
+   * tagged with Ask, except in a shared discussion. A draft holding text, a posted discussion's
+   * reply and a stored choice other than the core's initial `comment` keep what they have.
+   */
+  startWithDefault(audience: ComposerAudience): void {
+    const { loaded, draft, projection, mode } = this.current;
+    if (!loaded || this.defaulted) return;
+    // Once per session: a tag the person removes afterwards stays removed.
+    this.defaulted = true;
+    if (draft.conversation_id !== null || projection.text !== "" || mode !== "comment") return;
+    this.setMode(defaultMode(audience));
+  }
+
+  private applyTag(tag: AgentTag): void {
+    if (tag.action !== this.current.untaggedAction) this.patch({ untaggedAction: tag.action });
+    this.setMode(modeOfTag(tag));
   }
 
   /**
@@ -362,7 +433,8 @@ export class ComposerSession {
 
   setMode(mode: DiscussionComposerMode): void {
     if (this.current.posting || this.current.submissionPending || mode === this.current.mode) return;
-    this.patch({ mode });
+    const action = tagOfMode(mode, this.current.untaggedAction).action;
+    this.patch({ mode, untaggedAction: action });
     this.scheduleSave();
     this.requestState();
   }
@@ -551,11 +623,21 @@ export class ComposerSession {
    * under its own identity; a draft that moved on is submitted once more with its current text.
    * While the discussion's own turn runs, the draft becomes a follow-up of the next turn, which
    * `steer` hands to the running turn at once ({@link SendKind}). A retained submission is
-   * replayed as it was frozen, whichever kind is asked. Resolves when the attempt has settled; the
+   * replayed as it was frozen, whichever kind is asked. `leadWithAgent` first puts your agent's
+   * token at the start of the text unless it holds one. Resolves when the attempt has settled; the
    * outcome is in the snapshot.
    */
-  async submit(kind: SendKind = "default"): Promise<void> {
+  async submit(kind: SendKind = "default", leadWithAgent = false): Promise<void> {
     if (this.submitting) return;
+    // The message that brings your agent into a shared discussion starts with its token (REQ-114.3c);
+    // a retained submission is replayed as it was.
+    if (leadWithAgent && this.frozen === null && !this.current.posting) {
+      const led = leadWithAgentToken(this.current.projection);
+      if (led !== this.current.projection) {
+        this.edits += 1;
+        this.patch({ projection: led });
+      }
+    }
     this.submitting = true;
     this.cancelRunningRefinement();
     this.patch({ posting: true, failure: null, refinement: { kind: "idle" } });

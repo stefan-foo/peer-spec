@@ -13,11 +13,12 @@ import {
 import type { AgentSkill } from "../../generated/bindings";
 import { describeFailure } from "../../ipc/host";
 import { locateSkillMentions } from "../../ipc/composer";
+import type { CompletionItem, LocalCompletionSource } from "./completion";
 import { composerHeight } from "./composerHeight";
 import { ImeGuard } from "./imeGuard";
 import {
   type Projection,
-  editProjection,
+  editProjectionAt,
   insertionForSkill,
   insertionOf,
   mentionAt,
@@ -26,7 +27,8 @@ import {
 } from "./mentionProjection";
 import { SkillPopup } from "./SkillPopup";
 import { type PopupFrame, listHeight, placePopup } from "./skillPopupLayout";
-import { type SkillCatalogSource, useSkillCompletion } from "./useSkillCompletion";
+import { mayHoldPeerToken } from "./peerTokens";
+import { type SkillCatalogSource, useCompletion } from "./useSkillCompletion";
 
 import "./composer.css";
 
@@ -37,7 +39,7 @@ interface Segment {
   text: string;
   /** Where the segment starts in the displayed text. */
   start: number;
-  mention: { path: string } | null;
+  mention: { path: string; token: boolean } | null;
 }
 
 /** The displayed text cut into plain text and mentions, for the highlight layer. */
@@ -51,7 +53,7 @@ function segmentsOf(projection: Projection): Segment[] {
     segments.push({
       text: projection.text.slice(mention.start, mention.end),
       start: mention.start,
-      mention: { path: mention.path },
+      mention: { path: mention.path, token: mention.peer !== undefined },
     });
     cursor = mention.end;
   }
@@ -70,7 +72,11 @@ function layerParts(
   const parts = segmentsOf(projection).flatMap((segment, index): ReactNode[] => {
     if (segment.mention !== null) {
       return [
-        <mark key={`mention-${String(index)}`} title={segment.mention.path}>
+        <mark
+          key={`mention-${String(index)}`}
+          className={segment.mention.token ? "composer-token" : undefined}
+          title={segment.mention.path}
+        >
           {segment.text}
         </mark>,
       ];
@@ -110,6 +116,8 @@ export interface ProjectionEditor {
  * are highlighted by a layer behind the text, so the input stays one native text field (selection,
  * spelling, IME and accessibility are the browser's); copy and paste carry the canonical Markdown.
  * The suggestions open in the nearest modal dialog, so a dialog's top layer does not hide them.
+ * A composer adds its own `sources` (`@`, `/`, SPEC-018 §4.2) to the same list; agent and person
+ * tokens are not editable, so an edit that touches one removes it whole.
  */
 export function SkillInput({
   editor,
@@ -126,6 +134,8 @@ export function SkillInput({
   onRecall,
   onEscape,
   onFailure,
+  sources,
+  onChooseItem,
 }: {
   editor: ProjectionEditor;
   projection: Projection;
@@ -151,12 +161,19 @@ export function SkillInput({
   /** Escape was pressed outside a composition and the suggestions; returns whether it was used. */
   onEscape?: () => boolean;
   onFailure: (message: string) => void;
+  /** The composer's own suggestions beside the skills (`@`, `/`). */
+  sources?: ReadonlyArray<LocalCompletionSource>;
+  /**
+   * A suggestion of `sources` was chosen for the typed `start..end`; returns where the caret goes,
+   * or `null` when the text did not change.
+   */
+  onChooseItem?: (item: CompletionItem, start: number, end: number) => number | null;
 }) {
   const field = useRef<HTMLTextAreaElement>(null);
   const layer = useRef<HTMLDivElement>(null);
   const [anchor, setAnchor] = useState<HTMLSpanElement | null>(null);
   const [ime] = useState(() => new ImeGuard());
-  const completion = useSkillCompletion(catalog);
+  const completion = useCompletion(catalog, sources);
   const popupId = useId();
   const [frame, setFrame] = useState<PopupFrame | null>(null);
   // Where the suggestions are attached: the modal dialog around the input, if any, else the window.
@@ -253,11 +270,19 @@ export function SkillInput({
     if (editor.setProjection(next)) pendingCaret.current = caret;
   };
 
-  const choose = (skill: AgentSkill | undefined) => {
-    if (skill === undefined || completion.token === null) return;
-    const { start, end } = completion.token;
+  const chooseSkill = (skill: AgentSkill, start: number, end: number) => {
     const insertion = insertionForSkill(skill);
     apply(replaceRange(editor.getProjection(), start, end, insertion), start + insertion.text.length);
+  };
+
+  const choose = (item: CompletionItem | undefined) => {
+    if (item === undefined || completion.token === null) return;
+    const { start, end } = completion.token;
+    if (item.kind === "skill") chooseSkill(item.skill, start, end);
+    else {
+      const caret = onChooseItem?.(item, start, end) ?? null;
+      if (caret !== null) pendingCaret.current = caret;
+    }
     completion.track("", 0, true);
   };
 
@@ -353,7 +378,7 @@ export function SkillInput({
     const text = event.clipboardData.getData("text/plain");
     const element = field.current;
     if (element === null || disabled || readOnly) return;
-    if (!text.includes(mentionMarker)) {
+    if (!text.includes(mentionMarker) && !mayHoldPeerToken(text)) {
       // Plain text pastes as the browser does; the edit is picked up by the change event.
       return;
     }
@@ -367,14 +392,14 @@ export function SkillInput({
       (located) => {
         const current = editor.getProjection();
         if (current !== pastedInto) {
-          onFailure("The text changed while the pasted skill selection was being read. Paste it again.");
+          onFailure("The text changed while the pasted selection was being read. Paste it again.");
           return;
         }
         const insertion = insertionOf(text, located);
         apply(replaceRange(current, start, end, insertion), start + insertion.text.length);
       },
       (error: unknown) => {
-        onFailure(`The pasted skill selection could not be read: ${describeFailure(error)}`);
+        onFailure(`The pasted selection could not be read: ${describeFailure(error)}`);
       },
     );
   };
@@ -400,8 +425,12 @@ export function SkillInput({
         value={projection.text}
         onChange={(event) => {
           const text = event.target.value;
-          editor.setProjection(editProjection(editor.getProjection(), text, event.target.selectionStart));
-          follow(text);
+          const edited = editProjectionAt(editor.getProjection(), text, event.target.selectionStart);
+          // A token the edit touched went whole, so the caret is placed where its remnant was.
+          if (editor.setProjection(edited.projection) && edited.projection.text !== text) {
+            pendingCaret.current = edited.caret;
+          }
+          follow(editor.getProjection().text);
         }}
         onSelect={() => {
           follow(editor.getProjection().text);
@@ -437,7 +466,8 @@ export function SkillInput({
           id={popupId}
           container={popupHost}
           frame={frame}
-          skills={completion.matches}
+          trigger={token?.trigger ?? "$"}
+          items={completion.matches}
           selectedIndex={completion.selectedIndex}
           loading={completion.loading}
           diagnostic={completion.diagnostic}

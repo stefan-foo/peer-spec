@@ -183,6 +183,15 @@ export function canComment(replica: ReplicaStatus | null): boolean {
 }
 
 /**
+ * Whether the person may accept or reject suggestions of this specification (SPEC-018 REQ-120.3):
+ * the host and an Editor; a Viewer or Commenter sees them without the decision buttons. The core
+ * still revalidates every decision it receives.
+ */
+export function canDecideSuggestions(replica: ReplicaStatus | null): boolean {
+  return replica === null || replica.role === "Owner" || replica.role === "Editor";
+}
+
+/**
  * Whether the person may delete discussions of this specification: only of their own, never of
  * a joined one (Viewer, Commenter and Editor alike), whose discussions are the host's.
  */
@@ -215,6 +224,20 @@ export function shareStage(share: ShareStatus | null): ShareStage {
 /** Whether the specification is shared now, which the toolbar shows with people. */
 export function isSharedNow(share: ShareStatus | null): share is ShareStatus {
   return share !== null && share.state === "Active";
+}
+
+/** Whether people other than this device's own take part: the specification is shared now, or it is a joined replica. */
+export function isCollaborating(share: ShareStatus | null, replica: ReplicaStatus | null): boolean {
+  return replica !== null || isSharedNow(share);
+}
+
+/** The key pin of every remote person of a joined specification, by person identifier. */
+export function replicaPins(replica: ReplicaStatus | null): ReadonlyMap<string, string> {
+  const pins = new Map<string, string>();
+  for (const { person, pin } of replica?.people ?? []) {
+    if (pin !== null) pins.set(person.id, pin);
+  }
+  return pins;
 }
 
 /** A pasted invitation link, trimmed; empty text is not a link. */

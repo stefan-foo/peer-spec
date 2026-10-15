@@ -1,20 +1,29 @@
 import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 
-import type { AgentSkill } from "../../generated/bindings";
+import { type CompletionItem, emptyListText, itemKey, itemPresentation } from "./completion";
 import type { PopupFrame } from "./skillPopupLayout";
+import type { CompletionTrigger } from "./skillToken";
+
+const listLabels: Readonly<Record<CompletionTrigger, string>> = {
+  $: "Skills",
+  "@": "People and agents",
+  "/": "Commands",
+};
 
 /**
- * The skill suggestions (`conversations-review.md` §7): a list in a layer over the window, so the
- * card or pane around the composer neither clips it nor moves. Two lines per skill (its name and
- * origin, then its description), the selected one tinted; a click chooses without taking focus from
+ * The message box's completion list (`conversations-review.md` §7; SPEC-018 design §4.2), for
+ * skills (`$`), who to address (`@`) and commands (`/`): a list in a layer over the window, so the
+ * card or pane around the composer neither clips it nor moves. Two lines per row (its name and a
+ * note, then its description), the selected one tinted; a click chooses without taking focus from
  * the text. The list is a listbox the text input points to (`aria-activedescendant`).
  */
 export function SkillPopup({
   id,
   container,
   frame,
-  skills,
+  trigger,
+  items,
   selectedIndex,
   loading,
   diagnostic,
@@ -25,7 +34,9 @@ export function SkillPopup({
   /** Where the layer is attached: the window, or the modal dialog the input is in (its top layer hides the window's). */
   container: HTMLElement;
   frame: PopupFrame;
-  skills: ReadonlyArray<AgentSkill>;
+  /** The character that opened the list. */
+  trigger: CompletionTrigger;
+  items: ReadonlyArray<CompletionItem>;
   selectedIndex: number;
   loading: boolean;
   diagnostic: string | null;
@@ -37,7 +48,7 @@ export function SkillPopup({
   // The selected row stays in view while the arrow keys move through a long list.
   useEffect(() => {
     list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
-  }, [selectedIndex, skills]);
+  }, [selectedIndex, items]);
 
   return createPortal(
     <div
@@ -49,32 +60,35 @@ export function SkillPopup({
         event.preventDefault();
       }}
     >
-      <div ref={list} className="skill-popup-list" role="listbox" aria-label="Skills" id={id}>
-        {skills.length === 0 ? (
-          <p className="skill-popup-empty">{loading ? "Loading skills…" : "No matching skills"}</p>
+      <div ref={list} className="skill-popup-list" role="listbox" aria-label={listLabels[trigger]} id={id}>
+        {items.length === 0 ? (
+          <p className="skill-popup-empty">{emptyListText(trigger, loading)}</p>
         ) : (
-          skills.map((skill, index) => (
-            <div
-              key={skill.path}
-              id={`${id}-${String(index)}`}
-              role="option"
-              aria-selected={index === selectedIndex}
-              className="skill-popup-row"
-              title={skill.path}
-              onClick={() => {
-                onChoose(index);
-              }}
-              onMouseMove={() => {
-                if (index !== selectedIndex) onHover(index);
-              }}
-            >
-              <span className="skill-popup-heading">
-                <span className="skill-popup-name">{skill.name}</span>
-                <span className="skill-popup-origin">{skill.origin}</span>
-              </span>
-              <span className="skill-popup-description">{skill.description}</span>
-            </div>
-          ))
+          items.map((item, index) => {
+            const shown = itemPresentation(item);
+            return (
+              <div
+                key={itemKey(item)}
+                id={`${id}-${String(index)}`}
+                role="option"
+                aria-selected={index === selectedIndex}
+                className="skill-popup-row"
+                title={shown.title}
+                onClick={() => {
+                  onChoose(index);
+                }}
+                onMouseMove={() => {
+                  if (index !== selectedIndex) onHover(index);
+                }}
+              >
+                <span className="skill-popup-heading">
+                  <span className="skill-popup-name">{shown.name}</span>
+                  {shown.note !== "" && <span className="skill-popup-origin">{shown.note}</span>}
+                </span>
+                <span className="skill-popup-description">{shown.description}</span>
+              </div>
+            );
+          })
         )}
       </div>
       {diagnostic !== null && (
