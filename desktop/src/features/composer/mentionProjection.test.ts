@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import type { LocatedSkillMention } from "../../generated/bindings";
 import {
   editProjection,
-  insertionOf,
   mentionAt,
   projectBody,
   replaceRange,
@@ -78,7 +77,7 @@ describe("mention projection", () => {
 
   it("inserts a selected skill or a pasted selection at a range", () => {
     const start = projectBody("", []);
-    const inserted = replaceRange(start, 0, 0, insertionOf(`${link} `, [located("")]));
+    const inserted = replaceRange(start, 0, 0, projectBody(`${link} `, [located("")]));
     expect(inserted.text).toBe("$review ");
     expect(sourceOf(inserted)).toBe(`${link} `);
     const replaced = replaceRange(shown, 7, 11, { text: "", mentions: [] });

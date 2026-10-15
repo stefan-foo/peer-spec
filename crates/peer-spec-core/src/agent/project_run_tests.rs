@@ -582,7 +582,7 @@ fn a_project_composer_offers_every_mode_and_judges_the_provider_at_the_repositor
     // proposes a specification (T8).
     let state = app.composer_state_for_draft(&draft.id).unwrap();
     assert_eq!(state.mode, DiscussionComposerMode::Ask);
-    assert!(state.agent_mode_available);
+    assert_eq!(state.agent_mode_unavailable, None);
     assert!(!state.next_submission_queued);
     assert_eq!(state.waiting_job_id, None);
 
@@ -614,7 +614,7 @@ fn a_project_composer_offers_every_mode_and_judges_the_provider_at_the_repositor
         .submit_and_act(submit(&comment, SubmitMode::Post))
         .unwrap();
     let state = app.composer_state(&receipt.conversation_id).unwrap();
-    assert!(state.agent_mode_available);
+    assert_eq!(state.agent_mode_unavailable, None);
     assert_eq!(state.send_unavailable, None);
 
     // Agent mode is judged like Ask (never queued: a project has no editing queue).

@@ -660,6 +660,7 @@ impl ReplicaSink for Sink {
 
     fn apply(&self, records: &[EventRecord]) -> Result<(), ReplicaFailure> {
         let effects = self.apply_batch(records)?;
+        self.refresh_shared();
         if let Some(specification_id) = &effects.registered {
             let _known = self.status.specification.set(specification_id.clone());
             if let Some(join) = &self.join {
@@ -684,6 +685,8 @@ impl ReplicaSink for Sink {
     }
 
     fn outgoing(&self) -> Vec<CommandEnvelope> {
+        // The follower submits a discussion before it wakes the link to send it.
+        self.refresh_shared();
         match self.core.reads() {
             Ok(reads) => outbox::outgoing(&reads, &self.target).unwrap_or_default(),
             Err(_) => Vec::new(),
@@ -692,7 +695,10 @@ impl ReplicaSink for Sink {
 
     fn receipt(&self, receipt: &Receipt) {
         match outbox::settle_receipt(&self.core, &self.target, receipt) {
-            Ok(()) => self.announce(),
+            Ok(()) => {
+                self.refresh_shared();
+                self.announce();
+            }
             // The command stays in the outbox; the next connection sends it again and the host
             // answers with its stored receipt.
             Err(error) => crate::diagnostics_log::warning(
@@ -827,6 +833,23 @@ impl Sink {
 }
 
 impl Sink {
+    /// Reads the discussions shared in this session into the live status, on the link's
+    /// threads after it applied, sent or settled changes, so typing and agent activity are judged
+    /// from memory. A failure keeps the previous set and is logged.
+    fn refresh_shared(&self) {
+        let shared = self
+            .core
+            .reads()
+            .and_then(|reads| super::shared_discussions(&reads, self.session()));
+        match shared {
+            Ok(shared) => self.status.set_shared_discussions(shared),
+            Err(error) => crate::diagnostics_log::warning(
+                "replica",
+                format_args!("The shared discussions could not be read: {error}"),
+            ),
+        }
+    }
+
     fn end(&self) -> Result<(), WorkbenchError> {
         let state = self.core.writer()?;
         binding::set_state(&state.store.connection, self.session(), ReplicaState::Ended)

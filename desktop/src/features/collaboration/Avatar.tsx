@@ -1,11 +1,24 @@
-import { type ReactElement, useCallback, useEffect, useId, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  type ReactElement,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 
 import { useAnchoredOverlay, useDismissOnOutsidePress } from "../../components/anchoredOverlay";
 import { type AvatarEntry, avatarDetails, avatarName, avatarTooltip, initials } from "./collaborationModel";
 
+/** The person's colour as the `--person` property the avatar styles read (REQ-113.2). */
+export function personStyle(color: number): CSSProperties {
+  return { "--person": `var(--person-${String(color)})` } as CSSProperties;
+}
+
 /**
- * One person as initials in a circle. A dot marks a person who is connected now; the tooltip says
+ * One person as initials in a circle in their colour. A dot marks a person who is connected now; the tooltip says
  * who it is and which file they have open ("‹Name› · viewing ‹file›").
  */
 export function Avatar({ entry }: { entry: AvatarEntry }): ReactElement {
@@ -16,8 +29,9 @@ export function Avatar({ entry }: { entry: AvatarEntry }): ReactElement {
       role="img"
       aria-label={tooltip}
       title={tooltip}
-      data-connected={entry.connected || undefined}
+      data-connected={entry.connected ?? undefined}
       data-self={entry.isSelf || undefined}
+      style={personStyle(entry.color)}
     >
       <span className="avatar-initials" aria-hidden="true">
         {initials(entry.name)}
@@ -65,8 +79,9 @@ function AvatarButton({ entry }: { entry: AvatarEntry }): ReactElement {
         aria-expanded={open}
         aria-label={avatarTooltip(entry)}
         title={open ? undefined : avatarTooltip(entry)}
-        data-connected={entry.connected || undefined}
+        data-connected={entry.connected ?? undefined}
         data-self={entry.isSelf || undefined}
+        style={personStyle(entry.color)}
         onClick={() => {
           setOpen((shown) => !shown);
         }}

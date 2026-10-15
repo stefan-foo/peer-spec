@@ -1,10 +1,12 @@
 import { memo } from "react";
 
+import { Icon } from "../../components";
 import type { DiscussionAnchor, DiscussionSummary } from "../../generated/bindings";
 import {
   activityTime,
   attachmentOf,
   displayTitle,
+  onlyYouCanSee,
   previewLine,
   rowLocation,
   rowPlace,
@@ -18,7 +20,8 @@ import type { RowAgentStatus } from "./rowAgentStatus";
  * second is the agent's status in words (`status`, coloured, with one dot when it needs the person
  * or has changes to review) or else the newest message, with the place at the right ("Whole spec"
  * or the passage's file). Every value is the core's; `anchor` is the inline discussion's current
- * attachment, absent for a specification-wide one or while it is read.
+ * attachment, absent for a specification-wide one or while it is read. A discussion only you can
+ * see (SPEC-018 REQ-116.2) shows a lock before its title.
  */
 export const PostedDiscussionRow = memo(function PostedDiscussionRow({
   summary,
@@ -52,6 +55,11 @@ export const PostedDiscussionRow = memo(function PostedDiscussionRow({
       data-resolved={summary.resolved || undefined}
     >
       <span className="discussion-row-heading">
+        {summary.visibility === "OnlyMe" && (
+          <span className="discussion-lock" title={onlyYouCanSee}>
+            <Icon name="private" size={11} />
+          </span>
+        )}
         <span className="discussion-row-title">{displayTitle(summary.title)}</span>
         {time !== null && (
           <span className="discussion-row-time" title={time.full}>
@@ -77,7 +85,8 @@ export const PostedDiscussionRow = memo(function PostedDiscussionRow({
         )}
         {/* Spoken in full: the visible line leaves Open, Unread and the lines to the weight and tooltip. */}
         <span className="ps-visually-hidden">
-          , {location === null ? kind : `${kind} at ${location}`}, {rowStatus(summary, attachment)}
+          {summary.visibility === "OnlyMe" ? `, ${onlyYouCanSee}` : ""},{" "}
+          {location === null ? kind : `${kind} at ${location}`}, {rowStatus(summary, attachment)}
           {status === null ? `, ${preview}` : ""}
         </span>
       </span>

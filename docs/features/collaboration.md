@@ -64,10 +64,12 @@ the title-bar search field. It opens **Share "‹specification›"**:
 - A share that was active when the app closed, or Collaboration turned off, is **paused**: the
   dialog offers **Resume sharing** and **Stop sharing**; nothing resumes by itself.
 
-While a specification is shared its title bar shows an avatar row (initials, a dot for people
+While a specification is shared its title bar shows an avatar row (initials in the person's colour, a dot for people
 connected now; the tooltip reads `‹Name› · viewing ‹file›`) after the Share button; it lists the
 people with access, and you alone only while nobody else has access. Clicking an avatar opens a
-small popover with the person's full name, the file they view and their checkout. In narrower
+small popover with the person's full name, the file they view and their checkout. A person has one colour
+and their own initials everywhere (title bar, people popover, Share dialog, discussion participants,
+transcript), on every device; you are shown under your own name, never as "You". In narrower
 windows the Share button keeps its icon, then the avatar row leaves.
 
 **Join.** **File → Join shared specification…** (Ctrl+Shift+J, Cmd+Shift+J), the command palette
@@ -89,7 +91,9 @@ specification a message shows **Sending…** until the host confirms it and **No
 refused it; **Retry** under the messages sends your own refused message again. When the host only
 could not store it right now (for example its storage was unavailable), the message stays
 **Sending…** and is sent again on its own after a short wait. Only the host deletes the
-discussions of a shared specification: a joined specification offers no Delete.
+discussions of a shared specification: a joined specification offers Delete only for your own
+**Only me** discussions, which never left your device (the core reports it per discussion as
+`may_delete`).
 
 **Agent edits.** An Editor's agent suggestion in a joined specification goes to the host when it
 is accepted, with every file it changed, added or deleted (a rename is a deletion and an

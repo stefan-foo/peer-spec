@@ -56,8 +56,8 @@
 //!   the presence (and the session's end) is announced to [`SessionAuthority::presence_changed`]
 //!   with the new presence version. Agent activity and typing (SPEC-018 §8) are sent to, and
 //!   taken from, only members that negotiated `presence-activity`; activity keeps its start on
-//!   this device's clock and goes out with its age, and typing is a lease the host clears
-//!   [`TYPING_LEASE`] after its last refresh ([`HostSession::expire_typing`]).
+//!   this device's clock and goes out with its age, and typing is a [`TypingLease`] the host
+//!   clears after its last refresh ([`HostSession::expire_typing`]).
 //!
 //! Ending and resuming (revision 2026-10-10): the share domain persists members and ports;
 //! [`HostSession::restore_member`] restores a member under its earlier ID when a share resumes on
@@ -96,13 +96,13 @@ use super::protocol::events::{EventBatch, EventRecord};
 use super::protocol::frame::{CHUNK_SIZE, ConnectionPath, FrameKind, FrameLimits, ObjectChunk};
 use super::protocol::hello::{AGENT_REQUESTS, Hello, PRESENCE_ACTIVITY, ReceiveLimits};
 use super::protocol::presence::{
-    PresenceState, PresenceUpdate, TYPING_LEASE, presence_file, presence_repository,
+    PresenceState, PresenceUpdate, presence_file, presence_repository,
 };
 use super::protocol::replication::{MAX_OBJECT_BYTES, ObjectReply, ObjectRequest, Resume};
 use super::protocol::scalar::{Sequence, Sha256Digest, WireUuid};
 use super::share::{
     ActivityRecord, AgentNote, AgentNotes, MAX_AGENT_NOTES, MemberIdentity, PresenceEntry,
-    PresenceTyping, RepositoryState, SessionAuthority,
+    RepositoryState, SessionAuthority, TypingLease,
 };
 use super::tls::{self, AdmittedKeys};
 use super::transport::{self, FramedConnection, OwnedFrame, PREFACE_DEADLINE, TransportError};
@@ -185,6 +185,9 @@ pub struct HostTimings {
     /// A member whose presence path received no frame for this long is hidden from presence
     /// until its next frame (protocol §6: 2 s heartbeat, 6 s expiry).
     pub presence_expiry: Duration,
+    /// How long a request whose pairing lifetime passed stays listed as expired before it
+    /// leaves, so the host app can say so (SPEC-018 REQ-111.7).
+    pub expired_shown: Duration,
 }
 
 impl Default for HostTimings {
@@ -196,6 +199,7 @@ impl Default for HostTimings {
             attach_window: super::group::GROUP_ATTACH_WINDOW,
             idle: Duration::from_secs(10),
             presence_expiry: Duration::from_secs(6),
+            expired_shown: Duration::from_secs(5),
         }
     }
 }
@@ -319,6 +323,11 @@ pub struct PendingRequest {
     pub host_code_shown: bool,
     /// The guest reported showing the code.
     pub guest_code_shown: bool,
+    /// Wall-clock time the request arrived, in milliseconds since the Unix epoch.
+    pub arrived_at_ms: u64,
+    /// The pairing lifetime passed: the guest was told, Admit and Decline are refused, and the
+    /// request leaves after [`HostTimings::expired_shown`].
+    pub expired: bool,
 }
 
 /// A current member, as the host records it.
@@ -340,6 +349,8 @@ pub enum HostEvent {
     RequestPending { request: RequestId },
     /// A pending request left without a decision (guest cancelled, disconnected or timed out).
     RequestWithdrawn { request: RequestId },
+    /// A pending request's pairing lifetime passed; it is listed as expired until withdrawn.
+    RequestExpired { request: RequestId },
     /// A known person joined directly with its role for this specification (D9, D10).
     Joined {
         member: WireUuid,
@@ -618,11 +629,21 @@ impl HostSession {
 
     /// Requests waiting for Admit or Decline, oldest first.
     pub fn pending(&self) -> Vec<PendingRequest> {
+        self.listed_where(Pending::is_open)
+    }
+
+    /// What the host's request list shows, oldest first: the requests waiting for Admit or
+    /// Decline and those that expired a moment ago (`expired`), which refuse both.
+    pub fn listed(&self) -> Vec<PendingRequest> {
+        self.listed_where(|pending| pending.ready && pending.decision.is_none())
+    }
+
+    fn listed_where(&self, listed: impl Fn(&Pending) -> bool) -> Vec<PendingRequest> {
         self.shared
             .state()
             .pending
             .iter()
-            .filter(|pending| pending.is_open())
+            .filter(|pending| listed(pending))
             .map(Pending::summary)
             .collect()
     }
@@ -866,24 +887,19 @@ impl HostSession {
     /// disclosed discussions may be named here (REQ-117.4).
     pub fn set_presence_activity(&self, activity: Option<ActivityRecord>) {
         let mut state = self.shared.state();
-        let same = match (&state.host_activity, &activity) {
-            (Some(current), Some(new)) => current.same_as(new),
-            (None, None) => true,
-            _ => false,
-        };
-        if !same {
+        if !ActivityRecord::same_turn(state.host_activity.as_ref(), activity.as_ref()) {
             state.host_activity = activity;
             self.shared.presence_changed();
         }
     }
 
     /// Reports that the host is typing in the disclosed discussion `discussion` (`None`: stopped).
-    /// Each report renews a [`TYPING_LEASE`]; only a change of discussion is a presence change.
+    /// Each report renews a [`TypingLease`]; only a change of discussion is a presence change.
     pub fn set_presence_typing(&self, discussion: Option<WireUuid>) {
         let mut state = self.shared.state();
-        let changed = state.host_typing.map(|(current, _)| current) != discussion;
-        state.host_typing =
-            discussion.map(|discussion| (discussion, Instant::now() + TYPING_LEASE));
+        let changed = state.host_typing.map(|typing| typing.discussion) != discussion;
+        let now = Instant::now();
+        state.host_typing = discussion.map(|discussion| TypingLease::renew(discussion, now));
         if discussion.is_some() {
             self.shared.typing_leases.store(true, Ordering::SeqCst);
         }
@@ -902,8 +918,8 @@ impl HostSession {
         let mut state = self.shared.state();
         let mut expired = false;
         let mut held = false;
-        let mut check = |typing: &mut Option<(WireUuid, Instant)>| match typing {
-            Some((_, until)) if *until <= now => {
+        let mut check = |typing: &mut Option<TypingLease>| match typing {
+            Some(lease) if lease.active(now).is_none() => {
                 *typing = None;
                 expired = true;
             }
@@ -1402,7 +1418,7 @@ impl Shared {
         let open = state
             .pending
             .iter()
-            .filter(|pending| pending.decision.is_none())
+            .filter(|pending| pending.is_undecided())
             .count();
         if open >= MAX_PENDING_REQUESTS {
             return Err(DenyReason::PendingLimit);
@@ -1446,6 +1462,8 @@ impl Shared {
             host_code_shown: false,
             guest_code_shown: false,
             decision: None,
+            arrived_at_ms: wall_clock_ms(),
+            expired: false,
         });
         Ok(RequestDecision::Offer {
             request: id,
@@ -1506,6 +1524,22 @@ impl Shared {
             .iter()
             .find(|pending| pending.id == request)
             .and_then(|pending| pending.decision)
+    }
+
+    /// Marks a listed request whose pairing lifetime passed as expired, unless a decision came at
+    /// the last moment: that decision is returned and still wins.
+    fn expire(&self, request: RequestId) -> Option<AdmissionResult> {
+        let mut state = self.state();
+        let pending = state
+            .pending
+            .iter_mut()
+            .find(|pending| pending.id == request)?;
+        if pending.decision.is_some() || !pending.ready {
+            return pending.decision;
+        }
+        pending.expired = true;
+        self.push_event(&mut state, HostEvent::RequestExpired { request });
+        None
     }
 
     /// Ends a request whose connection is ending. Returns its decision if one was made, so the
@@ -1738,18 +1772,14 @@ struct State {
     /// The host's own agent turn in a disclosed discussion.
     host_activity: Option<ActivityRecord>,
     /// The disclosed discussion the host is typing in, until its lease ends.
-    host_typing: Option<(WireUuid, Instant)>,
+    host_typing: Option<TypingLease>,
 }
 
 impl State {
     /// The host first, then members with an attached presence path that has not expired, by ID.
     fn presence(&self) -> Vec<PresenceEntry> {
         let now = Instant::now();
-        let typing = |typing: &Option<(WireUuid, Instant)>| {
-            typing
-                .filter(|(_, until)| *until > now)
-                .map(|(discussion, _)| PresenceTyping { discussion })
-        };
+        let typing = |typing: &Option<TypingLease>| typing.and_then(|typing| typing.active(now));
         let mut members: Vec<_> = self
             .members
             .iter()
@@ -1879,7 +1909,7 @@ struct MemberPresence {
     /// The member's agent turn, counted from the age its update gave.
     activity: Option<ActivityRecord>,
     /// The discussion the member is typing in, until its lease ends.
-    typing: Option<(WireUuid, Instant)>,
+    typing: Option<TypingLease>,
     /// When the last update was accepted; the next is accepted [`PRESENCE_INTERVAL`] later.
     accepted: Option<Instant>,
     /// The latest update that arrived within [`PRESENCE_INTERVAL`] of the accepted one.
@@ -1908,22 +1938,18 @@ impl MemberPresence {
             .activity
             .as_ref()
             .map(|activity| ActivityRecord::received(activity, now));
-        let same_activity = match (&self.activity, &activity) {
-            (Some(current), Some(new)) => current.same_as(new),
-            (None, None) => true,
-            _ => false,
-        };
+        let same_activity = ActivityRecord::same_turn(self.activity.as_ref(), activity.as_ref());
         let typing = update.typing.map(|typing| typing.discussion);
         let changed = self.file != update.file
             || self.repository != update.repository
             || !same_activity
-            || self.typing.map(|(discussion, _)| discussion) != typing;
+            || self.typing.map(|typing| typing.discussion) != typing;
         self.file = update.file;
         self.repository = update.repository;
         if !same_activity {
             self.activity = activity;
         }
-        self.typing = typing.map(|discussion| (discussion, now + TYPING_LEASE));
+        self.typing = typing.map(|discussion| TypingLease::renew(discussion, now));
         changed && self.is_visible()
     }
 }
@@ -1958,11 +1984,21 @@ struct Pending {
     host_code_shown: bool,
     guest_code_shown: bool,
     decision: Option<AdmissionResult>,
+    arrived_at_ms: u64,
+    /// The pairing lifetime passed; listed until the worker ends the request.
+    expired: bool,
 }
 
 impl Pending {
+    /// Neither decided nor expired: counts toward [`MAX_PENDING_REQUESTS`] even before its
+    /// reveal is verified.
+    fn is_undecided(&self) -> bool {
+        self.decision.is_none() && !self.expired
+    }
+
+    /// Waiting for the host person's Admit or Decline.
     fn is_open(&self) -> bool {
-        self.ready && self.decision.is_none()
+        self.ready && self.is_undecided()
     }
 
     fn summary(&self) -> PendingRequest {
@@ -1974,6 +2010,8 @@ impl Pending {
             needs_code: self.needs_code,
             host_code_shown: self.host_code_shown,
             guest_code_shown: self.guest_code_shown,
+            arrived_at_ms: self.arrived_at_ms,
+            expired: self.expired,
         }
     }
 }
@@ -2341,10 +2379,22 @@ impl Worker {
             }
         }
         // The lifetime passed: a decision made at the last moment still wins.
-        let result = guard
-            .finish()
-            .unwrap_or(AdmissionResult::refused(AdmissionState::Expired));
-        connection.send(&result, deadline())?;
+        if let Some(result) = self.shared.expire(request_id) {
+            connection.send(&result, deadline())?;
+            return Ok(());
+        }
+        connection.send(
+            &AdmissionResult::refused(AdmissionState::Expired),
+            deadline(),
+        )?;
+        drop(connection);
+        // The request stays listed as expired for a moment (REQ-111.7); the worker keeps its
+        // enrollment slot meanwhile.
+        let shown = Instant::now() + timings.expired_shown;
+        while Instant::now() < shown && !self.shared.stopping.load(Ordering::SeqCst) {
+            std::thread::sleep(POLL_SLICE);
+        }
+        let _undecided = guard.finish();
         Ok(())
     }
 

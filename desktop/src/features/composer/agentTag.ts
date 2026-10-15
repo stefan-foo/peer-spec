@@ -7,7 +7,13 @@
  * that mapping and what the loaded transcript shows.
  * Typed shortcuts that change the tag are in `agentAddressing.ts`.
  */
-import type { DiscussionComposerMode, Message, PersonRef } from "../../generated/bindings";
+import type {
+  AgentModeUnavailableReason,
+  DiscussionAudience,
+  DiscussionComposerMode,
+  Message,
+  PersonRef,
+} from "../../generated/bindings";
 
 /** What the tagged agent does: answer (Ask) or propose changes for review (Edit). */
 export type AgentAction = "ask" | "edit";
@@ -56,11 +62,15 @@ export function modeOfTag(tag: AgentTag): DiscussionComposerMode {
   return tag.action === "ask" ? "ask" : "agent";
 }
 
-/**
- * Who can read the discussion the box writes in. Private discussions (SPEC-018 T7) add a third
- * audience that behaves like `solo` here.
- */
-export type ComposerAudience = "solo" | "shared";
+/** The tooltip of the greyed Edit choice, from the core's reason; `null` while Edit is offered. */
+export function editUnavailableWording(reason: AgentModeUnavailableReason | null): string | null {
+  switch (reason) {
+    case null:
+      return null;
+    case "SharedDiscussionRequired":
+      return "Edits need a shared discussion";
+  }
+}
 
 /** "‹Name›'s agent", as the transcript labels (D8) and the chip name another person's agent. */
 export function agentOf(owner: PersonRef): string {
@@ -133,11 +143,11 @@ export function transcriptEvidence(messages: ReadonlyArray<Message>): Transcript
  */
 export function isTagStale(
   tag: AgentTag,
-  audience: ComposerAudience,
+  audience: DiscussionAudience,
   evidence: TranscriptEvidence,
   acknowledged: number | null,
 ): boolean {
-  if (!tag.tagged || audience !== "shared" || evidence.newestFromOthers === null) return false;
+  if (!tag.tagged || audience !== "Shared" || evidence.newestFromOthers === null) return false;
   const last =
     tag.owner === undefined ? evidence.lastAddressed : (evidence.lastRequested.get(tag.owner.id) ?? null);
   const since = Math.max(last ?? -1, acknowledged ?? -1);
@@ -151,14 +161,14 @@ export function isTagStale(
  */
 export function bringsAgentIn(
   tag: AgentTag,
-  audience: ComposerAudience,
+  audience: DiscussionAudience,
   evidence: TranscriptEvidence,
   hasAgentToken: boolean,
 ): boolean {
   return (
     tag.tagged &&
     tag.owner === undefined &&
-    audience === "shared" &&
+    audience === "Shared" &&
     !hasAgentToken &&
     evidence.lastAddressed === null
   );

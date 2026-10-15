@@ -49,15 +49,15 @@ use super::protocol::frame::{
 };
 use super::protocol::hello::{AGENT_REQUESTS, Hello, PRESENCE_ACTIVITY};
 use super::protocol::presence::{
-    PresenceState, PresenceUpdate, TYPING_LEASE, presence_file, presence_repository,
+    PresenceState, PresenceUpdate, presence_file, presence_repository,
 };
 use super::protocol::replication::{
     MAX_OBJECT_REQUEST_DIGESTS, ObjectReply, ObjectRequest, Resume,
 };
 use super::protocol::scalar::{Sha256Digest, WireUuid};
 use super::share::{
-    ActivityRecord, AgentNotes, LinkState, LinkTarget, PresenceTyping, ReplicaFailure, ReplicaSink,
-    RepositoryState, for_host,
+    ActivityRecord, AgentNotes, LinkState, LinkTarget, ReplicaFailure, ReplicaSink,
+    RepositoryState, TypingLease, for_host,
 };
 use super::tls::{self, HostKeyExpectation, PinRefusal};
 use super::transport::{self, FramedConnection, OwnedFrame, PREFACE_DEADLINE, TransportError};
@@ -963,12 +963,7 @@ impl ReplicaLink {
             .presence
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        let same = match (&presence.activity, &activity) {
-            (Some(current), Some(new)) => current.same_as(new),
-            (None, None) => true,
-            _ => false,
-        };
-        if !same {
+        if !ActivityRecord::same_turn(presence.activity.as_ref(), activity.as_ref()) {
             presence.activity = activity;
             self.shared.presence_version.fetch_add(1, Ordering::SeqCst);
         }
@@ -976,7 +971,7 @@ impl ReplicaLink {
 
     /// Reports that this person is typing in the shared discussion `discussion` (`None`:
     /// stopped). Every report is sent, so it renews the host's lease; the caller reports at most
-    /// every 3 s. A report older than [`TYPING_LEASE`] is no longer sent.
+    /// every 3 s. A report older than its [`TypingLease`] is no longer sent.
     pub fn set_presence_typing(&self, discussion: Option<WireUuid>) {
         let mut presence = self
             .shared
@@ -986,7 +981,8 @@ impl ReplicaLink {
         if discussion.is_none() && presence.typing.is_none() {
             return;
         }
-        presence.typing = discussion.map(|discussion| (discussion, Instant::now() + TYPING_LEASE));
+        let now = Instant::now();
+        presence.typing = discussion.map(|discussion| TypingLease::renew(discussion, now));
         self.shared.presence_version.fetch_add(1, Ordering::SeqCst);
     }
 
@@ -1046,8 +1042,7 @@ struct LocalPresence {
     file: Option<String>,
     repository: Option<RepositoryState>,
     activity: Option<ActivityRecord>,
-    /// The discussion and the end of its typing lease.
-    typing: Option<(WireUuid, Instant)>,
+    typing: Option<TypingLease>,
 }
 
 /// The link's socket ownership: the registration that gates every operation and the tracked
@@ -1581,10 +1576,7 @@ impl LinkWorker {
                             file: presence.file.clone(),
                             repository: presence.repository.clone(),
                             activity: presence.activity.map(|activity| activity.at(now)),
-                            typing: presence
-                                .typing
-                                .filter(|(_, until)| *until > now)
-                                .map(|(discussion, _)| PresenceTyping { discussion }),
+                            typing: presence.typing.and_then(|typing| typing.active(now)),
                         }
                         .for_peer(connection.negotiated().has(PRESENCE_ACTIVITY)),
                     )

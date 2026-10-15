@@ -13,6 +13,7 @@ import {
 const draft = (conversationId: string | null): Draft => ({
   composer_preferences: { mode: "comment", model: null },
   scope: "Global",
+  visibility: "Everyone",
   id: "d1",
   specification_id: "s1",
   project_id: null,
@@ -29,7 +30,9 @@ const readyState: ComposerState = {
   waiting_job_id: null,
   selection: { model: { provider: "Codex", model_id: "m" }, reasoning_effort: "high" },
   send_unavailable: null,
-  agent_mode_available: true,
+  agent_mode_unavailable: null,
+  offers_visibility_choice: false,
+  audience: "Solo",
   turn_run_id: null,
 };
 

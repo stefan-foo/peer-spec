@@ -225,6 +225,7 @@ pub fn run() {
             commands::composer::read_draft_anchor,
             commands::composer::save_draft,
             commands::composer::save_composer_preferences,
+            commands::composer::set_draft_visibility,
             commands::composer::composer_state,
             commands::composer::composer_state_for_draft,
             commands::composer::submit_and_act,

@@ -9,6 +9,8 @@ const summary = (overrides: Partial<DiscussionSummary>): DiscussionSummary => ({
   specification_id: "s",
   project_id: null,
   scope: "Inline",
+  visibility: "Everyone",
+  may_delete: true,
   title: "Paging",
   ordinal: 1,
   message_version: 1,
@@ -64,7 +66,9 @@ describe("discussionPins", () => {
   });
 
   it("shows who started a discussion: a peer always, the person only while collaborating", () => {
-    const ana = summary({ starter: { id: "ana", label: "Ana Petrović", is_self: false, pin: "a".repeat(64) } });
+    const ana = summary({
+      starter: { id: "ana", label: "Ana Petrović", is_self: false, pin: "a".repeat(64) },
+    });
     const own = summary({ starter: { id: "self", label: "", is_self: true, pin: null } });
     const pinned = [
       { anchored: passage("peer"), summary: ana },

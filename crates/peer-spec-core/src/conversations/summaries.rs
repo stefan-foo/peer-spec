@@ -178,14 +178,24 @@ static STATE_RULES: std::sync::LazyLock<[String; 5]> = std::sync::LazyLock::new(
 /// inbox's waiting counts and the navigator's specification marks all derive from this one rule.
 pub(super) static NEEDS_YOU: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     let [question, _, failed, paused, _] = &*STATE_RULES;
-    let request = super::agent_requests::PENDING_FOR_OWN_AGENT;
+    // A discussion only you can read never holds a request for your agent (T7).
+    let request = format!(
+        "({} AND {})",
+        super::agent_requests::PENDING_FOR_OWN_AGENT,
+        super::VISIBLE_TO_EVERYONE
+    );
     format!("({question} OR {request} OR {failed} OR {paused})")
 });
 
 /// Attention keeps its existing priority, independently of the exclusive inbox group.
 static ATTENTION: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     let [question, review, failed, paused, _] = &*STATE_RULES;
-    let request = super::agent_requests::PENDING_FOR_OWN_AGENT;
+    // A discussion only you can read never holds a request for your agent (T7).
+    let request = format!(
+        "({} AND {})",
+        super::agent_requests::PENDING_FOR_OWN_AGENT,
+        super::VISIBLE_TO_EVERYONE
+    );
     format!(
         "CASE WHEN {question} THEN 'Question' WHEN {request} THEN 'AgentRequest'
              WHEN {review} THEN 'Review'
@@ -270,6 +280,10 @@ pub struct DiscussionSummary {
     pub specification_id: Option<String>,
     pub project_id: Option<String>,
     pub scope: DiscussionScope,
+    /// Who can read the discussion: an owner-only one shows a lock (REQ-116.2).
+    pub visibility: super::DiscussionVisibility,
+    /// This person may delete the discussion ([`super::Conversation::may_delete`]).
+    pub may_delete: bool,
     pub title: String,
     /// Creation order of the discussion.
     pub ordinal: i64,
@@ -536,7 +550,8 @@ pub(super) static SUMMARY_ROWS: std::sync::LazyLock<String> = std::sync::LazyLoc
                 hp.id AS preview_person_id,hp.label AS preview_person_label,
                 hp.is_self AS preview_person_is_self,hp.pin AS preview_person_pin,
                 sp.id AS starter_person_id,sp.label AS starter_person_label,
-                sp.is_self AS starter_person_is_self,sp.pin AS starter_person_pin
+                sp.is_self AS starter_person_is_self,sp.pin AS starter_person_pin,
+                c.visibility AS visibility,{may_delete} AS may_delete
          FROM conversations c LEFT JOIN specifications s ON s.id=c.specification_id
          LEFT JOIN projects p ON p.id=COALESCE(c.project_id,s.project_id)
          LEFT JOIN messages m ON m.ordinal=(SELECT MAX(ordinal) FROM messages WHERE conversation_id=c.id)
@@ -548,6 +563,7 @@ pub(super) static SUMMARY_ROWS: std::sync::LazyLock<String> = std::sync::LazyLoc
          LEFT JOIN people sp ON sp.id=fv.person_id
          WHERE NOT EXISTS(SELECT 1 FROM discussion_deletions WHERE conversation_id=c.id)",
         attention = *ATTENTION, group = *GROUP, local_human = super::actor::LOCAL_HUMAN,
+        may_delete = *super::deletion::MAY_DELETE,
     )
 });
 
@@ -691,6 +707,8 @@ fn summary(
         specification_id: conversation.specification_id,
         project_id: conversation.project_id,
         scope: conversation.scope,
+        visibility: conversation.visibility,
+        may_delete: conversation.may_delete,
         title: conversation.title,
         ordinal: conversation.ordinal,
         message_version: conversation.message_version,

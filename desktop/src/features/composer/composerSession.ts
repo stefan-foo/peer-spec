@@ -10,6 +10,7 @@ import type {
   ConversationSnapshot,
   DiscussionComposerMode,
   DiscussionOwner,
+  DiscussionVisibility,
   Draft,
   EncodedPeerToken,
   FollowUp,
@@ -28,7 +29,13 @@ import type {
 } from "../../generated/bindings";
 import { describeFailure, failureCode } from "../../ipc/host";
 import { canResumeConversation, resumeIntent, steersTurn } from "./composerAdvice";
-import { type Projection, joinProjections, projectBody, sourceOf } from "./mentionProjection";
+import {
+  type Projection,
+  joinProjections,
+  locateProjection,
+  projectBody,
+  sourceOf,
+} from "./mentionProjection";
 import { mayHoldPeerToken } from "./peerTokens";
 import { submissionDigest } from "./submissionDigest";
 import {
@@ -60,6 +67,8 @@ export interface ComposerApi extends SubmissionApi {
   saveDraft: (draftId: string, expectedRevision: number, title: string, body: string) => Promise<Draft>;
   readDraft: (draftId: string) => Promise<Draft>;
   saveComposerPreferences: (draftId: string, preferences: ComposerPreferences) => Promise<unknown>;
+  /** `set_draft_visibility`: who can read the discussion an unposted draft starts. */
+  setDraftVisibility: (draftId: string, visibility: DiscussionVisibility) => Promise<Draft>;
   composerState: (conversationId: string) => Promise<ComposerState>;
   composerStateForDraft: (draftId: string) => Promise<ComposerState>;
   /** The discussion with its turn in progress and newest personal run (`active_run_id`, `latest_run_id`). */
@@ -487,6 +496,32 @@ export class ComposerSession {
     this.patch({ mode });
     this.scheduleSave();
     this.requestState();
+  }
+
+  /**
+   * Chooses who can read the discussion this unposted draft starts (SPEC-018 REQ-116.1). What is
+   * unsaved is saved first; the core then gives the draft its new audience's tag default
+   * (REQ-114.4, REQ-116.2), which the composer shows. A failure keeps the draft as it was.
+   */
+  async setVisibility(visibility: DiscussionVisibility): Promise<void> {
+    const { posting, submissionPending, draft } = this.current;
+    if (posting || submissionPending || draft.visibility === visibility) return;
+    await this.save();
+    if (this.current.saveFailure !== null) return;
+    try {
+      const changed = await this.deps.api.setDraftVisibility(this.draftId, visibility);
+      this.savedPreferences = changed.composer_preferences;
+      this.patch({
+        draft: changed,
+        mode: changed.composer_preferences.mode,
+        model: changed.composer_preferences.model,
+        failure: null,
+      });
+      this.patch({ unsaved: this.hasUnsaved() });
+      this.requestState();
+    } catch (error: unknown) {
+      this.patch({ failure: `Visibility not changed: ${describeFailure(error)}` });
+    }
   }
 
   /** Chooses the model and reasoning effort of this discussion without changing the Settings defaults. */
@@ -1060,11 +1095,12 @@ export class ComposerSession {
 
   /** Canonical text as shown, with the skill mentions and tokens the core finds in it; as text when it can't. */
   private async projectSource(body: string): Promise<Projection> {
-    if (body.trim() === "") return projectBody(body, []);
+    const { api } = this.deps;
     try {
-      const located = await this.deps.api.locateSkillMentions(body);
-      const peers = mayHoldPeerToken(body) ? await this.deps.api.locatePeerTokens(body) : [];
-      return projectBody(body, located, peers);
+      return await locateProjection(body, {
+        skills: (text) => api.locateSkillMentions(text),
+        peers: (text) => api.locatePeerTokens(text),
+      });
     } catch {
       return projectBody(body, []);
     }

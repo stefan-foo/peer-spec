@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { PresencePerson, PresenceStatus } from "../../generated/bindings";
 import {
   cookingText,
-  countsTime,
+  countedText,
   peerActivityLines,
   peopleNames,
   typingText,
@@ -40,21 +40,21 @@ describe("peer activity lines (SPEC-018 REQ-117, REQ-119)", () => {
     );
     // Local identities may use capitals; the wire form is lowercase.
     const id = discussion.toUpperCase();
-    expect(peerActivityLines(status, id, names, 1_000, 1_000)).toEqual([
-      { key: `agent-${janaPin}`, text: "Jana's agent is cooking… 12 s" },
-    ]);
-    expect(peerActivityLines(status, id, names, 1_000, 4_500)[0]?.text).toBe("Jana's agent is cooking… 15 s");
-    expect(countsTime(status, id)).toBe(true);
-    expect(peerActivityLines(status, "another", names, 0, 0)).toEqual([]);
+    const turn = { name: "Jana", elapsedMs: 12_000 };
+    expect(peerActivityLines(status, id, names)).toEqual([{ key: `agent-${janaPin}`, counting: turn }]);
+    expect(countedText(turn, 1_000, 1_000)).toBe("Jana's agent is cooking… 12 s");
+    expect(countedText(turn, 1_000, 4_500)).toBe("Jana's agent is cooking… 15 s");
+    // A clock that reads earlier than the reading never counts back.
+    expect(countedText(turn, 1_000, 0)).toBe("Jana's agent is cooking… 12 s");
+    expect(peerActivityLines(status, "another", names)).toEqual([]);
   });
 
   it("says whom the agent waits for (Q4) and stops counting", () => {
     const status = presence(person({ activity: { discussion, elapsed_ms: 1_000, waiting_for_owner: true } }));
-    expect(peerActivityLines(status, discussion, names, 0, 0)[0]?.text).toBe(
-      "Jana's agent is waiting for Jana",
-    );
+    expect(peerActivityLines(status, discussion, names)).toEqual([
+      { key: `agent-${janaPin}`, text: "Jana's agent is waiting for Jana" },
+    ]);
     expect(waitingForOwnerText("Jana")).toBe("Jana's agent is waiting for Jana");
-    expect(countsTime(status, discussion)).toBe(false);
   });
 
   it("shows typing and never this device's own person", () => {
@@ -67,7 +67,7 @@ describe("peer activity lines (SPEC-018 REQ-117, REQ-119)", () => {
       }),
       person({ typing: { discussion } }),
     );
-    expect(peerActivityLines(status, discussion, names, 0, 0)).toEqual([
+    expect(peerActivityLines(status, discussion, names)).toEqual([
       { key: `typing-${janaPin}`, text: "Jana is typing…" },
     ]);
     expect(typingText("Jana")).toBe("Jana is typing…");
@@ -75,8 +75,8 @@ describe("peer activity lines (SPEC-018 REQ-117, REQ-119)", () => {
   });
 
   it("shows nothing without presence, as from a peer without the capability (SCN-358)", () => {
-    expect(peerActivityLines(null, discussion, names, 0, 0)).toEqual([]);
-    expect(peerActivityLines(presence(person({})), discussion, names, 0, 0)).toEqual([]);
+    expect(peerActivityLines(null, discussion, names)).toEqual([]);
+    expect(peerActivityLines(presence(person({})), discussion, names)).toEqual([]);
   });
 
   it("names people from the share or the replica by key pin", () => {
@@ -102,8 +102,8 @@ describe("peer activity lines (SPEC-018 REQ-117, REQ-119)", () => {
       failure: null,
     } as unknown as Sharing;
     expect(peopleNames(sharing)).toEqual(new Map([[janaPin, "Alex"]]));
-    expect(
-      peerActivityLines(presence(person({ typing: { discussion } })), discussion, new Map(), 0, 0)[0]?.text,
-    ).toBe("Another person is typing…");
+    expect(peerActivityLines(presence(person({ typing: { discussion } })), discussion, new Map())).toEqual([
+      { key: `typing-${janaPin}`, text: "Another person is typing…" },
+    ]);
   });
 });

@@ -18,7 +18,9 @@ import { pendingJoinCounts, shareStatus } from "../../ipc/collaboration";
 import { hasHost } from "../../ipc/host";
 import { requestWindowAttention } from "../../ipc/window";
 import { useCatalog } from "../projects/useCatalog";
+import { personStyle } from "./Avatar";
 import { initials } from "./collaborationModel";
+import { personColor } from "./personColor";
 import {
   type JoinRequestEntry,
   announce,
@@ -43,6 +45,11 @@ export interface JoinRequestsState {
    * the unsubscribe.
    */
   followReview: (specificationId: string, open: () => void) => () => void;
+  /**
+   * The people popover of `specificationId` is open: its requests are in front of the person, so
+   * their toasts leave and stay away instead of covering it. Returns the call that ends it.
+   */
+  peopleShown: (specificationId: string) => () => void;
 }
 
 const JoinRequestsContext = createContext<JoinRequestsState | null>(null);
@@ -67,6 +74,7 @@ export function JoinRequestsProvider({
 }): ReactElement {
   const [pending, setPending] = useState<ReadonlyMap<string, number>>(new Map());
   const [requests, setRequests] = useState<ReadonlyArray<JoinRequestEntry>>([]);
+  const [peopleOpen, setPeopleOpen] = useState<string | null>(null);
   // A Review asked for a specification whose Share button is not shown yet, and the shown buttons.
   const unanswered = useRef<string | null>(null);
   const reviewers = useRef(new Map<string, () => void>());
@@ -102,14 +110,20 @@ export function JoinRequestsProvider({
       if (reviewers.current.get(specificationId) === open) reviewers.current.delete(specificationId);
     };
   }, []);
+  const peopleShown = useCallback((specificationId: string) => {
+    setPeopleOpen(specificationId);
+    return () => {
+      setPeopleOpen((open) => (open === specificationId ? null : open));
+    };
+  }, []);
   const state = useMemo(
-    () => ({ pending, requests, review, followReview }),
-    [pending, requests, review, followReview],
+    () => ({ pending, requests, review, followReview, peopleShown }),
+    [pending, requests, review, followReview, peopleShown],
   );
   return (
     <JoinRequestsContext.Provider value={state}>
       {children}
-      <JoinRequestToasts requests={requests} onReview={review} />
+      <JoinRequestToasts requests={requests} peopleOpen={peopleOpen} onReview={review} />
     </JoinRequestsContext.Provider>
   );
 }
@@ -131,13 +145,16 @@ export function useJoinRequests(): JoinRequestsState {
  * One toast per new request, in the corner under the title bar. A request is announced once for the
  * window's lifetime (`announce`), and while the window is not focused it also asks for the taskbar or
  * Dock's attention. A toast leaves when its request does (admitted, declined, expired), on close, or
- * after a while; it is a status, so it never takes focus.
+ * after a while; it is a status, so it never takes focus. While a specification's people popover is
+ * open (`peopleOpen`) its requests are in front of the person already, so they get no toast.
  */
 function JoinRequestToasts({
   requests,
+  peopleOpen,
   onReview,
 }: {
   requests: ReadonlyArray<JoinRequestEntry>;
+  peopleOpen: string | null;
   onReview: (specificationId: string) => void;
 }): ReactElement | null {
   const seen = useRef<ReadonlySet<string>>(new Set());
@@ -146,12 +163,14 @@ function JoinRequestToasts({
     const { fresh, seen: next } = announce(requests, seen.current);
     seen.current = next;
     const open = new Set(requests.map((entry) => entry.key));
+    const covered = (entry: JoinRequestEntry) => entry.specificationId === peopleOpen;
+    const toasts = fresh.filter((entry) => !covered(entry));
     setShown((held) => {
-      const kept = held.filter((entry) => open.has(entry.key));
-      return fresh.length === 0 && kept.length === held.length ? held : [...kept, ...fresh];
+      const kept = held.filter((entry) => open.has(entry.key) && !covered(entry));
+      return toasts.length === 0 && kept.length === held.length ? held : [...kept, ...toasts];
     });
-    if (fresh.length > 0 && !document.hasFocus()) void requestWindowAttention().catch(() => undefined);
-  }, [requests]);
+    if (toasts.length > 0 && !document.hasFocus()) void requestWindowAttention().catch(() => undefined);
+  }, [requests, peopleOpen]);
   const dismiss = useCallback((key: string) => {
     setShown((held) => held.filter((entry) => entry.key !== key));
   }, []);
@@ -186,7 +205,11 @@ function JoinRequestToast({
   }, [entry.key, onDismiss]);
   return (
     <div className="join-toast" role="status">
-      <span className="avatar join-toast-avatar" aria-hidden="true">
+      <span
+        className="avatar join-toast-avatar"
+        aria-hidden="true"
+        style={personStyle(personColor(entry.request.pin))}
+      >
         <span className="avatar-initials">{initials(entry.request.label)}</span>
       </span>
       <span className="join-toast-text">

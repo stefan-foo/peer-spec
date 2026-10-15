@@ -16,6 +16,7 @@ import {
 } from "./commentTarget";
 import { ContentFrameChannel, type FrameDiagnostic } from "./contentFrame";
 import { type DiagramReport, DiagramControls, parseDiagramReport } from "./DiagramControls";
+import { copyFrameText } from "./frameCopy";
 import type { DiscussionPin } from "./discussionPins";
 import type { FindResult, FindStep, FindTarget } from "./FindBar";
 import {
@@ -123,6 +124,11 @@ interface ContentSurfaceProps {
   onOpenDocument: (path: string, fragment: string | null) => void;
   /** A checked frame citation; the owning discussion resolves its authority in the core. */
   onOpenFileCitation?: (path: string, line: number) => void;
+  /**
+   * The text of a transcript message the person copies (`copyMessage`), as its author wrote it; the
+   * surface writes it to the clipboard. Without it, copying a message fails visibly.
+   */
+  onCopyMessage?: (messageId: string) => Promise<string>;
   /** Escape in the frame returns an open discussion to its list; documents have no Back action. */
   onEscape?: (() => void) | undefined;
   /** Gives the find bar this surface's find; `null` when the surface goes away. */
@@ -240,6 +246,7 @@ export function ContentSurface({
   onRevealed,
   onOpenDocument,
   onOpenFileCitation,
+  onCopyMessage,
   onEscape,
   onFindTarget,
   startAt = "top",
@@ -279,6 +286,7 @@ export function ContentSurface({
     positions,
     onOpenDocument,
     onOpenFileCitation,
+    onCopyMessage,
     onEscape,
     discussions,
     onEndInView,
@@ -292,6 +300,7 @@ export function ContentSurface({
       positions,
       onOpenDocument,
       onOpenFileCitation,
+      onCopyMessage,
       onEscape,
       discussions,
       onEndInView,
@@ -532,6 +541,27 @@ export function ContentSurface({
             if (typeof path === "string" && typeof line === "number") {
               latest.current.onOpenFileCitation?.(path, line);
             }
+          } else if (name === "copyCode" || name === "copyMessage") {
+            // The frame cannot write the clipboard; the surface does and tells the frame how it went.
+            const copyID = payloadField(payload, "copyID");
+            if (typeof copyID !== "number") return;
+            const text = payloadField(payload, "text");
+            const messageId = payloadField(payload, "messageID");
+            const copyMessage = latest.current.onCopyMessage;
+            const source =
+              name === "copyCode"
+                ? typeof text === "string"
+                  ? Promise.resolve(text)
+                  : Promise.reject(new Error("the code block sent no text"))
+                : typeof messageId === "string" && copyMessage !== undefined
+                  ? copyMessage(messageId)
+                  : Promise.reject(new Error("this view has no messages to copy"));
+            void copyFrameText(name === "copyCode" ? "code" : "message", source).then((failure) => {
+              if (failure !== null) report({ kind: "failed", message: failure });
+              channelRef.current
+                ?.call("copyFinished", { copyID, copied: failure === null })
+                .catch(failureOf(report, "The copy button could not be updated"));
+            });
           } else if (name === "discussionMarker") {
             const ids = payloadField(payload, "markerIDs");
             if (Array.isArray(ids) && ids.every((id): id is string => typeof id === "string")) {

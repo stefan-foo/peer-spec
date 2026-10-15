@@ -185,6 +185,54 @@ pub struct ProposalPresentation {
     pub files: Vec<ProposalFilePresentation>,
     /// The rejected proposal whose edits this one may still contain.
     pub may_contain_rejected: Option<String>,
+    /// The change card's file, section, counts and first lines; `None` without files.
+    pub overview: Option<ProposalOverview>,
+    /// Whether this person may accept or reject it at all (only an Editor of a joined
+    /// specification).
+    pub may_decide: bool,
+}
+
+/// What a change card shows of a proposal (core `ProposalOverview`).
+#[derive(uniffi::Record)]
+pub struct ProposalOverview {
+    pub relative_path: String,
+    pub kind: ProposalOverviewKind,
+    pub file_count: u64,
+    pub section: Vec<String>,
+    pub added: u64,
+    pub removed: u64,
+    pub excerpt: Vec<crate::review::ProposalDiffRow>,
+}
+/// How the first file of a change card changes (core `ProposalOverviewKind`).
+#[derive(uniffi::Enum)]
+pub enum ProposalOverviewKind {
+    Modified,
+    Added,
+    Deleted,
+    Renamed { from: String },
+}
+impl From<core::ProposalOverviewKind> for ProposalOverviewKind {
+    fn from(value: core::ProposalOverviewKind) -> Self {
+        match value {
+            core::ProposalOverviewKind::Modified => Self::Modified,
+            core::ProposalOverviewKind::Added => Self::Added,
+            core::ProposalOverviewKind::Deleted => Self::Deleted,
+            core::ProposalOverviewKind::Renamed { from } => Self::Renamed { from },
+        }
+    }
+}
+impl From<core::ProposalOverview> for ProposalOverview {
+    fn from(value: core::ProposalOverview) -> Self {
+        Self {
+            relative_path: value.relative_path,
+            kind: value.kind.into(),
+            file_count: value.file_count,
+            section: value.section,
+            added: value.added,
+            removed: value.removed,
+            excerpt: value.excerpt.into_iter().map(Into::into).collect(),
+        }
+    }
 }
 impl From<core::ProposalPresentation> for ProposalPresentation {
     fn from(value: core::ProposalPresentation) -> Self {
@@ -194,6 +242,8 @@ impl From<core::ProposalPresentation> for ProposalPresentation {
             transcript: value.transcript.into(),
             files: value.files.into_iter().map(Into::into).collect(),
             may_contain_rejected: value.may_contain_rejected,
+            overview: value.overview.map(Into::into),
+            may_decide: value.may_decide,
         }
     }
 }

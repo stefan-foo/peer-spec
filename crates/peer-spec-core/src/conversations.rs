@@ -15,10 +15,11 @@ pub(crate) mod preferences;
 pub(crate) mod shared;
 mod snapshot;
 mod summaries;
+mod visibility;
 pub use actor::Actor;
 pub use addressed::{AddressedAction, MessageAddressed};
 pub(crate) use addressed::{mark_sent_to_own_agent, upgrade_to_29};
-pub(crate) use agent_requests::upgrade_to_30;
+pub(crate) use agent_requests::upgrade_to_31;
 pub use agent_requests::{
     AgentRequestOutcome, AgentRequestState, AgentTalkOverride, AgentTalkPolicy, AgentTalkSettings,
     MessageAgentRequest,
@@ -80,6 +81,10 @@ pub use summaries::{
     BellPage, DISCUSSION_PAGE_SIZE, DISCUSSION_PREVIEW_CHARACTERS, DiscussionAttention,
     DiscussionCursor, DiscussionFilter, DiscussionGroup, DiscussionPage, DiscussionPreview,
     DiscussionSort, DiscussionSummary,
+};
+pub use visibility::{AgentModeUnavailableReason, DiscussionAudience, DiscussionVisibility};
+pub(crate) use visibility::{
+    VISIBLE_TO_EVERYONE, agent_mode_unavailable, require_edit_allowed, upgrade_to_30,
 };
 
 pub(crate) const SCHEMA: &str = "
@@ -344,6 +349,8 @@ impl rusqlite::types::FromSql for DiscussionScope {
 pub struct Draft {
     pub composer_preferences: ComposerPreferences,
     pub scope: DiscussionScope,
+    /// Who can read the discussion: chosen while unposted, then the posted discussion's own.
+    pub visibility: DiscussionVisibility,
     pub id: String,
     /// Exactly one of `specification_id` and `project_id` is set ([`Draft::owner`]).
     pub specification_id: Option<String>,
@@ -373,6 +380,8 @@ impl Draft {
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Conversation {
     pub scope: DiscussionScope,
+    /// Who can read the discussion; fixed when it was posted.
+    pub visibility: DiscussionVisibility,
     pub read_message_version: i64,
     pub id: String,
     /// Exactly one of `specification_id` and `project_id` is set ([`Conversation::owner`]).
@@ -385,6 +394,9 @@ pub struct Conversation {
     pub resolved: bool,
     /// Global committed message order; absent until the first posted message.
     pub latest_message_ordinal: Option<i64>,
+    /// This person may delete the discussion: every discussion except one visible to everyone
+    /// of a joined specification or its project, which is the host's.
+    pub may_delete: bool,
 }
 
 impl Conversation {
@@ -575,11 +587,10 @@ impl Workbench {
             return Ok(existing.draft.clone());
         }
         let (specification_id, project_id) = owner.columns();
-        let composer_preferences =
-            self.new_draft_preferences(&state.store.connection, specification_id)?;
-        let draft = Draft {
-            composer_preferences,
+        let mut draft = Draft {
+            composer_preferences: ComposerPreferences::default(),
             scope: DiscussionScope::Global,
+            visibility: DiscussionVisibility::Everyone,
             id: draft_id.to_owned(),
             specification_id: specification_id.map(str::to_owned),
             project_id: project_id.map(str::to_owned),
@@ -588,6 +599,7 @@ impl Workbench {
             title: String::new(),
             body: String::new(),
         };
+        draft.composer_preferences = self.new_draft_preferences(&state.store.connection, &draft)?;
         state.transient_drafts.insert(
             draft_id.to_owned(),
             TransientDraft {
@@ -646,6 +658,7 @@ impl Workbench {
         let draft = Draft {
             composer_preferences: preferences::for_conversation(connection, conversation_id)?,
             scope: conversation.scope,
+            visibility: conversation.visibility,
             id: draft_id.to_owned(),
             specification_id: conversation.specification_id,
             project_id: conversation.project_id,
@@ -921,8 +934,8 @@ pub(crate) fn post_submission(
             // The discussion takes the draft's owner; the store's checks refuse a project
             // discussion with an inline scope.
             transaction.execute(
-                    "INSERT INTO conversations(id,specification_id,project_id,title,title_origin,scope,composer_preferences) VALUES(?1,?2,?3,?4,'fallback',?5,?6)",
-                    params![id, draft.specification_id, draft.project_id, title, draft.scope.as_str(), serde_json::to_string(&draft.composer_preferences)?],
+                    "INSERT INTO conversations(id,specification_id,project_id,title,title_origin,scope,composer_preferences,visibility) VALUES(?1,?2,?3,?4,'fallback',?5,?6,?7)",
+                    params![id, draft.specification_id, draft.project_id, title, draft.scope.as_str(), serde_json::to_string(&draft.composer_preferences)?, draft.visibility.as_str()],
                 )?;
             transaction.execute(
                 "UPDATE drafts SET conversation_id=?2 WHERE id=?1",
@@ -1013,11 +1026,11 @@ impl Workbench {
     ) -> Result<Vec<Conversation>, WorkbenchError> {
         let state = self.writer()?;
         state.store.spec_identity(specification_id)?;
-        let mut query = state.store.connection.prepare(
-            "SELECT id,specification_id,project_id,title,ordinal,message_version,resolution_version,resolved,scope,read_message_version,
-             (SELECT MAX(ordinal) FROM messages WHERE conversation_id=conversations.id)
-             FROM conversations WHERE NOT EXISTS(SELECT 1 FROM discussion_deletions WHERE conversation_id=conversations.id) AND specification_id=?1 AND ordinal>?2 ORDER BY ordinal LIMIT 50",
-        )?;
+        let mut query = state.store.connection.prepare(&format!(
+            "SELECT {} FROM conversations c
+             WHERE NOT EXISTS(SELECT 1 FROM discussion_deletions WHERE conversation_id=c.id) AND c.specification_id=?1 AND c.ordinal>?2 ORDER BY c.ordinal LIMIT 50",
+            *CONVERSATION_COLUMNS
+        ))?;
         Ok(query
             .query_map(params![specification_id, after], conversation_row)?
             .collect::<Result<Vec<_>, _>>()?)
@@ -1032,10 +1045,11 @@ impl Workbench {
     ) -> Result<Vec<Conversation>, WorkbenchError> {
         let state = self.writer()?;
         state.store.spec_identity(specification_id)?;
-        let mut query = state.store.connection.prepare(
-            "SELECT id,specification_id,project_id,title,ordinal,message_version,resolution_version,resolved,scope,read_message_version,
-             (SELECT MAX(ordinal) FROM messages WHERE conversation_id=conversations.id)
-             FROM conversations WHERE NOT EXISTS(SELECT 1 FROM discussion_deletions WHERE conversation_id=conversations.id) AND specification_id=?1 AND scope=?2 AND ordinal>?3 ORDER BY ordinal LIMIT 50")?;
+        let mut query = state.store.connection.prepare(&format!(
+            "SELECT {} FROM conversations c
+             WHERE NOT EXISTS(SELECT 1 FROM discussion_deletions WHERE conversation_id=c.id) AND c.specification_id=?1 AND c.scope=?2 AND c.ordinal>?3 ORDER BY c.ordinal LIMIT 50",
+            *CONVERSATION_COLUMNS
+        ))?;
         Ok(query
             .query_map(
                 params![specification_id, scope.as_str(), after],
@@ -1375,9 +1389,9 @@ fn record_resolution(
 
 fn load_draft(connection: &Connection, id: &str) -> Result<Option<Draft>, WorkbenchError> {
     Ok(connection.query_row(
-        "SELECT d.id,d.specification_id,d.conversation_id,d.revision,COALESCE(c.title,v.title),v.body,d.scope,COALESCE(c.composer_preferences,d.composer_preferences),d.project_id
+        "SELECT d.id,d.specification_id,d.conversation_id,d.revision,COALESCE(c.title,v.title),v.body,d.scope,COALESCE(c.composer_preferences,d.composer_preferences),d.project_id,COALESCE(c.visibility,d.visibility)
          FROM drafts d JOIN draft_versions v ON v.draft_id=d.id AND v.revision=d.revision LEFT JOIN conversations c ON c.id=d.conversation_id WHERE d.id=?1", [id],
-        |r| Ok(Draft { id:r.get(0)?,specification_id:r.get(1)?,project_id:r.get(8)?,conversation_id:r.get(2)?,revision:r.get(3)?,title:r.get(4)?,body:r.get(5)?,scope:r.get(6)?,composer_preferences:r.get(7)? }),
+        |r| Ok(Draft { id:r.get(0)?,specification_id:r.get(1)?,project_id:r.get(8)?,conversation_id:r.get(2)?,revision:r.get(3)?,title:r.get(4)?,body:r.get(5)?,scope:r.get(6)?,composer_preferences:r.get(7)?,visibility:r.get(9)? }),
     ).optional()?)
 }
 pub(crate) fn required_draft(connection: &Connection, id: &str) -> Result<Draft, WorkbenchError> {
@@ -1390,10 +1404,17 @@ pub(crate) fn required_conversation(
     id: &str,
 ) -> Result<Conversation, WorkbenchError> {
     deletion::require_live(connection, id)?;
-    connection.query_row(
-        "SELECT id,specification_id,project_id,title,ordinal,message_version,resolution_version,resolved,scope,read_message_version,
-         (SELECT MAX(ordinal) FROM messages WHERE conversation_id=conversations.id) FROM conversations WHERE id=?1", [id], conversation_row,
-    ).optional()?.ok_or_else(|| WorkbenchError::Unavailable("The conversation does not exist.".into()))
+    connection
+        .query_row(
+            &format!(
+                "SELECT {} FROM conversations c WHERE c.id=?1",
+                *CONVERSATION_COLUMNS
+            ),
+            [id],
+            conversation_row,
+        )
+        .optional()?
+        .ok_or_else(|| WorkbenchError::Unavailable("The conversation does not exist.".into()))
 }
 
 /// Publishes `ConversationChanged` with the discussion's committed change version. Call inside
@@ -1493,11 +1514,23 @@ pub(crate) fn adopt_provider_title(
     }
     Ok(Some(required_conversation(connection, conversation_id)?))
 }
+/// The columns [`conversation_row`] maps, over `conversations c`.
+static CONVERSATION_COLUMNS: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    format!(
+        "c.id,c.specification_id,c.project_id,c.title,c.ordinal,c.message_version,c.resolution_version,c.resolved,c.scope,c.read_message_version,
+         (SELECT MAX(ordinal) FROM messages WHERE conversation_id=c.id),c.visibility AS visibility,{} AS may_delete",
+        *deletion::MAY_DELETE
+    )
+});
+
 /// Maps the conversation columns `id, specification_id, project_id, title, ordinal,
 /// message_version, resolution_version, resolved, scope, read_message_version` and the latest
-/// message ordinal, in that order.
+/// message ordinal, in that order, and the columns named `visibility` and `may_delete`
+/// ([`CONVERSATION_COLUMNS`]).
 fn conversation_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Conversation> {
     Ok(Conversation {
+        visibility: r.get("visibility")?,
+        may_delete: r.get("may_delete")?,
         id: r.get(0)?,
         specification_id: r.get(1)?,
         project_id: r.get(2)?,

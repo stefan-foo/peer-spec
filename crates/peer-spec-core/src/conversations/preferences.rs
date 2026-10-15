@@ -59,24 +59,24 @@ pub(crate) fn for_conversation(
 }
 
 impl Workbench {
-    /// The choices a new unposted draft starts with (SPEC-018 REQ-114.4): your agent tagged with
-    /// Ask, except in a specification that is shared now or joined, where a message starts plain
-    /// (`Comment`, submitted as a Post). A project discussion is never shared. A posted
-    /// discussion's reply keeps the discussion's stored choices.
+    /// The choices the unposted `draft` starts with (SPEC-018 REQ-114.4, REQ-116.2), by its
+    /// audience ([`Workbench::audience`]): your agent tagged with Ask while only you read it, a
+    /// plain message (`Comment`, submitted as a Post) when others do. A posted discussion's reply
+    /// keeps the discussion's stored choices.
     pub(crate) fn new_draft_preferences(
         &self,
         connection: &Connection,
-        specification_id: Option<&str>,
+        draft: &super::Draft,
     ) -> Result<ComposerPreferences, WorkbenchError> {
-        let shared = match specification_id {
-            Some(id) => self.is_collaborating(connection, id)?,
-            None => false,
-        };
+        let audience = self.audience(
+            connection,
+            draft.specification_id.as_deref(),
+            draft.visibility,
+        )?;
         Ok(ComposerPreferences {
-            mode: if shared {
-                DiscussionComposerMode::Comment
-            } else {
-                DiscussionComposerMode::Ask
+            mode: match audience {
+                super::DiscussionAudience::Shared => DiscussionComposerMode::Comment,
+                super::DiscussionAudience::Solo => DiscussionComposerMode::Ask,
             },
             ..ComposerPreferences::default()
         })
