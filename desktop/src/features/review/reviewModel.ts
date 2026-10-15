@@ -67,6 +67,14 @@ export function decisionHelp(availability: DecisionAvailability, available: stri
   return blocker === null ? available : blockerTexts[blocker];
 }
 
+/**
+ * Whether the core says this suggestion's preview is no longer current, so that Refresh is the
+ * step that makes Accept possible again (the core blocks accepting with `NoCurrentPreview`).
+ */
+export function needsRefresh(presentation: ProposalPresentation): boolean {
+  return blockerOf(presentation.decisions.accept_all) === "NoCurrentPreview";
+}
+
 /** The core refuses every decision of an accepted or rejected suggestion as already decided. */
 export function isDecided(presentation: ProposalPresentation): boolean {
   return blockerOf(presentation.decisions.reject) === "AlreadyDecided";

@@ -13,18 +13,33 @@ import { SuggestionCard } from "./SuggestionCard";
 
 function buttonNamed(container: HTMLElement, name: string): HTMLElement {
   const button = Array.from(container.querySelectorAll("button")).find((candidate) =>
-    candidate.textContent.trim().startsWith(name),
+    (candidate.getAttribute("aria-label") ?? candidate.textContent.trim()).startsWith(name),
   );
   if (button === undefined) throw new Error(`No button named ${name}`);
   return button;
 }
 
 /** A card whose core overview has `rows` and the core's `may_decide`. */
-function card(options: { mayDecide: boolean; rows?: ProposalDiffRow[]; section?: string[] }) {
+function card(options: {
+  mayDecide: boolean;
+  rows?: ProposalDiffRow[];
+  section?: string[];
+  /** The core's blocker of accepting, as for a preview that is not current. */
+  staleBlocker?: "NoCurrentPreview";
+}) {
   const rows = options.rows ?? [];
+  const base = reviewPresentation();
   const presentation = {
-    ...reviewPresentation(),
+    ...base,
     may_decide: options.mayDecide,
+    decisions:
+      options.staleBlocker === undefined
+        ? base.decisions
+        : {
+            ...base.decisions,
+            accept_all: { Blocked: { reason: options.staleBlocker } },
+            accept_block: { Blocked: { reason: options.staleBlocker } },
+          },
     overview: {
       relative_path: "requirements.md",
       kind: "Modified" as const,
@@ -65,6 +80,27 @@ describe("the change card of an Edit answer", () => {
     expect(decide).toHaveBeenLastCalledWith(presentation, { kind: "acceptAll" });
     click(buttonNamed(mounted.container, "Reject"));
     expect(decide).toHaveBeenLastCalledWith(presentation, { kind: "reject" });
+    mounted.unmount();
+  });
+
+  it("has one action row: Accept, Reject, then Show in document and Open in review, and no Refresh while the preview is current", () => {
+    const { mounted } = card({ mayDecide: true, rows });
+    const rowsOfActions = mounted.container.querySelectorAll(".change-card .proposal-decisions");
+    expect(rowsOfActions).toHaveLength(1);
+    const labels = Array.from(rowsOfActions[0]?.querySelectorAll("button") ?? []).map((button) =>
+      button.textContent.trim(),
+    );
+    expect(labels).toEqual(["Accept", "Reject", "Open in review"]);
+    mounted.unmount();
+  });
+
+  it("offers Refresh in that row only when the core blocks accepting for want of a current preview", () => {
+    const { mounted } = card({ mayDecide: true, rows, staleBlocker: "NoCurrentPreview" });
+    const labels = Array.from(mounted.container.querySelectorAll(".change-card button")).map((button) =>
+      button.textContent.trim(),
+    );
+    expect(labels).toEqual(["Accept", "Reject", "Refresh", "Open in review"]);
+    expect(buttonNamed(mounted.container, "Accept").hasAttribute("disabled")).toBe(true);
     mounted.unmount();
   });
 
