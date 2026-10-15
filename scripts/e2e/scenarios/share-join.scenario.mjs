@@ -293,6 +293,9 @@ export async function run(app) {
     // SCN-338: a known person who comes back raises no request, toast or badge.
     await guestAction(guest, "Leave");
     await guest.waitUntil("the guest to have left", async () => (await sharingGroup(guest))?.link === "Left", { timeout: 30_000 });
+    // The unhealthy link adds the state chip and the Reconnect button: the guest group must still fit.
+    await guest.screenshot("04d-guest-left");
+    await assertTitleBarFits(guest, "in the guest's window after leaving");
     await guestAction(guest, "Reconnect");
     await guest.waitUntil("the guest to be connected again", async () => (await sharingGroup(guest))?.link === "Connected", { timeout: 60_000 });
     await host.waitUntil("Anna's avatar to be connected again", async () =>

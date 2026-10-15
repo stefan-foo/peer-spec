@@ -56,6 +56,28 @@ export function codeNote(person: PersonContext): string | null {
 }
 
 /**
+ * The code part of a person's row, without the commit hash (the tooltip has it): the branch, how the
+ * commit compares with the host's, and uncommitted code changes. "feature/x · different commit",
+ * "main · same as host", "main · uncommitted code changes"; the host's own row has no comparison.
+ */
+export function codeSummary(person: PersonContext): string | null {
+  if (person.head_short === null && !person.outside_spec_changes) return null;
+  const comparison = person.is_host
+    ? null
+    : person.state === "DifferentCommit"
+      ? "different commit"
+      : person.state === "Matches"
+        ? "same as host"
+        : null;
+  const parts = [
+    person.head_short === null ? null : (person.branch ?? "a detached HEAD"),
+    comparison,
+    person.outside_spec_changes ? "uncommitted code changes" : null,
+  ];
+  return parts.filter((part): part is string => part !== null).join(" · ");
+}
+
+/**
  * The code context of an avatar's person: this device's person, else the person with the same
  * device key pin. Names are display only, so two people with the same name never share a context.
  */

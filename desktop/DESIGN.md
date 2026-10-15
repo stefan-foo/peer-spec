@@ -1292,14 +1292,15 @@ src/features/reader src/features/review src/features/home src/features/settings`
       Reconnecting… and Paused tinted like a warning, Left and Sharing ended grey), the other
       people as the title bar's overlapping avatars, and a chevron. Its `aria-label` and tooltip
       keep `Shared by ‹host label› · ‹state› · You are a ‹role›`.
-    - _Popover._ The people popover's surface: the host's full label, the person's role, what the
-      link state means, the people with their role and the file they view, and Reconnect and Leave
-      where the link state offers them. Escape, a press outside or the trigger closes it.
+    - _Popover._ The people popover's surface: the host's full label with the link state on the
+      same row, the people with their role and the file they view, and Reconnect and Leave where
+      the link state offers them. Escape, a press outside or the trigger closes it.
     - _Reconnect._ Also an accent-tinted button beside the trigger while the link is paused or the
       person left, because it is the one action that needs a quick click. Leave only lives in the
       popover.
-    - _Narrow bar._ Below 1000 px the host's name goes and Reconnect is its icon; below 820 px the
-      other people go; below 760 px the state label goes and its dot stays. The Reconnect and Leave
+    - _Narrow bar._ Below 1000 px Reconnect is its icon; below 820 px the host's name and the other
+      people go; below 760 px the state label goes and its dot stays. The name shrinks with an
+      ellipsis before the bar overflows. The Reconnect and Leave
       menu of item 82 is gone.
     - _Verification._ From `desktop/` `npx vitest run src/features/collaboration`; real-window
       scenario `share-join` (`node scripts/e2e/run.mjs share-join` after `pwsh scripts/run-desktop.ps1
