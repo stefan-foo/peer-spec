@@ -5,6 +5,7 @@ import {
   avatarTooltip,
   canAdmit,
   canComment,
+  canDecideSuggestions,
   canDeleteDiscussions,
   canLeave,
   canReconnect,
@@ -138,6 +139,15 @@ describe("a joined specification's link", () => {
     expect(canComment(as("Viewer"))).toBe(false);
     expect(canComment(as("Commenter"))).toBe(true);
     expect(canComment(as("Editor"))).toBe(true);
+  });
+
+  it("offers accepting and rejecting suggestions to the host and Editors only", () => {
+    const as = (role: ReplicaStatus["role"]) => ({ role }) as ReplicaStatus;
+    expect(canDecideSuggestions(null)).toBe(true);
+    expect(canDecideSuggestions(as("Owner"))).toBe(true);
+    expect(canDecideSuggestions(as("Editor"))).toBe(true);
+    expect(canDecideSuggestions(as("Commenter"))).toBe(false);
+    expect(canDecideSuggestions(as("Viewer"))).toBe(false);
   });
 
   it("offers deleting discussions only outside a joined specification", () => {
