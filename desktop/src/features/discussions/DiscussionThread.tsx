@@ -45,6 +45,7 @@ import {
 } from "./discussionModel";
 import { useTetheredQuote } from "./tetherEnds";
 import { EditMessageDialog } from "./EditMessageDialog";
+import { messageText } from "./messageText";
 import { ThreadBar, type ThreadPanelControls } from "./ThreadBar";
 import { ThreadComposer } from "./ThreadComposer";
 import { ThreadParticipants } from "./ThreadParticipants";
@@ -343,6 +344,16 @@ export function DiscussionThread({
     [discussions.owner, onOpenDocument],
   );
   const noReveal = useCallback(() => undefined, []);
+  // Copy on a message copies its text as its author wrote it; the surface writes the clipboard.
+  const copyMessage = useCallback(
+    (messageId: string) => {
+      const copied = messages?.find((message) => message.id === messageId);
+      return copied === undefined
+        ? Promise.reject(new Error("the message is no longer in this discussion"))
+        : messageText(copied.body);
+    },
+    [messages],
+  );
 
   if (selectedId === null) {
     return (
@@ -671,6 +682,7 @@ export function DiscussionThread({
           onRevealed={noReveal}
           onOpenDocument={openLink}
           onOpenFileCitation={openCitation}
+          onCopyMessage={copyMessage}
           onEscape={panel?.onBack}
           onFindTarget={setFindTarget}
           startAt="end"
