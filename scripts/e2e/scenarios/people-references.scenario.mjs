@@ -1,8 +1,8 @@
 // SPEC-018 T11 (REQ-121), two apps: `#REQ` in a shared discussion lists the requirements, a chosen one
 // is a chip in the composer and in the sent message (also on the guest, resolved against its own copy),
-// and a click on the chip opens the document that holds it. See people-steps.mjs.
+// and a click on the chip opens the document that holds it, scrolled to the heading. See people-steps.mjs.
 
-import { PANEL_THREAD, READER_FRAME, selectedFileTab, setMessageMode } from "./fixture-project.mjs";
+import { PANEL_THREAD, selectedFileTab, setMessageMode } from "./fixture-project.mjs";
 import {
   choosePopupOption,
   clickInTranscript,
@@ -12,6 +12,7 @@ import {
   openDiscussion,
   openSharedDiscussion,
   popupOptions,
+  resize,
   SHARED_MARK,
   shots,
   THREAD_FRAME,
@@ -19,7 +20,9 @@ import {
 } from "./people-steps.mjs";
 
 export const name = "people-references";
-export const description = "two apps: # references to requirements, the chip in the composer and the transcript, a click opening the document";
+export const description = "two apps: # references to requirements, the chip in the composer and the transcript, a click opening the document at the heading";
+
+const MAIN_READER_FRAME = "main.reader iframe.content-surface-frame";
 
 const showsChip = (window) =>
   window.evaluateInFrame(THREAD_FRAME, `[...document.querySelectorAll("a.peer-ref")].some((link) => link.textContent.includes("REQ-002"))`);
@@ -61,24 +64,43 @@ export async function run(app) {
       await guest.screenshot("guest-t11-05-reference-chip");
     });
 
-    await part("T11 a click on the chip opens the document that holds it", async () => {
-      // From Design, Requirements comes up.
-      await host.clickByName("Design", { role: "tab" });
-      await host.waitUntil("the Design tab", async () => (await selectedFileTab(host)) === "Design");
-      await clickInTranscript(host, "a.peer-ref");
-      await host.waitUntil("the chip to open requirements.md", async () => (await selectedFileTab(host)) === "Requirements", { timeout: 20_000 });
-      await host.waitUntil("the reader to show requirements.md", () =>
-        host.evaluateInFrame(READER_FRAME, `document.querySelector("h1")?.textContent.includes("E2E-001 Reading fixture") ?? false`),
-      { timeout: 20_000 });
-      const heading = await host.evaluateInFrame(READER_FRAME, `(() => {
-        const element = [...document.querySelectorAll("h1, h2, h3")].find((candidate) => candidate.textContent.trim().startsWith("REQ-002"));
-        const scroller = document.scrollingElement;
-        if (element === undefined) return null;
-        const rect = element.getBoundingClientRect();
-        return { top: Math.round(rect.top), scrollTop: Math.round(scroller.scrollTop), visible: rect.top >= 0 && rect.bottom <= innerHeight };
-      })()`);
-      note(`T11 after the chip opened requirements.md the REQ-002 heading is ${heading === null ? "not found in the reader" : `${heading.visible ? "in view" : "out of view"} (top ${String(heading.top)} px, scrolled ${String(heading.scrollTop)} px); scrolling to it is not claimed by the documentation ("revealing the heading ... not yet")`}.`);
-      await host.screenshot("t11-06-document-opened");
+    await part("T11 a click on the chip opens the document that holds it at its heading", async () => {
+      // Short enough that requirements.md overflows the reader, so REQ-002 can reach its top.
+      await host.send("Emulation.setDeviceMetricsOverride", { width: 1200, height: 460, deviceScaleFactor: 1, mobile: false });
+      try {
+        // From Design, Requirements comes up.
+        await host.clickByName("Design", { role: "tab" });
+        await host.waitUntil("the Design tab", async () => (await selectedFileTab(host)) === "Design");
+        await clickInTranscript(host, "a.peer-ref");
+        await host.waitUntil("the chip to open requirements.md", async () => (await selectedFileTab(host)) === "Requirements", { timeout: 20_000 });
+        await host.waitUntil("the reader to show requirements.md", () =>
+          host.evaluateInFrame(MAIN_READER_FRAME, `document.querySelector("h1")?.textContent.includes("E2E-001 Reading fixture") ?? false`),
+        { timeout: 20_000 });
+        // The reader's scroller moves, not the frame: the heading's offset is the frame's top in the
+        // scroller plus the heading's top in the frame.
+        const placement = async () => {
+          const frame = await host.evaluate(`(() => {
+            const frame = document.querySelector(${JSON.stringify(MAIN_READER_FRAME)});
+            const scroller = frame.closest(".content-surface-scroller");
+            return { top: frame.getBoundingClientRect().top - scroller.getBoundingClientRect().top, scrollTop: scroller.scrollTop };
+          })()`);
+          const heading = await host.evaluateInFrame(MAIN_READER_FRAME, `(() => {
+            const element = [...document.querySelectorAll("h1, h2, h3")].find((candidate) => candidate.textContent.trim().startsWith("REQ-002"));
+            return element === undefined ? null : element.getBoundingClientRect().top;
+          })()`);
+          return heading === null ? null : { offset: Math.round(frame.top + heading), scrollTop: Math.round(frame.scrollTop) };
+        };
+        const atHeading = await host.waitUntil("the reader to scroll to the REQ-002 heading", async () => {
+          const shown = await placement();
+          return shown !== null && shown.scrollTop > 0 && shown.offset >= -24 && shown.offset <= 120 ? shown : null;
+        }, { timeout: 10_000 }).catch(() => null);
+        await host.screenshot("t11-06-document-opened");
+        const last = atHeading ?? (await placement());
+        must(atHeading !== null, `After the chip opened requirements.md the REQ-002 heading is ${last === null ? "not in the reader" : `${String(last.offset)} px below the reader's top (scrolled ${String(last.scrollTop)} px)`}; expected it within 120 px of the top.`);
+        note(`T11 the chip opened requirements.md at REQ-002 (${String(atHeading.offset)} px below the top, scrolled ${String(atHeading.scrollTop)} px).`);
+      } finally {
+        await resize(host, 1200);
+      }
     });
   });
 }
