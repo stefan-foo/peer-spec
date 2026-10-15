@@ -1,6 +1,6 @@
 import type { ReactElement } from "react";
 
-import { Button } from "../../components";
+import { Button, Icon, IconButton } from "../../components";
 import type { ProposalPresentation } from "../../generated/bindings";
 import { pluralize } from "../../components/pluralize";
 import { changeCardModel } from "./changeCardModel";
@@ -10,8 +10,11 @@ import { ProposalDiffBlock } from "./ProposalDiff";
 import type { DiscussionReview } from "./reviewStore";
 
 /**
- * The change card of an Edit turn's outstanding proposal (SPEC-018 REQ-120): file, the first
- * changed lines, the "+n −m" count and Accept, Reject and Open in review. It is a front for the
+ * The change card of an Edit turn's outstanding proposal (SPEC-018 REQ-120): one header line
+ * ("file · section", "+n −m" at the end), the first changed lines and one action row: Accept,
+ * Reject, Refresh only while the core's decisions say the preview is stale, then the quiet Show in
+ * document (an icon: the four labelled buttons do not fit one row of the discussion panel) and Open
+ * in review. It is a front for the
  * existing review: its decisions are the review's own `DecisionButtons`, enabled only as the
  * core's decisions say; the core revalidates every decision. Without the core's `may_decide` (a
  * Viewer or Commenter of a joined specification) the card has no Accept or Reject.
@@ -38,10 +41,29 @@ export function ChangeCard({
   const { summary } = presentation.detail;
   const state = summary.status === "Pending" ? null : proposalStateLabel(summary);
   const more = model.otherFiles === 0 ? null : `and ${pluralize(model.otherFiles, "other file")}`;
+  const links = (
+    <>
+      {onShowInDocument !== null && (
+        <IconButton
+          size="small"
+          variant="borderless"
+          label="Show in document"
+          icon={<Icon name="document" size={14} />}
+          disabled={busy}
+          onClick={onShowInDocument}
+        />
+      )}
+      <Button size="small" variant="borderless" onClick={onOpenInReview}>
+        Open in review
+      </Button>
+    </>
+  );
   return (
     <div className="change-card">
       <div className="change-card-header">
-        <span className="change-card-file">{model.file}</span>
+        <span className="change-card-file" title={model.file}>
+          {model.file}
+        </span>
         {model.section !== null && (
           <span className="change-card-section" title={model.sectionPath}>
             · {model.section}
@@ -62,25 +84,19 @@ export function ChangeCard({
       {model.excerpt.length > 0 && (
         <ProposalDiffBlock rows={model.excerpt} label={`Changes in ${model.file}`} />
       )}
-      {presentation.may_decide && (
+      {presentation.may_decide ? (
         <DecisionButtons
           presentation={presentation}
           review={review}
           busy={busy}
           acceptUnavailable={acceptUnavailable}
           layout="inline"
-        />
+        >
+          {links}
+        </DecisionButtons>
+      ) : (
+        <div className="proposal-decisions">{links}</div>
       )}
-      <div className="change-card-links">
-        {onShowInDocument !== null && (
-          <Button size="small" variant="borderless" disabled={busy} onClick={onShowInDocument}>
-            Show in document
-          </Button>
-        )}
-        <Button size="small" variant="borderless" onClick={onOpenInReview}>
-          Open in review
-        </Button>
-      </div>
     </div>
   );
 }

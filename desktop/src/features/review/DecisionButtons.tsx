@@ -1,15 +1,16 @@
-import type { ReactElement } from "react";
+import type { ReactElement, ReactNode } from "react";
 
 import { Button, Icon } from "../../components";
 import type { ProposalPresentation } from "../../generated/bindings";
-import { acceptAllLabel, canOfferRevert, decisionHelp, isDecided } from "./reviewModel";
+import { acceptAllLabel, canOfferRevert, decisionHelp, isDecided, needsRefresh } from "./reviewModel";
 import { RevertButton } from "./RevertButton";
 import type { DiscussionReview } from "./reviewStore";
 
 /**
- * Where the decision buttons sit: `inline` under a suggestion in the transcript (small controls,
- * Refresh on the left, Reject and the prominent Accept all on the right) or `footer` in the full
- * review's footer (regular controls in a row with the footer's other buttons).
+ * Where the decision buttons sit: `inline` under a suggestion in the transcript (one row of small
+ * controls: the prominent Accept, Reject, Refresh only while the core says the preview is not
+ * current, then the caller's `children` pushed to the right) or `footer` in the full review's
+ * footer (regular controls in a row with the footer's other buttons, Refresh always).
  */
 export type DecisionLayout = "inline" | "footer";
 
@@ -25,12 +26,15 @@ export function DecisionButtons({
   busy,
   acceptUnavailable,
   layout,
+  children,
 }: {
   presentation: ProposalPresentation;
   review: DiscussionReview;
   busy: boolean;
   acceptUnavailable: string | null;
   layout: DecisionLayout;
+  /** Quiet controls that end the `inline` row; ignored in the `footer`. */
+  children?: ReactNode;
 }): ReactElement {
   const { decisions } = presentation;
   const { summary } = presentation.detail;
@@ -44,7 +48,6 @@ export function DecisionButtons({
     return inline ? <div className="proposal-decisions">{revert}</div> : revert;
   }
   const size = inline ? "small" : "regular";
-  const iconSize = inline ? 12 : 14;
   const refresh = (
     <Button
       size={size}
@@ -66,7 +69,7 @@ export function DecisionButtons({
         void review.decide(presentation, { kind: "reject" });
       }}
     >
-      <Icon name="close" size={iconSize} />
+      {!inline && <Icon name="close" size={14} />}
       Reject
     </Button>
   );
@@ -86,8 +89,8 @@ export function DecisionButtons({
         void review.decide(presentation, { kind: "acceptAll" });
       }}
     >
-      <Icon name="check" size={iconSize} />
-      {acceptAllLabel(presentation.detail)}
+      {!inline && <Icon name="check" size={14} />}
+      {inline ? "Accept" : acceptAllLabel(presentation.detail)}
     </Button>
   );
   if (!inline) {
@@ -101,10 +104,11 @@ export function DecisionButtons({
   }
   return (
     <div className="proposal-decisions">
-      {refresh}
-      <span className="proposal-decisions-spacer" />
-      {reject}
       {acceptAll}
+      {reject}
+      {needsRefresh(presentation) && refresh}
+      <span className="proposal-decisions-spacer" />
+      {children}
     </div>
   );
 }
