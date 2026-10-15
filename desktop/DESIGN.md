@@ -1311,6 +1311,37 @@ src/features/reader src/features/review src/features/home src/features/settings`
       scenario `share-join` (`node scripts/e2e/run.mjs share-join` after `pwsh scripts/run-desktop.ps1
 -BuildOnly`). Not captured in the real app yet: the trigger in light appearance and at narrow widths.
 
+87. **Another person's code menu** (2026-10-15). A people row (the host's people popover, the
+    guest's popover) and an avatar popover give each other person whose branch or commit is known
+    a "…" menu button at the row's end, after the role.
+    - _Button._ The small borderless MenuButton with the `more` icon, `Actions for ‹name›`. It
+      takes a fixed slot in every row, so rows keep their columns; it is transparent until the row
+      is hovered or has keyboard focus, or its menu is open, and always visible without hover
+      (touch). A right-click on the row opens the same menu. In an avatar popover it sits beside
+      the name.
+    - _Entries._ Open ‹branch› in new worktree… (first: it never touches the current checkout),
+      Switch to ‹branch›, a separator, Copy branch name, Copy commit hash. A detached HEAD shows
+      Open commit in detached worktree…. A guest without a linked checkout sees Link your
+      checkout… in place of Open and Switch. Labels wrap rather than clip in the menu.
+    - _Unavailable._ Every entry stays in place; one that cannot work is disabled and its tooltip
+      says why in a short sentence ("You have uncommitted changes", "Their commit isn't in your
+      repository", "Trust your project to use Git with it"). A caution on an enabled entry ("Their
+      branch is not on the remote") uses the same tooltip. While the core is asked about the
+      checkout (on opening only), Open and Switch say "Checking your checkout…".
+    - _Running._ Open and Switch run in a small dialog titled `Open ‹branch›` / `Switch to
+      ‹branch›` with the person, branch and project as subtitle, the Git dialog's progress line and
+      Cancel; a stop is an inline notice with Close. Open continues in the Git dialog's worktree
+      sheet; for a commit the sheet's Source branch row reads Source commit with the short hash in
+      the monospace face, and Detached HEAD is not offered (a commit is detached unless a branch is
+      named).
+    - _Verification._ From `desktop/` `npx vitest run src/features/collaboration
+      src/features/repositories`; real-window scenario `share-join` opens the guest's menu on the
+      host's row (Link your checkout… and the Copy entries) and screenshots it in light and dark
+      (`.build/e2e/share-join/guest/04e-…`, `12-…`, `13-…`). Escape closes the menu, then (after
+      dismissing the button's focus tooltip) the popover, the focus back on the trigger. Not
+      captured in the real app: the host's menu with a guest's checkout, the Open and Switch
+      dialogs, and the worktree sheet on a commit.
+
 ## Implementation map
 
 | File                                          | Role                                                                                                                                                       |
