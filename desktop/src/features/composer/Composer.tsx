@@ -46,7 +46,6 @@ import {
   bringsAgentIn,
   editUnavailableWording,
   isTagStale,
-  sendLabel,
   tagOfDraft,
   transcriptEvidence,
 } from "./agentTag";
@@ -581,17 +580,16 @@ export function Composer({
               onClick={send}
             />
           ) : (
-            // The words follow the tag, dimmed or not (REQ-114.7a); the start composer always addresses the
-            // agent. Queueing behind a turn is in the tooltip.
-            <Button
+            // An icon-only Send; what it does for the tag, and queueing behind a turn, is in the tooltip.
+            <IconButton
               variant="prominent"
               size="small"
+              label="Send"
               title={`${advice.help} (Enter); Shift+Enter adds a line`}
+              icon={<Icon name="send" size={12} />}
               disabled={!advice.canSend}
               onClick={send}
-            >
-              {sendLabel(starting ? { ...tag, tagged: true } : tag, conversationId === null)}
-            </Button>
+            />
           )}
         </span>
       </div>

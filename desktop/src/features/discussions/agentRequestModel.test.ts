@@ -60,7 +60,7 @@ describe("the line a request carries for each reader (REQ-115.3, .7)", () => {
 
   it("is drawn quietly inside the message's bubble, after its text, for every reader", () => {
     const markup = transcriptMarkup([message(2, self, { owner: jana, state: "Waiting" })]);
-    expect(markup).toContain('<p class="discussion-addressed">Asked Jana\'s agent</p>');
+    expect(markup).toContain('<span class="discussion-addressed">Asked Jana\'s agent</span></header>');
     expect(markup).toContain(
       '<p class="discussion-addressed discussion-request-status">Waiting for Jana</p></div>',
     );

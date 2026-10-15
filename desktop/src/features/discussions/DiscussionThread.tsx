@@ -568,7 +568,12 @@ export function DiscussionThread({
               </Title>
               {/* Mounted always, so the confirmation is announced when it appears. */}
               <span className="discussion-copy-status" role="status">
-                {copied ? "Copied" : ""}
+                {copied && (
+                  <>
+                    <Icon name="check" size={12} />
+                    <span className="ps-visually-hidden">Copied</span>
+                  </>
+                )}
               </span>
             </>
           )
