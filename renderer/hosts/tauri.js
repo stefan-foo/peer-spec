@@ -179,8 +179,12 @@
   const externalAttribute = protocol.references.external.attribute;
   const inertLinkTitle = "External links are unavailable in the local reader";
 
+  function linkOf(event) {
+    return event.target instanceof Element ? event.target.closest("a[href]") : null;
+  }
+
   function followedLink(event) {
-    const link = event.target instanceof Element ? event.target.closest("a[href]") : null;
+    const link = linkOf(event);
     return link && !link.getAttribute("href").startsWith("#") ? link : null;
   }
 
@@ -200,7 +204,7 @@
   // The heading a "#" link names, or null. Only the ids the core gives headings are followed here; other
   // anchors (footnotes) keep the browser's own behaviour.
   function headingOfAnchorLink(event) {
-    const link = event.target instanceof Element ? event.target.closest("a[href]") : null;
+    const link = linkOf(event);
     const href = link ? link.getAttribute("href") : null;
     if (href === null || !href.startsWith("#")) return null;
     try {

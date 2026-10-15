@@ -36,6 +36,7 @@ function useExcerpts(
   useEffect(() => {
     let current = true;
     const pending = JSON.parse(wantedKey) as typeof wanted;
+    if (pending.length === 0) return;
     void Promise.all(
       pending.map(async ({ key, body, asksAgent }): Promise<[string, Excerpt]> => {
         try {
