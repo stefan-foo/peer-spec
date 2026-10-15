@@ -1,6 +1,7 @@
 import { calendarDaysBetween, shortDate, yesterdayWord } from "../../components/localTime";
 import type { Message, MessageSync } from "../../generated/bindings";
 import { pluralize } from "../../components/pluralize";
+import { reasoningLabel } from "../settings/agentChoice";
 import { initials } from "../collaboration/collaborationModel";
 import { personColorOf } from "../collaboration/personColor";
 import { authorLabel } from "./discussionModel";
@@ -136,9 +137,22 @@ function continuesRun(message: Message, previous: Message | undefined): boolean 
 export interface TranscriptMarkers {
   addressed: AddressedMessages;
   waiting: { elapsed: string | null } | null;
+  /**
+   * The reasoning level of your own agent's answers by message identity, from their runs
+   * (`ConversationRunWorkSteps.reasoning_effort`), shown after the model ("Opus 5.5 · High",
+   * REQ-113.3). Another person's answers have none until the message carries it.
+   */
+  reasoning?: ReadonlyMap<string, string> | undefined;
+  /** This device's own key pin (`own_key_pin`), which colours your own messages in a shared specification. */
+  ownPin?: string | null;
 }
 
 const noMarkers: TranscriptMarkers = { addressed: new Map(), waiting: null };
+
+/** The model of an agent answer, with its reasoning level when known: "Opus 5.5 · High". */
+export function modelMeta(model: string, effort: string | undefined): string {
+  return effort === undefined || effort === "" ? model : `${model} · ${reasoningLabel(effort)}`;
+}
 
 /** The label at the top of your own message to your agent (D8): "Asked agent" or "Edit by agent". */
 export function addressedLabel(action: AgentAction): string {
@@ -157,15 +171,20 @@ function messageMarkup(
   message: Message,
   previous: Message | undefined,
   now: Date,
-  sharedPins: ReadonlyMap<string, string> | null,
+  shared: boolean,
+  ownPin: string | null,
   work: ReadonlyMap<string, WorkLineModel>,
   spanIndex: number | undefined,
   addressed: AgentAction | undefined,
+  effort: string | undefined,
 ): string {
   const agent = message.author !== "LocalHuman";
   const own = message.person.is_self;
   const author = authorLabel(message.author, message.person);
-  const model = message.author === "LocalHuman" ? null : message.author.Provider.model;
+  const model =
+    message.author === "LocalHuman"
+      ? null
+      : modelMeta(message.author.Provider.model, own ? effort : undefined);
   const authorTitle = model === null ? author : `${author} · ${model}`;
   const times = messageTimes(message.recorded_at, now);
   const sync = syncText(message.sync);
@@ -174,8 +193,8 @@ function messageMarkup(
   const classes = ["discussion-message", agent ? "is-agent" : own ? "is-own" : "is-person"];
   if (agent && own) classes.push("is-own");
   let avatar = "";
-  if (sharedPins !== null) {
-    classes.push(`person-${String(personColorOf(message.person, sharedPins))}`);
+  if (shared) {
+    classes.push(`person-${String(personColorOf(message.person, ownPin))}`);
     if (continuesRun(message, previous)) classes.push("is-continued");
     if (agent) avatar = `<span class="discussion-avatar" aria-hidden="true">${agentGlyph}</span>`;
     else if (!own)
@@ -203,16 +222,16 @@ function messageMarkup(
 
 /**
  * The transcript of `messages` in their given (submission) order; `now` decides which messages are
- * from today or yesterday (see {@link messageTimes}). `sharedPins` is `null` when the specification
- * is not shared; otherwise it maps person identifiers to key pins for the person colours (see
- * {@link personColorOf}). `markers` adds the labels of messages to an agent and the waiting line.
+ * from today or yesterday (see {@link messageTimes}). `shared` says the specification is shared or
+ * joined, which adds the person colours (see {@link personColorOf}), avatars and run grouping.
+ * `markers` adds the labels of messages to an agent, the waiting line and the reasoning levels.
  */
 export function transcriptMarkup(
   messages: ReadonlyArray<Message>,
   now: Date = new Date(),
   work: ReadonlyMap<string, WorkLineModel> = new Map(),
   messageSpans: ReadonlyMap<string, number> = new Map(),
-  sharedPins: ReadonlyMap<string, string> | null = null,
+  shared = false,
   markers: TranscriptMarkers = noMarkers,
 ): string {
   const articles = messages
@@ -221,10 +240,12 @@ export function transcriptMarkup(
         message,
         messages[index - 1],
         now,
-        sharedPins,
+        shared,
+        markers.ownPin ?? null,
         work,
         messageSpans.get(message.id),
         markers.addressed.get(message.id),
+        markers.reasoning?.get(message.id),
       ),
     )
     .join("");

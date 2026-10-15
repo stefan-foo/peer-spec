@@ -1,60 +1,50 @@
 import { type ReactElement, useCallback, useEffect, useRef, useState } from "react";
 
 import { Button, InlineNotice, ModalDialog } from "../../components";
-import type { JoinId, JoinTarget, NearbyShare } from "../../generated/bindings";
-import { beginJoin, cancelJoin, joinStatus } from "../../ipc/collaboration";
+import type { JoinTarget, NearbyShare } from "../../generated/bindings";
+import { beginJoin } from "../../ipc/collaboration";
 import { describeFailure } from "../../ipc/host";
-import {
-  invitationLink,
-  joinSettled,
-  joinView,
-  nearbyDetail,
-  usableName,
-  type JoinView,
-} from "./collaborationModel";
+import { invitationLink, nearbyDetail, usableName } from "./collaborationModel";
+import { type PendingJoin, cancelPendingJoin, followJoin, forgetJoin, usePendingJoin } from "./pendingJoin";
 import { useNearbyShares } from "./useNearbyShares";
 import { useCollaborationEnabled, useDisplayName } from "./useSharing";
 
 import "./collaboration.css";
 
-/** How often a join in progress is read while the dialog is open. */
-const joinPollMilliseconds = 500;
-
-/** A join the dialog started: what it was for, and its identity in the core. */
-interface StartedJoin {
-  id: JoinId;
-  /** The host's name when the person chose a nearby listing; none for an invitation link. */
-  hostName: string | null;
-}
-
 /**
- * The Join dialog (SPEC-009 revision 2026-10-10, "Names"): "Your name", the shares found nearby
- * (searched only while the dialog is open), and Join with link; then the progress of the join:
- * Connecting, the code to compare with the host's screen (Codes differ cancels), waiting for the
- * host to admit, and Joined, which opens the specification. The pairing, the code and the
- * admission are the core's; the dialog only follows `join_status` while a join is in progress.
+ * The Join dialog (SPEC-018 REQ-112.2): the shares found nearby first (searched only while the
+ * dialog is open), the invite link below them, and "Your name"; then the progress of the join:
+ * Connecting, the code to compare with the host's screen (Codes differ cancels), and admitted. The
+ * join is the window's ({@link usePendingJoin}), not the dialog's: closing the dialog leaves it to the
+ * title bar's waiting chip, and the window opens the specification once joined
+ * (`usePendingJoinFollower`). The dialog closes itself when the join it showed completes. The
+ * pairing, the code and the admission are the core's.
  */
 export function JoinDialog({
   onClose,
-  onJoined,
   nearbySession,
 }: {
   onClose: () => void;
-  /** The join completed: the specification now exists in the catalog. */
-  onJoined: (specificationId: string) => void;
-  /** Joins this nearby listing as soon as it is found and a name is usable (Join on Home). */
+  /** Joins this nearby listing as soon as it is found and a name is usable (Join on Home and in the Share menu). */
   nearbySession?: string;
 }): ReactElement {
   const enabled = useCollaborationEnabled();
   const displayName = useDisplayName();
+  const pending = usePendingJoin();
   // The field shows the saved name or the suggestion until the person types their own.
   const [typedName, setTypedName] = useState<string | null>(null);
   const name = typedName ?? displayName.suggestion;
   const [link, setLink] = useState("");
-  const [started, setStarted] = useState<StartedJoin | null>(null);
   const [starting, setStarting] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const usable = usableName(name);
+
+  // The join this dialog showed completed (the window forgot it): the specification opens.
+  const showed = useRef<string | null>(null);
+  useEffect(() => {
+    if (pending !== null) showed.current = pending.id;
+    else if (showed.current !== null) onClose();
+  }, [pending, onClose]);
 
   const begin = useCallback(
     async (target: JoinTarget, hostName: string | null) => {
@@ -63,7 +53,7 @@ export function JoinDialog({
       setFailure(null);
       try {
         if (usable !== displayName.saved) await displayName.save(usable);
-        setStarted({ id: await beginJoin(target, usable), hostName });
+        followJoin(await beginJoin(target, usable), hostName);
       } catch (error: unknown) {
         setFailure(describeFailure(error));
       } finally {
@@ -73,10 +63,19 @@ export function JoinDialog({
     [usable, displayName],
   );
 
+  // A join in progress goes on behind the chip; a settled one has nothing left to show.
   const close = useCallback(() => {
-    if (started !== null) void cancelJoin(started.id).catch(() => undefined);
+    if (pending !== null && pending.view.kind === "failed") {
+      showed.current = null;
+      forgetJoin();
+    }
     onClose();
-  }, [started, onClose]);
+  }, [pending, onClose]);
+
+  const back = useCallback(() => {
+    showed.current = null;
+    forgetJoin();
+  }, []);
 
   return (
     <ModalDialog title="Join a shared specification" onCancel={close} busy={starting} className="join-dialog">
@@ -86,7 +85,7 @@ export function JoinDialog({
             Collaboration is off. Turn it on in Settings, then join.
           </InlineNotice>
         )}
-        {started === null ? (
+        {pending === null ? (
           <JoinChoices
             active={enabled === true}
             name={name}
@@ -106,17 +105,11 @@ export function JoinDialog({
             }}
           />
         ) : (
-          <JoinProgress
-            started={started}
-            onJoined={onJoined}
-            onBack={() => {
-              setStarted(null);
-            }}
-          />
+          <JoinProgress pending={pending} onBack={back} onClose={close} />
         )}
         {failure !== null && <InlineNotice>{failure}</InlineNotice>}
       </div>
-      {started === null && (
+      {pending === null && (
         <div className="dialog-actions">
           <Button disabled={starting} onClick={close}>
             Cancel
@@ -160,17 +153,6 @@ function JoinChoices({
   }, [requestedShare, canJoin, onNearby]);
   return (
     <>
-      <label className="dialog-field">
-        <span>Your name</span>
-        <input
-          type="text"
-          autoComplete="off"
-          value={name}
-          onChange={(event) => {
-            onName(event.target.value);
-          }}
-        />
-      </label>
       <section className="share-section" aria-labelledby="join-nearby-title">
         <h3 id="join-nearby-title" className="share-section-title">
           Nearby
@@ -212,7 +194,7 @@ function JoinChoices({
           if (canJoin) onLinkJoin();
         }}
       >
-        <label htmlFor="join-link-field">Join with link</label>
+        <label htmlFor="join-link-field">Or paste an invite link</label>
         <div className="dialog-field-row">
           <input
             id="join-link-field"
@@ -230,72 +212,43 @@ function JoinChoices({
           </Button>
         </div>
       </form>
+      <label className="dialog-field">
+        <span>Your name</span>
+        <input
+          type="text"
+          autoComplete="off"
+          value={name}
+          onChange={(event) => {
+            onName(event.target.value);
+          }}
+        />
+      </label>
     </>
   );
 }
 
-/**
- * Follows a started join with `join_status` until it settles. A settled join is never polled
- * again: Joined is reported once through `onJoined`.
- */
-function useJoinView(id: JoinId, onJoined: (specificationId: string) => void): JoinView {
-  const [view, setView] = useState<JoinView>({ kind: "connecting" });
-  const announced = useRef(false);
-  const latestJoined = useRef(onJoined);
-  useEffect(() => {
-    latestJoined.current = onJoined;
-  });
-  useEffect(() => {
-    let current = true;
-    let timer: number | undefined;
-    const poll = () => {
-      joinStatus(id).then(
-        (status) => {
-          if (!current) return;
-          const next = joinView(status);
-          setView(next);
-          if (next.kind === "joined" && !announced.current) {
-            announced.current = true;
-            latestJoined.current(next.specificationId);
-          }
-          if (!joinSettled(next)) timer = window.setTimeout(poll, joinPollMilliseconds);
-        },
-        (error: unknown) => {
-          if (current) setView({ kind: "failed", message: describeFailure(error), cancelled: false });
-        },
-      );
-    };
-    poll();
-    return () => {
-      current = false;
-      window.clearTimeout(timer);
-    };
-  }, [id]);
-  return view;
-}
-
-/** The progress of a join, with the one action that fits each step. */
+/** The progress of the window's join, with the one action that fits each step. */
 function JoinProgress({
-  started,
-  onJoined,
+  pending,
   onBack,
+  onClose,
 }: {
-  started: StartedJoin;
-  onJoined: (specificationId: string) => void;
+  pending: PendingJoin;
   onBack: () => void;
+  onClose: () => void;
 }): ReactElement {
-  const view = useJoinView(started.id, onJoined);
-  const host = started.hostName ?? "the host";
-  const cancel = () => {
-    void cancelJoin(started.id).catch(() => undefined);
-  };
+  const { view } = pending;
+  const host = pending.hostName ?? "the host";
   return (
     <div className="join-progress" role="status" aria-live="polite">
       {view.kind === "connecting" && (
         <>
           <p className="join-step">Connecting to {host}…</p>
           <div className="dialog-actions">
-            <Button onClick={cancel}>Cancel</Button>
+            <Button onClick={cancelPendingJoin}>Cancel</Button>
+            <Button variant="prominent" onClick={onClose}>
+              Close
+            </Button>
           </div>
         </>
       )}
@@ -306,18 +259,14 @@ function JoinProgress({
             {view.code}
           </p>
           <div className="dialog-actions">
-            <Button onClick={cancel}>Codes differ</Button>
+            <Button onClick={cancelPendingJoin}>Codes differ</Button>
+            <Button variant="prominent" onClick={onClose}>
+              Close
+            </Button>
           </div>
         </>
       )}
-      {view.kind === "waiting" && (
-        <>
-          <p className="join-step">Waiting for {host} to admit you…</p>
-          <div className="dialog-actions">
-            <Button onClick={cancel}>Cancel</Button>
-          </div>
-        </>
-      )}
+      {view.kind === "waiting" && <p className="join-step">Admitted. Receiving the specification…</p>}
       {view.kind === "joined" && <p className="join-step">Joined. Opening the specification…</p>}
       {view.kind === "failed" && (
         <>

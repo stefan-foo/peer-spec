@@ -46,6 +46,12 @@ export const entityKeys = {
   /** A specification's sharing: the host's share and the guest's replica of it, which one change notice covers. */
   sharing: (specificationId: string) => `sharing:${specificationId}`,
   /**
+   * Any hosted specification's join requests (SPEC-018 REQ-111.8): every `ShareChanged` notice also
+   * marks this entry, so the window reads `pending_join_counts` once per notice instead of every
+   * specification's share status.
+   */
+  joinRequests: "join-requests",
+  /**
    * A specification's presence, held in memory by the core. Its versions start again with a new
    * session or link, so a notice's version cannot order snapshots across them.
    */
@@ -219,6 +225,9 @@ export class EntityCache {
         if (typeof notice.kind === "object" && "ConversationChanged" in notice.kind) {
           // Not versioned: the list is refetched for every discussion change.
           invalidated.add(entityKeys.conversations);
+        }
+        if (typeof notice.kind === "object" && "ShareChanged" in notice.kind) {
+          invalidated.add(entityKeys.joinRequests);
         }
       }
     }

@@ -38,6 +38,19 @@ describe("a presence change", () => {
     expect(sharing).not.toHaveBeenCalled();
     expect(other).not.toHaveBeenCalled();
   });
+
+  it("leaves the window's join requests alone, which every share change marks once per batch", () => {
+    const cache = new EntityCache();
+    const requests = vi.fn();
+    cache.subscribe(entityKeys.joinRequests, requests);
+    cache.apply([notice({ PresenceChanged: { specification_id: "s1", version: 5 } })]);
+    expect(requests).not.toHaveBeenCalled();
+    cache.apply([
+      notice({ ShareChanged: { specification_id: "s1" } }),
+      notice({ ShareChanged: { specification_id: "s2" } }),
+    ]);
+    expect(requests).toHaveBeenCalledOnce();
+  });
 });
 
 describe("EntityCache", () => {

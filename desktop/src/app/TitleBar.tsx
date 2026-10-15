@@ -5,6 +5,7 @@ import type { SelectedEntry } from "../features/projects/ProjectSidebar";
 import { useSpecificationMarks } from "../features/projects/useSpecificationMarks";
 import { AgentStatus } from "../features/agent/AgentStatus";
 import { CollaborationControls } from "../features/collaboration/CollaborationControls";
+import { JoinWaitingChip } from "../features/collaboration/JoinWaitingChip";
 import type { DiscussionInboxRow } from "../generated/bindings";
 import { needsYouCountLabel } from "../features/discussions/discussionsViewModel";
 import type { DiscussionList } from "../features/discussions/useDiscussionList";
@@ -229,6 +230,7 @@ export function TitleBar({
         <div className="toolbar-flexible-space" />
         <div className="toolbar-search-sharing">
           <SearchField />
+          <JoinWaitingChip />
           <CollaborationControls specification={specification} shownPath={shownPath} />
         </div>
         <div className="toolbar-end">

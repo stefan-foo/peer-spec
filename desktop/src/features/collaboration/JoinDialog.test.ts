@@ -16,6 +16,22 @@ import {
   suggestedDisplayName,
 } from "../../ipc/collaboration";
 import { JoinDialog } from "./JoinDialog";
+import { JoinWaitingChip } from "./JoinWaitingChip";
+import { forgetJoin, usePendingJoinFollower } from "./pendingJoin";
+
+/** The dialog with the window's join follower and the title bar's chip, as the window mounts them. */
+function Window({
+  onClose,
+  onJoined,
+  dialog = true,
+}: {
+  onClose: () => void;
+  onJoined: (specificationId: string) => void;
+  dialog?: boolean;
+}) {
+  usePendingJoinFollower(onJoined);
+  return h("div", null, h(JoinWaitingChip), dialog ? h(JoinDialog, { onClose }) : null);
+}
 
 vi.mock("../../app/useEntityRevision", () => ({ useEntityRevision: () => 0 }));
 vi.mock("../../app/useSettingsChanged", () => ({ useSettingsRevision: () => 0 }));
@@ -67,6 +83,7 @@ beforeEach(() => {
   vi.mocked(nearbyShares).mockResolvedValue([listing]);
   vi.mocked(saveCollaborationProfile).mockResolvedValue(null);
   vi.mocked(cancelJoin).mockResolvedValue(null);
+  forgetJoin();
 });
 
 afterEach(() => {
@@ -75,7 +92,7 @@ afterEach(() => {
 
 describe("the Join dialog", () => {
   it("searches nearby only while it is open", async () => {
-    const view = mount(h(JoinDialog, { onClose: vi.fn(), onJoined: vi.fn() }));
+    const view = mount(h(JoinDialog, { onClose: vi.fn() }));
     await advance(0);
     expect(startNearbyBrowse).toHaveBeenCalledOnce();
     expect(nearbyShares).toHaveBeenCalledTimes(1);
@@ -94,7 +111,7 @@ describe("the Join dialog", () => {
 
   it("does not search while Collaboration is off", async () => {
     vi.mocked(collaborationState).mockResolvedValue({ phase: "Disabled", generation: 0 });
-    const view = mount(h(JoinDialog, { onClose: vi.fn(), onJoined: vi.fn() }));
+    const view = mount(h(JoinDialog, { onClose: vi.fn() }));
     await advance(0);
     expect(startNearbyBrowse).not.toHaveBeenCalled();
     expect(view.container.textContent).toContain("Collaboration is off");
@@ -109,7 +126,8 @@ describe("the Join dialog", () => {
       .mockResolvedValueOnce("WaitingForHost")
       .mockResolvedValue({ Joined: { specification_id: "s9" } });
     const onJoined = vi.fn();
-    const view = mount(h(JoinDialog, { onClose: vi.fn(), onJoined }));
+    const onClose = vi.fn();
+    const view = mount(h(Window, { onClose, onJoined }));
     await advance(0);
 
     const field = queryOf(view.container, "#join-link-field", HTMLInputElement);
@@ -128,9 +146,11 @@ describe("the Join dialog", () => {
     expect(view.container.textContent).toContain("123 456");
     expect(buttonNamed(view.container, "Codes differ")).toBeDefined();
     await advance(500);
-    expect(view.container.textContent).toContain("Waiting for the host to admit you");
+    expect(view.container.textContent).toContain("Admitted. Receiving the specification");
     await advance(500);
     expect(onJoined).toHaveBeenCalledExactlyOnceWith("s9");
+    // The dialog closes itself once the join it showed completed.
+    expect(onClose).toHaveBeenCalled();
 
     // A settled join is never asked about again.
     const asked = vi.mocked(joinStatus).mock.calls.length;
@@ -144,7 +164,7 @@ describe("the Join dialog", () => {
     vi.mocked(joinStatus)
       .mockResolvedValueOnce({ CompareCode: { code: "123 456" } })
       .mockResolvedValue({ Failed: { reason: "Cancelled" } });
-    const view = mount(h(JoinDialog, { onClose: vi.fn(), onJoined: vi.fn() }));
+    const view = mount(h(Window, { onClose: vi.fn(), onJoined: vi.fn() }));
     await advance(0);
     click(buttonNamed(view.container, "Join"));
     await advance(0);
@@ -156,6 +176,33 @@ describe("the Join dialog", () => {
     await advance(500);
     expect(view.container.textContent).toContain("Joining was cancelled.");
     expect(buttonNamed(view.container, "Back")).toBeDefined();
+    view.unmount();
+  });
+
+  it("keeps a join going when the dialog closes, in the title bar's chip with the code and Cancel (SCN-339)", async () => {
+    vi.mocked(beginJoin).mockResolvedValue("join-1");
+    vi.mocked(joinStatus).mockResolvedValue({ CompareCode: { code: "482 117" } });
+    let dialog = true;
+    const onClose = vi.fn(() => {
+      dialog = false;
+    });
+    const view = mount(h(Window, { onClose, onJoined: vi.fn() }));
+    await advance(0);
+    click(buttonNamed(view.container, "Join"));
+    await advance(0);
+    click(buttonNamed(view.container, "Close"));
+    expect(onClose).toHaveBeenCalledOnce();
+    view.rerender(h(Window, { onClose, onJoined: vi.fn(), dialog }));
+    expect(cancelJoin).not.toHaveBeenCalled();
+    await advance(500);
+    expect(query(view.container, ".join-waiting-chip").textContent).toBe(
+      "Waiting for Alex to admit you · 482 117",
+    );
+
+    click(buttonNamed(view.container, "Cancel"));
+    expect(cancelJoin).toHaveBeenCalledExactlyOnceWith("join-1");
+    await advance(0);
+    expect(view.container.querySelector(".join-waiting-chip")).toBeNull();
     view.unmount();
   });
 });

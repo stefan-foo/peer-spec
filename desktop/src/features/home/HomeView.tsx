@@ -12,10 +12,18 @@ import { useCatalog } from "../projects/useCatalog";
 import { useSpecificationMarks } from "../projects/useSpecificationMarks";
 import { RecoveryBlockerList } from "../recovery/RecoveryBlockerList";
 import { PathText } from "../settings/PathText";
+import { useJoinRequests } from "../collaboration/JoinRequests";
 import { ContinueSection } from "./ContinueSection";
 import { HomeSection } from "./HomeSection";
 import { useHome } from "./HomeState";
-import { countLabel, discussionLine, needsYouRows, projectDiscussionRows, workingRows } from "./homeModel";
+import {
+  countLabel,
+  discussionLine,
+  joinRequestLines,
+  needsYouRows,
+  projectDiscussionRows,
+  workingRows,
+} from "./homeModel";
 import { ActionRow, NeedsYouSection } from "./NeedsYouSection";
 import { SharedWithYouSection } from "./SharedWithYouSection";
 import { SpecificationList } from "./SpecificationList";
@@ -45,12 +53,14 @@ export interface HomeActions {
  * in one line. The composer starts a project discussion in the project chosen in its menu or last
  * chosen in the sidebar; choosing one in the menu does not leave Home.
  */
-export function HomeView({ onOpen, onStarted, onOpenSpecification, onOpenDocument }: HomeActions) {
+export function HomeView({ onOpen, onStarted, onOpenDocument }: HomeActions) {
   const home = useHome();
   const catalog = useCatalog("");
   const { inbox, failure, more, showMore } = home.waiting;
   const needsYou = inbox === null ? [] : needsYouRows(inbox.items);
   const working = inbox === null ? [] : workingRows(inbox.items);
+  const joinRequests = useJoinRequests();
+  const joins = joinRequestLines(joinRequests.requests, catalog.presentation);
   return (
     <main className="reader home" aria-label="Home">
       <div className="home-column">
@@ -59,7 +69,7 @@ export function HomeView({ onOpen, onStarted, onOpenSpecification, onOpenDocumen
           {inbox !== null && (
             // The loaded inbox rows; "+" when more pages wait behind Show more.
             <p className="home-subtitle">
-              {countLabel(needsYou.length)}
+              {countLabel(joins.length + needsYou.length)}
               {more ? "+" : ""} need you · {countLabel(working.length)}
               {more ? "+" : ""} working
             </p>
@@ -77,10 +87,15 @@ export function HomeView({ onOpen, onStarted, onOpenSpecification, onOpenDocumen
         {failure !== null && <InlineNotice title="Couldn’t load what needs you">{failure}</InlineNotice>}
         <div className="home-lanes">
           <div className="home-lane">
-            {inbox !== null && needsYou.length === 0 && (
+            {inbox !== null && needsYou.length === 0 && joins.length === 0 && (
               <p className="home-empty">Nothing needs your attention</p>
             )}
-            <NeedsYouSection items={needsYou} onOpen={onOpen} />
+            <NeedsYouSection
+              joinRequests={joins}
+              items={needsYou}
+              onOpen={onOpen}
+              onReviewJoin={joinRequests.review}
+            />
             <WorkingSection items={working} onOpen={onOpen} />
             {more && (
               <Button size="small" variant="borderless" onClick={showMore}>
@@ -89,7 +104,7 @@ export function HomeView({ onOpen, onStarted, onOpenSpecification, onOpenDocumen
             )}
           </div>
           <div className="home-lane">
-            <SharedWithYouSection onJoined={onOpenSpecification} />
+            <SharedWithYouSection />
             <ContinueSection presentation={catalog.presentation} onOpenDocument={onOpenDocument} />
           </div>
         </div>

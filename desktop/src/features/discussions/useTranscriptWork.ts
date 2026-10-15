@@ -12,7 +12,8 @@ import { isActiveStatus } from "../agent/runPresentation";
  * The work lines of a transcript's agent answers. Local answers use their run identity as message
  * identity (core output commit); peers have no local run. `waiting` is the work of your agent's
  * turn in progress that has not answered yet (no message has its run's identity), for the line
- * where its answer will appear (SPEC-018 REQ-114.7); `null` when none is.
+ * where its answer will appear (SPEC-018 REQ-114.7); `null` when none is. `reasoning` is the
+ * reasoning level of each of your own agent's answers, by message identity (REQ-113.3).
  */
 export function useTranscriptWork(conversationId: string | null, messages: readonly Message[] | undefined) {
   const { cache } = useWorkbenchData();
@@ -20,6 +21,7 @@ export function useTranscriptWork(conversationId: string | null, messages: reado
   const [state, setState] = useState<{
     id: string;
     work: ReadonlyMap<string, WorkLineModel>;
+    reasoning: ReadonlyMap<string, string>;
     waiting: WorkLineModel | null;
     failure: string | null;
   } | null>(null);
@@ -33,15 +35,29 @@ export function useTranscriptWork(conversationId: string | null, messages: reado
           const run = message.person.is_self ? byRun.get(message.id) : undefined;
           return [message.id, workLineModel(run?.status ?? null, run?.steps ?? null, Date.now())] as const;
         });
+      const reasoning = new Map(
+        (messages ?? []).flatMap((message) => {
+          const run =
+            message.person.is_self && message.author !== "LocalHuman" ? byRun.get(message.id) : undefined;
+          return run === undefined ? [] : [[message.id, run.reasoning_effort] as const];
+        }),
+      );
       const answered = new Set((messages ?? []).map((message) => message.id));
       const running = batch.find((run) => isActiveStatus(run.status) && !answered.has(run.run_id));
       const waiting = running === undefined ? null : workLineModel(running.status, running.steps, Date.now());
       if (current()) {
         runs.current = { id, ids: new Set(byRun.keys()) };
-        setState({ id, work: new Map(entries), waiting, failure: null });
+        setState({ id, work: new Map(entries), reasoning, waiting, failure: null });
       }
     } catch (error: unknown) {
-      if (current()) setState({ id, work: new Map(), waiting: null, failure: describeFailure(error) });
+      if (current())
+        setState({
+          id,
+          work: new Map(),
+          reasoning: new Map(),
+          waiting: null,
+          failure: describeFailure(error),
+        });
     }
   });
   useEffect(() => {

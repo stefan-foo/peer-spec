@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "window-attention",
+  "description": "The main window asks for the taskbar or Dock's attention when a join request arrives while it is not focused (SPEC-018 REQ-111.6). Window command only; it never takes focus.",
+  "windows": ["main"],
+  "local": true,
+  "permissions": ["core:window:allow-request-user-attention"]
+}
