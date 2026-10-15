@@ -5,8 +5,8 @@ use crate::peer_tokens::{PeerTokenKind, PeerTokenReader};
 use crate::platform::NameCase;
 use crate::renderer_protocol::{
     ASSET_ATTRIBUTE, ASSET_REVISION_ATTRIBUTE, ASSET_SPECIFICATION_ATTRIBUTE, CITATION_ATTRIBUTE,
-    CITATION_LINE_ATTRIBUTE, DOCUMENT_ATTRIBUTE, DOCUMENT_FRAGMENT_ATTRIBUTE, PEER_TOKEN_ATTRIBUTE,
-    PEER_TOKEN_PIN_ATTRIBUTE,
+    CITATION_LINE_ATTRIBUTE, DOCUMENT_ATTRIBUTE, DOCUMENT_FRAGMENT_ATTRIBUTE, EXTERNAL_ATTRIBUTE,
+    PEER_TOKEN_ATTRIBUTE, PEER_TOKEN_PIN_ATTRIBUTE, checked_external_url,
 };
 use crate::spec_path::SpecPath;
 use crate::spec_references::{MessageReferences, Resolution, SpecReferenceTarget};
@@ -403,6 +403,53 @@ fn document_link_opening(path: &str, fragment: Option<&str>, title: &str) -> Str
     opening
 }
 
+/// `<a <attributes> [title="…"]>`: the opening of a link that carries a reference in place of a URL.
+fn reference_link_opening(attributes: &str, title: &str) -> String {
+    if title.is_empty() {
+        format!("<a {attributes}>")
+    } else {
+        format!("<a {attributes} title=\"{}\">", escape(title))
+    }
+}
+
+/// The path, from the specification folder, of a file outside the specification that a relative
+/// link destination in `document` names (`../src/App.java`, `../../README.md#install`), or `None`
+/// when the destination stays inside the specification, is not relative, or does not form a
+/// citable path (a name without an extension, a scheme, a backslash, a drive letter).
+///
+/// The link renders as a file citation of its first line, so the host asks the core to resolve it
+/// (`resolve_reference`): the core alone checks that the file is a regular file inside the
+/// originating repository and how it may be opened. Nothing here reads the file system.
+fn outside_file_locator(document: &SpecPath, destination: &str) -> Option<String> {
+    if destination.contains([':', '\\']) || destination.starts_with('/') {
+        return None;
+    }
+    let raw = destination.split('#').next().unwrap_or(destination);
+    let decoded = decode(raw).ok()?;
+    if decoded.contains(['\0', '\\']) {
+        return None;
+    }
+    // The names from the specification folder, with the steps above it kept as leading "..".
+    let mut names: Vec<String> = document
+        .parent()
+        .map_or_else(Vec::new, |folder| folder.names().map(str::to_owned).collect());
+    for name in decoded.split('/') {
+        match name {
+            "" | "." => {}
+            ".." if names.last().is_some_and(|last| last != "..") => {
+                names.pop();
+            }
+            ".." => names.push("..".to_owned()),
+            name => names.push(name.to_owned()),
+        }
+    }
+    if names.first().is_none_or(|first| first != "..") {
+        return None;
+    }
+    let path = names.join("/");
+    crate::references::parse(&format!("{path}#L1")).map(|_| path)
+}
+
 /// An image whose reference is known at its start event and whose alternative text is complete only
 /// at its end event.
 struct PendingImage {
@@ -437,6 +484,11 @@ enum LinkTarget {
         path: String,
         fragment: Option<String>,
     },
+    /// A web page or mail address, opened in the system's default application.
+    External(String),
+    /// A file outside the specification, as a specification-folder-relative path the core
+    /// resolves when the link is followed.
+    OutsideFile(String),
 }
 
 fn require_text_document(relative: &str) -> Result<DocumentKind, WorkbenchError> {
@@ -711,6 +763,10 @@ pub(crate) fn render_with_cancellation(
                     } else {
                         format!("#{}", encode(&fragment_anchor(fragment)?))
                     })
+                } else if let Ok(url) = checked_external_url(&dest_url) {
+                    LinkTarget::External(url.to_owned())
+                } else if let Some(path) = outside_file_locator(&path, &dest_url) {
+                    LinkTarget::OutsideFile(path)
                 } else {
                     match resolve(&path, &dest_url) {
                         Ok(target) => {
@@ -734,7 +790,7 @@ pub(crate) fn render_with_cancellation(
                             }
                         }
                         Err(_) => {
-                            warnings.push(format!("Link {dest_url}: external links are not opened by the contained reader."));
+                            warnings.push(format!("Link {dest_url}: this kind of link is not opened by the reader."));
                             LinkTarget::Href(String::new())
                         }
                     }
@@ -748,6 +804,23 @@ pub(crate) fn render_with_cancellation(
                     }),
                     LinkTarget::Document { path, fragment } => Event::Html(
                         document_link_opening(&path, fragment.as_deref(), &title).into(),
+                    ),
+                    LinkTarget::External(url) => Event::Html(
+                        reference_link_opening(
+                            &format!("{EXTERNAL_ATTRIBUTE}=\"{}\"", escape(&url)),
+                            &title,
+                        )
+                        .into(),
+                    ),
+                    LinkTarget::OutsideFile(path) => Event::Html(
+                        reference_link_opening(
+                            &format!(
+                                "{CITATION_ATTRIBUTE}=\"{}\" {CITATION_LINE_ATTRIBUTE}=\"1\"",
+                                escape(&path)
+                            ),
+                            &title,
+                        )
+                        .into(),
                     ),
                 }
             }
@@ -776,7 +849,7 @@ pub(crate) fn render_with_cancellation(
 
 #[cfg(test)]
 mod tests {
-    use super::{inventory_entry, render_message, render_with_cancellation};
+    use super::{inventory_entry, outside_file_locator, render_message, render_with_cancellation};
     use crate::platform::NameCase;
     use crate::spec_path::SpecPath;
     use crate::{Cancellation, files};
@@ -823,6 +896,40 @@ mod tests {
         assert!(html.contains("data-ps-asset=\"images/a.png\""), "{html}");
         drop(directory);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Only a relative destination that leaves the specification becomes a file locator, written
+    /// from the specification folder; it never names a scheme, a backslash or an uncitable name.
+    #[test]
+    fn only_destinations_that_leave_the_specification_are_file_locators() {
+        let locator = |document: &str, destination: &str| {
+            outside_file_locator(&SpecPath::parse(document).unwrap(), destination)
+        };
+        assert_eq!(
+            locator("README.md", "../src/App.java"),
+            Some("../src/App.java".into())
+        );
+        assert_eq!(
+            locator("docs/guide/README.md", "../../../src/./a/../App.java#L10"),
+            Some("../src/App.java".into())
+        );
+        assert_eq!(
+            locator("docs/README.md", "../../../x/y%20z.rs"),
+            Some("../../x/y z.rs".into())
+        );
+        for (document, destination) in [
+            ("docs/README.md", "../other.md"),
+            ("README.md", "docs/App.java"),
+            ("README.md", "../Makefile"),
+            ("README.md", "/etc/hosts.conf"),
+            ("README.md", "..\\src\\App.java"),
+            ("README.md", "..%5Csrc%5CApp.java"),
+            ("README.md", "../C:/App.java"),
+            ("README.md", "../src/%00.java"),
+            ("README.md", "file:///../App.java"),
+        ] {
+            assert_eq!(locator(document, destination), None, "{destination}");
+        }
     }
 
     /// Entries that differ only in letter case collide in a case-insensitive comparison, so a
