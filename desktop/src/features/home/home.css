@@ -218,7 +218,8 @@
   font-variant-numeric: tabular-nums;
 }
 
-.home-row-kind[data-attention="Question"] {
+.home-row-kind[data-attention="Question"],
+.home-row-kind[data-attention="Join"] {
   color: var(--attention);
 }
 

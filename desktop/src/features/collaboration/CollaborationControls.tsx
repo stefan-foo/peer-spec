@@ -1,7 +1,8 @@
-import { type ReactElement, useEffect, useState } from "react";
+import { type ReactElement, useEffect, useRef, useState } from "react";
 
-import { Button, Icon, MenuButton } from "../../components";
-import type { CodeContextStatus, ReplicaStatus } from "../../generated/bindings";
+import { commandShortcutLabel, runAppCommand } from "../../app/appCommands";
+import { Button, Icon, type MenuAction, MenuButton } from "../../components";
+import type { CodeContextStatus, NearbyShare, PresenceStatus, ReplicaStatus } from "../../generated/bindings";
 import { leaveShare, reconnectShare, setHostOpenFile, setReplicaOpenFile } from "../../ipc/collaboration";
 import { describeFailure } from "../../ipc/host";
 import { AvatarRow } from "./Avatar";
@@ -16,15 +17,27 @@ import {
   linkLabel,
   shareStage,
 } from "./collaborationModel";
+import { JoinDialog } from "./JoinDialog";
+import { useJoinRequests } from "./JoinRequests";
+import { shareButtonTooltip } from "./joinRequestModel";
+import { PeoplePopover } from "./PeoplePopover";
 import { ShareDialog } from "./ShareDialog";
+import { useNearbyShares } from "./useNearbyShares";
+import { usePresence } from "./usePresence";
 import { useCodeContext, useCollaborationEnabled, useDisplayName, useSharing } from "./useSharing";
 
 import "./collaboration.css";
 
+const joinShortcut = commandShortcutLabel("join_specification");
+
 /**
  * The specification's sharing immediately after search in the title bar (SPEC-009 revision
- * 2026-10-10, "Names"). A local specification with Collaboration on has a Share button that opens
- * the Share dialog, followed by the avatar row of the people in it while it is shared. A joined
+ * 2026-10-10, "Names"; SPEC-018 REQ-111, REQ-112). A local specification with Collaboration on has
+ * the Share split button: its main part opens the Share dialog, or the people popover while people
+ * ask to join (then it takes the accent tint, a count badge and a tooltip naming the first
+ * requester); its arrow opens the joining side (the shares found nearby while it is open, Join with
+ * link… and Share this specification…). The avatar row of the people in it follows while it is
+ * shared; who is connected and which file they view come from presence. A joined
  * specification shows who shares it, its link state (Connected, Reconnecting…, Paused, Sharing
  * ended), the avatar row, Reconnect when the link is paused and Leave. A specification that is
  * not shared and not joined shows nothing, so the single-user title bar is unchanged.
@@ -42,11 +55,16 @@ export function CollaborationControls({
 }): ReactElement | null {
   const enabled = useCollaborationEnabled();
   const displayName = useDisplayName();
-  const { sharing } = useSharing(specification?.id ?? null);
-  const context = useCodeContext(specification?.id ?? null);
-  const [open, setOpen] = useState(false);
+  const { sharing, reload } = useSharing(specification?.id ?? null);
+  const presence = usePresence(specification?.id ?? null);
+  const context = useCodeContext(specification?.id ?? null, presence);
+  const joinRequests = useJoinRequests();
+  const [open, setOpen] = useState<"dialog" | "people" | "review" | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [joining, setJoining] = useState<string | null>(null);
   const [openFileFailure, setOpenFileFailure] = useState<string | null>(null);
   const [actionFailure, setActionFailure] = useState<string | null>(null);
+  const shareButton = useRef<HTMLButtonElement>(null);
 
   const share = sharing?.share ?? null;
   const replica = sharing?.replica ?? null;
@@ -54,6 +72,7 @@ export function CollaborationControls({
   const hosting = replica === null && isSharedNow(share);
   const presenceTarget = replica !== null ? "guest" : hosting ? "host" : null;
   const connected = replica?.link === "Connected";
+  const pending = hosting ? share.pending : [];
 
   // Tell the core which file is open, whenever it changes or the share/link becomes live.
   useEffect(() => {
@@ -74,6 +93,19 @@ export function CollaborationControls({
     };
   }, [specificationId, shownPath, presenceTarget, connected]);
 
+  // Review on a toast or on Home opens this specification's people popover (or, once nobody asks
+  // any more, its Share dialog).
+  const { followReview } = joinRequests;
+  useEffect(
+    () =>
+      specificationId === null
+        ? undefined
+        : followReview(specificationId, () => {
+            setOpen("review");
+          }),
+    [followReview, specificationId],
+  );
+
   if (specification === null || sharing === null) return null;
 
   if (replica !== null) {
@@ -81,6 +113,7 @@ export function CollaborationControls({
       <div className="toolbar-group toolbar-group-sharing">
         <GuestControls
           replica={replica}
+          presence={presence}
           context={context}
           avatarNote={openFileFailure}
           failure={actionFailure}
@@ -92,36 +125,147 @@ export function CollaborationControls({
 
   const stage = shareStage(share);
   if (enabled !== true && stage === "new") return null;
+  const asking = pending.length > 0;
+  const shown = open === "review" ? (asking ? "people" : "dialog") : open;
+  const label = stage === "paused" ? "Share (paused)" : "Share";
   return (
     <div className="toolbar-group toolbar-group-sharing">
-      <Button
-        size="small"
-        data-state={stage === "active" ? "shared" : stage === "paused" ? "paused" : undefined}
-        aria-label={stage === "paused" ? "Share (paused)" : "Share"}
-        title={stage === "paused" ? "Sharing is paused" : "Share this specification"}
-        onClick={() => {
-          setOpen(true);
-        }}
-      >
-        <Icon name="person" size={12} />
-        <span className="share-button-label">{stage === "paused" ? "Share (paused)" : "Share"}</span>
-      </Button>
+      <span className="share-split" data-attention={asking || undefined}>
+        <Button
+          ref={shareButton}
+          size="small"
+          data-state={
+            asking ? "asking" : stage === "active" ? "shared" : stage === "paused" ? "paused" : undefined
+          }
+          aria-label={asking ? `${label}, ${String(pending.length)} asking to join` : label}
+          aria-haspopup={asking ? "dialog" : undefined}
+          aria-expanded={asking ? shown === "people" : undefined}
+          title={shareButtonTooltip(pending, stage === "paused")}
+          onClick={() => {
+            setOpen(shown === "people" ? null : asking ? "people" : "dialog");
+          }}
+        >
+          <Icon name="person" size={12} />
+          <span className="share-button-label">{label}</span>
+          {asking && (
+            <span className="share-badge" aria-hidden="true">
+              {pending.length}
+            </span>
+          )}
+        </Button>
+        <SharingMenu
+          open={menuOpen}
+          onOpenChange={setMenuOpen}
+          onJoinNearby={(listing) => {
+            setJoining(listing.session);
+          }}
+          onShare={() => {
+            setOpen("dialog");
+          }}
+        />
+      </span>
       {share !== null && hosting && (
         <span
           title={openFileFailure === null ? undefined : `Your open file is not shown: ${openFileFailure}`}
         >
-          <AvatarRow entries={withCode(hostAvatars(share, displayName.saved), context)} />
+          <AvatarRow entries={withCode(hostAvatars(share, displayName.saved, presence), context)} />
         </span>
       )}
-      {open && (
+      {shown === "people" && share !== null && hosting && (
+        <PeoplePopover
+          specificationId={specification.id}
+          share={share}
+          presence={presence}
+          hostName={displayName.saved ?? "You"}
+          anchor={shareButton}
+          reload={reload}
+          onClose={() => {
+            setOpen(null);
+          }}
+          onSettings={() => {
+            setOpen("dialog");
+          }}
+        />
+      )}
+      {shown === "dialog" && (
         <ShareDialog
           specification={specification}
           onClose={() => {
-            setOpen(false);
+            setOpen(null);
+          }}
+        />
+      )}
+      {joining !== null && (
+        <JoinDialog
+          nearbySession={joining}
+          onClose={() => {
+            setJoining(null);
           }}
         />
       )}
     </div>
+  );
+}
+
+/**
+ * The Share button's arrow (REQ-112.1): the shares found nearby, searched only while the menu is
+ * open, each joining in the Join dialog; Join with link… (the app command) and Share this
+ * specification….
+ */
+function SharingMenu({
+  open,
+  onOpenChange,
+  onJoinNearby,
+  onShare,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onJoinNearby: (listing: NearbyShare) => void;
+  onShare: () => void;
+}): ReactElement {
+  const nearby = useNearbyShares(open);
+  const actions: MenuAction[] = [
+    {
+      kind: "header",
+      id: "nearby",
+      label: nearby.shares.length === 0 ? "Nearby" : `Nearby · ${String(nearby.shares.length)}`,
+    },
+    ...(nearby.shares.length === 0
+      ? [
+          {
+            id: "nearby-none",
+            label: nearby.failure === null ? "Looking on this network…" : "Could not look nearby",
+            disabled: true,
+            onSelect: () => undefined,
+          },
+        ]
+      : nearby.shares.map((listing) => ({
+          id: `nearby:${listing.session}`,
+          label: listing.title,
+          description: `${listing.host_name} · ${listing.join_mode}`,
+          detail: "Join",
+          onSelect: () => {
+            onJoinNearby(listing);
+          },
+        }))),
+    {
+      label: "Join with link…",
+      separated: true,
+      shortcut: joinShortcut,
+      onSelect: () => {
+        runAppCommand("join_specification");
+      },
+    },
+    { label: "Share this specification…", onSelect: onShare },
+  ];
+  return (
+    <MenuButton
+      label="More sharing options"
+      icon={<Icon name="menu" size={9} />}
+      actions={actions}
+      open={open}
+      onOpenChange={onOpenChange}
+    />
   );
 }
 
@@ -136,12 +280,14 @@ function withCode(entries: AvatarEntry[], context: CodeContextStatus | null): Av
 /** The joined specification's indicator, avatars and its Reconnect and Leave actions. */
 function GuestControls({
   replica,
+  presence,
   context,
   avatarNote,
   failure,
   onFailure,
 }: {
   replica: ReplicaStatus;
+  presence: PresenceStatus | null;
   context: CodeContextStatus | null;
   avatarNote: string | null;
   failure: string | null;
@@ -181,7 +327,7 @@ function GuestControls({
         <span className="shared-by-state">{state}</span>
       </span>
       <span title={avatarNote === null ? undefined : `Your open file is not shown: ${avatarNote}`}>
-        <AvatarRow entries={withCode(guestAvatars(replica), context)} />
+        <AvatarRow entries={withCode(guestAvatars(replica, presence), context)} />
       </span>
       {/* Reconnect and Leave as buttons, or in one menu where the bar is narrow (TitleBar.css). */}
       <span className="shared-actions-inline">

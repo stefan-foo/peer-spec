@@ -34,8 +34,8 @@ import { CreationProposals } from "../review/CreationProposals";
 import { useTranscriptSuggestions } from "../review/ProposalSuggestions";
 import { DeleteDiscussionDialog } from "./DeleteDiscussionDialog";
 import { useDiscussions } from "./DiscussionsContext";
-import { canDecideSuggestions, isCollaborating, replicaPins } from "../collaboration/collaborationModel";
-import { useSharing } from "../collaboration/useSharing";
+import { canDecideSuggestions, isCollaborating } from "../collaboration/collaborationModel";
+import { useOwnKeyPin, useSharing } from "../collaboration/useSharing";
 import {
   type Attachment,
   attachmentOf,
@@ -241,15 +241,14 @@ export function DiscussionThread({
   const now = useMinuteClock();
   const day = startOfLocalDay(now.getTime());
   // People, avatars and person colours appear only in a specification that is shared or joined (REQ-113.6).
-  const sharedPins = useMemo(
-    () => (sharing !== null && isCollaborating(sharing.share, replica) ? replicaPins(replica) : null),
-    [sharing, replica],
-  );
+  const shared = sharing !== null && isCollaborating(sharing.share, replica);
+  const ownPin = useOwnKeyPin(shared ? specificationId : null);
   const participants = useMemo(
-    () => (sharedPins === null || messages === undefined ? [] : transcriptParticipants(messages)),
-    [sharedPins, messages],
+    () => (!shared || messages === undefined ? [] : transcriptParticipants(messages)),
+    [shared, messages],
   );
   const workLines = work?.work;
+  const reasoning = work?.reasoning;
   const waiting = work?.waiting ?? null;
   const content = useMemo(
     () =>
@@ -257,13 +256,15 @@ export function DiscussionThread({
         ? null
         : {
             document: transcriptKey(selectedId),
-            markup: transcriptMarkup(messages, new Date(day), workLines, proposals.messageSpans, sharedPins, {
+            markup: transcriptMarkup(messages, new Date(day), workLines, proposals.messageSpans, shared, {
               // The core does not report which messages went to an agent yet (SPEC-018 §4.4).
               addressed: noAddressedMessages,
               waiting: waiting === null ? null : { elapsed: waiting.elapsed },
+              reasoning,
+              ownPin,
             }),
           },
-    [selectedId, messages, day, workLines, waiting, proposals.messageSpans, sharedPins],
+    [selectedId, messages, day, workLines, reasoning, waiting, proposals.messageSpans, shared, ownPin],
   );
   // The person's own messages the host refused, each offered again under the transcript.
   const unsent = useMemo(() => (messages === undefined ? [] : unsentMessages(messages)), [messages]);
@@ -512,8 +513,12 @@ export function DiscussionThread({
       <ThreadBar
         panel={panel}
         participants={
-          sharedPins !== null && participants.length > 0 ? (
-            <ThreadParticipants participants={participants} pins={sharedPins} />
+          shared && participants.length > 0 ? (
+            <ThreadParticipants
+              participants={participants}
+              specificationId={specificationId}
+              ownPin={ownPin}
+            />
           ) : undefined
         }
         title={

@@ -38,6 +38,9 @@ import { placesNeedingRecovery } from "../recovery/recoveryModel";
 import { useRecovery } from "../recovery/useRecoveryBlockers";
 import { RepositoryDialog } from "../repositories/RepositoryDialog";
 import { LinkedCheckoutFooter } from "../collaboration/CodeContext";
+import { JoinRequestDot } from "../collaboration/JoinRequestDot";
+import { useJoinRequests } from "../collaboration/JoinRequests";
+import { joinDotLabel, sidebarJoinCount } from "../collaboration/joinRequestModel";
 import { RepositoryFooter } from "../repositories/RepositoryFooter";
 import { firstChosenSpecification, worktreeLabel } from "../repositories/repositoryModel";
 import { useRepositories } from "../repositories/useRepositories";
@@ -167,6 +170,7 @@ export function ProjectSidebar({
   // person and is never saved: the saved collapsed set stays what they chose.
   const [revealed, setRevealed] = useState<ReadonlySet<string>>(new Set());
   const marks = useSpecificationMarks();
+  const joinRequests = useJoinRequests();
   const [expandedLists, setExpandedLists] = useState<ReadonlySet<string>>(new Set());
   const [busyProjects, setBusyProjects] = useState<ReadonlySet<string>>(new Set());
   const [dialog, setDialog] = useState<OpenDialog>(null);
@@ -851,12 +855,24 @@ export function ProjectSidebar({
           ].filter((part): part is string => part !== null);
           return parts.length === 0 ? null : parts.join(", ");
         }}
-        specificationBadge={(specification) =>
-          needsRecovery.specifications.has(specification.id) ? <RecoveryBadge /> : null
-        }
-        specificationBadgeLabel={(specification) =>
-          needsRecovery.specifications.has(specification.id) ? "Needs recovery" : null
-        }
+        specificationBadge={(specification) => {
+          const asking = sidebarJoinCount(joinRequests.pending, specification.id, activeSpecification);
+          const recovery = needsRecovery.specifications.has(specification.id);
+          return recovery || asking !== null ? (
+            <>
+              {recovery && <RecoveryBadge />}
+              {asking !== null && <JoinRequestDot count={asking} />}
+            </>
+          ) : null;
+        }}
+        specificationBadgeLabel={(specification) => {
+          const asking = sidebarJoinCount(joinRequests.pending, specification.id, activeSpecification);
+          const parts = [
+            needsRecovery.specifications.has(specification.id) ? "Needs recovery" : null,
+            asking === null ? null : joinDotLabel(asking),
+          ].filter((part): part is string => part !== null);
+          return parts.length === 0 ? null : parts.join(", ");
+        }}
         specificationMarks={(specification) => marks.marks.get(specification.id)}
       />
     );

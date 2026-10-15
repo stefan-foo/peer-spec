@@ -4,6 +4,7 @@ import type {
   JoinMode,
   JoinStatus,
   MemberRole,
+  PresenceStatus,
   ReplicaLinkStatus,
   ReplicaRole,
   ReplicaStatus,
@@ -11,6 +12,7 @@ import type {
   ShareStatus,
 } from "../../generated/bindings";
 import type { PopUpOption } from "../../components";
+import { presentPerson } from "./presenceModel";
 
 /**
  * Presentation of sharing (SPEC-009 revision 2026-10-10, "Names"). Roles, access, admission,
@@ -113,10 +115,16 @@ export function avatarTooltip(entry: AvatarEntry): string {
 /**
  * The avatar row of a specification the person shares: the people with access, and the person
  * themselves only while nobody else has access (the bar is narrow, and the host needs no avatar
- * to know who they are). `selfName` is the name the person gave; it falls back to "You".
+ * to know who they are). `selfName` is the name the person gave; it falls back to "You". Who is
+ * connected and which file they view come from `presence` (SPEC-018 §7.7), matched by key pin.
  */
-export function hostAvatars(share: ShareStatus, selfName: string | null): AvatarEntry[] {
+export function hostAvatars(
+  share: ShareStatus,
+  selfName: string | null,
+  presence: PresenceStatus | null,
+): AvatarEntry[] {
   if (share.people.length === 0) {
+    const self = presentPerson(presence, { isSelf: true, pin: null });
     return [
       {
         key: "self",
@@ -124,30 +132,40 @@ export function hostAvatars(share: ShareStatus, selfName: string | null): Avatar
         name: selfName ?? "You",
         isSelf: true,
         connected: true,
-        openFile: null,
+        openFile: self?.open_file ?? null,
       },
     ];
   }
-  return share.people.map((person) => ({
-    key: person.pin,
-    pin: person.pin,
-    name: person.label,
-    isSelf: false,
-    connected: person.connected,
-    openFile: null,
-  }));
+  return share.people.map((person) => {
+    const present = presentPerson(presence, { isSelf: false, pin: person.pin });
+    return {
+      key: person.pin,
+      pin: person.pin,
+      name: person.label,
+      isSelf: false,
+      connected: present !== null,
+      openFile: present?.open_file ?? null,
+    };
+  });
 }
 
-/** The avatar row of a joined specification: the host first, as the core lists the people. */
-export function guestAvatars(replica: ReplicaStatus): AvatarEntry[] {
-  return replica.people.map((entry) => ({
-    key: entry.person.id,
-    pin: entry.pin,
-    name: entry.person.is_self ? "You" : entry.person.label,
-    isSelf: entry.person.is_self,
-    connected: entry.present,
-    openFile: null,
-  }));
+/**
+ * The avatar row of a joined specification: the host first, as the core lists the people. Who is
+ * connected and which file they view come from `presence`, which is `null` while the link is not
+ * connected, so then nobody shows as connected.
+ */
+export function guestAvatars(replica: ReplicaStatus, presence: PresenceStatus | null): AvatarEntry[] {
+  return replica.people.map((entry) => {
+    const present = presentPerson(presence, { isSelf: entry.person.is_self, pin: entry.pin });
+    return {
+      key: entry.person.id,
+      pin: entry.pin,
+      name: entry.person.is_self ? "You" : entry.person.label,
+      isSelf: entry.person.is_self,
+      connected: present !== null,
+      openFile: present?.open_file ?? null,
+    };
+  });
 }
 
 /** The visible state of a joined specification's link. */
@@ -229,15 +247,6 @@ export function isSharedNow(share: ShareStatus | null): share is ShareStatus {
 /** Whether people other than this device's own take part: the specification is shared now, or it is a joined replica. */
 export function isCollaborating(share: ShareStatus | null, replica: ReplicaStatus | null): boolean {
   return replica !== null || isSharedNow(share);
-}
-
-/** The key pin of every remote person of a joined specification, by person identifier. */
-export function replicaPins(replica: ReplicaStatus | null): ReadonlyMap<string, string> {
-  const pins = new Map<string, string>();
-  for (const { person, pin } of replica?.people ?? []) {
-    if (pin !== null) pins.set(person.id, pin);
-  }
-  return pins;
 }
 
 /** A pasted invitation link, trimmed; empty text is not a link. */
