@@ -46,7 +46,7 @@ async function ask(window, specificationId, body, choice) {
       content_digest: id,
       mode: "Ask",
       choice: { ...choice, integrations: null },
-      refinement_id: null,
+      refinement_id: null, request_for: null,
     },
   });
 }
