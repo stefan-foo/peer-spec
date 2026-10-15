@@ -186,6 +186,30 @@ function source(reference: string | null, atCommit: boolean, present: boolean): 
   return { reference, reference_at_commit: atCommit, commit_present: present };
 }
 
+describe("a guest's code menu", () => {
+  it("links the checkout in place of Open and Switch while none is usable", () => {
+    const unlinked = (reason: "NoLinkedCheckout" | "RelinkCheckout"): CheckoutRead => ({
+      kind: "read",
+      checkout: { Unavailable: { reason } },
+    });
+    expect(shown(unlinked("NoLinkedCheckout"))).toEqual([
+      ["Link your checkout…", false, null],
+      ["Copy branch name", false, null],
+      ["Copy commit hash", false, null],
+    ]);
+    expect(shown(unlinked("RelinkCheckout"))[0]).toEqual([
+      "Link your checkout…",
+      false,
+      "Your linked checkout must be linked again",
+    ]);
+    expect(shown({ kind: "noRepository" })[0]).toEqual([
+      "Open feature/x in new worktree…",
+      true,
+      "The host shares no repository",
+    ]);
+  });
+});
+
 describe("after the fetch", () => {
   const remote = "refs/remotes/origin/feature/x";
   const local = "refs/heads/feature/x";

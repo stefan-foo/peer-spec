@@ -47,6 +47,18 @@ export function CodeContextNotice({
 }
 
 /**
+ * Asks for the folder of the person's own checkout of the host's repository and links it to the
+ * joined specification `specificationId` (D16); the core refuses another repository or an untrusted
+ * project. Resolves `false` when no folder was chosen.
+ */
+export async function chooseAndLinkCheckout(specificationId: string): Promise<boolean> {
+  const folder = await chooseProjectFolder("Choose your checkout of the shared repository");
+  if (folder === null) return false;
+  await linkReplicaCheckout(specificationId, folder.path);
+  return true;
+}
+
+/**
  * The sidebar footer's code control for a joined specification (D16), in place of the Git
  * control its app-owned folder cannot have: the linked checkout's branch, or "Link your
  * checkout…". Its menu offers the local projects of the host's repository first, then a folder,
@@ -118,14 +130,7 @@ export function LinkedCheckoutFooter({
       label: "Choose folder…",
       separated: linked !== null || (suggested ?? []).length > 0,
       onSelect: () => {
-        chooseProjectFolder("Choose your checkout of the shared repository").then(
-          (folder) => {
-            if (folder !== null) link(folder.path);
-          },
-          (error: unknown) => {
-            setFailure(describeFailure(error));
-          },
-        );
+        act(() => chooseAndLinkCheckout(specificationId));
       },
     },
   ];
