@@ -208,7 +208,16 @@ export async function changeCard(window) {
       header: element.querySelector(".change-card-header")?.innerText ?? "",
       count: element.querySelector(".change-card-count")?.textContent ?? null,
       excerptRows: element.querySelectorAll(".proposal-diff-row").length,
-      buttons: [...element.querySelectorAll("button")].map((button) => button.textContent.trim()),
+      buttons: [...element.querySelectorAll("button")].map((button) => button.getAttribute("aria-label") ?? button.textContent.trim()),
+      buttonTops: [...new Set([...element.querySelectorAll(".proposal-decisions button")].map((button) => Math.round(button.getBoundingClientRect().top)))].length,
+      clipped: [...element.querySelectorAll("button")].filter((button) => {
+        const box = button.getBoundingClientRect();
+        const card = element.getBoundingClientRect();
+        return box.left < card.left - 1 || box.right > card.right + 1;
+      }).length,
+      actionRows: element.querySelectorAll(".proposal-decisions").length,
+      headerHeight: element.querySelector(".change-card-header")?.getBoundingClientRect().height ?? null,
+      sectionTitle: element.querySelector(".change-card-section")?.getAttribute("title") ?? null,
     };
   })()`;
   return (await window.evaluate(read)) ?? (await window.evaluateInFrame(THREAD_FRAME, read).catch(() => null));
