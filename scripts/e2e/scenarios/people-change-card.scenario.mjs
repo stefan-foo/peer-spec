@@ -34,6 +34,13 @@ export async function run(app) {
       must(card.excerptRows > 0, "The card shows no excerpt of the changed lines.");
       must(card.buttons.some((text) => /^Accept/.test(text)) && card.buttons.includes("Reject") && card.buttons.includes("Show in document") && card.buttons.includes("Open in review"),
         `The host's card offers ${JSON.stringify(card.buttons)}.`);
+      // The mockup's density: one header line, one action row, Accept first, no Refresh for a fresh proposal.
+      must(card.headerHeight !== null && card.headerHeight < 24, `The card's header is ${String(card.headerHeight)} px high; expected one line.`);
+      must(card.buttonTops === 1 && card.clipped === 0, `The card's buttons sit on ${String(card.buttonTops)} lines and ${String(card.clipped)} are clipped; expected one line, none clipped.`);
+      must(card.actionRows === 1, `The card has ${String(card.actionRows)} action rows; expected one.`);
+      must(card.buttons[0] === "Accept" && card.buttons[1] === "Reject", `The card's actions read ${JSON.stringify(card.buttons)}; expected Accept, Reject first.`);
+      must(!card.buttons.includes("Refresh"), `The fresh proposal's card offers Refresh: ${JSON.stringify(card.buttons)}.`);
+      must(card.sectionTitle?.endsWith("› REQ-002 Show common elements") === true, `The section's tooltip reads ${JSON.stringify(card.sectionTitle)}; expected the heading path ending in "REQ-002 Show common elements".`);
       await shots(host, "t10-01-host-change-card");
     });
 

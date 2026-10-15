@@ -66,9 +66,10 @@ export async function run(app) {
       const row = await host.evaluate(`(() => {
         const list = document.querySelector(${JSON.stringify(REQUESTS)});
         const buttons = [...list.querySelectorAll("button")].map((button) => ({ text: button.textContent.trim(), disabled: button.disabled }));
-        return { who: list.querySelector(".discussion-agent-request-who")?.textContent ?? "", excerpt: list.querySelector(".discussion-agent-request-excerpt")?.textContent ?? "", buttons };
+        return { text: list.innerText, who: list.querySelector(".discussion-agent-request-who")?.textContent ?? "", excerpt: list.querySelector(".discussion-agent-request-excerpt")?.textContent ?? "", buttons };
       })()`);
       must(row.who === "Anna asked your agent" && row.excerpt.includes("retry policy"), `The request row reads ${JSON.stringify(row)}.`);
+      must(!row.text.includes("](peer-"), `The request row shows the raw reference link: ${JSON.stringify(row.text)}.`);
       must(["Approve", "Decline"].every((label) => row.buttons.some((button) => button.text === label && !button.disabled)), `Approve / Decline are not both enabled: ${JSON.stringify(row.buttons)}.`);
       const badge = await host.evaluate(`({ count: document.querySelector(".titlebar-panel-count")?.textContent ?? null,
         label: document.querySelector(".titlebar-panel-toggle button")?.getAttribute("aria-label") ?? null })`);
