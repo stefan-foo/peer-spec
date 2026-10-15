@@ -283,9 +283,10 @@ export function ContentSurface({
   const [renderedGeneration, setRenderedGeneration] = useState<string | null>(null);
   const [diagramReport, setDiagramReport] = useState<DiagramReport | null>(null);
   // The link menu asked for, with the content it was asked on: another document moves its place.
-  const [linkMenu, setLinkMenu] = useState<{ request: LinkMenuRequest; content: SurfaceContent | null } | null>(
-    null,
-  );
+  const [linkMenu, setLinkMenu] = useState<{
+    request: LinkMenuRequest;
+    content: SurfaceContent | null;
+  } | null>(null);
   const [overviewReport, setOverviewReport] = useState<ScrollOverviewReport | null>(null);
   const [slotReport, setSlotReport] = useState<{ generation: string; slots: readonly SlotRect[] } | null>(
     null,
@@ -584,7 +585,11 @@ export function ContentSurface({
           } else if (name === "linkMenu") {
             const bounds = frameRef.current?.getBoundingClientRect();
             const request = bounds === undefined ? null : parseLinkMenu(payload, bounds);
-            if (request !== null && latest.current.onOpenLinkExternally !== undefined && !latest.current.hidden) {
+            if (
+              request !== null &&
+              latest.current.onOpenLinkExternally !== undefined &&
+              !latest.current.hidden
+            ) {
               setLinkMenu({ request, content: latest.current.content });
             }
           } else if (name === "openFileCitation") {
@@ -1166,22 +1171,25 @@ export function ContentSurface({
             {discussions?.overlay != null && !hidden && (
               <div className="comment-target-layer">{discussions.overlay}</div>
             )}
-            {linkMenu !== null && linkMenu.content === content && !hidden && onOpenLinkExternally !== undefined && (
-              <LinkMenu
-                label="Link actions"
-                actions={linkMenuActions(linkMenu.request.link, {
-                  ...(canOpenLink(linkMenu.request.link) ? { open: openLink } : {}),
-                  openExternally: onOpenLinkExternally,
-                })}
-                left={linkMenu.request.left}
-                top={linkMenu.request.top}
-                onDismiss={closeLinkMenu}
-                onClose={() => {
-                  closeLinkMenu();
-                  frameRef.current?.focus({ preventScroll: true });
-                }}
-              />
-            )}
+            {linkMenu !== null &&
+              linkMenu.content === content &&
+              !hidden &&
+              onOpenLinkExternally !== undefined && (
+                <LinkMenu
+                  label="Link actions"
+                  actions={linkMenuActions(linkMenu.request.link, {
+                    ...(canOpenLink(linkMenu.request.link) ? { open: openLink } : {}),
+                    openExternally: onOpenLinkExternally,
+                  })}
+                  left={linkMenu.request.left}
+                  top={linkMenu.request.top}
+                  onDismiss={closeLinkMenu}
+                  onClose={() => {
+                    closeLinkMenu();
+                    frameRef.current?.focus({ preventScroll: true });
+                  }}
+                />
+              )}
           </div>
         </div>
         {discussions !== undefined && !hidden && (

@@ -138,8 +138,24 @@ describe("Tauri link handling", () => {
     });
     expect(preventDefault).toHaveBeenCalledTimes(2);
     expect(posted(postMessage).map((message) => message.payload)).toEqual([
-      { generation: "7", kind: "document", target: "design.md", fragment: "md-goals", line: null, x: 0.25, y: 0.5 },
-      { generation: "7", kind: "citation", target: "../src/A.java", fragment: null, line: 1, x: 0.05, y: 0.15 },
+      {
+        generation: "7",
+        kind: "document",
+        target: "design.md",
+        fragment: "md-goals",
+        line: null,
+        x: 0.25,
+        y: 0.5,
+      },
+      {
+        generation: "7",
+        kind: "citation",
+        target: "../src/A.java",
+        fragment: null,
+        line: 1,
+        x: 0.05,
+        y: 0.15,
+      },
     ]);
     expect(posted(postMessage).every((message) => message.name === "linkMenu")).toBe(true);
   });
