@@ -10,6 +10,7 @@ import { SkillInput } from "./SkillInput";
 const draft: Draft = {
   composer_preferences: { mode: "comment", model: null },
   scope: "Global",
+  visibility: "Everyone",
   id: "d1",
   specification_id: "s1",
   project_id: null,
@@ -33,6 +34,7 @@ function offlineSession(): ComposerSession {
         saveDraft: never,
         readDraft: never,
         saveComposerPreferences: never,
+        setDraftVisibility: never,
         composerState: never,
         composerStateForDraft: never,
         conversationSnapshot: never,

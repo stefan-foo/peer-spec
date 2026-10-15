@@ -305,6 +305,14 @@
   min-width: 0;
 }
 
+/* A discussion only you can see (SPEC-018 REQ-116.2), before its title in the row and the header. */
+.discussion-lock {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-self: center;
+  color: var(--color-text-secondary);
+}
+
 .discussion-row[data-unread] .discussion-row-title {
   font-weight: var(--font-weight-semibold);
 }
@@ -447,11 +455,15 @@
   min-width: 0;
 }
 
-/* The people who have written in a shared discussion; overlapping initials in their colours (REQ-113.5). */
+/*
+ * The people who have written in a shared discussion; overlapping initials in their colours (REQ-113.5).
+ * The design's 8 px separate them from the title and from Resolve (the bar's own gap is 2 px).
+ */
 .thread-participants {
   display: inline-flex;
   flex: 0 0 auto;
   align-items: center;
+  margin-inline: var(--space-2-5);
 }
 
 .thread-participant {
@@ -462,8 +474,8 @@
   box-sizing: border-box;
   width: 22px;
   height: 22px;
-  font-size: var(--font-size-mini);
-  font-weight: var(--font-weight-semibold);
+  font-size: 10px;
+  font-weight: 700;
   line-height: 1;
   color: var(--person-on);
   background: var(--person);
@@ -480,7 +492,7 @@ button.thread-participant {
 }
 
 .thread-participant + .thread-participant {
-  margin-inline-start: -6px;
+  margin-inline-start: -5px;
 }
 
 /* Present in the specification now: the title-bar avatars' connected dot. */

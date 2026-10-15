@@ -74,42 +74,43 @@ pub(crate) fn authority(
     })
 }
 
-/// Whether a discussion with these owner columns belongs to a joined specification or to the
-/// project of one. Shared discussions are the host's: only the host deletes them, and a replica
-/// never sends or applies a deletion (D14).
-pub(crate) fn owns_discussion(
-    connection: &Connection,
-    specification_id: Option<&str>,
-    project_id: Option<&str>,
-) -> Result<bool, WorkbenchError> {
-    Ok(connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM replica_bindings WHERE specification_id=?1 OR project_id=?2)",
-        rusqlite::params![specification_id, project_id],
-        |row| row.get(0),
-    )?)
-}
-
-/// The session of the replica of `specification_id`, if it is joined (live or not).
-pub(crate) fn live_session_of(
+/// Whether this person may accept or reject proposals of `specification_id` (SPEC-018 REQ-120.3):
+/// always for a specification of this device; for a replica only as an Editor, the one role whose
+/// agent edits reach the host ([`submit_edit`]). The decision commands still revalidate.
+pub(crate) fn decides_proposals(
     connection: &Connection,
     specification_id: &str,
-) -> Result<Option<WireUuid>, WorkbenchError> {
-    binding::session_of(connection, specification_id)
+) -> Result<bool, WorkbenchError> {
+    Ok(binding::by_specification(connection, specification_id)?
+        .is_none_or(|binding| binding.role == MemberRole::Editor))
 }
 
-/// Whether the discussion `conversation_id` is shared in `session`: received from the host, or
-/// submitted to it and not refused. Any other discussion of a replica stays on this device, so
-/// its agent activity and typing are never sent (REQ-117.4).
-pub(crate) fn shared_replica_discussion(
+/// The discussions shared in `session`: received from the host, or submitted to it and not
+/// refused. Any other discussion of a replica stays on this device, so its agent activity and
+/// typing are never sent (REQ-117.4). A live replica keeps them in memory
+/// ([`runtime::LiveStatus::shares_discussion`]), seeded when its link attaches and refreshed by
+/// the link after it applied, sent or settled changes, so the presence path reads no store.
+pub(crate) fn shared_discussions(
     connection: &Connection,
     session: WireUuid,
-    conversation_id: &str,
-) -> Result<bool, WorkbenchError> {
-    Ok(connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM replica_sent WHERE session=?1 AND local_key=?2 AND refusal IS NULL)",
-        rusqlite::params![session.to_string(), binding::key::conversation(conversation_id)],
-        |row| row.get(0),
-    )?)
+) -> Result<std::collections::HashSet<WireUuid>, WorkbenchError> {
+    let prefix = binding::key::conversation("");
+    // Every key with the prefix sorts between it and the prefix with its ':' raised to ';'.
+    let end = format!("{};", &prefix[..prefix.len() - 1]);
+    let mut query = connection.prepare(
+        "SELECT substr(local_key,?4) FROM replica_sent
+         WHERE session=?1 AND local_key>?2 AND local_key<?3 AND refusal IS NULL",
+    )?;
+    let ids = query
+        .query_map(
+            rusqlite::params![session.to_string(), prefix, end, prefix.len() as i64 + 1],
+            |row| row.get::<_, String>(0),
+        )?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(ids
+        .iter()
+        .filter_map(|id| super::hosting::wire_id(id))
+        .collect())
 }
 
 /// After a restart no replica is connected: every joining or active binding becomes `paused`

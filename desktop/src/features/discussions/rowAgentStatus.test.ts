@@ -10,6 +10,8 @@ const summary = (overrides: Partial<DiscussionSummary> = {}): DiscussionSummary 
   specification_id: "s",
   project_id: null,
   scope: "Global",
+  visibility: "Everyone",
+  may_delete: true,
   title: "Naming",
   ordinal: 1,
   message_version: 1,

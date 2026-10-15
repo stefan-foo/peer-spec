@@ -89,6 +89,15 @@ pub(super) fn mark_posted_request(
             "Tag your own agent with the agent tag, not as a request.".into(),
         ));
     }
+    if !crate::conversations::required_conversation(transaction, conversation_id)?
+        .visibility
+        .leaves_device()
+    {
+        return Err(WorkbenchError::InvalidInput(
+            "Only you can read this discussion, so another person's agent cannot be asked here."
+                .into(),
+        ));
+    }
     let owner = person.person_id();
     if !agent_requests::is_introduced(transaction, conversation_id, &owner)? {
         return Err(WorkbenchError::InvalidInput(format!(

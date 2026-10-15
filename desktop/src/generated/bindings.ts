@@ -103,6 +103,14 @@ export type AgentIntegrations = {
 	skills_enabled: boolean,
 };
 
+/**  Why the composer does not offer agent edits. */
+export type AgentModeUnavailableReason = 
+/**
+ *  An owner-only discussion of a joined specification: its edits would reach the host with
+ *  the discussion behind them (REQ-116.5). Ask stays available.
+ */
+"SharedDiscussionRequired";
+
 /**
  *  One supported model of one provider and its exact advertised reasoning choices. Models of
  *  every registered provider share one selector (SCN-235).
@@ -719,11 +727,23 @@ export type ComposerState = {
 	selection: ComposerSelection | null,
 	send_unavailable: SendUnavailableReason | null,
 	/**
-	 *  The composer offers Agent mode. Every discussion offers it: a specification's proposes
-	 *  edits, a project's proposes a new specification (SPEC-014 T8). Kept so interfaces read the
-	 *  offer from the core rather than assume it.
+	 *  Why the composer does not offer Agent mode (Edit), or `None` when it does. A
+	 *  specification's discussion proposes edits and a project's proposes a new specification
+	 *  (SPEC-014 T8); a guest's owner-only discussion offers Ask only (SPEC-018 REQ-116.5).
+	 *  Interfaces read the offer from the core rather than assume it.
 	 */
-	agent_mode_available: boolean,
+	agent_mode_unavailable: AgentModeUnavailableReason | null,
+	/**
+	 *  Starting this discussion offers "Visible to: Everyone / Only me": an unposted discussion
+	 *  of a specification that is shared now or joined (SPEC-018 REQ-116.1, .6). The draft holds
+	 *  the choice ([`Workbench::set_draft_visibility`]).
+	 */
+	offers_visibility_choice: boolean,
+	/**
+	 *  Who reads the discussion besides you ([`Workbench::audience`]): decides the tag a new
+	 *  message starts with, whether a stale tag is flagged and whether typing is reported.
+	 */
+	audience: DiscussionAudience,
 	/**
 	 *  The discussion's turn in progress that a sent Ask or Agent message waits for as a
 	 *  follow-up and Steer now reaches (SPEC-016 D22): its own run, or the Single worker's run of
@@ -841,6 +861,8 @@ export type ContextUsage = {
 /**  Stable conversation identity and independent message/resolution concurrency tokens. */
 export type Conversation = {
 	scope: DiscussionScope,
+	/**  Who can read the discussion; fixed when it was posted. */
+	visibility: DiscussionVisibility,
 	read_message_version: number,
 	id: string,
 	/**  Exactly one of `specification_id` and `project_id` is set ([`Conversation::owner`]). */
@@ -853,6 +875,11 @@ export type Conversation = {
 	resolved: boolean,
 	/**  Global committed message order; absent until the first posted message. */
 	latest_message_ordinal: number | null,
+	/**
+	 *  This person may delete the discussion: every discussion except one visible to everyone
+	 *  of a joined specification or its project, which is the host's.
+	 */
+	may_delete: boolean,
 };
 
 /**
@@ -1034,6 +1061,22 @@ export type DiscussionAttention =
  */
 "QueuePaused";
 
+/**
+ *  Who reads a discussion's messages besides you: decides the tag a new message starts with
+ *  (SPEC-018 REQ-114.4, REQ-116.2) and whether typing is reported.
+ */
+export type DiscussionAudience = 
+/**
+ *  Only you: a project discussion, a specification that is neither shared now nor joined,
+ *  or a discussion only you can see.
+ */
+"Solo" | 
+/**
+ *  Other people too: a discussion visible to everyone of a specification that is shared now
+ *  or joined.
+ */
+"Shared";
+
 /**  Behavior for the next explicit submission; restoring this value never starts an agent. */
 export type DiscussionComposerMode = "comment" | "ask" | "agent";
 
@@ -1179,6 +1222,10 @@ export type DiscussionSummary = {
 	specification_id: string | null,
 	project_id: string | null,
 	scope: DiscussionScope,
+	/**  Who can read the discussion: an owner-only one shows a lock (REQ-116.2). */
+	visibility: DiscussionVisibility,
+	/**  This person may delete the discussion ([`super::Conversation::may_delete`]). */
+	may_delete: boolean,
 	title: string,
 	/**  Creation order of the discussion. */
 	ordinal: number,
@@ -1210,6 +1257,13 @@ export type DiscussionSummary = {
 	/**  The same exclusive group used by the cross-specification inbox; absent when resolved. */
 	group: DiscussionGroup | null,
 };
+
+/**  Who can read a discussion. */
+export type DiscussionVisibility = 
+/**  Everyone who shares the specification (and only this person while it is not shared). */
+"Everyone" | 
+/**  Only the person who started it: it never leaves this device. */
+"OnlyMe";
 
 /**  A regular file in the bounded specification inventory. */
 export type DocumentEntry = {
@@ -1264,6 +1318,8 @@ export type DocumentSnapshot = {
 export type Draft = {
 	composer_preferences: ComposerPreferences,
 	scope: DiscussionScope,
+	/**  Who can read the discussion: chosen while unposted, then the posted discussion's own. */
+	visibility: DiscussionVisibility,
 	id: string,
 	/**  Exactly one of `specification_id` and `project_id` is set ([`Draft::owner`]). */
 	specification_id: string | null,
@@ -2529,6 +2585,43 @@ export type ProposalOrigin =
 ({ reverted_proposal_id: string; actor_person_id: string }) & { publication?: never; run_id?: never };
 
 /**
+ *  What a change card shows of a proposal (SPEC-018 REQ-120): where its first change is, its
+ *  size and its first lines. The old name of a rename is not a file of its own here.
+ */
+export type ProposalOverview = {
+	/**  The first affected file; a rename by its new path. */
+	relative_path: string,
+	/**  How the first affected file changes. */
+	kind: ProposalOverviewKind,
+	/**  The affected files, a rename counted once. */
+	file_count: number,
+	/**
+	 *  The headings above the first change of a modified Markdown file, outermost first. Empty
+	 *  for a change before the first heading, a whole-file change and source text.
+	 */
+	section: string[],
+	/**
+	 *  Lines added and removed over every file: a modified file's changed lines, every line of an
+	 *  added or deleted file; a rename changes none.
+	 */
+	added: number,
+	removed: number,
+	/**
+	 *  The first file's first rows, at most [`MAXIMUM_EXCERPT_ROWS`]: a modified file's removed
+	 *  and added rows, the first lines of an added (`Added`), deleted (`Removed`) or renamed
+	 *  (`Context`) file.
+	 */
+	excerpt: ProposalDiffRow[],
+};
+
+/**  How the first file of a change card changes. */
+export type ProposalOverviewKind = "Modified" | "Added" | "Deleted" | 
+/**  Renamed from `from`. */
+{ Renamed: {
+	from: string,
+} };
+
+/**
  *  One proposal as the interface shows it: the retained or current evidence plus every derived
  *  rule, from one read.
  */
@@ -2547,6 +2640,13 @@ export type ProposalPresentation = {
 	 *  proposal's changes, which were rejected while the turn ran (SPEC-016 REQ-102.6).
 	 */
 	may_contain_rejected: string | null,
+	/**  The change card's file, section, counts and first lines; `None` without files. */
+	overview: ProposalOverview | null,
+	/**
+	 *  Whether this person may accept or reject it at all (SPEC-018 REQ-120.3): on a joined
+	 *  specification only an Editor. `decisions` says which decisions the evidence permits.
+	 */
+	may_decide: boolean,
 };
 
 /**
@@ -3153,6 +3253,13 @@ export type ShareRequest = {
 	comparison_code: string | null,
 	/**  A recorded person with the same name on another device: "Not the device you know as …". */
 	name_conflict: string | null,
+	/**  When the request arrived, in milliseconds since the Unix epoch (wall clock). */
+	arrived_at_ms: number,
+	/**
+	 *  The request expired: the guest was told, Admit and Decline are refused, and it leaves the
+	 *  list shortly (REQ-111.7).
+	 */
+	expired: boolean,
 };
 
 /**  Where a share stands. */

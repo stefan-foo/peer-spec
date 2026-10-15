@@ -692,6 +692,13 @@ fn only_the_host_deletes_a_shared_discussion() {
     replica.joined();
     let (conversation, _) = replica.host_discussion();
     let conversation = conversation.to_string();
+    assert!(
+        !replica
+            .app
+            .read_conversation(&conversation)
+            .unwrap()
+            .may_delete
+    );
     assert!(matches!(
         replica.app.preview_discussion_deletion(&conversation),
         Err(crate::WorkbenchError::Conflict(_))
@@ -724,6 +731,90 @@ fn a_viewer_post_is_rejected_locally_and_never_sent() {
         &format!("message:{message}"),
     );
     assert!(refusal.is_some());
+}
+
+/// SCN-350 and SCN-351 on a guest: an "Only me" discussion of a joined specification is never
+/// sent to the host, its composer offers Ask only, an Edit submission is refused with the typed
+/// error, posting nothing, and the guest may delete it.
+#[test]
+fn a_guests_only_me_discussion_stays_local_and_refuses_edits() {
+    use crate::agent::{SubmitMode, SubmitRequest};
+    use crate::conversations::{AgentModeUnavailableReason, DiscussionOwner, DiscussionVisibility};
+    let mut replica = Replica::new("editor");
+    let specification_id = replica.joined();
+    let app = &replica.app;
+    let draft = app
+        .start_chat_draft(
+            &DiscussionOwner::specification(&specification_id),
+            &uuid::Uuid::new_v4().to_string(),
+        )
+        .unwrap();
+    assert!(
+        app.composer_state_for_draft(&draft.id)
+            .unwrap()
+            .offers_visibility_choice
+    );
+    let draft = app
+        .set_draft_visibility(&draft.id, DiscussionVisibility::OnlyMe)
+        .unwrap();
+    let draft = app
+        .save_draft(&draft.id, draft.revision, "", "Just for me")
+        .unwrap();
+    let posted = app
+        .submit_message(&draft.id, draft.revision, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    assert!(!replica.follow());
+    assert!(replica.outbox().is_empty());
+    assert_eq!(
+        app.composer_state(&posted.conversation_id)
+            .unwrap()
+            .agent_mode_unavailable,
+        Some(AgentModeUnavailableReason::SharedDiscussionRequired)
+    );
+
+    let reply = app
+        .start_reply_draft(&posted.conversation_id, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    let reply = app
+        .save_draft(&reply.id, reply.revision, &reply.title, "Change the scope")
+        .unwrap();
+    let refused = app.submit_and_act(SubmitRequest {
+        draft_id: reply.id.clone(),
+        draft_revision: reply.revision,
+        submission_id: uuid::Uuid::new_v4().to_string(),
+        content_digest: files::digest(reply.body.as_bytes()),
+        mode: SubmitMode::Agent,
+        choice: None,
+        refinement_id: None,
+        request_for: None,
+    });
+    assert!(
+        matches!(refused, Err(WorkbenchError::SharedDiscussionRequired(_))),
+        "{refused:?}"
+    );
+    let messages: i64 = replica.query(
+        "SELECT count(*) FROM messages WHERE conversation_id=?1",
+        &posted.conversation_id,
+    );
+    assert_eq!(messages, 1);
+    assert_eq!(app.read_draft(&reply.id).unwrap().body, "Change the scope");
+    assert!(!replica.follow());
+    assert!(replica.outbox().is_empty());
+    assert_eq!(
+        app.composer_state(&posted.conversation_id)
+            .unwrap()
+            .audience,
+        crate::conversations::DiscussionAudience::Solo
+    );
+    assert!(
+        app.read_conversation(&posted.conversation_id)
+            .unwrap()
+            .may_delete
+    );
+    assert!(
+        app.preview_discussion_deletion(&posted.conversation_id)
+            .is_ok()
+    );
 }
 
 /// Binds the fixture's specification as an active Editor's replica of a new session.
@@ -1261,6 +1352,22 @@ fn the_guest_presence_names_everyone_from_memory() {
         .link_state(LinkState::Reconnecting { attempt: 1 });
     assert!(latest_presence(cursor).is_some());
     assert_eq!(replica.sink.status.presence_status(), None);
+}
+
+/// SPEC-018 REQ-120.3, SCN-360: only an Editor of a joined specification may decide its
+/// proposals; a Commenter and a Viewer see them without decisions.
+#[test]
+fn only_an_editor_decides_proposals_of_a_joined_specification() {
+    for (role, decides) in [("editor", true), ("commenter", false), ("viewer", false)] {
+        let mut replica = Replica::new(role);
+        let specification_id = replica.joined();
+        let reads = replica.app.core.reads().unwrap();
+        assert_eq!(
+            super::decides_proposals(&reads, &specification_id).unwrap(),
+            decides,
+            "{role}"
+        );
+    }
 }
 
 /// SCN-352 on the guest (SPEC-018 T8): another person's agent turn is counted on from the age it

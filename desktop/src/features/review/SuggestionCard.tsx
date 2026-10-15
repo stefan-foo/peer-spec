@@ -58,21 +58,19 @@ export function SuggestionNotices({
 /**
  * An outstanding suggestion is a change card (SPEC-018 REQ-120): file, first changed lines and
  * Accept, Reject and Open in review. A decided one stays a one-line publication record. Review
- * happens in the document or the retained exact-source dialog. `canDecide` is false for a Viewer or
- * Commenter, whose card has no Accept or Reject.
+ * happens in the document or the retained exact-source dialog. Whether the person may decide comes
+ * from the core (`ProposalPresentation.may_decide`).
  */
 export function SuggestionCard({
   row,
   view,
   review,
-  canDecide,
   onFullReview,
 }: {
   row: ProposalRow;
   view: ReviewView;
   review: DiscussionReview;
   resolution: SuggestionResolution | null;
-  canDecide: boolean;
   onFullReview: (proposalId: string) => void;
 }): ReactElement {
   const id = row.proposal_id;
@@ -120,7 +118,6 @@ export function SuggestionCard({
           review={review}
           busy={view.deciding !== null}
           acceptUnavailable={view.acceptUnavailable.get(id) ?? null}
-          canDecide={canDecide}
           onShowInDocument={showInDocument}
           onOpenInReview={() => {
             onFullReview(id);

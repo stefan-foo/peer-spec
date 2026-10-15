@@ -16,7 +16,7 @@ import type {
   LocatedSkillMention,
   PersonRef,
 } from "../../generated/bindings";
-import { type PeerToken, isOwnAgentToken, peerTokenTitle } from "./peerTokens";
+import { type PeerToken, isOwnAgentToken, mayHoldPeerToken, peerTokenTitle } from "./peerTokens";
 
 /**
  * One mention in the displayed text: where `$name` (or an agent or person token, SPEC-018 §4.1) is,
@@ -93,6 +93,26 @@ export function projectBody(
     cursor = end;
   }
   return { text: text + body.slice(cursor), mentions };
+}
+
+/** Where the skill mentions and the agent and person tokens of a text come from: the core's codecs. */
+export interface MentionLocators {
+  skills: (text: string) => Promise<LocatedSkillMention[]>;
+  peers: (text: string) => Promise<LocatedPeerToken[]>;
+}
+
+/**
+ * `body` as {@link projectBody} shows it, with the mentions and tokens `locate` finds in it. Blank
+ * text needs no lookup, and only text that may hold a token is asked for tokens. Rejects when a
+ * lookup fails.
+ */
+export async function locateProjection(body: string, locate: MentionLocators): Promise<Projection> {
+  if (body.trim() === "") return projectBody(body, []);
+  const [skills, peers] = await Promise.all([
+    locate.skills(body),
+    mayHoldPeerToken(body) ? locate.peers(body) : [],
+  ]);
+  return projectBody(body, skills, peers);
 }
 
 /** `first`, then `separator`, then `second`, with every mention of both kept at its new place. */
@@ -236,16 +256,6 @@ export function replaceRange(
     text: projection.text.slice(0, start) + insertion.text + projection.text.slice(end),
     mentions,
   };
-}
-
-/** Shows canonical text (a pasted selection, a skill's `mention`, tokens) as an {@link Insertion}. */
-export function insertionOf(
-  source: string,
-  located: readonly LocatedSkillMention[],
-  peers: readonly LocatedPeerToken[] = [],
-): Insertion {
-  const projected = projectBody(source, located, peers);
-  return { text: projected.text, mentions: projected.mentions };
 }
 
 /** A selected skill as it is inserted: its compact name and a space, standing for the core's canonical mention. */

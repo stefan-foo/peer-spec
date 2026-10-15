@@ -15,6 +15,8 @@ const summary = (id: string, overrides: Partial<DiscussionSummary> = {}): Discus
   specification_id: "s",
   project_id: null,
   scope: "Global",
+  visibility: "Everyone",
+  may_delete: true,
   title: id,
   ordinal: 1,
   message_version: 1,

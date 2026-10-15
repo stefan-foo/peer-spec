@@ -19,12 +19,18 @@ import {
 } from "./collaborationModel";
 import { JoinDialog } from "./JoinDialog";
 import { useJoinRequests } from "./JoinRequests";
-import { shareButtonTooltip } from "./joinRequestModel";
+import { askingRequests, shareButtonTooltip } from "./joinRequestModel";
 import { PeoplePopover } from "./PeoplePopover";
 import { ShareDialog } from "./ShareDialog";
 import { useNearbyShares } from "./useNearbyShares";
 import { usePresence } from "./usePresence";
-import { useCodeContext, useCollaborationEnabled, useDisplayName, useSharing } from "./useSharing";
+import {
+  useCodeContext,
+  useCollaborationEnabled,
+  useOwnKeyPin,
+  useSavedDisplayName,
+  useSharing,
+} from "./useSharing";
 
 import "./collaboration.css";
 
@@ -54,9 +60,10 @@ export function CollaborationControls({
   shownPath: string | null;
 }): ReactElement | null {
   const enabled = useCollaborationEnabled();
-  const displayName = useDisplayName();
+  const selfName = useSavedDisplayName();
   const { sharing, reload } = useSharing(specification?.id ?? null);
   const presence = usePresence(specification?.id ?? null);
+  const ownPin = useOwnKeyPin();
   const context = useCodeContext(specification?.id ?? null, presence);
   const joinRequests = useJoinRequests();
   const [open, setOpen] = useState<"dialog" | "people" | "review" | null>(null);
@@ -72,7 +79,7 @@ export function CollaborationControls({
   const hosting = replica === null && isSharedNow(share);
   const presenceTarget = replica !== null ? "guest" : hosting ? "host" : null;
   const connected = replica?.link === "Connected";
-  const pending = hosting ? share.pending : [];
+  const pending = hosting ? askingRequests(share.pending) : [];
 
   // Tell the core which file is open, whenever it changes or the share/link becomes live.
   useEffect(() => {
@@ -115,6 +122,8 @@ export function CollaborationControls({
           replica={replica}
           presence={presence}
           context={context}
+          selfName={selfName}
+          ownPin={ownPin}
           avatarNote={openFileFailure}
           failure={actionFailure}
           onFailure={setActionFailure}
@@ -168,15 +177,13 @@ export function CollaborationControls({
         <span
           title={openFileFailure === null ? undefined : `Your open file is not shown: ${openFileFailure}`}
         >
-          <AvatarRow entries={withCode(hostAvatars(share, displayName.saved, presence), context)} />
+          <AvatarRow entries={withCode(hostAvatars(share, selfName, presence, ownPin), context)} />
         </span>
       )}
       {shown === "people" && share !== null && hosting && (
         <PeoplePopover
           specificationId={specification.id}
           share={share}
-          presence={presence}
-          hostName={displayName.saved ?? "You"}
           anchor={shareButton}
           reload={reload}
           onClose={() => {
@@ -282,6 +289,8 @@ function GuestControls({
   replica,
   presence,
   context,
+  selfName,
+  ownPin,
   avatarNote,
   failure,
   onFailure,
@@ -289,6 +298,10 @@ function GuestControls({
   replica: ReplicaStatus;
   presence: PresenceStatus | null;
   context: CodeContextStatus | null;
+  /** The name the person saved, which names and initials their own avatar. */
+  selfName: string | null;
+  /** This device's key pin, which colours their own avatar. */
+  ownPin: string | null;
   avatarNote: string | null;
   failure: string | null;
   onFailure: (message: string | null) => void;
@@ -327,7 +340,7 @@ function GuestControls({
         <span className="shared-by-state">{state}</span>
       </span>
       <span title={avatarNote === null ? undefined : `Your open file is not shown: ${avatarNote}`}>
-        <AvatarRow entries={withCode(guestAvatars(replica, presence), context)} />
+        <AvatarRow entries={withCode(guestAvatars(replica, presence, selfName, ownPin), context)} />
       </span>
       {/* Reconnect and Leave as buttons, or in one menu where the bar is narrow (TitleBar.css). */}
       <span className="shared-actions-inline">

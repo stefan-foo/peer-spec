@@ -91,6 +91,21 @@
       "function": "peerSpecClearFind",
       "purpose": "Removes the find highlights from the document. Defined by the Tauri host's shim only."
     },
+    "copyFinished": {
+      "arguments": [
+        {
+          "limit": "maximumPlacementSequence",
+          "name": "copyID",
+          "type": "integer"
+        },
+        {
+          "name": "copied",
+          "type": "boolean"
+        }
+      ],
+      "function": "peerSpecCopyFinished",
+      "purpose": "Tells the renderer whether the text of a copyCode or copyMessage request reached the clipboard, so its Copy control says Copied, or that copying failed, for a moment."
+    },
     "discussionTexts": {
       "arguments": [
         {
@@ -517,6 +532,7 @@
     "maximumAnchorBytes": 16387,
     "maximumAnchorSlugScalars": 4096,
     "maximumCitationLine": 4294967295,
+    "maximumCopyTextBytes": 2097152,
     "maximumDiagnosticBytes": 4096,
     "maximumDiagnosticCharacters": 1024,
     "maximumDiagramCharacters": 100000,
@@ -578,6 +594,38 @@
         }
       },
       "purpose": "The measured height of a message transcript, so the host can size its view."
+    },
+    "copyCode": {
+      "fields": {
+        "copyID": {
+          "limit": "maximumPlacementSequence",
+          "type": "integer"
+        },
+        "generation": {
+          "type": "string"
+        },
+        "text": {
+          "limit": "maximumCopyTextBytes",
+          "type": "string"
+        }
+      },
+      "purpose": "The person chose Copy on a rendered code block. The host writes the text to the clipboard and answers with copyFinished for the same copyID."
+    },
+    "copyMessage": {
+      "fields": {
+        "copyID": {
+          "limit": "maximumPlacementSequence",
+          "type": "integer"
+        },
+        "generation": {
+          "type": "string"
+        },
+        "messageID": {
+          "limit": "maximumIdentifierBytes",
+          "type": "string"
+        }
+      },
+      "purpose": "The person chose Copy on a message of a discussion transcript (the `id` of its `article`, `message-<message id>`). The renderer has only the message's markup, so the host copies the message's text as its author wrote it and answers with copyFinished for the same copyID."
     },
     "cycleFocus": {
       "fields": {

@@ -80,6 +80,19 @@ export function reviewPresentation(
       has_following_person_message: false,
     },
     may_contain_rejected: null,
+    overview:
+      files[0] === undefined
+        ? null
+        : {
+            relative_path: files[0].path,
+            kind: "Modified",
+            file_count: files.length,
+            section: [],
+            added: 1,
+            removed: 1,
+            excerpt: [],
+          },
+    may_decide: true,
     files: files.map((file) => ({
       relative_path: file.path,
       placement: {
@@ -138,6 +151,29 @@ export function wholeFilePresentation(
       summary: { ...base.detail.summary, affected_paths: files.map((file) => file.relative_path) },
       files: [...files],
     },
+    overview:
+      files[0] === undefined
+        ? null
+        : {
+            relative_path: files[0].relative_path,
+            kind:
+              files[0].kind === "Modified" || files[0].kind === "Deleted"
+                ? files[0].kind
+                : files[0].renamed_from === null
+                  ? "Added"
+                  : { Renamed: { from: files[0].renamed_from } },
+            // As the core counts them: the old name of a rename is not a file of its own.
+            file_count: files.filter(
+              (file) =>
+                !(
+                  file.kind === "Deleted" && files.some((other) => other.renamed_from === file.relative_path)
+                ),
+            ).length,
+            section: [],
+            added: 0,
+            removed: 0,
+            excerpt: [],
+          },
     files: files.map((file) => ({
       relative_path: file.relative_path,
       placement:
@@ -165,6 +201,8 @@ export function reviewDiscussionPage(ids = ["c1"]): DiscussionPage {
       specification_id: "spec",
       project_id: null,
       scope: "Global",
+      visibility: "Everyone",
+      may_delete: true,
       title: id,
       ordinal: index + 1,
       message_version: 1,

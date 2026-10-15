@@ -737,6 +737,7 @@ mod tests {
         core::Draft {
             composer_preferences: core::ComposerPreferences::default(),
             scope: core::DiscussionScope::Global,
+            visibility: core::DiscussionVisibility::Everyone,
             id: "d".into(),
             specification_id: specification_id.map(str::to_owned),
             project_id: project_id.map(str::to_owned),
@@ -753,6 +754,8 @@ mod tests {
     ) -> core::Conversation {
         core::Conversation {
             scope: core::DiscussionScope::Global,
+            visibility: core::DiscussionVisibility::Everyone,
+            may_delete: true,
             read_message_version: 0,
             id: "c".into(),
             specification_id: specification_id.map(str::to_owned),

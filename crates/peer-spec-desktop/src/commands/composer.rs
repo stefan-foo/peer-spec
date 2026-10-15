@@ -11,7 +11,9 @@ use peer_spec_core::agent::{
     FollowUpList, FollowUpReceipt, FollowUpRequest, SteerWithMessage, SubmitReceipt, SubmitRequest,
 };
 use peer_spec_core::anchors::{AnchorKind, Utf16Range};
-use peer_spec_core::conversations::{ComposerPreferences, DiscussionOwner, Draft};
+use peer_spec_core::conversations::{
+    ComposerPreferences, DiscussionOwner, DiscussionVisibility, Draft,
+};
 use peer_spec_core::discussions::DiscussionAnchor;
 use peer_spec_core::peer_tokens::{EncodedPeerToken, LocatedPeerToken, PeerTokenKind};
 use peer_spec_core::skill_mentions::{self, LocatedSkillMention};
@@ -143,6 +145,21 @@ pub async fn save_composer_preferences(
     let workbench = workbench(&launched)?;
     submit(Lane::Mutation, move |_| {
         workbench.save_composer_preferences(&draft_id, preferences)
+    })
+    .await
+}
+
+/// Chooses who can read the discussion an unposted draft starts ("Visible to: Everyone / Only
+/// me"); the draft takes its new audience's composer default. Returns the changed draft.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn set_draft_visibility(
+    launched: State<'_, LaunchedWorkbench>,
+    draft_id: String,
+    visibility: DiscussionVisibility,
+) -> Result<Draft, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.set_draft_visibility(&draft_id, visibility)
     })
     .await
 }
