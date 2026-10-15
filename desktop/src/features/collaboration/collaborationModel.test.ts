@@ -2,10 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import type { ReplicaStatus, ShareRequest, ShareStatus } from "../../generated/bindings";
 import {
+  type AvatarEntry,
   avatarTooltip,
   canAdmit,
   canComment,
-  canDeleteDiscussions,
   canLeave,
   canReconnect,
   guestAvatars,
@@ -16,9 +16,11 @@ import {
   joinView,
   linkLabel,
   nameConflictText,
+  personAvatar,
   shareStage,
   usableName,
 } from "./collaborationModel";
+import { personColor } from "./personColor";
 
 const request = (overrides: Partial<ShareRequest>): ShareRequest => ({
   request: 1,
@@ -29,6 +31,8 @@ const request = (overrides: Partial<ShareRequest>): ShareRequest => ({
   needs_code: true,
   comparison_code: null,
   name_conflict: null,
+  arrived_at_ms: 1_000,
+  expired: false,
   ...overrides,
 });
 
@@ -39,7 +43,6 @@ const share = (overrides: Partial<ShareStatus>): ShareStatus => ({
   general_access: "PeopleWithAccess",
   auto_apply: true,
   join_mode: "secured",
-  host_open_file: "design.md",
   people: [],
   pending: [],
   invite_link: null,
@@ -58,62 +61,171 @@ describe("initials", () => {
 describe("the avatar row", () => {
   it("names the person and the file they have open, or says they are not connected", () => {
     const tooltip = (connected: boolean, openFile: string | null) =>
-      avatarTooltip({ key: "k", pin: "k", name: "Anna", isSelf: false, connected, openFile });
+      avatarTooltip({ key: "k", pin: "k", name: "Anna", color: 0, isSelf: false, connected, openFile });
     expect(tooltip(true, "design.md")).toBe("Anna · viewing design.md");
     expect(tooltip(true, null)).toBe("Anna");
     expect(tooltip(false, "design.md")).toBe("Anna · not connected");
     expect(
-      avatarTooltip({ key: "s", pin: null, name: "You", isSelf: true, connected: true, openFile: null }),
+      avatarTooltip({
+        key: "s",
+        pin: null,
+        name: "You",
+        color: 0,
+        isSelf: true,
+        connected: true,
+        openFile: null,
+      }),
     ).toBe("You (you)");
   });
 
   it("shows the host alone as themselves, and otherwise only the people with access", () => {
-    const alone = hostAvatars(share({ people: [] }), "Alex");
-    expect(alone.map((entry) => [entry.name, entry.isSelf, entry.openFile])).toEqual([
-      ["Alex", true, "design.md"],
-    ]);
-    expect(hostAvatars(share({ people: [] }), null)[0]?.name).toBe("You");
+    const alone = hostAvatars(share({ people: [] }), "Alex", null, null);
+    expect(alone.map((entry) => [entry.name, entry.isSelf])).toEqual([["Alex", true]]);
+    expect(hostAvatars(share({ people: [] }), null, null, null)[0]?.name).toBe("You");
   });
 
-  it("lists the people with access with their connection and open file", () => {
+  it("takes who is connected and the file they view from presence, not from the share (REQ-118.6)", () => {
     const entries = hostAvatars(
       share({
         people: [
-          { pin: "p1", label: "Anna", role: "editor", connected: true, open_file: "tasks.md" },
-          { pin: "p2", label: "Ben", role: "viewer", connected: false, open_file: null },
+          // The share's own flag is stale since presence has its own notice.
+          { pin: "p1", label: "Anna", role: "editor", connected: false },
+          { pin: "p2", label: "Ben", role: "viewer", connected: true },
         ],
       }),
       "Alex",
+      {
+        version: 3,
+        people: [
+          {
+            pin: "host",
+            is_self: true,
+            is_host: true,
+            open_file: "requirements.md",
+            repository: null,
+            activity: null,
+            typing: null,
+          },
+          {
+            pin: "p1",
+            is_self: false,
+            is_host: false,
+            open_file: "design.md",
+            repository: null,
+            activity: null,
+            typing: null,
+          },
+        ],
+      },
+      null,
     );
     expect(entries.map((entry) => [entry.name, entry.connected, entry.openFile])).toEqual([
-      ["Anna", true, "tasks.md"],
+      ["Anna", true, "design.md"],
       ["Ben", false, null],
     ]);
+    expect(avatarTooltip(entries[0] as AvatarEntry)).toBe("Anna · viewing design.md");
   });
 
   it("shows a guest the people the core lists, themselves as You", () => {
     const replica = {
       people: [
         {
-          person: { id: "h", label: "Alex", is_self: false },
+          person: { id: "h", label: "Alex", is_self: false, pin: "h".repeat(64) },
           pin: "h".repeat(64),
           role: "Owner",
           present: true,
-          open_file: "design.md",
         },
         {
-          person: { id: "self", label: "", is_self: true },
+          person: { id: "self", label: "", is_self: true, pin: null },
           pin: null,
           role: "Editor",
           present: true,
-          open_file: null,
         },
       ],
     } as ReplicaStatus;
-    expect(guestAvatars(replica).map((entry) => [entry.name, entry.isSelf])).toEqual([
-      ["Alex", false],
-      ["You", true],
+    expect(
+      guestAvatars(replica, null, null, null).map((entry) => [entry.name, entry.isSelf, entry.connected]),
+    ).toEqual([
+      ["Alex", false, false],
+      ["You", true, false],
     ]);
+    const present = guestAvatars(
+      replica,
+      {
+        version: 1,
+        people: [
+          {
+            pin: "h".repeat(64),
+            is_self: false,
+            is_host: true,
+            open_file: "design.md",
+            repository: null,
+            activity: null,
+            typing: null,
+          },
+          {
+            pin: "s".repeat(64),
+            is_self: true,
+            is_host: false,
+            open_file: null,
+            repository: null,
+            activity: null,
+            typing: null,
+          },
+        ],
+      },
+      null,
+      null,
+    );
+    expect(present.map((entry) => [entry.connected, entry.openFile])).toEqual([
+      [true, "design.md"],
+      [true, null],
+    ]);
+  });
+});
+
+describe("one colour and one name per person", () => {
+  const hostPin = "a1".repeat(32);
+  const guestPin = "b2".repeat(32);
+
+  it("colours the host the same for the host's title bar and the guest's, and names themselves by their own name", () => {
+    const hostSees = hostAvatars(share({ people: [] }), "Alex", null, hostPin);
+    const guestSees = guestAvatars(
+      {
+        people: [
+          {
+            person: { id: "h", label: "Alex", is_self: false, pin: hostPin },
+            pin: hostPin,
+            role: "Owner",
+            present: true,
+          },
+          {
+            person: { id: "s", label: "", is_self: true, pin: null },
+            pin: null,
+            role: "Editor",
+            present: true,
+          },
+        ],
+      } as ReplicaStatus,
+      null,
+      "Anna",
+      guestPin,
+    );
+    expect(hostSees[0]?.color).toBe(guestSees[0]?.color);
+    expect(guestSees[1]?.color).toBe(personColor(guestPin));
+    expect(guestSees[1]?.name).toBe("Anna");
+    expect(initials(guestSees[1]?.name ?? "")).toBe("A");
+  });
+
+  it("colours a person of the share and their request by the same key pin", () => {
+    const [entry] = hostAvatars(
+      share({ people: [{ pin: guestPin, label: "Anna", role: "editor", connected: false }] }),
+      "Alex",
+      null,
+      hostPin,
+    );
+    expect(entry?.color).toBe(personAvatar({ pin: guestPin, label: "Anna" }, false, null).color);
+    expect(entry?.color).toBe(personColor(guestPin));
   });
 });
 
@@ -138,14 +250,6 @@ describe("a joined specification's link", () => {
     expect(canComment(as("Viewer"))).toBe(false);
     expect(canComment(as("Commenter"))).toBe(true);
     expect(canComment(as("Editor"))).toBe(true);
-  });
-
-  it("offers deleting discussions only outside a joined specification", () => {
-    const as = (role: ReplicaStatus["role"]) => ({ role }) as ReplicaStatus;
-    expect(canDeleteDiscussions(null)).toBe(true);
-    expect(canDeleteDiscussions(as("Viewer"))).toBe(false);
-    expect(canDeleteDiscussions(as("Commenter"))).toBe(false);
-    expect(canDeleteDiscussions(as("Editor"))).toBe(false);
   });
 });
 

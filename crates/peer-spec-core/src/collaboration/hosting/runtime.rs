@@ -5,9 +5,14 @@
 //! without an invitation while only people with access may join, discloses the host's own
 //! discussion and file changes when the feed reports one (a discussion change, a document,
 //! catalog or recovery change of the specification, or a Resync), asks for a fresh read of the
-//! host's code context on such a change, and publishes `ShareChanged` when the session's people,
-//! requests or presence (code context included) changed. Disabling
-//! collaboration or Stop sharing stops the component, which joins the thread.
+//! host's code context on such a change, and publishes `ShareChanged` when the session's people
+//! or requests changed. Presence is not its concern: the session announces it through
+//! [`crate::collaboration::share::SessionAuthority::presence_changed`]. An idle tick reads
+//! nothing from SQLite: decisions on peers' agent edits are looked up only after the review
+//! decision path signalled one ([`super::Shares::proposal_decided`]).
+//! After a discussion change it also starts the host's agent for the requests of people who may
+//! talk to it without asking (SPEC-018 REQ-115.3).
+//! Disabling collaboration or Stop sharing stops the component, which joins the thread.
 use super::{ActiveShare, GeneralAccess};
 use crate::collaboration::host::{Arrival, HostError, HostEvent};
 use crate::collaboration::lifecycle::{
@@ -55,11 +60,12 @@ pub(super) fn start(
     });
     let core = Arc::downgrade(&workbench.core);
     let weak_share = Arc::downgrade(share);
+    let handle = workbench.thread_handle();
     workbench.start_collaboration_component(runtime.clone(), move |registration| {
         let cursor = workbench.core.changes().latest_sequence();
         let thread = thread::Builder::new()
             .name("peerspec-lan-share".into())
-            .spawn(move || run(core, weak_share, stopping, cursor))
+            .spawn(move || run(&handle, core, weak_share, stopping, cursor))
             .map_err(HostError::Thread)?;
         *runtime
             .thread
@@ -70,17 +76,19 @@ pub(super) fn start(
 }
 
 fn run(
+    workbench: &Workbench,
     core: Weak<CoreState>,
     share: Weak<ActiveShare>,
     stopping: Arc<AtomicBool>,
     mut cursor: u64,
 ) {
-    let mut presence = Vec::new();
     while !stopping.load(Ordering::SeqCst) {
         let (Some(core), Some(share)) = (core.upgrade(), share.upgrade()) else {
             return;
         };
         let started = Instant::now();
+        // The host enforces every typing lease (REQ-119.3).
+        share.host.expire_typing();
         let mut changed = false;
         let mut next = share.host.wait_event(TICK);
         while let Some(event) = next {
@@ -119,17 +127,20 @@ fn run(
         }
         // A decision on an Editor's agent edit is announced even when no notice named it (a
         // rejection changes no file); an unreadable store is retried like a failed disclosure.
-        if !files && share.awaits_decision(&core).unwrap_or(true) {
+        let decided = share.take_decided();
+        if !files && decided && share.awaits_decision(&core).unwrap_or(true) {
             files = true;
         }
-        // A failed disclosure is retried with the next change; the session keeps its view.
+        // A failed disclosure is retried with the next change, and one that may carry a decision
+        // with the next tick; the session keeps its view.
         if (discussions || files) && share.disclose(&core, files).is_err() {
             changed = true;
+            if decided {
+                share.proposal_decided();
+            }
         }
-        let current = share.host.presence();
-        if current != presence {
-            presence = current;
-            changed = true;
+        if discussions {
+            workbench.answer_agent_requests_without_asking(specification_id);
         }
         if changed {
             core.changes().publish(ChangeKind::ShareChanged {

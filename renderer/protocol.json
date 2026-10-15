@@ -91,6 +91,21 @@
       "function": "peerSpecClearFind",
       "purpose": "Removes the find highlights from the document. Defined by the Tauri host's shim only."
     },
+    "copyFinished": {
+      "arguments": [
+        {
+          "limit": "maximumPlacementSequence",
+          "name": "copyID",
+          "type": "integer"
+        },
+        {
+          "name": "copied",
+          "type": "boolean"
+        }
+      ],
+      "function": "peerSpecCopyFinished",
+      "purpose": "Tells the renderer whether the text of a copyCode or copyMessage request reached the clipboard, so its Copy control says Copied, or that copying failed, for a moment."
+    },
     "discussionTexts": {
       "arguments": [
         {
@@ -517,6 +532,7 @@
     "maximumAnchorBytes": 16387,
     "maximumAnchorSlugScalars": 4096,
     "maximumCitationLine": 4294967295,
+    "maximumCopyTextBytes": 2097152,
     "maximumDiagnosticBytes": 4096,
     "maximumDiagnosticCharacters": 1024,
     "maximumDiagramCharacters": 100000,
@@ -525,6 +541,7 @@
     "maximumDiagrams": 20,
     "maximumDiscussionPins": 1024,
     "maximumDiscussionTitleBytes": 512,
+    "maximumExternalUrlBytes": 2048,
     "maximumFindQueryBytes": 1024,
     "maximumGeometryMagnitude": 1000000,
     "maximumIdentifierBytes": 512,
@@ -578,6 +595,38 @@
         }
       },
       "purpose": "The measured height of a message transcript, so the host can size its view."
+    },
+    "copyCode": {
+      "fields": {
+        "copyID": {
+          "limit": "maximumPlacementSequence",
+          "type": "integer"
+        },
+        "generation": {
+          "type": "string"
+        },
+        "text": {
+          "limit": "maximumCopyTextBytes",
+          "type": "string"
+        }
+      },
+      "purpose": "The person chose Copy on a rendered code block. The host writes the text to the clipboard and answers with copyFinished for the same copyID."
+    },
+    "copyMessage": {
+      "fields": {
+        "copyID": {
+          "limit": "maximumPlacementSequence",
+          "type": "integer"
+        },
+        "generation": {
+          "type": "string"
+        },
+        "messageID": {
+          "limit": "maximumIdentifierBytes",
+          "type": "string"
+        }
+      },
+      "purpose": "The person chose Copy on a message of a discussion transcript (the `id` of its `article`, `message-<message id>`). The renderer has only the message's markup, so the host copies the message's text as its author wrote it and answers with copyFinished for the same copyID."
     },
     "cycleFocus": {
       "fields": {
@@ -724,6 +773,38 @@
       },
       "purpose": "Rectangles of the native-owned inline slots the renderer laid out."
     },
+    "linkMenu": {
+      "fields": {
+        "fragment": {
+          "limit": "maximumAnchorBytes",
+          "nullable": true,
+          "type": "string"
+        },
+        "generation": {
+          "type": "string"
+        },
+        "kind": {
+          "limit": "maximumIdentifierBytes",
+          "type": "string"
+        },
+        "line": {
+          "limit": "maximumCitationLine",
+          "nullable": true,
+          "type": "integer"
+        },
+        "target": {
+          "limit": "maximumReferencePathBytes",
+          "type": "string"
+        },
+        "x": {
+          "type": "fraction"
+        },
+        "y": {
+          "type": "fraction"
+        }
+      },
+      "purpose": "The user asked for the menu of a link (right click, context-menu key or Shift+F10): what the link opens (`kind` document, citation or external; `target` is the document or cited path, or the URL; `fragment` is a document link's heading anchor; `line` a citation's first line) and where, as fractions of the frame's viewport. The host shows the menu; the frame opens nothing. Posted by the Tauri host's shim only."
+    },
     "openDocumentLink": {
       "fields": {
         "fragment": {
@@ -740,6 +821,18 @@
         }
       },
       "purpose": "The user followed a link to another document of the specification; the host opens it, never the frame."
+    },
+    "openExternalLink": {
+      "fields": {
+        "generation": {
+          "type": "string"
+        },
+        "url": {
+          "limit": "maximumExternalUrlBytes",
+          "type": "string"
+        }
+      },
+      "purpose": "The user followed a link to a web page or mail address; the host opens it in the system's default application after checking it again, never the frame. Posted by the Tauri host's shim only."
     },
     "openFileCitation": {
       "fields": {
@@ -1111,6 +1204,13 @@
     "document": {
       "attribute": "data-ps-doc",
       "fragmentAttribute": "data-ps-doc-fragment"
+    },
+    "external": {
+      "attribute": "data-ps-external"
+    },
+    "peerToken": {
+      "attribute": "data-ps-peer",
+      "pinAttribute": "data-ps-peer-pin"
     }
   }
 }

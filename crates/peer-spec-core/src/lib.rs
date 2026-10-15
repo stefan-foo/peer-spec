@@ -21,6 +21,7 @@ pub mod heading_anchor;
 mod instrumentation;
 mod journal;
 mod operations;
+pub mod peer_tokens;
 pub mod people;
 mod platform;
 pub mod preferences;
@@ -34,6 +35,7 @@ pub mod review;
 pub mod skill_mentions;
 pub mod source_diff;
 mod spec_path;
+pub mod spec_references;
 mod storage;
 pub mod storage_maintenance;
 #[cfg(test)]

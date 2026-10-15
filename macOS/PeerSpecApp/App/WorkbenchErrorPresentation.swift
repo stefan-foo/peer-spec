@@ -37,6 +37,7 @@ struct WorkbenchErrorPresentation: Equatable {
         case closed
         case projectNotTrusted = "project_not_trusted"
         case providerSetupRequired = "provider_setup_required"
+        case sharedDiscussionRequired = "shared_discussion_required"
     }
 
     /// The core's code, or `native` for a failure that did not come from the core.
@@ -118,6 +119,8 @@ struct WorkbenchErrorPresentation: Equatable {
             return make(.warning, summary: message)
         case .providerSetupRequired:
             return make(.warning, summary: message)
+        case .sharedDiscussionRequired:
+            return make(.information, summary: message)
         }
     }
 
@@ -134,7 +137,7 @@ struct WorkbenchErrorPresentation: Equatable {
         case .invalidInput, .unavailable, .conflict, .limit, .notFound, .storeRefused, .notAdmitted,
              .gitNetwork, .gitAuthentication, .gitConflict, .gitInterrupted, .gitFailed,
              .modeChangePending, .agentCapacity, .closed, .cancelled, .projectNotTrusted,
-             .providerSetupRequired:
+             .providerSetupRequired, .sharedDiscussionRequired:
             return false
         }
     }
@@ -148,7 +151,8 @@ struct WorkbenchErrorPresentation: Equatable {
              let .NotAdmitted(code, message), let .Cancelled(code, message), let .OutcomeUnknown(code, message),
              let .ModeChangePending(code, message), let .AgentCapacity(code, message),
              let .Closed(code, message),
-             let .ProjectNotTrusted(code, message), let .ProviderSetupRequired(code, message):
+             let .ProjectNotTrusted(code, message), let .ProviderSetupRequired(code, message),
+             let .SharedDiscussionRequired(code, message):
             return (code, message)
         case let .StoreRefused(_, code, message), let .GitFailed(_, code, message):
             return (code, message)

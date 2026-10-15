@@ -62,6 +62,7 @@ describe("code context wording", () => {
       key: "a",
       pin: "a".repeat(64),
       name: "Ana",
+      color: 0,
       isSelf: false,
       connected: true,
       openFile: "design.md",

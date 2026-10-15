@@ -42,19 +42,24 @@ export async function openShareDialog(window, title) {
   await window.waitForName(shareDialogName(title), { role: "dialog" });
 }
 
-/** The invite link the open Share dialog shows after Copy invite link. */
-export async function inviteLink(window) {
+/**
+ * The invite link the open Share dialog shows after Copy invite link. Each Copy creates a new
+ * invitation, but the dialog can first show the share's earlier link (bound to whoever used it):
+ * pass that link as `previous` to wait until the new one replaces it.
+ */
+export async function inviteLink(window, previous = null) {
   await window.clickByName("Copy invite link", { role: "button" });
-  const link = await window.waitUntil("the invite link to be shown", () =>
-    window.evaluate(`document.querySelector('input[aria-label="Invite link"]')?.value || null`),
-  );
+  const link = await window.waitUntil("the new invite link to be shown", async () => {
+    const value = await window.evaluate(`document.querySelector('input[aria-label="Invite link"]')?.value || null`);
+    return value !== previous ? value : null;
+  });
   if (typeof link !== "string" || link === "") throw new StepFailure("The Share dialog shows no invite link.");
   return link;
 }
 
 /** Sets the pop-up (native select) named `label` inside `scope` to `value`. */
 export async function choose(window, scope, label, value) {
-  // The composer's mode is a segmented control, not a native select.
+  // The composer's mode is its agent tag (chip, "@ Agent", Ask / Edit), not a native select.
   if (label === "Message mode") return setMessageMode(window, scope, value);
   const done = await window.evaluate(`(() => {
     const select = document.querySelector(${JSON.stringify(`${scope} select[aria-label=${JSON.stringify(label)}]`)});
@@ -90,4 +95,87 @@ export async function assertTitleBarFits(window, where) {
     return { scrolls: bar.scrollWidth > bar.clientWidth, past: tools.filter((tool) => tool.getBoundingClientRect().right > edge + 0.5).length };
   })()`);
   if (overflow.scrolls || overflow.past > 0) throw new StepFailure(`The title bar overflows ${where}: ${JSON.stringify(overflow)}.`);
+}
+
+/** The host's people popover (opened from the Share button while someone asks to join). */
+export const PEOPLE_POPOVER = ".people-popover";
+
+/** The Share button as the host sees it: its state and badge. */
+export const shareButton = (window) =>
+  window.evaluate(`(() => {
+    const button = document.querySelector(".share-split > button");
+    return button === null ? null : { state: button.dataset.state ?? null, badge: button.querySelector(".share-badge")?.textContent ?? null };
+  })()`);
+
+/** Starts sharing `title` from the Share dialog and returns its first invite link (the dialog closed again). */
+export async function startSharing(host, title) {
+  await openShareDialog(host, title);
+  await host.clickByName("Start sharing", { role: "button" });
+  await host.waitForText("People with access", { timeout: 30_000 });
+  const link = await inviteLink(host);
+  await host.clickByName("Done", { role: "button" });
+  return link;
+}
+
+/** Opens the guest's Join dialog with `link`, submits it and closes the dialog, leaving the waiting chip. */
+export async function requestJoin(guest, link) {
+  await guest.focusApplicationPage();
+  await guest.press("j", { ctrl: true, shift: true });
+  await guest.waitForName("Join a shared specification", { role: "dialog" });
+  await guest.click("#join-link-field");
+  await guest.type(link);
+  await guest.click("dialog.join-dialog form button[type=submit]");
+  try {
+    await guest.waitForSelector(".join-code", { timeout: 30_000 });
+  } catch (error) {
+    await guest.screenshot("join-without-code");
+    const dialog = await guest.evaluate(`document.querySelector("dialog.join-dialog")?.innerText ?? "(no Join dialog)"`);
+    throw new StepFailure(`${error.message} The Join dialog reads ${JSON.stringify(dialog)}.`);
+  }
+  await guest.clickByName("Close", { role: "button" });
+  await guest.waitUntil("the Join dialog to close", () => guest.evaluate(`document.querySelector("dialog.join-dialog") === null`));
+  await guest.waitForSelector(".join-waiting-chip", { timeout: 20_000 });
+}
+
+/** Opens the host's people popover from its Share button (which asks while someone waits). */
+export async function openPeoplePopover(host) {
+  if (await host.evaluate(`document.querySelector(${JSON.stringify(PEOPLE_POPOVER)}) !== null`)) return;
+  await host.click(".share-split > button");
+  await host.waitForSelector(`${PEOPLE_POPOVER} .share-request`, { timeout: 20_000 });
+}
+
+/** The popover's first request row as the host sees it. */
+export const requestRow = (host) =>
+  host.evaluate(`(() => {
+    const row = document.querySelector(${JSON.stringify(`${PEOPLE_POPOVER} .share-request`)});
+    if (row === null) return null;
+    const control = (element) => ({ label: element.textContent.trim() || element.getAttribute("aria-label"), disabled: element.disabled });
+    return {
+      text: row.innerText,
+      detail: row.querySelector(".share-person-detail")?.textContent ?? "",
+      admit: control(row.querySelector('.share-request-actions button[data-variant="prominent"]')),
+      decline: control([...row.querySelectorAll(".share-request-actions button")].find((button) => button.textContent.trim() === "Decline")),
+      role: row.querySelector(".share-request-actions select")?.disabled ?? null,
+    };
+  })()`);
+
+/**
+ * Admits the one waiting request in the host's people popover as `role` ("commenter", …) for the
+ * guest named `guestName`, and waits until the guest is connected and the popover closed.
+ */
+export async function admitRequest(host, guest, guestName, role) {
+  await host.waitUntil("the Share button to show the request", async () => (await shareButton(host))?.state === "asking", { timeout: 30_000 });
+  await openPeoplePopover(host);
+  await host.waitUntil("the popover to list one request", () =>
+    host.evaluate(`document.querySelectorAll(${JSON.stringify(`${PEOPLE_POPOVER} .share-request`)}).length === 1`),
+  { timeout: 20_000 });
+  await host.waitForSelector(`${PEOPLE_POPOVER} .share-code-digits`, { timeout: 20_000 });
+  await choose(host, PEOPLE_POPOVER, `Role for ${guestName}`, role);
+  await host.waitUntil("Admit to be enabled", async () => (await requestRow(host)).admit.disabled === false);
+  await host.click(`${PEOPLE_POPOVER} .share-request-actions button[data-variant="prominent"]`);
+  await guest.waitUntil("the guest to be joined and connected", async () => (await sharingGroup(guest))?.link === "Connected", { timeout: 60_000 });
+  await host.waitUntil("the people popover to leave with the request", async () => (await shareButton(host))?.badge === null, { timeout: 30_000 });
+  await host.press("Escape");
+  await host.waitUntil("the people popover to close", () => host.evaluate(`document.querySelector(${JSON.stringify(PEOPLE_POPOVER)}) === null`));
+  await host.waitUntil(`${guestName}'s avatar`, async () => (await sharingGroup(host))?.avatars.some((title) => title.startsWith(guestName)));
 }

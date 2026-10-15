@@ -33,8 +33,11 @@ mod disclosure;
 mod log;
 mod runtime;
 
+pub(crate) use self::disclosure::wire_id;
+
 use self::authority::{Access, ShareAuthority, ensure_member, wall_clock_ms};
 use self::log::SessionView;
+use super::activity::{self, Known, RunActivities, Turn};
 use super::code_context::{self, CodeWatch, PresentPerson};
 use super::discovery::{
     Advertisement, AdvertisingHandle, DisplayIdentity, InterfacePolicy, JoinModeHint, SessionLabel,
@@ -43,10 +46,11 @@ use super::enrollment::DisplayName;
 use super::host::{
     AdmitError, Arrival, HostConfig, HostError, HostSession, HostTimings, RequestId,
 };
-use super::identity::{DeviceIdentity, KeyPin};
+use super::identity::{DeviceIdentity, IdentityError, KeyPin};
 use super::lifecycle::{CollaborationPhase, CollaborationRegistration};
 use super::pairing::JoinMode;
 use super::persistence::{SqliteTrustStore, role_from_stored, stored_role};
+use super::presence::{PresencePerson, PresenceStatus};
 use super::protocol::events::{Actor, KnownEventKind};
 use super::protocol::scalar::WireUuid;
 use super::share::{GenesisBody, MemberRevokedBody, MemberRoleChangedBody};
@@ -57,6 +61,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::num::NonZeroU16;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -168,8 +173,6 @@ pub struct SharePerson {
     pub label: String,
     pub role: MemberRole,
     pub connected: bool,
-    /// The specification-relative path of the file they have open.
-    pub open_file: Option<String>,
 }
 
 /// A first-time device asking to join.
@@ -192,6 +195,20 @@ pub struct ShareRequest {
     pub comparison_code: Option<String>,
     /// A recorded person with the same name on another device: "Not the device you know as …".
     pub name_conflict: Option<String>,
+    /// When the request arrived, in milliseconds since the Unix epoch (wall clock).
+    pub arrived_at_ms: u64,
+    /// The request expired: the guest was told, Admit and Decline are refused, and it leaves the
+    /// list shortly (REQ-111.7).
+    pub expired: bool,
+}
+
+/// How many people are asking to join one hosted specification ([`Workbench::pending_join_counts`]).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct PendingJoinCount {
+    pub specification_id: String,
+    /// At least one.
+    pub pending: u32,
 }
 
 /// A shared specification as the Share dialog shows it.
@@ -204,8 +221,6 @@ pub struct ShareStatus {
     pub general_access: GeneralAccess,
     pub auto_apply: bool,
     pub join_mode: JoinMode,
-    /// The host's own open file.
-    pub host_open_file: Option<String>,
     pub people: Vec<SharePerson>,
     pub pending: Vec<ShareRequest>,
     /// The last invite link created in this session.
@@ -238,6 +253,75 @@ pub(crate) struct Shares {
 }
 
 impl Shares {
+    /// Tells the share of `specification_id`, if one is hosted, that the host decided one of its
+    /// proposals, so its runtime checks once for an undisclosed decision on a peer's agent edit.
+    /// Called by the review decision path after its commit; reads nothing.
+    pub(crate) fn proposal_decided(&self, specification_id: &str) {
+        if let Some(share) = lock(&self.active).get(specification_id) {
+            share.proposal_decided();
+        }
+    }
+
+    /// Whether this device hosts any specification now; reads only the map of shares.
+    pub(crate) fn any_live(&self) -> bool {
+        lock(&self.active).values().any(|share| share.is_live())
+    }
+
+    /// Records `run_id`'s turn in every hosted share (`None`: ended), shown only by a share that
+    /// discloses its discussion, and puts the host's resulting agent activity in its presence.
+    pub(crate) fn run_activity(&self, run_id: &str, turn: Option<Turn>) {
+        let shares: Vec<Arc<ActiveShare>> = lock(&self.active).values().cloned().collect();
+        for share in shares {
+            share.run_activity(run_id, turn);
+        }
+    }
+
+    /// What the hosted shares know of `run_id`'s turn in `discussion` ([`Known`]).
+    pub(crate) fn known(&self, run_id: &str, discussion: WireUuid) -> Known {
+        lock(&self.active)
+            .values()
+            .map(|share| {
+                if !share.authority.discloses(discussion) {
+                    Known::Hidden
+                } else if share.activities.records(run_id, discussion) {
+                    Known::Recorded
+                } else {
+                    Known::Shown
+                }
+            })
+            .max()
+            .unwrap_or(Known::Hidden)
+    }
+
+    /// Reports the host typing in `discussion` of the hosted `specification_id` (`None`:
+    /// stopped); a discussion the session does not disclose reports none. Returns whether this
+    /// device hosts the specification now.
+    pub(crate) fn set_typing(&self, specification_id: &str, discussion: Option<WireUuid>) -> bool {
+        let Some(share) = self.live(specification_id) else {
+            return false;
+        };
+        let discussion = discussion.filter(|discussion| share.authority.discloses(*discussion));
+        share.host.set_presence_typing(discussion);
+        true
+    }
+
+    /// Sends this device's newly recorded outcome of `message_id` (approved, declined, steered)
+    /// to the members of every hosted session that discloses the message (`agent-requests`).
+    pub(crate) fn agent_outcome_recorded(&self, core: &CoreState, message_id: &str) {
+        let Some(message) = disclosure::wire_id(message_id) else {
+            return;
+        };
+        let shares: Vec<Arc<ActiveShare>> = lock(&self.active).values().cloned().collect();
+        for share in shares {
+            share.authority.announce_notes(core, message);
+        }
+    }
+
+    /// Whether this device hosts `specification_id` now.
+    pub(crate) fn hosts_now(&self, specification_id: &str) -> bool {
+        self.live(specification_id).is_some()
+    }
+
     fn live(&self, specification_id: &str) -> Option<Arc<ActiveShare>> {
         let mut active = lock(&self.active);
         match active.get(specification_id) {
@@ -264,12 +348,8 @@ impl Shares {
         if let Some(device) = device.as_ref() {
             return Ok(Arc::clone(device));
         }
-        let identity =
-            DeviceIdentity::load_or_create(workbench.data_directory()).map_err(|error| {
-                WorkbenchError::Unavailable(format!(
-                    "Your collaboration key is unavailable: {error}"
-                ))
-            })?;
+        let identity = DeviceIdentity::load_or_create(workbench.data_directory())
+            .map_err(IdentityError::unavailable)?;
         let loaded = Arc::new(Device {
             identity: Arc::new(identity),
             known_people: Arc::new(Mutex::new(load_known_people(workbench)?)),
@@ -311,6 +391,11 @@ struct ActiveShare {
     codes: Mutex<HashMap<RequestId, String>>,
     /// Refreshes the host's own code context in presence (D16) while the share is active.
     code: Mutex<Option<CodeWatch>>,
+    /// A proposal of the specification may have been decided since the runtime last checked;
+    /// starts set so the runtime checks once for decisions made before this share started.
+    decided: AtomicBool,
+    /// The host's agent turns in the session's disclosed discussions, by run (SPEC-018 §6).
+    activities: RunActivities,
 }
 
 impl ActiveShare {
@@ -338,6 +423,40 @@ impl ActiveShare {
                 ensure_member(log, member, pin, label, role)
             })
             .map(|_| ())
+    }
+
+    fn proposal_decided(&self) {
+        self.decided.store(true, Ordering::SeqCst);
+    }
+
+    /// Records `run_id`'s turn (`None`: ended or not disclosed) and shows the latest started
+    /// turn as the host's agent activity.
+    /// Records `run_id`'s turn here, shown only when this share discloses its discussion.
+    fn run_activity(&self, run_id: &str, turn: Option<Turn>) {
+        let shown = turn.filter(|turn| self.authority.discloses(turn.discussion));
+        let activity = self.activities.update(run_id, shown);
+        self.host.set_presence_activity(activity);
+    }
+
+    /// Seeds the host's agent activity once from the store, under the writer so no run
+    /// publication interleaves (SPEC-018 design §6).
+    fn seed_activity(&self, core: &CoreState) -> Result<(), WorkbenchError> {
+        let state = core.writer()?;
+        for (run_id, conversation_id, waiting_for_owner) in
+            activity::active_turns(&state.store.connection)?
+        {
+            let turn = wire_id(&conversation_id).map(|discussion| Turn {
+                discussion,
+                waiting_for_owner,
+            });
+            self.run_activity(&run_id, turn);
+        }
+        Ok(())
+    }
+
+    /// Takes the signal of [`Shares::proposal_decided`]: whether a decision may wait.
+    fn take_decided(&self) -> bool {
+        self.decided.swap(false, Ordering::SeqCst)
     }
 
     /// Whether the host decided an Editor's agent edit that the session has not announced yet.
@@ -546,6 +665,7 @@ impl Workbench {
         };
         let authority = Arc::new(ShareAuthority::new(
             &self.core,
+            device.identity.pin(),
             scope.clone(),
             session,
             epoch,
@@ -579,6 +699,8 @@ impl Workbench {
             invite: Mutex::new(None),
             codes: Mutex::new(HashMap::new()),
             code: Mutex::new(None),
+            decided: AtomicBool::new(true),
+            activities: RunActivities::default(),
         });
         let previous = stored.map(|stored| stored.session);
         let baseline = authority.transact(&self.core, false, |log, _| {
@@ -684,6 +806,7 @@ impl Workbench {
         };
         let authority = Arc::new(ShareAuthority::new(
             &self.core,
+            device.identity.pin(),
             scope,
             stored.session,
             stored.epoch,
@@ -726,6 +849,8 @@ impl Workbench {
             invite: Mutex::new(None),
             codes: Mutex::new(HashMap::new()),
             code: Mutex::new(None),
+            decided: AtomicBool::new(true),
+            activities: RunActivities::default(),
         });
         let resumed = authority.transact(&self.core, false, |log, _| {
             log.connection().execute(
@@ -779,7 +904,21 @@ impl Workbench {
                 }
             }
         }
-        lock(&self.core.shares.active).insert(specification_id.to_owned(), share);
+        let version = share.host.presence_version();
+        lock(&self.core.shares.active).insert(specification_id.to_owned(), Arc::clone(&share));
+        // After the insert, so a run published meanwhile is either seen here or applied after.
+        if let Err(error) = share.seed_activity(&self.core) {
+            crate::diagnostics_log::warning(
+                "share",
+                format_args!("The agent activity could not be read: {error}"),
+            );
+        }
+        let version = version.max(share.host.presence_version());
+        // The session's presence is readable from now on.
+        self.core.changes().publish(ChangeKind::PresenceChanged {
+            specification_id: specification_id.to_owned(),
+            version,
+        });
         Ok(())
     }
 
@@ -884,6 +1023,52 @@ impl Workbench {
         ))
     }
 
+    /// The presence of the share of `specification_id` while this device hosts it now, from
+    /// memory; the host's entry is this device's person ([`Workbench::presence_status`]).
+    pub(crate) fn host_presence(&self, specification_id: &str) -> Option<PresenceStatus> {
+        let share = self.core.shares.live(specification_id)?;
+        let (version, entries) = share.host.presence_snapshot();
+        Some(PresenceStatus {
+            version,
+            people: entries
+                .into_iter()
+                .map(|(pin, entry)| PresencePerson {
+                    pin,
+                    is_self: entry.member.is_none(),
+                    is_host: entry.member.is_none(),
+                    open_file: entry.file,
+                    repository: entry.repository.map(Into::into),
+                    activity: entry.activity.map(Into::into),
+                    typing: entry.typing.map(Into::into),
+                })
+                .collect(),
+        })
+    }
+
+    /// The number of pending join requests of each specification this device hosts now, for
+    /// specifications with at least one, from the sessions in memory (REQ-111.8). Requests
+    /// change with `ShareChanged`.
+    pub fn pending_join_counts(&self) -> Vec<PendingJoinCount> {
+        let active: Vec<(String, Arc<ActiveShare>)> = lock(&self.core.shares.active)
+            .iter()
+            .map(|(specification_id, share)| (specification_id.clone(), Arc::clone(share)))
+            .collect();
+        let mut counts: Vec<PendingJoinCount> = active
+            .into_iter()
+            .filter(|(_, share)| share.is_live())
+            .filter_map(|(specification_id, share)| {
+                // At most `MAX_PENDING_REQUESTS` (5) are pending, so the count fits.
+                let pending = share.host.pending().len() as u32;
+                (pending > 0).then_some(PendingJoinCount {
+                    specification_id,
+                    pending,
+                })
+            })
+            .collect();
+        counts.sort_by(|a, b| a.specification_id.cmp(&b.specification_id));
+        counts
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn start_host(
         &self,
@@ -966,7 +1151,6 @@ impl Workbench {
             general_access: stored.general_access,
             auto_apply: stored.auto_apply,
             join_mode: stored.join_mode,
-            host_open_file: None,
             people: access
                 .into_iter()
                 .map(|(pin, access)| SharePerson {
@@ -974,7 +1158,6 @@ impl Workbench {
                     label: access.label,
                     role: access.role,
                     connected: false,
-                    open_file: None,
                 })
                 .collect(),
             pending: Vec::new(),
@@ -984,22 +1167,13 @@ impl Workbench {
             return Ok(Some(status));
         };
         let members = share.host.members();
-        let presence = share.host.presence();
         for person in &mut status.people {
             if let Some(member) = members.iter().find(|member| member.pin == person.pin) {
                 person.connected = member.connected;
-                person.open_file = presence
-                    .iter()
-                    .find(|entry| entry.member == Some(member.member))
-                    .and_then(|entry| entry.file.clone());
             }
         }
-        status.host_open_file = presence
-            .iter()
-            .find(|entry| entry.member.is_none())
-            .and_then(|entry| entry.file.clone());
         let codes = lock(&share.codes).clone();
-        for pending in share.host.pending() {
+        for pending in share.host.listed() {
             let name_conflict: Option<String> = reads
                 .query_row(
                     "SELECT label FROM people WHERE is_self=0 AND pin<>?1 AND lower(label)=lower(?2)
@@ -1017,6 +1191,8 @@ impl Workbench {
                 needs_code: pending.needs_code,
                 comparison_code: codes.get(&pending.id).cloned(),
                 name_conflict,
+                arrived_at_ms: pending.arrived_at_ms,
+                expired: pending.expired,
             });
         }
         status.invite_link = lock(&share.invite).clone();
@@ -1313,6 +1489,7 @@ impl Workbench {
             Some(share) => Arc::clone(&share.authority),
             None => Arc::new(ShareAuthority::new(
                 &self.core,
+                shares.device(self)?.identity.pin(),
                 ShareScope {
                     specification_id: specification_id.to_owned(),
                     project_id: None,
@@ -1395,7 +1572,10 @@ fn load_access(
 }
 
 /// The name of a paired device: its known-person label, else its recorded person's.
-fn known_label(connection: &Connection, pin: &KeyPin) -> Result<Option<String>, WorkbenchError> {
+pub(crate) fn known_label(
+    connection: &Connection,
+    pin: &KeyPin,
+) -> Result<Option<String>, WorkbenchError> {
     let pin = pin.to_string();
     let known: Option<String> = connection
         .query_row(

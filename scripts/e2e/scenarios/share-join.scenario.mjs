@@ -1,7 +1,11 @@
 // Two real apps on one computer, each with its own data directory (SPEC-009 revision 2026-10-10,
-// WP-D): the host shares the fixture specification, the guest joins by the invite link (the codes
-// are compared on both screens, the host admits as Commenter), and both discussions show who wrote
-// each message. Needs the machine to allow the host's listener on its local network address.
+// WP-D; SPEC-018 REQ-111, REQ-112, REQ-118.6): the host shares the fixture specification and goes
+// Home; the guest joins by the invite link and closes the Join dialog, leaving the waiting chip with
+// the code (SCN-339). The host sees the request once as a toast, as a sidebar dot and as a Home row
+// (SCN-335), reviews it in the people popover with the code inline and admits as Commenter (SCN-336);
+// the host's avatar tooltip follows the file the guest opens (SCN-356); a known person who reconnects
+// raises no request (SCN-338); and both discussions show who wrote each message. Needs the machine to
+// allow the host's listener on its local network address.
 
 import { join } from "node:path";
 
@@ -25,9 +29,52 @@ import { assertTitleBarFits, choose, enableCollaboration, inviteLink, openShareD
 
 export const name = "share-join";
 export const description =
-  "share the fixture specification, join it from a second app by the invite link, compare the codes, admit as Commenter and exchange comments with attributed authors";
+  "share the fixture specification, join it from a second app by the invite link, see the request as toast, sidebar dot, Home row and Share badge, compare the codes in the people popover, admit as Commenter, follow the guest's open file and exchange comments with attributed authors";
+
+const HOME_ROW = "button.sidebar-home-row";
+const HOME_JOIN_ROW = 'main.home li.home-row:has(.home-row-kind[data-attention="Join"])';
+const POPOVER = ".people-popover";
+
+/** The Share button as the host sees it: its state, badge and tooltip. */
+function shareButton(window) {
+  return window.evaluate(`(() => {
+    const button = document.querySelector(".share-split > button");
+    if (button === null) return null;
+    return {
+      state: button.dataset.state ?? null,
+      badge: button.querySelector(".share-badge")?.textContent ?? null,
+      title: button.getAttribute("title"),
+    };
+  })()`);
+}
+
+/** The join toasts on screen, as their text. */
+function joinToasts(window) {
+  return window.evaluate(`[...document.querySelectorAll(".join-toast")].map((toast) => toast.innerText)`);
+}
+
+/** Whether the fixture specification's sidebar row carries the join request dot. */
+function sidebarDot(window) {
+  return window.evaluate(
+    `[...document.querySelectorAll(".tree-label")].some((label) => label.textContent === ${JSON.stringify(FIXTURE_SPECIFICATION)} && label.parentElement.querySelector(".join-request-dot") !== null)`,
+  );
+}
 
 const THREAD = PANEL_THREAD;
+
+/**
+ * Runs the guest title bar's Reconnect or Leave: a button, or an item of the Sharing actions menu
+ * when the bar is narrower than 1000 px (the open Discussions panel narrows it; TitleBar.css).
+ */
+async function guestAction(window, label) {
+  const inline = await window.evaluate(`(() => {
+    const group = document.querySelector(".shared-actions-inline");
+    return group !== null && getComputedStyle(group).display !== "none";
+  })()`);
+  if (inline) return window.clickByName(label, { role: "button" });
+  await window.clickByName("Sharing actions", { role: "button" });
+  return window.clickByName(label, { role: "menuitem" });
+}
 
 /** Types `text` into the composer inside `scope` and sends it as a comment, so posting needs no agent. */
 async function postComment(window, scope, text) {
@@ -88,6 +135,9 @@ export async function run(app) {
   await host.waitForText("People with access", { timeout: 30_000 });
   const link = await inviteLink(host);
   await host.clickByName("Done", { role: "button" });
+  // The host reads elsewhere: the request must reach them away from the shared specification.
+  await host.click(HOME_ROW);
+  await host.waitForSelector("main.home");
 
   const guestOutput = join(REPOSITORY, ".build", "e2e", name, "guest");
   const guestApp = await launchApp(`${name}-guest`, guestOutput);
@@ -97,7 +147,7 @@ export async function run(app) {
     await guest.waitForText("No projects", { timeout: 20_000 });
     await enableCollaboration(guest, "Anna");
 
-    // Guest: Join… (Ctrl+Shift+J) with the pasted link.
+    // Guest: Join… (Ctrl+Shift+J) with the pasted link; nearby shares come first, the link below.
     await guest.press("j", { ctrl: true, shift: true });
     await guest.waitForName("Join a shared specification", { role: "dialog" });
     await guest.click("#join-link-field");
@@ -108,17 +158,40 @@ export async function run(app) {
     const guestCode = await guest.evaluate(`document.querySelector(".join-code").textContent`);
     await guest.screenshot("02-guest-compare-code");
 
-    // Host: the request waits with its key and the code; Show code, compare, admit as Commenter.
-    await openShareDialog(host, FIXTURE_SPECIFICATION);
-    await host.waitForText("Asking to join", { timeout: 30_000 });
-    await host.clickByName("Show code", { role: "button" });
-    await host.waitForSelector("dialog.share-dialog .share-code-digits");
-    const hostCode = await host.evaluate(`document.querySelector("dialog.share-dialog .share-code-digits").textContent`);
+    // SCN-339: the dialog closes and the title bar keeps the join with the code and Cancel.
+    await guest.clickByName("Close", { role: "button" });
+    await guest.waitUntil("the Join dialog to close", () => guest.evaluate(`document.querySelector("dialog.join-dialog") === null`));
+    const chip = await guest.waitUntil("the waiting chip with the code", () =>
+      guest.evaluate(`document.querySelector(".join-waiting-chip")?.textContent ?? null`),
+    { timeout: 20_000 });
+    if (chip !== `Waiting for the host to admit you · ${guestCode}`) throw new StepFailure(`The waiting chip says ${JSON.stringify(chip)}.`);
+    await guest.screenshot("02b-guest-waiting-chip");
+
+    // SCN-335: the host, on Home, sees the request once as a toast, a sidebar dot and a Needs you row.
+    await host.waitUntil("the join toast", async () => (await joinToasts(host)).some((text) => text.includes("Anna wants to join")), { timeout: 30_000 });
+    await host.waitUntil("the sidebar dot on the shared specification", () => sidebarDot(host));
+    await host.waitUntil("the Needs you row", () =>
+      host.evaluate(`document.querySelector(${JSON.stringify(HOME_JOIN_ROW)})?.innerText.includes("Anna is asking to join") ?? false`),
+    );
+    await host.screenshot("03-host-request-home");
+    const toasts = await joinToasts(host);
+    if (toasts.length !== 1) throw new StepFailure(`The host shows ${String(toasts.length)} join toasts; expected one.`);
+    const focusedInToast = await host.evaluate(`Boolean(document.activeElement?.closest(".join-toast"))`);
+    if (focusedInToast) throw new StepFailure("The join toast took the focus.");
+
+    // SCN-336: Review opens the specification and its people popover with the code in the request.
+    await host.click(`${HOME_JOIN_ROW} button.ps-button`);
+    await host.waitForSelector(`${POPOVER} .share-code-digits`, { timeout: 20_000 });
+    const button = await shareButton(host);
+    if (button?.state !== "asking" || button.badge !== "1" || button.title !== "Anna is asking to join") {
+      throw new StepFailure(`The Share button is ${JSON.stringify(button)}; expected the tint, "1" and "Anna is asking to join".`);
+    }
+    const hostCode = await host.evaluate(`document.querySelector("${POPOVER} .share-code-digits").textContent`);
     if (hostCode !== guestCode) throw new StepFailure(`The codes differ: host ${hostCode}, guest ${guestCode}.`);
-    await host.waitForText("Do these codes match?");
-    await host.screenshot("03-host-request");
-    await choose(host, "dialog.share-dialog", "Role for Anna", "commenter");
-    await host.clickByName("Admit", { role: "button" });
+    if (await sidebarDot(host)) throw new StepFailure("The open specification's row keeps the join dot; the Share button carries it.");
+    await host.screenshot("03b-host-people-popover");
+    await choose(host, POPOVER, "Role for Anna", "commenter");
+    await host.click(`${POPOVER} .share-request-actions button[data-variant="prominent"]`);
 
     // Guest: joined, the specification opens with "Shared by Alex" and the avatar row.
     await guest.waitUntil("the guest to be joined and connected", async () => {
@@ -134,16 +207,37 @@ export async function run(app) {
     const guestGroup = await sharingGroup(guest);
     if (!guestGroup.buttons.includes("Leave")) throw new StepFailure(`The guest's title bar offers ${JSON.stringify(guestGroup.buttons)}; expected Leave.`);
 
-    // Host: Anna is a person with access, connected.
-    await host.waitForName("Done", { role: "button" });
+    // Host: the badge, the dot and the request leave; Anna is a person with access, connected.
+    await host.waitUntil("the Share button to lose its badge", async () => (await shareButton(host))?.badge === null, { timeout: 30_000 });
+    if (await sidebarDot(host)) throw new StepFailure("The sidebar keeps the join dot after Admit.");
+    await host.press("Escape");
+    await host.waitUntil("the people popover to close", () => host.evaluate(`document.querySelector(${JSON.stringify(POPOVER)}) === null`));
+    if ((await guest.evaluate(`document.querySelector(".join-waiting-chip") !== null`))) {
+      throw new StepFailure("The guest's waiting chip stays after the host admitted.");
+    }
+    await openShareDialog(host, FIXTURE_SPECIFICATION);
     await host.waitUntil("Anna to be connected", () =>
-      host.evaluate(`document.querySelector("dialog.share-dialog")?.innerText.includes("Anna") ?? false`),
+      host.evaluate(`(() => {
+        const row = [...document.querySelectorAll("dialog.share-dialog .share-person")].find((person) => person.innerText.includes("Anna"));
+        return row?.innerText.includes("Connected") ?? false;
+      })()`),
     );
     await host.screenshot("05-host-people");
     await host.clickByName("Done", { role: "button" });
     await host.waitUntil("Anna's avatar next to Share", async () => (await sharingGroup(host))?.avatars.some((title) => title.startsWith("Anna")));
     await assertTitleBarFits(host, "in the host's window with a guest");
     await host.screenshot("06-host-avatars");
+
+    // SCN-356: the guest shows Requirements (above); the host's tooltip follows from presence alone.
+    await host.waitUntil("Anna's avatar to say she views requirements.md", async () =>
+      (await sharingGroup(host))?.avatars.includes("Anna · viewing requirements.md"),
+    { timeout: 20_000 });
+    await guest.clickByName("Design", { role: "tab" });
+    await host.waitUntil("Anna's avatar to follow her to design.md", async () =>
+      (await sharingGroup(host))?.avatars.includes("Anna · viewing design.md"),
+    { timeout: 20_000 });
+    await host.screenshot("06a-host-avatar-viewing");
+    await guest.clickByName("Requirements", { role: "tab" });
 
     // Clicking Anna's avatar names her in a popover; Escape closes it.
     await host.click(".toolbar-group-sharing button.avatar");
@@ -187,6 +281,20 @@ export async function run(app) {
     { timeout: 30_000 });
     await assertPinnedByAnna(guest, "guest", "09-guest-pin-initials");
     await assertPinnedByAnna(host, "host", "10-host-pin-initials");
+
+    // SCN-338: a known person who comes back raises no request, toast or badge.
+    await guestAction(guest, "Leave");
+    await guest.waitUntil("the guest to have left", async () => (await sharingGroup(guest))?.link === "Left", { timeout: 30_000 });
+    await guestAction(guest, "Reconnect");
+    await guest.waitUntil("the guest to be connected again", async () => (await sharingGroup(guest))?.link === "Connected", { timeout: 60_000 });
+    await host.waitUntil("Anna's avatar to be connected again", async () =>
+      (await sharingGroup(host))?.avatars.some((title) => title.startsWith("Anna ·") || title === "Anna"),
+    { timeout: 30_000 });
+    const rejoined = await shareButton(host);
+    if (rejoined?.badge !== null || (await joinToasts(host)).length > 0) {
+      throw new StepFailure(`A known person's return raised a request: ${JSON.stringify(rejoined)}.`);
+    }
+    await host.screenshot("11-host-known-rejoin");
   } catch (error) {
     failures.push(error);
   }

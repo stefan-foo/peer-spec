@@ -170,29 +170,84 @@ export async function showPanelList(window) {
   );
 }
 
-/** The labels of the composer's mode control, by the mode the core knows (Edit is the agent mode). */
-const MODE_LABELS = { comment: "Comment", ask: "Ask", agent: "Edit" };
+/** The labels of the composer's Ask / Edit control, by the mode the core knows (Edit is the agent mode). */
+const ACTION_LABELS = { ask: "Ask", agent: "Edit" };
 
-const modeRadios = (scope) => `${scope} [role="radiogroup"][aria-label="Message mode"] [role="radio"]`;
+/** The words of the composer's Send button (SPEC-018 REQ-114.7a): by the tag, and for a new discussion. */
+export const SEND_LABELS = ["Send", "Start", "Ask agent", "Edit with agent", "Start with agent"];
 
-/** The mode (comment, ask or agent) the composer inside `scope` is set to; null when it has no mode control. */
+const actionRadios = (scope) => `${scope} [role="radiogroup"][aria-label="Agent action"] [role="radio"]`;
+
+/**
+ * The mode (comment, ask or agent) the composer inside `scope` holds, read from its agent tag: no chip
+ * is `comment`; the chip with the Ask / Edit segment chosen is `ask` / `agent`. Null when the scope has
+ * no agent tag bar (neither the chip nor the "@ Agent" button).
+ */
 export function messageMode(window, scope) {
   return window.evaluate(`(() => {
-    const labels = ${JSON.stringify(MODE_LABELS)};
-    const checked = document.querySelector(${JSON.stringify(`${modeRadios(scope)}[aria-checked="true"]`)});
-    if (checked === null) return null;
-    return Object.keys(labels).find((mode) => labels[mode] === checked.textContent) ?? null;
+    const root = document.querySelector(${JSON.stringify(scope)});
+    if (root === null) return null;
+    const tagged = root.querySelector(".composer-tag") !== null;
+    const untagged = [...root.querySelectorAll("button")].some((button) => button.textContent.trim() === "@ Agent");
+    if (!tagged && !untagged) return null;
+    if (!tagged) return "comment";
+    const checked = root.querySelector('[role="radiogroup"][aria-label="Agent action"] [role="radio"][aria-checked="true"]');
+    return checked?.textContent === "Edit" ? "agent" : "ask";
   })()`);
 }
 
-/** Chooses `mode` (comment, ask or agent) in the composer inside `scope`'s segmented mode control. */
+/**
+ * Puts the composer inside `scope` into `mode` through its agent tag controls: comment removes the tag
+ * (the chip's ✕); ask and agent tag your agent ("@ Agent") and choose the Ask or Edit segment.
+ */
 export async function setMessageMode(window, scope, mode) {
-  const done = await window.evaluate(`(() => {
-    const label = ${JSON.stringify(MODE_LABELS[mode])};
-    const radio = [...document.querySelectorAll(${JSON.stringify(modeRadios(scope))})].find((entry) => entry.textContent === label);
-    if (radio === undefined) return false;
-    radio.click();
-    return true;
+  if (mode !== "comment" && !(mode in ACTION_LABELS)) throw new StepFailure(`Unknown message mode ${mode}.`);
+  const current = await messageMode(window, scope);
+  if (current === null) throw new StepFailure(`No agent tag controls in ${scope}.`);
+  if (current === mode) return;
+  if (mode === "comment") {
+    await window.click(`${scope} button[aria-label="Remove agent tag"]`);
+  } else {
+    if (current === "comment") {
+      const tagged = await window.evaluate(`(() => {
+        const button = [...document.querySelector(${JSON.stringify(scope)}).querySelectorAll("button")]
+          .find((entry) => entry.textContent.trim() === "@ Agent");
+        if (button === undefined) return false;
+        button.click();
+        return true;
+      })()`);
+      if (!tagged) throw new StepFailure(`No "@ Agent" button in ${scope}.`);
+      await window.waitUntil(`the agent tag in ${scope}`, async () => (await messageMode(window, scope)) !== "comment");
+    }
+    const done = await window.evaluate(`(() => {
+      const radio = [...document.querySelectorAll(${JSON.stringify(actionRadios(scope))})]
+        .find((entry) => entry.textContent === ${JSON.stringify(ACTION_LABELS[mode])});
+      if (radio === undefined) return false;
+      radio.click();
+      return true;
+    })()`);
+    if (!done) throw new StepFailure(`No ${ACTION_LABELS[mode]} segment of the Agent action control in ${scope}.`);
+  }
+  await window.waitUntil(`the composer in ${scope} to be in ${mode}`, async () => (await messageMode(window, scope)) === mode);
+}
+
+/** The composer's Send button inside `scope` as the user sees it ({ label, disabled }); null when it has none. */
+export function sendButton(window, scope) {
+  return window.evaluate(`(() => {
+    const labels = ${JSON.stringify(SEND_LABELS)};
+    const root = document.querySelector(${JSON.stringify(scope)});
+    const button = [...(root?.querySelectorAll('button[data-variant="prominent"]') ?? [])]
+      .find((entry) => labels.includes(entry.textContent.trim()));
+    return button === undefined ? null : { label: button.textContent.trim(), disabled: button.disabled };
   })()`);
-  if (!done) throw new StepFailure(`No ${MODE_LABELS[mode]} segment of the Message mode control in ${scope}.`);
+}
+
+/** Clicks the composer's enabled Send button inside `scope`. */
+export async function clickSend(window, scope) {
+  await window.waitUntil(`Send to be available in ${scope}`, async () => (await sendButton(window, scope))?.disabled === false);
+  await window.evaluate(`(() => {
+    const labels = ${JSON.stringify(SEND_LABELS)};
+    [...document.querySelector(${JSON.stringify(scope)}).querySelectorAll('button[data-variant="prominent"]')]
+      .find((entry) => labels.includes(entry.textContent.trim())).click();
+  })()`);
 }

@@ -45,6 +45,17 @@ export const entityKeys = {
   recovery: (specificationId: string) => `recovery:${specificationId}`,
   /** A specification's sharing: the host's share and the guest's replica of it, which one change notice covers. */
   sharing: (specificationId: string) => `sharing:${specificationId}`,
+  /**
+   * Any hosted specification's join requests (SPEC-018 REQ-111.8): every `ShareChanged` notice also
+   * marks this entry, so the window reads `pending_join_counts` once per notice instead of every
+   * specification's share status.
+   */
+  joinRequests: "join-requests",
+  /**
+   * A specification's presence, held in memory by the core. Its versions start again with a new
+   * session or link, so a notice's version cannot order snapshots across them.
+   */
+  presence: (specificationId: string) => `presence:${specificationId}`,
   /** One area of the saved settings; any window's save makes it stale. */
   settings: (area: SettingsArea) => `settings:${area}`,
   /** One provider's account limits, held in memory by the core: a refresh or a run's limit event changes them. */
@@ -86,6 +97,9 @@ export function noticeEffect(kind: ChangeKind): NoticeEffect {
   }
   if ("ShareChanged" in kind) {
     return { kind: "entity", key: entityKeys.sharing(kind.ShareChanged.specification_id), version: null };
+  }
+  if ("PresenceChanged" in kind) {
+    return { kind: "entity", key: entityKeys.presence(kind.PresenceChanged.specification_id), version: null };
   }
   if ("DiscussionGroupChanged" in kind) {
     // What a discussion needs is part of the lists' rows, not of a discussion snapshot.
@@ -211,6 +225,9 @@ export class EntityCache {
         if (typeof notice.kind === "object" && "ConversationChanged" in notice.kind) {
           // Not versioned: the list is refetched for every discussion change.
           invalidated.add(entityKeys.conversations);
+        }
+        if (typeof notice.kind === "object" && "ShareChanged" in notice.kind) {
+          invalidated.add(entityKeys.joinRequests);
         }
       }
     }

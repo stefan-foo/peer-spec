@@ -46,6 +46,9 @@ pub struct ConversationRunWorkSteps {
     pub run_id: String,
     pub status: super::AgentRunStatus,
     pub steps: Option<Vec<RunWorkStep>>,
+    /// The reasoning level the run used: the provider's effective one, else the requested one
+    /// before the provider reported it (REQ-113.3, "Opus 5.5 · High").
+    pub reasoning_effort: String,
 }
 
 /// A provider item identity is retained privately to join start, detail and completion events.
@@ -104,16 +107,17 @@ impl Workbench {
         crate::conversations::valid_id(conversation_id)?;
         let reads = self.core.reads()?;
         crate::conversations::required_conversation(&reads, conversation_id)?;
-        let mut query = reads.prepare("SELECT id,json_extract(snapshot,'$.status'),json_extract(snapshot,'$.work_steps') FROM agent_runs WHERE conversation_id=?1 ORDER BY ordinal")?;
+        let mut query = reads.prepare("SELECT id,json_extract(snapshot,'$.status'),json_extract(snapshot,'$.work_steps'),COALESCE(json_extract(snapshot,'$.effective_reasoning_effort'),json_extract(snapshot,'$.requested_reasoning_effort')) FROM agent_runs WHERE conversation_id=?1 ORDER BY ordinal")?;
         let rows = query.query_map([conversation_id], |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
                 row.get::<_, Option<String>>(2)?,
+                row.get::<_, String>(3)?,
             ))
         })?;
         rows.map(|row| {
-            let (run_id, status, steps) = row?;
+            let (run_id, status, steps, reasoning_effort) = row?;
             let status = serde_json::from_value(serde_json::Value::String(status))?;
             let steps = steps
                 .map(|value| serde_json::from_str::<Vec<RecordedStep>>(&value))
@@ -123,6 +127,7 @@ impl Workbench {
                 run_id,
                 status,
                 steps,
+                reasoning_effort,
             })
         })
         .collect()
@@ -498,6 +503,20 @@ mod tests {
         assert_eq!(rows[0].steps, app.run_work_steps(&fixture.run_id).unwrap());
         assert_eq!(rows[1].run_id, older);
         assert_eq!(rows[1].steps, None);
+        // The level the provider reported wins over the requested one (REQ-113.3).
+        let run = app.agent_run(&fixture.run_id).unwrap();
+        assert_eq!(
+            rows[0].reasoning_effort,
+            run.effective_reasoning_effort
+                .unwrap_or(run.requested_reasoning_effort)
+        );
+        fixture.database().execute("UPDATE agent_runs SET snapshot=json_set(snapshot,'$.requested_reasoning_effort','high','$.effective_reasoning_effort',NULL) WHERE id=?1", [&older]).unwrap();
+        fixture.database().execute("UPDATE agent_runs SET snapshot=json_set(snapshot,'$.requested_reasoning_effort','high','$.effective_reasoning_effort','low') WHERE id=?1", [&fixture.run_id]).unwrap();
+        let rows = app
+            .conversation_work_steps(&fixture.conversation_id)
+            .unwrap();
+        assert_eq!(rows[0].reasoning_effort, "low");
+        assert_eq!(rows[1].reasoning_effort, "high");
         assert!(
             app.conversation_work_steps(&uuid::Uuid::new_v4().to_string())
                 .is_err()

@@ -1,15 +1,6 @@
 import { type CSSProperties, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import {
-  Button,
-  Icon,
-  InlineNotice,
-  type MenuAction,
-  MenuButton,
-  useFocusAfterBusy,
-  useMinuteClock,
-} from "../../components";
-import { startOfLocalDay } from "../../components/localTime";
+import { Button, Icon, InlineNotice, type MenuAction, MenuButton, useFocusAfterBusy } from "../../components";
 import { useOpenDocument } from "../../app/OpenDocuments";
 import type { Conversation, DiscussionAnchor, Message } from "../../generated/bindings";
 import { retryMessage } from "../../ipc/collaboration";
@@ -26,6 +17,7 @@ import { openReference } from "../../ipc/references";
 
 import { ContentSurface } from "../reader/ContentSurface";
 import { FindBar, type FindTarget } from "../reader/FindBar";
+import { copyFrameText } from "../reader/frameCopy";
 import { type ReaderControls, useReaderControls } from "../reader/ReaderControls";
 import { transcriptKey } from "../reader/readerState";
 import { readingColumnWidth } from "../reader/readingPresentation";
@@ -34,11 +26,24 @@ import { CreationProposals } from "../review/CreationProposals";
 import { useTranscriptSuggestions } from "../review/ProposalSuggestions";
 import { DeleteDiscussionDialog } from "./DeleteDiscussionDialog";
 import { useDiscussions } from "./DiscussionsContext";
-import { type Attachment, attachmentOf, displayTitle, rowLocation } from "./discussionModel";
+import { isCollaborating } from "../collaboration/collaborationModel";
+import { useOwnKeyPin, useSharing } from "../collaboration/useSharing";
+import {
+  type Attachment,
+  attachmentOf,
+  displayTitle,
+  onlyYouCanSee,
+  rowLocation,
+  transcriptParticipants,
+} from "./discussionModel";
 import { useTetheredQuote } from "./tetherEnds";
 import { EditMessageDialog } from "./EditMessageDialog";
+import { messageText } from "./messageText";
 import { ThreadBar, type ThreadPanelControls } from "./ThreadBar";
+import { AgentRequestActions } from "./AgentRequestActions";
+import { PeerActivityLines } from "./PeerActivityLines";
 import { ThreadComposer } from "./ThreadComposer";
+import { ThreadParticipants } from "./ThreadParticipants";
 import { transcriptMarkup, unsentMessages } from "./transcriptMarkup";
 import { useReadAcknowledgement } from "./useReadAcknowledgement";
 import { useTranscript } from "./useTranscript";
@@ -127,6 +132,8 @@ export function DiscussionThread({
   );
 
   const [actionFailure, setActionFailure] = useState<string | null>(null);
+  // What an action on another person's message did that is not a failure (e.g. kept as a follow-up).
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
   const reportReadingFailure = useCallback((message: string) => {
     setActionFailure(message);
   }, []);
@@ -169,6 +176,7 @@ export function DiscussionThread({
   if (stateFor !== selectedId) {
     setStateFor(selectedId);
     setActionFailure(null);
+    setActionNotice(null);
     setRenaming(null);
     setEditing(false);
     setDeleting(false);
@@ -208,8 +216,10 @@ export function DiscussionThread({
   }, [title, onTitle]);
 
   // The messages keep their identity across a reading that found no change, so the transcript is
-  // rendered again only when a message did, or when a new day changes what "today" means.
+  // rendered again only when a message did.
   const messages = transcript?.messages;
+  const sharing = useSharing(specificationId).sharing;
+  const replica = sharing?.replica ?? null;
   const proposals = useTranscriptSuggestions(
     selectedId,
     messages ?? noMessages,
@@ -224,17 +234,29 @@ export function DiscussionThread({
           },
         },
   );
-  const now = useMinuteClock();
-  const day = startOfLocalDay(now.getTime());
+  // People, avatars and person colours appear only in a specification that is shared or joined (REQ-113.6).
+  const shared = sharing !== null && isCollaborating(sharing.share, replica);
+  const ownPin = useOwnKeyPin();
+  const participants = useMemo(
+    () => (!shared || messages === undefined ? [] : transcriptParticipants(messages)),
+    [shared, messages],
+  );
+  const workLines = work?.work;
+  const reasoning = work?.reasoning;
+  const waiting = work?.waiting ?? null;
   const content = useMemo(
     () =>
       selectedId === null || messages === undefined || messages.length === 0
         ? null
         : {
             document: transcriptKey(selectedId),
-            markup: transcriptMarkup(messages, new Date(day), work?.work, proposals.messageSpans),
+            markup: transcriptMarkup(messages, workLines, proposals.messageSpans, shared, {
+              waiting: waiting === null ? null : { elapsed: waiting.elapsed },
+              reasoning,
+              ownPin,
+            }),
           },
-    [selectedId, messages, day, work?.work, proposals.messageSpans],
+    [selectedId, messages, workLines, reasoning, waiting, proposals.messageSpans, shared, ownPin],
   );
   // The person's own messages the host refused, each offered again under the transcript.
   const unsent = useMemo(() => (messages === undefined ? [] : unsentMessages(messages)), [messages]);
@@ -262,9 +284,11 @@ export function DiscussionThread({
     },
   });
 
-  // A link in a message to another document of the specification.
+  // A link in a message to another document of the specification; a `#` reference chip also names
+  // its heading, which the reader then scrolls to (SPEC-018 REQ-121.3).
+  const { revealHeading } = controls;
   const openLink = useCallback(
-    (path: string) => {
+    (path: string, fragment: string | null) => {
       if (specificationId === null) return;
       if (onOpenDocument === undefined) {
         setActionFailure(`Documents open in the main window. Follow this link there: ${path}`);
@@ -274,6 +298,7 @@ export function DiscussionThread({
         (entries) => {
           if (entries.some((entry) => entry.relative_path === path)) {
             onOpenDocument(specificationId, path);
+            if (fragment !== null) revealHeading({ specificationId, path }, fragment);
           } else {
             setActionFailure(
               `The link points to ${path}, which is not a document of this specification. Check the link in the message.`,
@@ -285,7 +310,7 @@ export function DiscussionThread({
         },
       );
     },
-    [specificationId, onOpenDocument],
+    [specificationId, onOpenDocument, revealHeading],
   );
   // File authority belongs to the discussion owner, including project discussions.
   const openCitation = useCallback(
@@ -317,6 +342,16 @@ export function DiscussionThread({
     [discussions.owner, onOpenDocument],
   );
   const noReveal = useCallback(() => undefined, []);
+  // Copy on a message copies its text as its author wrote it; the surface writes the clipboard.
+  const copyMessage = useCallback(
+    (messageId: string) => {
+      const copied = messages?.find((message) => message.id === messageId);
+      return copied === undefined
+        ? Promise.reject(new Error("the message is no longer in this discussion"))
+        : messageText(copied.body);
+    },
+    [messages],
+  );
 
   if (selectedId === null) {
     return (
@@ -378,18 +413,10 @@ export function DiscussionThread({
 
   const copyDiscussion = () => {
     setActionFailure(null);
-    exportDiscussion(selectedId)
-      .then((markdown) => navigator.clipboard.writeText(markdown))
-      .then(() => {
-        setCopied(true);
-      })
-      .catch((error: unknown) => {
-        setActionFailure(
-          error instanceof Error && error.name === "NotAllowedError"
-            ? "The clipboard could not accept this discussion."
-            : `The discussion could not be copied: ${describeFailure(error)}`,
-        );
-      });
+    void copyFrameText("discussion", exportDiscussion(selectedId)).then((failure) => {
+      if (failure === null) setCopied(true);
+      else setActionFailure(failure);
+    });
   };
 
   const openInWindow = () => {
@@ -448,7 +475,7 @@ export function DiscussionThread({
           },
         ]
       : []),
-    ...(discussions.canDelete
+    ...(conversation?.may_delete === true
       ? [
           {
             label: "Delete…",
@@ -482,6 +509,11 @@ export function DiscussionThread({
     >
       <ThreadBar
         panel={panel}
+        participants={
+          shared && participants.length > 0 ? (
+            <ThreadParticipants participants={participants} specificationId={specificationId} />
+          ) : undefined
+        }
         title={
           renaming !== null ? (
             <form
@@ -521,6 +553,11 @@ export function DiscussionThread({
             </form>
           ) : (
             <>
+              {conversation?.visibility === "OnlyMe" && (
+                <span className="discussion-lock" role="img" aria-label={onlyYouCanSee} title={onlyYouCanSee}>
+                  <Icon name="private" size={12} />
+                </span>
+              )}
               <Title
                 ref={titleElement}
                 tabIndex={-1}
@@ -592,7 +629,7 @@ export function DiscussionThread({
           }
         />
       )}
-      {(state.failure !== null || actionFailure !== null) && (
+      {(state.failure !== null || actionFailure !== null || actionNotice !== null) && (
         <div className="discussion-thread-notices">
           {state.failure !== null && (
             <InlineNotice title="Couldn’t load the discussion">{state.failure}</InlineNotice>
@@ -604,6 +641,16 @@ export function DiscussionThread({
               }}
             >
               {actionFailure}
+            </InlineNotice>
+          )}
+          {actionNotice !== null && (
+            <InlineNotice
+              severity="information"
+              onDismiss={() => {
+                setActionNotice(null);
+              }}
+            >
+              {actionNotice}
             </InlineNotice>
           )}
         </div>
@@ -636,6 +683,7 @@ export function DiscussionThread({
           onRevealed={noReveal}
           onOpenDocument={openLink}
           onOpenFileCitation={openCitation}
+          onCopyMessage={copyMessage}
           onEscape={panel?.onBack}
           onFindTarget={setFindTarget}
           startAt="end"
@@ -643,6 +691,20 @@ export function DiscussionThread({
           onEndInView={setEndVisible}
         />
       </div>
+      {shared && (
+        <PeerActivityLines specificationId={specificationId} conversationId={selectedId} sharing={sharing} />
+      )}
+      {transcript !== null && (
+        <AgentRequestActions
+          messages={transcript.messages}
+          steerableAfter={transcript.snapshot.steerable_after_ordinal}
+          onChanged={state.reload}
+          onOutcome={(outcome) => {
+            setActionFailure(outcome.failure);
+            setActionNotice(outcome.notice);
+          }}
+        />
+      )}
       {unsent.length > 0 && (
         <ul className="discussion-unsent" aria-label="Messages not sent">
           {unsent.map((message) => (
@@ -667,7 +729,13 @@ export function DiscussionThread({
       )}
       <CreationProposals conversationId={selectedId} presentation={presentation} />
       {proposals.footer}
-      <ThreadComposer conversationId={selectedId} presentation={presentation} onPosted={state.reload} />
+      <ThreadComposer
+        conversationId={selectedId}
+        presentation={presentation}
+        onPosted={state.reload}
+        transcript={messages}
+        sharing={sharing}
+      />
       {editing && editable !== undefined && (
         <EditMessageDialog
           message={editable}

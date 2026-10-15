@@ -2,6 +2,7 @@
 //! Sessions listen on loopback with an in-memory device identity; commands are given to the
 //! authority as the transport would after authenticating a member.
 use super::*;
+use crate::collaboration::presence::PersonActivity;
 use crate::collaboration::protocol::command::{
     CommandEnvelope, CommandKind, Receipt, ReceiptState,
 };
@@ -11,7 +12,9 @@ use crate::collaboration::protocol::hello::ProtocolVersion;
 use crate::collaboration::protocol::scalar::{Sequence, Sha256Digest};
 use crate::collaboration::share::{MemberIdentity, SessionAuthority};
 use crate::collaboration::test_fixture::record_digest;
-use crate::conversations::DiscussionOwner;
+use crate::conversations::{
+    DiscussionAudience, DiscussionComposerMode, DiscussionOwner, DiscussionVisibility,
+};
 use serde_json::json;
 use std::path::PathBuf;
 
@@ -53,6 +56,25 @@ impl Fixture {
                 &DiscussionOwner::specification(&self.specification_id),
                 &uuid::Uuid::new_v4().to_string(),
             )
+            .unwrap();
+        let draft = app.save_draft(&draft.id, draft.revision, "", body).unwrap();
+        app.submit_message(&draft.id, draft.revision, &uuid::Uuid::new_v4().to_string())
+            .unwrap()
+            .conversation_id
+    }
+
+    /// Posts a new owner-only specification discussion ("Only me") as the host; returns its
+    /// identity. The specification must be shared.
+    fn post_private_discussion(&self, body: &str) -> String {
+        let app = self.app();
+        let draft = app
+            .start_chat_draft(
+                &DiscussionOwner::specification(&self.specification_id),
+                &uuid::Uuid::new_v4().to_string(),
+            )
+            .unwrap();
+        let draft = app
+            .set_draft_visibility(&draft.id, DiscussionVisibility::OnlyMe)
             .unwrap();
         let draft = app.save_draft(&draft.id, draft.revision, "", body).unwrap();
         app.submit_message(&draft.id, draft.revision, &uuid::Uuid::new_v4().to_string())
@@ -230,6 +252,215 @@ fn existing_discussions_stay_private_unless_included() {
             KnownEventKind::DiscussionCreated,
             KnownEventKind::MessagePosted
         ]
+    );
+}
+
+/// A discussion started with a title its draft names (an Edit request, "Fix Mermaid diagram")
+/// carries that title to the session; one started without a title stays provisional (no title),
+/// so each guest names it from its first message as the host does.
+#[test]
+fn a_chosen_discussion_title_is_disclosed_and_a_provisional_one_is_not() {
+    let fixture = Fixture::new();
+    fixture.share(false);
+    let share = fixture.active();
+    let app = fixture.app();
+    let draft = app
+        .start_chat_draft(
+            &DiscussionOwner::specification(&fixture.specification_id),
+            &new_id(),
+        )
+        .unwrap();
+    let draft = app
+        .save_draft(
+            &draft.id,
+            draft.revision,
+            "Reword the bullet list",
+            "Reword the first bullet item.",
+        )
+        .unwrap();
+    let titled = app
+        .submit_message(&draft.id, draft.revision, &new_id())
+        .unwrap()
+        .conversation_id;
+    let untitled = fixture.post_discussion("Is the scope right?");
+    share.disclose(&app.core, false).unwrap();
+    let created: Vec<_> = fixture
+        .records()
+        .into_iter()
+        .filter(|record| record.kind == EventKind::Known(KnownEventKind::DiscussionCreated))
+        .map(|record| {
+            (
+                record.body["conversation"].as_str().unwrap().to_owned(),
+                record.body.get("title").cloned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        created,
+        [
+            (titled.to_lowercase(), Some(json!("Reword the bullet list"))),
+            (untitled.to_lowercase(), None),
+        ]
+    );
+    assert!(!fixture.kinds().contains(&KnownEventKind::DiscussionRenamed));
+}
+
+/// SCN-350: an owner-only discussion, its messages and its agent's answer reach no peer: no
+/// record names it and the session's records do not grow, so no count of it can be derived
+/// either. A discussion visible to everyone started next is disclosed as before.
+#[test]
+fn an_only_me_discussion_and_its_answer_never_reach_the_session() {
+    let fixture = Fixture::new();
+    fixture.share(false);
+    let share = fixture.active();
+    let private = fixture.post_private_discussion("Only for me: is the scope right?");
+    let answer = new_id();
+    {
+        let state = fixture.app().writer().unwrap();
+        let transaction = state.store.connection.unchecked_transaction().unwrap();
+        crate::conversations::append_agent_message(
+            &transaction,
+            &private,
+            &answer,
+            "Private answer",
+            "codex:fixture",
+        )
+        .unwrap();
+        transaction.commit().unwrap();
+        crate::conversations::publish_changed(&state, &private).unwrap();
+    }
+    share.disclose(&fixture.app().core, true).unwrap();
+    let records = fixture.records();
+    assert_eq!(
+        kinds(&records),
+        [
+            KnownEventKind::Genesis,
+            KnownEventKind::SourceRevisionPublished
+        ]
+    );
+    let wire = serde_json::to_string(&records).unwrap();
+    for hidden in [
+        private.to_lowercase().as_str(),
+        answer.as_str(),
+        "Only for me",
+        "Private answer",
+    ] {
+        assert!(!wire.contains(hidden), "{hidden} reached the session");
+    }
+    // The owner still sees it, marked as owner-only.
+    let listed = fixture
+        .app()
+        .list_conversations(&fixture.specification_id, 0)
+        .unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].visibility, DiscussionVisibility::OnlyMe);
+
+    let shared = fixture.post_discussion("For everyone");
+    share.disclose(&fixture.app().core, false).unwrap();
+    let records = fixture.records();
+    assert_eq!(
+        kinds(&records)[2..],
+        [
+            KnownEventKind::DiscussionCreated,
+            KnownEventKind::MessagePosted
+        ]
+    );
+    assert_eq!(records[2].body["conversation"], shared.to_lowercase());
+}
+
+/// REQ-116.1, .2, .6: the choice is offered only for a new discussion of a shared specification,
+/// "Only me" starts with your agent tagged (Ask) and "Everyone" plain, and a posted discussion
+/// keeps its visibility.
+#[test]
+fn only_a_new_discussion_of_a_shared_specification_chooses_its_visibility() {
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    let owner = DiscussionOwner::specification(&fixture.specification_id);
+    let solo = app.start_chat_draft(&owner, &new_id()).unwrap();
+    assert!(
+        !app.composer_state_for_draft(&solo.id)
+            .unwrap()
+            .offers_visibility_choice
+    );
+    assert!(matches!(
+        app.set_draft_visibility(&solo.id, DiscussionVisibility::OnlyMe),
+        Err(WorkbenchError::InvalidInput(_))
+    ));
+
+    fixture.share(false);
+    let draft = app.start_chat_draft(&owner, &new_id()).unwrap();
+    assert_eq!(draft.visibility, DiscussionVisibility::Everyone);
+    assert_eq!(
+        draft.composer_preferences.mode,
+        DiscussionComposerMode::Comment
+    );
+    let state = app.composer_state_for_draft(&draft.id).unwrap();
+    assert!(state.offers_visibility_choice);
+    assert_eq!(state.audience, DiscussionAudience::Shared);
+    let private = app
+        .set_draft_visibility(&draft.id, DiscussionVisibility::OnlyMe)
+        .unwrap();
+    assert_eq!(
+        private.composer_preferences.mode,
+        DiscussionComposerMode::Ask
+    );
+    // The choice survives the first save, which makes the draft durable.
+    let saved = app
+        .save_draft(&private.id, private.revision, "", "Just me")
+        .unwrap();
+    assert_eq!(saved.visibility, DiscussionVisibility::OnlyMe);
+    let back = app
+        .set_draft_visibility(&saved.id, DiscussionVisibility::Everyone)
+        .unwrap();
+    assert_eq!(
+        back.composer_preferences.mode,
+        DiscussionComposerMode::Comment
+    );
+    let again = app
+        .set_draft_visibility(&back.id, DiscussionVisibility::OnlyMe)
+        .unwrap();
+    assert_eq!(
+        app.read_draft(&again.id).unwrap().visibility,
+        DiscussionVisibility::OnlyMe
+    );
+    let posted = app
+        .submit_message(&again.id, again.revision, &new_id())
+        .unwrap();
+    let state = app.composer_state(&posted.conversation_id).unwrap();
+    // The host may Ask and Edit in its own owner-only discussion (D11).
+    assert_eq!(state.agent_mode_unavailable, None);
+    assert!(!state.offers_visibility_choice);
+    assert_eq!(state.audience, DiscussionAudience::Solo);
+    assert!(matches!(
+        app.set_draft_visibility(&again.id, DiscussionVisibility::Everyone),
+        Err(WorkbenchError::Conflict(_))
+    ));
+}
+
+/// REQ-116.6: sharing again keeps an owner-only discussion private even when the share includes
+/// existing discussions; the others are included as chosen.
+#[test]
+fn sharing_with_existing_discussions_keeps_only_me_discussions_private() {
+    let fixture = Fixture::new();
+    fixture.share(false);
+    let private = fixture.post_private_discussion("Kept to myself");
+    let everyone = fixture.post_discussion("For the next session");
+    fixture
+        .app()
+        .stop_sharing(&fixture.specification_id)
+        .unwrap();
+    fixture.share(true);
+    let records = fixture.records();
+    let created: Vec<_> = records
+        .iter()
+        .filter(|record| record.kind == EventKind::Known(KnownEventKind::DiscussionCreated))
+        .map(|record| record.body["conversation"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(created, [everyone.to_lowercase()]);
+    assert!(
+        !serde_json::to_string(&records)
+            .unwrap()
+            .contains(&private.to_lowercase())
     );
 }
 
@@ -1028,4 +1259,375 @@ fn a_shared_specification_carries_the_hosts_code_context() {
         .stop_sharing(&fixture.specification_id)
         .unwrap();
     assert_eq!(context(), None);
+}
+
+/// SCN-355: an idle share's runtime reads nothing from SQLite, and a presence change is
+/// announced (as `PresenceChanged`) from memory alone.
+#[test]
+fn an_idle_share_and_its_presence_changes_read_nothing_from_the_store() {
+    let fixture = Fixture::new();
+    fixture.share(false);
+    let core = &fixture.app().core;
+    // The runtime's first ticks check once for decisions made before the share started.
+    std::thread::sleep(Duration::from_millis(500));
+    let before = core.store_accesses();
+    // Ten runtime ticks.
+    std::thread::sleep(Duration::from_millis(1000));
+    assert_eq!(core.store_accesses(), before);
+
+    let cursor = core.changes().latest_sequence();
+    fixture.active().host.set_presence(Some("README.md".into()));
+    assert!(core.changes().notices_after(cursor).iter().any(|notice| {
+        matches!(&notice.kind, ChangeKind::PresenceChanged { specification_id, .. }
+            if specification_id == &fixture.specification_id)
+    }));
+    assert_eq!(core.store_accesses(), before);
+}
+
+/// REQ-118.3 (SPEC-018 T2): the host's open file is a presence change only: it publishes
+/// `PresenceChanged` with the version `presence_status` then reports, never `ShareChanged`, and
+/// both read nothing from the store. Stopping the share ends its presence.
+#[test]
+fn the_hosts_open_file_publishes_presence_changed_and_no_share_changed() {
+    let fixture = Fixture::new();
+    fixture.share(false);
+    let app = fixture.app();
+    let core = &app.core;
+    let specification_id = &fixture.specification_id;
+    let pin = core.shares.device(app).unwrap().identity.pin();
+    // The runtime's first ticks check once for decisions made before the share started.
+    std::thread::sleep(Duration::from_millis(500));
+    let cursor = core.changes().latest_sequence();
+    let before = core.store_accesses();
+
+    app.set_host_open_file(specification_id, Some("README.md".into()))
+        .unwrap();
+    let status = app.presence_status(specification_id).unwrap();
+    assert_eq!(core.store_accesses(), before);
+    assert_eq!(
+        status.people,
+        vec![PresencePerson {
+            pin,
+            is_self: true,
+            is_host: true,
+            open_file: Some("README.md".into()),
+            repository: None,
+            activity: None,
+            typing: None,
+        }]
+    );
+    // Three runtime ticks.
+    std::thread::sleep(Duration::from_millis(300));
+    let kinds: Vec<ChangeKind> = core
+        .changes()
+        .notices_after(cursor)
+        .into_iter()
+        .map(|notice| notice.kind)
+        .collect();
+    assert_eq!(
+        kinds,
+        vec![ChangeKind::PresenceChanged {
+            specification_id: specification_id.clone(),
+            version: status.version,
+        }]
+    );
+
+    let cursor = core.changes().latest_sequence();
+    app.stop_sharing(specification_id).unwrap();
+    assert_eq!(app.presence_status(specification_id), None);
+    assert!(core.changes().notices_after(cursor).iter().any(|notice| {
+        matches!(&notice.kind, ChangeKind::PresenceChanged { specification_id: changed, .. }
+            if changed == specification_id)
+    }));
+}
+
+/// REQ-111.8: the pending join requests are counted per hosted specification from the session
+/// in memory, without a store read.
+#[test]
+fn pending_join_counts_come_from_the_hosted_sessions() {
+    use crate::collaboration::guest::{self, JoinRequest, JoinTarget, JoinTimings};
+    use crate::collaboration::test_fixture::Installation;
+    use crate::collaboration::trust::KnownHosts;
+    use std::sync::atomic::AtomicBool;
+
+    let fixture = Fixture::new();
+    fixture.share(false);
+    let app = fixture.app();
+    assert_eq!(app.pending_join_counts(), Vec::new());
+    let share = fixture.active();
+    let invitation = share.host.invite(wall_clock_ms()).unwrap();
+    let guest = Arc::new(Installation::new());
+    let identity = Arc::new(DeviceIdentity::ephemeral());
+    let pin = identity.pin();
+    let joining = {
+        let (guest, identity) = (Arc::clone(&guest), Arc::clone(&identity));
+        std::thread::spawn(move || {
+            let known_hosts = Mutex::new(KnownHosts::new());
+            let name = DisplayName::new("Ana").unwrap();
+            // Declined below: the guest is never a member.
+            let _outcome = guest::join(
+                &guest,
+                JoinRequest {
+                    identity: &identity,
+                    name: &name,
+                    target: &JoinTarget::Invitation(invitation),
+                    timings: JoinTimings::default(),
+                },
+                &known_hosts,
+                &mut |_code| {},
+                &AtomicBool::new(false),
+            );
+        })
+    };
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let request = loop {
+        if let Some(pending) = share
+            .host
+            .pending()
+            .into_iter()
+            .find(|pending| pending.pin == pin)
+        {
+            break pending.id;
+        }
+        assert!(std::time::Instant::now() < deadline, "no pending request");
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    let before = app.core.store_accesses();
+    assert_eq!(
+        app.pending_join_counts(),
+        vec![PendingJoinCount {
+            specification_id: fixture.specification_id.clone(),
+            pending: 1,
+        }]
+    );
+    assert_eq!(app.core.store_accesses(), before);
+    app.decline_share_request(&fixture.specification_id, request.number())
+        .unwrap();
+    assert_eq!(app.pending_join_counts(), Vec::new());
+    joining.join().unwrap();
+}
+
+/// A host rejection changes no file and its notices may be deduplicated; the review decision
+/// path signals the share, whose runtime then discloses the rejection on its own.
+#[test]
+fn the_runtime_discloses_a_rejection_after_the_decision_signal() {
+    let fixture = Fixture::new();
+    let conversation = fixture.post_discussion("Plan");
+    fixture.share(true);
+    let app = fixture.app();
+    app.set_share_options(&fixture.specification_id, None, Some(false))
+        .unwrap();
+    let editor = fixture.member(MemberRole::Editor);
+    let edit = fixture.agent_edit(&conversation, &[("README.md", b"# Shared\n", "# Ana\n")]);
+    assert_eq!(outcome(&fixture.run(&editor, &edit)), "awaiting_review");
+    let proposal = proposal_of(&edit);
+    let summary = app.read_proposal(&proposal).unwrap().summary;
+    app.reject_proposal(&proposal, &summary.group_digest, &summary.base_revision)
+        .unwrap();
+    assert!(crate::test_support::wait_until(
+        Duration::from_secs(5),
+        || {
+            fixture.records().iter().any(|record| {
+                record.kind == EventKind::Known(KnownEventKind::ProposalRejected)
+                    && record.body["proposal"] == proposal.as_str()
+            })
+        }
+    ));
+}
+
+/// SCN-343 (REQ-114.4): a new message starts with your agent tagged (Ask) while the specification
+/// is not shared, and plain while it is shared.
+#[test]
+fn a_new_message_starts_tagged_alone_and_plain_while_shared() {
+    use crate::conversations::DiscussionComposerMode;
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    let mode = || {
+        app.start_chat_draft(
+            &DiscussionOwner::specification(&fixture.specification_id),
+            &new_id(),
+        )
+        .unwrap()
+        .composer_preferences
+        .mode
+    };
+    assert_eq!(mode(), DiscussionComposerMode::Ask);
+    fixture.share(false);
+    assert_eq!(mode(), DiscussionComposerMode::Comment);
+    app.stop_sharing(&fixture.specification_id).unwrap();
+    assert_eq!(mode(), DiscussionComposerMode::Ask);
+}
+
+/// Writes a run snapshot with `status` for `conversation` and publishes it as a run commit does.
+fn commit_run(app: &Workbench, run_id: &str, conversation: &str, status: &str) {
+    let state = app.core.writer().unwrap();
+    state
+        .store
+        .connection
+        .execute(
+            "INSERT INTO agent_runs(id,conversation_id,snapshot) VALUES(?1,?2,?3)
+             ON CONFLICT(id) DO UPDATE SET snapshot=excluded.snapshot",
+            rusqlite::params![
+                run_id,
+                conversation,
+                json!({ "status": status }).to_string()
+            ],
+        )
+        .unwrap();
+    crate::agent::publish_run(&state, run_id).unwrap();
+}
+
+fn host_activity(app: &Workbench, specification_id: &str) -> Option<PersonActivity> {
+    app.presence_status(specification_id).unwrap().people[0]
+        .activity
+        .clone()
+}
+
+/// SCN-352 source and REQ-117.4 (SPEC-018 T8): the host's agent turn in a disclosed discussion is
+/// its presence activity from the run lifecycle, with Q4's waiting state, until it ends; a turn
+/// in a discussion the share does not disclose is never shown; a share that starts while a turn
+/// runs is seeded from the store.
+#[test]
+fn the_hosts_agent_turn_is_activity_only_in_a_disclosed_discussion() {
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    let specification_id = &fixture.specification_id;
+    let private = fixture.post_discussion("Private note");
+    fixture.share(false);
+    let shared = fixture.post_discussion("Shared from now on");
+    fixture.active().disclose(&app.core, false).unwrap();
+
+    commit_run(app, "run-private", &private, "Running");
+    assert_eq!(host_activity(app, specification_id), None);
+
+    commit_run(app, "run-shared", &shared, "Preparing");
+    let activity = host_activity(app, specification_id).unwrap();
+    assert_eq!(activity.discussion, shared.to_ascii_lowercase());
+    assert!(!activity.waiting_for_owner);
+    commit_run(app, "run-shared", &shared, "WaitingForAnswers");
+    assert!(
+        host_activity(app, specification_id)
+            .unwrap()
+            .waiting_for_owner
+    );
+    commit_run(app, "run-shared", &shared, "Completed");
+    assert_eq!(host_activity(app, specification_id), None);
+    commit_run(app, "run-private", &private, "Completed");
+
+    // Seeded when a share starts while a turn runs.
+    commit_run(app, "run-later", &shared, "Running");
+    app.stop_sharing(specification_id).unwrap();
+    fixture.share(true);
+    let seeded = host_activity(app, specification_id).unwrap();
+    assert_eq!(seeded.discussion, shared.to_ascii_lowercase());
+}
+
+/// SCN-357 source: typing names only a disclosed discussion; a private one reports nothing.
+#[test]
+fn the_host_types_only_in_a_disclosed_discussion() {
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    let specification_id = &fixture.specification_id;
+    let private = fixture.post_discussion("Private note");
+    fixture.share(false);
+    let shared = fixture.post_discussion("Shared from now on");
+    fixture.active().disclose(&app.core, false).unwrap();
+    let typing = || {
+        app.presence_status(specification_id).unwrap().people[0]
+            .typing
+            .clone()
+    };
+
+    app.set_typing(specification_id, Some(private.clone()))
+        .unwrap();
+    assert_eq!(typing(), None);
+    app.set_typing(specification_id, Some(shared.clone()))
+        .unwrap();
+    assert_eq!(typing().unwrap().discussion, shared.to_ascii_lowercase());
+    app.set_typing(specification_id, None).unwrap();
+    assert_eq!(typing(), None);
+}
+
+/// SPEC-018 REQ-115.1, T9: the host refuses a message for an agent its owner has not introduced
+/// in that discussion, records whose agent a message asks without changing its durable record,
+/// and accepts an outcome only from the agent's owner.
+#[test]
+fn the_host_checks_introductions_and_takes_outcomes_only_from_the_owner() {
+    let fixture = Fixture::new();
+    fixture.share(false);
+    let ana = fixture.member(MemberRole::Commenter);
+    let mut bo = fixture.member(MemberRole::Commenter);
+    bo.label = "Bo".into();
+    let conversation = new_id();
+    let addressed = |owner: &KeyPin| json!({"action": "Ask", "agent_owner": owner.to_string()});
+    let created = fixture.run(
+        &ana,
+        &fixture.command(
+            CommandKind::CreateDiscussion,
+            json!({"conversation": conversation, "space": "Specification", "scope": "Global",
+                   "message": new_id(), "body": "@Bo's agent?", "addressed": addressed(&bo.pin)}),
+        ),
+    );
+    assert_eq!(failure(&created), Some(ErrorCategory::AgentNotIntroduced));
+    let introduced = new_id();
+    let created = fixture.run(
+        &ana,
+        &fixture.command(
+            CommandKind::CreateDiscussion,
+            json!({"conversation": conversation, "space": "Specification", "scope": "Global",
+                   "message": introduced, "body": "Asking my agent", "addressed": addressed(&ana.pin)}),
+        ),
+    );
+    assert_eq!(created.state, ReceiptState::Committed, "{created:?}");
+    let records = fixture.records();
+    let posted = records.last().unwrap();
+    assert!(
+        !posted.body.contains_key("addressed"),
+        "the durable record is unchanged"
+    );
+    let notes = fixture.active().authority.agent_notes(&records);
+    assert_eq!(notes.len(), 1);
+    assert_eq!(
+        notes[0].addressed.as_ref().unwrap().agent_owner,
+        ana.pin.to_string()
+    );
+
+    let request = new_id();
+    let post = fixture.command(
+        CommandKind::PostMessage,
+        json!({"conversation": conversation, "message": request, "body": "Why?",
+               "addressed": addressed(&ana.pin)}),
+    );
+    assert_eq!(fixture.run(&bo, &post).state, ReceiptState::Committed);
+    let report = |outcome: &str| {
+        fixture.command(
+            CommandKind::ReportAgentOutcome,
+            json!({"message": request, "outcome": outcome}),
+        )
+    };
+    assert_eq!(
+        failure(&fixture.run(&bo, &report("Approved"))),
+        Some(ErrorCategory::RoleDenied)
+    );
+    assert_eq!(
+        fixture.run(&ana, &report("Declined")).state,
+        ReceiptState::Committed
+    );
+    let messages = fixture.app().list_messages(&conversation, 0).unwrap();
+    let state = messages
+        .iter()
+        .find(|message| message.id == request)
+        .and_then(|message| message.agent_request.clone())
+        .unwrap();
+    assert_eq!(state.agent_owner.label, "Ana");
+    assert_eq!(
+        state.state,
+        crate::conversations::AgentRequestState::Declined
+    );
+    let outcomes = fixture.active().authority.agent_outcomes();
+    assert_eq!(outcomes.len(), 1);
+    assert_eq!(
+        outcomes[0].outcome.as_ref().unwrap().agent_owner,
+        ana.pin.to_string()
+    );
 }

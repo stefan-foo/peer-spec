@@ -71,6 +71,8 @@ impl From<SubmitRequest> for core::SubmitRequest {
             mode: v.mode.into(),
             choice: v.choice.map(Into::into),
             refinement_id: v.refinement_id,
+            // Requests for another person's agent are not offered on macOS yet (SPEC-018 T9).
+            request_for: None,
         }
     }
 }

@@ -43,6 +43,8 @@ wire_names! {
         AcceptProposalBlock,
         Restore,
         ChangeRole,
+        /// An agent owner's outcome of a request or a steer (`agent-requests` only).
+        ReportAgentOutcome,
         RevokeMember,
         StopSharing,
     }

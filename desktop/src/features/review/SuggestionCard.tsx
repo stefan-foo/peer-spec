@@ -2,10 +2,12 @@ import { type ReactElement, useEffect, useRef } from "react";
 
 import { Button, InlineNotice } from "../../components";
 import type { ProposalDetail, ProposalRow } from "../../generated/bindings";
+import { ChangeCard } from "./ChangeCard";
 import { passageId, suggestionRecord } from "./inlineReviewModel";
 import { useReviewNavigation } from "./ReviewNavigation";
 import {
   canOfferRevert,
+  isDecided,
   proposalStateLabel,
   sourceNotes,
   statusLabels,
@@ -53,7 +55,12 @@ export function SuggestionNotices({
   );
 }
 
-/** One-line publication record: review happens in the document or the retained exact-source dialog. */
+/**
+ * An outstanding suggestion is a change card (SPEC-018 REQ-120): file, first changed lines and
+ * Accept, Reject and Open in review. A decided one stays a one-line publication record. Review
+ * happens in the document or the retained exact-source dialog. Whether the person may decide comes
+ * from the core (`ProposalPresentation.may_decide`).
+ */
 export function SuggestionCard({
   row,
   view,
@@ -87,6 +94,16 @@ export function SuggestionCard({
     firstFile !== undefined && "Placed" in firstFile.placement
       ? firstFile.placement.Placed.passages[0]
       : undefined;
+  const showInDocument =
+    navigation?.canOpenDocument === true && firstFile !== undefined && firstPassage !== undefined
+      ? () => {
+          navigation.show(
+            row.specification_id,
+            firstFile.relative_path,
+            passageId(id, firstFile.relative_path, firstPassage.block_id),
+          );
+        }
+      : null;
   const failure = view.failure?.proposalId === id ? view.failure.message : null;
   return (
     <section
@@ -95,36 +112,41 @@ export function SuggestionCard({
       className="proposal-card"
       aria-label={`${suggestionTitle(row.status)}, ${statusLabels[row.status]}`}
     >
-      <div className="proposal-record">
-        <span className="proposal-record-text">
-          {presentation === undefined ? suggestionTitle(row.status) : suggestionRecord(presentation.detail)}
-        </span>
-        <span className="proposal-secondary">{proposalStateLabel(row)}</span>
-        {firstFile !== undefined && firstPassage !== undefined && navigation?.canOpenDocument === true && (
-          <Button
-            variant="borderless"
-            disabled={view.deciding !== null}
-            onClick={() => {
-              navigation.show(
-                row.specification_id,
-                firstFile.relative_path,
-                passageId(id, firstFile.relative_path, firstPassage.block_id),
-              );
-            }}
-          >
-            Show in document
-          </Button>
-        )}
-        <Button
-          variant="borderless"
-          onClick={() => {
+      {presentation !== undefined && !isDecided(presentation) ? (
+        <ChangeCard
+          presentation={presentation}
+          review={review}
+          busy={view.deciding !== null}
+          acceptUnavailable={view.acceptUnavailable.get(id) ?? null}
+          onShowInDocument={showInDocument}
+          onOpenInReview={() => {
             onFullReview(id);
           }}
-        >
-          Review exact source
-        </Button>
-        {canOfferRevert(row) && <RevertButton summary={row} review={review} busy={view.deciding !== null} />}
-      </div>
+        />
+      ) : (
+        <div className="proposal-record">
+          <span className="proposal-record-text">
+            {presentation === undefined ? suggestionTitle(row.status) : suggestionRecord(presentation.detail)}
+          </span>
+          <span className="proposal-secondary">{proposalStateLabel(row)}</span>
+          {showInDocument !== null && (
+            <Button variant="borderless" disabled={view.deciding !== null} onClick={showInDocument}>
+              Show in document
+            </Button>
+          )}
+          <Button
+            variant="borderless"
+            onClick={() => {
+              onFullReview(id);
+            }}
+          >
+            Review exact source
+          </Button>
+          {canOfferRevert(row) && (
+            <RevertButton summary={row} review={review} busy={view.deciding !== null} />
+          )}
+        </div>
+      )}
       {presentation?.may_contain_rejected != null && (
         <p className="proposal-caption">May still contain changes from the rejected suggestion</p>
       )}

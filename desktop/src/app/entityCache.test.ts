@@ -24,6 +24,35 @@ describe("a share change", () => {
   });
 });
 
+describe("a presence change", () => {
+  it("makes only the presence of that specification stale, not its sharing", () => {
+    const cache = new EntityCache();
+    const presence = vi.fn();
+    const sharing = vi.fn();
+    const other = vi.fn();
+    cache.subscribe(entityKeys.presence("s1"), presence);
+    cache.subscribe(entityKeys.sharing("s1"), sharing);
+    cache.subscribe(entityKeys.presence("s2"), other);
+    cache.apply([notice({ PresenceChanged: { specification_id: "s1", version: 4 } })]);
+    expect(presence).toHaveBeenCalledOnce();
+    expect(sharing).not.toHaveBeenCalled();
+    expect(other).not.toHaveBeenCalled();
+  });
+
+  it("leaves the window's join requests alone, which every share change marks once per batch", () => {
+    const cache = new EntityCache();
+    const requests = vi.fn();
+    cache.subscribe(entityKeys.joinRequests, requests);
+    cache.apply([notice({ PresenceChanged: { specification_id: "s1", version: 5 } })]);
+    expect(requests).not.toHaveBeenCalled();
+    cache.apply([
+      notice({ ShareChanged: { specification_id: "s1" } }),
+      notice({ ShareChanged: { specification_id: "s2" } }),
+    ]);
+    expect(requests).toHaveBeenCalledOnce();
+  });
+});
+
 describe("EntityCache", () => {
   it("refreshes only the changed specification's document list, coalescing a notice batch", () => {
     const cache = new EntityCache();

@@ -118,7 +118,7 @@ impl FollowUpMode {
         }
     }
 
-    fn intent(self) -> AgentActionIntent {
+    pub(super) fn intent(self) -> AgentActionIntent {
         match self {
             Self::Ask => AgentActionIntent::Answer,
             Self::Agent => AgentActionIntent::RequestEdit,
@@ -129,6 +129,17 @@ impl FollowUpMode {
         match self {
             Self::Ask => "Ask",
             Self::Agent => "Agent",
+        }
+    }
+
+    /// The stored mode; a value outside the schema is an error, never a default.
+    pub(super) fn from_stored(value: &str) -> Result<Self, WorkbenchError> {
+        match value {
+            "Ask" => Ok(Self::Ask),
+            "Agent" => Ok(Self::Agent),
+            other => Err(WorkbenchError::Storage(format!(
+                "A follow-up records an unknown mode {other:?}."
+            ))),
         }
     }
 }
@@ -226,6 +237,7 @@ impl FollowUpRequest {
             mode: self.mode.submit_mode(),
             choice: self.choice.clone(),
             refinement_id: None,
+            request_for: None,
         }
     }
 }
@@ -858,6 +870,30 @@ pub(crate) fn publish_follow_ups(
     crate::conversations::publish_groups(state, &owner, Some(conversation_id))
 }
 
+/// Keeps `body` as a follow-up row of its own in `conversation_id` inside the caller's
+/// transaction, for another person's message the owner's agent takes while its turn runs
+/// (SPEC-018 REQ-115.7, `agent::requests`). Never appended to another row, so a steer can carry
+/// it. Refused like a queued follow-up: too many follow-ups or too much text.
+pub(super) fn keep_for_turn(
+    connection: &Connection,
+    conversation_id: &str,
+    body: &str,
+    mode: FollowUpMode,
+) -> Result<String, WorkbenchError> {
+    if load_all(connection, conversation_id)?.len() >= MAX_FOLLOW_UPS {
+        return Err(WorkbenchError::Limit(format!(
+            "A discussion keeps at most {MAX_FOLLOW_UPS} follow-ups. Send or remove one first."
+        )));
+    }
+    require_size(body)?;
+    let id = uuid::Uuid::new_v4().to_string();
+    connection.execute(
+        "INSERT INTO discussion_follow_ups(id,conversation_id,body,mode,choice) VALUES(?1,?2,?3,?4,NULL)",
+        params![id, conversation_id, body, mode.stored()],
+    )?;
+    Ok(id)
+}
+
 /// The stored outcome of `request`'s identity: a follow-up receipt, or the submission receipt of
 /// a call that submitted now. A reuse with other content is refused.
 fn replayed(
@@ -1019,15 +1055,7 @@ fn read_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
 fn decode(row: Row, position: i64) -> Result<FollowUp, WorkbenchError> {
     let (id, conversation_id, body, mode, choice, reason, detail, created_at, version, sending) =
         row;
-    let mode = match mode.as_str() {
-        "Ask" => FollowUpMode::Ask,
-        "Agent" => FollowUpMode::Agent,
-        other => {
-            return Err(WorkbenchError::Storage(format!(
-                "A follow-up records an unknown mode {other:?}."
-            )));
-        }
-    };
+    let mode = FollowUpMode::from_stored(&mode)?;
     let state = match reason {
         _ if sending => FollowUpState::Sending,
         None => FollowUpState::Waiting,

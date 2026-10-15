@@ -9,9 +9,14 @@
 //! confirms or refuses it. `replica_sent` keeps every change already sent or received, so nothing
 //! is sent twice and nothing the host sent goes back.
 //!
+//! A message for an agent carries whose agent it asks (`addressed`, by key pin) and the own
+//! agent's outcomes of other people's messages are reported (`ReportAgentOutcome`), both under
+//! `agent-requests` (SPEC-018 T9); the link removes them for a host without it.
+//!
 //! An agent edit arrives from the source-write boundary of `review` ([`submit_edit`]) as a
 //! `PublishProposal`; its local proposal stays pending until the host decides.
 use super::binding::{self, Binding, key};
+use crate::collaboration::identity::KeyPin;
 use crate::collaboration::lifecycle::{
     CollaborationComponent, CollaborationFailure, CollaborationRegistration,
 };
@@ -24,11 +29,11 @@ use crate::collaboration::protocol::scalar::{Sequence, WireUuid};
 use crate::collaboration::share::{
     AgentAuthor, CorrectMessageInput, CreateDiscussionInput, DiscussionRef, LinkTarget,
     PROPOSAL_APPLIED, PROPOSAL_OUTCOME, PostMessageInput, PublishProposalInput, RemoteEdit,
-    RenameDiscussionInput, Scope, SharedAnchor, Space,
+    RenameDiscussionInput, ReportAgentOutcomeInput, Scope, SharedAnchor, Space, WireAddressed,
 };
 use crate::collaboration::trust::MemberRole;
 use crate::conversations::shared::{Replication, set_message_sync};
-use crate::conversations::{Actor, MessageSync};
+use crate::conversations::{Actor, MessageSync, VISIBLE_TO_EVERYONE};
 use crate::execution::recover_lock;
 use crate::{ChangeKind, CoreState, Workbench, WorkbenchError};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -154,6 +159,12 @@ fn refusal_reason(category: ErrorCategory) -> String {
     match category {
         ErrorCategory::StaleReview => "Out of date — run the agent again.".into(),
         ErrorCategory::RoleDenied => "Your role does not allow this change.".into(),
+        ErrorCategory::AgentNotIntroduced => {
+            "That agent is not in this discussion yet. Its owner has to tag it first.".into()
+        }
+        ErrorCategory::IncompatibleProtocol => {
+            "The host's Peer Spec version does not support this. Ask the host to update.".into()
+        }
         // Only after the link stopped resending (`settle_exhausted_resends`).
         transient if transient.is_transient() => {
             "The host could not take the change right now. Try again.".into()
@@ -375,7 +386,12 @@ pub(crate) fn submit_edit(core: &CoreState, edit: &ReplicaEdit) -> Result<(), Wo
 /// Refused with `Unavailable` for a message never sent to a host and with `Conflict` for anything
 /// but the person's own rejected message of a replica that still takes their changes as a
 /// Commenter or Editor.
-pub(super) fn retry_message(core: &CoreState, message_id: &str) -> Result<(), WorkbenchError> {
+/// `own_pin` reads this device's key pin, only for a message that may be sent again.
+pub(super) fn retry_message(
+    core: &CoreState,
+    message_id: &str,
+    own_pin: impl FnOnce() -> Result<KeyPin, WorkbenchError>,
+) -> Result<(), WorkbenchError> {
     let session = {
         let state = core.writer()?;
         let (pass, specification_id, session) = {
@@ -418,6 +434,7 @@ pub(super) fn retry_message(core: &CoreState, message_id: &str) -> Result<(), Wo
             let mut follow = Follow {
                 connection: &transaction,
                 binding: &binding,
+                own_pin: own_pin()?,
                 pass: Pass::default(),
             };
             let pending = set_message_sync(&transaction, message_id, MessageSync::Pending)?;
@@ -470,8 +487,14 @@ struct OwnedConversation {
     resolution_version: i64,
 }
 
-const OWNED: &str = "(c.specification_id=?1 OR c.project_id=?2)
-    AND NOT EXISTS(SELECT 1 FROM discussion_deletions d WHERE d.conversation_id=c.id)";
+/// The replica's discussions that may reach its host: an owner-only discussion never does, nor
+/// anything in it (SPEC-018 REQ-116.3).
+static OWNED: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    format!(
+        "(c.specification_id=?1 OR c.project_id=?2) AND {VISIBLE_TO_EVERYONE}
+         AND NOT EXISTS(SELECT 1 FROM discussion_deletions d WHERE d.conversation_id=c.id)"
+    )
+});
 
 fn conversations(
     connection: &Connection,
@@ -480,7 +503,8 @@ fn conversations(
 ) -> Result<Vec<OwnedConversation>, WorkbenchError> {
     let mut query = connection.prepare(&format!(
         "SELECT c.id,c.specification_id IS NOT NULL,c.scope='inline',c.title,c.title_origin,c.resolved,c.resolution_version
-         FROM conversations c WHERE {OWNED} AND {condition} ORDER BY c.ordinal LIMIT ?4"
+         FROM conversations c WHERE {owned} AND {condition} ORDER BY c.ordinal LIMIT ?4",
+        owned = *OWNED
     ))?;
     let rows = query.query_map(
         params![
@@ -518,6 +542,8 @@ struct Pass {
 struct Follow<'a> {
     connection: &'a Connection,
     binding: &'a Binding,
+    /// This device's key pin: names the own agent in `addressed`.
+    own_pin: KeyPin,
     pass: Pass,
 }
 
@@ -577,7 +603,86 @@ impl Follow<'_> {
         self.corrections()?;
         self.titles()?;
         self.resolutions()?;
+        self.outcomes()?;
         Ok(self.pass)
+    }
+
+    /// Whose agent the human message `message` asks, with the owner's key pin.
+    fn addressed(&self, message: &str) -> Result<Option<WireAddressed>, WorkbenchError> {
+        type Row = (
+            Option<crate::conversations::AddressedAction>,
+            Option<String>,
+            Option<String>,
+        );
+        let row: Option<Row> = self
+            .connection
+            .query_row(
+                "SELECT m.addressed_action,m.addressed_agent_owner,p.pin FROM messages m
+                 LEFT JOIN people p ON p.id=m.addressed_agent_owner
+                 WHERE m.id=?1 AND m.actor='local-human'",
+                [message],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()?;
+        let Some((Some(action), Some(owner), pin)) = row else {
+            return Ok(None);
+        };
+        let agent_owner = if owner == crate::people::SELF_PERSON_ID {
+            self.own_pin.to_string()
+        } else {
+            match pin {
+                Some(pin) => pin,
+                None => return Ok(None),
+            }
+        };
+        Ok(Some(WireAddressed {
+            action: action.into(),
+            agent_owner,
+        }))
+    }
+
+    /// The own agent's outcomes of other people's messages the host does not have yet.
+    fn outcomes(&mut self) -> Result<(), WorkbenchError> {
+        let mut query = self.connection.prepare(&format!(
+            "SELECT o.message_id,o.outcome FROM message_agent_outcomes o
+             JOIN messages m ON m.id=o.message_id
+             JOIN conversations c ON c.id=m.conversation_id
+             WHERE {owned} AND o.agent_owner='self'
+             AND EXISTS(SELECT 1 FROM replica_sent s WHERE s.session=?3 AND s.local_key='message:'||m.id)
+             AND NOT EXISTS(SELECT 1 FROM replica_sent s WHERE s.session=?3
+                 AND s.local_key='outcome:'||m.id||':'||o.outcome)
+             ORDER BY m.ordinal LIMIT ?4",
+            owned = *OWNED
+        ))?;
+        let rows = query
+            .query_map(
+                params![
+                    self.binding.specification_id,
+                    self.binding.project_id,
+                    self.session().to_string(),
+                    PASS_LIMIT
+                ],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, crate::conversations::AgentRequestOutcome>(1)?,
+                    ))
+                },
+            )?
+            .collect::<Result<Vec<_>, _>>()?;
+        drop(query);
+        for (message, outcome) in rows {
+            let value = input(&ReportAgentOutcomeInput {
+                message: uuid(&message)?,
+                outcome: outcome.into(),
+            })?;
+            self.submit(
+                CommandKind::ReportAgentOutcome,
+                value,
+                &[key::outcome(&message, outcome.as_str())],
+            )?;
+        }
+        Ok(())
     }
 
     /// The person's new discussions, each with its first message.
@@ -637,6 +742,7 @@ impl Follow<'_> {
                 anchor,
                 message: uuid(&message)?,
                 body,
+                addressed: self.addressed(&message)?,
             })?;
             let mut keys = vec![key::conversation(&conversation.id), key::message(&message)];
             if chosen_title {
@@ -655,10 +761,11 @@ impl Follow<'_> {
             "SELECT m.id,m.conversation_id,m.actor,v.body FROM messages m
              JOIN message_versions v ON v.message_id=m.id AND v.version=1
              JOIN conversations c ON c.id=m.conversation_id
-             WHERE {OWNED} AND m.person_id='self'
+             WHERE {owned} AND m.person_id='self'
              AND EXISTS(SELECT 1 FROM replica_sent s WHERE s.session=?3 AND s.local_key='conversation:'||c.id)
              AND NOT EXISTS(SELECT 1 FROM replica_sent s WHERE s.session=?3 AND s.local_key='message:'||m.id)
-             ORDER BY m.ordinal LIMIT ?4"
+             ORDER BY m.ordinal LIMIT ?4",
+            owned = *OWNED
         ))?;
         let rows = query
             .query_map(
@@ -702,11 +809,13 @@ impl Follow<'_> {
                 model: model.clone(),
             }),
         };
+        let addressed = self.addressed(message)?;
         let value = input(&PostMessageInput {
             conversation: uuid(conversation)?,
             message: uuid(message)?,
             body,
             agent,
+            addressed,
         })?;
         let sent = self.submit(CommandKind::PostMessage, value, &[key::message(message)])?;
         self.mark_message(message, sent)
@@ -720,9 +829,10 @@ impl Follow<'_> {
              JOIN message_versions v ON v.message_id=m.id AND v.version=1
              JOIN conversations c ON c.id=m.conversation_id
              JOIN replica_sent s ON s.session=?3 AND s.local_key='message:'||m.id
-             WHERE {OWNED} AND m.person_id='self' AND m.sync='pending'
+             WHERE {owned} AND m.person_id='self' AND m.sync='pending'
              AND (s.op IS NULL OR NOT EXISTS(SELECT 1 FROM replica_outbox o WHERE o.op=s.op))
-             ORDER BY m.ordinal LIMIT ?4"
+             ORDER BY m.ordinal LIMIT ?4",
+            owned = *OWNED
         ))?;
         let rows = query
             .query_map(
@@ -749,11 +859,13 @@ impl Follow<'_> {
                 Actor::LocalHuman => None,
                 Actor::Provider { provider, model } => Some(AgentAuthor { provider, model }),
             };
+            let addressed = self.addressed(&message)?;
             let value = input(&PostMessageInput {
                 conversation: uuid(&conversation)?,
                 message: uuid(&message)?,
                 body,
                 agent,
+                addressed,
             })?;
             if !self.submit(CommandKind::PostMessage, value, &[key::message(&message)])? {
                 self.pass.changed.push(set_message_sync(
@@ -773,11 +885,12 @@ impl Follow<'_> {
             "SELECT m.id,v.version,v.body FROM messages m
              JOIN message_versions v ON v.message_id=m.id AND v.version>1
              JOIN conversations c ON c.id=m.conversation_id
-             WHERE {OWNED} AND m.person_id='self' AND m.actor='local-human'
+             WHERE {owned} AND m.person_id='self' AND m.actor='local-human'
              AND EXISTS(SELECT 1 FROM replica_sent s WHERE s.session=?3 AND s.local_key='message:'||m.id)
              AND NOT EXISTS(SELECT 1 FROM replica_sent s WHERE s.session=?3
                  AND s.local_key='version:'||m.id||':'||v.version)
-             ORDER BY m.ordinal,v.version LIMIT ?4"
+             ORDER BY m.ordinal,v.version LIMIT ?4",
+            owned = *OWNED
         ))?;
         let rows = query
             .query_map(
@@ -873,7 +986,11 @@ impl Follow<'_> {
 
 /// One follower pass for `session`: queues the person's new changes in one transaction and
 /// publishes what changed. Returns whether anything was queued for the host.
-pub(super) fn follow_once(core: &CoreState, session: WireUuid) -> Result<bool, WorkbenchError> {
+pub(super) fn follow_once(
+    core: &CoreState,
+    session: WireUuid,
+    own_pin: KeyPin,
+) -> Result<bool, WorkbenchError> {
     let state = core.writer()?;
     let (pass, specification_id) = {
         let transaction = rusqlite::Transaction::new_unchecked(
@@ -889,6 +1006,7 @@ pub(super) fn follow_once(core: &CoreState, session: WireUuid) -> Result<bool, W
         let pass = Follow {
             connection: &transaction,
             binding: &binding,
+            own_pin,
             pass: Pass::default(),
         }
         .run()?;
@@ -929,18 +1047,22 @@ impl CollaborationComponent for FollowerShutdown {
 }
 
 impl Follower {
-    pub(super) fn start(workbench: &Workbench, session: WireUuid) -> Result<Self, WorkbenchError> {
+    pub(super) fn start(
+        workbench: &Workbench,
+        session: WireUuid,
+        own_pin: KeyPin,
+    ) -> Result<Self, WorkbenchError> {
         let shutdown = Arc::new(FollowerShutdown {
             stopping: AtomicBool::new(false),
             thread: Mutex::new(None),
         });
-        let handle = workbench.replica_handle();
+        let handle = workbench.thread_handle();
         let thread_shutdown = Arc::clone(&shutdown);
         workbench
             .start_collaboration_component(shutdown.clone(), |registration| {
                 let thread = std::thread::Builder::new()
                     .name("peerspec-replica-outbox".into())
-                    .spawn(move || follow(&handle, session, &thread_shutdown.stopping))
+                    .spawn(move || follow(&handle, session, own_pin, &thread_shutdown.stopping))
                     .map_err(|error| CollaborationStartError::Thread(error.to_string()))?;
                 *recover_lock(&shutdown.thread) = Some(thread);
                 Ok::<_, CollaborationStartError>(Self { registration })
@@ -980,14 +1102,24 @@ impl From<CollaborationStartError> for WorkbenchError {
 }
 
 /// The follower thread: a pass at start (changes made while disconnected), then one after every
-/// batch of notices that may concern discussions.
-fn follow(workbench: &Workbench, session: WireUuid, stopping: &AtomicBool) {
+/// batch of notices that may concern discussions. Each pass first starts the own agent for the
+/// requests of people who may talk to it without asking (SPEC-018 REQ-115.3).
+fn follow(workbench: &Workbench, session: WireUuid, own_pin: KeyPin, stopping: &AtomicBool) {
     let mut after = workbench.latest_change_sequence();
     let mut due = true;
     while !stopping.load(Ordering::SeqCst) {
         if due {
             due = false;
-            match follow_once(&workbench.core, session) {
+            if let Some(specification_id) = workbench
+                .core
+                .reads()
+                .ok()
+                .and_then(|reads| binding::by_session(&reads, session).ok().flatten())
+                .map(|binding| binding.specification_id)
+            {
+                workbench.answer_agent_requests_without_asking(&specification_id);
+            }
+            match follow_once(&workbench.core, session, own_pin) {
                 Ok(true) => workbench.core.replicas().wake(session),
                 Ok(false) => {}
                 Err(WorkbenchError::Closed(_)) => return,

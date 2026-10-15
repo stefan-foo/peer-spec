@@ -85,36 +85,44 @@ export async function run(app) {
     );
   }
 
-  // Alt+2 and Alt+1 switch the composer's mode.
+  // Alt+1 toggles the agent tag: the composer becomes a plain comment (SPEC-018 REQ-114).
   await window.press("1", { alt: true });
   await window.waitUntil(
-    "Alt+1 to choose Comment",
+    "Alt+1 to remove the agent tag",
     async () => (await messageMode(window, POINTED_COMPOSER)) === "comment",
   );
 
-  // Mode segments take their own width, as the prototype's `.mode span` does (padding 1px 8px): each
-  // label is centred with the same padding in every segment, so the pills differ only by their text.
-  // Empty Comment has no options ellipsis and uses the same disabled square Send as the thread and
-  // Home composers.
+  // The Ask / Edit segments take their own width with the same centred padding each (prototype
+  // `.mode span`), greyed while untagged. An empty plain message has no options ellipsis and its
+  // Send is disabled and reads "Start" (a new discussion).
   const controls = await window.evaluate(`(() => {
     const composer = document.querySelector(${JSON.stringify(POINTED_COMPOSER)});
-    const segments = [...composer.querySelectorAll('[role="radiogroup"][aria-label="Message mode"] [role="radio"]')];
-    const widths = segments.map((segment) => segment.getBoundingClientRect().width);
+    const group = composer.querySelector('[role="radiogroup"][aria-label="Agent action"]');
+    const segments = [...group.querySelectorAll('[role="radio"]')];
     const paddings = segments.map((segment) => {
       const range = document.createRange(); range.selectNodeContents(segment);
       const text = range.getBoundingClientRect(), box = segment.getBoundingClientRect();
       return { start: text.left - box.left, end: box.right - text.right };
     });
-    const send = composer.querySelector('button[data-variant="prominent"]');
-    const rect = send.getBoundingClientRect();
-    return { widths, paddings, options: composer.querySelector('.composer-options') !== null,
-      disabled: send.disabled, square: Math.abs(rect.width - rect.height) < 1 };
+    const send = [...composer.querySelectorAll('button[data-variant="prominent"]')].at(-1);
+    return { labels: segments.map((segment) => segment.textContent), greyed: segments.every((segment) => segment.disabled),
+      paddings, options: composer.querySelector('.composer-options') !== null,
+      send: send.textContent.trim(), disabled: send.disabled };
   })()`);
   const sides = controls.paddings.flatMap(({ start, end }) => [start, end]);
   const centred = controls.paddings.every(({ start, end }) => Math.abs(start - end) <= 1);
-  const labelsFit = sides.length === 3 * 2 && Math.min(...sides) >= 4;
+  const labelsFit = sides.length === 2 * 2 && Math.min(...sides) >= 4;
   const samePadding = Math.max(...sides) - Math.min(...sides) <= 2;
-  if (!labelsFit || !centred || !samePadding || controls.options || !controls.disabled || !controls.square) {
+  if (
+    controls.labels.join() !== "Ask,Edit" ||
+    !controls.greyed ||
+    !labelsFit ||
+    !centred ||
+    !samePadding ||
+    controls.options ||
+    !controls.disabled ||
+    controls.send !== "Start"
+  ) {
     throw new StepFailure(`The comment controls are misaligned: ${JSON.stringify(controls)}.`);
   }
   await window.screenshot("01b-comment-composer");

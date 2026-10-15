@@ -6,6 +6,7 @@ import {
   continueLines,
   countLabel,
   discussionLine,
+  joinRequestLines,
   needsYouRows,
   projectDiscussionRows,
   resolvingAction,
@@ -21,6 +22,8 @@ const waiting = (id: string, overrides: Partial<DiscussionSummary> = {}): Discus
     specification_id: "s",
     project_id: null,
     scope: "Global",
+    visibility: "Everyone",
+    may_delete: true,
     title: `Discussion ${id}`,
     ordinal: 1,
     message_version: 1,
@@ -154,6 +157,7 @@ describe("Needs you, Working and project discussions", () => {
   it("names the one action that resolves each kind of item", () => {
     expect(resolvingAction("Question")).toBe("Answer");
     expect(resolvingAction("Review")).toBe("Review");
+    expect(resolvingAction("AgentRequest")).toBe("Open");
     expect(resolvingAction("RunFailed")).toBe("Open");
     expect(resolvingAction("QueuePaused")).toBe("Open");
   });
@@ -243,5 +247,26 @@ describe("Continue", () => {
     };
     const recent = Array.from({ length: 8 }, (_, index) => reading(`s${String(index)}`, "x.md"));
     expect(continueLines(recent, many)).toHaveLength(6);
+  });
+});
+
+describe("join requests under Needs you (SPEC-018 REQ-111.5)", () => {
+  it("names who asks to join which specification, in the core's order", () => {
+    const presentation = {
+      projects: [{ specifications: [{ id: "s1", title: "Retry policy" }] }],
+      standalone_specs: [],
+    } as unknown as CatalogPresentation;
+    const lines = joinRequestLines(
+      [
+        { key: "a:1", specificationId: "s1", request: { label: "Mina" } },
+        { key: "b:1", specificationId: "gone", request: { label: "Jana" } },
+      ],
+      presentation,
+    );
+    expect(lines.map((line) => [line.title, line.caption])).toEqual([
+      ["Mina is asking to join", "Retry policy"],
+      ["Jana is asking to join", null],
+    ]);
+    expect(lines[0]?.spoken).toBe("Mina is asking to join Retry policy");
   });
 });

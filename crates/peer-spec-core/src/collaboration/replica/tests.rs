@@ -2,17 +2,19 @@
 //! runs one pass at a time and receipts are settled directly, with no network.
 use super::materialize;
 use super::outbox::{follow_once, outgoing, settle_exhausted_resends, settle_receipt};
-use super::runtime::LiveStatus;
+use super::runtime::{LiveStatus, PresenceIdentities};
 use super::sink::Sink;
+use crate::collaboration::identity::KeyPin;
+use crate::collaboration::presence::PresencePerson;
 use crate::collaboration::protocol::command::{CommandKind, Receipt, ReceiptState};
 use crate::collaboration::protocol::control::ErrorCategory;
 use crate::collaboration::protocol::events::{Actor, EventKind, EventRecord, KnownEventKind};
 use crate::collaboration::protocol::hello::ProtocolVersion;
 use crate::collaboration::protocol::scalar::{Sequence, Sha256Digest, WireUuid};
 use crate::collaboration::share::{
-    DiscussionCreatedBody, DiscussionRef, GenesisBody, LinkTarget, ManifestFile,
-    MemberAdmittedBody, MessagePostedBody, ReplicaFailure, ReplicaSink, Scope, SourceRevisionBody,
-    Space,
+    DiscussionCreatedBody, DiscussionRef, GenesisBody, LinkState, LinkTarget, ManifestFile,
+    MemberAdmittedBody, MessagePostedBody, PresenceEntry, ReplicaFailure, ReplicaSink, Scope,
+    SourceRevisionBody, Space,
 };
 use crate::collaboration::test_fixture::{record_digest, sha256};
 use crate::conversations::MessageSync;
@@ -20,11 +22,14 @@ use crate::review::test_support::ProposalFixture;
 use crate::{ProjectTrust, Workbench, WorkbenchError, files};
 use rusqlite::params;
 use serde::Serialize;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 const HOST_PIN: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const OTHER_PIN: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+/// This device's own key pin, which the host's admission of this person names.
+const OWN_PIN: &str = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
 
 fn uuid() -> WireUuid {
     WireUuid(uuid::Uuid::new_v4())
@@ -43,6 +48,9 @@ impl Replica {
         let root = crate::test_support::non_repository_temp_dir()
             .join(format!("peer-replica-{}", uuid::Uuid::new_v4()));
         let app = Workbench::new(root.to_str().unwrap()).unwrap();
+        // Sending a message again reads the device key, as after a real join.
+        crate::collaboration::identity::DeviceIdentity::load_or_create(app.data_directory())
+            .unwrap();
         let target = LinkTarget {
             session: uuid(),
             epoch: uuid(),
@@ -52,10 +60,19 @@ impl Replica {
             data_address: "127.0.0.1:1".parse().unwrap(),
             role: role.into(),
         };
+        let status = LiveStatus::new(
+            PresenceIdentities {
+                host_pin: KeyPin::parse(HOST_PIN).unwrap(),
+                own_member: target.member,
+                own_pin: KeyPin::parse(OWN_PIN).unwrap(),
+                members: Mutex::new(HashMap::new()),
+            },
+            None,
+        );
         let sink = Sink {
             core: Arc::clone(&app.core),
             target,
-            status: LiveStatus::new(),
+            status,
             join: None,
             materializing: Mutex::new(()),
         };
@@ -117,7 +134,7 @@ impl Replica {
         );
         let own = MemberAdmittedBody {
             member: self.target().member,
-            pin: OTHER_PIN.replace('b', "c"),
+            pin: OWN_PIN.into(),
             label: "Me".into(),
             role: self.target().role.clone(),
         };
@@ -180,7 +197,12 @@ impl Replica {
     }
 
     fn follow(&self) -> bool {
-        follow_once(&self.app.core, self.target().session).unwrap()
+        follow_once(
+            &self.app.core,
+            self.target().session,
+            KeyPin::parse(OWN_PIN).unwrap(),
+        )
+        .unwrap()
     }
 
     fn outbox(&self) -> Vec<crate::collaboration::protocol::command::CommandEnvelope> {
@@ -670,6 +692,13 @@ fn only_the_host_deletes_a_shared_discussion() {
     replica.joined();
     let (conversation, _) = replica.host_discussion();
     let conversation = conversation.to_string();
+    assert!(
+        !replica
+            .app
+            .read_conversation(&conversation)
+            .unwrap()
+            .may_delete
+    );
     assert!(matches!(
         replica.app.preview_discussion_deletion(&conversation),
         Err(crate::WorkbenchError::Conflict(_))
@@ -702,6 +731,90 @@ fn a_viewer_post_is_rejected_locally_and_never_sent() {
         &format!("message:{message}"),
     );
     assert!(refusal.is_some());
+}
+
+/// SCN-350 and SCN-351 on a guest: an "Only me" discussion of a joined specification is never
+/// sent to the host, its composer offers Ask only, an Edit submission is refused with the typed
+/// error, posting nothing, and the guest may delete it.
+#[test]
+fn a_guests_only_me_discussion_stays_local_and_refuses_edits() {
+    use crate::agent::{SubmitMode, SubmitRequest};
+    use crate::conversations::{AgentModeUnavailableReason, DiscussionOwner, DiscussionVisibility};
+    let mut replica = Replica::new("editor");
+    let specification_id = replica.joined();
+    let app = &replica.app;
+    let draft = app
+        .start_chat_draft(
+            &DiscussionOwner::specification(&specification_id),
+            &uuid::Uuid::new_v4().to_string(),
+        )
+        .unwrap();
+    assert!(
+        app.composer_state_for_draft(&draft.id)
+            .unwrap()
+            .offers_visibility_choice
+    );
+    let draft = app
+        .set_draft_visibility(&draft.id, DiscussionVisibility::OnlyMe)
+        .unwrap();
+    let draft = app
+        .save_draft(&draft.id, draft.revision, "", "Just for me")
+        .unwrap();
+    let posted = app
+        .submit_message(&draft.id, draft.revision, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    assert!(!replica.follow());
+    assert!(replica.outbox().is_empty());
+    assert_eq!(
+        app.composer_state(&posted.conversation_id)
+            .unwrap()
+            .agent_mode_unavailable,
+        Some(AgentModeUnavailableReason::SharedDiscussionRequired)
+    );
+
+    let reply = app
+        .start_reply_draft(&posted.conversation_id, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    let reply = app
+        .save_draft(&reply.id, reply.revision, &reply.title, "Change the scope")
+        .unwrap();
+    let refused = app.submit_and_act(SubmitRequest {
+        draft_id: reply.id.clone(),
+        draft_revision: reply.revision,
+        submission_id: uuid::Uuid::new_v4().to_string(),
+        content_digest: files::digest(reply.body.as_bytes()),
+        mode: SubmitMode::Agent,
+        choice: None,
+        refinement_id: None,
+        request_for: None,
+    });
+    assert!(
+        matches!(refused, Err(WorkbenchError::SharedDiscussionRequired(_))),
+        "{refused:?}"
+    );
+    let messages: i64 = replica.query(
+        "SELECT count(*) FROM messages WHERE conversation_id=?1",
+        &posted.conversation_id,
+    );
+    assert_eq!(messages, 1);
+    assert_eq!(app.read_draft(&reply.id).unwrap().body, "Change the scope");
+    assert!(!replica.follow());
+    assert!(replica.outbox().is_empty());
+    assert_eq!(
+        app.composer_state(&posted.conversation_id)
+            .unwrap()
+            .audience,
+        crate::conversations::DiscussionAudience::Solo
+    );
+    assert!(
+        app.read_conversation(&posted.conversation_id)
+            .unwrap()
+            .may_delete
+    );
+    assert!(
+        app.preview_discussion_deletion(&posted.conversation_id)
+            .is_ok()
+    );
 }
 
 /// Binds the fixture's specification as an active Editor's replica of a new session.
@@ -1087,4 +1200,339 @@ fn projects_of_the_hosts_repository_are_suggested() {
         files::path_string(&crate::platform::canonicalize(&same).unwrap()).unwrap()
     );
     let _ = std::fs::remove_dir_all(&checkouts);
+}
+
+/// REQ-118.3/.5: someone else's presence change is announced as `PresenceChanged` without a
+/// read and never as `ShareChanged`; the host's echo of this person's own presence reads and
+/// announces nothing.
+#[test]
+fn the_echo_of_own_presence_reads_and_announces_nothing() {
+    let mut replica = Replica::new("editor");
+    let specification_id = replica.joined();
+    let own = replica.target().member;
+    let entry = |member: Option<WireUuid>, file: &str| PresenceEntry {
+        member,
+        file: Some(file.into()),
+        repository: None,
+        activity: None,
+        typing: None,
+    };
+    let core = &replica.app.core;
+    let notices = |after: u64| {
+        let notices = core.changes().notices_after(after);
+        let presence = notices
+            .iter()
+            .filter(|notice| {
+                matches!(&notice.kind, crate::ChangeKind::PresenceChanged {
+                    specification_id: changed, ..
+                } if changed == &specification_id)
+            })
+            .count();
+        let share = notices
+            .iter()
+            .filter(|notice| matches!(&notice.kind, crate::ChangeKind::ShareChanged { .. }))
+            .count();
+        (presence, share)
+    };
+    let before = core.store_accesses();
+
+    let cursor = core.changes().latest_sequence();
+    replica
+        .sink
+        .presence(vec![entry(None, "a.md"), entry(Some(own), "x.md")]);
+    assert_eq!(notices(cursor), (1, 0));
+
+    let cursor = core.changes().latest_sequence();
+    replica
+        .sink
+        .presence(vec![entry(None, "a.md"), entry(Some(own), "y.md")]);
+    assert_eq!(notices(cursor), (0, 0));
+
+    replica
+        .sink
+        .presence(vec![entry(None, "b.md"), entry(Some(own), "y.md")]);
+    assert_eq!(notices(cursor), (1, 0));
+    assert_eq!(core.store_accesses(), before);
+}
+
+/// REQ-118.3: a guest's presence is read from memory: the host and the other members by device
+/// key pin, and this person's own entry from its own state rather than the host's echo. A member
+/// the host lists before its admission was applied is named once it is.
+#[test]
+fn the_guest_presence_names_everyone_from_memory() {
+    let mut replica = Replica::new("editor");
+    let specification_id = replica.joined();
+    let own = replica.target().member;
+    let other = uuid();
+    let core = Arc::clone(&replica.app.core);
+    let entry = |member: Option<WireUuid>, file: &str| PresenceEntry {
+        member,
+        file: Some(file.into()),
+        repository: None,
+        activity: None,
+        typing: None,
+    };
+    let person = |pin: &str, is_self: bool, is_host: bool, file: &str| PresencePerson {
+        pin: KeyPin::parse(pin).unwrap(),
+        is_self,
+        is_host,
+        open_file: Some(file.into()),
+        repository: None,
+        activity: None,
+        typing: None,
+    };
+    let latest_presence = |after: u64| {
+        core.changes()
+            .notices_after(after)
+            .into_iter()
+            .filter_map(|notice| match notice.kind {
+                crate::ChangeKind::PresenceChanged {
+                    specification_id: changed,
+                    version,
+                } if changed == specification_id => Some(version),
+                _ => None,
+            })
+            .last()
+    };
+    // Not connected: nobody is present for this device.
+    assert_eq!(replica.sink.status.presence_status(), None);
+    let cursor = core.changes().latest_sequence();
+    replica.sink.link_state(LinkState::Connected);
+    assert!(latest_presence(cursor).is_some());
+
+    let before = core.store_accesses();
+    assert!(
+        replica
+            .sink
+            .status
+            .set_file(Some("mine.md".into()))
+            .is_some()
+    );
+    replica.sink.presence(vec![
+        entry(None, "a.md"),
+        entry(Some(own), "echo.md"),
+        entry(Some(other), "b.md"),
+    ]);
+    let status = replica.sink.status.presence_status().unwrap();
+    assert_eq!(
+        status.people,
+        vec![
+            person(HOST_PIN, false, true, "a.md"),
+            person(OWN_PIN, true, false, "mine.md"),
+        ]
+    );
+    assert_eq!(core.store_accesses(), before);
+
+    let cursor = core.changes().latest_sequence();
+    let admitted = replica.record(
+        KnownEventKind::MemberAdmitted,
+        Actor::Host,
+        MemberAdmittedBody {
+            member: other,
+            pin: OTHER_PIN.into(),
+            label: "Ben".into(),
+            role: "commenter".into(),
+        },
+    );
+    replica.sink.apply(&[admitted]).unwrap();
+    let status = replica.sink.status.presence_status().unwrap();
+    assert_eq!(latest_presence(cursor), Some(status.version));
+    assert_eq!(
+        status.people,
+        vec![
+            person(HOST_PIN, false, true, "a.md"),
+            person(OWN_PIN, true, false, "mine.md"),
+            person(OTHER_PIN, false, false, "b.md"),
+        ]
+    );
+
+    let cursor = core.changes().latest_sequence();
+    replica
+        .sink
+        .link_state(LinkState::Reconnecting { attempt: 1 });
+    assert!(latest_presence(cursor).is_some());
+    assert_eq!(replica.sink.status.presence_status(), None);
+}
+
+/// SPEC-018 REQ-120.3, SCN-360: only an Editor of a joined specification may decide its
+/// proposals; a Commenter and a Viewer see them without decisions.
+#[test]
+fn only_an_editor_decides_proposals_of_a_joined_specification() {
+    for (role, decides) in [("editor", true), ("commenter", false), ("viewer", false)] {
+        let mut replica = Replica::new(role);
+        let specification_id = replica.joined();
+        let reads = replica.app.core.reads().unwrap();
+        assert_eq!(
+            super::decides_proposals(&reads, &specification_id).unwrap(),
+            decides,
+            "{role}"
+        );
+    }
+}
+
+/// SCN-352 on the guest (SPEC-018 T8): another person's agent turn is counted on from the age it
+/// arrived with; the same turn sent again with its newer age is no presence change, and its end
+/// is one.
+#[test]
+fn a_received_agent_turn_counts_on_locally_and_its_newer_age_is_no_change() {
+    let mut replica = Replica::new("editor");
+    replica.joined();
+    replica.sink.link_state(LinkState::Connected);
+    let discussion = uuid();
+    let host = |elapsed_ms: Option<u64>| PresenceEntry {
+        member: None,
+        file: None,
+        repository: None,
+        activity: elapsed_ms.map(|elapsed_ms| crate::collaboration::share::PresenceActivity {
+            discussion,
+            elapsed_ms,
+            waiting_for_owner: false,
+        }),
+        typing: None,
+    };
+    assert!(
+        replica
+            .sink
+            .status
+            .set_presence(vec![host(Some(10_000))])
+            .is_some()
+    );
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let status = replica.sink.status.presence_status().unwrap();
+    let activity = status.people[0].activity.clone().unwrap();
+    assert_eq!(activity.discussion, discussion.to_string());
+    assert!(activity.elapsed_ms >= 10_300, "{activity:?}");
+    assert_eq!(
+        replica.sink.status.set_presence(vec![host(Some(10_350))]),
+        None
+    );
+    assert!(replica.sink.status.set_presence(vec![host(None)]).is_some());
+    let status = replica.sink.status.presence_status().unwrap();
+    assert_eq!(status.people[0].activity, None);
+}
+
+fn agent_note(
+    message: WireUuid,
+    addressed: Option<&str>,
+    outcome: Option<(crate::collaboration::share::AgentOutcome, &str)>,
+) -> crate::collaboration::share::AgentNote {
+    use crate::collaboration::share::{AgentNote, WireAddressed, WireAgentAction, WireOutcome};
+    AgentNote {
+        message,
+        addressed: addressed.map(|pin| WireAddressed {
+            action: WireAgentAction::Ask,
+            agent_owner: pin.into(),
+        }),
+        outcome: outcome.map(|(outcome, pin)| WireOutcome {
+            outcome,
+            agent_owner: pin.into(),
+        }),
+    }
+}
+
+/// SPEC-018 T9: the host's notes introduce its agent and carry outcomes; a request for it goes
+/// out with `addressed` by key pin, and the own agent's outcome is reported once.
+#[test]
+fn agent_notes_introduce_agents_and_requests_and_outcomes_travel_by_pin() {
+    use crate::collaboration::share::AgentOutcome;
+    use crate::conversations::AgentRequestState;
+    let mut replica = Replica::new("commenter");
+    replica.joined();
+    let (conversation, host_message) = replica.host_discussion();
+    let local = conversation.to_string();
+    replica
+        .sink
+        .agent_notes(&[agent_note(host_message, Some(HOST_PIN), None)]);
+    let introduced = replica
+        .app
+        .conversation_snapshot(&local)
+        .unwrap()
+        .introduced_agents;
+    assert_eq!(introduced.len(), 1);
+    assert_eq!(introduced[0].label, "Ana");
+
+    let draft = replica
+        .app
+        .start_reply_draft(&local, &uuid().to_string())
+        .unwrap();
+    let draft = replica
+        .app
+        .save_draft(&draft.id, draft.revision, &draft.title, "Ana's agent, why?")
+        .unwrap();
+    let posted = replica
+        .app
+        .submit_and_act(crate::agent::SubmitRequest {
+            draft_id: draft.id.clone(),
+            draft_revision: draft.revision,
+            submission_id: uuid().to_string(),
+            content_digest: files::digest(draft.body.as_bytes()),
+            mode: crate::agent::SubmitMode::Post,
+            choice: None,
+            refinement_id: None,
+            request_for: Some(crate::agent::AgentRequestFor {
+                person_id: introduced[0].id.clone(),
+                action: crate::conversations::AddressedAction::Ask,
+            }),
+        })
+        .unwrap();
+    assert!(replica.follow());
+    let sent = replica.outbox().pop().unwrap();
+    assert_eq!(sent.kind, CommandKind::PostMessage);
+    assert_eq!(sent.input["addressed"]["agent_owner"], HOST_PIN);
+    assert_eq!(sent.input["addressed"]["action"], "Ask");
+
+    let request = WireUuid::parse(&posted.message_id).unwrap();
+    replica.sink.agent_notes(&[agent_note(
+        request,
+        Some(HOST_PIN),
+        Some((AgentOutcome::Declined, HOST_PIN)),
+    )]);
+    let state = |replica: &Replica, message: &str| {
+        replica
+            .app
+            .list_messages(&local, 0)
+            .unwrap()
+            .into_iter()
+            .find(|listed| listed.id == message)
+            .and_then(|listed| listed.agent_request)
+            .map(|request| request.state)
+    };
+    assert_eq!(
+        state(&replica, &posted.message_id),
+        Some(AgentRequestState::Declined)
+    );
+
+    // The host asks this person's agent; declining it here is reported once.
+    let asked = uuid();
+    let record = replica.record(
+        KnownEventKind::MessagePosted,
+        Actor::Host,
+        MessagePostedBody {
+            conversation,
+            message: asked,
+            body: "Your agent, please".into(),
+            agent: None,
+        },
+    );
+    replica.sink.apply(&[record]).unwrap();
+    replica
+        .sink
+        .agent_notes(&[agent_note(asked, Some(OWN_PIN), None)]);
+    assert_eq!(
+        state(&replica, &asked.to_string()),
+        Some(AgentRequestState::Waiting)
+    );
+    replica
+        .app
+        .decline_agent_request(&asked.to_string())
+        .unwrap();
+    assert!(replica.follow());
+    let reports: Vec<_> = replica
+        .outbox()
+        .into_iter()
+        .filter(|command| command.kind == CommandKind::ReportAgentOutcome)
+        .collect();
+    assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0].input["outcome"], "Declined");
+    assert!(!replica.follow(), "an outcome is reported once");
 }

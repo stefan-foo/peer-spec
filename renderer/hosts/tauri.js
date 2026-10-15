@@ -16,9 +16,10 @@
 //
 // The shim also implements the host messages the native macOS app does not need (its web view follows the
 // system and magnifies itself): peerSpecSetPresentation, peerSpecSetMagnification, peerSpecFindInDocument,
-// peerSpecClearFind and peerSpecSetReaderViewport. It posts "openDocumentLink" when a document link is followed
-// and "documentHeight" when the document's layout changes or it asks the host to scroll: the host window owns
-// scrolling (peerSpecHost.viewport, see "Host-owned scrolling"). Nothing here changes the renderer's scripts.
+// peerSpecClearFind and peerSpecSetReaderViewport. It posts "openDocumentLink", "openFileCitation" or
+// "openExternalLink" when a link is followed, "linkMenu" when one is asked for its menu, and "documentHeight"
+// when the document's layout changes or it asks the host to scroll: the host window owns scrolling
+// (peerSpecHost.viewport, see "Host-owned scrolling"). Nothing here changes the renderer's scripts.
 (function () {
   const protocol = window.peerSpecProtocol;
   const origins = window.peerSpecTauriOrigins;
@@ -75,14 +76,17 @@
         const path = reference.path.split("/").map(encode).join("/");
         return `${origins.asset}/${encode(reference.specification)}/${path}?revision=${reference.revision}`;
       },
-      // Document and citation references keep the scheme-neutral form of hosts/webkit.js. They are never
-      // loaded: activating a link is intercepted below.
+      // Document, citation and external references keep the scheme-neutral form of hosts/webkit.js. They are
+      // never loaded: activating a link is intercepted below.
       documentURL(reference) {
         const fragment = reference.fragment === null ? "" : `#${encode(reference.fragment)}`;
         return `peerspec-document:///${encode(reference.path)}${fragment}`;
       },
       citationURL(reference) {
         return `peerspec-document:///citation/${encode(reference.path)}#L${reference.line}`;
+      },
+      externalURL(reference) {
+        return `peerspec-external:///${encode(reference.url)}`;
       },
       // The host owns scrolling; see "Host-owned scrolling" below.
       viewport: Object.freeze({
@@ -161,47 +165,109 @@
 
   // --- Links ------------------------------------------------------------------------------------------------
   // A followed link would navigate this frame away from the renderer (or hand an unknown scheme to the OS), so
-  // no link is ever followed here. In-document "#" links keep working. A link to another document of the
-  // specification is reported to the host as an "openDocumentLink" message, which the host validates and
-  // answers by opening the document. External links stay inert, as in the native reader, and say so in a
-  // tooltip. File citations appear only in messages, which the host opens with `open_reference` (T1.26).
+  // no link is ever followed here. A "#" link to a heading of this document scrolls the host to it. A link to
+  // another document of the specification is reported to the host as an "openDocumentLink" message, which the
+  // host validates and answers by opening the document; a file citation (a message's, or a document link to a
+  // file outside the specification) as "openFileCitation", which the host has the core resolve (T1.26); a web
+  // or mail link as "openExternalLink", which the host checks again before it opens the system's application.
+  // Asking for a link's menu (right click, the context-menu key, Shift+F10) is reported as "linkMenu" with the
+  // place to show it. Any other link stays inert, as in the native reader, and says so in a tooltip.
   const documentAttribute = protocol.references.document.attribute;
   const fragmentAttribute = protocol.references.document.fragmentAttribute;
   const citationAttribute = protocol.references.citation.attribute;
   const citationLineAttribute = protocol.references.citation.lineAttribute;
+  const externalAttribute = protocol.references.external.attribute;
   const inertLinkTitle = "External links are unavailable in the local reader";
 
+  function linkOf(event) {
+    return event.target instanceof Element ? event.target.closest("a[href]") : null;
+  }
+
   function followedLink(event) {
-    const link = event.target instanceof Element ? event.target.closest("a[href]") : null;
+    const link = linkOf(event);
     return link && !link.getAttribute("href").startsWith("#") ? link : null;
   }
 
+  // What a link opens, in the terms of the "linkMenu" message, or null for a link that opens nothing.
+  function linkReference(link) {
+    const citation = link.getAttribute(citationAttribute);
+    if (citation !== null) {
+      return { kind: "citation", target: citation, fragment: null, line: Number(link.getAttribute(citationLineAttribute)) };
+    }
+    const path = link.getAttribute(documentAttribute);
+    if (path !== null) return { kind: "document", target: path, fragment: link.getAttribute(fragmentAttribute), line: null };
+    const url = link.getAttribute(externalAttribute);
+    if (url !== null) return { kind: "external", target: url, fragment: null, line: null };
+    return null;
+  }
+
+  // The heading a "#" link names, or null. Only the ids the core gives headings are followed here; other
+  // anchors (footnotes) keep the browser's own behaviour.
+  function headingOfAnchorLink(event) {
+    const link = linkOf(event);
+    const href = link ? link.getAttribute("href") : null;
+    if (href === null || !href.startsWith("#")) return null;
+    try {
+      return decodeURIComponent(href.slice(1));
+    } catch {
+      return null;
+    }
+  }
+
   document.addEventListener("click", event => {
+    const heading = headingOfAnchorLink(event);
+    if (heading !== null) {
+      if (typeof window.peerSpecRevealAnchor === "function" && window.peerSpecRevealAnchor(heading)) event.preventDefault();
+      return;
+    }
     const link = followedLink(event);
     if (!link) return;
     event.preventDefault();
-    const citation = link.getAttribute(citationAttribute);
-    if (citation !== null && renderedGeneration !== "") {
+    const reference = linkReference(link);
+    if (reference === null || renderedGeneration === "") return;
+    if (reference.kind === "citation") {
       send("message", {
         name: "openFileCitation",
-        payload: { generation: renderedGeneration, path: citation, line: Number(link.getAttribute(citationLineAttribute)) }
+        payload: { generation: renderedGeneration, path: reference.target, line: reference.line }
       });
-      return;
-    }
-    const path = link.getAttribute(documentAttribute);
-    if (path !== null && renderedGeneration !== "") {
+    } else if (reference.kind === "document") {
       send("message", {
         name: "openDocumentLink",
-        payload: { generation: renderedGeneration, path, fragment: link.getAttribute(fragmentAttribute) }
+        payload: { generation: renderedGeneration, path: reference.target, fragment: reference.fragment }
       });
+    } else {
+      send("message", { name: "openExternalLink", payload: { generation: renderedGeneration, url: reference.target } });
     }
   }, true);
   document.addEventListener("auxclick", event => {
     if (followedLink(event)) event.preventDefault();
   }, true);
+  document.addEventListener("contextmenu", event => {
+    const link = followedLink(event);
+    const reference = link ? linkReference(link) : null;
+    if (reference === null || renderedGeneration === "") return;
+    event.preventDefault();
+    // A pointer places the menu at the pointer; the keyboard (context-menu key, Shift+F10) at the link's lower
+    // left corner. Both are fractions of the frame's viewport, as every reported place is.
+    const pointed = typeof event.pointerType === "string"
+      ? event.pointerType !== "" : event.clientX !== 0 || event.clientY !== 0;
+    const bounds = link.getBoundingClientRect();
+    const fraction = (value, extent) => extent > 0 ? Math.min(1, Math.max(0, value / extent)) : 0;
+    send("message", {
+      name: "linkMenu",
+      payload: {
+        generation: renderedGeneration,
+        ...reference,
+        x: fraction(pointed ? event.clientX : bounds.left, window.innerWidth),
+        y: fraction(pointed ? event.clientY : bounds.bottom, window.innerHeight)
+      }
+    });
+  }, true);
   document.addEventListener("mouseover", event => {
     const link = followedLink(event);
-    if (link && !link.hasAttribute(documentAttribute) && !link.hasAttribute(citationAttribute) && link.title === "") link.title = inertLinkTitle;
+    if (!link || link.title !== "") return;
+    if (link.hasAttribute(externalAttribute)) link.title = link.getAttribute(externalAttribute);
+    else if (!link.hasAttribute(documentAttribute) && !link.hasAttribute(citationAttribute)) link.title = inertLinkTitle;
   });
 
   // --- Unavailable images (SCN-220) --------------------------------------------------------------------------

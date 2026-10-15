@@ -64,10 +64,12 @@ the title-bar search field. It opens **Share "‹specification›"**:
 - A share that was active when the app closed, or Collaboration turned off, is **paused**: the
   dialog offers **Resume sharing** and **Stop sharing**; nothing resumes by itself.
 
-While a specification is shared its title bar shows an avatar row (initials, a dot for people
+While a specification is shared its title bar shows an avatar row (initials in the person's colour, a dot for people
 connected now; the tooltip reads `‹Name› · viewing ‹file›`) after the Share button; it lists the
 people with access, and you alone only while nobody else has access. Clicking an avatar opens a
-small popover with the person's full name, the file they view and their checkout. In narrower
+small popover with the person's full name, the file they view and their checkout. A person has one colour
+and their own initials everywhere (title bar, people popover, Share dialog, discussion participants,
+transcript), on every device; you are shown under your own name, never as "You". In narrower
 windows the Share button keeps its icon, then the avatar row leaves.
 
 **Join.** **File → Join shared specification…** (Ctrl+Shift+J, Cmd+Shift+J), the command palette
@@ -83,13 +85,15 @@ Paused, Sharing ended), the avatar row, **Reconnect** while the link is paused o
 and **Leave**. A Viewer reads: the composers and the new-discussion controls are replaced by a
 short note.
 
-**Discussions.** A message shows its author: `You`, `‹Name›`, `‹Agent›` for your own agent
-(Codex, Claude Code) and `‹Agent› · ‹Name›'s agent` for another person's. In a joined
+**Discussions.** A message shows its author: `You`, `‹Name›`, `Agent` for your own agent and
+`‹Name›'s agent` for another person's. In a joined
 specification a message shows **Sending…** until the host confirms it and **Not sent** if the host
 refused it; **Retry** under the messages sends your own refused message again. When the host only
 could not store it right now (for example its storage was unavailable), the message stays
 **Sending…** and is sent again on its own after a short wait. Only the host deletes the
-discussions of a shared specification: a joined specification offers no Delete.
+discussions of a shared specification: a joined specification offers Delete only for your own
+**Only me** discussions, which never left your device (the core reports it per discussion as
+`may_delete`).
 
 **Agent edits.** An Editor's agent suggestion in a joined specification goes to the host when it
 is accepted, with every file it changed, added or deleted (a rename is a deletion and an
@@ -134,6 +138,53 @@ Validation of the settings switch: `pwsh scripts/test-core.ps1 -p peer-spec-core
 wire`; `pwsh scripts/test-core.ps1 -p peer-spec-core --test baseline_store`; in `desktop/`,
 `npx vitest run src/features/settings`, `npm run typecheck`, `npm run lint`. Native Swift Settings
 adoption and real app visual checks are tracked in SPEC-008's mac-session record, section 35.
+
+## Join requests, joining and presence (desktop)
+
+**Join requests.** A pending request shows on the Share button as a count badge in the accent
+tint; its tooltip reads `‹Name› is asking to join` (or `‹Name› and n others`). The main part of the
+split button opens the people popover, which lists the requests, the people with their role and
+open file, and **Copy invite link**. A Secured request shows its code in the popover, and
+**Admit** is enabled once that code is on screen. Each request raises one toast, with **Review**
+(opens the popover) and **Close**; it leaves with the request or after 12 seconds. While the
+window is not focused, a new request requests taskbar attention. A specification you are not
+viewing gets a dot on its navigator row, and Home lists the request under **Needs you**.
+
+**Joining.** The Join dialog lists nearby shares first, then the invite link, then **Your name**;
+it searches for nearby shares only while it is open. Closing the dialog during a join keeps the
+join running: the title bar shows a chip that reads `Connecting to ‹Host›…`, then
+`Waiting for ‹Host› to admit you · ‹code›`, with **Cancel**. A failed join stays in the chip until
+**Dismiss**.
+
+**Presence.** The avatar row, the Share dialog, the people popover and a discussion's participants
+show who is connected and which file each person has open. Presence is read from memory and
+updates when it changes; an open file may take about a second to appear. A peer that vanishes
+without leaving disappears within about 6 seconds, and one that leaves or disconnects disappears
+at once.
+
+**Cooking and typing.** In a shared discussion, while another person's agent works on a turn, a
+grey line under the transcript reads "‹Name›'s agent is cooking… 12 s" and counts up on your
+device; while that agent waits for its owner's answer it reads "‹Name›'s agent is waiting for
+‹Name›". The line leaves when the turn ends and its answer arrives. While someone writes a reply,
+"‹Name› is typing…" shows; it leaves about 5 seconds after they stop or when they send. Only the
+fact of a turn, its discussion and its age travel, and typing carries no text. Nothing is shown for
+discussions that are not shared, and a peer on an older build neither sends nor receives either
+line.
+
+**Talking to another person's agent.** Which agent a message asks and the owner's outcome
+(approved, declined, steered) travel between builds that both support it (capability
+`agent-requests`); the shared history itself is unchanged, so older builds keep reading it. The
+host refuses a message for an agent its owner has not brought into that discussion, accepts an
+outcome only from the agent's owner and sends outcomes to the others when they change and when
+they reconnect. A host or guest on an older build never sees either: a message to another person's
+agent sent to an older host goes as a plain message, and an outcome is not sent. Requests concern
+shared discussions only; a private discussion is never shared, so nobody can ask an agent there. See
+[Discussions](discussions.md#talking-to-another-persons-agent).
+
+Validation: from `desktop/`, `npx vitest run src/features/collaboration src/features/home`;
+`npx vitest run src/features/discussions/peerActivityModel.test.ts src/features/composer/typingReport.test.ts`;
+`pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- collaboration::`; on screen, after
+`pwsh scripts/run-desktop.ps1 -BuildOnly`, `node scripts/e2e/run.mjs share share-join`.
 
 ## Native macOS settings
 

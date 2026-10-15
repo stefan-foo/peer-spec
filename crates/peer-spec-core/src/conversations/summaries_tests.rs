@@ -263,6 +263,7 @@ fn rows_name_the_person_who_started_the_discussion() {
             id: "ana".into(),
             label: "Ana Petrović".into(),
             is_self: false,
+            pin: Some("a".repeat(64)),
         })
     );
 }

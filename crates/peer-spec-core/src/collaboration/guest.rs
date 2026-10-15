@@ -47,7 +47,7 @@ use super::protocol::events::{EventBatch, EventRecord};
 use super::protocol::frame::{
     CHUNK_SIZE, ConnectionPath, Frame, FrameKind, FrameLimits, ObjectChunk,
 };
-use super::protocol::hello::Hello;
+use super::protocol::hello::{AGENT_REQUESTS, Hello, PRESENCE_ACTIVITY};
 use super::protocol::presence::{
     PresenceState, PresenceUpdate, presence_file, presence_repository,
 };
@@ -55,7 +55,10 @@ use super::protocol::replication::{
     MAX_OBJECT_REQUEST_DIGESTS, ObjectReply, ObjectRequest, Resume,
 };
 use super::protocol::scalar::{Sha256Digest, WireUuid};
-use super::share::{LinkState, LinkTarget, ReplicaFailure, ReplicaSink, RepositoryState};
+use super::share::{
+    ActivityRecord, AgentNotes, LinkState, LinkTarget, ReplicaFailure, ReplicaSink,
+    RepositoryState, TypingLease, for_host,
+};
 use super::tls::{self, HostKeyExpectation, PinRefusal};
 use super::transport::{self, FramedConnection, OwnedFrame, PREFACE_DEADLINE, TransportError};
 use super::trust::{KnownHosts, TrustStoreError};
@@ -65,7 +68,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::io;
 use std::net::{Shutdown, SocketAddr, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -369,6 +372,11 @@ pub fn join(
         connection.send(&PairCodeShown {}, step())?;
     }
 
+    // The host's clock decides expiry: its lifetime started when it accepted this connection, a
+    // moment after ours, and it then tells us and lists the request as expired (REQ-111.7). Closing
+    // at our own lifetime would reach the host first and withdraw the request instead, so we wait
+    // one more step for its answer before giving up on a silent host.
+    let verdict = lifetime + timings.step;
     let result = loop {
         if cancel.load(Ordering::SeqCst) {
             // Closing tells the host the request is withdrawn; the cancellation is the result.
@@ -376,10 +384,10 @@ pub fn join(
             return Err(JoinError::Cancelled);
         }
         let now = Instant::now();
-        if now >= lifetime {
+        if now >= verdict {
             return Err(JoinError::Expired);
         }
-        let frame = match connection.receive((now + POLL_SLICE).min(lifetime)) {
+        let frame = match connection.receive((now + POLL_SLICE).min(verdict)) {
             Ok(frame) => frame,
             Err(TransportError::TimedOut) => continue,
             Err(error) => return Err(error.into()),
@@ -570,6 +578,7 @@ pub fn open_group(
         data_address,
         membership,
         timings,
+        &Hello::local(),
     )?;
     Ok(ConnectionGroup {
         control: paths.control,
@@ -586,13 +595,46 @@ struct GroupPaths {
     presence: GuestConnection,
 }
 
-/// Opens the control connection, then the object and presence connections with its token.
+/// [`open_group`] for `joined` in `scope`, sending `hello` instead of this build's: a test stands
+/// in for an older build with it.
+#[cfg(test)]
+pub(crate) fn open_group_with_hello(
+    scope: &Arc<CollaborationConnectionScope>,
+    joined: &JoinedSession,
+    identity: &DeviceIdentity,
+    hello: &Hello,
+) -> Result<ConnectionGroup, JoinError> {
+    let config = tls::guest_config(identity, HostKeyExpectation::Pinned(joined.host))
+        .map_err(JoinError::Tls)?;
+    let paths = open_paths(
+        SocketOwner::Scope(scope),
+        &config,
+        joined.data_address,
+        GroupMembership {
+            session: joined.admission.session,
+            epoch: joined.admission.epoch,
+            member: joined.admission.member,
+        },
+        JoinTimings::default(),
+        hello,
+    )?;
+    Ok(ConnectionGroup {
+        control: paths.control,
+        objects: paths.objects,
+        presence: paths.presence,
+        scope: Arc::clone(scope),
+    })
+}
+
+/// Opens the control connection, then the object and presence connections with its token, each
+/// sending `hello`.
 fn open_paths(
     owner: SocketOwner<'_>,
     config: &Arc<ClientConfig>,
     data_address: SocketAddr,
     membership: GroupMembership,
     timings: JoinTimings,
+    hello: &Hello,
 ) -> Result<GroupPaths, JoinError> {
     let open = |path, token| {
         attach_path(
@@ -603,6 +645,7 @@ fn open_paths(
             path,
             token,
             timings,
+            hello,
         )
     };
     let (control, token) = open(GroupPath::Control, None)?;
@@ -644,6 +687,7 @@ pub fn attach(
         path,
         token,
         timings,
+        &Hello::local(),
     )
 }
 
@@ -655,7 +699,9 @@ struct GroupMembership {
     member: WireUuid,
 }
 
-/// [`attach`] with a prepared pinned configuration and an explicit socket owner.
+/// [`attach`] with a prepared pinned configuration, an explicit socket owner and the Hello to
+/// send.
+#[allow(clippy::too_many_arguments)]
 fn attach_path(
     owner: SocketOwner<'_>,
     config: Arc<ClientConfig>,
@@ -664,12 +710,12 @@ fn attach_path(
     path: GroupPath,
     token: Option<GroupToken>,
     timings: JoinTimings,
+    hello: &Hello,
 ) -> Result<(GuestConnection, Option<GroupToken>), JoinError> {
     let deadline = Instant::now() + timings.preface;
     let socket = connect_any(owner, &[data_address], deadline)?;
     let secure = owner.secure(socket, config, deadline)?;
-    let mut connection =
-        FramedConnection::open(secure, &Hello::local(), FrameLimits::binding(), deadline)?;
+    let mut connection = FramedConnection::open(secure, hello, FrameLimits::binding(), deadline)?;
     connection.send(
         &GroupAttach {
             session: membership.session,
@@ -732,8 +778,8 @@ const TRANSIENT_RESEND_BACKOFF: [Duration; 4] = [
 /// minute), the eighth such answer settles the command like a definitive failure.
 const MAX_TRANSIENT_ANSWERS: u32 = 8;
 
-/// Shortest interval between two presence updates the link sends; the host drops updates
-/// closer than 200 ms, so every sent update counts and the latest value always follows.
+/// Shortest interval between two presence updates the link sends; the host accepts one update
+/// per member every 200 ms and keeps a sooner one pending, so the latest value always follows.
 const PRESENCE_SEND_INTERVAL: Duration = Duration::from_millis(250);
 
 /// Deadline for one send of the link.
@@ -795,8 +841,9 @@ impl From<CollaborationGateError> for LinkError {
 ///   [`MAX_TRANSIENT_ANSWERS`]th such answer goes to [`ReplicaSink::resends_exhausted`];
 /// - objects: [`ReplicaSink::missing_objects`] are fetched, at most
 ///   [`MAX_OBJECT_REQUEST_DIGESTS`] per request, into [`ReplicaSink::store_object`];
-/// - presence: [`Self::set_presence`] is sent at most every 250 ms and the host's states go to
-///   [`ReplicaSink::presence`].
+/// - presence: [`Self::set_presence`] (and the code context, agent activity and typing) is sent
+///   at most every 250 ms and the host's states go to [`ReplicaSink::presence`]; activity and
+///   typing only when the host negotiated `presence-activity`.
 ///
 /// Every path sends a heartbeat every 2 seconds. When any path fails the group ends and the
 /// link reconnects after 0.5, 1, 2 and then 5 seconds, reporting [`LinkState`]. The host ending
@@ -843,8 +890,10 @@ impl ReplicaLink {
             presence: Mutex::new(LocalPresence {
                 file: None,
                 repository: None,
-                version: 0,
+                activity: None,
+                typing: None,
             }),
+            presence_version: AtomicU64::new(0),
             sockets: Mutex::new(Vec::new()),
         });
         let component = Arc::new(LinkShutdown {
@@ -892,7 +941,7 @@ impl ReplicaLink {
         let file = presence_file(file);
         if presence.file != file {
             presence.file = file;
-            presence.version += 1;
+            self.shared.presence_version.fetch_add(1, Ordering::SeqCst);
         }
     }
 
@@ -907,8 +956,39 @@ impl ReplicaLink {
         let repository = presence_repository(repository);
         if presence.repository != repository {
             presence.repository = repository;
-            presence.version += 1;
+            self.shared.presence_version.fetch_add(1, Ordering::SeqCst);
         }
+    }
+
+    /// Sets this person's agent turn in a shared discussion (`None`: none), sent to the host
+    /// promptly. Only discussions the host knows may be named (REQ-117.4).
+    pub fn set_presence_activity(&self, activity: Option<ActivityRecord>) {
+        let mut presence = self
+            .shared
+            .presence
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if !ActivityRecord::same_turn(presence.activity.as_ref(), activity.as_ref()) {
+            presence.activity = activity;
+            self.shared.presence_version.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    /// Reports that this person is typing in the shared discussion `discussion` (`None`:
+    /// stopped). Every report is sent, so it renews the host's lease; the caller reports at most
+    /// every 3 s. A report older than its [`TypingLease`] is no longer sent.
+    pub fn set_presence_typing(&self, discussion: Option<WireUuid>) {
+        let mut presence = self
+            .shared
+            .presence
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if discussion.is_none() && presence.typing.is_none() {
+            return;
+        }
+        let now = Instant::now();
+        presence.typing = discussion.map(|discussion| TypingLease::renew(discussion, now));
+        self.shared.presence_version.fetch_add(1, Ordering::SeqCst);
     }
 
     /// Whether the link still runs: false once it stopped or Collaboration was turned off.
@@ -944,6 +1024,9 @@ struct LinkShared {
     outbox_wake: AtomicBool,
     objects_wake: AtomicBool,
     presence: Mutex<LocalPresence>,
+    /// Increases with every change of `presence`, always while it is locked; the presence path
+    /// compares it before it locks or copies `presence`.
+    presence_version: AtomicU64,
     /// The current group's sockets: shutdown handles only, never used for I/O.
     sockets: Mutex<Vec<TcpStream>>,
 }
@@ -959,11 +1042,12 @@ impl LinkShared {
     }
 }
 
-/// This person's presence as last set; `version` grows with every change.
+/// This person's presence as last set.
 struct LocalPresence {
     file: Option<String>,
     repository: Option<RepositoryState>,
-    version: u64,
+    activity: Option<ActivityRecord>,
+    typing: Option<TypingLease>,
 }
 
 /// The link's socket ownership: the registration that gates every operation and the tracked
@@ -1135,6 +1219,7 @@ impl LinkWorker {
                 self.data_address,
                 self.membership,
                 JoinTimings::default(),
+                &Hello::local(),
             ) {
                 Ok(paths) => self.serve(paths),
                 Err(JoinError::Refused(category)) if ends_link(category) => {
@@ -1270,6 +1355,7 @@ impl LinkWorker {
         group_end: &AtomicBool,
     ) -> Result<(), GroupEnd> {
         let negotiated = connection.negotiated().limits;
+        let agent_requests = connection.negotiated().has(AGENT_REQUESTS);
         let mut sent: HashSet<WireUuid> = HashSet::new();
         let mut resends = TransientResends::default();
         let mut flush_outbox = true;
@@ -1290,7 +1376,18 @@ impl LinkWorker {
                     if !sent.insert(command.op) {
                         continue;
                     }
-                    match connection.send(command, Instant::now() + LINK_SEND_DEADLINE) {
+                    // A host without `agent-requests` never sees their fields or commands.
+                    let Some(command) = for_host(command, agent_requests) else {
+                        self.sink.receipt(&Receipt {
+                            op: command.op,
+                            state: super::protocol::command::ReceiptState::Failed,
+                            through_seq: None,
+                            result: None,
+                            failure: Some(ErrorCategory::IncompatibleProtocol),
+                        });
+                        continue;
+                    };
+                    match connection.send(&command, Instant::now() + LINK_SEND_DEADLINE) {
                         Ok(()) => last_sent = Instant::now(),
                         // Never sent: the command itself is outside the protocol bounds, so
                         // the outcome is certain without the host.
@@ -1365,6 +1462,11 @@ impl LinkWorker {
                 } else {
                     self.sink.receipt(&receipt);
                 }
+                Ok(())
+            }
+            FrameKind::AgentNotes => {
+                let notes: AgentNotes = frame.decode().map_err(|_| GroupEnd::Retry)?;
+                self.sink.agent_notes(&notes.notes);
                 Ok(())
             }
             FrameKind::Heartbeat => Ok(()),
@@ -1464,22 +1566,26 @@ impl LinkWorker {
         let mut last_sent = Instant::now();
         loop {
             self.check(group_end)?;
-            let (version, update) = {
-                let presence = self
-                    .shared()
-                    .presence
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner);
-                (
-                    presence.version,
-                    PresenceUpdate {
-                        file: presence.file.clone(),
-                        repository: presence.repository.clone(),
-                    },
-                )
-            };
+            let shared = self.shared();
             let due = last_update.is_none_or(|sent| sent.elapsed() >= PRESENCE_SEND_INTERVAL);
-            if sent_version != Some(version) && due {
+            if due && sent_version != Some(shared.presence_version.load(Ordering::SeqCst)) {
+                let (version, update) = {
+                    let presence = shared
+                        .presence
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner);
+                    let now = Instant::now();
+                    (
+                        shared.presence_version.load(Ordering::SeqCst),
+                        PresenceUpdate {
+                            file: presence.file.clone(),
+                            repository: presence.repository.clone(),
+                            activity: presence.activity.map(|activity| activity.at(now)),
+                            typing: presence.typing.and_then(|typing| typing.active(now)),
+                        }
+                        .for_peer(connection.negotiated().has(PRESENCE_ACTIVITY)),
+                    )
+                };
                 Self::send(connection, &update)?;
                 sent_version = Some(version);
                 last_update = Some(Instant::now());

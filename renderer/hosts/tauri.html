@@ -64,22 +64,47 @@
       --anchor: light-dark(rgba(245, 166, 0, 0.42), rgba(255, 190, 40, 0.3));
       --anchor-quiet: light-dark(rgba(245, 166, 0, 0.16), rgba(255, 190, 40, 0.1));
       --anchor-line: light-dark(rgba(190, 120, 0, 0.8), rgba(240, 180, 60, 0.7));
+      --surface-paper: light-dark(#ffffff, #1b1c1f);
+      --surface-chrome: light-dark(#f5f6f8, #222327);
+      /* The eight person colours of a shared discussion (SPEC-018 REQ-113.2), from tokens.css: each is at
+         least 4.5:1 as text on paper and chrome and carries --person-on text as a fill. */
+      --person-0: light-dark(#1d5fd0, #6aa8ff);
+      --person-1: light-dark(#b3197a, #f08ac6);
+      --person-2: light-dark(#0b7a6b, #4cc7a2);
+      --person-3: light-dark(#6d43d6, #a99bff);
+      --person-4: light-dark(#9a5b00, #e0a64a);
+      --person-5: light-dark(#2f7a2a, #7fcf6a);
+      --person-6: light-dark(#0b6f8f, #4fc8db);
+      --person-7: light-dark(#b4432f, #f08b73);
+      --person-on: light-dark(#ffffff, #101114);
     }
-    /* A discussion's messages (SPEC-015 design pass, proposal section 6.2): no avatar and no indent, a quiet
-       who-line with the name in bold, one separator between messages. The text keeps the reading size and
-       line spacing of Settings (REQ-094.3). */
+    /* A discussion's messages (SPEC-018 layout B; reader.css holds the geometry): people's bubbles on a chrome
+       fill, yours tinted with the accent; agent answers unboxed; names in text colour, labels in secondary and
+       metadata in tertiary text. The text keeps the reading size and line spacing of Settings (REQ-094.3). */
     /* The transcript sits on the panel's chrome surface, so its canvas is transparent and its text has the
        thread's 16 px side gutter (discussions.css, --thread-gutter). */
     html:has(.discussion-transcript), html:has(.discussion-transcript) body { background: transparent; }
     #document:has(> .discussion-transcript) { padding-inline: 16px; }
-    .discussion-message { padding: 8px 0 10px; }
-    .discussion-message + .discussion-message { border-top-color: var(--line); }
-    .discussion-message header { gap: 6px; align-items: baseline; margin-bottom: 3px; font-size: 12px; color: var(--text-3); }
-    .discussion-message header strong { font-size: 12.5px; font-weight: 600; color: var(--text); }
-    .discussion-message-meta, .discussion-message-time, .discussion-agent-owner { color: var(--text-3); font-size: inherit; }
+    .discussion-message:focus-visible { outline-color: var(--accent); }
+    .discussion-message:not(.is-agent) .discussion-bubble { background: var(--surface-chrome); }
+    .discussion-message.is-own:not(.is-agent) .discussion-bubble {
+      background: color-mix(in srgb, var(--accent) 12%, var(--surface-paper));
+    }
+    .discussion-message header { color: var(--text-3); }
+    .discussion-message header strong { color: var(--text); }
+    .discussion-message.is-person header strong { color: var(--person, var(--text)); }
+    .discussion-message-meta, .discussion-message-time, .discussion-waiting { color: var(--text-3); }
+    .discussion-addressed, .discussion-worked { color: var(--text-2); }
+    .discussion-message-sync { color: var(--attention); }
     .discussion-message-body { margin-left: 0; }
+    .discussion-transcript .discussion-message-body pre { border-color: var(--line); background: var(--surface-chrome); }
+    /* Copy: tertiary until hovered; a code block's sits on the paper with a hairline. */
+    .copy-control { color: var(--text-3); }
+    .copy-control:hover { color: var(--text); }
+    .copy-control:focus-visible { outline-color: var(--accent); }
+    .code-copy-control { border-color: var(--line); background: var(--surface-paper); }
     /* The work line: a disclosure in tertiary text (accent while the agent works) whose chevron turns 90 degrees. */
-    .discussion-work-line { margin: 2px 0 8px; font-size: 12.5px; color: var(--text-3); }
+    .discussion-work-line { margin: 0 0 6px; font-size: 12px; color: var(--text-3); }
     .discussion-work-line[data-active] { color: var(--accent); }
     .discussion-work-line summary { display: inline-flex; align-items: center; gap: 6px; padding: 2px 4px 2px 0; list-style: none; cursor: default; }
     .discussion-work-line summary::-webkit-details-marker { display: none; }

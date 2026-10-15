@@ -7,15 +7,20 @@ const barOffset = 32;
 /**
  * The small bar over a text selection outside pointer mode (SPEC-015 REQ-090.3): Comment (C),
  * Ask (A) and Edit (E) open the composer on the selection in that mode. The keys work in the
- * document without the bar (the renderer frame posts them as a target).
+ * document without the bar (the renderer frame posts them as a target). Reference in message puts
+ * a `#` reference to the selection in the open discussion's composer (SPEC-018 D19); without an
+ * open discussion it is unavailable and its tooltip says why.
  */
 export function SelectionCommentBar({
   rect,
   onChoose,
+  onReference,
 }: {
   /** The selection's rectangle in the scroll content. */
   rect: TargetRect;
   onChoose: (mode: PointerMode) => void;
+  /** References the selection in the open discussion; `null` while no discussion is open. */
+  onReference: (() => void) | null;
 }) {
   return (
     <div
@@ -48,6 +53,31 @@ export function SelectionCommentBar({
           )}
         </Tooltip>
       ))}
+      <Tooltip
+        label={
+          onReference === null
+            ? "Open a discussion to reference the selection in it"
+            : "Reference the selection in the open discussion"
+        }
+      >
+        {({ ref, describedBy }) => (
+          <button
+            ref={ref}
+            type="button"
+            className="selection-comment-choice"
+            aria-describedby={describedBy}
+            aria-disabled={onReference === null || undefined}
+            onMouseDown={(event) => {
+              event.preventDefault();
+            }}
+            onClick={() => {
+              onReference?.();
+            }}
+          >
+            Reference in message
+          </button>
+        )}
+      </Tooltip>
     </div>
   );
 }

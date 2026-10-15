@@ -12,6 +12,8 @@ const summary = (overrides: Partial<DiscussionSummary>): DiscussionSummary => ({
   specification_id: "s",
   project_id: null,
   scope: "Global",
+  visibility: "Everyone",
+  may_delete: true,
   title: "Naming",
   ordinal: 1,
   message_version: 1,
@@ -24,7 +26,7 @@ const summary = (overrides: Partial<DiscussionSummary>): DiscussionSummary => ({
   last_activity_at: null,
   preview: {
     author: "LocalHuman",
-    person: { id: "self", label: "", is_self: true },
+    person: { id: "self", label: "", is_self: true, pin: null },
     text: "What do we call it?",
   },
   starter: null,

@@ -14,14 +14,16 @@ export const invoke = (window, command, args = {}) => window.evaluate(
 
 /** Mirrors the core tests' scripted provider, including a simulated probe (not containment proof). */
 function providerScript(finalText, { models, workSteps = false, releaseFile = null, usage = null, workspaceSteps = [] }) {
-  const boundary = {
+  // A started thread gets an id of its own (a request id and the turn's workspace), as Codex gives
+  // each thread one: the core keeps one provider thread per agent context. A resumed thread is the one asked for.
+  const boundary = (threadId) => ({
     model: "${/params/model}", reasoningEffort: "high", modelProvider: "fixture",
     approvalPolicy: "never", approvalsReviewer: "user", activePermissionProfile: { id: "${/params/permissions}", extends: null },
     cwd: "${/params/cwd}", runtimeWorkspaceRoots: "${/params/runtimeWorkspaceRoots}", instructionSources: [],
-    thread: { id: "fixture-thread", ephemeral: false, cwd: "${/params/cwd}", environments: [{
+    thread: { id: threadId, ephemeral: false, cwd: "${/params/cwd}", environments: [{
       environmentId: "local", cwd: "${/params/cwd}", runtimeWorkspaceRoots: "${/params/runtimeWorkspaceRoots}",
     }] },
-  };
+  });
   // The current plan (policy 3) starts with the scratch and workspace writes and two reads that
   // succeed, then refused reads, writes and a connection. Match its exact argument count with
   // ascending absent-index rules; do not touch any denied-read fixture.
@@ -59,8 +61,8 @@ function providerScript(finalText, { models, workSteps = false, releaseFile = nu
       // Steer now: the fake takes every steered message into its turn (it answers once the turn's
       // own steps ran, so a held turn shows the message as sending until it is released).
       { method: "turn/steer", steps: [{ respond: { turnId: "fixture-turn" } }] },
-      { method: "thread/start", steps: [{ respond: boundary }] },
-      { method: "thread/resume", steps: [{ respond: boundary }] },
+      { method: "thread/start", steps: [{ respond: boundary("fixture-thread ${/id} ${/params/cwd}") }] },
+      { method: "thread/resume", steps: [{ respond: boundary("${/params/threadId}") }] },
       { method: "turn/start", steps: [
         { respond: { turn: { id: "fixture-turn" } } },
         ...(usage === null ? [] : [{ emit: { method: "thread/tokenUsage/updated", params: { threadId: "${/params/threadId}", turnId: "fixture-turn",
@@ -94,14 +96,16 @@ const FIXTURE_MODELS = [{ id: "fixture", displayName: "Fixture", efforts: ["high
  * in Unix seconds) makes each turn report its token usage and answers the account limits read.
  * `workspaceSteps` are fake-codex steps (`{"write": {"path", "contents"}}`, `{"delete": path}`,
  * `{"rename": {"from", "to"}}`) each turn runs before its answer; the provider's working directory is
- * the turn's workspace, so relative paths change the agent's copy of the specification.
+ * the turn's workspace, so relative paths change the agent's copy of the specification. `fileName`
+ * (default `provider`) names the copied executable and its script, so a scenario can install a second,
+ * differently scripted provider that no running process of the first one can be mistaken for.
  */
-export async function installFakeProvider(app, finalText, { models = FIXTURE_MODELS, workSteps = false, releaseFile = null, usage = null, workspaceSteps = [] } = {}) {
+export async function installFakeProvider(app, finalText, { models = FIXTURE_MODELS, workSteps = false, releaseFile = null, usage = null, workspaceSteps = [], fileName = "provider" } = {}) {
   const fake = process.env.PEER_SPEC_E2E_FAKE_CODEX ?? join(process.env.LOCALAPPDATA, "peerspec-target", "debug", "fake-codex.exe");
   if (!existsSync(fake)) throw new Error("Build the repository's fake-codex binary first or set PEER_SPEC_E2E_FAKE_CODEX; this scenario never uses a real provider.");
-  const executable = join(app.runDirectory, "provider.exe");
+  const executable = join(app.runDirectory, `${fileName}.exe`);
   copyFileSync(fake, executable);
-  writeFileSync(join(app.runDirectory, "provider.json"), JSON.stringify(providerScript(finalText, { models, workSteps, releaseFile, usage, workspaceSteps })));
+  writeFileSync(join(app.runDirectory, `${fileName}.json`), JSON.stringify(providerScript(finalText, { models, workSteps, releaseFile, usage, workspaceSteps })));
   await invoke(app.window, "configure_agent", { configuration: { executable_path: executable,
     model: { provider: "Codex", model_id: models[0].id }, reasoning_effort: models[0].defaultEffort, mcp_servers_enabled: false,
     plugins_enabled: false, skills_enabled: false, debug_diagnostics: false } });
