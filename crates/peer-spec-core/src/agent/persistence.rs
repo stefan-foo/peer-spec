@@ -775,7 +775,9 @@ pub(super) fn save_published(
 /// `DiscussionGroupChanged` when the run's change altered what its discussion needs.
 ///
 /// A run whose new snapshot is terminal may have released one of the shared provider reservations
-/// (REQ-050.10), so it raises every queue dispatcher's wake signal.
+/// (REQ-050.10), so it raises every queue dispatcher's wake signal. Every publication also updates
+/// the in-memory agent activity of hosted shares and live replicas
+/// ([`crate::collaboration::activity::run_published`]).
 pub(crate) fn publish_run(state: &WriterSection<'_>, run_id: &str) -> Result<(), WorkbenchError> {
     let row = state.store.connection.query_row(
         "SELECT r.version,r.steering_version,r.conversation_id,c.version,c.specification_id,json_extract(r.snapshot,'$.status'),c.project_id
@@ -845,6 +847,8 @@ pub(crate) fn publish_run(state: &WriterSection<'_>, run_id: &str) -> Result<(),
     {
         state.queue_wakeups().raise_all();
     }
+    // The agent activity shared people see (SPEC-018 design §6); memory only.
+    crate::collaboration::activity::run_published(state, run_id, &conversation_id, status)?;
     Ok(())
 }
 /// What one pass of run recovery did.

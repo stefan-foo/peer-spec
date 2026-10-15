@@ -47,15 +47,18 @@ use super::protocol::events::{EventBatch, EventRecord};
 use super::protocol::frame::{
     CHUNK_SIZE, ConnectionPath, Frame, FrameKind, FrameLimits, ObjectChunk,
 };
-use super::protocol::hello::Hello;
+use super::protocol::hello::{Hello, PRESENCE_ACTIVITY};
 use super::protocol::presence::{
-    PresenceState, PresenceUpdate, presence_file, presence_repository,
+    PresenceState, PresenceUpdate, TYPING_LEASE, presence_file, presence_repository,
 };
 use super::protocol::replication::{
     MAX_OBJECT_REQUEST_DIGESTS, ObjectReply, ObjectRequest, Resume,
 };
 use super::protocol::scalar::{Sha256Digest, WireUuid};
-use super::share::{LinkState, LinkTarget, ReplicaFailure, ReplicaSink, RepositoryState};
+use super::share::{
+    ActivityRecord, LinkState, LinkTarget, PresenceTyping, ReplicaFailure, ReplicaSink,
+    RepositoryState,
+};
 use super::tls::{self, HostKeyExpectation, PinRefusal};
 use super::transport::{self, FramedConnection, OwnedFrame, PREFACE_DEADLINE, TransportError};
 use super::trust::{KnownHosts, TrustStoreError};
@@ -570,6 +573,7 @@ pub fn open_group(
         data_address,
         membership,
         timings,
+        &Hello::local(),
     )?;
     Ok(ConnectionGroup {
         control: paths.control,
@@ -586,13 +590,46 @@ struct GroupPaths {
     presence: GuestConnection,
 }
 
-/// Opens the control connection, then the object and presence connections with its token.
+/// [`open_group`] for `joined` in `scope`, sending `hello` instead of this build's: a test stands
+/// in for an older build with it.
+#[cfg(test)]
+pub(crate) fn open_group_with_hello(
+    scope: &Arc<CollaborationConnectionScope>,
+    joined: &JoinedSession,
+    identity: &DeviceIdentity,
+    hello: &Hello,
+) -> Result<ConnectionGroup, JoinError> {
+    let config = tls::guest_config(identity, HostKeyExpectation::Pinned(joined.host))
+        .map_err(JoinError::Tls)?;
+    let paths = open_paths(
+        SocketOwner::Scope(scope),
+        &config,
+        joined.data_address,
+        GroupMembership {
+            session: joined.admission.session,
+            epoch: joined.admission.epoch,
+            member: joined.admission.member,
+        },
+        JoinTimings::default(),
+        hello,
+    )?;
+    Ok(ConnectionGroup {
+        control: paths.control,
+        objects: paths.objects,
+        presence: paths.presence,
+        scope: Arc::clone(scope),
+    })
+}
+
+/// Opens the control connection, then the object and presence connections with its token, each
+/// sending `hello`.
 fn open_paths(
     owner: SocketOwner<'_>,
     config: &Arc<ClientConfig>,
     data_address: SocketAddr,
     membership: GroupMembership,
     timings: JoinTimings,
+    hello: &Hello,
 ) -> Result<GroupPaths, JoinError> {
     let open = |path, token| {
         attach_path(
@@ -603,6 +640,7 @@ fn open_paths(
             path,
             token,
             timings,
+            hello,
         )
     };
     let (control, token) = open(GroupPath::Control, None)?;
@@ -644,6 +682,7 @@ pub fn attach(
         path,
         token,
         timings,
+        &Hello::local(),
     )
 }
 
@@ -655,7 +694,9 @@ struct GroupMembership {
     member: WireUuid,
 }
 
-/// [`attach`] with a prepared pinned configuration and an explicit socket owner.
+/// [`attach`] with a prepared pinned configuration, an explicit socket owner and the Hello to
+/// send.
+#[allow(clippy::too_many_arguments)]
 fn attach_path(
     owner: SocketOwner<'_>,
     config: Arc<ClientConfig>,
@@ -664,12 +705,12 @@ fn attach_path(
     path: GroupPath,
     token: Option<GroupToken>,
     timings: JoinTimings,
+    hello: &Hello,
 ) -> Result<(GuestConnection, Option<GroupToken>), JoinError> {
     let deadline = Instant::now() + timings.preface;
     let socket = connect_any(owner, &[data_address], deadline)?;
     let secure = owner.secure(socket, config, deadline)?;
-    let mut connection =
-        FramedConnection::open(secure, &Hello::local(), FrameLimits::binding(), deadline)?;
+    let mut connection = FramedConnection::open(secure, hello, FrameLimits::binding(), deadline)?;
     connection.send(
         &GroupAttach {
             session: membership.session,
@@ -795,8 +836,9 @@ impl From<CollaborationGateError> for LinkError {
 ///   [`MAX_TRANSIENT_ANSWERS`]th such answer goes to [`ReplicaSink::resends_exhausted`];
 /// - objects: [`ReplicaSink::missing_objects`] are fetched, at most
 ///   [`MAX_OBJECT_REQUEST_DIGESTS`] per request, into [`ReplicaSink::store_object`];
-/// - presence: [`Self::set_presence`] is sent at most every 250 ms and the host's states go to
-///   [`ReplicaSink::presence`].
+/// - presence: [`Self::set_presence`] (and the code context, agent activity and typing) is sent
+///   at most every 250 ms and the host's states go to [`ReplicaSink::presence`]; activity and
+///   typing only when the host negotiated `presence-activity`.
 ///
 /// Every path sends a heartbeat every 2 seconds. When any path fails the group ends and the
 /// link reconnects after 0.5, 1, 2 and then 5 seconds, reporting [`LinkState`]. The host ending
@@ -843,6 +885,8 @@ impl ReplicaLink {
             presence: Mutex::new(LocalPresence {
                 file: None,
                 repository: None,
+                activity: None,
+                typing: None,
             }),
             presence_version: AtomicU64::new(0),
             sockets: Mutex::new(Vec::new()),
@@ -911,6 +955,41 @@ impl ReplicaLink {
         }
     }
 
+    /// Sets this person's agent turn in a shared discussion (`None`: none), sent to the host
+    /// promptly. Only discussions the host knows may be named (REQ-117.4).
+    pub fn set_presence_activity(&self, activity: Option<ActivityRecord>) {
+        let mut presence = self
+            .shared
+            .presence
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let same = match (&presence.activity, &activity) {
+            (Some(current), Some(new)) => current.same_as(new),
+            (None, None) => true,
+            _ => false,
+        };
+        if !same {
+            presence.activity = activity;
+            self.shared.presence_version.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    /// Reports that this person is typing in the shared discussion `discussion` (`None`:
+    /// stopped). Every report is sent, so it renews the host's lease; the caller reports at most
+    /// every 3 s. A report older than [`TYPING_LEASE`] is no longer sent.
+    pub fn set_presence_typing(&self, discussion: Option<WireUuid>) {
+        let mut presence = self
+            .shared
+            .presence
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if discussion.is_none() && presence.typing.is_none() {
+            return;
+        }
+        presence.typing = discussion.map(|discussion| (discussion, Instant::now() + TYPING_LEASE));
+        self.shared.presence_version.fetch_add(1, Ordering::SeqCst);
+    }
+
     /// Whether the link still runs: false once it stopped or Collaboration was turned off.
     pub fn is_active(&self) -> bool {
         self.registration.with_active(|| ()).is_ok()
@@ -966,6 +1045,9 @@ impl LinkShared {
 struct LocalPresence {
     file: Option<String>,
     repository: Option<RepositoryState>,
+    activity: Option<ActivityRecord>,
+    /// The discussion and the end of its typing lease.
+    typing: Option<(WireUuid, Instant)>,
 }
 
 /// The link's socket ownership: the registration that gates every operation and the tracked
@@ -1137,6 +1219,7 @@ impl LinkWorker {
                 self.data_address,
                 self.membership,
                 JoinTimings::default(),
+                &Hello::local(),
             ) {
                 Ok(paths) => self.serve(paths),
                 Err(JoinError::Refused(category)) if ends_link(category) => {
@@ -1474,12 +1557,19 @@ impl LinkWorker {
                         .presence
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner);
+                    let now = Instant::now();
                     (
                         shared.presence_version.load(Ordering::SeqCst),
                         PresenceUpdate {
                             file: presence.file.clone(),
                             repository: presence.repository.clone(),
-                        },
+                            activity: presence.activity.map(|activity| activity.at(now)),
+                            typing: presence
+                                .typing
+                                .filter(|(_, until)| *until > now)
+                                .map(|(discussion, _)| PresenceTyping { discussion }),
+                        }
+                        .for_peer(connection.negotiated().has(PRESENCE_ACTIVITY)),
                     )
                 };
                 Self::send(connection, &update)?;

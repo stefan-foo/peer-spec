@@ -158,7 +158,17 @@ updates when it changes; an open file may take about a second to appear. A peer 
 without leaving disappears within about 6 seconds, and one that leaves or disconnects disappears
 at once.
 
+**Cooking and typing.** In a shared discussion, while another person's agent works on a turn, a
+grey line under the transcript reads "‹Name›'s agent is cooking… 12 s" and counts up on your
+device; while that agent waits for its owner's answer it reads "‹Name›'s agent is waiting for
+‹Name›". The line leaves when the turn ends and its answer arrives. While someone writes a reply,
+"‹Name› is typing…" shows; it leaves about 5 seconds after they stop or when they send. Only the
+fact of a turn, its discussion and its age travel, and typing carries no text. Nothing is shown for
+discussions that are not shared, and a peer on an older build neither sends nor receives either
+line.
+
 Validation: from `desktop/`, `npx vitest run src/features/collaboration src/features/home`;
+`npx vitest run src/features/discussions/peerActivityModel.test.ts src/features/composer/typingReport.test.ts`;
 `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- collaboration::`; on screen, after
 `pwsh scripts/run-desktop.ps1 -BuildOnly`, `node scripts/e2e/run.mjs share share-join`.
 

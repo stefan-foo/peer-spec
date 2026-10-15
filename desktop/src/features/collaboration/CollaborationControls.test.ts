@@ -149,7 +149,17 @@ describe("the host title-bar sharing controls", () => {
     });
     const presence: PresenceStatus = {
       version: 2,
-      people: [{ pin: "p1", is_self: false, is_host: false, open_file: "design.md", repository: null }],
+      people: [
+        {
+          pin: "p1",
+          is_self: false,
+          is_host: false,
+          open_file: "design.md",
+          repository: null,
+          activity: null,
+          typing: null,
+        },
+      ],
     };
     hooks.presence.mockReturnValue(presence);
     const view = controls();

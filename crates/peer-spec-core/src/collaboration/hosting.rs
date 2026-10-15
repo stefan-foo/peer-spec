@@ -35,6 +35,7 @@ mod runtime;
 
 use self::authority::{Access, ShareAuthority, ensure_member, wall_clock_ms};
 use self::log::SessionView;
+use super::activity::{self, RunActivities, Turn};
 use super::code_context::{self, CodeWatch, PresentPerson};
 use super::discovery::{
     Advertisement, AdvertisingHandle, DisplayIdentity, InterfacePolicy, JoinModeHint, SessionLabel,
@@ -254,6 +255,38 @@ impl Shares {
         }
     }
 
+    /// Whether this device hosts any specification now; reads only the map of shares.
+    pub(crate) fn any_live(&self) -> bool {
+        lock(&self.active).values().any(|share| share.is_live())
+    }
+
+    /// Records `run_id`'s turn in every hosted share and puts the host's resulting agent
+    /// activity in its presence. `turn` gives the turn a share may show, from whether that share
+    /// discloses a discussion; `None` clears the run there.
+    pub(crate) fn run_activity(
+        &self,
+        run_id: &str,
+        turn: impl Fn(&dyn Fn(WireUuid) -> bool) -> Option<Turn>,
+    ) {
+        let shares: Vec<Arc<ActiveShare>> = lock(&self.active).values().cloned().collect();
+        for share in shares {
+            let shown = turn(&|discussion| share.authority.discloses(discussion));
+            share.run_activity(run_id, shown);
+        }
+    }
+
+    /// Reports the host typing in `discussion` of the hosted `specification_id` (`None`:
+    /// stopped); a discussion the session does not disclose reports none. Returns whether this
+    /// device hosts the specification now.
+    pub(crate) fn set_typing(&self, specification_id: &str, discussion: Option<WireUuid>) -> bool {
+        let Some(share) = self.live(specification_id) else {
+            return false;
+        };
+        let discussion = discussion.filter(|discussion| share.authority.discloses(*discussion));
+        share.host.set_presence_typing(discussion);
+        true
+    }
+
     /// Whether this device hosts `specification_id` now.
     pub(crate) fn hosts_now(&self, specification_id: &str) -> bool {
         self.live(specification_id).is_some()
@@ -331,6 +364,8 @@ struct ActiveShare {
     /// A proposal of the specification may have been decided since the runtime last checked;
     /// starts set so the runtime checks once for decisions made before this share started.
     decided: AtomicBool,
+    /// The host's agent turns in the session's disclosed discussions, by run (SPEC-018 §6).
+    activities: RunActivities,
 }
 
 impl ActiveShare {
@@ -362,6 +397,31 @@ impl ActiveShare {
 
     fn proposal_decided(&self) {
         self.decided.store(true, Ordering::SeqCst);
+    }
+
+    /// Records `run_id`'s turn (`None`: ended or not disclosed) and shows the latest started
+    /// turn as the host's agent activity.
+    fn run_activity(&self, run_id: &str, turn: Option<Turn>) {
+        let activity = self.activities.update(run_id, turn);
+        self.host.set_presence_activity(activity);
+    }
+
+    /// Seeds the host's agent activity once from the store, under the writer so no run
+    /// publication interleaves (SPEC-018 design §6).
+    fn seed_activity(&self, core: &CoreState) -> Result<(), WorkbenchError> {
+        let state = core.writer()?;
+        for (run_id, conversation_id, waiting_for_owner) in
+            activity::active_turns(&state.store.connection)?
+        {
+            let turn = activity::wire_discussion(&conversation_id)
+                .filter(|discussion| self.authority.discloses(*discussion))
+                .map(|discussion| Turn {
+                    discussion,
+                    waiting_for_owner,
+                });
+            self.run_activity(&run_id, turn);
+        }
+        Ok(())
     }
 
     /// Takes the signal of [`Shares::proposal_decided`]: whether a decision may wait.
@@ -609,6 +669,7 @@ impl Workbench {
             codes: Mutex::new(HashMap::new()),
             code: Mutex::new(None),
             decided: AtomicBool::new(true),
+            activities: RunActivities::default(),
         });
         let previous = stored.map(|stored| stored.session);
         let baseline = authority.transact(&self.core, false, |log, _| {
@@ -757,6 +818,7 @@ impl Workbench {
             codes: Mutex::new(HashMap::new()),
             code: Mutex::new(None),
             decided: AtomicBool::new(true),
+            activities: RunActivities::default(),
         });
         let resumed = authority.transact(&self.core, false, |log, _| {
             log.connection().execute(
@@ -811,7 +873,15 @@ impl Workbench {
             }
         }
         let version = share.host.presence_version();
-        lock(&self.core.shares.active).insert(specification_id.to_owned(), share);
+        lock(&self.core.shares.active).insert(specification_id.to_owned(), Arc::clone(&share));
+        // After the insert, so a run published meanwhile is either seen here or applied after.
+        if let Err(error) = share.seed_activity(&self.core) {
+            crate::diagnostics_log::warning(
+                "share",
+                format_args!("The agent activity could not be read: {error}"),
+            );
+        }
+        let version = version.max(share.host.presence_version());
         // The session's presence is readable from now on.
         self.core.changes().publish(ChangeKind::PresenceChanged {
             specification_id: specification_id.to_owned(),
@@ -936,6 +1006,8 @@ impl Workbench {
                     is_host: entry.member.is_none(),
                     open_file: entry.file,
                     repository: entry.repository.map(Into::into),
+                    activity: entry.activity.map(Into::into),
+                    typing: entry.typing.map(Into::into),
                 })
                 .collect(),
         })

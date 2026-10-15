@@ -127,6 +127,7 @@ pub fn run() {
             commands::collaboration::set_host_open_file,
             commands::collaboration::pending_join_counts,
             commands::collaboration::presence_status,
+            commands::collaboration::set_typing,
             commands::collaboration::own_key_pin,
             commands::collaboration::start_nearby_browse,
             commands::collaboration::nearby_shares,

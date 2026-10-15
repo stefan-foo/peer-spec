@@ -125,6 +125,14 @@ export function presenceStatus(specificationId: string): Promise<PresenceStatus 
   return call("presence_status", { specification_id: specificationId });
 }
 
+/**
+ * `set_typing`: this person is typing in `discussion` of a shared or joined specification (`null`:
+ * stopped). Carries no text; the core keeps a 5 s lease (SPEC-018 REQ-119.3).
+ */
+export function setTyping(specificationId: string, discussion: string | null): Promise<null> {
+  return call("set_typing", { specification_id: specificationId, discussion });
+}
+
 /** `own_key_pin`: this device's key pin once a collaboration key exists; never creates one. */
 export function ownKeyPin(): Promise<string | null> {
   return call("own_key_pin");
