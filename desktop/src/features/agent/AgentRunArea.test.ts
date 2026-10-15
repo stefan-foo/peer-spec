@@ -1,6 +1,5 @@
 // @vitest-environment happy-dom
 import { createElement as h } from "react";
-import { act } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import { click, mount, query } from "../../components/mountForTest";
@@ -65,28 +64,29 @@ const snapshot = {
 } as ComposerSnapshot;
 
 describe("AgentRunArea details", () => {
-  it("shows containment on hover and never expands an inline details panel", () => {
-    vi.useFakeTimers();
-    const view = mount(h(AgentRunArea, { session: {} as ComposerSession, snapshot, run, readFailure: null }));
+  it("opens containment from Run details, and a completed run states no status of its own", () => {
+    const view = mount(
+      h(AgentRunArea, {
+        session: {} as ComposerSession,
+        snapshot,
+        run: { ...run, status: "Completed" },
+        readFailure: null,
+      }),
+    );
+    expect(query(view.container, ".agent-run-line").textContent).not.toContain("Completed");
+    expect(view.container.querySelector(".agent-run-model")).toBeNull();
     const button = query(view.container, 'button[aria-label="Run details"]');
-    expect(button.textContent).toBe("");
-    expect(button.hasAttribute("aria-expanded")).toBe(false);
-    expect(view.container.querySelector(".agent-run-details")).toBeNull();
-    act(() => {
-      button.dispatchEvent(new Event("pointerenter"));
-      vi.advanceTimersByTime(500);
-    });
-    const tooltip = query(document.body, '[role="tooltip"]');
-    expect(tooltip.textContent).toContain("example-model");
-    expect(tooltip.textContent).toContain("Not sandboxed");
-    expect(tooltip.textContent).toContain("policy 1 · probe 1");
-    expect(tooltip.textContent).toContain("Shell commands / No network for commands: Partial (checked)");
-    expect(tooltip.textContent).toContain("MCP servers: On · Not sandboxed");
-    expect(tooltip.textContent).toContain("127.0.0.1");
+    expect(button.getAttribute("aria-expanded")).toBe("false");
     click(button);
-    expect(view.container.querySelector(".agent-run-details")).toBeNull();
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+    const details = query(view.container, ".ps-info-popover");
+    expect(details.textContent).toContain("example-model");
+    expect(details.textContent).toContain("Not sandboxed");
+    expect(details.textContent).toContain("policy 1 · probe 1");
+    expect(details.textContent).toContain("Shell commands / No network for commands: Partial (checked)");
+    expect(details.textContent).toContain("MCP servers: On · Not sandboxed");
+    expect(details.textContent).toContain("127.0.0.1");
     view.unmount();
-    vi.useRealTimers();
   });
 
   it("puts the active status before the work that scrolls beneath it", () => {

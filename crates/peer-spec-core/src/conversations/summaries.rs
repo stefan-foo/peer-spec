@@ -230,7 +230,7 @@ pub struct DiscussionPreview {
 /// `body` as one line of at most `limit` characters: whitespace runs become one space and a cut
 /// line ends with `…`. The cut is on a character boundary and never ends the kept text with a
 /// zero-width joiner or variation selector.
-fn preview_text(body: &str, limit: usize) -> String {
+pub(crate) fn preview_text(body: &str, limit: usize) -> String {
     let collapsed = body.split_whitespace().collect::<Vec<_>>().join(" ");
     if collapsed.chars().count() <= limit {
         return collapsed;

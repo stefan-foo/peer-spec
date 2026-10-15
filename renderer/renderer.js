@@ -668,8 +668,10 @@
     return text.charAt(0).toLocaleUpperCase() + text.slice(1);
   }
 
+  const messageTimeSelector = ":scope > .discussion-message-actions > time.discussion-message-time";
+
   function refreshMessageTime(message) {
-    const time = message.querySelector(":scope > .discussion-message-actions > time.discussion-message-time");
+    const time = message.querySelector(messageTimeSelector);
     const instant = Date.parse(time?.getAttribute("datetime") ?? "");
     if (Number.isFinite(instant)) time.textContent = relativeTimeText(instant, Date.now());
   }
@@ -691,8 +693,18 @@
   }
 
   // Capturing: `pointerenter` does not bubble, and only a message's own enter counts, not each of its children's.
+  // Resting on the time itself shows the full date and time in its place; leaving it words it relative again.
+  const messageOfTime = target =>
+    target.matches("time.discussion-message-time") ? target.parentElement?.parentElement : null;
   documentRoot.addEventListener("pointerenter", event => {
-    if (event.target instanceof Element && event.target.matches("article.discussion-message")) revealMessageTime(event.target);
+    if (!(event.target instanceof Element)) return;
+    if (event.target.matches("article.discussion-message")) revealMessageTime(event.target);
+    else if (messageOfTime(event.target) && event.target.title !== "") event.target.textContent = event.target.title;
+  }, true);
+  documentRoot.addEventListener("pointerleave", event => {
+    if (!(event.target instanceof Element)) return;
+    const message = messageOfTime(event.target);
+    if (message) refreshMessageTime(message);
   }, true);
   documentRoot.addEventListener("focusin", event => {
     const message = event.target instanceof Element ? event.target.closest("article.discussion-message") : null;

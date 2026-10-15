@@ -280,7 +280,6 @@ function ActiveShare({
   onClose: () => void;
 }): ReactElement {
   const { busy, run } = actions;
-  const [confirmingStop, setConfirmingStop] = useState(false);
   const [copied, setCopied] = useState<InviteCopy | null>(null);
   const copyInvite = () => {
     setCopied(null);
@@ -360,45 +359,20 @@ function ActiveShare({
         )}
       </section>
       <div className="dialog-actions share-footer">
-        {confirmingStop ? (
-          <>
-            <span className="dialog-status">Stop sharing for everyone?</span>
-            <Button
-              disabled={busy}
-              onClick={() => {
-                setConfirmingStop(false);
-              }}
-            >
-              Keep sharing
-            </Button>
-            <Button
-              variant="destructive"
-              disabled={busy}
-              onClick={() => {
-                void run(() => stopSharing(specificationId)).then((stopped) => {
-                  if (stopped) onClose();
-                });
-              }}
-            >
-              Stop sharing
-            </Button>
-          </>
-        ) : (
-          <>
-            <Button
-              variant="destructive"
-              disabled={busy}
-              onClick={() => {
-                setConfirmingStop(true);
-              }}
-            >
-              Stop sharing
-            </Button>
-            <Button variant="prominent" disabled={busy} onClick={onClose}>
-              Done
-            </Button>
-          </>
-        )}
+        <Button
+          variant="destructive"
+          disabled={busy}
+          onClick={() => {
+            void run(() => stopSharing(specificationId)).then((stopped) => {
+              if (stopped) onClose();
+            });
+          }}
+        >
+          Stop sharing
+        </Button>
+        <Button variant="prominent" disabled={busy} onClick={onClose}>
+          Done
+        </Button>
       </div>
     </div>
   );
