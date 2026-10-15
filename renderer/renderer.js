@@ -642,7 +642,8 @@
   // An agent's work steps (`.discussion-work`, emitted with the steps hidden) are opened by a control the renderer
   // makes of text the host emitted, because content carries no buttons: the line "Cooking… 0:42" while the turn runs,
   // the model line of the answer once it has settled. The container's id names its message; the ones the person
-  // opened stay open across renders until another document is shown. The running clock counts from the instant in
+  // opened stay open across renders of the same document (`preservePosition`, which the host sets for it). The
+  // running clock counts from the instant in
   // its `datetime`, so the host does not render again for it.
   const openedWork = new Set();
   let workClockTimer = null;
@@ -803,7 +804,7 @@
     await renderDiagramsIn(stage, generation, pendingViewports, new Set());
     if (generation !== renderGeneration) return { generation, superseded: true };
     installCopyControls(stage);
-    if (nextSourceGeneration !== sourceGeneration) openedWork.clear();
+    if (!preservePosition) openedWork.clear();
     installWorkToggles(stage);
     refreshRevealedMessageTime(stage);
     const retainedView = retainsSelection ? captureReadingState() : null;
