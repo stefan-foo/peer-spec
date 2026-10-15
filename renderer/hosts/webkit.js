@@ -24,10 +24,21 @@
   Object.defineProperty(window, "peerSpecHost", {
     value: Object.freeze({
       // A message name the app has not registered a handler for is not subscribed. It is reported once
-      // per name on the console instead of vanishing.
+      // per name on the console instead of vanishing. The app registers no clipboard handler: a code block's Copy
+      // (copyCode) writes the clipboard here, within the click that posts it, and answers the renderer as a host
+      // does. Best effort: where WebKit refuses the clipboard, the button says it could not copy.
       post(name, payload) {
         const handler = window.webkit?.messageHandlers?.[name];
-        if (handler) {
+        if (!handler && name === "copyCode") {
+          const answer = copied => window.peerSpecCopyFinished?.(payload.copyID, copied);
+          let writing;
+          try {
+            writing = navigator.clipboard.writeText(payload.text);
+          } catch (error) {
+            writing = Promise.reject(error);
+          }
+          writing.then(() => answer(true), () => answer(false));
+        } else if (handler) {
           handler.postMessage(payload);
         } else if (!reportedUnsubscribed.has(name)) {
           reportedUnsubscribed.add(name);
