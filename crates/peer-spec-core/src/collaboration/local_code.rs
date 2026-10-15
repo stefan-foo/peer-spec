@@ -168,17 +168,27 @@ pub(crate) fn read_checkout(
         return Ok(LocalCode::missing(CheckoutMissing::NotGit, candidates));
     };
     let catalog = core.catalog();
+    let folders: Vec<PathBuf> = layout
+        .worktrees
+        .iter()
+        .map(|worktree| canonical(Path::new(&worktree.path)))
+        .collect();
     let worktrees = layout
         .worktrees
         .into_iter()
-        .map(|worktree| {
-            let folder = canonical(Path::new(&worktree.path));
-            let opened = catalog
-                .projects
-                .iter()
-                .find(|candidate| Path::new(&candidate.path).starts_with(&folder));
+        .zip(&folders)
+        .map(|(worktree, folder)| {
+            // A linked worktree may live inside another one (under `.claude/worktrees`): a project
+            // belongs to the innermost worktree folder that holds it.
+            let opened = catalog.projects.iter().find(|candidate| {
+                let project = Path::new(&candidate.path);
+                project.starts_with(folder)
+                    && !folders.iter().any(|other| {
+                        other != folder && other.starts_with(folder) && project.starts_with(other)
+                    })
+            });
             LocalWorktree {
-                current: folder == state.root,
+                current: *folder == state.root,
                 project_id: opened.map(|project| project.id.clone()),
                 project_label: opened.map(|project| project.label.clone()),
                 path: worktree.path,
