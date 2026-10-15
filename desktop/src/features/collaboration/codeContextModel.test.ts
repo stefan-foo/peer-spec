@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { CodeContextStatus, PersonContext } from "../../generated/bindings";
+import type { CheckoutMissing, CodeContextStatus, LocalCode, PersonContext } from "../../generated/bindings";
 import { avatarTooltip } from "./collaborationModel";
 import { checkoutLabel, codeNote, codeSummary, divergenceText, personFor } from "./codeContextModel";
 
@@ -12,8 +12,12 @@ function person(overrides: Partial<PersonContext>): PersonContext {
     is_host: false,
     branch: "main",
     head_short: "abc1234",
+    head: "abc1234".padEnd(40, "0"),
     outside_spec_changes: false,
     state: "Matches",
+    distance: null,
+    commit: "Present",
+    remote_branch: "Pushed",
     ...overrides,
   };
 }
@@ -21,7 +25,12 @@ function person(overrides: Partial<PersonContext>): PersonContext {
 function status(people: PersonContext[], aligned: boolean): CodeContextStatus {
   const you = people.find((entry) => entry.is_self);
   if (you === undefined) throw new Error("a status names its own person");
-  return { you, people, aligned };
+  return {
+    you,
+    people,
+    aligned,
+    local: { checkout: { Missing: { reason: "NotRead" } }, worktrees: [], has_remote: false, candidates: [] },
+  };
 }
 
 describe("code context wording", () => {
@@ -88,6 +97,22 @@ describe("code context wording", () => {
     expect(codeSummary(person({ head_short: null, branch: null, state: "NoCodeContext" }))).toBeNull();
   });
 
+  it("says how many commits a different commit is ahead or behind when the core counted it", () => {
+    const different = (ahead: number, behind: number) =>
+      codeSummary(person({ state: "DifferentCommit", distance: { ahead, behind } }));
+    expect(different(2, 0)).toBe("main · 2 commits ahead");
+    expect(different(1, 0)).toBe("main · 1 commit ahead");
+    expect(different(0, 1)).toBe("main · 1 commit behind");
+    expect(different(0, 3)).toBe("main · 3 commits behind");
+    expect(different(2, 1)).toBe("main · 2 ahead, 1 behind");
+    // Not counted (a commit this repository does not hold, unrelated histories): unchanged wording.
+    expect(codeSummary(person({ state: "DifferentCommit", distance: null }))).toBe("main · different commit");
+    // The commit hash stays in the tooltip.
+    expect(codeNote(person({ state: "DifferentCommit", distance: { ahead: 2, behind: 0 } }))).toBe(
+      "main @abc1234",
+    );
+  });
+
   it("gives two people with the same name each their own checkout", () => {
     const first = person({ pin: "1".repeat(64), branch: "main" });
     const second = person({ pin: "2".repeat(64), branch: "feature/x", head_short: "def5678" });
@@ -99,9 +124,29 @@ describe("code context wording", () => {
   });
 
   it("labels the joined specification's checkout in the sidebar", () => {
-    expect(checkoutLabel(null, null)).toBe("Link your checkout…");
-    expect(checkoutLabel("C:/work/repo", null)).toBe("Linked checkout");
-    expect(checkoutLabel("C:/work/repo", person({ branch: "dev" }))).toBe("dev");
-    expect(checkoutLabel("C:/work/repo", person({ branch: null }))).toBe("Detached · abc1234");
+    const ready: LocalCode = {
+      checkout: {
+        Ready: {
+          project_id: "p",
+          project_label: "Repo",
+          root: "C:/work/repo",
+          agent_running: false,
+        },
+      },
+      worktrees: [],
+      has_remote: false,
+      candidates: [],
+    };
+    const missing = (reason: CheckoutMissing): LocalCode => ({ ...ready, checkout: { Missing: { reason } } });
+    expect(checkoutLabel(null, null)).toBe("Checking checkout…");
+    expect(checkoutLabel(ready, null)).toBe("Repo");
+    expect(checkoutLabel(ready, person({ branch: "dev" }))).toBe("dev");
+    expect(checkoutLabel(ready, person({ branch: null }))).toBe("Detached · abc1234");
+    expect(checkoutLabel(missing("NoMatchingProject"), null)).toBe("No checkout");
+    expect(checkoutLabel(missing("SeveralCheckouts"), null)).toBe("Choose checkout");
+    expect(checkoutLabel(missing("CheckoutClosed"), null)).toBe("No checkout");
+    expect(checkoutLabel(missing({ Untrusted: { project_id: "p", project_label: "Repo" } }), null)).toBe(
+      "Checkout not trusted",
+    );
   });
 });

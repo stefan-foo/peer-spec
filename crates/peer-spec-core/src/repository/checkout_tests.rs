@@ -150,3 +150,124 @@ fn a_detached_head_has_no_branch() {
     assert_eq!(state.branch, None);
     assert_eq!(state.head, Some(head));
 }
+
+#[test]
+fn specification_changes_come_along_only_when_both_commits_agree_on_them() {
+    let fixture = Fixture::new();
+    let main = repository(
+        &fixture.repo,
+        &[
+            (".specs/plan/README.md", "# Plan\n"),
+            (".specs/notes/README.md", "# Notes\n"),
+            ("src/lib.rs", ""),
+        ],
+    );
+    run(&fixture.repo, &["switch", "-c", "feature/x"]);
+    std::fs::write(fixture.repo.join(".specs/plan/README.md"), "# Plan v2\n").unwrap();
+    run(&fixture.repo, &["commit", "-am", "Plan v2"]);
+    let feature = run(&fixture.repo, &["rev-parse", "HEAD"]);
+    run(&fixture.repo, &["switch", "main"]);
+    let carry = |target: &str| {
+        switch_carry(
+            &fixture.data,
+            &fixture.repo,
+            &[fixture.repo.join(".specs")],
+            target,
+            &Cancellation::new(),
+        )
+    };
+    assert_eq!(
+        carry(&feature).unwrap().unwrap(),
+        SwitchCarry {
+            outside_changes: false,
+            carried: 0,
+            conflicting: Vec::new(),
+        }
+    );
+
+    // A file both commits agree on and a new file come along; one they differ on is in the way.
+    std::fs::write(
+        fixture.repo.join(".specs/notes/README.md"),
+        "# Notes, edited\n",
+    )
+    .unwrap();
+    std::fs::write(
+        fixture.repo.join(".specs/plan/README.md"),
+        "# Plan, edited\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(fixture.repo.join(".specs/new")).unwrap();
+    std::fs::write(fixture.repo.join(".specs/new/README.md"), "# New\n").unwrap();
+    assert!(!fixture.state().outside_spec_changes);
+    assert_eq!(
+        carry(&feature).unwrap().unwrap(),
+        SwitchCarry {
+            outside_changes: false,
+            carried: 2,
+            conflicting: vec![".specs/plan/README.md".into()],
+        }
+    );
+    assert_eq!(
+        carry(&main).unwrap().unwrap().conflicting,
+        Vec::<String>::new()
+    );
+
+    // Code changes are reported as outside changes, and a commit the repository lacks is refused.
+    std::fs::write(fixture.repo.join("src/lib.rs"), "fn main() {}\n").unwrap();
+    assert!(carry(&feature).unwrap().unwrap().outside_changes);
+    let missing = carry(&"f".repeat(40));
+    assert!(
+        matches!(missing, Err(WorkbenchError::Conflict(_))),
+        "{missing:?}"
+    );
+}
+
+#[test]
+fn the_layout_lists_live_worktrees_and_whether_a_remote_exists() {
+    let fixture = Fixture::new();
+    repository(&fixture.repo, &[("README.md", "x\n")]);
+    let layout = || {
+        repository_layout(&fixture.data, &fixture.repo, &Cancellation::new())
+            .unwrap()
+            .unwrap()
+    };
+    let first = layout();
+    assert_eq!(first.worktrees.len(), 1);
+    assert_eq!(first.worktrees[0].branch.as_deref(), Some("main"));
+    assert!(!first.has_remote);
+
+    let other = fixture.base.join("other");
+    run(
+        &fixture.repo,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "feature/x",
+            other.to_str().unwrap(),
+        ],
+    );
+    run(
+        &fixture.repo,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://example.invalid/repo.git",
+        ],
+    );
+    let second = layout();
+    assert!(second.has_remote);
+    assert_eq!(
+        second
+            .worktrees
+            .iter()
+            .map(|worktree| worktree.branch.as_deref())
+            .collect::<Vec<_>>(),
+        vec![Some("main"), Some("feature/x")]
+    );
+
+    // A worktree whose folder is gone is left out.
+    std::fs::remove_dir_all(&other).unwrap();
+    assert_eq!(layout().worktrees.len(), 1);
+}

@@ -5,7 +5,8 @@ import { Button, Icon, type MenuAction, MenuButton } from "../../components";
 import type { CodeContextStatus, NearbyShare, PresenceStatus, ReplicaStatus } from "../../generated/bindings";
 import { leaveShare, reconnectShare, setHostOpenFile, setReplicaOpenFile } from "../../ipc/collaboration";
 import { describeFailure } from "../../ipc/host";
-import { Avatar, AvatarRow } from "./Avatar";
+import { Avatar, type AvatarActions, AvatarRow } from "./Avatar";
+import { runCheckoutFix } from "./CodeContext";
 import { codeNote, codeSummary, personFor } from "./codeContextModel";
 import {
   type AvatarEntry,
@@ -20,7 +21,9 @@ import { GuestSharePopover } from "./GuestSharePopover";
 import { JoinDialog } from "./JoinDialog";
 import { useJoinRequests } from "./JoinRequests";
 import { askingRequests, shareButtonTooltip } from "./joinRequestModel";
+import { matchVersion } from "./matchVersionStore";
 import { PeoplePopover } from "./PeoplePopover";
+import { hasPersonCode, type PersonCodeChoice, PersonCodeMenu } from "./PersonCodeMenu";
 import { ShareDialog } from "./ShareDialog";
 import { useNearbyShares } from "./useNearbyShares";
 import { usePresence } from "./usePresence";
@@ -49,6 +52,12 @@ const joinShortcut = commandShortcutLabel("join_specification");
  * people and Reconnect and Leave ({@link GuestSharePopover}); Reconnect is also a button beside the
  * trigger while the link is paused. A specification that is not shared and not joined shows nothing,
  * so the single-user title bar is unchanged.
+ *
+ * Another person whose branch or commit is known has a code menu ({@link PersonCodeMenu}) in their
+ * avatar's popover and their people row (on a guest, in the popover's rows, acting on the checkout
+ * the joined specification's agents read): the ways onto their version start the window's match
+ * flow, which the "Different code" notice runs and confirms; Copy branch name and Copy commit hash
+ * write the clipboard; without a checkout to act on, the menu offers what makes one available.
  *
  * It also reports the file the person has open to the core for the others' avatars. That signal
  * is advisory: a failure to send it is shown as the avatar row's tooltip and nothing else stops.
@@ -115,6 +124,49 @@ export function CollaborationControls({
     [followReview, specificationId],
   );
 
+  // A code-menu choice: the Copy entries write the clipboard, a way onto their version starts the
+  // window's match flow, and a fix makes a checkout available.
+  const choosePersonCode = (choice: PersonCodeChoice) => {
+    setActionFailure(null);
+    if (specificationId === null || context === null) return;
+    switch (choice.kind) {
+      case "copy":
+        navigator.clipboard.writeText(choice.text).catch((error: unknown) => {
+          setActionFailure(`Could not copy: ${describeFailure(error)}`);
+        });
+        return;
+      case "fix":
+        runCheckoutFix(specificationId, choice.fix).then(reload, (error: unknown) => {
+          setActionFailure(`Could not use your checkout: ${describeFailure(error)}`);
+        });
+        return;
+      case "match":
+        matchVersion.start({
+          specificationId,
+          person: choice.person,
+          route: choice.route,
+          you: context.you,
+          local: context.local,
+        });
+        return;
+    }
+  };
+  const personMenu: AvatarActions<AvatarEntry> = (entry, closePopover) => {
+    const person = personFor(context, entry);
+    if (context === null || person === null || !hasPersonCode(person)) return null;
+    return (
+      <PersonCodeMenu
+        person={person}
+        context={context}
+        name={entry.name}
+        onChoose={(choice) => {
+          closePopover();
+          choosePersonCode(choice);
+        }}
+      />
+    );
+  };
+
   if (specification === null || sharing === null) return null;
 
   if (replica !== null) {
@@ -129,6 +181,7 @@ export function CollaborationControls({
           avatarNote={openFileFailure}
           failure={actionFailure}
           onFailure={setActionFailure}
+          onPersonCode={choosePersonCode}
         />
       </div>
     );
@@ -179,13 +232,17 @@ export function CollaborationControls({
         <span
           title={openFileFailure === null ? undefined : `Your open file is not shown: ${openFileFailure}`}
         >
-          <AvatarRow entries={withCode(hostAvatars(share, selfName, presence, ownPin), context)} />
+          <AvatarRow
+            entries={withCode(hostAvatars(share, selfName, presence, ownPin), context)}
+            actions={personMenu}
+          />
         </span>
       )}
       {shown === "people" && share !== null && hosting && (
         <PeoplePopover
           specificationId={specification.id}
           share={share}
+          context={context}
           anchor={shareButton}
           reload={reload}
           onClose={() => {
@@ -194,6 +251,7 @@ export function CollaborationControls({
           onSettings={() => {
             setOpen("dialog");
           }}
+          onPersonCode={choosePersonCode}
         />
       )}
       {shown === "dialog" && (
@@ -211,6 +269,11 @@ export function CollaborationControls({
             setJoining(null);
           }}
         />
+      )}
+      {actionFailure !== null && (
+        <span className="toolbar-note" role="alert" title={actionFailure}>
+          Could not complete
+        </span>
       )}
     </div>
   );
@@ -296,6 +359,7 @@ function GuestControls({
   avatarNote,
   failure,
   onFailure,
+  onPersonCode,
 }: {
   replica: ReplicaStatus;
   presence: PresenceStatus | null;
@@ -307,6 +371,7 @@ function GuestControls({
   avatarNote: string | null;
   failure: string | null;
   onFailure: (message: string | null) => void;
+  onPersonCode: (choice: PersonCodeChoice) => void;
 }): ReactElement {
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(false);
@@ -379,10 +444,12 @@ function GuestControls({
         <GuestSharePopover
           replica={replica}
           people={people}
+          context={context}
           busy={busy}
           anchor={trigger}
           onReconnect={reconnectNow}
           onLeave={leaveNow}
+          onPersonCode={onPersonCode}
           onClose={closePopover}
         />
       )}

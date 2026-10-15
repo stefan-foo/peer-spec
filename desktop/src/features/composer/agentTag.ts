@@ -69,6 +69,8 @@ export function editUnavailableWording(reason: AgentModeUnavailableReason | null
       return null;
     case "SharedDiscussionRequired":
       return "Edits need a shared discussion";
+    case "SharedSpecificationCopy":
+      return "This copy of a shared specification is read only";
   }
 }
 

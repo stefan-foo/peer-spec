@@ -1,8 +1,30 @@
 // Steps on sharing that the collaboration scenarios share: turning Collaboration on, choosing the
 // person's name, and driving the Share dialog.
 
+import { knownConsoleError } from "../known-console-errors.mjs";
 import { StepFailure } from "../window.mjs";
 import { setMessageMode } from "./fixture-project.mjs";
+
+/**
+ * Quits the guest app of a two-app scenario after its steps, with `failures` collected so far.
+ * Removes the guest's run directory when nothing failed and the guest logged no unexpected
+ * console error; otherwise keeps it and throws the first failure.
+ */
+export async function endGuest(guestApp, failures) {
+  const unexpected = guestApp.consoleErrors.filter((candidate) => knownConsoleError(candidate) === undefined);
+  try {
+    await guestApp.quit();
+  } catch (error) {
+    failures.push(error);
+  }
+  if (failures.length === 0 && unexpected.length === 0) {
+    guestApp.removeRunDirectory();
+    return;
+  }
+  if (unexpected.length > 0) failures.push(new StepFailure(`Guest console errors:\n  ${unexpected.join("\n  ")}`));
+  console.log(`    guest run directory kept: ${guestApp.runDirectory}`);
+  throw failures[0];
+}
 
 /**
  * Turns Collaboration on in Settings and saves `personName` as "Your name" (Settings → General),

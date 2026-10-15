@@ -4,13 +4,14 @@
 // the code (SCN-339). The host sees the request once as a toast, as a sidebar dot and as a Home row
 // (SCN-335), reviews it in the people popover with the code inline and admits as Commenter (SCN-336);
 // the host's avatar tooltip follows the file the guest opens (SCN-356); a known person who reconnects
-// raises no request (SCN-338); and both discussions show who wrote each message. Needs the machine to
-// allow the host's listener on its local network address.
+// raises no request (SCN-338); and both discussions show who wrote each message. The guest's
+// popover row of the host has the code menu, which offers Add your checkout… and the Copy entries
+// while the guest's own fixture is another repository, in light and dark. Needs the
+// machine to allow the host's listener on its local network address.
 
 import { join } from "node:path";
 
 import { REPOSITORY, launchApp } from "../app.mjs";
-import { knownConsoleError } from "../known-console-errors.mjs";
 import { StepFailure } from "../window.mjs";
 import {
   addFixtureProject,
@@ -25,7 +26,16 @@ import {
   showDiscussionsPanel,
   showPanelList,
 } from "./fixture-project.mjs";
-import { assertTitleBarFits, choose, enableCollaboration, inviteLink, openShareDialog, sharingGroup } from "./collaboration-steps.mjs";
+import {
+  assertTitleBarFits,
+  choose,
+  enableCollaboration,
+  endGuest,
+  inviteLink,
+  openShareDialog,
+  sharingGroup,
+} from "./collaboration-steps.mjs";
+import { setAppearance } from "./people-steps.mjs";
 
 export const name = "share-join";
 export const description =
@@ -111,6 +121,38 @@ async function assertPinnedByAnna(window, who, screenshot) {
   } finally {
     await window.screenshot(screenshot);
   }
+}
+
+const HOST_CODE_MENU = ".guest-popover button[aria-label='Actions for Alex']";
+
+/**
+ * Opens the guest popover's code menu on the host's row, checks its entries (a guest with no
+ * checkout of the host's repository: Add your checkout… and the Copy entries, nothing clipped), screenshots it, then closes the menu
+ * and the popover with Escape, the focus back on the trigger.
+ */
+async function checkHostCodeMenu(window, screenshot) {
+  await window.click("[data-guest-trigger]");
+  await window.waitForSelector(HOST_CODE_MENU, { timeout: 20_000 });
+  await window.click(HOST_CODE_MENU);
+  await window.waitForSelector("[role='menu']");
+  const entries = await window.evaluate(
+    `[...document.querySelectorAll("[role='menu'] [role='menuitem']")].map((entry) => ({ label: entry.textContent, disabled: entry.disabled }))`,
+  );
+  await window.screenshot(screenshot);
+  const labels = entries.map((entry) => entry.label).join("|");
+  if (labels !== "Add your checkout…|Copy branch name|Copy commit hash" || entries.some((entry) => entry.disabled)) {
+    throw new StepFailure(`The host's code menu offers ${JSON.stringify(entries)}; expected Add your checkout…, Copy branch name and Copy commit hash, all enabled.`);
+  }
+  const clipped = await window.truncatedTexts("[role='menu'] [role='menuitem']");
+  if (clipped.length > 0) throw new StepFailure(`The code menu cuts off ${JSON.stringify(clipped)}.`);
+  await window.press("Escape");
+  await window.waitUntil("the code menu to close", () => window.evaluate(`document.querySelector("[role='menu']") === null`));
+  // The focus back on the menu button shows its tooltip, and an Escape dismisses that first.
+  const popoverOpen = () => window.evaluate(`document.querySelector(".guest-popover") !== null`);
+  for (let press = 0; press < 2 && (await popoverOpen()); press += 1) await window.press("Escape");
+  await window.waitUntil("the guest popover to close", async () => !(await popoverOpen()));
+  const focused = await window.evaluate(`document.activeElement?.hasAttribute("data-guest-trigger") ?? false`);
+  if (!focused) throw new StepFailure("The focus did not return to the guest trigger after the code menu and popover closed.");
 }
 
 /** Shows the specification's Discussions panel at its list. */
@@ -214,6 +256,8 @@ export async function run(app) {
     if (!offered.includes("Leave")) throw new StepFailure(`The guest popover offers ${JSON.stringify(offered)}; expected Leave.`);
     await guest.press("Escape");
     await guest.waitUntil("the guest popover to close", () => guest.evaluate(`document.querySelector(".guest-popover") === null`));
+    // The host's row has the code menu once their checkout arrives with presence.
+    await checkHostCodeMenu(guest, "04e-guest-host-code-menu");
 
     // Host: the badge, the dot and the request leave; Anna is a person with access, connected.
     await host.waitUntil("the Share button to lose its badge", async () => (await shareButton(host))?.badge === null, { timeout: 30_000 });
@@ -306,20 +350,14 @@ export async function run(app) {
       throw new StepFailure(`A known person's return raised a request: ${JSON.stringify(rejoined)}.`);
     }
     await host.screenshot("11-host-known-rejoin");
+
+    // The code menu in both appearances.
+    await setAppearance(guest, "Light");
+    await checkHostCodeMenu(guest, "12-guest-host-code-menu-light");
+    await setAppearance(guest, "Dark");
+    await checkHostCodeMenu(guest, "13-guest-host-code-menu-dark");
   } catch (error) {
     failures.push(error);
   }
-  const unexpected = guestApp.consoleErrors.filter((candidate) => knownConsoleError(candidate) === undefined);
-  try {
-    await guestApp.quit();
-  } catch (error) {
-    failures.push(error);
-  }
-  if (failures.length === 0 && unexpected.length === 0) {
-    guestApp.removeRunDirectory();
-  } else {
-    if (unexpected.length > 0) failures.push(new StepFailure(`Guest console errors:\n  ${unexpected.join("\n  ")}`));
-    console.log(`    guest run directory kept: ${guestApp.runDirectory}`);
-    throw failures[0];
-  }
+  await endGuest(guestApp, failures);
 }

@@ -71,6 +71,8 @@
   display: grid;
   min-width: 0;
   overflow: hidden;
+  /* A label naming something long without spaces (a Git branch) wraps instead of being cut off. */
+  overflow-wrap: anywhere;
 }
 .ps-menu-label small {
   overflow: hidden;

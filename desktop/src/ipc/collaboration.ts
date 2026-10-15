@@ -11,9 +11,9 @@ import type {
   PendingJoinCount,
   PresenceStatus,
   ReplicaStatus,
+  SharedCopy,
   ShareOptions,
   ShareStatus,
-  SuggestedCheckout,
 } from "../generated/bindings";
 import { call } from "./host";
 
@@ -200,17 +200,21 @@ export function collaborationContext(specificationId: string): Promise<CodeConte
   return call("collaboration_context", { specification_id: specificationId });
 }
 
-/** `suggested_replica_checkouts`: local projects of the repository the host shares. */
-export function suggestedReplicaCheckouts(specificationId: string): Promise<SuggestedCheckout[]> {
-  return call("suggested_replica_checkouts", { specification_id: specificationId });
-}
-
-/** `link_replica_checkout`: links this person's checkout; a different repository is refused. */
+/**
+ * `link_replica_checkout`: makes the checkout at `path` (any folder in it) the one the joined
+ * specification's agents read; a different repository or an untrusted project is refused. The code
+ * watch links the one trusted checkout by itself, so this chooses among several or takes a worktree
+ * on another person's version.
+ */
 export function linkReplicaCheckout(specificationId: string, path: string): Promise<null> {
   return call("link_replica_checkout", { specification_id: specificationId, path });
 }
 
-/** `unlink_replica_checkout`: the joined specification's agents read no code afterwards. */
-export function unlinkReplicaCheckout(specificationId: string): Promise<null> {
-  return call("unlink_replica_checkout", { specification_id: specificationId });
+/**
+ * `shared_copy`: the joined specification a local specification is a read-only copy of (it lies in
+ * the checkout on the host's code with the shared specification's folder name), or `null`. Reads
+ * the store only.
+ */
+export function sharedCopy(specificationId: string): Promise<SharedCopy | null> {
+  return call("shared_copy", { specification_id: specificationId });
 }

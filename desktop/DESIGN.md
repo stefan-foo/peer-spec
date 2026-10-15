@@ -1223,6 +1223,8 @@ src/features/collaboration src/features/discussions src/features/settings`; on s
     nothing is shared or the host shares no repository. The core decides what matches; the
     interface words it (`codeContextModel.ts`). Focused validation: from `desktop/` `npx vitest
 run src/features/collaboration`.
+    _The footer's Link your checkout…, Choose folder… and Unlink are superseded by improvement 88:
+    the checkout is linked by itself and the footer offers the fix for a missing one._
 
 84. **Optional providers, one icon toggle for Read and Source, round Send** (2026-10-11,
     SPEC-010 increment 2, E14). (a) Settings → Agent lists each provider as a bordered section
@@ -1295,6 +1297,11 @@ src/features/reader src/features/review src/features/home src/features/settings`
     - _Popover._ The people popover's surface: the host's full label with the link state on the
       same row, the people with their role and the file they view, and Reconnect and Leave where
       the link state offers them. Escape, a press outside or the trigger closes it.
+    - _Checkout detail._ A row's code part is the branch and how its commit compares with the
+      host's: `2 commits ahead`, `1 commit behind`, `2 ahead, 1 behind` as the core counted them
+      with Git (2026-10-15), `different commit` when it could not count them (a commit this
+      device's repository does not hold, unrelated histories, no linked checkout), `same as host`;
+      the host's own row has none. The commit hash stays in the row's tooltip.
     - _Reconnect._ Also an accent-tinted button beside the trigger while the link is paused or the
       person left, because it is the one action that needs a quick click. Leave only lives in the
       popover.
@@ -1305,6 +1312,105 @@ src/features/reader src/features/review src/features/home src/features/settings`
     - _Verification._ From `desktop/` `npx vitest run src/features/collaboration`; real-window
       scenario `share-join` (`node scripts/e2e/run.mjs share-join` after `pwsh scripts/run-desktop.ps1
 -BuildOnly`). Not captured in the real app yet: the trigger in light appearance and at narrow widths.
+    _"No linked checkout" in the checkout detail now means no checkout of the host's repository
+    was found or chosen (improvement 88)._
+
+87. **Another person's code menu** (2026-10-15). A people row (the host's people popover, the
+    guest's popover) and an avatar popover give each other person whose branch or commit is known
+    a "…" menu button at the row's end, after the role.
+    - _Button._ The small borderless MenuButton with the `more` icon, `Actions for ‹name›`. It
+      takes a fixed slot in every row, so rows keep their columns; it is transparent until the row
+      is hovered or has keyboard focus, or its menu is open, and always visible without hover
+      (touch). A right-click on the row opens the same menu. In an avatar popover it sits beside
+      the name.
+    - _Entries._ Open ‹branch› in new worktree… (first: it never touches the current checkout),
+      Switch to ‹branch›, a separator, Copy branch name, Copy commit hash. A detached HEAD shows
+      Open commit in detached worktree…. A guest without a linked checkout sees Link your
+      checkout… in place of Open and Switch. Labels wrap rather than clip in the menu.
+    - _Unavailable._ Every entry stays in place; one that cannot work is disabled and its tooltip
+      says why in a short sentence ("You have uncommitted changes", "Their commit isn't in your
+      repository", "Trust your project to use Git with it"). A caution on an enabled entry ("Their
+      branch is not on the remote") uses the same tooltip. While the core is asked about the
+      checkout (on opening only), Open and Switch say "Checking your checkout…".
+    - _Running._ Open and Switch run in a small dialog titled `Open ‹branch›` / `Switch to
+      ‹branch›` with the person, branch and project as subtitle, the Git dialog's progress line and
+      Cancel; a stop is an inline notice with Close. Open continues in the Git dialog's worktree
+      sheet; for a commit the sheet's Source branch row reads Source commit with the short hash in
+      the monospace face, and Detached HEAD is not offered (a commit is detached unless a branch is
+      named).
+    - _Verification._ From `desktop/` `npx vitest run src/features/collaboration
+      src/features/repositories`; real-window scenario `share-join` opens the guest's menu on the
+      host's row (Link your checkout… and the Copy entries) and screenshots it in light and dark
+      (`.build/e2e/share-join/guest/04e-…`, `12-…`, `13-…`). Escape closes the menu, then (after
+      dismissing the button's focus tooltip) the popover, the focus back on the trigger. Not
+      captured in the real app: the host's menu with a guest's checkout, the Open and Switch
+      dialogs, and the worktree sheet on a commit.
+    _Entries, Unavailable and Running are superseded by improvement 88: the menu lists the ways
+    of the match flow, a guest without a checkout sees its fix (Add your checkout…, Trust
+    ‹project›, Use ‹project›), nothing is asked of the core when it opens, and the worktree sheet
+    has no commit variant any more. The button and its slot are unchanged._
+
+88. **Match another person's version** (2026-10-15, SPEC-009 D16; no Swift counterpart). Getting
+    onto the code someone else in a shared specification is on took a link step, a folder
+    choice and a Git dialog. Now it is one button, and the checkout is found by itself.
+    - _Which checkout._ The core's code watch (`collaboration::local_code`) holds this device's
+      side in memory: the checkout a joined specification's agents read, its worktrees, whether
+      the repository has a remote, and an agent at work. A guest's checkout is linked by repository
+      identity (the smallest root commit) when exactly one trusted opened project matches; several
+      ask for a choice, an untrusted one asks for trust, none asks for Add your checkout…. Path
+      and URL are never shared, so identity is the only safe match; a guess between several
+      checkouts could point agents at the wrong code, so it is not made. The sidebar footer
+      words it (`checkoutLabel`) and its menu offers the same fixes.
+    - _The ways and the default._ `matchPlan` reads only that held state, so building a menu or
+      the warning starts no Git process:
+
+      | Situation | Default | Also listed |
+      |---|---|---|
+      | A worktree of yours is on their commit, or has their branch | Use your worktree ‹name› (moved forward when needed) | new worktree |
+      | Guest, clean checkout, no agent, other branch | Switch to ‹branch› | new worktree |
+      | Guest, clean checkout, on a branch of their branch's name | Update your ‹branch› (fast-forward only) | new worktree |
+      | Guest with uncommitted code changes or an agent at work | Open in new worktree | Switch / Update disabled with the reason |
+      | Host (its branch is everyone's) | Open in new worktree | Switch with the caution "Everyone in the shared specification will see it on the new branch" |
+      | Detached HEAD the repository lacks, or a missing commit without remote | none: disabled with the reason | Copy entries |
+      | No checkout (guest) | the fix: Add your checkout…, Trust ‹project›, Use ‹project› | Copy entries |
+
+      A worktree that already fits is preferred because it changes nothing; a new worktree is the
+      safe fallback because it never touches the current checkout.
+    - _Specification folders._ Uncommitted changes inside the specification roots never decide the
+      way. Before a switch or a move forward the core reports what would come along
+      (`repository_switch_carry`): changes outside the roots stop it; changes inside them come
+      along when both commits have the same files there, and any file their version changes stops
+      it by name. Nothing is stashed, reset or overwritten, and Git's own refusal stays the last
+      guard. The confirmation says when specification changes came along.
+    - _Running._ The window has one flow (`matchVersionStore`), started by the warning or any
+      person's menu and run by the warning under the title bar, in a small dialog with the
+      operation progress line and Cancel. It fetches only when the commit or a branch at it is
+      missing and a remote exists. Stops are sentences with the resolution ("Their branch isn't
+      on the remote. Ask them to push it."), and one a new worktree avoids offers Open in new
+      worktree. Success turns the warning into an information notice: "You're on feature/x, same
+      as Ana." with Switch back (the previous branch, or on a guest the previous checkout linked
+      again) and Show worktree when it is in another worktree.
+    - _Warning._ The Different code warning has the split button Match ‹host›'s version on a guest
+      whose commit differs from the host's; its arrow lists every way. Icon, text, buttons and
+      dismiss share one centre line.
+    - _Read-only copy._ A local specification inside the guest's linked checkout with the joined
+      specification's folder name is the host's specification on the host's code (`SharedCopy`).
+      The document bar shows **Read only** after the tabs with a tooltip naming the host; agent
+      edits are unavailable (`SharedSpecificationCopy`) and accepting or applying a suggestion is
+      refused by the core (`Conflict`). Not enforced: edits outside Peer Spec, Git operations, and
+      copies in other checkouts of the repository. The copy is read only as long as the link
+      holds, also in a checkout linked by itself before any match.
+    - _Removed._ Link your checkout…, Choose folder… and Unlink; the person checkout dialog; the
+      worktree sheet's commit variant; the Tauri commands `shared_checkout`,
+      `suggested_replica_checkouts`, `unlink_replica_checkout` and `repository_commit_preview`
+      (internal to the app; added: `repository_switch_carry`, `fast_forward_repository_branch`,
+      `shared_copy`).
+    - _Verification._ From `desktop/` `npx vitest run src/features/collaboration
+      src/features/repositories src/components`; real-window scenarios `match-version` (warning,
+      the ways, the confirmation, Switch back, the Read only marker; dark and light) and
+      `share-join` (`node scripts/e2e/run.mjs match-version share-join` after `pwsh
+      scripts/run-desktop.ps1 -BuildOnly`). Not captured in the real app: a stop, the worktree and
+      Use routes, Show worktree, the host's menu, and the footer's fixes.
 
 ## Implementation map
 

@@ -3,8 +3,9 @@ import { createPortal } from "react-dom";
 
 import { Button } from "../../components";
 import { useAnchoredOverlay, useDismissOnOutsidePress } from "../../components/anchoredOverlay";
-import type { ReplicaStatus } from "../../generated/bindings";
+import type { CodeContextStatus, ReplicaStatus } from "../../generated/bindings";
 import { Avatar } from "./Avatar";
+import { personFor } from "./codeContextModel";
 import {
   avatarDetails,
   avatarName,
@@ -14,35 +15,46 @@ import {
   linkLabel,
   replicaRoleLabel,
 } from "./collaborationModel";
+import { type PersonCodeChoice, PersonCodeActions, usePersonCodeMenu } from "./PersonCodeMenu";
 
 import "./collaboration.css";
 
 /**
  * The joined specification's popover under its title-bar trigger: the host's full label with the
  * link state, the people in the specification with their role and the file each views, and
- * Reconnect and Leave where the link state offers them. Escape, a press outside or the
+ * Reconnect and Leave where the link state offers them. Another person whose branch or commit is
+ * known has their code menu at the row's end ({@link PersonCodeActions}), acting on the checkout
+ * the joined specification's agents read; without one it offers what makes one available. Escape, a press outside or the
  * trigger again closes it. The actions are the caller's; choosing one also closes the popover.
  */
 export function GuestSharePopover({
   replica,
   people,
+  context,
   busy,
   anchor,
   onReconnect,
   onLeave,
+  onPersonCode,
   onClose,
 }: {
   replica: ReplicaStatus;
   /** The people in the specification in the avatar order, each with the checkout when the core reported it. */
   people: ReadonlyArray<GuestPerson>;
+  /** Everyone's code context, which the people's code menus act on; `null` while not known. */
+  context: CodeContextStatus | null;
   busy: boolean;
   anchor: RefObject<HTMLElement | null>;
   onReconnect: () => void;
   onLeave: () => void;
+  /** An entry of a person's code menu was chosen; the popover has closed. */
+  onPersonCode: (choice: PersonCodeChoice) => void;
   onClose: () => void;
 }): ReactElement {
   const popover = useRef<HTMLDivElement>(null);
   const titleId = useId();
+  // The people's code menus, by key.
+  const codeMenu = usePersonCodeMenu();
   useDismissOnOutsidePress(true, popover, anchor, onClose);
   useAnchoredOverlay(true, popover, anchor, "end", 6);
   // Opened by an explicit action (the trigger), so it takes the focus.
@@ -83,18 +95,34 @@ export function GuestSharePopover({
       <section className="share-section" aria-label="In this specification">
         <h3 className="share-section-title">In this specification</h3>
         <ul className="share-people">
-          {people.map((person) => (
-            <li key={person.key} className="share-person">
-              <Avatar entry={person} />
-              <span className="share-person-name">
-                {avatarName(person)}
-                <span className="share-person-detail" title={person.code ?? undefined}>
-                  {avatarDetails(person).join(" · ")}
+          {people.map((person) => {
+            const code = person.isSelf ? null : personFor(context, person);
+            const menu = codeMenu(person.key, code);
+            return (
+              <li key={person.key} className="share-person" onContextMenu={menu.onContextMenu}>
+                <Avatar entry={person} />
+                <span className="share-person-name">
+                  {avatarName(person)}
+                  <span className="share-person-detail" title={person.code ?? undefined}>
+                    {avatarDetails(person).join(" · ")}
+                  </span>
                 </span>
-              </span>
-              <span className="share-person-role">{replicaRoleLabel(person.role)}</span>
-            </li>
-          ))}
+                <span className="share-person-role">{replicaRoleLabel(person.role)}</span>
+                <PersonCodeActions
+                  person={code}
+                  context={context}
+                  name={person.name}
+                  open={menu.open}
+                  onOpenChange={menu.onOpenChange}
+                  onChoose={(choice) => {
+                    choose(() => {
+                      onPersonCode(choice);
+                    });
+                  }}
+                />
+              </li>
+            );
+          })}
         </ul>
       </section>
       {(reconnect || leave) && (
