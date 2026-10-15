@@ -1,15 +1,14 @@
-import { type ReactElement, useEffect, useRef, useState } from "react";
+import { type ReactElement, useCallback, useEffect, useRef, useState } from "react";
 
 import { commandShortcutLabel, runAppCommand } from "../../app/appCommands";
 import { Button, Icon, type MenuAction, MenuButton } from "../../components";
 import type { CodeContextStatus, NearbyShare, PresenceStatus, ReplicaStatus } from "../../generated/bindings";
 import { leaveShare, reconnectShare, setHostOpenFile, setReplicaOpenFile } from "../../ipc/collaboration";
 import { describeFailure } from "../../ipc/host";
-import { AvatarRow } from "./Avatar";
+import { Avatar, AvatarRow } from "./Avatar";
 import { codeNote, personFor } from "./codeContextModel";
 import {
   type AvatarEntry,
-  canLeave,
   canReconnect,
   guestAvatars,
   hostAvatars,
@@ -17,6 +16,7 @@ import {
   linkLabel,
   shareStage,
 } from "./collaborationModel";
+import { GuestSharePopover } from "./GuestSharePopover";
 import { JoinDialog } from "./JoinDialog";
 import { useJoinRequests } from "./JoinRequests";
 import { askingRequests, shareButtonTooltip } from "./joinRequestModel";
@@ -44,9 +44,11 @@ const joinShortcut = commandShortcutLabel("join_specification");
  * requester); its arrow opens the joining side (the shares found nearby while it is open, Join with
  * link… and Share this specification…). The avatar row of the people in it follows while it is
  * shared; who is connected and which file they view come from presence. A joined
- * specification shows who shares it, its link state (Connected, Reconnecting…, Paused, Sharing
- * ended), the avatar row, Reconnect when the link is paused and Leave. A specification that is
- * not shared and not joined shows nothing, so the single-user title bar is unchanged.
+ * specification shows one trigger with the host, the link state when it is not Connected (Connecting…,
+ * Reconnecting…, Paused, Left, Sharing ended) and the other people, which opens a popover with the
+ * people and Reconnect and Leave ({@link GuestSharePopover}); Reconnect is also a button beside the
+ * trigger while the link is paused. A specification that is not shared and not joined shows nothing,
+ * so the single-user title bar is unchanged.
  *
  * It also reports the file the person has open to the core for the others' avatars. That signal
  * is advisory: a failure to send it is shown as the avatar row's tooltip and nothing else stops.
@@ -277,14 +279,14 @@ function SharingMenu({
 }
 
 /** Avatars with each person's checkout in the tooltip (D16), when the core reported one. */
-function withCode(entries: AvatarEntry[], context: CodeContextStatus | null): AvatarEntry[] {
+function withCode<Entry extends AvatarEntry>(entries: Entry[], context: CodeContextStatus | null): Entry[] {
   return entries.map((entry) => {
     const person = personFor(context, entry);
     return person === null ? entry : { ...entry, code: codeNote(person) };
   });
 }
 
-/** The joined specification's indicator, avatars and its Reconnect and Leave actions. */
+/** The joined specification's trigger and popover, and the Reconnect button while the link is paused. */
 function GuestControls({
   replica,
   presence,
@@ -307,7 +309,8 @@ function GuestControls({
   onFailure: (message: string | null) => void;
 }): ReactElement {
   const [busy, setBusy] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
   const act = (action: () => Promise<unknown>) => {
     setBusy(true);
     onFailure(null);
@@ -320,56 +323,74 @@ function GuestControls({
       });
   };
   const state = linkLabel(replica.link);
-  const reconnect = canReconnect(replica.link);
-  const leave = canLeave(replica.link);
+  const people = withCode(guestAvatars(replica, presence, selfName, ownPin), context);
+  const host = people.find((person) => person.role === "Owner");
+  const others = people.filter((person) => person !== host);
   const reconnectNow = () => {
     act(() => reconnectShare(replica.specification_id));
   };
   const leaveNow = () => {
     act(() => leaveShare(replica.specification_id));
   };
+  const closePopover = useCallback(() => {
+    setOpen(false);
+  }, []);
+  const label = `Shared by ${replica.host_label} · ${state} · You are a ${replica.role.toLowerCase()}`;
+  const hoverTitle = avatarNote === null ? label : `${label} · Your open file is not shown: ${avatarNote}`;
   return (
     <>
-      <span
-        className="shared-by"
+      <Button
+        ref={trigger}
+        size="small"
+        data-guest-trigger=""
         data-link={typeof replica.link === "object" ? "Reconnecting" : replica.link}
-        title={`Shared by ${replica.host_label} · ${state} · You are a ${replica.role.toLowerCase()}`}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-label={label}
+        title={open ? undefined : hoverTitle}
+        onClick={() => {
+          setOpen((shown) => !shown);
+        }}
       >
-        <span className="shared-by-dot" aria-hidden="true" />
-        <span className="shared-by-text">Shared by {replica.host_label}</span>
-        <span className="shared-by-state">{state}</span>
-      </span>
-      <span title={avatarNote === null ? undefined : `Your open file is not shown: ${avatarNote}`}>
-        <AvatarRow entries={withCode(guestAvatars(replica, presence, selfName, ownPin), context)} />
-      </span>
-      {/* Reconnect and Leave as buttons, or in one menu where the bar is narrow (TitleBar.css). */}
-      <span className="shared-actions-inline">
-        {reconnect && (
-          <Button size="small" disabled={busy} onClick={reconnectNow}>
-            Reconnect
-          </Button>
+        {host !== undefined && <Avatar entry={host} decorative />}
+        <span className="guest-trigger-name">{replica.host_label}</span>
+        {replica.link !== "Connected" && (
+          <span className="guest-trigger-state">
+            <span className="guest-trigger-dot" aria-hidden="true" />
+            <span className="guest-trigger-state-label">{state}</span>
+          </span>
         )}
-        {leave && (
-          <Button size="small" variant="borderless" disabled={busy} onClick={leaveNow}>
-            Leave
-          </Button>
+        {others.length > 0 && (
+          <span className="avatar-row">
+            {others.map((person) => (
+              <Avatar key={person.key} entry={person} decorative />
+            ))}
+          </span>
         )}
-      </span>
-      {(reconnect || leave) && (
-        <span className="shared-actions-menu">
-          <MenuButton
-            variant="toolbar"
-            size="small"
-            label="Sharing actions"
-            icon={<Icon name="more" />}
-            open={menuOpen}
-            onOpenChange={setMenuOpen}
-            actions={[
-              ...(reconnect ? [{ label: "Reconnect", disabled: busy, onSelect: reconnectNow }] : []),
-              ...(leave ? [{ label: "Leave", disabled: busy, onSelect: leaveNow }] : []),
-            ]}
-          />
-        </span>
+        <Icon name="menu" size={9} />
+      </Button>
+      {canReconnect(replica.link) && (
+        <Button
+          size="small"
+          data-state="reconnect"
+          aria-label="Reconnect"
+          disabled={busy}
+          onClick={reconnectNow}
+        >
+          <Icon name="refresh" size={12} />
+          <span className="guest-reconnect-label">Reconnect</span>
+        </Button>
+      )}
+      {open && (
+        <GuestSharePopover
+          replica={replica}
+          people={people}
+          busy={busy}
+          anchor={trigger}
+          onReconnect={reconnectNow}
+          onLeave={leaveNow}
+          onClose={closePopover}
+        />
       )}
       {failure !== null && (
         <span className="toolbar-note" role="alert" title={failure}>

@@ -341,44 +341,13 @@
  * width of the title bar itself (the `titlebar` container; the content column does not contain the
  * bar). Host: the Share label goes below 960 px (the button keeps its icon), the avatar row below
  * 820 px.
- * Guest: the group is widest from 1000 to 1100 px (host name, state label, Reconnect and Leave), where
- * the other people's avatars wait; below 1000 px the host's name (its tooltip stays), the state label of
- * a healthy link (which has no dot; Reconnecting, Paused and Ended keep their dot and label) and the Reconnect and
- * Leave buttons (one "more" menu holds them) go and the avatars return, down to 820 px like the host's;
- * the state label of the other states goes below 760 px.
+ * Guest: the trigger holds the host, the link state of an unhealthy link and the other people. Below
+ * 1000 px the host's name goes (its tooltip stays) and Reconnect is its icon; below 820 px the other
+ * people go like the host's avatars; below 760 px the state label goes and its dot stays.
  */
-.shared-actions-inline {
-  display: inline-flex;
-  gap: var(--space-2);
-  align-items: center;
-}
-
-.shared-actions-menu {
-  display: none;
-}
-
 @container titlebar (width < 1000px) {
-  .shared-actions-inline {
-    display: none;
-  }
-
-  .shared-actions-menu {
-    display: inline-flex;
-  }
-
-  .shared-by[data-link="Connected"] .shared-by-state {
-    display: none;
-  }
-}
-
-@container titlebar (width >= 1000px) and (width < 1100px) {
-  .toolbar-group-sharing:has(.shared-by) .avatar-row {
-    display: none;
-  }
-}
-
-@container titlebar (width < 1000px) {
-  .toolbar-group-sharing .shared-by-text {
+  .toolbar-group-sharing .guest-trigger-name,
+  .toolbar-group-sharing .guest-reconnect-label {
     display: none;
   }
 }
@@ -396,7 +365,7 @@
 }
 
 @container titlebar (width < 760px) {
-  .toolbar-group-sharing .shared-by-state {
+  .toolbar-group-sharing .guest-trigger-state-label {
     display: none;
   }
 }
