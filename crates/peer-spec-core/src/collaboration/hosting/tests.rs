@@ -2,6 +2,7 @@
 //! Sessions listen on loopback with an in-memory device identity; commands are given to the
 //! authority as the transport would after authenticating a member.
 use super::*;
+use crate::collaboration::presence::PersonActivity;
 use crate::collaboration::protocol::command::{
     CommandEnvelope, CommandKind, Receipt, ReceiptState,
 };
@@ -1260,6 +1261,8 @@ fn the_hosts_open_file_publishes_presence_changed_and_no_share_changed() {
             is_host: true,
             open_file: Some("README.md".into()),
             repository: None,
+            activity: None,
+            typing: None,
         }]
     );
     // Three runtime ticks.
@@ -1402,4 +1405,94 @@ fn a_new_message_starts_tagged_alone_and_plain_while_shared() {
     assert_eq!(mode(), DiscussionComposerMode::Comment);
     app.stop_sharing(&fixture.specification_id).unwrap();
     assert_eq!(mode(), DiscussionComposerMode::Ask);
+}
+
+/// Writes a run snapshot with `status` for `conversation` and publishes it as a run commit does.
+fn commit_run(app: &Workbench, run_id: &str, conversation: &str, status: &str) {
+    let state = app.core.writer().unwrap();
+    state
+        .store
+        .connection
+        .execute(
+            "INSERT INTO agent_runs(id,conversation_id,snapshot) VALUES(?1,?2,?3)
+             ON CONFLICT(id) DO UPDATE SET snapshot=excluded.snapshot",
+            rusqlite::params![
+                run_id,
+                conversation,
+                json!({ "status": status }).to_string()
+            ],
+        )
+        .unwrap();
+    crate::agent::publish_run(&state, run_id).unwrap();
+}
+
+fn host_activity(app: &Workbench, specification_id: &str) -> Option<PersonActivity> {
+    app.presence_status(specification_id).unwrap().people[0]
+        .activity
+        .clone()
+}
+
+/// SCN-352 source and REQ-117.4 (SPEC-018 T8): the host's agent turn in a disclosed discussion is
+/// its presence activity from the run lifecycle, with Q4's waiting state, until it ends; a turn
+/// in a discussion the share does not disclose is never shown; a share that starts while a turn
+/// runs is seeded from the store.
+#[test]
+fn the_hosts_agent_turn_is_activity_only_in_a_disclosed_discussion() {
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    let specification_id = &fixture.specification_id;
+    let private = fixture.post_discussion("Private note");
+    fixture.share(false);
+    let shared = fixture.post_discussion("Shared from now on");
+    fixture.active().disclose(&app.core, false).unwrap();
+
+    commit_run(app, "run-private", &private, "Running");
+    assert_eq!(host_activity(app, specification_id), None);
+
+    commit_run(app, "run-shared", &shared, "Preparing");
+    let activity = host_activity(app, specification_id).unwrap();
+    assert_eq!(activity.discussion, shared.to_ascii_lowercase());
+    assert!(!activity.waiting_for_owner);
+    commit_run(app, "run-shared", &shared, "WaitingForAnswers");
+    assert!(
+        host_activity(app, specification_id)
+            .unwrap()
+            .waiting_for_owner
+    );
+    commit_run(app, "run-shared", &shared, "Completed");
+    assert_eq!(host_activity(app, specification_id), None);
+    commit_run(app, "run-private", &private, "Completed");
+
+    // Seeded when a share starts while a turn runs.
+    commit_run(app, "run-later", &shared, "Running");
+    app.stop_sharing(specification_id).unwrap();
+    fixture.share(true);
+    let seeded = host_activity(app, specification_id).unwrap();
+    assert_eq!(seeded.discussion, shared.to_ascii_lowercase());
+}
+
+/// SCN-357 source: typing names only a disclosed discussion; a private one reports nothing.
+#[test]
+fn the_host_types_only_in_a_disclosed_discussion() {
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    let specification_id = &fixture.specification_id;
+    let private = fixture.post_discussion("Private note");
+    fixture.share(false);
+    let shared = fixture.post_discussion("Shared from now on");
+    fixture.active().disclose(&app.core, false).unwrap();
+    let typing = || {
+        app.presence_status(specification_id).unwrap().people[0]
+            .typing
+            .clone()
+    };
+
+    app.set_typing(specification_id, Some(private.clone()))
+        .unwrap();
+    assert_eq!(typing(), None);
+    app.set_typing(specification_id, Some(shared.clone()))
+        .unwrap();
+    assert_eq!(typing().unwrap().discussion, shared.to_ascii_lowercase());
+    app.set_typing(specification_id, None).unwrap();
+    assert_eq!(typing(), None);
 }

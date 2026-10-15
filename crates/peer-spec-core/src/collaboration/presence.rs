@@ -11,7 +11,7 @@
 //! Dependency direction: uses `hosting` and `replica` for the in-memory state and `identity` for
 //! the key; nothing in `collaboration` depends on it.
 use super::identity::{DeviceIdentity, IdentityError, KeyPin};
-use super::share::RepositoryState;
+use super::share::{PresenceActivity, PresenceTyping, RepositoryState};
 use crate::{Workbench, WorkbenchError};
 
 /// Everyone present in a shared specification as this device hosts or joined it now.
@@ -40,6 +40,51 @@ pub struct PresencePerson {
     pub open_file: Option<String>,
     /// Their code context (D16); `None` without one.
     pub repository: Option<PresenceRepository>,
+    /// Their agent's turn in a shared discussion (SPEC-018 REQ-117); `None` without one, and
+    /// always `None` from a peer without the `presence-activity` capability.
+    pub activity: Option<PersonActivity>,
+    /// The shared discussion they are typing in (REQ-119.3).
+    pub typing: Option<PersonTyping>,
+}
+
+/// A present person's agent turn as interfaces read it.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct PersonActivity {
+    /// The shared discussion's identity in wire form (lowercase); compare it with a local
+    /// discussion identity without regard to letter case.
+    pub discussion: String,
+    /// How long the turn has run at this read; interfaces count on locally from here
+    /// (REQ-117.5).
+    pub elapsed_ms: u64,
+    /// The agent waits for its owner's answer (Q4).
+    pub waiting_for_owner: bool,
+}
+
+impl From<PresenceActivity> for PersonActivity {
+    fn from(activity: PresenceActivity) -> Self {
+        Self {
+            discussion: activity.discussion.to_string(),
+            elapsed_ms: activity.elapsed_ms,
+            waiting_for_owner: activity.waiting_for_owner,
+        }
+    }
+}
+
+/// The shared discussion a present person is typing in.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct PersonTyping {
+    /// The discussion's identity in wire form, as in [`PersonActivity::discussion`].
+    pub discussion: String,
+}
+
+impl From<PresenceTyping> for PersonTyping {
+    fn from(typing: PresenceTyping) -> Self {
+        Self {
+            discussion: typing.discussion.to_string(),
+        }
+    }
 }
 
 /// A present person's code context (D16) as interfaces read it: the wire's [`RepositoryState`]

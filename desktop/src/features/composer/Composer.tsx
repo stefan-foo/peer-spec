@@ -58,6 +58,7 @@ import { useComposerSession, useComposerSnapshot } from "./ComposerSessions";
 import { FollowUpList, useFollowUps } from "./FollowUps";
 import { SkillInput } from "./SkillInput";
 import { VisibilityChoice } from "./VisibilityChoice";
+import { useTypingReport } from "./useTypingReport";
 
 /** The steering shortcut as this platform spells it. */
 const steerShortcut = shortcutLabel({ key: "enter" }, currentPlatform);
@@ -162,6 +163,7 @@ export function Composer({
   );
   const { people, failure: peopleFailure } = useAddressablePeople(peopleShown);
   const activeRunId = snapshot.activeRunId;
+  useTypingReport(specificationId, conversationId, snapshot.projection.text, audience === "shared");
 
   useEffect(() => (onPosted === undefined ? undefined : session.handlePosted(onPosted)), [session, onPosted]);
 

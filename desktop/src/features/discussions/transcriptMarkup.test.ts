@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { Message } from "../../generated/bindings";
 import { workLineModel } from "../agent/workLineModel";
 import { personColor } from "../collaboration/personColor";
-import { messageTimes, syncText, transcriptMarkup, unsentMessages } from "./transcriptMarkup";
+import { addressedLabel, messageTimes, syncText, transcriptMarkup, unsentMessages } from "./transcriptMarkup";
 
 const message = (overrides: Partial<Message>): Message => ({
   id: "m1",
@@ -342,7 +342,6 @@ describe("markers of messages to an agent (SPEC-018 §4.4)", () => {
       [
         message({ addressed: { action: "ask", agent_owner: self } }),
         message({ id: "m2", ordinal: 2, addressed: { action: "edit", agent_owner: self } }),
-        // Others' labels need the intent on the wire (T8); none shows yet.
         message({ id: "m3", ordinal: 3, person: jana, addressed: { action: "ask", agent_owner: jana } }),
         message({ id: "m4", ordinal: 4 }),
       ],
@@ -356,8 +355,25 @@ describe("markers of messages to an agent (SPEC-018 §4.4)", () => {
       '<div class="discussion-bubble"><p class="discussion-addressed">Asked agent</p><header',
     );
     expect(markup).toContain('<p class="discussion-addressed">Edit by agent</p>');
-    expect(markup.match(/discussion-addressed/g)).toHaveLength(2);
+    expect(markup).toContain(`<p class="discussion-addressed">Asked Jana's agent</p>`);
+    expect(markup.match(/discussion-addressed/g)).toHaveLength(3);
     expect(transcriptMarkup([message({})], now)).not.toContain("discussion-addressed");
+  });
+
+  it("names another person's agent for every reader (SCN-346 peers)", () => {
+    expect(addressedLabel("ask", jana)).toBe("Asked Jana's agent");
+    expect(addressedLabel("edit", jana)).toBe("Edit by Jana's agent");
+    expect(addressedLabel("ask", self)).toBe("Asked agent");
+    // Your message to Jana's agent, and Jana's to yours (T9), are named by the agent's owner.
+    const markup = transcriptMarkup(
+      [
+        message({ addressed: { action: "edit", agent_owner: jana } }),
+        message({ id: "m2", ordinal: 2, person: jana, addressed: { action: "ask", agent_owner: self } }),
+      ],
+      now,
+    );
+    expect(markup).toContain("Edit by Jana's agent");
+    expect(markup).toContain('<p class="discussion-addressed">Asked agent</p>');
   });
 
   it("shows the waiting line where the answer will appear while your agent works (SCN-370)", () => {

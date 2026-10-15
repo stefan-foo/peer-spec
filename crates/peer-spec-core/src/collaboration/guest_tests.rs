@@ -7,7 +7,7 @@ use crate::collaboration::host::{HostConfig, HostSession, HostTimings};
 use crate::collaboration::protocol::command::{CommandEnvelope, CommandKind, ReceiptState};
 use crate::collaboration::protocol::hello::ProtocolVersion;
 use crate::collaboration::protocol::scalar::Sequence;
-use crate::collaboration::share::PresenceEntry;
+use crate::collaboration::share::{ActivityRecord, PresenceEntry};
 use crate::collaboration::test_fixture::{FakeAuthority, FakeSink, Installation, record_digest};
 use crate::collaboration::trust::{KnownPeople, MemberRole};
 use std::net::IpAddr;
@@ -330,6 +330,8 @@ fn presence_is_relayed_both_ways_and_ends_with_the_connection() {
         member: Some(target.member),
         file: Some("design.md".into()),
         repository: Some(bob_code),
+        activity: None,
+        typing: None,
     };
     wait_until(|| host.session.presence().contains(&bob).then_some(()));
 
@@ -345,6 +347,8 @@ fn presence_is_relayed_both_ways_and_ends_with_the_connection() {
         member: None,
         file: Some("tasks.md".into()),
         repository: Some(host_code),
+        activity: None,
+        typing: None,
     };
     wait_until(|| (sink.last_presence() == vec![host_entry.clone(), bob.clone()]).then_some(()));
 
@@ -482,4 +486,55 @@ fn a_command_answered_transiently_too_often_is_no_longer_sent_again() {
         resends.take_due(now + Duration::from_secs(1)),
         vec![retried]
     );
+}
+
+/// SCN-353 over the replica link (SPEC-018 T8): the guest's agent turn and typing reach the host,
+/// the host's turn reaches the guest's sink, and the guest's entry with its turn leaves when the
+/// link stops.
+#[test]
+fn agent_activity_is_relayed_both_ways_and_ends_with_the_connection() {
+    let host = host();
+    let guest = Guest::new();
+    let target = guest.target(&host, "Bob", MemberRole::Commenter);
+    let sink = Arc::new(FakeSink::default());
+    let link = guest.link(&target, &sink);
+    let discussion = WireUuid(uuid::Uuid::new_v4());
+    link.set_presence_activity(Some(ActivityRecord {
+        discussion,
+        started_at: Instant::now() - Duration::from_secs(4),
+        waiting_for_owner: false,
+    }));
+    link.set_presence_typing(Some(discussion));
+    let bob = wait_until(|| {
+        host.session
+            .presence()
+            .into_iter()
+            .find(|entry| entry.member == Some(target.member))
+            .filter(|entry| entry.activity.is_some() && entry.typing.is_some())
+    });
+    let activity = bob.activity.unwrap();
+    assert_eq!(activity.discussion, discussion);
+    assert!(activity.elapsed_ms >= 4_000, "{activity:?}");
+
+    host.session.set_presence_activity(Some(ActivityRecord {
+        discussion,
+        started_at: Instant::now(),
+        waiting_for_owner: true,
+    }));
+    let received = wait_until(|| {
+        sink.last_presence()
+            .first()
+            .and_then(|entry| entry.activity.clone())
+    });
+    assert!(received.waiting_for_owner);
+
+    link.stop();
+    wait_until(|| {
+        (!host
+            .session
+            .presence()
+            .iter()
+            .any(|entry| entry.member == Some(target.member)))
+        .then_some(())
+    });
 }

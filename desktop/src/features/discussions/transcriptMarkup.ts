@@ -1,5 +1,5 @@
 import { calendarDaysBetween, shortDate, yesterdayWord } from "../../components/localTime";
-import type { AddressedAction, Message, MessageSync } from "../../generated/bindings";
+import type { AddressedAction, Message, MessageSync, PersonRef } from "../../generated/bindings";
 import { pluralize } from "../../components/pluralize";
 import { reasoningLabel } from "../settings/agentChoice";
 import { initials } from "../collaboration/collaborationModel";
@@ -151,9 +151,13 @@ export function modelMeta(model: string, effort: string | undefined): string {
   return effort === undefined || effort === "" ? model : `${model} · ${reasoningLabel(effort)}`;
 }
 
-/** The label at the top of your own message to your agent (D8): "Asked agent" or "Edit by agent". */
-export function addressedLabel(action: AddressedAction): string {
-  return action === "ask" ? "Asked agent" : "Edit by agent";
+/**
+ * The label at the top of a message to an agent (D8, REQ-114.7): "Asked agent" or "Edit by agent"
+ * for your own agent, "Asked ‹Name›'s agent" or "Edit by ‹Name›'s agent" for another person's.
+ */
+export function addressedLabel(action: AddressedAction, owner: PersonRef): string {
+  const agent = owner.is_self ? "agent" : `${owner.label}'s agent`;
+  return action === "ask" ? `Asked ${agent}` : `Edit by ${agent}`;
 }
 
 /** The line where your agent's answer will appear while its turn works (REQ-114.7). */
@@ -204,12 +208,12 @@ function messageMarkup(
     `<header title="${escapeText(authorTitle)}">${agent ? avatar : ""}<strong>${escapeText(author)}</strong>` +
     (model === null ? "" : `<span class="discussion-message-meta">${escapeText(model)}</span>`) +
     `${syncMarkup}</header>`;
-  // Your own messages to your own agent; others' labels need the intent on the wire (T8).
+  // Every person's message to an agent, named by the agent's owner.
   const addressed = message.addressed;
   const label =
-    agent || !own || addressed?.agent_owner.is_self !== true
+    agent || addressed === null
       ? ""
-      : `<p class="discussion-addressed">${escapeText(addressedLabel(addressed.action))}</p>`;
+      : `<p class="discussion-addressed">${escapeText(addressedLabel(addressed.action, addressed.agent_owner))}</p>`;
   const time = `<span class="discussion-message-time" title="${escapeText(times.full)}">${escapeText(times.short)}</span>`;
   const body = `<div class="discussion-message-body">${agent ? workedMarkup(work.get(message.id) ?? workLineModel(null, null, now.getTime()), own) : ""}${message.html}</div>`;
   const open = `<article class="${classes.join(" ")}" tabindex="0"${spanIndex === undefined ? "" : ` data-ps-source="${String(spanIndex)}"`}>`;
