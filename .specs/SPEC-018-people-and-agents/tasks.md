@@ -242,6 +242,31 @@ Owner: `transcriptMarkup.ts`, the proposal summary DTO (a bounded excerpt, if mi
   - The excerpt is bounded.
 - Covers REQ-120.
 
+Done 2026-10-15 (desktop; no Rust, generated bindings or `renderer/protocol.json` changed):
+
+- The renderer sanitizer forbids `button` and the protocol has no generic action message, so the card is not
+  `transcriptMarkup.ts` markup. It is a host control in the existing inline suggestion slot after the answer
+  (`useTranscriptSuggestions` -> `SuggestionCard`), so Accept and Reject need no renderer message. An outstanding
+  proposal now renders `ChangeCard` (`features/review/ChangeCard.tsx`) in place of the one-line record: first file,
+  "+n −m", the first changed lines (`ProposalDiffBlock`), Accept, Reject, Show in document and Open in review (the
+  exact-source review, formerly "Review exact source"). Decided suggestions keep the record and Revert.
+- `changeCardModel.ts` picks and trims the core's `ProposalBlock.rows` (removed and added rows of the first file, at
+  most 6); no diff is computed. Accept is `review.decide(acceptAll)`, Reject `review.decide(reject)`, enabled as the
+  core's `ProposalDecisions` say; the core still revalidates.
+- Permission: `canDecideSuggestions(replica)` beside `canComment` (host and Editor decide; Viewer and Commenter see
+  the card without Accept and Reject). There is no per-proposal permission flag from the core, so this follows the
+  existing role precedent. Styles are in `features/review/review.css` (host controls are not in the renderer frame).
+- Missing core pieces: (1) `section` on the proposal summary or presentation (heading path of the first change), so
+  the card can say "file · section"; the card shows the file only. (2) `added` / `removed` line counts per
+  proposal: the card sums the preview rows, which are "presentation authority only" and may be bounded. (3) a core
+  permission flag for deciding a proposal (`ProposalDecisions` for the person's role) so TypeScript need not map roles.
+  (4) `rows` are empty for added, deleted and renamed files: the card shows the kind only; a bounded `excerpt` for
+  whole-file changes would fill it.
+- Validated: `npx vitest run src/features/review src/features/collaboration src/features/discussions` (174 passed;
+  new: `changeCardModel.test.ts`, the change card block in `SuggestionCard.test.ts`, `canDecideSuggestions`),
+  `npm run typecheck`, `npx eslint` and `npx prettier --check` on the changed files. Not run: e2e and a visual check
+  of the card in light and dark in the rebuilt app, macOS suites.
+
 ### T11 — `#` references (L)
 
 Owner: the new `references.rs` (codec, resolve, rank) beside `skill_mentions.rs`, the composer completion source,

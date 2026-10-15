@@ -183,6 +183,15 @@ export function canComment(replica: ReplicaStatus | null): boolean {
 }
 
 /**
+ * Whether the person may accept or reject suggestions of this specification (SPEC-018 REQ-120.3):
+ * the host and an Editor; a Viewer or Commenter sees them without the decision buttons. The core
+ * still revalidates every decision it receives.
+ */
+export function canDecideSuggestions(replica: ReplicaStatus | null): boolean {
+  return replica === null || replica.role === "Owner" || replica.role === "Editor";
+}
+
+/**
  * Whether the person may delete discussions of this specification: only of their own, never of
  * a joined one (Viewer, Commenter and Editor alike), whose discussions are the host's.
  */
