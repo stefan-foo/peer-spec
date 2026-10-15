@@ -179,9 +179,10 @@ impl Workbench {
                 "This draft identity was created while source selection was captured.".into(),
             ));
         }
-        let draft = Draft {
-            composer_preferences: Default::default(),
+        let mut draft = Draft {
+            composer_preferences: crate::conversations::ComposerPreferences::default(),
             scope: crate::conversations::DiscussionScope::Inline,
+            visibility: crate::conversations::DiscussionVisibility::Everyone,
             id: draft_id.to_owned(),
             specification_id: Some(specification_id.to_owned()),
             project_id: None,
@@ -190,6 +191,7 @@ impl Workbench {
             title: String::new(),
             body: String::new(),
         };
+        draft.composer_preferences = self.new_draft_preferences(&state.store.connection, &draft)?;
         state.transient_drafts.insert(
             draft_id.to_owned(),
             TransientDraft {

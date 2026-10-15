@@ -27,6 +27,13 @@ export type AddProjectResult = {
 	catalog: CatalogSnapshot,
 };
 
+/**  What a message asked its agent to do. */
+export type AddressedAction = 
+/**  Answer (submitted as `Ask`). */
+"ask" | 
+/**  Propose changes for review (submitted as `Agent`). */
+"edit";
+
 /**  Retained action metadata names the exact posted human message version in an immutable capture. */
 export type AgentAction = {
 	intent: AgentActionIntent,
@@ -96,6 +103,14 @@ export type AgentIntegrations = {
 	skills_enabled: boolean,
 };
 
+/**  Why the composer does not offer agent edits. */
+export type AgentModeUnavailableReason = 
+/**
+ *  An owner-only discussion of a joined specification: its edits would reach the host with
+ *  the discussion behind them (REQ-116.5). Ask stays available.
+ */
+"SharedDiscussionRequired";
+
 /**
  *  One supported model of one provider and its exact advertised reasoning choices. Models of
  *  every registered provider share one selector (SCN-235).
@@ -159,6 +174,34 @@ export type AgentQuestionRequest = {
 	/**  Async message questions receive answers as explicit user messages, not RPC responses. */
 	is_async_message?: boolean,
 };
+
+/**  Whose agent a posted message asks, and how. */
+export type AgentRequestFor = {
+	/**  The agent's owner (`PersonRef::id`), another person. */
+	person_id: string,
+	action: AddressedAction,
+};
+
+/**  What approving a request did. */
+export type AgentRequestReceipt = 
+/**  The agent took the message: a turn started, or an edit was queued. */
+({ Acted: {
+	action: SubmitAction,
+} }) & { AddedToFollowUps?: never } | 
+/**  The agent was cooking in the discussion, so the message waits as a follow-up. */
+({ AddedToFollowUps: {
+	follow_up_id: string,
+} }) & { Acted?: never };
+
+/**  Where a message stands with another person's agent, for every reader. */
+export type AgentRequestState = 
+/**
+ *  A request without the owner's decision: the owner sees Approve and Decline, everyone else
+ *  "Waiting for ‹Owner›".
+ */
+"Waiting" | "Approved" | "Declined" | 
+/**  The owner steered their running turn with this message. */
+"Steered";
 
 /**
  *  Native snapshot retains its originating identities through navigation and provider loss.
@@ -246,6 +289,31 @@ export type AgentSwitches = {
 	skills_enabled: boolean,
 	/**  Opt-in troubleshooting output for newly started provider processes. */
 	debug_diagnostics: boolean,
+};
+
+/**  One person's "Talk to my agent without asking" choice, which applies in every specification. */
+export type AgentTalkOverride = {
+	/**  The person's device key pin, lowercase hex. */
+	pin: string,
+	policy: AgentTalkPolicy,
+};
+
+/**
+ *  "Let others talk to my agent": whether another person's request for your agent waits for
+ *  your approval or runs on receipt (REQ-115.3).
+ */
+export type AgentTalkPolicy = 
+/**  Show Approve and Decline; nothing runs until you approve. */
+"ask_each_time" | 
+/**  Your agent starts on receipt, as your own Ask or Edit would. */
+"without_asking";
+
+/**  The device's policy and every remote person's override. */
+export type AgentTalkSettings = {
+	/**  "Let others talk to my agent" (Settings › Agents). */
+	policy: AgentTalkPolicy,
+	/**  The people whose requests follow their own choice, by device key pin. */
+	overrides: AgentTalkOverride[],
 };
 
 /**  A separately returned current attachment; it never replaces original anchor evidence. */
@@ -373,25 +441,37 @@ export type ChangeKind =
  */
 ({ CollaborationChanged: {
 	generation: number | null,
-} }) & { CatalogChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**
  *  A shared specification changed on this device: as host, its state, options, people with
- *  access, connections, open files, pending requests or invite link; as guest, the replica's
- *  link, people, presence, role or pending commands. Not versioned and not tied to one commit;
- *  re-read `Workbench::share_status` or `Workbench::replica_status`.
+ *  access, connections, pending requests or invite link; as guest, the replica's link, people,
+ *  role or pending commands. Presence alone never publishes it ([`Self::PresenceChanged`]).
+ *  Not versioned and not tied to one commit; re-read `Workbench::share_status` or
+ *  `Workbench::replica_status`.
  */
 ({ ShareChanged: {
 	specification_id: string,
-} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
+/**
+ *  The presence of a shared specification changed (who is present, their open file and code
+ *  context), as this device hosts or joined it: re-read `Workbench::presence_status`, which is
+ *  served from memory. `version` is the hosted session's or the replica link's presence
+ *  version, which that read returns at least; it starts again with a new session or link, so
+ *  it orders presence of one session only. Not tied to a commit and never deduplicated.
+ */
+({ PresenceChanged: {
+	specification_id: string,
+	version: number,
+} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**  Immutable creation evidence was published or its review decision changed. */
 ({ CreationProposalChanged: {
 	conversation_id: string,
 	proposal_id: string,
-} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**  The published catalog changed; `generation` is its publication generation. */
 ({ CatalogChanged: {
 	generation: number,
-} }) & { CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+} }) & { CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**
  *  The core changed or learned of a change to a document's saved bytes; `revision` is the
  *  content digest that `Workbench::document_revision` reports for them.
@@ -400,7 +480,7 @@ export type ChangeKind =
 	specification_id: string,
 	relative_path: string,
 	revision: string,
-} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**
  *  A discussion's messages, resolution, title, read state or composer selection changed;
  *  `version` is its committed change version.
@@ -408,7 +488,7 @@ export type ChangeKind =
 ({ ConversationChanged: {
 	conversation_id: string,
 	version: number,
-} }) & { CatalogChanged?: never; CollaborationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; CollaborationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**
  *  An agent run's snapshot changed (including `Queued` and `Applying` statuses and previews);
  *  `version` is its committed snapshot version.
@@ -416,7 +496,7 @@ export type ChangeKind =
 ({ RunChanged: {
 	run_id: string,
 	version: number,
-} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**
  *  A steering request of a run was admitted or changed status; `version` counts the run's
  *  committed steering changes.
@@ -424,7 +504,7 @@ export type ChangeKind =
 ({ SteeringChanged: {
 	run_id: string,
 	version: number,
-} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never } | 
+} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never } | 
 /**
  *  A discussion's follow-ups (messages waiting for its turn to end) were queued, edited,
  *  removed, held or delivered; `version` is the value `Workbench::list_follow_ups` reports.
@@ -432,7 +512,7 @@ export type ChangeKind =
 ({ FollowUpsChanged: {
 	conversation_id: string,
 	version: number,
-} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationProgressed?: never; OperationSettled?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**
  *  A specification's editing mode, options, queue, job state or pause reason changed;
  *  `revision` is the value `Workbench::editing_queue_revision` returns.
@@ -440,12 +520,12 @@ export type ChangeKind =
 ({ EditingChanged: {
 	specification_id: string,
 	revision: number,
-} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**  A long operation registered under an interface-chosen identifier settled. */
 ({ OperationSettled: {
 	operation_id: string,
 	outcome: OperationOutcome,
-} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**
  *  A long operation registered under an interface-chosen identifier reported progress
  *  (fetch and branch switch; design §6, DR-18). Not tied to a commit and not versioned;
@@ -454,14 +534,14 @@ export type ChangeKind =
 ({ OperationProgressed: {
 	operation_id: string,
 	progress: OperationProgress,
-} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationSettled?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**
  *  A specification's recovery state changed: a source operation needs or finished recovery,
  *  or its editing queue could not record why it stopped. Re-read its recovery and activity.
  */
 ({ RecoveryChanged: {
 	specification_id: string,
-} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; ProviderLimitsChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**
  *  An application setting was saved (by this or another window of the person's interface):
  *  re-read the settings of `area`. Not versioned and not tied to a specification; every save
@@ -469,7 +549,7 @@ export type ChangeKind =
  */
 ({ SettingsChanged: {
 	area: SettingsArea,
-} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**
  *  The exclusive group or attention of one or more discussions changed. Re-read the inbox,
  *  counts and the destination's discussion lists. The fields name the owner: a specification
@@ -481,7 +561,7 @@ export type ChangeKind =
 ({ DiscussionGroupChanged: {
 	project_id: string | null,
 	specification_id: string | null,
-} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**
  *  A provider's account limits changed: a refresh started or settled, a provider update or a
  *  limit event of a run was merged, or saved settings made them stale. Not versioned and not
@@ -489,7 +569,7 @@ export type ChangeKind =
  */
 ({ ProviderLimitsChanged: {
 	provider: ProviderKind,
-} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**  Notices were missed or cannot be described; re-read every visible snapshot. */
 "Resync";
 
@@ -647,11 +727,23 @@ export type ComposerState = {
 	selection: ComposerSelection | null,
 	send_unavailable: SendUnavailableReason | null,
 	/**
-	 *  The composer offers Agent mode. Every discussion offers it: a specification's proposes
-	 *  edits, a project's proposes a new specification (SPEC-014 T8). Kept so interfaces read the
-	 *  offer from the core rather than assume it.
+	 *  Why the composer does not offer Agent mode (Edit), or `None` when it does. A
+	 *  specification's discussion proposes edits and a project's proposes a new specification
+	 *  (SPEC-014 T8); a guest's owner-only discussion offers Ask only (SPEC-018 REQ-116.5).
+	 *  Interfaces read the offer from the core rather than assume it.
 	 */
-	agent_mode_available: boolean,
+	agent_mode_unavailable: AgentModeUnavailableReason | null,
+	/**
+	 *  Starting this discussion offers "Visible to: Everyone / Only me": an unposted discussion
+	 *  of a specification that is shared now or joined (SPEC-018 REQ-116.1, .6). The draft holds
+	 *  the choice ([`Workbench::set_draft_visibility`]).
+	 */
+	offers_visibility_choice: boolean,
+	/**
+	 *  Who reads the discussion besides you ([`Workbench::audience`]): decides the tag a new
+	 *  message starts with, whether a stale tag is flagged and whether typing is reported.
+	 */
+	audience: DiscussionAudience,
 	/**
 	 *  The discussion's turn in progress that a sent Ask or Agent message waits for as a
 	 *  follow-up and Steer now reaches (SPEC-016 D22): its own run, or the Single worker's run of
@@ -769,6 +861,8 @@ export type ContextUsage = {
 /**  Stable conversation identity and independent message/resolution concurrency tokens. */
 export type Conversation = {
 	scope: DiscussionScope,
+	/**  Who can read the discussion; fixed when it was posted. */
+	visibility: DiscussionVisibility,
 	read_message_version: number,
 	id: string,
 	/**  Exactly one of `specification_id` and `project_id` is set ([`Conversation::owner`]). */
@@ -781,6 +875,11 @@ export type Conversation = {
 	resolved: boolean,
 	/**  Global committed message order; absent until the first posted message. */
 	latest_message_ordinal: number | null,
+	/**
+	 *  This person may delete the discussion: every discussion except one visible to everyone
+	 *  of a joined specification or its project, which is the host's.
+	 */
+	may_delete: boolean,
 };
 
 /**
@@ -791,6 +890,11 @@ export type ConversationRunWorkSteps = {
 	run_id: string,
 	status: AgentRunStatus,
 	steps: RunWorkStep[] | null,
+	/**
+	 *  The reasoning level the run used: the provider's effective one, else the requested one
+	 *  before the provider reported it (REQ-113.3, "Opus 5.5 · High").
+	 */
+	reasoning_effort: string,
 };
 
 /**  One conversation with the derived state its interface needs, read in one consistent snapshot. */
@@ -810,6 +914,18 @@ export type ConversationSnapshot = {
 	 *  a new context would (D20, SCN-258); starting a new agent context applies the newer one.
 	 */
 	newer_containment_policy: ContainmentPolicyNotice | null,
+	/**
+	 *  Other people whose agents are introduced here, so others may tag them (SPEC-018
+	 *  REQ-115.1): each posted a message here addressed to their own agent. Empty in a
+	 *  discussion nobody else takes part in.
+	 */
+	introduced_agents: PersonRef[],
+	/**
+	 *  While this device's agent cooks here (the discussion's own turn), the ordinal of the
+	 *  message that started the turn: another person's later human message may steer it
+	 *  (REQ-115.7, "Steer my agent"). `None` while nothing runs.
+	 */
+	steerable_after_ordinal: number | null,
 };
 
 /**  A creation preview names every new directory before the explicit create command. */
@@ -926,6 +1042,11 @@ export type DiscussionAttention =
  *  clarification request of any of the discussion's runs).
  */
 "Question" | 
+/**
+ *  Another person asked the person's agent, and it waits for Approve or Decline (SPEC-018
+ *  REQ-115.3, `agent_requests::PENDING_FOR_OWN_AGENT`).
+ */
+"AgentRequest" | 
 /**  A suggestion waits for review: pending or conflicted, and not revised by a later version. */
 "Review" | 
 /**
@@ -939,6 +1060,22 @@ export type DiscussionAttention =
  *  chose while none of its requests holds the queue is not reported.
  */
 "QueuePaused";
+
+/**
+ *  Who reads a discussion's messages besides you: decides the tag a new message starts with
+ *  (SPEC-018 REQ-114.4, REQ-116.2) and whether typing is reported.
+ */
+export type DiscussionAudience = 
+/**
+ *  Only you: a project discussion, a specification that is neither shared now nor joined,
+ *  or a discussion only you can see.
+ */
+"Solo" | 
+/**
+ *  Other people too: a discussion visible to everyone of a specification that is shared now
+ *  or joined.
+ */
+"Shared";
 
 /**  Behavior for the next explicit submission; restoring this value never starts an agent. */
 export type DiscussionComposerMode = "comment" | "ask" | "agent";
@@ -1085,6 +1222,10 @@ export type DiscussionSummary = {
 	specification_id: string | null,
 	project_id: string | null,
 	scope: DiscussionScope,
+	/**  Who can read the discussion: an owner-only one shows a lock (REQ-116.2). */
+	visibility: DiscussionVisibility,
+	/**  This person may delete the discussion ([`super::Conversation::may_delete`]). */
+	may_delete: boolean,
 	title: string,
 	/**  Creation order of the discussion. */
 	ordinal: number,
@@ -1116,6 +1257,13 @@ export type DiscussionSummary = {
 	/**  The same exclusive group used by the cross-specification inbox; absent when resolved. */
 	group: DiscussionGroup | null,
 };
+
+/**  Who can read a discussion. */
+export type DiscussionVisibility = 
+/**  Everyone who shares the specification (and only this person while it is not shared). */
+"Everyone" | 
+/**  Only the person who started it: it never leaves this device. */
+"OnlyMe";
 
 /**  A regular file in the bounded specification inventory. */
 export type DocumentEntry = {
@@ -1170,6 +1318,8 @@ export type DocumentSnapshot = {
 export type Draft = {
 	composer_preferences: ComposerPreferences,
 	scope: DiscussionScope,
+	/**  Who can read the discussion: chosen while unposted, then the posted discussion's own. */
+	visibility: DiscussionVisibility,
 	id: string,
 	/**  Exactly one of `specification_id` and `project_id` is set ([`Draft::owner`]). */
 	specification_id: string | null,
@@ -1314,6 +1464,18 @@ export type EditingOptions = {
 	worker_model: ModelRef | null,
 	worker_reasoning: string | null,
 	idle_context_minutes?: number | null,
+};
+
+/**
+ *  A token chosen in the composer: the canonical link to save, the label it shows and what it
+ *  names.
+ */
+export type EncodedPeerToken = {
+	source: string,
+	label: string,
+	kind: PeerTokenKind,
+	/**  The key pin the token carries (lowercase hex). */
+	pin: string,
 };
 
 /**
@@ -1828,6 +1990,25 @@ export type LimitsState =
 ({ NotSubscription: NonSubscriptionAuth }) & { Read?: never } | ({ Read: LimitsSnapshot }) & { NotSubscription?: never };
 
 /**
+ *  One token of a body as an interface receives it, with its label for this reader. The `utf8`
+ *  offsets index the body's bytes and the `utf16` offsets its UTF-16 code units; both cover the
+ *  complete Markdown link.
+ */
+export type LocatedPeerToken = {
+	kind: PeerTokenKind,
+	/**  The key pin the token carries (lowercase hex). */
+	pin: string,
+	label: string,
+	names_reader: boolean,
+	/**  The local person the pin names; `null` when this device knows nobody with it. */
+	person: PersonRef | null,
+	start_utf8: number,
+	end_utf8: number,
+	start_utf16: number,
+	end_utf16: number,
+};
+
+/**
  *  One active mention of a body as an interface receives it. The `utf8` offsets index the body's
  *  bytes and the `utf16` offsets its UTF-16 code units (JavaScript string and TextKit indices),
  *  so the interface never converts between them. Both cover the complete Markdown link.
@@ -1836,6 +2017,22 @@ export type LocatedSkillMention = {
 	name: string,
 	path: string,
 	digest: string,
+	start_utf8: number,
+	end_utf8: number,
+	start_utf16: number,
+	end_utf16: number,
+};
+
+/**
+ *  One reference of a body as the composer receives it. The `utf8` offsets index the body's bytes
+ *  and the `utf16` offsets its UTF-16 code units; both cover the complete Markdown link.
+ */
+export type LocatedSpecReference = {
+	kind: SpecReferenceKind,
+	/**  The link's words: the chip's label. */
+	label: string,
+	/**  The quoted source of a passage reference (the chip's tooltip); `None` for another kind. */
+	passage: string | null,
 	start_utf8: number,
 	end_utf8: number,
 	start_utf16: number,
@@ -1873,7 +2070,31 @@ export type Message = {
 	 *  every message outside a shared specification, are `Committed`.
 	 */
 	sync: MessageSync,
+	/**
+	 *  The agent the message was sent to and how; `None` for a plain message, agent output and
+	 *  messages of builds before SPEC-018 that no run evidence marks.
+	 */
+	addressed: MessageAddressed | null,
+	/**
+	 *  The message's request to another person's agent, or its steer of one, and where it
+	 *  stands (SPEC-018 REQ-115.3, .7); `None` otherwise.
+	 */
+	agent_request: MessageAgentRequest | null,
 	recorded_at: string,
+};
+
+/**  The agent a message was sent to: its owner and what it was asked to do. */
+export type MessageAddressed = {
+	action: AddressedAction,
+	/**  The person whose agent the message addressed (`is_self` for your own agent). */
+	agent_owner: PersonRef,
+};
+
+/**  A message's request to, or steer of, another person's agent (REQ-115.3, .7). */
+export type MessageAgentRequest = {
+	/**  Whose agent: `is_self` when it is this device's agent. */
+	agent_owner: PersonRef,
+	state: AgentRequestState,
 };
 
 /**
@@ -2037,6 +2258,36 @@ export type PeerPublication = {
 	operation: string,
 };
 
+/**  What a token names. */
+export type PeerTokenKind = 
+/**  The agent of the person whose pin the token carries. */
+"agent" | 
+/**  The person whose pin the token carries; it notifies them and runs nothing. */
+"person";
+
+/**  How many people are asking to join one hosted specification ([`Workbench::pending_join_counts`]). */
+export type PendingJoinCount = {
+	specification_id: string,
+	/**  At least one. */
+	pending: number,
+};
+
+/**  A present person's agent turn as interfaces read it. */
+export type PersonActivity = {
+	/**
+	 *  The shared discussion's identity in wire form (lowercase); compare it with a local
+	 *  discussion identity without regard to letter case.
+	 */
+	discussion: string,
+	/**
+	 *  How long the turn has run at this read; interfaces count on locally from here
+	 *  (REQ-117.5).
+	 */
+	elapsed_ms: number,
+	/**  The agent waits for its owner's answer (Q4). */
+	waiting_for_owner: boolean,
+};
+
 /**  One person's code context in a shared specification. */
 export type PersonContext = {
 	/**
@@ -2069,6 +2320,65 @@ export type PersonRef = {
 	 */
 	label: string,
 	is_self: boolean,
+	/**
+	 *  The remote person's device key pin (lowercase hex), the identity that is the same on
+	 *  every device (REQ-113.2 colours a person by it). `None` exactly when `is_self`: this
+	 *  device's own pin is `Workbench::own_key_pin`.
+	 */
+	pin: string | null,
+};
+
+/**  The shared discussion a present person is typing in. */
+export type PersonTyping = {
+	/**  The discussion's identity in wire form, as in [`PersonActivity::discussion`]. */
+	discussion: string,
+};
+
+/**  One present person. */
+export type PresencePerson = {
+	/**
+	 *  The device key pin, lowercase hex: the identity interfaces match people on (and derive a
+	 *  person's colour from).
+	 */
+	pin: string,
+	is_self: boolean,
+	is_host: boolean,
+	/**  The specification-relative path of the file they have open. */
+	open_file: string | null,
+	/**  Their code context (D16); `None` without one. */
+	repository: PresenceRepository | null,
+	/**
+	 *  Their agent's turn in a shared discussion (SPEC-018 REQ-117); `None` without one, and
+	 *  always `None` from a peer without the `presence-activity` capability.
+	 */
+	activity: PersonActivity | null,
+	/**  The shared discussion they are typing in (REQ-119.3). */
+	typing: PersonTyping | null,
+};
+
+/**
+ *  A present person's code context (D16) as interfaces read it: the wire's [`RepositoryState`]
+ *  without its wire encoding. `code_context` owns how it compares with the host's.
+ */
+export type PresenceRepository = {
+	/**  The checked-out branch; `None` when HEAD is detached. Informational only. */
+	branch: string | null,
+	/**  The full lowercase-hex HEAD commit; `None` before the first commit. */
+	head: string | null,
+	/**  Uncommitted changes (untracked files included) outside the specification roots. */
+	outside_spec_changes: boolean,
+};
+
+/**  Everyone present in a shared specification as this device hosts or joined it now. */
+export type PresenceStatus = {
+	/**
+	 *  The hosted session's or the replica link's presence version: the
+	 *  [`crate::ChangeKind::PresenceChanged`] notices of this state carry at most this value. It
+	 *  starts again with a new session or link.
+	 */
+	version: number,
+	/**  The host first, then the members as the host orders them; this device's person included. */
+	people: PresencePerson[],
 };
 
 /**
@@ -2291,6 +2601,43 @@ export type ProposalOrigin =
 ({ reverted_proposal_id: string; actor_person_id: string }) & { publication?: never; run_id?: never };
 
 /**
+ *  What a change card shows of a proposal (SPEC-018 REQ-120): where its first change is, its
+ *  size and its first lines. The old name of a rename is not a file of its own here.
+ */
+export type ProposalOverview = {
+	/**  The first affected file; a rename by its new path. */
+	relative_path: string,
+	/**  How the first affected file changes. */
+	kind: ProposalOverviewKind,
+	/**  The affected files, a rename counted once. */
+	file_count: number,
+	/**
+	 *  The headings above the first change of a modified Markdown file, outermost first. Empty
+	 *  for a change before the first heading, a whole-file change and source text.
+	 */
+	section: string[],
+	/**
+	 *  Lines added and removed over every file: a modified file's changed lines, every line of an
+	 *  added or deleted file; a rename changes none.
+	 */
+	added: number,
+	removed: number,
+	/**
+	 *  The first file's first rows, at most [`MAXIMUM_EXCERPT_ROWS`]: a modified file's removed
+	 *  and added rows, the first lines of an added (`Added`), deleted (`Removed`) or renamed
+	 *  (`Context`) file.
+	 */
+	excerpt: ProposalDiffRow[],
+};
+
+/**  How the first file of a change card changes. */
+export type ProposalOverviewKind = "Modified" | "Added" | "Deleted" | 
+/**  Renamed from `from`. */
+{ Renamed: {
+	from: string,
+} };
+
+/**
  *  One proposal as the interface shows it: the retained or current evidence plus every derived
  *  rule, from one read.
  */
@@ -2309,6 +2656,13 @@ export type ProposalPresentation = {
 	 *  proposal's changes, which were rejected while the turn ran (SPEC-016 REQ-102.6).
 	 */
 	may_contain_rejected: string | null,
+	/**  The change card's file, section, counts and first lines; `None` without files. */
+	overview: ProposalOverview | null,
+	/**
+	 *  Whether this person may accept or reject it at all (SPEC-018 REQ-120.3): on a joined
+	 *  specification only an Editor. `decisions` says which decisions the evidence permits.
+	 */
+	may_decide: boolean,
 };
 
 /**
@@ -2579,6 +2933,24 @@ export type RecoveryScope = ({ Specification: {
 } }) & { Project?: never; Specification?: never };
 
 /**
+ *  One entry of the `#` list, or a passage chosen in the reader: the canonical link to insert, its
+ *  label and what the row or the chip's tooltip shows.
+ */
+export type ReferenceCandidate = {
+	kind: SpecReferenceKind,
+	/**  The canonical Markdown link. */
+	source: string,
+	/**  What the chip shows: `#` and the name. */
+	label: string,
+	/**  The requirement ID, heading title, file name or a passage's first words. */
+	name: string,
+	/**  The rest of a requirement's title or a passage's whole quoted source; empty otherwise. */
+	title: string,
+	/**  The specification-relative path of the document or file. */
+	path: string,
+};
+
+/**
  *  A checked current-file destination and how an interface may open it. A citation is a locator,
  *  not proof of an agent's claim. The core never launches anything; interfaces open
  *  `OpenInEditor` through an editor URL scheme, a shell-free executable or the system default
@@ -2643,8 +3015,6 @@ export type ReplicaPerson = {
 	role: ReplicaRole,
 	/**  Connected now (has a presence entry). */
 	present: boolean,
-	/**  The specification-relative path of the file this person has open. */
-	open_file: string | null,
 };
 
 /**  A guest's role in a shared specification, as interfaces show it. */
@@ -2875,7 +3245,9 @@ export type SettingsArea =
 /**  The prompt refiner's model and instructions. */
 "PromptRefinement" | 
 /**  The person's name shown to the people they share with (`collaboration-profile.json`). */
-"Collaboration";
+"Collaboration" | 
+/**  "Let others talk to my agent" and its per-person overrides (SPEC-018 REQ-115.4). */
+"AgentTalk";
 
 /**  The choices of a new Share. */
 export type ShareOptions = {
@@ -2896,8 +3268,6 @@ export type SharePerson = {
 	label: string,
 	role: MemberRole,
 	connected: boolean,
-	/**  The specification-relative path of the file they have open. */
-	open_file: string | null,
 };
 
 /**  A first-time device asking to join. */
@@ -2917,6 +3287,13 @@ export type ShareRequest = {
 	comparison_code: string | null,
 	/**  A recorded person with the same name on another device: "Not the device you know as …". */
 	name_conflict: string | null,
+	/**  When the request arrived, in milliseconds since the Unix epoch (wall clock). */
+	arrived_at_ms: number,
+	/**
+	 *  The request expired: the guest was told, Admit and Decline are refused, and it leaves the
+	 *  list shortly (REQ-111.7).
+	 */
+	expired: boolean,
 };
 
 /**  Where a share stands. */
@@ -2936,8 +3313,6 @@ export type ShareStatus = {
 	general_access: GeneralAccess,
 	auto_apply: boolean,
 	join_mode: JoinMode,
-	/**  The host's own open file. */
-	host_open_file: string | null,
 	people: SharePerson[],
 	pending: ShareRequest[],
 	/**  The last invite link created in this session. */
@@ -3106,6 +3481,9 @@ export type SourceSpan = {
 /**  A renderer location is either text with UTF-16 endpoints or a complete diagram source block. */
 export type SourceSpanKind = "Text" | "Diagram";
 
+/**  What a reference points at. */
+export type SpecReferenceKind = "requirement" | "heading" | "file" | "passage";
+
 /**
  *  One posted inline discussion of a specification with its anchor, as
  *  [`Workbench::discussion_anchors`] lists it.
@@ -3171,6 +3549,18 @@ export type StaleReason =
 "RefreshFailed" | 
 /**  The provider's settings were saved after this read (executable or switch changed). */
 "ProviderSettingsChanged";
+
+/**  What "Steer my agent" did. */
+export type SteerWithMessage = 
+/**  The message went into the running turn `run_id`. */
+({ Steered: {
+	run_id: string,
+} }) & { AddedToFollowUps?: never } | 
+/**  The turn takes no messages now (`reason`); the message waits as a follow-up instead. */
+({ AddedToFollowUps: {
+	follow_up_id: string,
+	reason: string,
+} }) & { Steered?: never };
 
 /**
  *  Finite storage groups; run working files, provider temporary files, unreferenced saved
@@ -3304,6 +3694,12 @@ export type SubmitRequest = {
 	choice: AgentChoice | null,
 	/**  The proposal an `Agent` submission refines; refused for other modes. */
 	refinement_id: string | null,
+	/**
+	 *  A `Post` sent to another person's agent (SPEC-018 REQ-115.2): the message is posted and
+	 *  marked for that agent, and nothing runs on this device. Refused for other modes, for
+	 *  your own person and where that agent is not introduced (REQ-115.1).
+	 */
+	request_for: AgentRequestFor | null,
 };
 
 /**  A local project whose repository is the one the host shares (D16), suggested for linking. */

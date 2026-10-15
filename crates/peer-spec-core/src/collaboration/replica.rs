@@ -74,19 +74,43 @@ pub(crate) fn authority(
     })
 }
 
-/// Whether a discussion with these owner columns belongs to a joined specification or to the
-/// project of one. Shared discussions are the host's: only the host deletes them, and a replica
-/// never sends or applies a deletion (D14).
-pub(crate) fn owns_discussion(
+/// Whether this person may accept or reject proposals of `specification_id` (SPEC-018 REQ-120.3):
+/// always for a specification of this device; for a replica only as an Editor, the one role whose
+/// agent edits reach the host ([`submit_edit`]). The decision commands still revalidate.
+pub(crate) fn decides_proposals(
     connection: &Connection,
-    specification_id: Option<&str>,
-    project_id: Option<&str>,
+    specification_id: &str,
 ) -> Result<bool, WorkbenchError> {
-    Ok(connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM replica_bindings WHERE specification_id=?1 OR project_id=?2)",
-        rusqlite::params![specification_id, project_id],
-        |row| row.get(0),
-    )?)
+    Ok(binding::by_specification(connection, specification_id)?
+        .is_none_or(|binding| binding.role == MemberRole::Editor))
+}
+
+/// The discussions shared in `session`: received from the host, or submitted to it and not
+/// refused. Any other discussion of a replica stays on this device, so its agent activity and
+/// typing are never sent (REQ-117.4). A live replica keeps them in memory
+/// ([`runtime::LiveStatus::shares_discussion`]), seeded when its link attaches and refreshed by
+/// the link after it applied, sent or settled changes, so the presence path reads no store.
+pub(crate) fn shared_discussions(
+    connection: &Connection,
+    session: WireUuid,
+) -> Result<std::collections::HashSet<WireUuid>, WorkbenchError> {
+    let prefix = binding::key::conversation("");
+    // Every key with the prefix sorts between it and the prefix with its ':' raised to ';'.
+    let end = format!("{};", &prefix[..prefix.len() - 1]);
+    let mut query = connection.prepare(
+        "SELECT substr(local_key,?4) FROM replica_sent
+         WHERE session=?1 AND local_key>?2 AND local_key<?3 AND refusal IS NULL",
+    )?;
+    let ids = query
+        .query_map(
+            rusqlite::params![session.to_string(), prefix, end, prefix.len() as i64 + 1],
+            |row| row.get::<_, String>(0),
+        )?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(ids
+        .iter()
+        .filter_map(|id| super::hosting::wire_id(id))
+        .collect())
 }
 
 /// After a restart no replica is connected: every joining or active binding becomes `paused`
@@ -149,8 +173,6 @@ pub struct ReplicaPerson {
     pub role: ReplicaRole,
     /// Connected now (has a presence entry).
     pub present: bool,
-    /// The specification-relative path of the file this person has open.
-    pub open_file: Option<String>,
 }
 
 /// An agent edit the host refused, with the reason to show.
@@ -199,9 +221,9 @@ struct LocalCheckout {
 }
 
 impl Workbench {
-    /// A handle on this workbench for a replica thread: it shares the state and never stops
-    /// anything when dropped.
-    fn replica_handle(&self) -> Workbench {
+    /// A handle on this workbench for a collaboration thread (a replica's or a share's): it
+    /// shares the state and never stops anything when dropped.
+    pub(in crate::collaboration) fn thread_handle(&self) -> Workbench {
         Workbench {
             core: std::sync::Arc::clone(&self.core),
             agents: std::sync::Arc::clone(&self.agents),
@@ -226,14 +248,25 @@ impl Workbench {
             }
             binding.session()
         };
-        if let Some(live) = self.core.replicas().remove(session) {
+        let presence = self.core.replicas().remove(session).map(|live| {
+            let status = Arc::clone(&live.status);
             live.stop();
-        }
+            // Nobody is present for this device any more.
+            status.presence_ended()
+        });
         self.core
             .changes()
             .publish(crate::ChangeKind::ShareChanged {
                 specification_id: specification_id.to_owned(),
             });
+        if let Some(version) = presence {
+            self.core
+                .changes()
+                .publish(crate::ChangeKind::PresenceChanged {
+                    specification_id: specification_id.to_owned(),
+                    version,
+                });
+        }
         Ok(())
     }
 
@@ -302,24 +335,16 @@ impl Workbench {
             (Some(live), ReplicaLinkStatus::Connected) => live.presence(),
             _ => Vec::new(),
         };
-        let presence_of = |member: Option<WireUuid>| {
-            presence
-                .iter()
-                .find(|entry| entry.member == member)
-                .map(|entry| entry.file.clone())
-        };
+        let present =
+            |member: Option<WireUuid>| presence.iter().any(|entry| entry.member == member);
         let mut people = Vec::new();
-        let host_pin = super::identity::KeyPin::parse(&binding.target.host_pin).map_err(|_| {
-            WorkbenchError::RecoveryRequired("A replica binding names an invalid host.".into())
-        })?;
+        let host_pin = parse_host_pin(&binding.target.host_pin)?;
         if let Some(host) = crate::people::by_pin(&reads, &host_pin)? {
-            let present = presence_of(None);
             people.push(ReplicaPerson {
                 person: crate::people::person(&reads, &host)?,
                 pin: Some(host_pin),
                 role: ReplicaRole::Owner,
-                present: present.is_some(),
-                open_file: present.flatten(),
+                present: present(None),
             });
         }
         let mut query = reads.prepare(
@@ -343,15 +368,12 @@ impl Workbench {
                 WorkbenchError::RecoveryRequired("A replica member has an invalid role.".into())
             })?;
             let pin = pin.as_deref().map(parse_person_pin).transpose()?;
-            let present = WireUuid::parse(&member)
-                .ok()
-                .and_then(|member| presence_of(Some(member)));
+            let present = WireUuid::parse(&member).is_ok_and(|member| present(Some(member)));
             people.push(ReplicaPerson {
                 person: crate::people::person(&reads, &person)?,
                 pin,
                 role: role.into(),
-                present: present.is_some(),
-                open_file: present.flatten(),
+                present,
             });
         }
         let pending_count: i64 = reads.query_row(
@@ -392,7 +414,9 @@ impl Workbench {
     /// message never sent to a host and with `Conflict` for any other message, a Viewer's, or one
     /// of a replica that no longer takes changes.
     pub fn retry_message(&self, message_id: &str) -> Result<(), WorkbenchError> {
-        outbox::retry_message(&self.core, message_id)
+        outbox::retry_message(&self.core, message_id, || {
+            Ok(join::device_identity(self, false)?.pin())
+        })
     }
 
     /// The present people of a connected replica with their code context, host first (D16);
@@ -413,9 +437,7 @@ impl Workbench {
             return Ok(None);
         }
         let own = binding.target.member;
-        let host_pin = super::identity::KeyPin::parse(&binding.target.host_pin).map_err(|_| {
-            WorkbenchError::RecoveryRequired("A replica binding names an invalid host.".into())
-        })?;
+        let host_pin = parse_host_pin(&binding.target.host_pin)?;
         let mut people = Vec::new();
         for entry in live.presence() {
             let ((label, pin), repository) = match entry.member {
@@ -589,8 +611,8 @@ impl Workbench {
         Ok(())
     }
 
-    /// Sets the file this person has open in a replica (`None`: none), shown to the others.
-    /// Nothing is sent while the replica is not connected.
+    /// Sets the file this person has open in a replica (`None`: none), shown to the others and
+    /// announced as `PresenceChanged`. Nothing is sent while the replica is not connected.
     pub fn set_replica_open_file(
         &self,
         specification_id: &str,
@@ -598,7 +620,14 @@ impl Workbench {
     ) -> Result<(), WorkbenchError> {
         let session =
             binding::session_of(&*self.core.reads()?, specification_id)?.ok_or_else(not_shared)?;
-        self.core.replicas().set_presence(session, relative_path);
+        if let Some(version) = self.core.replicas().set_presence(session, relative_path) {
+            self.core
+                .changes()
+                .publish(crate::ChangeKind::PresenceChanged {
+                    specification_id: specification_id.to_owned(),
+                    version,
+                });
+        }
         Ok(())
     }
 }
@@ -630,6 +659,38 @@ fn member_person(
         .optional()?
         .ok_or_else(|| WorkbenchError::NotFound("The person is not recorded.".into()))?;
     Ok((label, pin.as_deref().map(parse_person_pin).transpose()?))
+}
+
+/// The device key pins of the session's recorded remote members (this device's own person has
+/// none), revoked ones included: presence names whoever the host lists.
+fn member_pins(
+    connection: &Connection,
+    session: WireUuid,
+) -> Result<std::collections::HashMap<WireUuid, super::identity::KeyPin>, WorkbenchError> {
+    let mut query = connection.prepare(
+        "SELECT m.member,p.pin FROM replica_members m JOIN people p ON p.id=m.person_id
+         WHERE m.session=?1 AND p.pin IS NOT NULL",
+    )?;
+    let rows = query
+        .query_map([session.to_string()], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    rows.into_iter()
+        .map(|(member, pin)| {
+            let member = WireUuid::parse(&member).map_err(|_| {
+                WorkbenchError::RecoveryRequired("A replica member has an invalid identity.".into())
+            })?;
+            Ok((member, parse_person_pin(&pin)?))
+        })
+        .collect()
+}
+
+/// A replica binding's host key pin; an unreadable one needs recovery.
+pub(super) fn parse_host_pin(pin: &str) -> Result<super::identity::KeyPin, WorkbenchError> {
+    super::identity::KeyPin::parse(pin).map_err(|_| {
+        WorkbenchError::RecoveryRequired("A replica binding names an invalid host.".into())
+    })
 }
 
 /// A recorded person's device key pin; an unreadable one needs recovery.
@@ -699,11 +760,14 @@ pub(super) fn watch_linked_code(
                 (None, None)
             }
         };
-        if core.replicas().set_presence_repository(session, state)
-            && let Some(specification_id) = specification_id
-        {
-            core.changes()
-                .publish(crate::ChangeKind::ShareChanged { specification_id });
+        if let (Some(version), Some(specification_id)) = (
+            core.replicas().set_presence_repository(session, state),
+            specification_id,
+        ) {
+            core.changes().publish(crate::ChangeKind::PresenceChanged {
+                specification_id,
+                version,
+            });
         }
     })
 }

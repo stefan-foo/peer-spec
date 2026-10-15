@@ -17,7 +17,7 @@ use crate::collaboration::protocol::events::{
 use crate::collaboration::protocol::presence::is_commit;
 use crate::collaboration::protocol::scalar::{Sequence, Sha256Digest, WireUuid};
 use crate::collaboration::share::{
-    DiscussionCreatedBody, DiscussionRef, DiscussionRenamedBody, GenesisBody, LinkState,
+    AgentNote, DiscussionCreatedBody, DiscussionRef, DiscussionRenamedBody, GenesisBody, LinkState,
     LinkTarget, MemberAdmittedBody, MemberRevokedBody, MemberRoleChangedBody, MessageCorrectedBody,
     MessagePostedBody, PresenceEntry, ProposalRejectedBody, ReplicaFailure, ReplicaSink, Scope,
     SourceRevisionBody, Space,
@@ -73,6 +73,8 @@ struct Effects {
     /// Specifications whose proposals the host decided.
     decided: Vec<String>,
     manifest: bool,
+    /// Members admitted by the batch, with their device key pins, for presence.
+    admitted: Vec<(WireUuid, KeyPin)>,
 }
 
 impl Sink {
@@ -80,13 +82,19 @@ impl Sink {
         self.target.session
     }
 
-    /// The replica's specification, once genesis registered it.
+    /// The replica's specification, once genesis registered it. A session's binding never
+    /// changes its specification, so it is read from the binding at most until it is known.
     pub(super) fn specification_id(&self) -> Option<String> {
+        let known = &self.status.specification;
+        if let Some(specification_id) = known.get() {
+            return Some(specification_id.clone());
+        }
         let reads = self.core.reads().ok()?;
-        binding::by_session(&reads, self.session())
+        let specification_id = binding::by_session(&reads, self.session())
             .ok()
-            .flatten()
-            .map(|binding| binding.specification_id)
+            .flatten()?
+            .specification_id;
+        Some(known.get_or_init(|| specification_id).clone())
     }
 
     pub(super) fn announce(&self) {
@@ -94,6 +102,18 @@ impl Sink {
             self.core
                 .changes()
                 .publish(ChangeKind::ShareChanged { specification_id });
+        }
+    }
+
+    /// Announces a presence change of the replica at `version` (`None`: nothing changed).
+    /// Presence is announced only once the specification is known, which genesis provides
+    /// before anyone can be present.
+    fn announce_presence(&self, version: Option<u64>) {
+        if let (Some(version), Some(specification_id)) = (version, self.specification_id()) {
+            self.core.changes().publish(ChangeKind::PresenceChanged {
+                specification_id,
+                version,
+            });
         }
     }
 
@@ -378,6 +398,7 @@ impl Applying<'_> {
             PersonId::own()
         } else {
             let pin = KeyPin::parse(&admitted.pin).map_err(|_| ReplicaFailure::Invalid)?;
+            self.effects.admitted.push((admitted.member, pin));
             crate::people::upsert_remote(self.connection, &pin, &admitted.label).map_err(failure)?
         };
         self.connection
@@ -639,10 +660,15 @@ impl ReplicaSink for Sink {
 
     fn apply(&self, records: &[EventRecord]) -> Result<(), ReplicaFailure> {
         let effects = self.apply_batch(records)?;
-        if let (Some(specification_id), Some(join)) = (&effects.registered, &self.join) {
-            join.joined(specification_id.clone());
+        self.refresh_shared();
+        if let Some(specification_id) = &effects.registered {
+            let _known = self.status.specification.set(specification_id.clone());
+            if let Some(join) = &self.join {
+                join.joined(specification_id.clone());
+            }
         }
         self.announce();
+        self.announce_presence(self.status.remember_members(effects.admitted));
         if effects.manifest {
             materialize::if_complete(self)?;
         }
@@ -659,6 +685,8 @@ impl ReplicaSink for Sink {
     }
 
     fn outgoing(&self) -> Vec<CommandEnvelope> {
+        // The follower submits a discussion before it wakes the link to send it.
+        self.refresh_shared();
         match self.core.reads() {
             Ok(reads) => outbox::outgoing(&reads, &self.target).unwrap_or_default(),
             Err(_) => Vec::new(),
@@ -667,7 +695,10 @@ impl ReplicaSink for Sink {
 
     fn receipt(&self, receipt: &Receipt) {
         match outbox::settle_receipt(&self.core, &self.target, receipt) {
-            Ok(()) => self.announce(),
+            Ok(()) => {
+                self.refresh_shared();
+                self.announce();
+            }
             // The command stays in the outbox; the next connection sends it again and the host
             // answers with its stored receipt.
             Err(error) => crate::diagnostics_log::warning(
@@ -708,17 +739,117 @@ impl ReplicaSink for Sink {
                 join.ended(*reason);
             }
         }
-        self.status.set_link(state);
+        let presence = self.status.set_link(state);
         self.announce();
+        self.announce_presence(presence);
     }
 
+    /// Announces only a change of someone else's presence, as `PresenceChanged`: the host's echo
+    /// of this person's own update publishes nothing. Reads nothing once the specification is
+    /// known.
     fn presence(&self, entries: Vec<PresenceEntry>) {
-        self.status.set_presence(entries);
-        self.announce();
+        self.announce_presence(self.status.set_presence(entries));
+    }
+
+    fn agent_notes(&self, notes: &[AgentNote]) {
+        if let Err(error) = self.apply_notes(notes) {
+            crate::diagnostics_log::warning(
+                "replica",
+                format_args!(
+                    "The host's agent notes could not be recorded: {}",
+                    error.code()
+                ),
+            );
+        }
     }
 }
 
 impl Sink {
+    /// Records the host's notes in one writer transaction: whose agent each message asked and
+    /// its owner's outcome. A note on a message this replica does not hold, or naming a person
+    /// it does not know, is skipped (a later note or a resume brings it again). The own agent's
+    /// outcomes are marked received, so they are never reported back.
+    fn apply_notes(&self, notes: &[AgentNote]) -> Result<(), WorkbenchError> {
+        use crate::conversations::agent_requests::{mark_request, record_outcome};
+        let state = self.core.writer()?;
+        let own_pin = self.status.own_pin();
+        let mut changed = Vec::new();
+        {
+            let transaction = rusqlite::Transaction::new_unchecked(
+                &state.store.connection,
+                rusqlite::TransactionBehavior::Immediate,
+            )?;
+            let person = |pin: &str| -> Result<Option<PersonId>, WorkbenchError> {
+                let Ok(pin) = KeyPin::parse(pin) else {
+                    return Ok(None);
+                };
+                if pin == own_pin {
+                    return Ok(Some(PersonId::own()));
+                }
+                crate::people::by_pin(&transaction, &pin)
+            };
+            for note in notes {
+                let local: Option<(String, String)> = transaction
+                    .query_row(
+                        "SELECT id,conversation_id FROM messages WHERE id=?1 OR lower(id)=?1 LIMIT 1",
+                        [note.message.to_string()],
+                        |row| Ok((row.get(0)?, row.get(1)?)),
+                    )
+                    .optional()?;
+                let Some((message, conversation_id)) = local else {
+                    continue;
+                };
+                let mut touched = false;
+                if let Some(addressed) = &note.addressed
+                    && let Some(owner) = person(&addressed.agent_owner)?
+                {
+                    touched |=
+                        mark_request(&transaction, &message, addressed.action.into(), &owner)?;
+                }
+                if let Some(outcome) = &note.outcome
+                    && let Some(owner) = person(&outcome.agent_owner)?
+                {
+                    let outcome = crate::conversations::AgentRequestOutcome::from(outcome.outcome);
+                    touched |= record_outcome(&transaction, &message, &owner, outcome)?;
+                    if owner == PersonId::own() {
+                        binding::mark_received(
+                            &transaction,
+                            self.session(),
+                            &key::outcome(&message, outcome.as_str()),
+                        )?;
+                    }
+                }
+                if touched {
+                    changed.push(Replication::Applied { conversation_id });
+                }
+            }
+            transaction.commit()?;
+        }
+        for changed in changed {
+            changed.publish(&state)?;
+        }
+        Ok(())
+    }
+}
+
+impl Sink {
+    /// Reads the discussions shared in this session into the live status, on the link's
+    /// threads after it applied, sent or settled changes, so typing and agent activity are judged
+    /// from memory. A failure keeps the previous set and is logged.
+    fn refresh_shared(&self) {
+        let shared = self
+            .core
+            .reads()
+            .and_then(|reads| super::shared_discussions(&reads, self.session()));
+        match shared {
+            Ok(shared) => self.status.set_shared_discussions(shared),
+            Err(error) => crate::diagnostics_log::warning(
+                "replica",
+                format_args!("The shared discussions could not be read: {error}"),
+            ),
+        }
+    }
+
     fn end(&self) -> Result<(), WorkbenchError> {
         let state = self.core.writer()?;
         binding::set_state(&state.store.connection, self.session(), ReplicaState::Ended)

@@ -59,6 +59,14 @@
   const validReferencePath = value => value !== ""
     && referenceText.encode(value).length <= limits.maximumReferencePathBytes
     && !/[\u0000-\u001f\u007f]/.test(value);
+  // The external-link grammar of `checked_external_url` (renderer_protocol.rs): a web link names a host and no
+  // user information, a mail link an address; neither holds white space, a control character or a backslash.
+  // The host checks the link again before it opens anything.
+  const externalLinkPattern = new RegExp(
+    "^(?:https?://[^\\s\\\\@/?#\\u0000-\\u001f\\u007f-\\u009f]+(?:[/?#][^\\s\\\\\\u0000-\\u001f\\u007f-\\u009f]*)?"
+    + "|mailto:[^\\s\\\\?#\\u0000-\\u001f\\u007f-\\u009f][^\\s\\\\\\u0000-\\u001f\\u007f-\\u009f]*)$", "i");
+  const validExternalLink = value => referenceText.encode(value).length <= limits.maximumExternalUrlBytes
+    && externalLinkPattern.test(value);
   // The attributes Rust puts on images and links in place of URLs, and what each may hold. Anything else
   // that is not a plain in-page anchor is removed by the sanitizer.
   const referenceRules = new Map([
@@ -68,9 +76,14 @@
     [references.document.attribute, { tag: "a", valid: validReferencePath }],
     [references.document.fragmentAttribute, { tag: "a", valid: value => anchorPattern.test(value) }],
     [references.citation.attribute, { tag: "a", valid: validReferencePath }],
-    [references.citation.lineAttribute, { tag: "a", valid: value => /^[1-9][0-9]{0,9}$/.test(value) }]
+    [references.citation.lineAttribute, { tag: "a", valid: value => /^[1-9][0-9]{0,9}$/.test(value) }],
+    [references.external.attribute, { tag: "a", valid: validExternalLink }],
+    // An agent or person token: what it names and by which key pin. The label is the element's text.
+    [references.peerToken.attribute, { tag: "span", valid: value => value === "agent" || value === "person" }],
+    [references.peerToken.pinAttribute, { tag: "span", valid: value => /^[a-f0-9]{64}$/.test(value) }]
   ]);
   const contentDataAttributes = ["data-ps-source", ...referenceRules.keys()];
+  const inertContentAttributes = [...contentDataAttributes, "datetime"];
   const appearance = window.matchMedia("(prefers-color-scheme: dark)");
   // A host's explicit theme takes precedence over the system appearance (Tauri Settings).
   function isDarkAppearance() {
@@ -257,10 +270,11 @@
       // before they can create a discussion) and the protocol's references (validated by the hook above).
       // Renderer-owned attributes (`data-peer-spec-*`, `data-discussion-marker-id`) are never accepted from
       // content, so content cannot pose as a marker, slot or control (S-06).
-      // They are inert text, not URLs, so ALLOWED_URI_REGEXP does not apply to their values.
+      // They are inert text, not URLs, so ALLOWED_URI_REGEXP does not apply to their values. So is a `time`
+      // element's `datetime`, the instant a transcript message's hover row words relative to now.
       ALLOW_DATA_ATTR: false,
-      ADD_ATTR: contentDataAttributes,
-      ADD_URI_SAFE_ATTR: contentDataAttributes,
+      ADD_ATTR: inertContentAttributes,
+      ADD_URI_SAFE_ATTR: inertContentAttributes,
       SANITIZE_DOM: true,
       ALLOWED_URI_REGEXP: /^#/
     });
@@ -269,7 +283,7 @@
   // Maps the scheme-neutral references Rust emits (images, document links, citations) to the URLs the host
   // serves them from. Run on sanitized markup only; the references were validated by the sanitizer hook.
   function resolveHostReferences(root) {
-    const { asset, document: documentLink, citation } = references;
+    const { asset, document: documentLink, citation, external } = references;
     root.querySelectorAll(`img[${asset.attribute}]`).forEach(image => {
       const specification = image.getAttribute(asset.specificationAttribute);
       const revision = image.getAttribute(asset.revisionAttribute);
@@ -294,6 +308,10 @@
         return;
       }
       const url = window.peerSpecHostURL("citation", { path: link.getAttribute(citation.attribute), line: Number(line) });
+      if (url !== null) link.setAttribute("href", url);
+    });
+    root.querySelectorAll(`a[${external.attribute}]`).forEach(link => {
+      const url = window.peerSpecHostURL("external", { url: link.getAttribute(external.attribute) });
       if (url !== null) link.setAttribute("href", url);
     });
   }
@@ -527,6 +545,159 @@
     scrollViewportTo(position.x, position.y);
   }
 
+  // --- Copy controls --------------------------------------------------------------------------------------------
+  // Every rendered code block (`pre > code`) gets a Copy button in its upper right, and every message of a
+  // discussion transcript one in its hover row (`.discussion-message-actions`, which the transcript markup emits
+  // with the message's time). Content cannot carry buttons (the sanitizer forbids them), so the renderer adds
+  // these to sanitized markup. The renderer never writes the clipboard: it asks the host (copyCode, or
+  // copyMessage, because only the host has a message's text as its author wrote it), and the host answers with
+  // peerSpecCopyFinished. Only then does the button say Copied, or that copying failed, for a moment. The buttons
+  // hold no text nodes (their states are drawn by CSS), so a block's text, source offsets and find stay as rendered.
+  // A code block with its Copy is marked `data-peer-spec-copyable` (renderer-owned, so content cannot pose as one),
+  // which reader.css lays out.
+  const copyStateMilliseconds = 1500;
+  const pendingCopies = new Map();
+  let copySequence = 0;
+
+  // Phosphor "Copy" and "Check" (regular weight, 256-unit grid), the glyph family of the desktop app's icons; each
+  // button takes a copy.
+  const copyIcon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  copyIcon.setAttribute("viewBox", "0 0 256 256");
+  copyIcon.setAttribute("aria-hidden", "true");
+  copyIcon.innerHTML = '<path class="copy-glyph" d="M216,32H88a8,8,0,0,0-8,8V80H40a8,8,0,0,0-8,8V216a8,8,0,0,0,8,8H168a8,8,0,0,0,8-8V176h40a8,8,0,0,0,8-8V40A8,8,0,0,0,216,32ZM160,208H48V96H160Zm48-48H176V88a8,8,0,0,0-8-8H96V48H208Z"/>'
+    + '<path class="copied-glyph" d="M229.66,77.66l-128,128a8,8,0,0,1-11.32,0l-56-56a8,8,0,0,1,11.32-11.32L96,188.69,218.34,66.34a8,8,0,0,1,11.32,11.32Z"/>';
+
+  function showCopyState(control, label, copied) {
+    clearTimeout(control.peerSpecCopyTimer);
+    control.dataset.peerSpecCopy = copied ? "copied" : "failed";
+    const state = copied ? "Copied" : "Couldn’t copy";
+    control.setAttribute("aria-label", state);
+    control.title = state;
+    control.peerSpecCopyTimer = setTimeout(() => {
+      delete control.dataset.peerSpecCopy;
+      control.setAttribute("aria-label", label);
+      control.title = label;
+    }, copyStateMilliseconds);
+  }
+
+  // `request(copyID)` names the message to post, or null when there is nothing the host could copy.
+  function copyControl(className, label, request) {
+    const control = document.createElement("button");
+    control.type = "button";
+    control.className = `copy-control ${className}`;
+    control.setAttribute("aria-label", label);
+    control.title = label;
+    control.appendChild(copyIcon.cloneNode(true));
+    control.peerSpecCopyLabel = label;
+    control.peerSpecCopyRequest = request;
+    return control;
+  }
+
+  // One listener for every Copy button of the document; each button holds its label and its request.
+  documentRoot.addEventListener("click", event => {
+    const control = event.target instanceof Element ? event.target.closest(".copy-control") : null;
+    if (!control?.peerSpecCopyRequest) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const label = control.peerSpecCopyLabel;
+    const copyID = ++copySequence;
+    const message = control.peerSpecCopyRequest(copyID);
+    if (message === null) {
+      showCopyState(control, label, false);
+      return;
+    }
+    pendingCopies.set(copyID, { control, label });
+    window.peerSpecPostToHost(message.name, message.payload);
+  });
+
+  /// The host's answer to the copyCode or copyMessage request `copyID`: whether its text reached the clipboard.
+  window.peerSpecCopyFinished = function (copyID, copied) {
+    const pending = pendingCopies.get(copyID);
+    if (!pending || typeof copied !== "boolean") return false;
+    pendingCopies.delete(copyID);
+    showCopyState(pending.control, pending.label, copied);
+    return true;
+  };
+
+  function installCopyControls(root) {
+    root.querySelectorAll("pre > code").forEach(code => {
+      code.parentElement.setAttribute("data-peer-spec-copyable", "");
+      code.parentElement.appendChild(copyControl("code-copy-control", "Copy code", copyID => {
+        const text = code.textContent;
+        if (referenceText.encode(text).length > limits.maximumCopyTextBytes) return null;
+        return { name: "copyCode", payload: { generation: sourceGeneration, copyID, text } };
+      }));
+    });
+    root.querySelectorAll(":scope > .discussion-transcript > article.discussion-message[id^='message-']").forEach(message => {
+      const actions = message.querySelector(":scope > .discussion-message-actions");
+      if (!actions) return;
+      const messageID = message.id.slice("message-".length);
+      actions.appendChild(copyControl("message-copy-control", "Copy message", copyID =>
+        ({ name: "copyMessage", payload: { generation: sourceGeneration, copyID, messageID } })));
+    });
+  }
+
+  // A message's time in its hover row reads relative to now ("5 minutes ago"); the host gives the instant
+  // (`datetime`) and the full date and time (`title`). The words are drawn when the row shows (the pointer enters the
+  // message or focus moves into it), so they stay current while the transcript stays open without rendering it
+  // again: today in seconds, minutes or hours, then "Yesterday" and "3 days ago", and after a week the day and
+  // month, with the year when it is not this year.
+  const relativeTimeFormat = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+  const dayAndMonth = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" });
+  const dayMonthAndYear = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric" });
+
+  function localDay(instant) {
+    const date = new Date(instant);
+    return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  }
+
+  function relativeTimeText(instant, now) {
+    const minutes = Math.floor((now - instant) / 60_000);
+    // Rounded: a day across a daylight saving change is 23 or 25 hours long.
+    const days = Math.round((localDay(now) - localDay(instant)) / 86_400_000);
+    let text;
+    if (minutes < 1) text = relativeTimeFormat.format(0, "second");
+    else if (minutes < 60) text = relativeTimeFormat.format(-minutes, "minute");
+    else if (days === 0) text = relativeTimeFormat.format(-Math.floor(minutes / 60), "hour");
+    else if (days < 7) text = relativeTimeFormat.format(-days, "day");
+    else {
+      const sameYear = new Date(instant).getFullYear() === new Date(now).getFullYear();
+      text = (sameYear ? dayAndMonth : dayMonthAndYear).format(instant);
+    }
+    return text.charAt(0).toLocaleUpperCase() + text.slice(1);
+  }
+
+  function refreshMessageTime(message) {
+    const time = message.querySelector(":scope > .discussion-message-actions > time.discussion-message-time");
+    const instant = Date.parse(time?.getAttribute("datetime") ?? "");
+    if (Number.isFinite(instant)) time.textContent = relativeTimeText(instant, Date.now());
+  }
+
+  // The message whose row showed last. A render words its time at once: a row under a pointer that has not moved
+  // since shows before the pointer enters the new message.
+  let revealedMessageID = null;
+
+  function revealMessageTime(message) {
+    if (message.parentElement?.parentElement !== documentRoot) return;
+    revealedMessageID = message.id;
+    refreshMessageTime(message);
+  }
+
+  function refreshRevealedMessageTime(root) {
+    if (revealedMessageID === null) return;
+    const message = root.querySelector(`:scope > .discussion-transcript > article.discussion-message#${CSS.escape(revealedMessageID)}`);
+    if (message) refreshMessageTime(message);
+  }
+
+  // Capturing: `pointerenter` does not bubble, and only a message's own enter counts, not each of its children's.
+  documentRoot.addEventListener("pointerenter", event => {
+    if (event.target instanceof Element && event.target.matches("article.discussion-message")) revealMessageTime(event.target);
+  }, true);
+  documentRoot.addEventListener("focusin", event => {
+    const message = event.target instanceof Element ? event.target.closest("article.discussion-message") : null;
+    if (message) revealMessageTime(message);
+  });
+
   window.peerSpecRender = async function (markup, generationID, discussionMarkers, preservePosition = false, savedPosition = null) {
     stopSelectionScroll();
     const nextMarkup = String(markup);
@@ -547,6 +718,8 @@
     // Keep the current document visible until all bounded Mermaid work finishes.
     await renderDiagramsIn(stage, generation, pendingViewports, new Set());
     if (generation !== renderGeneration) return { generation, superseded: true };
+    installCopyControls(stage);
+    refreshRevealedMessageTime(stage);
     const retainedView = retainsSelection ? captureReadingState() : null;
     const retainedPosition = preservePosition && renderedMarkup !== null ? captureRefreshPosition() : null;
     if (nextSourceGeneration !== sourceGeneration) {
@@ -1159,7 +1332,7 @@
   const pointerModes = new Set(["comment", "ask", "edit"]);
   const pointerElementSelector = "li, p, h1, h2, h3, h4, h5, h6, td, th, blockquote, pre, .diagram-source";
   const pointerObjectSelector = "pre, .diagram-source";
-  const pointerExcludedSelector = `${ownedInlineSlotSelector}, .discussion-marker, .discussion-start-control, .diagram-repair-control, .pointer-target-box, .discussion-pin-layer, .discussion-pin-space, .discussion-chooser`;
+  const pointerExcludedSelector = `${ownedInlineSlotSelector}, .discussion-marker, .discussion-start-control, .diagram-repair-control, .copy-control, .pointer-target-box, .discussion-pin-layer, .discussion-pin-space, .discussion-chooser`;
   const wordSegmenter = new Intl.Segmenter(undefined, { granularity: "word" });
   const pointerModeKeys = new Map([["c", "comment"], ["a", "ask"], ["e", "edit"]]);
   const pointerSteppingKeys = new Set(["Escape", "Enter", "ArrowDown", "ArrowUp"]);
@@ -1395,7 +1568,7 @@
   document.addEventListener("pointerup", event => {
     if (pointerMode === null || event.button !== 0) return;
     const element = event.target instanceof Element ? event.target : event.target?.parentElement;
-    if (element?.closest(".diagram-repair-control")) return;
+    if (element?.closest(".diagram-repair-control, .copy-control")) return;
     const selected = selectedTextTarget();
     if (!selected) return;
     pointerDragTargeted = postCommentTarget(selected, pointerMode);
@@ -1435,8 +1608,8 @@
       return;
     }
     if (pointerMode === null || event.shiftKey) return;
-    // Enter activates a focused pin or repair button, as outside pointer mode.
-    if (event.key === "Enter" && element?.closest(".discussion-pin, .diagram-repair-control")) return;
+    // Enter activates a focused pin, repair or copy button, as outside pointer mode.
+    if (event.key === "Enter" && element?.closest(".discussion-pin, .diagram-repair-control, .copy-control")) return;
     if (event.key === "Escape") {
       event.preventDefault();
       requestPointerMode(null);

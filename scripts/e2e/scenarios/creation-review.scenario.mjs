@@ -14,6 +14,7 @@ import {
   PANEL_THREAD,
   READER_FRAME,
   selectedFileTab,
+  sendButton,
   showDiscussionsPanel,
   showPanelList,
 } from "./fixture-project.mjs";
@@ -23,7 +24,6 @@ export const description =
   "propose a specification from a project discussion's Agent turn (fake provider), reject the first proposal (nothing written, read-only afterwards) and ask again in the same discussion, review another's files rendered and as source, see a folder conflict re-checked by the core, create it, and land on its requirements with the moved discussion first";
 
 const START = ".home-start-composer";
-const SEND = `${START} button[aria-label^="Send"]`;
 const THREAD = "section.home-project-thread";
 const CARD = ".creation-card";
 const DIALOG = "dialog.creation-review";
@@ -84,13 +84,12 @@ async function openReview(window) {
 /** From the project's page, its start composer (everything typed there goes to the agent) posts `request` and starts the turn. */
 async function askForSpecification(window, request, onWorking = null) {
   await window.waitForSelector(`main.home[aria-label=${JSON.stringify(FIXTURE_PROJECT_NAME)}]`);
-  if (await window.evaluate(`document.querySelector(${JSON.stringify(`${START} [aria-label="Message mode"]`)}) !== null`)) {
-    throw new StepFailure("The project's start composer offers a message mode.");
+  if (await window.evaluate(`document.querySelector(${JSON.stringify(`${START} [aria-label="Agent action"], ${START} .composer-tag`)}) !== null`)) {
+    throw new StepFailure("The project's start composer offers agent tag controls.");
   }
   await window.click(`${START} textarea`);
   await window.type(request);
-  await window.waitUntil("Send to be available", () =>
-    window.evaluate(`document.querySelector(${JSON.stringify(SEND)})?.disabled === false`), { timeout: 30_000 });
+  await window.waitUntil("Send to be available", async () => (await sendButton(window, START))?.disabled === false, { timeout: 30_000 });
   await window.press("Enter");
   await window.waitForSelector(THREAD, { timeout: 20_000 });
   if (onWorking !== null) await onWorking();

@@ -16,17 +16,19 @@ export interface ThreadPanelControls {
 
 /**
  * The one-line bar of a thread (proposal section 6.2): Back (in the panel), the title, the
- * `actions` such as Resolve, Expand (in the panel), the thread's `menu` and, while the panel
- * floats, Close. The detached window shows the same bar without the panel's controls.
+ * `participants` of a shared discussion, the `actions` such as Resolve, Expand (in the panel), the
+ * thread's `menu` and, while the panel floats, Close. The detached window shows the same bar without the panel's controls.
  */
 export function ThreadBar({
   panel,
   title,
+  participants,
   actions,
   menu,
 }: {
   panel?: ThreadPanelControls | undefined;
   title: ReactNode;
+  participants?: ReactNode;
   actions?: ReactNode;
   menu?: ReactNode;
 }): ReactElement {
@@ -52,6 +54,7 @@ export function ThreadBar({
         </span>
       )}
       <div className="discussion-thread-bar-title">{title}</div>
+      {participants}
       {actions}
       {panel !== undefined && (
         <IconButton

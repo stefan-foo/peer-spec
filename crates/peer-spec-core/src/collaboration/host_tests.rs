@@ -7,7 +7,9 @@ use crate::collaboration::guest::{
 };
 use crate::collaboration::invitation::INVITATION_LIFETIME;
 use crate::collaboration::lifecycle::CollaborationConnectionScope;
-use crate::collaboration::protocol::hello::PROTOCOL_MINOR;
+use crate::collaboration::protocol::hello::{Hello, PROTOCOL_MINOR};
+use crate::collaboration::protocol::presence::TYPING_LEASE;
+use crate::collaboration::share::{PresenceActivity, PresenceTyping};
 use crate::collaboration::test_fixture::{FakeAuthority, Installation};
 use crate::collaboration::tls::HostKeyExpectation;
 use crate::collaboration::trust::KnownHosts;
@@ -164,6 +166,16 @@ impl Guest {
 
     /// Joins on a new thread; the result carries every comparison code the guest showed.
     fn join(&self, label: &str, target: JoinTarget) -> JoinHandle<JoinOutcome> {
+        self.join_timed(label, target, JoinTimings::default())
+    }
+
+    /// Joins on a new thread with the guest's own `timings`.
+    fn join_timed(
+        &self,
+        label: &str,
+        target: JoinTarget,
+        timings: JoinTimings,
+    ) -> JoinHandle<JoinOutcome> {
         let installation = Arc::clone(&self.installation);
         let identity = Arc::clone(&self.identity);
         let known_hosts = Arc::clone(&self.known_hosts);
@@ -176,7 +188,7 @@ impl Guest {
                     identity: &identity,
                     name: &label,
                     target: &target,
-                    timings: JoinTimings::default(),
+                    timings,
                 },
                 &known_hosts,
                 &mut |code| codes.push(code),
@@ -814,4 +826,366 @@ fn a_member_joining_again_keeps_its_membership_and_gets_a_new_group() {
     assert_eq!(again.host_name, None);
     assert_eq!(host.session.members().len(), 1);
     assert_closed(&mut first.group.control, Duration::from_secs(2));
+}
+
+/// SCN-354: an update that follows the accepted one within the presence interval is kept as the
+/// member's pending latest update and accepted when the interval allows.
+#[test]
+fn a_presence_update_within_the_interval_is_kept_and_the_latest_wins() {
+    let host = host(JoinMode::Open);
+    let guest = Guest::new();
+    let mut joined = guest.admitted(&host.session, "Bob", MemberRole::Viewer);
+    let member = joined.admission.member;
+    let entry = |file: &str| PresenceEntry {
+        member: Some(member),
+        file: Some(file.into()),
+        repository: None,
+        activity: None,
+        typing: None,
+    };
+    wait_until(|| {
+        host.session
+            .presence()
+            .iter()
+            .any(|entry| entry.member == Some(member))
+            .then_some(())
+    });
+    for file in ["a.md", "b.md"] {
+        joined
+            .group
+            .presence
+            .send(
+                &PresenceUpdate {
+                    file: Some(file.into()),
+                    repository: None,
+                    activity: None,
+                    typing: None,
+                },
+                Instant::now() + WAIT,
+            )
+            .unwrap();
+    }
+    wait_until(|| {
+        host.session
+            .presence()
+            .contains(&entry("b.md"))
+            .then_some(())
+    });
+    thread::sleep(PRESENCE_INTERVAL * 2);
+    assert!(host.session.presence().contains(&entry("b.md")));
+}
+
+/// Protocol §6: a member whose presence path stays silent for the presence expiry (6 s by
+/// default; shortened here) leaves the presence, and its next frame brings it back.
+#[test]
+fn a_silent_presence_path_expires_and_its_next_frame_restores_the_entry() {
+    assert_eq!(
+        HostTimings::default().presence_expiry,
+        Duration::from_secs(6)
+    );
+    let expiry = Duration::from_millis(600);
+    let host = host_with(
+        JoinMode::Open,
+        HostTimings {
+            presence_expiry: expiry,
+            ..HostTimings::default()
+        },
+    );
+    let guest = Guest::new();
+    let mut joined = guest.admitted(&host.session, "Bob", MemberRole::Viewer);
+    let member = joined.admission.member;
+    let bob = PresenceEntry {
+        member: Some(member),
+        file: Some("design.md".into()),
+        repository: None,
+        activity: None,
+        typing: None,
+    };
+    joined
+        .group
+        .presence
+        .send(
+            &PresenceUpdate {
+                file: bob.file.clone(),
+                repository: None,
+                activity: None,
+                typing: None,
+            },
+            Instant::now() + WAIT,
+        )
+        .unwrap();
+    let sent = Instant::now();
+    wait_until(|| host.session.presence().contains(&bob).then_some(()));
+    let version = host.session.presence_version();
+    wait_until(|| {
+        (!host
+            .session
+            .presence()
+            .iter()
+            .any(|entry| entry.member == Some(member)))
+        .then_some(())
+    });
+    assert!(sent.elapsed() >= expiry, "{:?}", sent.elapsed());
+    assert!(host.session.presence_version() > version);
+
+    joined
+        .group
+        .presence
+        .send(&Heartbeat {}, Instant::now() + WAIT)
+        .unwrap();
+    wait_until(|| host.session.presence().contains(&bob).then_some(()));
+}
+
+/// SPEC-018 REQ-111.7, SCN-337: a request whose pairing lifetime passes is told so, then stays
+/// listed as expired with its arrival time, refusing Admit and Decline, before it leaves.
+#[test]
+fn an_expired_request_is_listed_as_expired_before_it_leaves() {
+    let host = host_with(
+        JoinMode::Open,
+        HostTimings {
+            pairing_lifetime: Duration::from_millis(1500),
+            expired_shown: Duration::from_millis(1000),
+            ..HostTimings::default()
+        },
+    );
+    let guest = Guest::new();
+    let before = wall_clock_ms();
+    let joining = guest.join("Bob", discovered(&host.session, None));
+    let request = wait_until(|| host.session.pending().pop());
+    assert!(!request.expired);
+    assert!((before..=wall_clock_ms()).contains(&request.arrived_at_ms));
+
+    assert!(matches!(join_error(joining), JoinError::Expired));
+    let expired = wait_until(|| {
+        host.session
+            .listed()
+            .pop()
+            .filter(|pending| pending.expired)
+    });
+    assert_eq!(
+        (expired.id, expired.arrived_at_ms),
+        (request.id, request.arrived_at_ms)
+    );
+    assert!(matches!(
+        host.session.admit(request.id, MemberRole::Viewer),
+        Err(AdmitError::NotPending)
+    ));
+    assert_eq!(
+        host.session.decline(request.id),
+        Err(AdmitError::NotPending)
+    );
+    assert!(host.session.pending().is_empty());
+    wait_until(|| host.session.listed().is_empty().then_some(()));
+}
+
+/// REQ-111.7 with the protocol's equal lifetimes on both sides: the guest's lifetime starts a
+/// moment before the host's, yet the guest waits for the host's verdict instead of closing first,
+/// so the host lists the request as expired rather than withdrawn.
+#[test]
+fn a_request_expires_on_the_host_when_both_sides_have_the_same_lifetime() {
+    let lifetime = Duration::from_millis(1500);
+    let host = host_with(
+        JoinMode::Open,
+        HostTimings {
+            pairing_lifetime: lifetime,
+            expired_shown: Duration::from_millis(1000),
+            ..HostTimings::default()
+        },
+    );
+    let guest = Guest::new();
+    let joining = guest.join_timed(
+        "Bob",
+        discovered(&host.session, None),
+        JoinTimings {
+            pairing_lifetime: lifetime,
+            ..JoinTimings::default()
+        },
+    );
+    let request = wait_until(|| host.session.pending().pop());
+
+    let expired = wait_until(|| {
+        host.session
+            .listed()
+            .pop()
+            .filter(|pending| pending.expired)
+    });
+    assert_eq!(expired.id, request.id);
+    assert!(matches!(join_error(joining), JoinError::Expired));
+}
+
+/// Reads presence states on `connection` until one satisfies `wanted`.
+fn presence_state_where(
+    connection: &mut GuestConnection,
+    wanted: impl Fn(&PresenceState) -> bool,
+) -> PresenceState {
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let frame = connection.receive(deadline).unwrap();
+        if frame.kind == FrameKind::PresenceState {
+            let state: PresenceState = frame.decode().unwrap();
+            if wanted(&state) {
+                return state;
+            }
+        }
+    }
+}
+
+fn turn_in(discussion: WireUuid, elapsed: Duration) -> ActivityRecord {
+    ActivityRecord {
+        discussion,
+        started_at: Instant::now() - elapsed,
+        waiting_for_owner: false,
+    }
+}
+
+/// SCN-352/353 on the wire: the host's agent turn and typing reach a capable member with the
+/// turn's age, the member's turn reaches the host, and the member's entry with its turn leaves
+/// at once when it disconnects.
+#[test]
+fn agent_activity_travels_both_ways_and_leaves_with_the_member() {
+    let host = host(JoinMode::Open);
+    let guest = Guest::new();
+    let mut joined = guest.admitted(&host.session, "Bob", MemberRole::Commenter);
+    let member = joined.admission.member;
+    let discussion = new_uuid();
+    host.session
+        .set_presence_activity(Some(turn_in(discussion, Duration::from_secs(12))));
+    host.session.set_presence_typing(Some(discussion));
+    let state = presence_state_where(&mut joined.group.presence, |state| {
+        state.entries[0].activity.is_some() && state.entries[0].typing.is_some()
+    });
+    let activity = state.entries[0].activity.clone().unwrap();
+    assert_eq!(activity.discussion, discussion);
+    assert!(
+        (12_000..20_000).contains(&activity.elapsed_ms),
+        "{activity:?}"
+    );
+    assert!(!activity.waiting_for_owner);
+
+    joined
+        .group
+        .presence
+        .send(
+            &PresenceUpdate {
+                file: None,
+                repository: None,
+                activity: Some(PresenceActivity {
+                    discussion,
+                    elapsed_ms: 3_000,
+                    waiting_for_owner: true,
+                }),
+                typing: None,
+            },
+            Instant::now() + WAIT,
+        )
+        .unwrap();
+    let relayed = wait_until(|| {
+        host.session
+            .presence()
+            .into_iter()
+            .find(|entry| entry.member == Some(member))
+            .and_then(|entry| entry.activity)
+    });
+    assert_eq!(relayed.discussion, discussion);
+    assert!(relayed.waiting_for_owner);
+    assert!(relayed.elapsed_ms >= 3_000);
+
+    drop(joined);
+    wait_until(|| {
+        (!host
+            .session
+            .presence()
+            .iter()
+            .any(|entry| entry.member == Some(member)))
+        .then_some(())
+    });
+}
+
+/// SCN-358: a member whose build lacks `presence-activity` still gets presence, without activity
+/// or typing, and nothing fails.
+#[test]
+fn a_member_without_the_capability_gets_presence_without_activity() {
+    let host = host(JoinMode::Open);
+    let guest = Guest::new();
+    let joined = guest.admitted(&host.session, "Bob", MemberRole::Commenter);
+    let older = Hello {
+        optional: vec![
+            crate::collaboration::protocol::hello::Capability::new(
+                crate::collaboration::protocol::hello::PRESENCE,
+            )
+            .unwrap(),
+        ],
+        ..Hello::local()
+    };
+    let mut group = guest::open_group_with_hello(
+        &CollaborationConnectionScope::new(&guest.installation).unwrap(),
+        &joined,
+        &guest.identity,
+        &older,
+    )
+    .unwrap();
+    assert!(!group.presence.negotiated().has(PRESENCE_ACTIVITY));
+    let discussion = new_uuid();
+    host.session
+        .set_presence_activity(Some(turn_in(discussion, Duration::ZERO)));
+    host.session.set_presence_typing(Some(discussion));
+    host.session.set_presence(Some("design.md".into()));
+    let state = presence_state_where(&mut group.presence, |state| {
+        state.entries[0].file.as_deref() == Some("design.md")
+    });
+    assert_eq!(state.entries[0].activity, None);
+    assert_eq!(state.entries[0].typing, None);
+    // The host still shows its own activity locally.
+    assert!(host.session.presence()[0].activity.is_some());
+}
+
+/// SCN-357: refreshes inside the lease change nothing; the host clears typing 5 s after the last
+/// refresh.
+#[test]
+fn the_host_clears_a_typing_lease_five_seconds_after_the_last_refresh() {
+    assert_eq!(TYPING_LEASE, Duration::from_secs(5));
+    let host = host(JoinMode::Open);
+    let guest = Guest::new();
+    let mut joined = guest.admitted(&host.session, "Bob", MemberRole::Commenter);
+    let member = joined.admission.member;
+    let discussion = new_uuid();
+    let typing = |connection: &mut GuestConnection| {
+        connection
+            .send(
+                &PresenceUpdate {
+                    file: None,
+                    repository: None,
+                    activity: None,
+                    typing: Some(PresenceTyping { discussion }),
+                },
+                Instant::now() + WAIT,
+            )
+            .unwrap();
+    };
+    let typing_entry = || {
+        host.session
+            .presence()
+            .into_iter()
+            .find(|entry| entry.member == Some(member))
+            .and_then(|entry| entry.typing)
+    };
+    typing(&mut joined.group.presence);
+    wait_until(typing_entry);
+    let version = host.session.presence_version();
+    thread::sleep(Duration::from_secs(3));
+    typing(&mut joined.group.presence);
+    let refreshed = Instant::now();
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(host.session.presence_version(), version);
+    wait_until(|| {
+        host.session.expire_typing();
+        typing_entry().is_none().then_some(())
+    });
+    // Before the 6 s presence expiry would remove the whole entry.
+    let after = refreshed.elapsed();
+    assert!(
+        (Duration::from_millis(4_700)..Duration::from_millis(5_800)).contains(&after),
+        "{after:?}"
+    );
+    assert!(host.session.presence_version() > version);
 }

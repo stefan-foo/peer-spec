@@ -3,6 +3,8 @@ import { type CSSProperties, type RefObject, useCallback, useEffect, useMemo, us
 import { Icon, IconButton, InlineNotice } from "../components";
 import { CodeContextNotice } from "../features/collaboration/CodeContext";
 import { JoinDialog } from "../features/collaboration/JoinDialog";
+import { JoinRequestsProvider } from "../features/collaboration/JoinRequests";
+import { usePendingJoinFollower } from "../features/collaboration/pendingJoin";
 import { ActivityPresenterProvider } from "../features/editing/ActivityPresenter";
 import { type ProjectActions, ProjectSidebar, type SelectedEntry } from "../features/projects/ProjectSidebar";
 import {
@@ -98,6 +100,8 @@ function WindowContent({ appearance }: { appearance: AppearanceModel }) {
   const openSpecification = useCallback((specificationId: string) => {
     setSelection({ kind: "specification", id: specificationId });
   }, []);
+  // A join this window started opens its specification once the host admitted it (SPEC-018 REQ-112.3).
+  usePendingJoinFollower(openSpecification);
 
   // Whose discussions the window shows: the shown specification's, or the shown project page's.
   const discussionsSpecificationId =
@@ -123,22 +127,24 @@ function WindowContent({ appearance }: { appearance: AppearanceModel }) {
         showPanel={layout.openPanel}
       >
         <HomeProvider>
-          <ReaderControlsProvider document={readerDocument}>
-            <ActivityPresenterProvider>
-              <Workbench
-                appearance={appearance}
-                layout={layout}
-                navigatorRegion={navigatorRegion}
-                mainRegion={mainRegion}
-                panelRegion={panelRegion}
-                selection={selection}
-                onSelectionChange={setSelection}
-                onSelectedEntryChange={setSelectedEntry}
-                shownEntry={shownEntry}
-                onOpenDocument={openDocument}
-              />
-            </ActivityPresenterProvider>
-          </ReaderControlsProvider>
+          <JoinRequestsProvider onOpenSpecification={openSpecification}>
+            <ReaderControlsProvider document={readerDocument}>
+              <ActivityPresenterProvider>
+                <Workbench
+                  appearance={appearance}
+                  layout={layout}
+                  navigatorRegion={navigatorRegion}
+                  mainRegion={mainRegion}
+                  panelRegion={panelRegion}
+                  selection={selection}
+                  onSelectionChange={setSelection}
+                  onSelectedEntryChange={setSelectedEntry}
+                  shownEntry={shownEntry}
+                  onOpenDocument={openDocument}
+                />
+              </ActivityPresenterProvider>
+            </ReaderControlsProvider>
+          </JoinRequestsProvider>
         </HomeProvider>
       </DiscussionsProvider>
     </OpenDocumentsProvider>
@@ -527,10 +533,6 @@ function Workbench({
         <JoinDialog
           onClose={() => {
             setJoinOpen(false);
-          }}
-          onJoined={(specificationId) => {
-            setJoinOpen(false);
-            onSelectionChange({ kind: "specification", id: specificationId });
           }}
         />
       )}

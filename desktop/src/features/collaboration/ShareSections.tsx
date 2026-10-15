@@ -1,28 +1,41 @@
-import { type ReactElement, useState } from "react";
+import { type ReactElement, useEffect, useRef, useState } from "react";
 
-import { Button, InfoButton, InlineNotice, PopUpButton } from "../../components";
+import { Button, InfoButton, InlineNotice, PopUpButton, useAgeClock } from "../../components";
 import type { MemberRole, SharePerson, ShareRequest } from "../../generated/bindings";
 import { Avatar } from "./Avatar";
-import { canAdmit, memberRoleOptions, nameConflictText, roleExplanation } from "./collaborationModel";
+import {
+  memberRoleOptions,
+  nameConflictText,
+  personAvatar,
+  roleExplanation,
+  selfAvatar,
+} from "./collaborationModel";
+import { defaultAdmitRole, requestAdmission, requestAge, requestDetail } from "./joinRequestModel";
+import { presentPerson } from "./presenceModel";
+import { usePresence } from "./usePresence";
+import { useOwnKeyPin, useSavedDisplayName } from "./useSharing";
 
-/** The people who have access: the owner, then each person with a role pop-up and Remove. */
+/**
+ * The people who have access: the owner, then each person with a role pop-up and Remove. Who is
+ * connected comes from `presence` (SPEC-018 §7.7), not from the share's status.
+ */
 export function PeopleWithAccess({
-  hostName,
+  specificationId,
   hostConnected,
-  hostOpenFile,
   people,
   busy,
   onRole,
   onRemove,
 }: {
-  hostName: string;
+  specificationId: string;
   hostConnected: boolean;
-  hostOpenFile: string | null;
   people: ReadonlyArray<SharePerson>;
   busy: boolean;
   onRole: (person: SharePerson, role: MemberRole) => void;
   onRemove: (person: SharePerson) => void;
 }): ReactElement {
+  const presence = usePresence(specificationId);
+  const host = selfAvatar(useSavedDisplayName(), useOwnKeyPin(), hostConnected, null);
   return (
     <section className="share-section" aria-labelledby="share-people-title">
       <h3 id="share-people-title" className="share-section-title">
@@ -31,75 +44,60 @@ export function PeopleWithAccess({
       </h3>
       <ul className="share-people">
         <li className="share-person">
-          <Avatar
-            entry={{
-              key: "self",
-              pin: null,
-              name: hostName,
-              isSelf: true,
-              connected: hostConnected,
-              openFile: hostOpenFile,
-            }}
-          />
+          <Avatar entry={host} />
           <span className="share-person-name">
-            {hostName}
+            {host.name}
             <span className="share-person-detail">You</span>
           </span>
           <span className="share-person-role">Owner</span>
         </li>
-        {people.map((person) => (
-          <li key={person.pin} className="share-person" data-connected={person.connected || undefined}>
-            <Avatar
-              entry={{
-                key: person.pin,
-                pin: person.pin,
-                name: person.label,
-                isSelf: false,
-                connected: person.connected,
-                openFile: person.open_file,
-              }}
-            />
-            <span className="share-person-name">
-              {person.label}
-              <span className="share-person-detail">
-                {person.connected
-                  ? person.open_file === null
-                    ? "Connected"
-                    : `Viewing ${person.open_file}`
-                  : "Not connected"}
+        {people.map((person) => {
+          const present = presentPerson(presence, { isSelf: false, pin: person.pin });
+          const connected = present !== null;
+          return (
+            <li key={person.pin} className="share-person" data-connected={connected || undefined}>
+              <Avatar entry={personAvatar(person, connected, present?.open_file ?? null)} />
+              <span className="share-person-name">
+                {person.label}
+                <span className="share-person-detail">{connected ? "Connected" : "Not connected"}</span>
               </span>
-            </span>
-            <PopUpButton<MemberRole>
-              label={`Role of ${person.label}`}
-              size="small"
-              options={memberRoleOptions}
-              value={person.role}
-              disabled={busy}
-              onChange={(role) => {
-                onRole(person, role);
-              }}
-            />
-            <Button
-              size="small"
-              variant="borderless"
-              disabled={busy}
-              aria-label={`Remove ${person.label}`}
-              onClick={() => {
-                onRemove(person);
-              }}
-            >
-              Remove
-            </Button>
-          </li>
-        ))}
+              <PopUpButton<MemberRole>
+                label={`Role of ${person.label}`}
+                size="small"
+                options={memberRoleOptions}
+                value={person.role}
+                disabled={busy}
+                onChange={(role) => {
+                  onRole(person, role);
+                }}
+              />
+              <Button
+                size="small"
+                variant="borderless"
+                disabled={busy}
+                aria-label={`Remove ${person.label}`}
+                onClick={() => {
+                  onRemove(person);
+                }}
+              >
+                Remove
+              </Button>
+            </li>
+          );
+        })}
       </ul>
       {people.length === 0 && <p className="share-empty">No one else has access yet.</p>}
     </section>
   );
 }
 
-/** One first-time device asking to join: the code to compare (Secured), a role, Admit and Decline. */
-function RequestRow({
+/**
+ * One first-time device asking to join: who it is, the code to compare (Secured), a role, Admit and
+ * Decline. A Secured request takes its code for display as soon as it is shown, so the code sits in
+ * the request itself; Admit stays unavailable until the code is on screen (SPEC-009 REQ-084.3). The
+ * Share dialog and the people popover both show requests with this row.
+ */
+export function RequestRow({
   request,
   busy,
   onShowCode,
@@ -112,18 +110,35 @@ function RequestRow({
   onAdmit: (request: ShareRequest, role: MemberRole) => void;
   onDecline: (request: ShareRequest) => void;
 }): ReactElement {
-  const [role, setRole] = useState<MemberRole>("viewer");
-  // The code the core returned to this dialog; the status carries it too once it is read again.
+  const [role, setRole] = useState<MemberRole>(defaultAdmitRole);
+  // The code the core returned to this view; the status carries it too once it is read again.
   const [shownCode, setShownCode] = useState<string | null>(null);
-  const code = request.comparison_code ?? shownCode;
-  const admissible = canAdmit({ ...request, comparison_code: code });
+  const [reading, setReading] = useState(false);
+  const asked = useRef(false);
+  const { code, admissible } = requestAdmission(request, shownCode);
+  // The core refuses Admit, Decline and Show code once the request expired.
+  const { expired } = request;
+  const takeCode = () => {
+    setReading(true);
+    void onShowCode(request)
+      .then(setShownCode)
+      .finally(() => {
+        setReading(false);
+      });
+  };
+  useEffect(() => {
+    if (!request.needs_code || expired || code !== null || asked.current) return;
+    asked.current = true;
+    takeCode();
+  });
   return (
     <li className="share-request">
       <div className="share-request-head">
+        <Avatar entry={personAvatar(request, null, null)} />
         <span className="share-person-name">
           {request.label}
-          <span className="share-person-detail">
-            {request.invited ? "Used an invite link" : "Found you nearby"} · Key {request.fingerprint}
+          <span className="share-person-detail" title={`Key ${request.fingerprint}`}>
+            {requestDetail(request)} · <RequestAge request={request} />
           </span>
         </span>
       </div>
@@ -133,22 +148,14 @@ function RequestRow({
       {request.needs_code && (
         <div className="share-code">
           {code === null ? (
-            <Button
-              size="small"
-              disabled={busy}
-              onClick={() => {
-                void onShowCode(request).then(setShownCode);
-              }}
-            >
+            <Button size="small" disabled={busy || reading || expired} onClick={takeCode}>
               Show code
             </Button>
           ) : (
             <>
+              <span className="share-code-question">Check {request.label} sees</span>
               <span className="share-code-digits" aria-label={`Code ${code}`}>
                 {code}
-              </span>
-              <span className="share-code-question">
-                Do these codes match? {request.label} sees the same code.
               </span>
             </>
           )}
@@ -160,13 +167,14 @@ function RequestRow({
           size="small"
           options={memberRoleOptions}
           value={role}
-          disabled={busy}
+          disabled={busy || expired}
           onChange={setRole}
         />
         <Button
           variant="prominent"
           size="small"
-          disabled={busy || !admissible}
+          disabled={busy || expired || !admissible}
+          title={expired || admissible ? undefined : "Compare the code first"}
           onClick={() => {
             onAdmit(request, role);
           }}
@@ -175,7 +183,7 @@ function RequestRow({
         </Button>
         <Button
           size="small"
-          disabled={busy}
+          disabled={busy || expired}
           onClick={() => {
             onDecline(request);
           }}
@@ -185,6 +193,17 @@ function RequestRow({
       </div>
     </li>
   );
+}
+
+/** A request's age ({@link requestAge}); an expired request says so and follows no clock. */
+function RequestAge({ request }: { request: ShareRequest }): ReactElement {
+  return request.expired ? <>{requestAge(request, 0)}</> : <AskingRequestAge request={request} />;
+}
+
+/** The age of a request still asking: counted each second in its first minute, each minute after. */
+function AskingRequestAge({ request }: { request: ShareRequest }): ReactElement {
+  const now = useAgeClock(request.arrived_at_ms);
+  return <>{requestAge(request, now.getTime())}</>;
 }
 
 /** Devices waiting for the host; shown only while there are any. */

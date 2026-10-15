@@ -23,3 +23,11 @@ export function openDocumentExternally(
     reveal,
   });
 }
+
+/**
+ * Opens a followed web or mail link (`http`, `https` or `mailto`) in the system's default
+ * application. The core checks the link again and refuses any other scheme.
+ */
+export function openExternalLink(url: string): Promise<void> {
+  return call("open_external_link", { url });
+}

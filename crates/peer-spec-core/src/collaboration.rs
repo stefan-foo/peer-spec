@@ -24,11 +24,14 @@
 //! - [`replica`]: the guest replica (join, record application, folder, outbox; schema 22;
 //!   the linked checkout, schema 24).
 //! - [`code_context`]: everyone's code context and the divergence rule (D16).
+//! - [`presence`]: the in-memory presence interfaces read (SPEC-018 ADR-001) and the device's
+//!   own key pin.
 //!
 //! Dependency direction: `protocol` depends on the crate's `digest-v2` encoder only; `discovery`
 //! on `mdns-sd`; the other modules on `protocol`, `storage` (the user key file), `rustls`, `ring`
 //! and `rcgen`; `host` and `guest` on the modules above except `discovery`. The future session
 //! runtime, storage and interface bindings will depend on this module, never the reverse.
+pub(crate) mod activity;
 pub mod code_context;
 pub mod discovery;
 pub mod enrollment;
@@ -41,6 +44,7 @@ pub mod invitation;
 pub mod lifecycle;
 pub mod pairing;
 pub mod persistence;
+pub mod presence;
 pub mod protocol;
 pub mod replica;
 pub mod share;
@@ -50,3 +54,29 @@ pub mod trust;
 
 #[cfg(test)]
 mod test_fixture;
+
+impl crate::Workbench {
+    /// Whether people besides this device's take part in `specification_id` now: this device
+    /// shares it now, or it is a joined specification. Decides how a new message starts
+    /// (SPEC-018 REQ-114.4). A paused or ended share is not collaborating.
+    pub(crate) fn is_collaborating(
+        &self,
+        connection: &rusqlite::Connection,
+        specification_id: &str,
+    ) -> Result<bool, crate::WorkbenchError> {
+        Ok(self.core.shares.hosts_now(specification_id)
+            || matches!(
+                replica::authority(connection, specification_id)?,
+                replica::Authority::Replica { .. }
+            ))
+    }
+
+    /// Sends this device's newly recorded outcome of `message_id` to the members of the shares it
+    /// hosts now (`agent-requests`). In a replica the outbox follower reports it to the host
+    /// instead, after the change notice.
+    pub(crate) fn relay_agent_outcome(&self, message_id: &str) {
+        self.core
+            .shares
+            .agent_outcome_recorded(&self.core, message_id);
+    }
+}

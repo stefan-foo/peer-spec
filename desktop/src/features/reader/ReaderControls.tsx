@@ -61,6 +61,23 @@ export interface ReaderControls {
   /** Whether the shown document can be pointed at: a Markdown document in Read. */
   canPoint: boolean;
   setPointerMode: (mode: PointerMode | null) => void;
+  /**
+   * A heading another view asked the reader to show (a `#` reference chip in a message, SPEC-018
+   * REQ-121.3): the reader of that document scrolls to it as to an in-document link and then takes
+   * the request; `null` while there is none.
+   */
+  headingReveal: HeadingReveal | null;
+  /** Asks the reader of `document` to scroll to the heading `anchor` once it shows that document. */
+  revealHeading: (document: DocumentKey, anchor: string) => void;
+  /** The reader took the request with `serial`; a newer request stays. */
+  takeHeadingReveal: (serial: number) => void;
+}
+
+/** A heading to show in a document; `serial` tells a repeated request from a taken one. */
+export interface HeadingReveal {
+  document: DocumentKey;
+  anchor: string;
+  serial: number;
 }
 
 const ReaderControlsContext = createContext<ReaderControls | null>(null);
@@ -87,7 +104,7 @@ function modeKey(document: DocumentKey): string {
 /**
  * Owns the reader's presentation state for the window (T2.9): the mode of each document (kept in
  * memory per document, as in the native app), the magnification, the find bar, the reading
- * positions and the pointer mode. It registers the zoom and find commands of the keymap, so the keyboard, the host menu
+ * positions, the pointer mode and a heading another view asked it to show. It registers the zoom and find commands of the keymap, so the keyboard, the host menu
  * and the toolbar all reach it the same way.
  */
 export function ReaderControlsProvider({
@@ -101,6 +118,16 @@ export function ReaderControlsProvider({
   const [zoom, setZoom] = useState<number>(zoomLimits.actual);
   const [find, setFind] = useState<ReaderControls["find"]>({ open: false, focusRequest: 0, step: null });
   const [positions] = useState(() => new ReadingPositions());
+  const [headingReveal, setHeadingReveal] = useState<HeadingReveal | null>(null);
+  // Never reused, so a late take of an earlier request cannot remove a newer one.
+  const headingRevealSerial = useRef(0);
+  const revealHeading = useCallback((target: DocumentKey, anchor: string) => {
+    headingRevealSerial.current += 1;
+    setHeadingReveal({ document: target, anchor, serial: headingRevealSerial.current });
+  }, []);
+  const takeHeadingReveal = useCallback((serial: number) => {
+    setHeadingReveal((current) => (current?.serial === serial ? null : current));
+  }, []);
   // The pointer mode with the document it was chosen in.
   const [pointer, setPointer] = useState<{ document: string; mode: PointerMode } | null>(null);
 
@@ -217,6 +244,9 @@ export function ReaderControlsProvider({
       pointerMode,
       canPoint,
       setPointerMode,
+      headingReveal,
+      revealHeading,
+      takeHeadingReveal,
     }),
     [
       document,
@@ -236,6 +266,9 @@ export function ReaderControlsProvider({
       pointerMode,
       canPoint,
       setPointerMode,
+      headingReveal,
+      revealHeading,
+      takeHeadingReveal,
     ],
   );
   return <ReaderControlsContext.Provider value={value}>{children}</ReaderControlsContext.Provider>;

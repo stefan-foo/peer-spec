@@ -7,13 +7,17 @@
 
 use peer_spec_core::agent::skills::{AgentSkill, SkillCatalog};
 use peer_spec_core::agent::{
-    AgentConfiguration, AgentSetup, ComposerState, FollowUpDelivery, FollowUpList, FollowUpReceipt,
-    FollowUpRequest, SubmitReceipt, SubmitRequest,
+    AgentConfiguration, AgentRequestReceipt, AgentSetup, ComposerState, FollowUpDelivery,
+    FollowUpList, FollowUpReceipt, FollowUpRequest, SteerWithMessage, SubmitReceipt, SubmitRequest,
 };
 use peer_spec_core::anchors::{AnchorKind, Utf16Range};
-use peer_spec_core::conversations::{ComposerPreferences, DiscussionOwner, Draft};
+use peer_spec_core::conversations::{
+    ComposerPreferences, DiscussionOwner, DiscussionVisibility, Draft,
+};
 use peer_spec_core::discussions::DiscussionAnchor;
+use peer_spec_core::peer_tokens::{EncodedPeerToken, LocatedPeerToken, PeerTokenKind};
 use peer_spec_core::skill_mentions::{self, LocatedSkillMention};
+use peer_spec_core::spec_references::{self, LocatedSpecReference, ReferenceCandidate};
 use peer_spec_core::{DocumentSelection, Lane, WorkbenchFailure};
 use tauri::State;
 
@@ -146,6 +150,21 @@ pub async fn save_composer_preferences(
     .await
 }
 
+/// Chooses who can read the discussion an unposted draft starts ("Visible to: Everyone / Only
+/// me"); the draft takes its new audience's composer default. Returns the changed draft.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn set_draft_visibility(
+    launched: State<'_, LaunchedWorkbench>,
+    draft_id: String,
+    visibility: DiscussionVisibility,
+) -> Result<Draft, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.set_draft_visibility(&draft_id, visibility)
+    })
+    .await
+}
+
 /// What a posted discussion's composer offers and why a send is unavailable. Starts no provider.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn composer_state(
@@ -272,6 +291,47 @@ pub async fn send_follow_up_now(
     .await
 }
 
+/// Approves another person's request for this device's agent: the agent starts on their message,
+/// or keeps it as a follow-up while it cooks in that discussion (SPEC-018 REQ-115.3).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn approve_agent_request(
+    launched: State<'_, LaunchedWorkbench>,
+    message_id: String,
+) -> Result<AgentRequestReceipt, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.approve_agent_request(&message_id)
+    })
+    .await
+}
+
+/// Declines another person's request for this device's agent; nothing runs.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn decline_agent_request(
+    launched: State<'_, LaunchedWorkbench>,
+    message_id: String,
+) -> Result<(), WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.decline_agent_request(&message_id)
+    })
+    .await
+}
+
+/// "Steer my agent": hands another person's message to this device's running turn in its
+/// discussion, or keeps it as a follow-up and says why (SPEC-018 REQ-115.7).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn steer_agent_with_message(
+    launched: State<'_, LaunchedWorkbench>,
+    message_id: String,
+) -> Result<SteerWithMessage, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.steer_agent_with_message(&message_id)
+    })
+    .await
+}
+
 /// Rewrites an unsent draft of a discussion of `owner` with the person's global refinement
 /// instructions and model in a fresh provider thread, where that discussion's turns run. Posts
 /// nothing and changes no draft. Cancellable under `operation_id`.
@@ -393,6 +453,104 @@ pub async fn locate_skill_mentions(
     submit(Lane::Interactive, move |_| skill_mentions::locate(&body)).await
 }
 
+/// The agent and person tokens of `body` in source order, located in UTF-8 and UTF-16 offsets,
+/// each with its label for this reader and the local person its key pin names (SPEC-018 §4.1).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn locate_peer_tokens(
+    launched: State<'_, LaunchedWorkbench>,
+    body: String,
+) -> Result<Vec<LocatedPeerToken>, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| {
+        workbench.locate_peer_tokens(&body)
+    })
+    .await
+}
+
+/// The token of `kind` for the local person `person_id` as the composer inserts it: its canonical
+/// link and label. Your own agent's token creates the device key when none exists yet.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn encode_peer_token(
+    launched: State<'_, LaunchedWorkbench>,
+    kind: PeerTokenKind,
+    person_id: String,
+) -> Result<EncodedPeerToken, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| {
+        workbench.encode_peer_token(kind, &person_id)
+    })
+    .await
+}
+
+/// What `#` offers in `specification_id`: its requirements, headings and files with the canonical
+/// reference of each (SPEC-018 §10). Reads the specification's saved files and stores nothing.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn reference_candidates(
+    launched: State<'_, LaunchedWorkbench>,
+    specification_id: String,
+) -> Result<Vec<ReferenceCandidate>, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |cancellation| {
+        workbench.reference_candidates(&specification_id, &cancellation)
+    })
+    .await
+}
+
+/// The `candidates` that match the completion `query`, best first (the core's ranking).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn rank_references(
+    launched: State<'_, LaunchedWorkbench>,
+    candidates: Vec<ReferenceCandidate>,
+    query: String,
+) -> Result<Vec<ReferenceCandidate>, WorkbenchFailure> {
+    let _ = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| {
+        Ok(spec_references::rank(&candidates, &query)
+            .into_iter()
+            .cloned()
+            .collect())
+    })
+    .await
+}
+
+/// The `#` reference to the resolved `selection` of `relative_path` as the reader showed it at
+/// `expected_revision` (SPEC-018 D19), for "Reference in message". Reads the saved document and
+/// stores nothing.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn passage_reference(
+    launched: State<'_, LaunchedWorkbench>,
+    specification_id: String,
+    relative_path: String,
+    expected_revision: String,
+    selection: DocumentSelection,
+) -> Result<ReferenceCandidate, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |cancellation| {
+        workbench.passage_reference(
+            &specification_id,
+            &relative_path,
+            &expected_revision,
+            Utf16Range::new(selection.start_utf16, selection.end_utf16),
+            &cancellation,
+        )
+    })
+    .await
+}
+
+/// The `#` references of `body` in source order, located in UTF-8 and UTF-16 offsets. Reads no
+/// file.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn locate_references(
+    launched: State<'_, LaunchedWorkbench>,
+    body: String,
+) -> Result<Vec<LocatedSpecReference>, WorkbenchFailure> {
+    let _ = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| {
+        Ok(spec_references::locate(&body))
+    })
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use peer_spec_core::agent::{SubmitMode, SubmitRequest};
@@ -419,7 +577,7 @@ mod tests {
         );
         let request: SubmitRequest = serde_json::from_value(json!({
             "draft_id": "d", "draft_revision": 2, "submission_id": "s", "content_digest": "c",
-            "mode": "Post", "choice": null, "refinement_id": null
+            "mode": "Post", "choice": null, "refinement_id": null, "request_for": null
         }))
         .unwrap();
         assert_eq!(request.mode, SubmitMode::Post);

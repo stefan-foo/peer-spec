@@ -19,9 +19,9 @@ use peer_spec_core::agent::scheduling::{
 use peer_spec_core::agent::skills::{AgentSkill, SkillCatalog};
 use peer_spec_core::agent::{
     AgentAction, AgentActionIntent, AgentAnswer, AgentConfiguration, AgentQuestionDraft, AgentRun,
-    AgentSetup, AgentSwitches, ClaudeCodeCommands, ClaudeCodeSettings,
-    CodexSettings, ComposerState, ConversationRunWorkSteps, FollowUpDelivery, FollowUpList,
-    FollowUpReceipt, FollowUpRequest, RunWorkStep, RunWorkStepKind, SubmitReceipt, SubmitRequest,
+    AgentSetup, AgentSwitches, ClaudeCodeCommands, ClaudeCodeSettings, CodexSettings,
+    ComposerState, ConversationRunWorkSteps, FollowUpDelivery, FollowUpList, FollowUpReceipt,
+    FollowUpRequest, RunWorkStep, RunWorkStepKind, SubmitReceipt, SubmitRequest,
 };
 use peer_spec_core::anchors::{AnchorKind, AnchorResolution, AttachmentBasis, UnattachedReason};
 use peer_spec_core::conversations::{
@@ -34,6 +34,7 @@ use peer_spec_core::conversations::{
     DiscussionInboxCursor, DiscussionInboxFilter, DiscussionInboxPage, DiscussionOwner,
 };
 use peer_spec_core::discussions::{DiscussionAnchor, SpecificationDiscussionAnchor};
+use peer_spec_core::peer_tokens::{EncodedPeerToken, LocatedPeerToken, PeerTokenKind};
 use peer_spec_core::preferences::{
     AgentEditPreferences, DocumentReading, InlineChatDefaults, ModelDefault, ModelPickerState,
     ModelVisibility, PresentationPreferences, ReadingHistory,
@@ -48,6 +49,9 @@ use peer_spec_core::review::{
     SourceRecoveryAction,
 };
 use peer_spec_core::skill_mentions::LocatedSkillMention;
+use peer_spec_core::spec_references::{
+    LocatedSpecReference, ReferenceCandidate, SpecReferenceKind,
+};
 use peer_spec_core::storage_maintenance::{
     StorageCategory, StorageCleanupResult, StorageUsage, StorageUsageRow,
 };
@@ -81,6 +85,8 @@ fn types() -> Types {
         .register::<peer_spec_core::preferences::CollaborationProfile>()
         .register::<peer_spec_core::collaboration::hosting::ShareOptions>()
         .register::<peer_spec_core::collaboration::hosting::ShareStatus>()
+        .register::<peer_spec_core::collaboration::hosting::PendingJoinCount>()
+        .register::<peer_spec_core::collaboration::presence::PresenceStatus>()
         .register::<peer_spec_core::collaboration::replica::NearbyShare>()
         .register::<peer_spec_core::collaboration::replica::JoinTarget>()
         .register::<peer_spec_core::collaboration::replica::JoinId>()
@@ -156,6 +162,8 @@ fn types() -> Types {
         .register::<FollowUpReceipt>()
         .register::<FollowUpList>()
         .register::<FollowUpDelivery>()
+        .register::<peer_spec_core::agent::AgentRequestReceipt>()
+        .register::<peer_spec_core::agent::SteerWithMessage>()
         .register::<AgentConfiguration>()
         .register::<AgentSetup>()
         .register::<AgentSwitches>()
@@ -169,11 +177,19 @@ fn types() -> Types {
         .register::<peer_spec_core::agent::ProviderKind>()
         .register::<ClaudeCodeSettings>()
         .register::<ClaudeCodeCommands>()
+        .register::<peer_spec_core::conversations::AgentTalkPolicy>()
+        .register::<peer_spec_core::conversations::AgentTalkSettings>()
         .register::<CodexSettings>()
         .register::<InlineChatDefaults>()
         .register::<AgentSkill>()
         .register::<SkillCatalog>()
         .register::<LocatedSkillMention>()
+        .register::<LocatedPeerToken>()
+        .register::<EncodedPeerToken>()
+        .register::<PeerTokenKind>()
+        .register::<LocatedSpecReference>()
+        .register::<ReferenceCandidate>()
+        .register::<SpecReferenceKind>()
         .register::<AgentPromptTemplates>()
         .register::<AgentPromptSettings>()
         .register::<PromptRefinementSettings>()

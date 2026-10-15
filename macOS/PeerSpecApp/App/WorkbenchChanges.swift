@@ -49,6 +49,9 @@ struct ChangeHandlers {
             discussionGroup?(projectId, specificationId)
         case let .creationProposalChanged(conversationId, _):
             conversation?(conversationId)
+        case .presenceChanged:
+            // Presence is not presented natively yet (SPEC-018); it never needs a re-read.
+            break
         case .resync:
             resync?()
         }

@@ -11,6 +11,7 @@ import {
   rowLocation,
   rowPlace,
   rowStatus,
+  transcriptParticipants,
   unattachedReasonText,
 } from "./discussionModel";
 
@@ -46,6 +47,8 @@ const summary = (overrides: Partial<DiscussionSummary>): DiscussionSummary => ({
   specification_id: "s",
   project_id: null,
   scope: "Inline",
+  visibility: "Everyone",
+  may_delete: true,
   title: "t",
   ordinal: 1,
   message_version: 1,
@@ -67,7 +70,7 @@ describe("row details", () => {
   it("names only the agent in the preview of its message", () => {
     const fromAgent = {
       author: { Provider: { provider: "codex", model: "m" } },
-      person: { id: "self", label: "", is_self: true },
+      person: { id: "self", label: "", is_self: true, pin: null },
       text: "Done",
     } as const;
     expect(previewLine(fromAgent)).toBe("Agent: Done");
@@ -94,6 +97,11 @@ describe("row details", () => {
   it("words each attention state with a short label", () => {
     expect(attentionBadge("Question").label).toBe("Question");
     expect(attentionBadge("Review").label).toBe("Review");
+    expect(attentionBadge("AgentRequest")).toMatchObject({
+      icon: "agent",
+      label: "Agent request",
+      tone: "accent",
+    });
     expect(attentionBadge("RunFailed")).toMatchObject({ label: "Failed", tone: "error" });
     expect(attentionBadge("QueuePaused")).toMatchObject({ label: "Paused", tone: "warning" });
   });
@@ -153,8 +161,8 @@ describe("discussion rows", () => {
 });
 
 describe("who a message is from", () => {
-  const me = { id: "self", label: "", is_self: true };
-  const anna = { id: "p-anna", label: "Anna", is_self: false };
+  const me = { id: "self", label: "", is_self: true, pin: null as string | null };
+  const anna = { id: "p-anna", label: "Anna", is_self: false, pin: "a".repeat(64) };
   const codex = (person: typeof me) => authorLabel({ Provider: { provider: "codex", model: "gpt" } }, person);
 
   it("calls the own message You and another person's message by their name", () => {
@@ -164,11 +172,9 @@ describe("who a message is from", () => {
 
   it("names the own agent Agent and another person's agent with its owner, never the provider", () => {
     expect(codex(me)).toBe("Agent");
-    expect(codex(anna)).toBe("Agent · Anna's agent");
+    expect(codex(anna)).toBe("Anna's agent");
     expect(authorLabel({ Provider: { provider: "claude", model: "sonnet" } }, me)).toBe("Agent");
-    expect(authorLabel({ Provider: { provider: "claude", model: "sonnet" } }, anna)).toBe(
-      "Agent · Anna's agent",
-    );
+    expect(authorLabel({ Provider: { provider: "claude", model: "sonnet" } }, anna)).toBe("Anna's agent");
   });
 
   it("shows another person's message in a preview with their name and the own message as written", () => {
@@ -176,6 +182,18 @@ describe("who a message is from", () => {
     expect(previewLine({ author: "LocalHuman", person: anna, text: "Thanks" })).toBe("Anna: Thanks");
     expect(
       previewLine({ author: { Provider: { provider: "codex", model: "gpt" } }, person: anna, text: "Done" }),
-    ).toBe("Agent · Anna's agent: Done");
+    ).toBe("Anna's agent: Done");
+  });
+});
+
+describe("transcriptParticipants", () => {
+  it("lists each person once in order of first appearance, counting a person and their agent together", () => {
+    const me = { id: "self", label: "", is_self: true, pin: null };
+    const jana = { id: "p-jana", label: "Jana", is_self: false, pin: "pin-p-jana" };
+    expect(
+      transcriptParticipants([{ person: jana }, { person: me }, { person: jana }, { person: me }]).map(
+        (person) => person.id,
+      ),
+    ).toEqual(["p-jana", "self"]);
   });
 });

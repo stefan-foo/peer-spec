@@ -59,6 +59,31 @@ pub(crate) fn for_conversation(
 }
 
 impl Workbench {
+    /// The choices the unposted `draft` starts with (SPEC-018 REQ-114.4, REQ-116.2), by its
+    /// audience ([`Workbench::audience`]): your agent tagged with Ask while only you read it, a
+    /// plain message (`Comment`, submitted as a Post) when others do. A posted discussion's reply
+    /// keeps the discussion's stored choices.
+    pub(crate) fn new_draft_preferences(
+        &self,
+        connection: &Connection,
+        draft: &super::Draft,
+    ) -> Result<ComposerPreferences, WorkbenchError> {
+        let audience = self.audience(
+            connection,
+            draft.specification_id.as_deref(),
+            draft.visibility,
+        )?;
+        Ok(ComposerPreferences {
+            mode: match audience {
+                super::DiscussionAudience::Shared => DiscussionComposerMode::Comment,
+                super::DiscussionAudience::Solo => DiscussionComposerMode::Ask,
+            },
+            ..ComposerPreferences::default()
+        })
+    }
+}
+
+impl Workbench {
     /// Saves choices without changing message/draft revisions or making an empty draft durable.
     /// Posted replies share their conversation's preferences even when the reply itself is transient.
     pub fn save_composer_preferences(

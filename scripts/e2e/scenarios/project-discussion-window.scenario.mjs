@@ -4,7 +4,7 @@
 
 import { StepFailure } from "../window.mjs";
 import { installFakeProvider } from "./fake-provider.mjs";
-import { addFixtureProject, FIXTURE_PROJECT_NAME } from "./fixture-project.mjs";
+import { addFixtureProject, FIXTURE_PROJECT_NAME, sendButton } from "./fixture-project.mjs";
 
 export const name = "project-discussion-window";
 export const description =
@@ -39,7 +39,7 @@ export async function run(app) {
   await window.click(".home-start-composer textarea");
   await window.type(COMMENT);
   await window.waitUntil("Send to be available", () =>
-    window.evaluate(`document.querySelector('.home-start-composer button[aria-label^="Send"]')?.disabled === false`),
+    sendButton(window, ".home-start-composer").then((send) => send?.disabled === false),
   );
   await window.press("Enter");
   await window.waitForSelector(THREAD, { timeout: 20_000 });

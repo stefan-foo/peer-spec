@@ -341,10 +341,11 @@
  * width of the title bar itself (the `titlebar` container; the content column does not contain the
  * bar). Host: the Share label goes below 960 px (the button keeps its icon), the avatar row below
  * 820 px.
- * Guest: the other people's avatars go below 1100 px; below 1000 px the host's name (its tooltip
- * stays), the state label of a healthy link (the dot stays; Reconnecting, Paused and Ended keep
- * theirs) and the Reconnect and Leave buttons (one "more" menu holds them) go; the state label
- * of the other states goes below 760 px.
+ * Guest: the group is widest from 1000 to 1100 px (host name, state label, Reconnect and Leave), where
+ * the other people's avatars wait; below 1000 px the host's name (its tooltip stays), the state label of
+ * a healthy link (the dot stays; Reconnecting, Paused and Ended keep theirs) and the Reconnect and
+ * Leave buttons (one "more" menu holds them) go and the avatars return, down to 820 px like the host's;
+ * the state label of the other states goes below 760 px.
  */
 .shared-actions-inline {
   display: inline-flex;
@@ -370,7 +371,7 @@
   }
 }
 
-@container titlebar (width < 1100px) {
+@container titlebar (width >= 1000px) and (width < 1100px) {
   .toolbar-group-sharing:has(.shared-by) .avatar-row {
     display: none;
   }

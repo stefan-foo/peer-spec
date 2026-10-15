@@ -12,10 +12,13 @@ import type {
 } from "../../generated/bindings";
 import { CommandError } from "../../ipc/host";
 import { type ComposerApi, ComposerSession } from "./composerSession";
+import { chooseOtherAgent, selectAction, toggleTag } from "./agentAddressing";
+import { editProjection } from "./mentionProjection";
 
 const draft: Draft = {
   composer_preferences: { mode: "ask", model: null, automatically_apply_edits: null },
   scope: "Global",
+  visibility: "Everyone",
   id: "d1",
   specification_id: "s1",
   project_id: null,
@@ -32,7 +35,9 @@ const state: ComposerState = {
   waiting_job_id: null,
   selection: { model: { provider: "Codex", model_id: "m" }, reasoning_effort: "high" },
   send_unavailable: null,
-  agent_mode_available: true,
+  agent_mode_unavailable: null,
+  offers_visibility_choice: false,
+  audience: "Solo",
   turn_run_id: null,
 };
 
@@ -45,16 +50,37 @@ const comment = {
   html: "",
   actor: "local-human",
   author: "LocalHuman",
-  person: { id: "self", label: "", is_self: true },
+  person: { id: "self", label: "", is_self: true, pin: null },
   sync: "Committed",
+  addressed: null,
+  agent_request: null,
   recorded_at: "2026-10-06T10:00:00Z",
 } satisfies Message;
+
+/** Your agent's token as the core encodes it. */
+const ownAgentPin = "a".repeat(64);
+const ownAgentToken = {
+  source: `[@agent](peer-agent:${ownAgentPin})`,
+  label: "@agent",
+  kind: "agent",
+  pin: ownAgentPin,
+} as const;
 
 const admittedRun = { run_id: "ignored", status: "Preparing" } as AgentRun;
 
 function failure(code: string, message: string): CommandError {
   return new CommandError({ kind: "workbench", failure: { code, message, store_refusal: null } });
 }
+
+const janaPin = "b".repeat(64);
+const jana = { id: "p-jana", label: "Jana", is_self: false, pin: janaPin };
+/** Jana's agent's token as the core encodes it. */
+const janaAgentToken = {
+  source: `[@Jana's agent](peer-agent:${janaPin})`,
+  label: "@Jana's agent",
+  kind: "agent",
+  pin: janaPin,
+} as const;
 
 /** A host with a posted discussion whose agent action the test lets fail or succeed. */
 function fakeApi() {
@@ -73,6 +99,7 @@ function fakeApi() {
     saveDraft: never,
     readDraft: never,
     saveComposerPreferences: never,
+    setDraftVisibility: never,
     composerState: () => Promise.resolve(state),
     composerStateForDraft: never,
     conversationSnapshot: () =>
@@ -93,6 +120,9 @@ function fakeApi() {
     },
     stopAgent: never,
     locateSkillMentions: () => Promise.resolve([]),
+    locatePeerTokens: () => Promise.resolve([]),
+    locateReferences: () => Promise.resolve([]),
+    encodePeerToken: () => Promise.resolve(ownAgentToken),
     validateSkillMentions: never,
     refinePrompt: never,
     cancelOperation: never,
@@ -341,5 +371,243 @@ describe("diagram repair composer", () => {
     expect(session.getProjection().text).toBe("My draft");
     const posted = await readySession(fakeApi());
     expect(posted.prepareDiagramRepair("Error", model)).toBe(false);
+  });
+});
+
+describe("the agent tag", () => {
+  /** A posted discussion with no turn running; records each submission and clears the draft after it. */
+  async function postingSession(start: Draft = draft) {
+    const host = fakeApi();
+    const submitted: SubmitRequest[] = [];
+    const bodies: string[] = [];
+    let saved = start;
+    host.api.saveDraft = (_id, expected, title, body) => {
+      bodies.push(body);
+      saved = { ...saved, revision: expected + 1, title, body };
+      return Promise.resolve(saved);
+    };
+    host.api.saveComposerPreferences = () => Promise.resolve(null);
+    host.api.readDraft = () => Promise.resolve({ ...saved, revision: saved.revision + 1, body: "" });
+    host.api.composerStateForDraft = () => Promise.resolve(state);
+    host.api.submitAndAct = (request) => {
+      submitted.push(request);
+      return Promise.resolve({
+        submission_id: request.submission_id,
+        draft_id: request.draft_id,
+        draft_revision: request.draft_revision,
+        conversation_id: "c1",
+        message_id: "m2",
+        action: { TurnStarted: { run_id: "r2" } },
+      });
+    };
+    let counter = 0;
+    const session = new ComposerSession(
+      start,
+      { api: host.api, newId: () => `id-${String((counter += 1))}`, later: () => () => undefined },
+      { Specification: { specification_id: "s1" } },
+    );
+    await session.load();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return { session, submitted, bodies };
+  }
+
+  it("keeps the tag on for the follow-up and sends a removed tag as a plain message (SCN-344)", async () => {
+    const { session, submitted } = await postingSession();
+    session.setProjection({ text: "Why?", mentions: [] });
+    await session.submit();
+    expect(session.tag).toEqual({ tagged: true, action: "ask" });
+    session.setProjection({ text: "And this?", mentions: [] });
+    await session.submit();
+    session.address((current) => ({ ...current, tag: { ...current.tag, tagged: false } }));
+    session.setProjection({ text: "Jana, agreed.", mentions: [] });
+    await session.submit();
+    expect(submitted.map((request) => request.mode)).toEqual(["Ask", "Ask", "Post"]);
+    expect(submitted[2]?.choice).toBeNull();
+  });
+
+  it("turns a typed /edit into an Edit turn whose text starts with the agent token (SCN-345)", async () => {
+    const { session, submitted } = await postingSession();
+    // The first `/` reads your agent's token, ready before the command is typed out.
+    session.setProjection({ text: "/", mentions: [] });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    session.setProjection({ text: "/edit ", mentions: [] });
+    session.setProjection(
+      editProjection(session.getProjection(), `${session.getProjection().text}tighten REQ-012`),
+    );
+    expect(session.getProjection().text).toBe("@agent tighten REQ-012");
+    await session.submit();
+    expect(submitted[0]).toMatchObject({ mode: "Agent" });
+    expect(session.getSnapshot().draft.body).toBe("");
+  });
+
+  it("turns the tag off when the agent token is deleted from the text (SCN-367)", async () => {
+    const { session } = await postingSession();
+    session.setProjection({ text: "@", mentions: [] });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    session.setProjection(editProjection(session.getProjection(), "@agent "));
+    expect(session.getProjection().mentions).toHaveLength(1);
+    expect(session.tag.tagged).toBe(true);
+    session.setProjection(editProjection(session.getProjection(), "@agen", 5));
+    expect(session.getProjection().text).toBe("");
+    expect(session.tag.tagged).toBe(false);
+  });
+
+  it("leads the message that brings your agent in with its token, once (SCN-369)", async () => {
+    const { session, bodies } = await postingSession();
+    session.setProjection({ text: "What changed?", mentions: [] });
+    await session.submit("default", true);
+    session.setProjection({ text: "And then?", mentions: [] });
+    await session.submit("default", false);
+    expect(bodies).toEqual([`${ownAgentToken.source} What changed?`, "And then?"]);
+  });
+});
+
+describe("a request for another person's agent (REQ-115.2)", () => {
+  /** A posted discussion with no turn running; records each submission and clears the draft after it. */
+  async function requestingSession(
+    start: Draft = draft,
+    locate: ComposerApi["locatePeerTokens"] | null = null,
+  ) {
+    const host = fakeApi();
+    const submitted: SubmitRequest[] = [];
+    let saved = start;
+    host.api.saveDraft = (_id, expected, title, body) => {
+      saved = { ...saved, revision: expected + 1, title, body };
+      return Promise.resolve(saved);
+    };
+    host.api.saveComposerPreferences = () => Promise.resolve(null);
+    host.api.readDraft = () => Promise.resolve({ ...saved, revision: saved.revision + 1, body: "" });
+    host.api.submitAndAct = (request) => {
+      submitted.push(request);
+      return Promise.resolve({
+        submission_id: request.submission_id,
+        draft_id: request.draft_id,
+        draft_revision: request.draft_revision,
+        conversation_id: "c1",
+        message_id: "m2",
+        action: "Posted",
+      } as unknown as SubmitReceipt);
+    };
+    if (locate !== null) host.api.locatePeerTokens = locate;
+    let counter = 0;
+    const session = new ComposerSession(
+      start,
+      { api: host.api, newId: () => `id-${String((counter += 1))}`, later: () => () => undefined },
+      { Specification: { specification_id: "s1" } },
+    );
+    await session.load();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return { session, submitted };
+  }
+
+  it("posts the message marked for that person's agent with the chosen action, runs nothing here, and stays tagged for the follow-up", async () => {
+    const { session, submitted } = await requestingSession();
+    session.setProjection({ text: "@", mentions: [] });
+    session.address((current) => chooseOtherAgent(current, 0, 1, janaAgentToken, jana));
+    // The stored mode is a plain post: nothing runs on this device.
+    expect(session.getSnapshot().mode).toBe("comment");
+    expect(session.tag).toEqual({ tagged: true, action: "ask", owner: jana });
+    session.address((current) => selectAction(current, "edit"));
+    session.setProjection(
+      editProjection(session.getProjection(), `${session.getProjection().text}check REQ-012`),
+    );
+    await session.submit();
+    expect(submitted[0]).toMatchObject({
+      mode: "Post",
+      choice: null,
+      request_for: { person_id: "p-jana", action: "edit" },
+    });
+    expect(session.getSnapshot().draft.body).toBe("");
+    expect(session.tag).toEqual({ tagged: true, action: "edit", owner: jana });
+
+    session.setProjection({ text: "And REQ-013?", mentions: [] });
+    await session.submit();
+    expect(submitted[1]).toMatchObject({
+      mode: "Post",
+      request_for: { person_id: "p-jana", action: "edit" },
+    });
+
+    // Removing the tag makes the next message plain.
+    session.address(toggleTag);
+    session.setProjection({ text: "Jana, agreed.", mentions: [] });
+    await session.submit();
+    expect(submitted[2]).toMatchObject({ mode: "Post", request_for: null });
+  });
+
+  it("keeps the tag when a saved draft is shown again, because its text holds the agent's token", async () => {
+    const body = `${janaAgentToken.source} check REQ-012`;
+    const length = janaAgentToken.source.length;
+    const { session } = await requestingSession(
+      {
+        ...draft,
+        body,
+        composer_preferences: { mode: "comment", model: null, automatically_apply_edits: null },
+      },
+      () =>
+        Promise.resolve([
+          {
+            kind: "agent",
+            pin: janaPin,
+            label: "@Jana's agent",
+            names_reader: false,
+            person: jana,
+            start_utf8: 0,
+            end_utf8: length,
+            start_utf16: 0,
+            end_utf16: length,
+          },
+        ]),
+    );
+    expect(session.getProjection().text).toBe("@Jana's agent check REQ-012");
+    expect(session.tag).toEqual({ tagged: true, action: "ask", owner: jana });
+  });
+
+  it("sends a plain message and your own agent's tag without a request", async () => {
+    const { session, submitted } = await requestingSession();
+    session.setProjection({ text: "Why?", mentions: [] });
+    await session.submit();
+    expect(submitted[0]).toMatchObject({ mode: "Ask", request_for: null });
+  });
+});
+
+describe("Visible to", () => {
+  it("applies the core's choice and the default mode of the new audience, and keeps a refusal visible", async () => {
+    const host = fakeApi();
+    const unposted: Draft = {
+      ...draft,
+      conversation_id: null,
+      composer_preferences: { ...draft.composer_preferences, mode: "comment" },
+    };
+    const chosen: string[] = [];
+    let refuse = false;
+    host.api.saveDraft = (_id, _revision, title, body) => Promise.resolve({ ...unposted, title, body });
+    host.api.composerStateForDraft = () => Promise.resolve({ ...state, offers_visibility_choice: true });
+    host.api.setDraftVisibility = (_id, visibility) => {
+      chosen.push(visibility);
+      if (refuse) return Promise.reject(failure("invalid_input", "Not shared"));
+      return Promise.resolve({
+        ...unposted,
+        visibility,
+        composer_preferences: { ...unposted.composer_preferences, mode: "ask" },
+      });
+    };
+    const session = new ComposerSession(
+      unposted,
+      { api: host.api, newId: () => "id", later: () => () => undefined },
+      { Specification: { specification_id: "s1" } },
+    );
+    await session.load();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    await session.setVisibility("OnlyMe");
+    expect(chosen).toEqual(["OnlyMe"]);
+    expect(session.getSnapshot().draft.visibility).toBe("OnlyMe");
+    expect(session.getSnapshot().mode).toBe("ask");
+    expect(session.getSnapshot().failure).toBeNull();
+
+    refuse = true;
+    await session.setVisibility("Everyone");
+    expect(session.getSnapshot().draft.visibility).toBe("OnlyMe");
+    expect(session.getSnapshot().failure).toBe("Visibility not changed: Not shared");
   });
 });

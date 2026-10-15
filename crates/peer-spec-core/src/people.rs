@@ -92,6 +92,17 @@ pub struct PersonRef {
     /// stored name and is presented as "You".
     pub label: String,
     pub is_self: bool,
+    /// The remote person's device key pin (lowercase hex), the identity that is the same on
+    /// every device (REQ-113.2 colours a person by it). `None` exactly when `is_self`: this
+    /// device's own pin is `Workbench::own_key_pin`.
+    pub pin: Option<String>,
+}
+
+impl PersonRef {
+    /// The stored identity of this person, which the store produced.
+    pub(crate) fn person_id(&self) -> PersonId {
+        PersonId(self.id.clone())
+    }
 }
 
 /// The person using this device.
@@ -153,7 +164,7 @@ fn by_pin_text(connection: &Connection, pin: &str) -> Result<Option<PersonId>, W
 pub(crate) fn person(connection: &Connection, id: &PersonId) -> Result<PersonRef, WorkbenchError> {
     connection
         .query_row(
-            "SELECT id,label,is_self FROM people WHERE id=?1",
+            "SELECT id,label,is_self,pin FROM people WHERE id=?1",
             [&id.0],
             |row| person_ref(row, 0),
         )
@@ -161,12 +172,19 @@ pub(crate) fn person(connection: &Connection, id: &PersonId) -> Result<PersonRef
         .ok_or_else(|| WorkbenchError::NotFound("The person is not recorded.".into()))
 }
 
-/// Maps the columns `id, label, is_self` of `people` starting at `first`.
+/// The recorded person with an identity an interface holds (`PersonRef::id`); an unknown
+/// identity is refused with `NotFound`.
+pub(crate) fn person_by_id(connection: &Connection, id: &str) -> Result<PersonRef, WorkbenchError> {
+    person(connection, &PersonId(id.to_owned()))
+}
+
+/// Maps the columns `id, label, is_self, pin` of `people` starting at `first`.
 pub(crate) fn person_ref(row: &rusqlite::Row<'_>, first: usize) -> rusqlite::Result<PersonRef> {
     Ok(PersonRef {
         id: row.get(first)?,
         label: row.get(first + 1)?,
         is_self: row.get(first + 2)?,
+        pin: row.get(first + 3)?,
     })
 }
 
@@ -187,7 +205,8 @@ mod tests {
             PersonRef {
                 id: "self".into(),
                 label: String::new(),
-                is_self: true
+                is_self: true,
+                pin: None,
             }
         );
         let pin = KeyPin::from([7; 32]);
@@ -198,6 +217,10 @@ mod tests {
         assert_eq!(first, again);
         assert_eq!(by_pin(connection, &pin).unwrap(), Some(first.clone()));
         assert_eq!(person(connection, &first).unwrap().label, "Ana M.");
+        assert_eq!(
+            person(connection, &first).unwrap().pin,
+            Some(pin.to_string())
+        );
         assert!(matches!(
             upsert_remote(connection, &KeyPin::from([8; 32]), "  "),
             Err(WorkbenchError::InvalidInput(_))

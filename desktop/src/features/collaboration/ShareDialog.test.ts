@@ -2,11 +2,13 @@
 import { act, createElement as h } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { EntityCache } from "../../app/entityCache";
 import { click, mount, query, queryOf } from "../../components/mountForTest";
 import type { ShareStatus } from "../../generated/bindings";
 import {
   admitShareRequest,
   collaborationProfile,
+  ownKeyPin,
   replicaStatus,
   setShareAccess,
   shareSpecification,
@@ -19,6 +21,15 @@ import { ShareDialog } from "./ShareDialog";
 
 vi.mock("../../app/useEntityRevision", () => ({ useEntityRevision: () => 0 }));
 vi.mock("../../app/useSettingsChanged", () => ({ useSettingsRevision: () => 0 }));
+const cache = new EntityCache();
+vi.mock("../../app/workbenchData", () => ({ useWorkbenchData: () => ({ cache, ready: true }) }));
+// Ben is present: who is connected comes from presence, not from the share (SPEC-018 §7.7).
+vi.mock("./usePresence", () => ({
+  usePresence: () => ({
+    version: 1,
+    people: [{ pin: "p".repeat(64), is_self: false, is_host: false, open_file: null, repository: null }],
+  }),
+}));
 vi.mock("../../ipc/host", () => ({
   hasHost: () => true,
   describeFailure: (error: unknown) => String(error),
@@ -29,6 +40,7 @@ vi.mock("../../ipc/collaboration", () => ({
   collaborationState: vi.fn(),
   createShareInvitation: vi.fn(),
   declineShareRequest: vi.fn(),
+  ownKeyPin: vi.fn(),
   replicaStatus: vi.fn(),
   resumeSharing: vi.fn(),
   saveCollaborationProfile: vi.fn(),
@@ -50,8 +62,7 @@ const active: ShareStatus = {
   general_access: "PeopleWithAccess",
   auto_apply: true,
   join_mode: "secured",
-  host_open_file: null,
-  people: [{ pin: "p".repeat(64), label: "Ben", role: "viewer", connected: true, open_file: "design.md" }],
+  people: [{ pin: "p".repeat(64), label: "Ben", role: "viewer", connected: true }],
   pending: [
     {
       request: 7,
@@ -62,6 +73,8 @@ const active: ShareStatus = {
       needs_code: true,
       comparison_code: null,
       name_conflict: "Anna",
+      arrived_at_ms: 1_000,
+      expired: false,
     },
   ],
   invite_link: null,
@@ -82,6 +95,7 @@ function buttonNamed(container: HTMLElement, text: string): HTMLButtonElement {
 beforeEach(() => {
   vi.resetAllMocks();
   vi.mocked(replicaStatus).mockResolvedValue(null);
+  vi.mocked(ownKeyPin).mockResolvedValue(null);
   vi.mocked(collaborationProfile).mockResolvedValue({ display_name: "Alex" });
   vi.mocked(suggestedDisplayName).mockResolvedValue(null);
 });
@@ -98,30 +112,50 @@ describe("the Share dialog of a shared specification", () => {
     expect(view.container.textContent).toContain('Share "Checkout flow"');
     expect(view.container.textContent).toContain("People with access");
     expect(view.container.textContent).toContain("Ben");
-    expect(view.container.textContent).toContain("Viewing design.md");
+    expect(view.container.textContent).toContain("Connected");
     const role = queryOf(view.container, "select[aria-label='Role of Ben']", HTMLSelectElement);
     expect(role.value).toBe("viewer");
     view.unmount();
   });
 
-  it("allows Admit only after the code was shown, then admits with the chosen role", async () => {
-    vi.mocked(showShareCode).mockResolvedValue("123 456");
+  it("shows a Secured request's code in the request and allows Admit only once it shows", async () => {
+    let resolveCode: (code: string) => void = () => undefined;
+    vi.mocked(showShareCode).mockReturnValue(
+      new Promise((resolve) => {
+        resolveCode = resolve;
+      }),
+    );
     vi.mocked(admitShareRequest).mockResolvedValue(active);
     const view = mount(h(ShareDialog, { specification, onClose: vi.fn() }));
     await settle();
     expect(view.container.textContent).toContain("Not the device you know as Anna");
+    expect(showShareCode).toHaveBeenCalledExactlyOnceWith("s1", 7);
     expect(buttonNamed(view.container, "Admit").disabled).toBe(true);
 
-    click(buttonNamed(view.container, "Show code"));
-    await settle();
-    expect(showShareCode).toHaveBeenCalledExactlyOnceWith("s1", 7);
+    await act(async () => {
+      resolveCode("123 456");
+      await Promise.resolve();
+    });
     expect(view.container.textContent).toContain("123 456");
-    expect(view.container.textContent).toContain("Do these codes match?");
+    expect(view.container.textContent).toContain("Check Anna sees");
     expect(buttonNamed(view.container, "Admit").disabled).toBe(false);
 
     click(buttonNamed(view.container, "Admit"));
     await settle();
     expect(admitShareRequest).toHaveBeenCalledExactlyOnceWith("s1", 7, "viewer");
+    view.unmount();
+  });
+
+  it("shows a request the core marked expired as Expired, with no action and no code read (SCN-337)", async () => {
+    const [anna] = active.pending;
+    if (anna === undefined) throw new Error("fixture has a request");
+    vi.mocked(shareStatus).mockResolvedValue({ ...active, pending: [{ ...anna, expired: true }] });
+    const view = mount(h(ShareDialog, { specification, onClose: vi.fn() }));
+    await settle();
+    expect(view.container.textContent).toContain("New device · nearby · Expired");
+    expect(buttonNamed(view.container, "Admit").disabled).toBe(true);
+    expect(buttonNamed(view.container, "Decline").disabled).toBe(true);
+    expect(showShareCode).not.toHaveBeenCalled();
     view.unmount();
   });
 

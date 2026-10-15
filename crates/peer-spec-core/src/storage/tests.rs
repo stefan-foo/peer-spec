@@ -718,6 +718,8 @@ fn schema_14_store_upgrades_owner_columns_preserving_rows_ordinals_and_triggers(
             "proposals_reverted",
             "sqlite_autoindex_agent_workspaces_1",
             "agent_workspaces_specification",
+            "sqlite_autoindex_message_agent_outcomes_1",
+            "message_agent_outcome_message_deleted",
         ]
         .map(str::to_owned),
     );
@@ -1972,7 +1974,7 @@ fn schema_27_upgrade_preserves_proposals_operations_and_receipts() {
     assert_eq!(
         db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
             .unwrap(),
-        28
+        SCHEMA_VERSION
     );
     assert_eq!(owned_rows(db), owned);
     assert_eq!(proposal_rows(db), proposals);
@@ -2230,4 +2232,149 @@ fn recovery_after_the_upgrade_interrupts_a_crashed_running_row() {
         )
         .unwrap();
     assert_eq!(closed.as_deref(), Some("PolicyUpgrade"));
+}
+
+/// A populated store at schema 28: the schema 27 data upgraded once, plus the immutable evidence
+/// of three turns: `m1` captured an answer turn (`r4`), `m2` was admitted for a worker request
+/// (the crashed run) and `m3`, a later own message of `d1`, is not named by any run.
+fn populated_schema_28(scratch: &Scratch) {
+    populated_schema_27(scratch);
+    let db = database(&scratch.0);
+    db.execute_batch("PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;")
+        .unwrap();
+    (UPGRADES[(27 - BASELINE_VERSION) as usize].apply)(&db).unwrap();
+    db.execute_batch(&format!(
+        "INSERT INTO agent_captures(run_id,manifest,digest) VALUES('r4',
+             '{{\"action\":{{\"intent\":\"Answer\",\"trigger_message_id\":\"m1\",\"trigger_message_version\":1}}}}','d');
+         INSERT INTO agent_admissions(run_id,input,digest) VALUES('{CRASHED_RUN}',
+             '{{\"manifest\":{{\"action\":{{\"intent\":\"PrepareWorkerRequest\",\"trigger_message_id\":\"m2\",\"trigger_message_version\":1}}}}}}','d');
+         INSERT INTO messages(id,conversation_id,version,actor) VALUES('m3','d1',1,'local-human');
+         INSERT INTO message_versions(message_id,version,body,actor,recorded_at)
+             VALUES('m3',1,'Later','local-human','2026-01-03T00:00:00.000Z');
+         PRAGMA user_version=28; COMMIT; PRAGMA foreign_keys=ON;"
+    ))
+    .unwrap();
+}
+
+/// Schema 29 (SPEC-018 T6) adds the addressed agent of a message: every message and version is
+/// kept, the own message that triggered an answer turn is marked as sent to the own agent with
+/// Ask, a worker request and an unnamed message stay unmarked, and a schema 28 build refuses the
+/// upgraded store as newer.
+#[test]
+fn schema_28_upgrade_keeps_messages_and_marks_those_sent_to_the_agent() {
+    let scratch = Scratch::new("addressed-upgrade");
+    populated_schema_28(&scratch);
+    let owned = owned_rows(&database(&scratch.0));
+    let store = scratch.open().unwrap();
+    let db = &store.connection;
+    assert_eq!(
+        db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
+            .unwrap(),
+        SCHEMA_VERSION
+    );
+    assert_eq!(owned_rows(db), owned);
+    let addressed: Vec<(String, Option<String>, Option<String>)> = db
+        .prepare("SELECT id,addressed_action,addressed_agent_owner FROM messages ORDER BY ordinal")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(
+        addressed,
+        [
+            ("m1".into(), Some("ask".into()), Some("self".into())),
+            ("m2".into(), None, None),
+            ("m3".into(), None, None),
+        ]
+    );
+    // Both columns are set or neither.
+    assert!(
+        db.execute(
+            "UPDATE messages SET addressed_action='ask' WHERE id='m3'",
+            []
+        )
+        .is_err()
+    );
+    let violations: i64 = db
+        .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(violations, 0);
+    drop(store);
+    assert_eq!(inspect_for(&scratch.0, 28).unwrap(), StoreGeneration::Newer);
+}
+
+/// Schema 30 (SPEC-018 T7) adds who can read a discussion: every discussion and draft is kept
+/// and stays visible to everyone, a value other than `everyone` or `only_me` is refused, and a
+/// schema 29 build refuses the upgraded store as newer.
+#[test]
+fn schema_29_upgrade_keeps_discussions_visible_to_everyone() {
+    let scratch = Scratch::new("visibility-upgrade");
+    populated_schema_28(&scratch);
+    let owned = owned_rows(&database(&scratch.0));
+    let store = scratch.open().unwrap();
+    let db = &store.connection;
+    assert_eq!(owned_rows(db), owned);
+    let visibilities: Vec<String> = db
+        .prepare("SELECT visibility FROM conversations UNION ALL SELECT visibility FROM drafts")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert!(!visibilities.is_empty());
+    assert!(
+        visibilities
+            .iter()
+            .all(|visibility| visibility == "everyone")
+    );
+    assert!(
+        db.execute("UPDATE conversations SET visibility='peers'", [])
+            .is_err()
+    );
+    drop(store);
+    assert_eq!(inspect_for(&scratch.0, 29).unwrap(), StoreGeneration::Newer);
+}
+
+/// Schema 31 (SPEC-018 T9) adds the owners' outcomes of messages, the device's "Let others talk
+/// to my agent" (one row, "Ask me each time") and a per-person override: every existing row is
+/// kept, nothing is decided, nobody has an override, the own person may never have one, and a
+/// schema 30 build refuses the upgraded store as newer.
+#[test]
+fn schema_30_upgrade_keeps_rows_and_asks_each_time() {
+    let scratch = Scratch::new("agent-talk-upgrade");
+    populated_schema_28(&scratch);
+    let owned = owned_rows(&database(&scratch.0));
+    let store = scratch.open().unwrap();
+    let db = &store.connection;
+    assert_eq!(owned_rows(db), owned);
+    let policy: String = db
+        .query_row("SELECT policy FROM agent_talk_settings", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(policy, "ask_each_time");
+    let outcomes: i64 = db
+        .query_row("SELECT COUNT(*) FROM message_agent_outcomes", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(outcomes, 0);
+    let overrides: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM people WHERE agent_talk IS NOT NULL",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(overrides, 0);
+    assert!(
+        db.execute(
+            "UPDATE people SET agent_talk='without_asking' WHERE id='self'",
+            []
+        )
+        .is_err()
+    );
+    drop(store);
+    assert_eq!(inspect_for(&scratch.0, 30).unwrap(), StoreGeneration::Newer);
 }

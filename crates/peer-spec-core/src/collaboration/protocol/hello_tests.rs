@@ -5,7 +5,7 @@ use crate::collaboration::protocol::frame::{Frame, FrameLimits};
 const LOCAL_HELLO: &str = concat!(
     r#"{"major":1,"min_minor":0,"max_minor":0,"#,
     r#""required":["durable-review","verified-objects","role-enforcement"],"#,
-    r#""optional":["presence"],"#,
+    r#""optional":["presence","presence-activity","agent-requests"],"#,
     r#""limits":{"control_frame_bytes":262144,"event_batch_events":128,"object_credits":8,"#,
     r#""presence_frame_bytes":8192}}"#
 );
@@ -43,12 +43,17 @@ fn ignores_unknown_optional_fields_and_capabilities() {
             r#""presence_frame_bytes":8192"#,
             r#""presence_frame_bytes":8192,"future_limit":9"#,
         )
-        .replace(r#"["presence"]"#, r#"["presence","future-thing"]"#);
+        .replace(
+            r#"["presence","presence-activity","agent-requests"]"#,
+            r#"["presence","presence-activity","agent-requests","future-thing"]"#,
+        );
     let peer = decode(&later).unwrap();
     let negotiated = negotiate(&Hello::local(), &peer).unwrap();
     assert!(negotiated.has(PRESENCE));
+    assert!(negotiated.has(PRESENCE_ACTIVITY));
+    assert!(negotiated.has(AGENT_REQUESTS));
     assert!(!negotiated.has("future-thing"));
-    assert_eq!(negotiated.capabilities.len(), 4);
+    assert_eq!(negotiated.capabilities.len(), 6);
 }
 
 #[test]
@@ -76,11 +81,17 @@ fn refuses_malformed_hellos() {
         Err(DecodeError::Inconsistent)
     );
     assert_eq!(
-        decode(&LOCAL_HELLO.replace(r#"["presence"]"#, r#"["presence","durable-review"]"#)),
+        decode(&LOCAL_HELLO.replace(
+            r#"["presence","presence-activity","agent-requests"]"#,
+            r#"["presence","presence-activity","agent-requests","durable-review"]"#
+        )),
         Err(DecodeError::Inconsistent)
     );
     assert_eq!(
-        decode(&LOCAL_HELLO.replace(r#"["presence"]"#, r#"["Presence"]"#)),
+        decode(&LOCAL_HELLO.replace(
+            r#"["presence","presence-activity","agent-requests"]"#,
+            r#"["Presence","presence-activity","agent-requests"]"#
+        )),
         Err(DecodeError::Schema)
     );
     assert_eq!(
@@ -99,7 +110,10 @@ fn refuses_malformed_hellos() {
         .map(|index| format!("\"extra-{index}\""))
         .collect();
     assert_eq!(
-        decode(&LOCAL_HELLO.replace(r#"["presence"]"#, &format!("[{}]", names.join(",")))),
+        decode(&LOCAL_HELLO.replace(
+            r#"["presence","presence-activity","agent-requests"]"#,
+            &format!("[{}]", names.join(","))
+        )),
         Err(DecodeError::TooManyItems {
             limit: MAX_CAPABILITIES
         })
@@ -214,4 +228,18 @@ fn durable_messages_accept_only_version_1() {
     assert!(serde_json::from_str::<ProtocolVersion>("1").is_ok());
     assert!(serde_json::from_str::<ProtocolVersion>("2").is_err());
     assert!(serde_json::from_str::<ProtocolVersion>("\"1\"").is_err());
+}
+
+#[test]
+fn presence_activity_is_used_only_when_both_sides_offer_it() {
+    // SCN-358: an older peer without the capability still forms a session.
+    let older = Hello {
+        optional: vec![capability(PRESENCE)],
+        ..Hello::local()
+    };
+    let negotiated = negotiate(&Hello::local(), &older).unwrap();
+    assert!(negotiated.has(PRESENCE));
+    assert!(!negotiated.has(PRESENCE_ACTIVITY));
+    let both = negotiate(&Hello::local(), &Hello::local()).unwrap();
+    assert!(both.has(PRESENCE_ACTIVITY));
 }
