@@ -13,7 +13,7 @@
 use super::join::JoinSlot;
 use super::outbox::Follower;
 use crate::collaboration::activity::{Known, RunActivities, Turn};
-use crate::collaboration::code_context::CodeWatch;
+use crate::collaboration::code_context::{CodeWatch, CommitDistances};
 use crate::collaboration::discovery::Browser;
 use crate::collaboration::guest::ReplicaLink;
 use crate::collaboration::identity::KeyPin;
@@ -72,6 +72,8 @@ pub(crate) struct LiveStatus {
     typing: Mutex<Option<TypingLease>>,
     /// This person's own code context as last read (D16).
     repository: Mutex<Option<RepositoryState>>,
+    /// How far each present person's HEAD is from the host's, counted in the linked checkout.
+    pub(super) distances: CommitDistances,
     /// This person's own open file as last set.
     file: Mutex<Option<String>>,
     /// The replica's specification once known: from the binding when the link started, or
@@ -107,6 +109,7 @@ impl LiveStatus {
             shared_discussions: Mutex::new(HashSet::new()),
             typing: Mutex::new(None),
             repository: Mutex::new(None),
+            distances: CommitDistances::default(),
             file: Mutex::new(None),
             specification: known,
             identities,
@@ -209,6 +212,26 @@ impl LiveStatus {
 
     pub(super) fn repository(&self) -> Option<RepositoryState> {
         recover_lock(&self.repository).clone()
+    }
+
+    /// The code contexts the commit distances compare: the host's, and every present person's
+    /// with this person's own as last read (not the host's echo of it).
+    pub(super) fn compared_repositories(
+        &self,
+    ) -> (Option<RepositoryState>, Vec<Option<RepositoryState>>) {
+        let own = self.identities.own_member;
+        let presence = self.presence();
+        let host = presence
+            .iter()
+            .find(|entry| entry.member.is_none())
+            .and_then(|entry| entry.repository.clone());
+        let mut people: Vec<Option<RepositoryState>> = presence
+            .into_iter()
+            .filter(|entry| entry.member.is_some() && entry.member != Some(own))
+            .map(|entry| entry.repository)
+            .collect();
+        people.push(self.repository());
+        (host, people)
     }
 
     /// Records this person's open file; the new presence version when it changed.

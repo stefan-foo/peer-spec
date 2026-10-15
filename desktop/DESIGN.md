@@ -1295,6 +1295,11 @@ src/features/reader src/features/review src/features/home src/features/settings`
     - _Popover._ The people popover's surface: the host's full label with the link state on the
       same row, the people with their role and the file they view, and Reconnect and Leave where
       the link state offers them. Escape, a press outside or the trigger closes it.
+    - _Checkout detail._ A row's code part is the branch and how its commit compares with the
+      host's: `2 commits ahead`, `1 commit behind`, `2 ahead, 1 behind` as the core counted them
+      with Git (2026-10-15), `different commit` when it could not count them (a commit this
+      device's repository does not hold, unrelated histories, no linked checkout), `same as host`;
+      the host's own row has none. The commit hash stays in the row's tooltip.
     - _Reconnect._ Also an accent-tinted button beside the trigger while the link is paused or the
       person left, because it is the one action that needs a quick click. Leave only lives in the
       popover.
