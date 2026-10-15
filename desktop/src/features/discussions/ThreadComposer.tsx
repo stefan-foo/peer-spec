@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { InlineNotice } from "../../components";
-import type { Draft, SubmitReceipt } from "../../generated/bindings";
+import type { Draft, Message, SubmitReceipt } from "../../generated/bindings";
 import { describeFailure } from "../../ipc/host";
 import { Composer, type ComposerPresentation } from "../composer/Composer";
 import { useDiscussionScope, useOwnerDrafts } from "./DiscussionsContext";
@@ -15,11 +15,14 @@ export function ThreadComposer({
   conversationId,
   presentation,
   onPosted,
+  transcript,
 }: {
   conversationId: string;
   presentation: ComposerPresentation;
   /** Called once the core recorded a message; the thread reads the discussion again. */
   onPosted: (receipt: SubmitReceipt) => void;
+  /** The discussion's messages as the thread loaded them (`undefined` until loaded), for the agent tag (SPEC-018 §4.1). */
+  transcript: ReadonlyArray<Message> | undefined;
 }) {
   const drafts = useOwnerDrafts();
   const { canComment } = useDiscussionScope();
@@ -67,5 +70,7 @@ export function ThreadComposer({
       </div>
     );
   }
-  return <Composer draft={reply.draft} presentation={presentation} onPosted={onPosted} />;
+  return (
+    <Composer draft={reply.draft} presentation={presentation} onPosted={onPosted} transcript={transcript} />
+  );
 }

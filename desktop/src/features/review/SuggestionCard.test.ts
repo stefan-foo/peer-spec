@@ -4,11 +4,69 @@ import { describe, expect, it, vi } from "vitest";
 
 import { EntityCache } from "../../app/entityCache";
 import { click, mount, query } from "../../components/mountForTest";
+import type { ProposalDiffRow } from "../../generated/bindings";
 import { passageId } from "./inlineReviewModel";
 import { ReviewNavigationProvider, useReviewNavigation } from "./ReviewNavigation";
 import { reviewPresentation, reviewRow } from "./reviewFixtures";
 import { ReviewStore } from "./reviewStore";
 import { SuggestionCard } from "./SuggestionCard";
+
+function buttonNamed(container: HTMLElement, name: string): HTMLElement {
+  const button = Array.from(container.querySelectorAll("button")).find(
+    (candidate) => candidate.textContent.trim() === name,
+  );
+  if (button === undefined) throw new Error(`No button named ${name}`);
+  return button;
+}
+
+function card(options: { canDecide: boolean; rows?: ProposalDiffRow[] }) {
+  const presentation = reviewPresentation();
+  const block = presentation.detail.files[0]?.blocks[0];
+  if (block !== undefined) block.rows = options.rows ?? [];
+  const review = new ReviewStore(new EntityCache()).of("c1");
+  const view = { ...review.getSnapshot(), presentations: new Map([["p1", presentation]]) };
+  vi.spyOn(review, "want").mockImplementation(() => undefined);
+  const decide = vi.spyOn(review, "decide").mockResolvedValue(true);
+  const mounted = mount(
+    h(SuggestionCard, {
+      row: reviewRow(presentation),
+      view,
+      review,
+      resolution: null,
+      canDecide: options.canDecide,
+      onFullReview: vi.fn(),
+    }),
+  );
+  return { mounted, decide, presentation };
+}
+
+describe("the change card of an Edit answer", () => {
+  const rows: ProposalDiffRow[] = [
+    { kind: "Removed", source: "Old", before_line_number: 1, after_line_number: null, line_ending: "Lf" },
+    { kind: "Added", source: "New", before_line_number: null, after_line_number: 1, line_ending: "Lf" },
+  ];
+
+  it("accepts and rejects through the review decisions (SCN-359)", () => {
+    const { mounted, decide, presentation } = card({ canDecide: true, rows });
+    expect(mounted.container.textContent).toContain("+1 −1");
+    expect(mounted.container.querySelectorAll(".proposal-diff-row")).toHaveLength(2);
+    click(buttonNamed(mounted.container, "Accept"));
+    expect(decide).toHaveBeenLastCalledWith(presentation, { kind: "acceptAll" });
+    click(buttonNamed(mounted.container, "Reject"));
+    expect(decide).toHaveBeenLastCalledWith(presentation, { kind: "reject" });
+    mounted.unmount();
+  });
+
+  it("shows a Commenter the card without Accept or Reject (SCN-360)", () => {
+    const { mounted } = card({ canDecide: false, rows });
+    expect(mounted.container.textContent).toContain("requirements.md");
+    expect(mounted.container.querySelectorAll(".proposal-diff-row")).toHaveLength(2);
+    expect(mounted.container.textContent).toContain("Open in review");
+    expect(mounted.container.textContent).not.toContain("Accept");
+    expect(mounted.container.textContent).not.toContain("Reject");
+    mounted.unmount();
+  });
+});
 
 describe("suggestion publication record", () => {
   it("opens the document even without a mounted reader and retains exact-source review", () => {
@@ -26,21 +84,22 @@ describe("suggestion publication record", () => {
         view,
         review,
         resolution: null,
+        canDecide: true,
         onFullReview,
       });
     }
     const mounted = mount(
       h(ReviewNavigationProvider, { openDocument, openDiscussion: vi.fn(), children: h(Record) }),
     );
-    expect(mounted.container.textContent).toContain("Suggested 1 change in 1 file");
-    click(query(mounted.container, ".proposal-record button:first-of-type"));
+    expect(mounted.container.textContent).toContain("requirements.md");
+    click(buttonNamed(mounted.container, "Show in document"));
     expect(openDocument).toHaveBeenCalledWith("spec", "requirements.md");
     expect(revealId).toBe(passageId("p1", "requirements.md", "block-2"));
-    click(query(mounted.container, ".proposal-record button:last-child"));
+    click(buttonNamed(mounted.container, "Open in review"));
     expect(onFullReview).toHaveBeenCalledWith("p1");
     mounted.rerender(h(ReviewNavigationProvider, { openDiscussion: vi.fn(), children: h(Record) }));
     expect(mounted.container.textContent).not.toContain("Show in document");
-    expect(query(mounted.container, "section").textContent).toContain("Review exact source");
+    expect(query(mounted.container, "section").textContent).toContain("Open in review");
     mounted.unmount();
     want.mockRestore();
   });

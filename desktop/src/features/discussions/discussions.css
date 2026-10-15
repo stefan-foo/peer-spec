@@ -447,6 +447,34 @@
   min-width: 0;
 }
 
+/* The people who have written in a shared discussion; overlapping initials in their colours (REQ-113.5). */
+.thread-participants {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+}
+
+.thread-participant {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 22px;
+  height: 22px;
+  font-size: var(--font-size-mini);
+  font-weight: var(--font-weight-semibold);
+  line-height: 1;
+  color: var(--person-on);
+  background: var(--person);
+  border-radius: var(--radius-round);
+  box-shadow: 0 0 0 2px var(--color-content);
+}
+
+.thread-participant + .thread-participant {
+  margin-inline-start: -6px;
+}
+
 .discussion-title {
   min-width: 0;
   margin: 0;

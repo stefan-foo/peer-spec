@@ -11,6 +11,7 @@ import {
   rowLocation,
   rowPlace,
   rowStatus,
+  transcriptParticipants,
   unattachedReasonText,
 } from "./discussionModel";
 
@@ -164,11 +165,9 @@ describe("who a message is from", () => {
 
   it("names the own agent Agent and another person's agent with its owner, never the provider", () => {
     expect(codex(me)).toBe("Agent");
-    expect(codex(anna)).toBe("Agent · Anna's agent");
+    expect(codex(anna)).toBe("Anna's agent");
     expect(authorLabel({ Provider: { provider: "claude", model: "sonnet" } }, me)).toBe("Agent");
-    expect(authorLabel({ Provider: { provider: "claude", model: "sonnet" } }, anna)).toBe(
-      "Agent · Anna's agent",
-    );
+    expect(authorLabel({ Provider: { provider: "claude", model: "sonnet" } }, anna)).toBe("Anna's agent");
   });
 
   it("shows another person's message in a preview with their name and the own message as written", () => {
@@ -176,6 +175,21 @@ describe("who a message is from", () => {
     expect(previewLine({ author: "LocalHuman", person: anna, text: "Thanks" })).toBe("Anna: Thanks");
     expect(
       previewLine({ author: { Provider: { provider: "codex", model: "gpt" } }, person: anna, text: "Done" }),
-    ).toBe("Agent · Anna's agent: Done");
+    ).toBe("Anna's agent: Done");
+  });
+});
+
+describe("transcriptParticipants", () => {
+  it("lists each person once in order of first appearance, counting a person and their agent together", () => {
+    const me = { id: "self", label: "", is_self: true };
+    const jana = { id: "p-jana", label: "Jana", is_self: false };
+    expect(
+      transcriptParticipants([{ person: jana }, { person: me }, { person: jana }, { person: me }]).map(
+        ({ person, name }) => [person.id, name],
+      ),
+    ).toEqual([
+      ["p-jana", "Jana"],
+      ["self", "You"],
+    ]);
   });
 });

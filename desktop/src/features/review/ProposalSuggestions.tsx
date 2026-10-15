@@ -19,6 +19,7 @@ export function useTranscriptSuggestions(
   messages: readonly Message[],
   presentation: "pane" | "page",
   resolution: SuggestionResolution | null,
+  canDecide: boolean,
 ) {
   const state = useDiscussionReview(conversationId);
   const { review } = state;
@@ -52,6 +53,7 @@ export function useTranscriptSuggestions(
                   view={state}
                   review={review}
                   resolution={resolution}
+                  canDecide={canDecide}
                   onFullReview={setReviewing}
                 />
               </MeasuredSuggestion>
@@ -80,6 +82,7 @@ export function useTranscriptSuggestions(
               view={state}
               review={review}
               resolution={resolution}
+              canDecide={canDecide}
               onFullReview={setReviewing}
             />
           ))}
