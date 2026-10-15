@@ -1492,7 +1492,11 @@ fn composer_choices_follow_drafts_and_posted_discussions_across_restart() {
     assert_eq!(app.read_draft(&first.id).unwrap().revision, first.revision);
     assert_eq!(
         app.read_draft(&second.id).unwrap().composer_preferences,
-        ComposerPreferences::default()
+        // An unshared specification's new message starts with the agent tagged (SPEC-018 REQ-114.4).
+        ComposerPreferences {
+            mode: DiscussionComposerMode::Ask,
+            ..ComposerPreferences::default()
+        }
     );
     let first = app
         .save_draft(&first.id, first.revision, "Thread", "Comment")

@@ -48,8 +48,18 @@ const comment = {
   author: "LocalHuman",
   person: { id: "self", label: "", is_self: true, pin: null },
   sync: "Committed",
+  addressed: null,
   recorded_at: "2026-10-06T10:00:00Z",
 } satisfies Message;
+
+/** Your agent's token as the core encodes it. */
+const ownAgentPin = "a".repeat(64);
+const ownAgentToken = {
+  source: `[@agent](peer-agent:${ownAgentPin})`,
+  label: "@agent",
+  kind: "agent",
+  pin: ownAgentPin,
+} as const;
 
 const admittedRun = { run_id: "ignored", status: "Preparing" } as AgentRun;
 
@@ -94,6 +104,8 @@ function fakeApi() {
     },
     stopAgent: never,
     locateSkillMentions: () => Promise.resolve([]),
+    locatePeerTokens: () => Promise.resolve([]),
+    encodePeerToken: () => Promise.resolve(ownAgentToken),
     validateSkillMentions: never,
     refinePrompt: never,
     cancelOperation: never,
@@ -382,33 +394,6 @@ describe("the agent tag", () => {
     return { session, submitted, bodies };
   }
 
-  it("starts a new message in a spec that is not shared tagged with Ask, and sends it as Ask (SCN-343)", async () => {
-    const fresh: Draft = {
-      ...draft,
-      conversation_id: null,
-      composer_preferences: { mode: "comment", model: null },
-    };
-    const { session, submitted } = await postingSession(fresh);
-    session.startWithDefault("solo");
-    expect(session.tag).toEqual({ tagged: true, action: "ask" });
-    session.setProjection({ text: "What changed?", mentions: [] });
-    await session.submit();
-    expect(submitted[0]).toMatchObject({ mode: "Ask" });
-  });
-
-  it("leaves a new message in a shared discussion untagged, and applies the default once", async () => {
-    const fresh: Draft = {
-      ...draft,
-      conversation_id: null,
-      composer_preferences: { mode: "comment", model: null },
-    };
-    const { session } = await postingSession(fresh);
-    session.startWithDefault("shared");
-    expect(session.tag.tagged).toBe(false);
-    session.startWithDefault("solo");
-    expect(session.tag.tagged).toBe(false);
-  });
-
   it("keeps the tag on for the follow-up and sends a removed tag as a plain message (SCN-344)", async () => {
     const { session, submitted } = await postingSession();
     session.setProjection({ text: "Why?", mentions: [] });
@@ -425,6 +410,9 @@ describe("the agent tag", () => {
 
   it("turns a typed /edit into an Edit turn whose text starts with the agent token (SCN-345)", async () => {
     const { session, submitted } = await postingSession();
+    // The first `/` reads your agent's token, ready before the command is typed out.
+    session.setProjection({ text: "/", mentions: [] });
+    await new Promise((resolve) => setTimeout(resolve, 0));
     session.setProjection({ text: "/edit ", mentions: [] });
     session.setProjection(
       editProjection(session.getProjection(), `${session.getProjection().text}tighten REQ-012`),
@@ -435,12 +423,24 @@ describe("the agent tag", () => {
     expect(session.getSnapshot().draft.body).toBe("");
   });
 
+  it("turns the tag off when the agent token is deleted from the text (SCN-367)", async () => {
+    const { session } = await postingSession();
+    session.setProjection({ text: "@", mentions: [] });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    session.setProjection(editProjection(session.getProjection(), "@agent "));
+    expect(session.getProjection().mentions).toHaveLength(1);
+    expect(session.tag.tagged).toBe(true);
+    session.setProjection(editProjection(session.getProjection(), "@agen", 5));
+    expect(session.getProjection().text).toBe("");
+    expect(session.tag.tagged).toBe(false);
+  });
+
   it("leads the message that brings your agent in with its token, once (SCN-369)", async () => {
     const { session, bodies } = await postingSession();
     session.setProjection({ text: "What changed?", mentions: [] });
     await session.submit("default", true);
     session.setProjection({ text: "And then?", mentions: [] });
     await session.submit("default", false);
-    expect(bodies).toEqual(["[@agent](peer-agent:self) What changed?", "And then?"]);
+    expect(bodies).toEqual([`${ownAgentToken.source} What changed?`, "And then?"]);
   });
 });

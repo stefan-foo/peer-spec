@@ -1111,6 +1111,10 @@
     "document": {
       "attribute": "data-ps-doc",
       "fragmentAttribute": "data-ps-doc-fragment"
+    },
+    "peerToken": {
+      "attribute": "data-ps-peer",
+      "pinAttribute": "data-ps-peer-pin"
     }
   }
 }

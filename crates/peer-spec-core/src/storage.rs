@@ -121,6 +121,12 @@ const UPGRADES: &[Upgrade] = &[
         apply: crate::agent::workspace::upgrade_to_28,
         rebuilds_tables: true,
     },
+    // The agent a message was sent to (SPEC-018 T6): nullable columns of `messages`, backfilled
+    // from run evidence; a referencing column with a NULL default needs no rebuild.
+    Upgrade {
+        apply: crate::conversations::upgrade_to_29,
+        rebuilds_tables: false,
+    },
 ];
 /// The schema this build writes. A store above it is refused as newer, unmodified.
 pub(crate) const SCHEMA_VERSION: i64 = BASELINE_VERSION + UPGRADES.len() as i64;

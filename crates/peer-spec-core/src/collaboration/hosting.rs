@@ -254,6 +254,11 @@ impl Shares {
         }
     }
 
+    /// Whether this device hosts `specification_id` now.
+    pub(crate) fn hosts_now(&self, specification_id: &str) -> bool {
+        self.live(specification_id).is_some()
+    }
+
     fn live(&self, specification_id: &str) -> Option<Arc<ActiveShare>> {
         let mut active = lock(&self.active);
         match active.get(specification_id) {

@@ -17,6 +17,7 @@ const message = (id: string, ordinal: number, html: string, human = false): Mess
   author: human ? "LocalHuman" : { Provider: { provider: "codex", model: "gpt" } },
   person: { id: "self", label: "", is_self: true, pin: null },
   sync: "Committed",
+  addressed: null,
   recorded_at: "2026-10-13T10:00:00Z",
 });
 

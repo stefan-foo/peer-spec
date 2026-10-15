@@ -1,12 +1,5 @@
 import { type Addressed, addressEdit, leadWithAgentToken } from "./agentAddressing";
-import {
-  type AgentAction,
-  type AgentTag,
-  type ComposerAudience,
-  defaultMode,
-  modeOfTag,
-  tagOfMode,
-} from "./agentTag";
+import { type AgentAction, type AgentTag, modeOfTag, tagOfMode } from "./agentTag";
 import type {
   AgentActionIntent,
   AgentChoice,
@@ -17,13 +10,16 @@ import type {
   DiscussionComposerMode,
   DiscussionOwner,
   Draft,
+  EncodedPeerToken,
   FollowUp,
   FollowUpMode,
   FollowUpReceipt,
   FollowUpRequest,
   InlineChatDefaults,
+  LocatedPeerToken,
   LocatedSkillMention,
   Message,
+  PeerTokenKind,
   SubmitMode,
   SubmitReceipt,
   SubmitRequest,
@@ -31,6 +27,7 @@ import type {
 import { describeFailure, failureCode } from "../../ipc/host";
 import { canResumeConversation, resumeIntent, steersTurn } from "./composerAdvice";
 import { type Projection, joinProjections, projectBody, sourceOf } from "./mentionProjection";
+import { mayHoldPeerToken } from "./peerTokens";
 import { submissionDigest } from "./submissionDigest";
 import {
   type SubmissionApi,
@@ -78,6 +75,8 @@ export interface ComposerApi extends SubmissionApi {
   findAgentRun: (runId: string) => Promise<AgentRun | null>;
   stopAgent: (runId: string) => Promise<unknown>;
   locateSkillMentions: (body: string) => Promise<LocatedSkillMention[]>;
+  locatePeerTokens: (body: string) => Promise<LocatedPeerToken[]>;
+  encodePeerToken: (kind: PeerTokenKind, personId: string) => Promise<EncodedPeerToken>;
   validateSkillMentions: (operationId: string, owner: DiscussionOwner, body: string) => Promise<unknown>;
   refinePrompt: (operationId: string, owner: DiscussionOwner, draft: string) => Promise<string>;
   cancelOperation: (operationId: string) => Promise<unknown>;
@@ -197,7 +196,7 @@ interface FrozenSubmission {
 }
 
 /** What the core submits for a stored mode: a plain message is a Post, Ask an Ask, Edit an Agent request. */
-export function submitModeOf(mode: DiscussionComposerMode): SubmitMode {
+function submitModeOf(mode: DiscussionComposerMode): SubmitMode {
   switch (mode) {
     case "comment":
       return "Post";
@@ -260,8 +259,13 @@ export class ComposerSession {
   /** Counts edits, so a refinement of older text is never applied over newer text. */
   private edits = 0;
 
-  /** The box's default was considered (`startWithDefault`). */
-  private defaulted = false;
+  /**
+   * Your agent's token as the core encoded it; `null` until first needed (encoding it creates your
+   * device key, so it is read only once the person starts addressing by `@` or `/`, or a send
+   * leads with it).
+   */
+  private agentToken: EncodedPeerToken | null = null;
+  private agentTokenRead: Promise<void> | null = null;
   private posted: ((receipt: SubmitReceipt) => void) | null = null;
   private repairTitle: string | null = null;
 
@@ -326,16 +330,18 @@ export class ComposerSession {
   /** The text as shown, for the text input that edits it. */
   readonly getProjection = (): Projection => this.current.projection;
 
-  /** Shows the saved text with its skill mentions, which only the core's codec can find. */
+  /** Shows the saved text with its skill mentions and agent and person tokens, which only the core's codecs can find. */
   async load(): Promise<void> {
     const body = this.current.draft.body;
     let located: LocatedSkillMention[] = [];
+    let peers: LocatedPeerToken[] = [];
     let failure: string | null = null;
     if (body.trim() !== "") {
       try {
         located = await this.deps.api.locateSkillMentions(body);
+        if (mayHoldPeerToken(body)) peers = await this.deps.api.locatePeerTokens(body);
       } catch (error: unknown) {
-        failure = `The draft’s skill selections could not be read: ${describeFailure(error)} They are shown as text.`;
+        failure = `The draft’s skill selections and tags could not be read: ${describeFailure(error)} They are shown as text.`;
       }
     }
     if (this.current.loaded) return;
@@ -344,7 +350,7 @@ export class ComposerSession {
       loaded: true,
       failure,
       // Text typed before the mentions were located stays as it is.
-      ...(typed ? {} : { projection: projectBody(body, located) }),
+      ...(typed ? {} : { projection: projectBody(body, located, peers) }),
     });
     this.requestState();
   }
@@ -357,6 +363,7 @@ export class ComposerSession {
    */
   setProjection(projection: Projection): boolean {
     if (this.current.posting || projection === this.current.projection) return false;
+    const previous = this.addressed(this.current.projection);
     this.edits += 1;
     this.cancelRunningRefinement();
     this.patch({
@@ -366,10 +373,33 @@ export class ComposerSession {
     });
     this.scheduleSave();
     // Typed `@agent`, `/ask` and `/edit` and a deleted agent token change the tag (SPEC-018 §4.1).
-    const addressed = addressEdit({ projection: this.current.projection, tag: this.tag }, projection);
+    const addressed = addressEdit(previous, projection);
     if (addressed.projection !== this.current.projection) this.patch({ projection: addressed.projection });
     this.applyTag(addressed.tag);
+    if (this.agentToken === null && (projection.text.includes("@") || projection.text.startsWith("/"))) {
+      void this.readAgentToken().then(() => {
+        // What was typed while the token was read (a whole `@agent` or `/edit `) becomes it now.
+        const current = this.current.projection;
+        if (this.agentToken !== null && !this.current.posting) {
+          this.address(() => addressEdit(this.addressed(current), current));
+        }
+      });
+    }
     return true;
+  }
+
+  /** Reads your agent's token from the core once; a failure is shown and the next need tries again. */
+  private readAgentToken(): Promise<void> {
+    this.agentTokenRead ??= this.deps.api.encodePeerToken("agent", "self").then(
+      (token) => {
+        this.agentToken = token;
+      },
+      (error: unknown) => {
+        this.agentTokenRead = null;
+        this.patch({ failure: `Your agent can’t be tagged in the text: ${describeFailure(error)}` });
+      },
+    );
+    return this.agentTokenRead;
   }
 
   /** The draft's agent tag, as its mode stores it. */
@@ -385,34 +415,27 @@ export class ComposerSession {
   address(change: (state: Addressed) => Addressed): boolean {
     if (this.current.posting || this.current.submissionPending) return false;
     const before = this.current.projection;
-    const next = change({ projection: before, tag: this.tag });
-    if (next.projection !== before) {
-      this.edits += 1;
-      this.cancelRunningRefinement();
-      this.patch({ projection: next.projection, refinement: { kind: "idle" } });
-      this.scheduleSave();
-    }
+    const next = change(this.addressed(before));
+    if (next.projection !== before) this.replaceProjection(next.projection);
     this.applyTag(next.tag);
     return true;
+  }
+
+  private addressed(projection: Projection): Addressed {
+    return { projection, tag: this.tag, agentToken: this.agentToken };
+  }
+
+  /** Shows `projection` in place of the text: an edit that cancels a refinement of older text and is saved. */
+  private replaceProjection(projection: Projection): void {
+    this.edits += 1;
+    this.cancelRunningRefinement();
+    this.patch({ projection, refinement: { kind: "idle" } });
+    this.scheduleSave();
   }
 
   /** Remembers that the tag was confirmed with the transcript at `ordinal`, which clears its dimming. */
   acknowledgeTag(ordinal: number | null): void {
     if (ordinal !== this.current.tagAcknowledged) this.patch({ tagAcknowledged: ordinal });
-  }
-
-  /**
-   * Gives a new, empty, unposted draft, once, the box's default for its audience (REQ-114.4): your agent
-   * tagged with Ask, except in a shared discussion. A draft holding text, a posted discussion's
-   * reply and a stored choice other than the core's initial `comment` keep what they have.
-   */
-  startWithDefault(audience: ComposerAudience): void {
-    const { loaded, draft, projection, mode } = this.current;
-    if (!loaded || this.defaulted) return;
-    // Once per session: a tag the person removes afterwards stays removed.
-    this.defaulted = true;
-    if (draft.conversation_id !== null || projection.text !== "" || mode !== "comment") return;
-    this.setMode(defaultMode(audience));
   }
 
   private applyTag(tag: AgentTag): void {
@@ -426,15 +449,14 @@ export class ComposerSession {
    * show as names again. Ignored while a message is being posted.
    */
   async restoreQueued(instruction: string): Promise<void> {
-    const restored = projectBody(instruction, await this.locateOrNone(instruction));
+    const restored = await this.projectSource(instruction);
     const current = this.current.projection;
     this.setProjection(current.text.trim() === "" ? restored : joinProjections(restored, "\n\n", current));
   }
 
   setMode(mode: DiscussionComposerMode): void {
     if (this.current.posting || this.current.submissionPending || mode === this.current.mode) return;
-    const action = tagOfMode(mode, this.current.untaggedAction).action;
-    this.patch({ mode, untaggedAction: action });
+    this.patch({ mode });
     this.scheduleSave();
     this.requestState();
   }
@@ -629,16 +651,22 @@ export class ComposerSession {
    */
   async submit(kind: SendKind = "default", leadWithAgent = false): Promise<void> {
     if (this.submitting) return;
+    this.submitting = true;
     // The message that brings your agent into a shared discussion starts with its token (REQ-114.3c);
     // a retained submission is replayed as it was.
     if (leadWithAgent && this.frozen === null && !this.current.posting) {
-      const led = leadWithAgentToken(this.current.projection);
+      if (this.agentToken === null) await this.readAgentToken();
+      if (this.agentToken === null) {
+        // Not sent without the token; the failure to read it is shown.
+        this.submitting = false;
+        return;
+      }
+      const led = leadWithAgentToken(this.current.projection, this.agentToken);
       if (led !== this.current.projection) {
         this.edits += 1;
         this.patch({ projection: led });
       }
     }
-    this.submitting = true;
     this.cancelRunningRefinement();
     this.patch({ posting: true, failure: null, refinement: { kind: "idle" } });
     try {
@@ -839,9 +867,9 @@ export class ComposerSession {
   /** Shows a draft head that another editor of the same composer saved. */
   private async adoptHead(head: Draft): Promise<void> {
     this.repairTitle = null;
-    const located = await this.locateOrNone(head.body);
+    const projection = await this.projectSource(head.body);
     this.edits += 1;
-    this.patch({ draft: head, projection: projectBody(head.body, located), unsaved: false });
+    this.patch({ draft: head, projection, unsaved: false });
   }
 
   /** A committed submission: the cleared draft, then whoever shows the discussion refreshes it. */
@@ -998,12 +1026,15 @@ export class ComposerSession {
     this.deps.admitted?.(this.draftId, admitted);
   }
 
-  private async locateOrNone(body: string): Promise<LocatedSkillMention[]> {
-    if (body.trim() === "") return [];
+  /** Canonical text as shown, with the skill mentions and tokens the core finds in it; as text when it can't. */
+  private async projectSource(body: string): Promise<Projection> {
+    if (body.trim() === "") return projectBody(body, []);
     try {
-      return await this.deps.api.locateSkillMentions(body);
+      const located = await this.deps.api.locateSkillMentions(body);
+      const peers = mayHoldPeerToken(body) ? await this.deps.api.locatePeerTokens(body) : [];
+      return projectBody(body, located, peers);
     } catch {
-      return [];
+      return projectBody(body, []);
     }
   }
 
@@ -1024,12 +1055,12 @@ export class ComposerSession {
     this.deps.api.refinePrompt(operation, this.owner, text).then(
       async (refined) => {
         if (this.refinementOperation !== operation || this.edits !== edits) return;
-        const located = await this.locateOrNone(refined);
+        const shown = await this.projectSource(refined);
         if (this.refinementOperation !== operation || this.edits !== edits) return;
         this.refinementOperation = null;
         this.edits += 1;
         this.patch({
-          projection: projectBody(refined, located),
+          projection: shown,
           refinement: { kind: "done", original: projection },
         });
         this.scheduleSave();

@@ -1,9 +1,12 @@
 //! Saved Markdown presentation. Source bytes remain authoritative; HTML never grants file authority.
+use crate::collaboration::identity::KeyPin;
 use crate::heading_anchor::{self, HeadingAnchor};
+use crate::peer_tokens::{PeerTokenKind, PeerTokenReader};
 use crate::platform::NameCase;
 use crate::renderer_protocol::{
     ASSET_ATTRIBUTE, ASSET_REVISION_ATTRIBUTE, ASSET_SPECIFICATION_ATTRIBUTE, CITATION_ATTRIBUTE,
-    CITATION_LINE_ATTRIBUTE, DOCUMENT_ATTRIBUTE, DOCUMENT_FRAGMENT_ATTRIBUTE,
+    CITATION_LINE_ATTRIBUTE, DOCUMENT_ATTRIBUTE, DOCUMENT_FRAGMENT_ATTRIBUTE, PEER_TOKEN_ATTRIBUTE,
+    PEER_TOKEN_PIN_ATTRIBUTE,
 };
 use crate::spec_path::SpecPath;
 use crate::{Cancellation, domain::*, files};
@@ -13,70 +16,146 @@ use std::fs::File;
 
 mod selection;
 
-/// Formats messages and inert file citations without reading files or granting asset access.
+/// The Markdown extensions of messages; the token codec (`peer_tokens`) parses with the same ones.
+pub(crate) const MESSAGE_MARKDOWN: Options = Options::ENABLE_TABLES
+    .union(Options::ENABLE_STRIKETHROUGH)
+    .union(Options::ENABLE_TASKLISTS);
+
+/// Formats Markdown that is not a discussion message (proposed specification files) with inert
+/// file citations, without reading files or granting asset access. A token link there is plain
+/// text, like any other link that is not a citation.
 ///
 /// A citation is emitted as `<a data-ps-citation="<path>" data-ps-citation-line="<line>">`; the
 /// host maps it to a URL (see [`crate::renderer_protocol`]).
 pub(crate) fn render_message(source: &str) -> String {
-    let options =
-        Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
+    render(source, None)
+}
+
+/// [`render_message`] for a discussion message read on this device: each agent or person token
+/// (`peer_tokens`) outside code and quotes becomes
+/// `<span class="peer-token" data-ps-peer="agent|person" data-ps-peer-pin="<pin>">` holding its
+/// label for this reader; a token that names the reader as a person also has the class
+/// `is-reader`.
+pub(crate) fn render_discussion_message(source: &str, tokens: &PeerTokenReader) -> String {
+    render(source, Some(tokens))
+}
+
+fn render(source: &str, tokens: Option<&PeerTokenReader>) -> String {
     let mut literal_depth = 0;
+    let mut quoted = 0usize;
     let mut wrappers = Vec::new();
-    let events = Parser::new_ext(source, options).map(|event| match event {
-        Event::Html(raw) | Event::InlineHtml(raw) => Event::Text(raw),
-        Event::Start(Tag::CodeBlock(_)) => {
-            literal_depth += 1;
-            event
+    // Inside a token: its words are replaced by the reader's label.
+    let mut in_token = false;
+    let parser = Parser::new_ext(source, MESSAGE_MARKDOWN).into_offset_iter();
+    let events = parser.map(|(event, range)| {
+        if in_token {
+            if matches!(event, Event::End(TagEnd::Link)) {
+                in_token = false;
+                return Event::Html("</span>".into());
+            }
+            return Event::Html(CowStr::Borrowed(""));
         }
-        Event::End(TagEnd::CodeBlock) => {
-            literal_depth -= 1;
-            event
+        if let Event::Start(Tag::Link { dest_url, .. }) = &event
+            && literal_depth == 0
+            && quoted == 0
+            && let Some(tokens) = tokens
+            && let Some((kind, pin)) = crate::peer_tokens::target(dest_url)
+        {
+            in_token = true;
+            return Event::Html(token_element(tokens, kind, &pin, &source[range]).into());
         }
-        Event::Start(Tag::Link { dest_url, .. }) => {
-            let attributes = (literal_depth == 0)
-                .then(|| {
-                    decode(&dest_url)
-                        .ok()
-                        .and_then(|url| citation_attributes(&url))
-                })
-                .flatten();
-            wrappers.push(attributes.is_some());
-            literal_depth += 1;
-            Event::Html(
-                attributes
-                    .map(|attributes| format!("<a {attributes}>"))
-                    .unwrap_or_else(|| "<span>".into())
+        match event {
+            Event::Html(raw) | Event::InlineHtml(raw) => Event::Text(raw),
+            Event::Start(Tag::BlockQuote(_)) => {
+                quoted += 1;
+                event
+            }
+            Event::End(TagEnd::BlockQuote(_)) => {
+                quoted = quoted.saturating_sub(1);
+                event
+            }
+            Event::Start(Tag::CodeBlock(_)) => {
+                literal_depth += 1;
+                event
+            }
+            Event::End(TagEnd::CodeBlock) => {
+                literal_depth -= 1;
+                event
+            }
+            Event::Start(Tag::Link { dest_url, .. }) => {
+                let attributes = (literal_depth == 0)
+                    .then(|| {
+                        decode(&dest_url)
+                            .ok()
+                            .and_then(|url| citation_attributes(&url))
+                    })
+                    .flatten();
+                wrappers.push(attributes.is_some());
+                literal_depth += 1;
+                Event::Html(
+                    attributes
+                        .map(|attributes| format!("<a {attributes}>"))
+                        .unwrap_or_else(|| "<span>".into())
+                        .into(),
+                )
+            }
+            Event::Start(Tag::Image { .. }) => {
+                wrappers.push(false);
+                literal_depth += 1;
+                Event::Html("<span>".into())
+            }
+            Event::End(TagEnd::Link) | Event::End(TagEnd::Image) => {
+                literal_depth -= 1;
+                Event::Html(
+                    if wrappers.pop() == Some(true) {
+                        "</a>"
+                    } else {
+                        "</span>"
+                    }
                     .into(),
-            )
+                )
+            }
+            Event::Text(text) if literal_depth == 0 => Event::Html(link_citations(&text).into()),
+            Event::Code(text) if literal_depth == 0 => {
+                let body = citation_attributes(&text)
+                    .map(|attributes| format!("<a {attributes}>{}</a>", escape(&text)))
+                    .unwrap_or_else(|| escape(&text));
+                Event::Html(format!("<code>{body}</code>").into())
+            }
+            other => other,
         }
-        Event::Start(Tag::Image { .. }) => {
-            wrappers.push(false);
-            literal_depth += 1;
-            Event::Html("<span>".into())
-        }
-        Event::End(TagEnd::Link) | Event::End(TagEnd::Image) => {
-            literal_depth -= 1;
-            Event::Html(
-                if wrappers.pop() == Some(true) {
-                    "</a>"
-                } else {
-                    "</span>"
-                }
-                .into(),
-            )
-        }
-        Event::Text(text) if literal_depth == 0 => Event::Html(link_citations(&text).into()),
-        Event::Code(text) if literal_depth == 0 => {
-            let body = citation_attributes(&text)
-                .map(|attributes| format!("<a {attributes}>{}</a>", escape(&text)))
-                .unwrap_or_else(|| escape(&text));
-            Event::Html(format!("<code>{body}</code>").into())
-        }
-        other => other,
     });
     let mut html = String::new();
     html::push_html(&mut html, events);
     html
+}
+
+/// The opening element of a token and its label for this reader; `link` is the token's source.
+fn token_element(
+    tokens: &PeerTokenReader,
+    kind: PeerTokenKind,
+    pin: &KeyPin,
+    link: &str,
+) -> String {
+    // The words of an inline link `[words](destination)`; another link form has none.
+    let words = link
+        .strip_prefix('[')
+        .and_then(|rest| rest.rfind("](").map(|end| &rest[..end]))
+        .unwrap_or("");
+    let shown = tokens.presentation(kind, pin, words);
+    let class = if shown.names_reader {
+        "peer-token is-reader"
+    } else {
+        "peer-token"
+    };
+    let kind = match kind {
+        PeerTokenKind::Agent => "agent",
+        PeerTokenKind::Person => "person",
+    };
+    format!(
+        "<span class=\"{class}\" {PEER_TOKEN_ATTRIBUTE}=\"{kind}\" {PEER_TOKEN_PIN_ATTRIBUTE}=\"{pin}\">{}",
+        escape(&shown.label)
+    )
 }
 
 /// The scheme-neutral attributes of a citation: its raw path and first line.

@@ -83,6 +83,7 @@ const comment: Message = {
   author: "LocalHuman",
   person: { id: "self", label: "", is_self: true, pin: null },
   sync: "Committed",
+  addressed: null,
   recorded_at: "2026-10-06T10:00:00Z",
 };
 

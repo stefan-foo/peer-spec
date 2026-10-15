@@ -51,10 +51,8 @@ import { ThreadParticipants } from "./ThreadParticipants";
 import { transcriptMarkup, unsentMessages } from "./transcriptMarkup";
 import { useReadAcknowledgement } from "./useReadAcknowledgement";
 import { useTranscript } from "./useTranscript";
-import type { AddressedMessages } from "../composer/agentTag";
 import { useTranscriptWork } from "./useTranscriptWork";
 
-const noAddressedMessages: AddressedMessages = new Map();
 /** The part of an original revision digest the native app shows. */
 const shownRevisionCharacters = 8;
 
@@ -258,8 +256,6 @@ export function DiscussionThread({
         : {
             document: transcriptKey(selectedId),
             markup: transcriptMarkup(messages, new Date(day), workLines, proposals.messageSpans, sharedPins, {
-              // The core does not report which messages went to an agent yet (SPEC-018 §4.4).
-              addressed: noAddressedMessages,
               waiting: waiting === null ? null : { elapsed: waiting.elapsed },
             }),
           },
@@ -706,6 +702,7 @@ export function DiscussionThread({
         presentation={presentation}
         onPosted={state.reload}
         transcript={messages}
+        sharing={sharing}
       />
       {editing && editable !== undefined && (
         <EditMessageDialog

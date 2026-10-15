@@ -1,22 +1,28 @@
 import { describe, expect, it } from "vitest";
 
-import type { Message, PersonRef } from "../../generated/bindings";
+import type { Message, MessageAddressed, PersonRef } from "../../generated/bindings";
 import {
   type AgentTag,
   bringsAgentIn,
-  defaultMode,
   isTagStale,
   modeOfTag,
   sendLabel,
   tagOfMode,
   transcriptEvidence,
 } from "./agentTag";
-import { submitModeOf } from "./composerSession";
 
 const self: PersonRef = { id: "self", label: "", is_self: true, pin: null };
-const jana = { id: "p-jana", label: "Jana", is_self: false, pin: "pin-p-jana" };
+const jana = { id: "p-jana", label: "Jana", is_self: false, pin: "b".repeat(64) };
+/** The core's mark on your message to your agent. */
+const toOwnAgent: MessageAddressed = { action: "ask", agent_owner: self };
 
-function message(ordinal: number, person: PersonRef, body: string, agent = false): Message {
+function message(
+  ordinal: number,
+  person: PersonRef,
+  body: string,
+  agent = false,
+  addressed: MessageAddressed | null = null,
+): Message {
   return {
     id: `m${String(ordinal)}`,
     conversation_id: "c1",
@@ -28,6 +34,7 @@ function message(ordinal: number, person: PersonRef, body: string, agent = false
     author: agent ? { Provider: { provider: "codex", model: "m" } } : "LocalHuman",
     person,
     sync: "Committed",
+    addressed,
     recorded_at: "2026-10-15T10:00:00Z",
   };
 }
@@ -35,24 +42,16 @@ function message(ordinal: number, person: PersonRef, body: string, agent = false
 const askTag: AgentTag = { tagged: true, action: "ask" };
 
 describe("the stored mode and the submission (REQ-114.6)", () => {
-  it("maps plain, Ask and Edit to comment, ask and agent, and those to Post, Ask and Agent", () => {
-    const cases: Array<[AgentTag, string, string]> = [
-      [{ tagged: false, action: "edit" }, "comment", "Post"],
-      [askTag, "ask", "Ask"],
-      [{ tagged: true, action: "edit" }, "agent", "Agent"],
+  it("maps plain, Ask and Edit to comment, ask and agent", () => {
+    const cases: Array<[AgentTag, string]> = [
+      [{ tagged: false, action: "edit" }, "comment"],
+      [askTag, "ask"],
+      [{ tagged: true, action: "edit" }, "agent"],
     ];
-    for (const [tag, mode, submitted] of cases) {
+    for (const [tag, mode] of cases) {
       expect(modeOfTag(tag)).toBe(mode);
-      expect(submitModeOf(modeOfTag(tag))).toBe(submitted);
       expect(tagOfMode(modeOfTag(tag), tag.action)).toEqual(tag);
     }
-  });
-});
-
-describe("defaults (SCN-343)", () => {
-  it("tags your agent with Ask alone and leaves a shared discussion untagged", () => {
-    expect(defaultMode("solo")).toBe("ask");
-    expect(defaultMode("shared")).toBe("comment");
   });
 });
 
@@ -73,10 +72,11 @@ describe("the dimmed tag (SCN-344)", () => {
     expect(isTagStale(askTag, "solo", evidence, null)).toBe(false);
   });
 
-  it("counts a message holding your agent's token as addressed", () => {
+  it("counts a message the core marks as sent to your agent as addressed", () => {
     const evidence = transcriptEvidence([
       message(1, jana, "Hi"),
-      message(2, self, "[@agent](peer-agent:self) check"),
+      message(2, self, "check", false, toOwnAgent),
+      message(3, self, "a plain note"),
     ]);
     expect(evidence.lastAddressed).toBe(2);
     expect(isTagStale(askTag, "shared", evidence, null)).toBe(false);
@@ -90,10 +90,7 @@ describe("first entry (SCN-369)", () => {
     expect(bringsAgentIn(askTag, "shared", fresh, true)).toBe(false);
     expect(bringsAgentIn(askTag, "solo", fresh, false)).toBe(false);
     expect(bringsAgentIn({ ...askTag, tagged: false }, "shared", fresh, false)).toBe(false);
-    const joined = transcriptEvidence([
-      message(1, jana, "Hi"),
-      message(2, self, "[@agent](peer-agent:self) look"),
-    ]);
+    const joined = transcriptEvidence([message(1, jana, "Hi"), message(2, self, "look", false, toOwnAgent)]);
     expect(bringsAgentIn(askTag, "shared", joined, false)).toBe(false);
   });
 });
