@@ -13,7 +13,7 @@ import {
 import { PeopleWithAccess, PendingRequests } from "./ShareSections";
 import { type InviteCopy, type ShareActions, useShareActions } from "./useShareActions";
 import { usePresence } from "./usePresence";
-import { useDisplayName, useSharing } from "./useSharing";
+import { useDisplayName, useOwnKeyPin, useSharing } from "./useSharing";
 
 import "./collaboration.css";
 
@@ -39,6 +39,7 @@ export function ShareDialog({
 }): ReactElement {
   const { sharing, reload } = useSharing(specification.id);
   const displayName = useDisplayName();
+  const ownPin = useOwnKeyPin(specification.id);
   const share = sharing?.share ?? null;
   const stage = shareStage(share);
   const actions = useShareActions(specification.id, reload);
@@ -73,6 +74,7 @@ export function ShareDialog({
             specificationId={specification.id}
             share={share}
             hostName={displayName.saved ?? "You"}
+            ownPin={ownPin}
             actions={actions}
             onClose={onClose}
           />
@@ -279,12 +281,15 @@ function ActiveShare({
   specificationId,
   share,
   hostName,
+  ownPin,
   actions,
   onClose,
 }: {
   specificationId: string;
   share: ShareStatus;
   hostName: string;
+  /** This device's key pin, which colours the owner's avatar. */
+  ownPin: string | null;
   actions: ShareActions;
   onClose: () => void;
 }): ReactElement {
@@ -301,6 +306,7 @@ function ActiveShare({
     <div className="share-active">
       <PeopleWithAccess
         hostName={hostName}
+        ownPin={ownPin}
         hostConnected
         people={share.people}
         presence={presence}

@@ -3,7 +3,13 @@ import { type ReactElement, useEffect, useRef, useState } from "react";
 import { Button, InfoButton, InlineNotice, PopUpButton } from "../../components";
 import type { MemberRole, PresenceStatus, SharePerson, ShareRequest } from "../../generated/bindings";
 import { Avatar } from "./Avatar";
-import { memberRoleOptions, nameConflictText, roleExplanation } from "./collaborationModel";
+import {
+  memberRoleOptions,
+  nameConflictText,
+  personAvatar,
+  roleExplanation,
+  selfAvatar,
+} from "./collaborationModel";
 import { defaultAdmitRole, requestAdmission, requestDetail } from "./joinRequestModel";
 import { presentPerson } from "./presenceModel";
 
@@ -13,6 +19,7 @@ import { presentPerson } from "./presenceModel";
  */
 export function PeopleWithAccess({
   hostName,
+  ownPin,
   hostConnected,
   people,
   presence,
@@ -21,6 +28,8 @@ export function PeopleWithAccess({
   onRemove,
 }: {
   hostName: string;
+  /** This device's key pin, which colours the owner's avatar. */
+  ownPin: string | null;
   hostConnected: boolean;
   people: ReadonlyArray<SharePerson>;
   presence: PresenceStatus | null;
@@ -36,16 +45,7 @@ export function PeopleWithAccess({
       </h3>
       <ul className="share-people">
         <li className="share-person">
-          <Avatar
-            entry={{
-              key: "self",
-              pin: null,
-              name: hostName,
-              isSelf: true,
-              connected: hostConnected,
-              openFile: null,
-            }}
-          />
+          <Avatar entry={selfAvatar(hostName, ownPin, hostConnected, null)} />
           <span className="share-person-name">
             {hostName}
             <span className="share-person-detail">You</span>
@@ -57,16 +57,7 @@ export function PeopleWithAccess({
           const connected = present !== null;
           return (
             <li key={person.pin} className="share-person" data-connected={connected || undefined}>
-              <Avatar
-                entry={{
-                  key: person.pin,
-                  pin: person.pin,
-                  name: person.label,
-                  isSelf: false,
-                  connected,
-                  openFile: present?.open_file ?? null,
-                }}
-              />
+              <Avatar entry={personAvatar(person, connected, present?.open_file ?? null)} />
               <span className="share-person-name">
                 {person.label}
                 <span className="share-person-detail">{connected ? "Connected" : "Not connected"}</span>
@@ -142,16 +133,7 @@ export function RequestRow({
   return (
     <li className="share-request">
       <div className="share-request-head">
-        <Avatar
-          entry={{
-            key: request.pin,
-            pin: request.pin,
-            name: request.label,
-            isSelf: false,
-            connected: false,
-            openFile: null,
-          }}
-        />
+        <Avatar entry={personAvatar(request, false, null)} />
         <span className="share-person-name">
           {request.label}
           <span className="share-person-detail" title={`Key ${request.fingerprint}`}>
