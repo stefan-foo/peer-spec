@@ -34,7 +34,11 @@ pub(crate) const ASSET_REVISION_ATTRIBUTE: &str = "data-ps-asset-revision";
 /// the heading anchor (`md-<slug>`). Renderer-internal `#anchor` links stay plain `href`s.
 pub(crate) const DOCUMENT_ATTRIBUTE: &str = "data-ps-doc";
 pub(crate) const DOCUMENT_FRAGMENT_ATTRIBUTE: &str = "data-ps-doc-fragment";
-/// File citation in a message: the cited path and its first line.
+/// Link to a web page or mail address outside the specification: the URL itself, which
+/// [`checked_external_url`] accepted. The host opens it in the system's default application.
+pub(crate) const EXTERNAL_ATTRIBUTE: &str = "data-ps-external";
+/// File citation in a message, or a document link to a file outside the specification: the
+/// cited path and its first line.
 pub(crate) const CITATION_ATTRIBUTE: &str = "data-ps-citation";
 pub(crate) const CITATION_LINE_ATTRIBUTE: &str = "data-ps-citation-line";
 /// Agent or person token in a message (SPEC-018 design §4.1): `agent` or `person`, and the key
@@ -44,6 +48,8 @@ pub(crate) const PEER_TOKEN_PIN_ATTRIBUTE: &str = "data-ps-peer-pin";
 
 /// Longest reference path (asset, document or citation) in bytes.
 pub(crate) const MAXIMUM_REFERENCE_PATH_BYTES: u64 = 4_096;
+/// Longest external link (web page or mail address) in bytes.
+pub(crate) const MAXIMUM_EXTERNAL_URL_BYTES: u64 = 2_048;
 /// Heading anchors (`crate::heading_anchor` owns the grammar): `h-<offset>` names a heading by
 /// the UTF-8 byte offset where it starts, `md-<slug>` by the slug of its title.
 pub(crate) const ANCHOR_OFFSET_PREFIX: &str = "h-";
@@ -127,6 +133,7 @@ const LIMITS: &[(&str, u64)] = &[
         "maximumDiscussionTitleBytes",
         MAXIMUM_DISCUSSION_TITLE_BYTES,
     ),
+    ("maximumExternalUrlBytes", MAXIMUM_EXTERNAL_URL_BYTES),
     ("maximumFindQueryBytes", MAXIMUM_FIND_QUERY_BYTES),
     ("maximumGeometryMagnitude", MAXIMUM_GEOMETRY_MAGNITUDE),
     ("maximumIdentifierBytes", MAXIMUM_IDENTIFIER_BYTES),
@@ -480,6 +487,23 @@ const MESSAGES: &[Message] = &[
         ],
     },
     Message {
+        name: "linkMenu",
+        purpose: "The user asked for the menu of a link (right click, context-menu key or Shift+F10): what the link opens (`kind` document, citation or external; `target` is the document or cited path, or the URL; `fragment` is a document link's heading anchor; `line` a citation's first line) and where, as fractions of the frame's viewport. The host shows the menu; the frame opens nothing. Posted by the Tauri host's shim only.",
+        fields: &[
+            GENERATION,
+            Field::new("kind", Kind::String).limited("maximumIdentifierBytes"),
+            Field::new("target", Kind::String).limited("maximumReferencePathBytes"),
+            Field::new("fragment", Kind::String)
+                .nullable()
+                .limited("maximumAnchorBytes"),
+            Field::new("line", Kind::Integer)
+                .nullable()
+                .limited("maximumCitationLine"),
+            Field::new("x", Kind::Fraction),
+            Field::new("y", Kind::Fraction),
+        ],
+    },
+    Message {
         name: "openDocumentLink",
         purpose: "The user followed a link to another document of the specification; the host opens it, never the frame.",
         fields: &[
@@ -488,6 +512,14 @@ const MESSAGES: &[Message] = &[
             Field::new("fragment", Kind::String)
                 .nullable()
                 .limited("maximumAnchorBytes"),
+        ],
+    },
+    Message {
+        name: "openExternalLink",
+        purpose: "The user followed a link to a web page or mail address; the host opens it in the system's default application after checking it again, never the frame. Posted by the Tauri host's shim only.",
+        fields: &[
+            GENERATION,
+            Field::new("url", Kind::String).limited("maximumExternalUrlBytes"),
         ],
     },
     Message {
@@ -971,6 +1003,9 @@ pub fn document() -> String {
                 "attribute": CITATION_ATTRIBUTE,
                 "lineAttribute": CITATION_LINE_ATTRIBUTE,
             },
+            "external": {
+                "attribute": EXTERNAL_ATTRIBUTE,
+            },
             "peerToken": {
                 "attribute": PEER_TOKEN_ATTRIBUTE,
                 "pinAttribute": PEER_TOKEN_PIN_ATTRIBUTE,
@@ -1116,6 +1151,10 @@ fn check_meaning(name: &str, payload: &Map<String, Value>) -> Result<(), String>
         "copyMessage" if payload["messageID"].as_str().unwrap_or_default().is_empty() => {
             Err("messageID is empty".into())
         }
+        "openExternalLink" => {
+            checked_external_url(payload["url"].as_str().unwrap_or_default()).map(|_| ())
+        }
+        "linkMenu" => check_link_menu(payload),
         "openFileCitation" => {
             let path = payload["path"].as_str().unwrap_or_default();
             if path.is_empty() || path.chars().any(char::is_control) {
@@ -1161,6 +1200,74 @@ fn check_document_link(payload: &Map<String, Value>) -> Result<(), String> {
             .map_err(|error| format!("fragment is not a heading anchor: {error}")),
         None => Ok(()),
     }
+}
+
+/// A link menu names what its link opens, in the terms of the message that follows the link.
+fn check_link_menu(payload: &Map<String, Value>) -> Result<(), String> {
+    one_of("kind", &payload["kind"], LINK_MENU_KINDS)?;
+    let target = payload["target"].as_str().unwrap_or_default();
+    match payload["kind"].as_str() {
+        Some("external") => checked_external_url(target).map(|_| ()),
+        Some("document") => check_document_link(&Map::from_iter([
+            ("path".to_owned(), json!(target)),
+            ("fragment".to_owned(), payload["fragment"].clone()),
+        ])),
+        _ => {
+            if target.is_empty() || target.chars().any(char::is_control) {
+                return Err("target is empty or holds a control character".into());
+            }
+            if payload["line"].as_u64().is_none_or(|line| line == 0) {
+                return Err("line must be positive".into());
+            }
+            Ok(())
+        }
+    }
+}
+
+/// What a `linkMenu` can open: a document of the specification, a file citation or an external link.
+const LINK_MENU_KINDS: &[&str] = &["document", "citation", "external"];
+
+/// The external link `value` names, or why it is refused. Only web pages (`http`, `https`) and mail
+/// addresses (`mailto`) are external links; any other scheme (`file`, `javascript`, `data`, an
+/// application's own) stays inert. The scheme is compared without regard to case. A web link names
+/// a host and no user information (`https://trusted.example@other.example` would read as the
+/// first host and open the second), and no link holds white space, a control character or a
+/// backslash. This is the one grammar: the renderer checks the same rules before it keeps the
+/// reference (`renderer/renderer.js`), and the host checks again before it opens anything.
+pub fn checked_external_url(value: &str) -> Result<&str, String> {
+    if value.is_empty() || value.len() as u64 > MAXIMUM_EXTERNAL_URL_BYTES {
+        return Err(format!(
+            "the link is empty or longer than {MAXIMUM_EXTERNAL_URL_BYTES} bytes"
+        ));
+    }
+    if value.chars().any(|character| {
+        character.is_whitespace() || character.is_control() || character == '\\'
+    }) {
+        return Err("the link holds white space, a control character or a backslash".into());
+    }
+    let (scheme, rest) = value
+        .split_once(':')
+        .ok_or_else(|| "the link has no scheme".to_owned())?;
+    if scheme.eq_ignore_ascii_case("mailto") {
+        return if rest.is_empty() || rest.starts_with(['?', '#']) {
+            Err("the mail link names no address".into())
+        } else {
+            Ok(value)
+        };
+    }
+    if !(scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")) {
+        return Err(format!("the scheme {scheme:?} is not http, https or mailto"));
+    }
+    let authority = rest
+        .strip_prefix("//")
+        .ok_or_else(|| "the web link has no host".to_owned())?
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or_default();
+    if authority.is_empty() || authority.contains('@') {
+        return Err("the web link names no host, or carries user information".into());
+    }
+    Ok(value)
 }
 
 fn limit(name: &str) -> u64 {
@@ -1495,6 +1602,99 @@ mod tests {
         }
     }
 
+    /// Only web pages and mail addresses are external links; anything that could run code, reach
+    /// a local file or hide the real host behind user information stays inert.
+    #[test]
+    fn only_web_and_mail_links_without_user_information_are_external_links() {
+        for accepted in [
+            "https://example.com",
+            "HTTP://Example.com/a/b?c=d#e",
+            "https://example.com:8443/x",
+            "mailto:someone@example.com?subject=Hi",
+            "MAILTO:someone@example.com",
+        ] {
+            assert_eq!(checked_external_url(accepted), Ok(accepted), "{accepted}");
+        }
+        let too_long = format!("https://example.com/{}", "a".repeat(2_048));
+        for refused in [
+            "",
+            "example.com",
+            "javascript:alert(1)",
+            "file:///C:/Windows/notepad.exe",
+            "data:text/html,x",
+            "vscode://open?file=x",
+            "https:example.com",
+            "https://",
+            "https:///path",
+            "https://trusted.example@evil.example/",
+            "https://example.com/a b",
+            "https://example.com/a\nb",
+            "https://example.com\\evil",
+            "mailto:",
+            "mailto:?subject=x",
+            too_long.as_str(),
+        ] {
+            assert!(checked_external_url(refused).is_err(), "{refused}");
+        }
+    }
+
+    #[test]
+    fn an_external_link_and_a_link_menu_are_checked_for_what_they_open() {
+        let post = |name: &str, payload: Value| {
+            check_frame_message(
+                &json!({ "peerSpecProtocol": 1, "kind": "message", "name": name, "payload": payload }),
+                "3",
+            )
+        };
+        let accepted = |name: &str| FrameMessage::RendererMessage { name: name.into() };
+        assert_eq!(
+            post(
+                "openExternalLink",
+                json!({ "generation": "3", "url": "https://example.com/a" })
+            ),
+            accepted("openExternalLink")
+        );
+        assert!(matches!(
+            post(
+                "openExternalLink",
+                json!({ "generation": "3", "url": "javascript:alert(1)" })
+            ),
+            FrameMessage::Rejected { .. }
+        ));
+        let menu = |kind: &str, target: &str, fragment: Value, line: Value| {
+            post(
+                "linkMenu",
+                json!({ "generation": "3", "kind": kind, "target": target, "fragment": fragment,
+                        "line": line, "x": 0.25, "y": 0.5 }),
+            )
+        };
+        assert_eq!(
+            menu("document", "design.md", json!("md-goals"), json!(null)),
+            accepted("linkMenu")
+        );
+        assert_eq!(
+            menu("citation", "../src/lib.rs", json!(null), json!(1)),
+            accepted("linkMenu")
+        );
+        assert_eq!(
+            menu("external", "mailto:a@example.com", json!(null), json!(null)),
+            accepted("linkMenu")
+        );
+        for (kind, target, fragment, line) in [
+            ("other", "design.md", json!(null), json!(null)),
+            ("document", "", json!(null), json!(null)),
+            ("document", "design.md", json!("goals"), json!(null)),
+            ("citation", "../src/lib.rs", json!(null), json!(null)),
+            ("citation", "../src/lib.rs", json!(null), json!(0)),
+            ("external", "file:///etc/passwd", json!(null), json!(null)),
+        ] {
+            assert!(
+                matches!(menu(kind, target, fragment, line), FrameMessage::Rejected { .. }),
+                "{kind} {target}"
+            );
+        }
+    }
+
     #[test]
     fn a_file_citation_requires_a_bounded_path_positive_line_and_current_generation() {
         let citation = |path: &str, line: Value, generation: &str| {
@@ -1647,7 +1847,7 @@ mod tests {
     }
 
     #[test]
-    fn the_message_names_are_the_nineteen_the_renderer_and_the_tauri_shim_send() {
+    fn the_message_names_are_the_twenty_one_the_renderer_and_the_tauri_shim_send() {
         let names: Vec<_> = MESSAGES.iter().map(|message| message.name).collect();
         assert_eq!(
             names,
@@ -1663,7 +1863,9 @@ mod tests {
                 "escape",
                 "focusedDiscussionPlacement",
                 "inlineSlots",
+                "linkMenu",
                 "openDocumentLink",
+                "openExternalLink",
                 "openFileCitation",
                 "pointerModeRequest",
                 "repairDiagram",

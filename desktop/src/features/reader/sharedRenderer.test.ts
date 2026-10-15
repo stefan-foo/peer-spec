@@ -95,6 +95,7 @@ beforeAll(() => {
     assetURL: () => "asset:",
     documentURL: () => "document:",
     citationURL: () => "citation:",
+    externalURL: (reference: { url: string }) => `external:${reference.url}`,
   };
   // The scripts the renderer adds are recorded, not loaded: happy-dom has no packaged directory.
   const append = document.head.appendChild.bind(document.head);
@@ -128,6 +129,27 @@ describe("Mermaid loading", () => {
     const missing = documentRoot().querySelector(".peer-ref.is-missing");
     expect(missing?.tagName).toBe("SPAN");
     expect(missing?.hasAttribute("href")).toBe(false);
+  });
+
+  it("keeps a web or mail reference and drops one that is not a link the core would emit", async () => {
+    await render(
+      '<p><a data-ps-external="https://example.com/a?b=1">web</a> <a data-ps-external="mailto:team@example.com">mail</a> ' +
+        '<a data-ps-external="javascript:alert(1)">script</a> <a data-ps-external="https://trusted.example@evil.example/">user</a> ' +
+        '<a data-ps-external="file:///C:/Windows/notepad.exe">file</a> <a data-ps-external="https://exa mple.com">space</a> ' +
+        '<span data-ps-external="https://example.com">span</span></p>',
+    );
+    const links = Array.from(documentRoot().querySelectorAll("a"));
+    expect(links.map((link) => link.getAttribute("data-ps-external"))).toEqual([
+      "https://example.com/a?b=1",
+      "mailto:team@example.com",
+      null,
+      null,
+      null,
+      null,
+    ]);
+    expect(links[0]?.getAttribute("href")).toBe("external:https://example.com/a?b=1");
+    expect(links[2]?.hasAttribute("href")).toBe(false);
+    expect(documentRoot().querySelector("span")?.hasAttribute("data-ps-external")).toBe(false);
   });
 
   it("does not load Mermaid for a document without a diagram", async () => {

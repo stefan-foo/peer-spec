@@ -5,8 +5,8 @@
 //! application (a classic desktop editor, for example) as a direct child of the calling process,
 //! inside that job: quitting Peer Spec would end the editor with any unsaved work. So on Windows
 //! the host runs the shell call in a short-lived copy of its own executable started outside the
-//! job (`--shell-open <path>` or `--shell-reveal <path>`), which waits for nothing but the shell
-//! call and reports a failure on standard error. macOS uses Launch Services for generic apps;
+//! job (`--shell-open <path>`, `--shell-open-url <url>` or `--shell-reveal <path>`), which waits
+//! for nothing but the shell call and reports a failure on standard error. macOS uses Launch Services for generic apps;
 //! IntelliJ uses its bundle launcher with detached streams and a separate process group, so
 //! opening does not wait for the editor to exit or end it when Peer Spec exits.
 //!
@@ -18,13 +18,17 @@ use std::fmt;
 use std::path::PathBuf;
 
 const OPEN_OPTION: &str = "--shell-open";
+const OPEN_URL_OPTION: &str = "--shell-open-url";
 const REVEAL_OPTION: &str = "--shell-reveal";
 
-/// One shell action on a path the core already checked.
+/// One shell action on a path or link the core already checked.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ShellAction {
     /// Open with the system default application.
     Open(PathBuf),
+    /// Open a web or mail link, which the core's `checked_external_url` accepted, with the
+    /// system's default browser or mail application.
+    OpenUrl(String),
     /// Select in the platform file manager without opening.
     Reveal(PathBuf),
 }
@@ -53,10 +57,23 @@ impl ShellAction {
         }
     }
 
+    /// What to tell the person when the action `failure` did not happen.
+    pub(crate) fn failure_message(&self, failure: &ShellFailure) -> String {
+        match self {
+            Self::Open(path) => format!("{} could not be opened: {failure}", path.display()),
+            Self::OpenUrl(url) => format!("{url} could not be opened: {failure}"),
+            Self::Reveal(path) => format!(
+                "{} could not be shown in the file manager: {failure}",
+                path.display()
+            ),
+        }
+    }
+
     /// The shell call itself, in this process.
     fn perform_here(&self) -> Result<(), ShellFailure> {
         match self {
             Self::Open(path) => tauri_plugin_opener::open_path(path, None::<&str>),
+            Self::OpenUrl(url) => tauri_plugin_opener::open_url(url, None::<&str>),
             Self::Reveal(path) => tauri_plugin_opener::reveal_item_in_dir(path),
         }
         .map_err(|error| ShellFailure(error.to_string()))
@@ -69,14 +86,15 @@ impl ShellAction {
     fn perform_outside_application_job(&self) -> Result<(), ShellFailure> {
         let executable = std::env::current_exe()
             .map_err(|error| ShellFailure(format!("Peer Spec's executable is unknown: {error}")))?;
-        let (option, path) = match self {
-            Self::Open(path) => (OPEN_OPTION, path),
-            Self::Reveal(path) => (REVEAL_OPTION, path),
+        let (option, argument) = match self {
+            Self::Open(path) => (OPEN_OPTION, path.as_os_str()),
+            Self::OpenUrl(url) => (OPEN_URL_OPTION, std::ffi::OsStr::new(url)),
+            Self::Reveal(path) => (REVEAL_OPTION, path.as_os_str()),
         };
         let mut command = std::process::Command::new(executable);
         command
             .arg(option)
-            .arg(path)
+            .arg(argument)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::piped());
@@ -194,6 +212,12 @@ fn editor_command(
 pub(crate) fn requested_action(arguments: &[OsString]) -> Option<ShellAction> {
     match arguments {
         [option, path] if option == OPEN_OPTION => Some(ShellAction::Open(PathBuf::from(path))),
+        // The copy opens only what the core would have: an http, https or mailto link.
+        [option, url] if option == OPEN_URL_OPTION => {
+            let url = url.to_str()?;
+            peer_spec_core::renderer_protocol::checked_external_url(url).ok()?;
+            Some(ShellAction::OpenUrl(url.to_owned()))
+        }
         [option, path] if option == REVEAL_OPTION => Some(ShellAction::Reveal(PathBuf::from(path))),
         _ => None,
     }
@@ -317,6 +341,15 @@ mod tests {
         assert_eq!(
             requested_action(&arguments(&["--shell-open", r"C:\a b\c.md"])),
             Some(ShellAction::Open(PathBuf::from(r"C:\a b\c.md")))
+        );
+        assert_eq!(
+            requested_action(&arguments(&["--shell-open-url", "https://example.com/a"])),
+            Some(ShellAction::OpenUrl("https://example.com/a".into()))
+        );
+        assert_eq!(requested_action(&arguments(&["--shell-open-url"])), None);
+        assert_eq!(
+            requested_action(&arguments(&["--shell-open-url", "file:///C:/a.exe"])),
+            None
         );
         assert_eq!(
             requested_action(&arguments(&["--shell-reveal", r"C:\d"])),

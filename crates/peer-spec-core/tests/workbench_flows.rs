@@ -239,6 +239,51 @@ fn renders_images_and_document_links_as_scheme_neutral_references() {
     assert!(!html.contains("src="), "{html}");
 }
 
+/// Web and mail links, and files outside the specification, render as references the host acts on
+/// (the core resolves the file when it is followed); every other scheme stays inert.
+#[test]
+fn renders_external_links_and_outside_files_as_references() {
+    let fixture = Fixture::new();
+    fixture.write(
+        "spec/notes/README.md",
+        b"# Links\n\n[Web](https://example.com/a?b=1 \"Site\") [Mail](mailto:team@example.com) <https://example.org>\n\n[Source](../../src/App.java) [Escaped](..%5C..%5Capp.rs) [Same](../README.md)\n\n[Script](javascript:alert(1)) [File](file:///etc/passwd) [Spoof](https://trusted.example@evil.example/)\n",
+    );
+    fixture.write("spec/README.md", b"# Root\n");
+    let app = fixture.app();
+    let spec = app.open_specification(text(&fixture.path("spec"))).unwrap();
+
+    let html = app.read_document(&spec.id, "notes/README.md").unwrap().html;
+
+    assert!(
+        html.contains("<a data-ps-external=\"https://example.com/a?b=1\" title=\"Site\">Web</a>"),
+        "{html}"
+    );
+    assert!(
+        html.contains("<a data-ps-external=\"mailto:team@example.com\">Mail</a>"),
+        "{html}"
+    );
+    assert!(
+        html.contains("<a data-ps-external=\"https://example.org\">"),
+        "{html}"
+    );
+    // A destination that leaves the specification is cited from the specification folder.
+    assert!(
+        html.contains(
+            "<a data-ps-citation=\"../src/App.java\" data-ps-citation-line=\"1\">Source</a>"
+        ),
+        "{html}"
+    );
+    // A destination inside the specification is a document link, not a file citation.
+    assert!(
+        html.contains("<a data-ps-doc=\"README.md\">Same</a>"),
+        "{html}"
+    );
+    // The scripted, local-file, user-information and backslash destinations carry no reference.
+    assert_eq!(html.matches("data-ps-external=").count(), 3, "{html}");
+    assert_eq!(html.matches("data-ps-citation=").count(), 1, "{html}");
+    assert!(!html.contains("href=\"javascript:"), "{html}");
+}
+
 #[test]
 fn captures_and_resolves_anchors_only_with_verified_file_identity() {
     let fixture = Fixture::new();
