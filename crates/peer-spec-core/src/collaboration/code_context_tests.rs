@@ -83,7 +83,7 @@ fn no_checkout_or_nothing_to_compare_is_not_a_divergence() {
 #[test]
 fn the_status_names_everyone_and_warns_only_for_divergence() {
     let host = code(Some("main"), 'a', false);
-    let shown = status(vec![
+    let shown = status_with(vec![
         person("Ana", true, false, Some(host.clone())),
         person("", false, true, Some(code(Some("feature/x"), 'b', false))),
         person("Bo", false, false, None),
@@ -111,11 +111,21 @@ fn the_status_names_everyone_and_warns_only_for_divergence() {
     assert_eq!(alone.you.state, CodeContextState::UncommittedCode);
 
     // Without this device's person there is nothing to show.
-    assert_eq!(status(vec![person("Ana", true, false, Some(host))]), None);
+    assert_eq!(
+        status_with(vec![person("Ana", true, false, Some(host))]),
+        None
+    );
 }
 
 fn status_of(people: Vec<PresentPerson>) -> CodeContextStatus {
-    status(people).unwrap()
+    status_with(people).unwrap()
+}
+
+fn status_with(people: Vec<PresentPerson>) -> Option<CodeContextStatus> {
+    status(
+        people,
+        LocalCode::missing(CheckoutMissing::NotRead, Vec::new()),
+    )
 }
 
 /// Removes a fixture folder when the test ends.

@@ -24,7 +24,8 @@
 //! - [`replica`]: the guest replica (join, record application, folder, outbox; schema 22;
 //!   the linked checkout, schema 24).
 //! - [`code_context`]: everyone's code context and the divergence rule (D16).
-//! - [`person_code`]: where this device acts on another person's code (their branch or commit).
+//! - [`local_code`]: this device's checkouts of a shared specification's repository, read by
+//!   the code watches, from which another person's version is matched.
 //! - [`presence`]: the in-memory presence interfaces read (SPEC-018 ADR-001) and the device's
 //!   own key pin.
 //!
@@ -43,9 +44,9 @@ pub mod hosting;
 pub mod identity;
 pub mod invitation;
 pub mod lifecycle;
+pub mod local_code;
 pub mod pairing;
 pub mod persistence;
-pub mod person_code;
 pub mod presence;
 pub mod protocol;
 pub mod replica;

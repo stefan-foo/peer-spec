@@ -1,10 +1,12 @@
 //! Deterministic replica tests: host records are fed straight into the sink, the outbox follower
 //! runs one pass at a time and receipts are settled directly, with no network.
+use super::checkout::{GuestCheckout, RepositoryIdentities, guest_checkout};
 use super::materialize;
 use super::outbox::{follow_once, outgoing, settle_exhausted_resends, settle_receipt};
 use super::runtime::{LiveStatus, PresenceIdentities};
 use super::sink::Sink;
 use crate::collaboration::identity::KeyPin;
+use crate::collaboration::local_code::{CheckoutMissing, LocalCode};
 use crate::collaboration::presence::PresencePerson;
 use crate::collaboration::protocol::command::{CommandKind, Receipt, ReceiptState};
 use crate::collaboration::protocol::control::ErrorCategory;
@@ -993,7 +995,7 @@ fn the_replica_upgrade_adds_its_tables_and_keeps_existing_rows() {
 
 /// D16: only a checkout of the host's repository (same root commit) can be linked; the linked
 /// checkout becomes the replica's agent code context through the same repository resolution
-/// the capture uses, and unlinking returns the agents to the replica folder.
+/// the capture uses instead of the replica folder.
 #[test]
 fn a_linked_checkout_must_be_the_hosts_repository_and_becomes_the_agents_code_context() {
     use crate::agent::repository::RepositoryContext;
@@ -1061,21 +1063,7 @@ fn a_linked_checkout_must_be_the_hosts_repository_and_becomes_the_agents_code_co
             .root,
         canonical
     );
-
-    app.unlink_replica_checkout(&specification_id).unwrap();
-    assert_eq!(
-        app.replica_status(&specification_id)
-            .unwrap()
-            .unwrap()
-            .linked_checkout,
-        None
-    );
-    assert_eq!(
-        RepositoryContext::resolve_owner(&app.core, &owner)
-            .unwrap()
-            .root,
-        replica_root
-    );
+    assert_ne!(canonical, replica_root);
     let _ = std::fs::remove_dir_all(&checkouts);
 }
 
@@ -1092,8 +1080,8 @@ fn without_the_hosts_repository_no_checkout_can_be_linked() {
             .host_shares_repository
     );
     assert_eq!(
-        app.suggested_replica_checkouts(&specification_id).unwrap(),
-        Vec::new()
+        guest_code(&replica, &mut RepositoryIdentities::default()).local,
+        LocalCode::missing(CheckoutMissing::NoRepositoryShared, Vec::new())
     );
     let refused = app.link_replica_checkout(&specification_id, replica.root.to_str().unwrap());
     assert!(
@@ -1175,89 +1163,251 @@ fn a_linked_checkout_goes_through_the_project_trust_gate() {
     let _ = std::fs::remove_dir_all(&checkouts);
 }
 
-/// A guest acts on another person's code in the checkout they linked (D16), through the project
-/// the link recorded and its trust (D39); without a usable link nothing is offered.
-#[test]
-fn a_guest_acts_on_another_persons_code_only_in_the_trusted_checkout_they_linked() {
-    use crate::collaboration::person_code::{CheckoutUnavailable, SharedCheckout};
-    use crate::test_support::git;
-    let checkouts = crate::test_support::non_repository_temp_dir()
-        .join(format!("peer-guest-code-{}", uuid::Uuid::new_v4()));
-    let same = checkouts.join("same");
-    let identity = git::repository(&same, &[(".specs/plan/README.md", "# Plan\n")]);
-    let mut replica = Replica::new("editor");
-    let specification_id = replica.joined_sharing(Some(identity));
-    let app = &replica.app;
-    let checkout = || {
-        app.shared_checkout(
-            &specification_id,
-            Some("feature/x"),
-            &crate::Cancellation::new(),
-        )
-        .unwrap()
-    };
-    let unavailable = |reason| SharedCheckout::Unavailable { reason };
-
-    assert_eq!(
-        checkout(),
-        unavailable(CheckoutUnavailable::NoLinkedCheckout)
-    );
-    let project_id = app
-        .add_project(same.to_str().unwrap(), "Same", ProjectTrust::Trusted)
-        .unwrap()
-        .project_id;
-    app.link_replica_checkout(&specification_id, same.to_str().unwrap())
-        .unwrap();
-    assert_eq!(
-        checkout(),
-        SharedCheckout::Ready {
-            project_id: project_id.clone(),
-            has_remote: false,
-            switch_blocker: None,
-        }
-    );
-    app.set_project_trust(&project_id, ProjectTrust::Untrusted)
-        .unwrap();
-    assert_eq!(checkout(), unavailable(CheckoutUnavailable::Untrusted));
-
-    // A link that names no project (before schema 26) must be made again.
-    app.writer()
-        .unwrap()
-        .store
-        .connection
-        .execute(
-            "UPDATE replica_checkouts SET project_id=NULL WHERE specification_id=?1",
-            [&specification_id],
-        )
-        .unwrap();
-    assert_eq!(checkout(), unavailable(CheckoutUnavailable::RelinkCheckout));
-    let _ = std::fs::remove_dir_all(&checkouts);
+/// What the guest's code watch finds for the fixture's replica, with identities remembered in
+/// `identities` as the watch does.
+fn guest_code(replica: &Replica, identities: &mut RepositoryIdentities) -> GuestCheckout {
+    guest_checkout(
+        &replica.app.core,
+        replica.target().session,
+        identities,
+        &crate::Cancellation::new(),
+    )
+    .unwrap()
 }
 
-/// Projects of the same repository are suggested by repository root; others are not.
+/// Without a usable link the guest's code watch links the one trusted local project of the
+/// host's repository by itself (D16), says why when there is none, never guesses between several
+/// checkouts and keeps a chosen link while it can be used.
 #[test]
-fn projects_of_the_hosts_repository_are_suggested() {
+fn the_guests_checkout_is_linked_automatically_by_repository_identity() {
+    use crate::collaboration::local_code::LocalCheckout;
     use crate::test_support::git;
     let checkouts = crate::test_support::non_repository_temp_dir()
-        .join(format!("peer-suggested-{}", uuid::Uuid::new_v4()));
+        .join(format!("peer-auto-link-{}", uuid::Uuid::new_v4()));
     let same = checkouts.join("same");
     let identity = git::repository(&same, &[(".specs/plan/README.md", "# Plan\n")]);
     let other = checkouts.join("other");
     git::repository(&other, &[(".specs/x/README.md", "# X\n")]);
-    let mut replica = Replica::new("viewer");
+    let mut replica = Replica::new("editor");
+    let specification_id = replica.joined_sharing(Some(identity));
+    let mut identities = RepositoryIdentities::default();
+    let linked = |replica: &Replica| {
+        replica
+            .app
+            .replica_status(&specification_id)
+            .unwrap()
+            .unwrap()
+            .linked_checkout
+    };
+    let canonical = |path: &std::path::Path| {
+        files::path_string(&crate::platform::canonicalize(path).unwrap()).unwrap()
+    };
+    let ready_in = |found: &GuestCheckout| match &found.local.checkout {
+        LocalCheckout::Ready { project_id, .. } => project_id.clone(),
+        other => panic!("no checkout: {other:?}"),
+    };
+
+    assert_eq!(
+        guest_code(&replica, &mut identities).local.checkout,
+        LocalCheckout::Missing {
+            reason: CheckoutMissing::NoMatchingProject
+        }
+    );
+
+    // Another repository is never a candidate; an untrusted checkout is named but not linked.
+    replica
+        .app
+        .add_project(other.to_str().unwrap(), "Other", ProjectTrust::Trusted)
+        .unwrap();
+    let project_id = replica
+        .app
+        .add_project(same.to_str().unwrap(), "Same", ProjectTrust::Untrusted)
+        .unwrap()
+        .project_id;
+    let found = guest_code(&replica, &mut identities);
+    assert_eq!(
+        found.local.checkout,
+        LocalCheckout::Missing {
+            reason: CheckoutMissing::Untrusted {
+                project_id: project_id.clone(),
+                project_label: "Same".into(),
+            }
+        }
+    );
+    assert_eq!(
+        found.local.candidates.len(),
+        1,
+        "{:?}",
+        found.local.candidates
+    );
+    assert!(!found.local.candidates[0].trusted);
+    assert_eq!(linked(&replica), None);
+
+    // Trusted, it is linked by itself and read as the agents' checkout.
+    replica
+        .app
+        .set_project_trust(&project_id, ProjectTrust::Trusted)
+        .unwrap();
+    let found = guest_code(&replica, &mut identities);
+    assert_eq!(
+        found.local.checkout,
+        LocalCheckout::Ready {
+            project_id: project_id.clone(),
+            project_label: "Same".into(),
+            root: canonical(&same),
+            specification_changes: false,
+            agent_running: false,
+        }
+    );
+    assert_eq!(found.local.worktrees.len(), 1);
+    assert!(found.local.worktrees[0].current);
+    assert_eq!(
+        found.local.worktrees[0].project_id,
+        Some(project_id.clone())
+    );
+    assert!(!found.local.has_remote);
+    assert_eq!(linked(&replica), Some(canonical(&same)));
+
+    // A second trusted checkout of the repository does not move a usable link.
+    let second = checkouts.join("second");
+    git::run(
+        &same,
+        &["worktree", "add", "--detach", second.to_str().unwrap()],
+    );
+    let second_id = replica
+        .app
+        .add_project(second.to_str().unwrap(), "Second", ProjectTrust::Trusted)
+        .unwrap()
+        .project_id;
+    let found = guest_code(&replica, &mut identities);
+    assert_eq!(ready_in(&found), project_id);
+    assert_eq!(found.local.candidates.len(), 2);
+    assert_eq!(found.local.worktrees.len(), 2);
+
+    // Without a link, two trusted checkouts are never guessed between: the person chooses.
+    replica
+        .app
+        .writer()
+        .unwrap()
+        .store
+        .connection
+        .execute(
+            "DELETE FROM replica_checkouts WHERE specification_id=?1",
+            [&specification_id],
+        )
+        .unwrap();
+    assert_eq!(
+        guest_code(&replica, &mut identities).local.checkout,
+        LocalCheckout::Missing {
+            reason: CheckoutMissing::SeveralCheckouts
+        }
+    );
+    replica
+        .app
+        .link_replica_checkout(&specification_id, second.to_str().unwrap())
+        .unwrap();
+    assert_eq!(ready_in(&guest_code(&replica, &mut identities)), second_id);
+
+    // Its project closed, the one remaining checkout takes its place.
+    let close = |id: &str| {
+        let generation = replica
+            .app
+            .core
+            .catalog()
+            .projects
+            .iter()
+            .find(|project| project.id == id)
+            .unwrap()
+            .catalog_generation;
+        replica.app.remove_project(id, generation).unwrap();
+    };
+    close(&second_id);
+    assert_eq!(ready_in(&guest_code(&replica, &mut identities)), project_id);
+    assert_eq!(linked(&replica), Some(canonical(&same)));
+
+    // With none left, the closed checkout is named.
+    close(&project_id);
+    assert_eq!(
+        guest_code(&replica, &mut identities).local.checkout,
+        LocalCheckout::Missing {
+            reason: CheckoutMissing::CheckoutClosed {
+                path: canonical(&same)
+            }
+        }
+    );
+    let _ = std::fs::remove_dir_all(&checkouts);
+}
+
+/// The local specification in the linked checkout with the shared specification's folder name is
+/// a copy of the host's: read only, so agent edits and accepted suggestions are refused there;
+/// other specifications of the checkout and the replica itself are not.
+#[test]
+fn the_shared_specifications_copy_in_the_linked_checkout_is_read_only() {
+    use crate::conversations::{
+        AgentModeUnavailableReason, DiscussionVisibility, agent_mode_unavailable,
+    };
+    use crate::test_support::git;
+    let checkouts = crate::test_support::non_repository_temp_dir()
+        .join(format!("peer-shared-copy-{}", uuid::Uuid::new_v4()));
+    let same = checkouts.join("same");
+    let identity = git::repository(
+        &same,
+        &[
+            (".specs/shared-plan/README.md", "# Plan\n"),
+            (".specs/other/README.md", "# Other\n"),
+        ],
+    );
+    let mut replica = Replica::new("editor");
     let specification_id = replica.joined_sharing(Some(identity));
     let app = &replica.app;
-    for (path, label) in [(&same, "Same"), (&other, "Other")] {
-        app.add_project(path.to_str().unwrap(), label, ProjectTrust::Trusted)
-            .unwrap();
-    }
-    let suggested = app.suggested_replica_checkouts(&specification_id).unwrap();
-    assert_eq!(suggested.len(), 1, "{suggested:?}");
-    assert_eq!(suggested[0].project_label, "Same");
+    let added = app
+        .add_project(same.to_str().unwrap(), "Same", ProjectTrust::Trusted)
+        .unwrap();
+    let local = |folder: &str| {
+        added
+            .catalog
+            .projects
+            .iter()
+            .find(|project| project.id == added.project_id)
+            .unwrap()
+            .specifications
+            .iter()
+            .find(|specification| specification.path.ends_with(folder))
+            .unwrap()
+            .id
+            .clone()
+    };
+    let (copy, other) = (local("shared-plan"), local("other"));
+    let copy_of = |id: &str| {
+        app.shared_copy(id)
+            .unwrap()
+            .map(|copy| copy.specification_id)
+    };
+
+    // Not linked yet: nothing is a copy.
+    assert_eq!(copy_of(&copy), None);
+    app.link_replica_checkout(&specification_id, same.to_str().unwrap())
+        .unwrap();
+    assert_eq!(copy_of(&copy), Some(specification_id.clone()));
+    assert_eq!(copy_of(&other), None);
+    assert_eq!(copy_of(&specification_id), None);
+
+    let reads = app.core.reads().unwrap();
     assert_eq!(
-        suggested[0].path,
-        files::path_string(&crate::platform::canonicalize(&same).unwrap()).unwrap()
+        agent_mode_unavailable(&reads, Some(&copy), DiscussionVisibility::Everyone).unwrap(),
+        Some(AgentModeUnavailableReason::SharedSpecificationCopy)
     );
+    assert_eq!(
+        agent_mode_unavailable(&reads, Some(&other), DiscussionVisibility::Everyone).unwrap(),
+        None
+    );
+    let refused = super::checkout::require_not_shared_copy(&reads, &copy);
+    assert!(
+        matches!(refused, Err(WorkbenchError::Conflict(_))),
+        "{refused:?}"
+    );
+    super::checkout::require_not_shared_copy(&reads, &other).unwrap();
+    drop(reads);
     let _ = std::fs::remove_dir_all(&checkouts);
 }
 

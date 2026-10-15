@@ -48,12 +48,13 @@ use super::host::{
 };
 use super::identity::{DeviceIdentity, IdentityError, KeyPin};
 use super::lifecycle::{CollaborationPhase, CollaborationRegistration};
+use super::local_code::{LocalCode, LocalCodeCell};
 use super::pairing::JoinMode;
 use super::persistence::{SqliteTrustStore, role_from_stored, stored_role};
 use super::presence::{PresencePerson, PresenceStatus};
 use super::protocol::events::{Actor, KnownEventKind};
 use super::protocol::scalar::WireUuid;
-use super::share::{GenesisBody, MemberRevokedBody, MemberRoleChangedBody};
+use super::share::{GenesisBody, MemberRevokedBody, MemberRoleChangedBody, RepositoryState};
 use super::trust::{KnownPeople, KnownPeopleStore, MemberRole};
 use crate::execution::recover_lock as lock;
 use crate::{Cancellation, ChangeKind, CoreState, Workbench, WorkbenchError};
@@ -394,6 +395,8 @@ struct ActiveShare {
     /// How far each guest's HEAD is from the host's, and what the host's repository knows
     /// about each HEAD, read by the code watch (D16).
     commits: CommitFacts,
+    /// The host's checkouts of the repository, read by the code watch.
+    local: LocalCodeCell,
     /// A proposal of the specification may have been decided since the runtime last checked;
     /// starts set so the runtime checks once for decisions made before this share started.
     decided: AtomicBool,
@@ -703,6 +706,7 @@ impl Workbench {
             codes: Mutex::new(HashMap::new()),
             code: Mutex::new(None),
             commits: CommitFacts::default(),
+            local: LocalCodeCell::default(),
             decided: AtomicBool::new(true),
             activities: RunActivities::default(),
         });
@@ -854,6 +858,7 @@ impl Workbench {
             codes: Mutex::new(HashMap::new()),
             code: Mutex::new(None),
             commits: CommitFacts::default(),
+            local: LocalCodeCell::default(),
             decided: AtomicBool::new(true),
             activities: RunActivities::default(),
         });
@@ -952,9 +957,11 @@ impl Workbench {
     }
 
     /// Starts the thread that keeps the host's code context in the share's presence (D16) and
-    /// counts each present guest's HEAD against it in the host's repository, announcing
-    /// `ShareChanged` when a distance is newly counted. A read that fails is reported as no code
-    /// context and logged once per distinct failure; a count that fails is logged the same way.
+    /// counts each present guest's HEAD against it in the host's repository, and reads the
+    /// host's checkouts of the repository ([`LocalCode`]), announcing `ShareChanged` when a
+    /// distance is newly counted or those checkouts changed. A read that fails is reported as no
+    /// code context and logged once per distinct failure; a count that fails is logged the same
+    /// way.
     fn watch_host_code(
         &self,
         share: &Arc<ActiveShare>,
@@ -964,34 +971,62 @@ impl Workbench {
         let weak = Arc::downgrade(share);
         let specification_id = specification_id.to_owned();
         let mut failure: Option<String> = None;
+        let mut local_failure: Option<String> = None;
         let mut count_failure: Option<String> = None;
         CodeWatch::start(move |cancellation| {
             let (Some(core), Some(share)) = (core.upgrade(), weak.upgrade()) else {
                 return;
             };
-            let state = match code_context::local_repository_state(
+            let checkout =
+                match code_context::local_checkout_state(&core, &specification_id, cancellation) {
+                    Ok(state) => {
+                        failure = None;
+                        state
+                    }
+                    Err(_) if cancellation.is_cancelled() => return,
+                    Err(error) => {
+                        let message = error.to_string();
+                        if failure.as_ref() != Some(&message) {
+                            crate::diagnostics_log::warning(
+                                "share",
+                                format_args!("The code context could not be read: {message}"),
+                            );
+                            failure = Some(message);
+                        }
+                        None
+                    }
+                };
+            let state = checkout.as_ref().map(RepositoryState::from);
+            share.host.set_presence_repository(state.clone());
+            let local_changed = match code_context::host_local_code(
                 &core,
                 &specification_id,
+                checkout.as_ref(),
                 cancellation,
             ) {
-                Ok(state) => {
-                    failure = None;
-                    state
+                Ok(local) => {
+                    local_failure = None;
+                    share.local.set(local)
                 }
                 Err(_) if cancellation.is_cancelled() => return,
                 Err(error) => {
                     let message = error.to_string();
-                    if failure.as_ref() != Some(&message) {
+                    if local_failure.as_ref() != Some(&message) {
                         crate::diagnostics_log::warning(
                             "share",
-                            format_args!("The code context could not be read: {message}"),
+                            format_args!("The checkouts could not be read: {message}"),
                         );
-                        failure = Some(message);
+                        local_failure = Some(message);
                     }
-                    None
+                    false
                 }
             };
-            share.host.set_presence_repository(state.clone());
+            if local_changed {
+                // Code context is re-read with the sharing (`useCodeContext`).
+                core.changes().publish(ChangeKind::ShareChanged {
+                    specification_id: specification_id.clone(),
+                });
+            }
             let presence = share.host.presence();
             let counted =
                 code_context::specification_code_folder(&core.catalog(), &specification_id)
@@ -1029,14 +1064,14 @@ impl Workbench {
         })
     }
 
-    /// The present people of an active share with their code context, host first (D16); `None`
-    /// when this device does not host the specification now. A HEAD whose distance from the
-    /// host's is not counted yet wakes the code watch, which counts it and announces
-    /// `ShareChanged`.
+    /// The present people of an active share with their code context, host first (D16), and the
+    /// host's checkouts as the code watch last read them; `None` when this device does not host
+    /// the specification now. A HEAD whose distance from the host's is not counted yet wakes the
+    /// code watch, which counts it and announces `ShareChanged`.
     pub(crate) fn host_code_context(
         &self,
         specification_id: &str,
-    ) -> Result<Option<Vec<PresentPerson>>, WorkbenchError> {
+    ) -> Result<Option<(Vec<PresentPerson>, LocalCode)>, WorkbenchError> {
         let Some(share) = self.core.shares.live(specification_id) else {
             return Ok(None);
         };
@@ -1068,7 +1103,7 @@ impl Workbench {
         if share.commits.attach(&mut people) {
             share.refresh_code();
         }
-        Ok(Some(people))
+        Ok(Some((people, share.local.get())))
     }
 
     /// The presence of the share of `specification_id` while this device hosts it now, from
