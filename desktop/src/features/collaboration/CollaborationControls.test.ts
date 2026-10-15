@@ -4,7 +4,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { click, mount, pressKey, query } from "../../components/mountForTest";
 import type {
+  CheckoutMissing,
   CodeContextStatus,
+  LocalCode,
   PersonContext,
   PresenceStatus,
   ReplicaStatus,
@@ -16,11 +18,11 @@ import {
   leaveShare,
   reconnectShare,
   setHostOpenFile,
-  sharedCheckout,
   showShareCode,
 } from "../../ipc/collaboration";
-import { chooseAndLinkCheckout } from "./CodeContext";
+import { runCheckoutFix } from "./CodeContext";
 import { CollaborationControls } from "./CollaborationControls";
+import { matchVersion } from "./matchVersionStore";
 
 const hooks = vi.hoisted(() => ({
   collaborationEnabled: vi.fn(),
@@ -41,7 +43,6 @@ vi.mock("../../ipc/collaboration", () => ({
   setHostOpenFile: vi.fn().mockResolvedValue(null),
   setReplicaOpenFile: vi.fn().mockResolvedValue(null),
   setShareAccess: vi.fn(),
-  sharedCheckout: vi.fn(),
   showShareCode: vi.fn(),
 }));
 vi.mock("../../app/workbenchData", () => ({
@@ -49,7 +50,8 @@ vi.mock("../../app/workbenchData", () => ({
 }));
 vi.mock("../../ipc/host", () => ({ describeFailure: (error: unknown) => String(error) }));
 vi.mock("./ShareDialog", () => ({ ShareDialog: () => null }));
-vi.mock("./CodeContext", () => ({ chooseAndLinkCheckout: vi.fn() }));
+vi.mock("./CodeContext", () => ({ runCheckoutFix: vi.fn() }));
+vi.mock("./matchVersionStore", () => ({ matchVersion: { start: vi.fn() } }));
 vi.mock("./JoinDialog", () => ({ JoinDialog: () => null }));
 vi.mock("./useNearbyShares", () => ({ useNearbyShares: () => ({ shares: [], failure: null }) }));
 vi.mock("./usePresence", () => ({ usePresence: hooks.presence }));
@@ -87,6 +89,22 @@ const mina: ShareRequest = {
   expired: false,
 };
 
+/** This device's trusted checkout, with a remote. */
+const ready: LocalCode = {
+  checkout: {
+    Ready: {
+      project_id: "p",
+      project_label: "Repo",
+      root: "C:\\work\\repo",
+      specification_changes: false,
+      agent_running: false,
+    },
+  },
+  worktrees: [],
+  has_remote: true,
+  candidates: [],
+};
+
 function sharingWith(share: ShareStatus): void {
   hooks.sharing.mockReturnValue({
     sharing: { specificationId: "s1", share, replica: null, failure: null },
@@ -105,8 +123,6 @@ function controls() {
     h(CollaborationControls, {
       specification: { id: "s1", title: "Checkout flow" },
       shownPath: "design.md",
-      onSelectSpecification: vi.fn(),
-      onShowProject: vi.fn(),
     }),
   );
 }
@@ -218,15 +234,16 @@ describe("another person's code menu (host)", () => {
     is_self: true,
     is_host: true,
     branch: "main",
+    head: "b".repeat(40),
     state: "Matches",
     distance: null,
   };
-  function sharedWithAna(person: PersonContext): void {
+  function sharedWithAna(person: PersonContext, self: PersonContext = you): void {
     sharingWith({
       ...active,
       people: [{ pin: "p1", label: "Ana Petrović", role: "commenter", connected: true }],
     });
-    const context: CodeContextStatus = { you, people: [you, person], aligned: false };
+    const context: CodeContextStatus = { you: self, people: [self, person], aligned: false, local: ready };
     hooks.codeContext.mockReturnValue(context);
   }
   function openMenu(container: HTMLElement): HTMLElement {
@@ -242,22 +259,19 @@ describe("another person's code menu (host)", () => {
     return found;
   }
 
-  it("reads the checkout only when the menu opens and copies the full commit hash", async () => {
+  it("builds the menu from the code context in memory and copies the full commit hash", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
-    vi.mocked(sharedCheckout).mockResolvedValue({
-      Ready: { project_id: "p", has_remote: true, switch_blocker: null },
-    });
     sharedWithAna(ana);
     const view = controls();
     await settle();
-    expect(sharedCheckout).not.toHaveBeenCalled();
 
     const menu = openMenu(view.container);
-    await settle();
-    expect(sharedCheckout).toHaveBeenCalledExactlyOnceWith("s1", "feature/x");
-    expect(item(menu, "Open feature/x in new worktree…").disabled).toBe(false);
-    expect(item(menu, "Switch to feature/x").disabled).toBe(false);
+    expect(item(menu, "Open feature/x in new worktree").disabled).toBe(false);
+    // The host's branch is everyone's shared specification: switching is offered with a caution.
+    expect(item(menu, "Switch to feature/x").title).toBe(
+      "Everyone in the shared specification will see it on the new branch",
+    );
     click(item(menu, "Copy commit hash"));
     expect(writeText).toHaveBeenCalledExactlyOnceWith(head);
     // Choosing closes the menu and the popover, and the focus returns to the avatar.
@@ -266,20 +280,34 @@ describe("another person's code menu (host)", () => {
     view.unmount();
   });
 
-  it("disables Switch with the core's reason and keeps Open", async () => {
-    vi.mocked(sharedCheckout).mockResolvedValue({
-      Ready: { project_id: "p", has_remote: true, switch_blocker: "UncommittedChanges" },
-    });
+  it("starts the match flow with the chosen way", async () => {
     sharedWithAna(ana);
     const view = controls();
     await settle();
 
-    const menu = openMenu(view.container);
+    click(item(openMenu(view.container), "Open feature/x in new worktree"));
+    expect(matchVersion.start).toHaveBeenCalledExactlyOnceWith({
+      specificationId: "s1",
+      person: ana,
+      route: { kind: "worktree" },
+      you,
+      local: ready,
+    });
+    view.unmount();
+  });
+
+  it("disables Switch while your checkout has uncommitted code changes and keeps the new worktree", async () => {
+    sharedWithAna(ana, { ...you, outside_spec_changes: true });
+    const view = controls();
     await settle();
+
+    const menu = openMenu(view.container);
     const switching = item(menu, "Switch to feature/x");
     expect(switching.disabled).toBe(true);
-    expect(switching.title).toBe("You have uncommitted changes");
-    expect(item(menu, "Open feature/x in new worktree…").disabled).toBe(false);
+    expect(switching.title).toBe(
+      "You have uncommitted code changes. Commit or stash them, or open their version in a new worktree",
+    );
+    expect(item(menu, "Open feature/x in new worktree").disabled).toBe(false);
     view.unmount();
   });
 
@@ -417,7 +445,15 @@ describe("another person's code menu (guest)", () => {
     commit: "Present",
     remote_branch: "Pushed",
   };
-  const you: PersonContext = { ...host, person: "", pin: null, is_self: true, is_host: false };
+  const you: PersonContext = {
+    ...host,
+    person: "",
+    pin: null,
+    is_self: true,
+    is_host: false,
+    branch: "main",
+    head: "b".repeat(40),
+  };
   function rowMenu(container: HTMLElement): HTMLElement {
     click(query(container, "button[data-guest-trigger]"));
     click(query(document.body, ".guest-popover button[aria-label='Actions for example-user']"));
@@ -430,32 +466,39 @@ describe("another person's code menu (guest)", () => {
       entry.title,
     ]);
   }
-  beforeEach(() => {
-    hooks.codeContext.mockReturnValue({ you, people: [host, you], aligned: false });
+  function withLocal(local: LocalCode): void {
+    hooks.codeContext.mockReturnValue({ you, people: [host, you], aligned: false, local });
+  }
+  const missing = (reason: CheckoutMissing): LocalCode => ({
+    ...ready,
+    checkout: { Missing: { reason } },
   });
 
-  it("offers Link your checkout… without asking the core while none is linked", async () => {
-    vi.mocked(chooseAndLinkCheckout).mockResolvedValue(true);
+  it("offers Add your checkout… while no project of the host's repository is open", async () => {
+    vi.mocked(runCheckoutFix).mockResolvedValue(undefined);
+    withLocal(missing("NoMatchingProject"));
     joinedAs("Connected", { host_shares_repository: true, linked_checkout: null });
     const view = controls();
     await settle();
 
     const menu = rowMenu(view.container);
-    await settle();
-    expect(sharedCheckout).not.toHaveBeenCalled();
     expect(labels(menu)).toEqual([
-      ["Link your checkout…", false, ""],
+      ["Add your checkout…", false, "Open your checkout of the shared repository as a project"],
       ["Copy branch name", false, ""],
       ["Copy commit hash", false, ""],
     ]);
     click(menu.querySelectorAll<HTMLButtonElement>("[role='menuitem']")[0] as HTMLButtonElement);
-    expect(chooseAndLinkCheckout).toHaveBeenCalledExactlyOnceWith("s1");
+    expect(runCheckoutFix).toHaveBeenCalledExactlyOnceWith("s1", {
+      kind: "addProject",
+      label: "Add your checkout…",
+    });
     expect(document.body.querySelector(".guest-popover")).toBeNull();
     view.unmount();
   });
 
   it("closes the menu, then the popover, with Escape and returns the focus to the trigger", async () => {
-    joinedAs("Connected", { host_shares_repository: true, linked_checkout: null });
+    withLocal(ready);
+    joinedAs("Connected", { host_shares_repository: true, linked_checkout: "C:\\work\\repo" });
     const view = controls();
     await settle();
 
@@ -475,36 +518,30 @@ describe("another person's code menu (guest)", () => {
     view.unmount();
   });
 
-  it("acts on the linked checkout as the core reads it", async () => {
-    vi.mocked(sharedCheckout).mockResolvedValue({
-      Ready: { project_id: "p", has_remote: true, switch_blocker: null },
-    });
+  it("offers switching the checkout its agents read, and a new worktree", async () => {
+    withLocal(ready);
     joinedAs("Connected", { host_shares_repository: true, linked_checkout: "C:\\work\\repo" });
     const view = controls();
     await settle();
 
-    const menu = rowMenu(view.container);
-    await settle();
-    expect(sharedCheckout).toHaveBeenCalledExactlyOnceWith("s1", "feature/x");
-    expect(labels(menu).slice(0, 2)).toEqual([
-      ["Open feature/x in new worktree…", false, ""],
+    expect(labels(rowMenu(view.container)).slice(0, 2)).toEqual([
       ["Switch to feature/x", false, ""],
+      ["Open feature/x in new worktree", false, ""],
     ]);
     view.unmount();
   });
 
   it("says why nothing can be checked out when the host shares no repository", async () => {
+    withLocal(missing("NoRepositoryShared"));
     joinedAs("Connected");
     const view = controls();
     await settle();
 
-    const menu = rowMenu(view.container);
-    expect(labels(menu)[0]).toEqual([
-      "Open feature/x in new worktree…",
+    expect(labels(rowMenu(view.container))[0]).toEqual([
+      "Match example-user's version",
       true,
       "The host shares no repository",
     ]);
-    expect(sharedCheckout).not.toHaveBeenCalled();
     view.unmount();
   });
 });

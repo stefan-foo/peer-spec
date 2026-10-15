@@ -10,6 +10,7 @@ import type {
   CodeContextStatus,
   PresenceStatus,
   ReplicaStatus,
+  SharedCopy,
   ShareStatus,
 } from "../../generated/bindings";
 import {
@@ -19,6 +20,7 @@ import {
   ownKeyPin,
   replicaStatus,
   saveCollaborationProfile,
+  sharedCopy,
   shareStatus,
   suggestedDisplayName,
 } from "../../ipc/collaboration";
@@ -134,6 +136,34 @@ export function useCodeContext(
     };
   }, [specificationId, revision, presence]);
   return reading?.id === specificationId ? reading.context : null;
+}
+
+/**
+ * The joined specification that the local specification `specificationId` is a read-only copy of
+ * (SPEC-009 D16): it lies in the checkout the joined specification's agents read, with the shared
+ * specification's folder name. Read again when any sharing or the catalog changes; `null` for none,
+ * and while it could not be read (the core refuses the copy's edits either way).
+ */
+export function useSharedCopy(specificationId: string | null): SharedCopy | null {
+  const sharingRevision = useEntityRevision(entityKeys.anySharing);
+  const catalogRevision = useEntityRevision(entityKeys.catalog);
+  const [reading, setReading] = useState<{ id: string; copy: SharedCopy | null } | null>(null);
+  useEffect(() => {
+    if (specificationId === null || !hasHost()) return;
+    let current = true;
+    sharedCopy(specificationId).then(
+      (copy) => {
+        if (current) setReading({ id: specificationId, copy });
+      },
+      () => {
+        if (current) setReading({ id: specificationId, copy: null });
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [specificationId, sharingRevision, catalogRevision]);
+  return reading?.id === specificationId ? reading.copy : null;
 }
 
 /** Whether the Collaboration capability is on; `null` until the core answered. */

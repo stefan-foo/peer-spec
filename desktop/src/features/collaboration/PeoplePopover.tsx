@@ -10,8 +10,7 @@ import { personAvatar, selfAvatar } from "./collaborationModel";
 import { useJoinRequests } from "./JoinRequests";
 import { personMeta, visibleNearby } from "./joinRequestModel";
 import { presentPerson } from "./presenceModel";
-import { type PersonCodeChoice, PersonCodeActions } from "./PersonCodeMenu";
-import { hasPersonCode } from "./personCodeModel";
+import { hasPersonCode, type PersonCodeChoice, PersonCodeActions } from "./PersonCodeMenu";
 import { PendingRequests } from "./ShareSections";
 import { type InviteCopy, useShareActions } from "./useShareActions";
 import { usePresence } from "./usePresence";
@@ -141,8 +140,8 @@ export function PeoplePopover({
                 <span className="share-person-name">{person.label}</span>
                 <span className="share-person-role">{personMeta(person, presence)}</span>
                 <PersonCodeActions
-                  specificationId={specificationId}
                   person={code}
+                  context={context}
                   name={person.label}
                   open={menuFor === person.pin}
                   onOpenChange={(open) => {

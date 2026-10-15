@@ -727,12 +727,26 @@ button.avatar:focus-visible {
   padding: var(--space-2) var(--space-3) 0;
 }
 
+/* One line under the title bar: its icon, text, buttons and dismiss share one centre line. */
 .code-context-notice .ps-notice {
+  align-items: center;
   padding-block: var(--space-2);
 }
 
 .code-context-text {
   margin-inline-end: var(--space-2);
+}
+
+/* Match ‹Name›'s version alone keeps the button's own corners; with its arrow it is a split button. */
+.match-split > .ps-button:only-child {
+  border-radius: var(--radius-medium);
+}
+
+/* Show worktree and Switch back after a match. */
+.match-actions {
+  display: inline-flex;
+  gap: var(--space-2);
+  align-items: center;
 }
 
 /* The joined specification's checkout in the sidebar footer, styled like the Git control. */
