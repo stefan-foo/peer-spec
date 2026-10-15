@@ -5,8 +5,8 @@
 // (SCN-335), reviews it in the people popover with the code inline and admits as Commenter (SCN-336);
 // the host's avatar tooltip follows the file the guest opens (SCN-356); a known person who reconnects
 // raises no request (SCN-338); and both discussions show who wrote each message. The guest's
-// popover row of the host has the code menu, which offers Link your checkout… and the Copy entries
-// while the guest's own fixture (another repository) is not linked, in light and dark. Needs the
+// popover row of the host has the code menu, which offers Add your checkout… and the Copy entries
+// while the guest's own fixture is another repository, in light and dark. Needs the
 // machine to allow the host's listener on its local network address.
 
 import { join } from "node:path";
@@ -133,8 +133,8 @@ async function setAppearance(window, appearance) {
 const HOST_CODE_MENU = ".guest-popover button[aria-label='Actions for Alex']";
 
 /**
- * Opens the guest popover's code menu on the host's row, checks its entries (an unlinked guest:
- * Link your checkout… and the Copy entries, nothing clipped), screenshots it, then closes the menu
+ * Opens the guest popover's code menu on the host's row, checks its entries (a guest with no
+ * checkout of the host's repository: Add your checkout… and the Copy entries, nothing clipped), screenshots it, then closes the menu
  * and the popover with Escape, the focus back on the trigger.
  */
 async function checkHostCodeMenu(window, screenshot) {
@@ -147,8 +147,8 @@ async function checkHostCodeMenu(window, screenshot) {
   );
   await window.screenshot(screenshot);
   const labels = entries.map((entry) => entry.label).join("|");
-  if (labels !== "Link your checkout…|Copy branch name|Copy commit hash" || entries.some((entry) => entry.disabled)) {
-    throw new StepFailure(`The host's code menu offers ${JSON.stringify(entries)}; expected Link your checkout…, Copy branch name and Copy commit hash, all enabled.`);
+  if (labels !== "Add your checkout…|Copy branch name|Copy commit hash" || entries.some((entry) => entry.disabled)) {
+    throw new StepFailure(`The host's code menu offers ${JSON.stringify(entries)}; expected Add your checkout…, Copy branch name and Copy commit hash, all enabled.`);
   }
   const clipped = await window.truncatedTexts("[role='menu'] [role='menuitem']");
   if (clipped.length > 0) throw new StepFailure(`The code menu cuts off ${JSON.stringify(clipped)}.`);
