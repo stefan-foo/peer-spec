@@ -15,8 +15,7 @@ import {
   linkLabel,
   replicaRoleLabel,
 } from "./collaborationModel";
-import { type PersonCodeChoice, PersonCodeActions } from "./PersonCodeMenu";
-import { type CheckoutRead, hasPersonCode } from "./personCodeModel";
+import { hasPersonCode, type PersonCodeChoice, PersonCodeActions } from "./PersonCodeMenu";
 
 import "./collaboration.css";
 
@@ -24,8 +23,8 @@ import "./collaboration.css";
  * The joined specification's popover under its title-bar trigger: the host's full label with the
  * link state, the people in the specification with their role and the file each views, and
  * Reconnect and Leave where the link state offers them. Another person whose branch or commit is
- * known has their code menu at the row's end ({@link PersonCodeActions}), acting on the guest's
- * linked checkout; without one it offers Link your checkout…. Escape, a press outside or the
+ * known has their code menu at the row's end ({@link PersonCodeActions}), acting on the checkout
+ * the joined specification's agents read; without one it offers what makes one available. Escape, a press outside or the
  * trigger again closes it. The actions are the caller's; choosing one also closes the popover.
  */
 export function GuestSharePopover({
@@ -56,12 +55,6 @@ export function GuestSharePopover({
   const titleId = useId();
   // The person whose code menu is open (by key), from its button or a right-click on the row.
   const [menuFor, setMenuFor] = useState<string | null>(null);
-  // Known without asking the core: no checkout can be linked, or none is linked yet.
-  const known: CheckoutRead | undefined = !replica.host_shares_repository
-    ? { kind: "noRepository" }
-    : replica.linked_checkout === null
-      ? { kind: "read", checkout: { Unavailable: { reason: "NoLinkedCheckout" } } }
-      : undefined;
   useDismissOnOutsidePress(true, popover, anchor, onClose);
   useAnchoredOverlay(true, popover, anchor, "end", 6);
   // Opened by an explicit action (the trigger), so it takes the focus.
@@ -123,11 +116,10 @@ export function GuestSharePopover({
                 </span>
                 <span className="share-person-role">{replicaRoleLabel(person.role)}</span>
                 <PersonCodeActions
-                  specificationId={replica.specification_id}
                   person={code}
+                  context={context}
                   name={person.name}
                   open={menuFor === person.key}
-                  known={known}
                   onOpenChange={(open) => {
                     setMenuFor(open ? person.key : null);
                   }}

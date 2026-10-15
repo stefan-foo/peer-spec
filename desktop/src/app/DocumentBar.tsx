@@ -1,6 +1,7 @@
 import { type ReactNode, useCallback } from "react";
 
 import { SegmentedControl } from "../components";
+import { useSharedCopy } from "../features/collaboration/useSharing";
 import type { SelectedEntry } from "../features/projects/ProjectSidebar";
 import type { CatalogSelection } from "../features/projects/treeModel";
 import { useReaderControls } from "../features/reader/ReaderControls";
@@ -29,7 +30,9 @@ interface DocumentBarProps {
  * The bar under the title bar while a specification is open (REQ-088.3), one row that never wraps:
  * on the left the document tabs with the Documents pop-up, which lists every document of the
  * specification (the navigator shows no document rows); on the right the comment control, Read |
- * Source, the zoom value and the View menu (which holds the zoom steps and Find). The presentation
+ * Source, the zoom value and the View menu (which holds the zoom steps and Find). A local copy of a
+ * joined specification in the checkout on its host's code is marked Read only after the tabs, with
+ * the reason as its tooltip (the core refuses its edits). The presentation
  * tools are drawn only while a document is shown. Narrow content columns drop the zoom value first
  * and then shorten the tab labels (DocumentBar.css, FileStrip.css).
  */
@@ -37,6 +40,7 @@ export function DocumentBar({ selected, onSelect, commentControl }: DocumentBarP
   const reader = useReaderControls();
   const specification = selected?.kind === "specification" ? selected.specification : null;
   const documents = useSpecificationDocuments(specification?.id ?? null);
+  const copy = useSharedCopy(specification?.id ?? null);
   const shownPath = selected?.kind === "specification" ? (selected.document?.relative_path ?? null) : null;
   const openFile = useCallback(
     (path: string) => {
@@ -63,6 +67,14 @@ export function DocumentBar({ selected, onSelect, commentControl }: DocumentBarP
         </span>
       )}
       {documents.kind === "loading" && <span className="document-bar-tabs-space" />}
+      {copy !== null && (
+        <span
+          className="document-bar-marker"
+          title={`A copy of ${copy.host_label}'s shared specification on their code. Suggest changes in the shared specification.`}
+        >
+          Read only
+        </span>
+      )}
       {reader.document !== null && (
         <div className="document-bar-tools">
           {commentControl}

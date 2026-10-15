@@ -17,11 +17,9 @@ import type {
 import { describeFailure } from "../../ipc/host";
 import { saveProjectSpecificationSelection } from "../../ipc/projects";
 import {
-  createCommitWorktree,
   createRepositoryWorktree,
   openRepositoryWorktree,
   repositoryBranchPreview,
-  repositoryCommitPreview,
 } from "../../ipc/repositories";
 import { OperationControls } from "./OperationControls";
 import {
@@ -50,39 +48,18 @@ type Preview =
   | { kind: "loaded"; preview: RepositoryBranchPreview }
   | { kind: "failed"; message: string };
 
-/** What the sheet checks out: a branch the person can change, or one fixed commit. */
-type WorktreeCheckoutSource =
-  | {
-      initialReference: string;
-      /** Open the branch's existing worktree when it has one (Open worktree…), or create another (New worktree…). */
-      initialUseExisting: boolean;
-      /**
-       * Start on a detached copy: for a branch that cannot be checked out again here (another
-       * worktree has it, or its local name is taken). The person can still type a new branch name.
-       */
-      initialDetached?: boolean;
-      commit?: undefined;
-    }
-  | {
-      /**
-       * A commit the repository holds (a full commit name), as another person's detached HEAD gives
-       * it: checked out detached, or as the new branch the person names.
-       */
-      commit: string;
-      initialReference?: undefined;
-      initialUseExisting?: undefined;
-      initialDetached?: undefined;
-    };
-
-type WorktreeCheckoutDialogProps = WorktreeCheckoutSource & {
+interface WorktreeCheckoutDialogProps {
   project: ProjectRow;
   /** The repository as the Git dialog showed it; the core checks its revision when creating. */
   snapshot: RepositorySnapshot;
+  initialReference: string;
+  /** Open the branch's existing worktree when it has one (Open worktree…), or create another (New worktree…). */
+  initialUseExisting: boolean;
   onOpened: (opened: OpenedWorktree) => void;
   /** The catalog may have changed although nothing opened (a cancelled or failed command). */
   onCatalogMayHaveChanged: () => void;
   onClose: () => void;
-};
+}
 
 const detail =
   "The preview lists the specifications committed on the chosen branch. Peer Spec creates the new worktree folder in its data directory and leaves your current branch and local edits in place. Choose only the specifications you want in the navigator. If a branch is already checked out, open that worktree, create a new branch from it, or make a detached copy.";
@@ -98,18 +75,15 @@ export function WorktreeCheckoutDialog({
   project,
   snapshot,
   initialReference,
-  initialUseExisting = false,
-  initialDetached = false,
-  commit,
+  initialUseExisting,
   onOpened,
   onCatalogMayHaveChanged,
   onClose,
 }: WorktreeCheckoutDialogProps) {
   const [draft, setDraft] = useState<CheckoutDraft>({
-    reference: commit ?? initialReference,
+    reference: initialReference,
     newBranch: "",
-    // A commit is checked out detached unless the person names a branch.
-    detached: commit === undefined && initialDetached,
+    detached: false,
     useExisting: initialUseExisting,
     showAll: false,
     selectedPaths: new Set(),
@@ -133,11 +107,7 @@ export function WorktreeCheckoutDialog({
   // The preview follows the source branch.
   useEffect(() => {
     let current = true;
-    const reading =
-      commit === undefined
-        ? repositoryBranchPreview(project.id, draft.reference)
-        : repositoryCommitPreview(project.id, commit);
-    reading.then(
+    repositoryBranchPreview(project.id, draft.reference).then(
       (loaded) => {
         if (current) setRead({ reference: draft.reference, preview: { kind: "loaded", preview: loaded } });
       },
@@ -153,7 +123,7 @@ export function WorktreeCheckoutDialog({
     return () => {
       current = false;
     };
-  }, [project.id, draft.reference, commit]);
+  }, [project.id, draft.reference]);
 
   const change = (update: Partial<CheckoutDraft>) => {
     setDraft((previous) => ({ ...previous, ...update }));
@@ -194,26 +164,16 @@ export function WorktreeCheckoutDialog({
         );
         return { opened, selectionFailure };
       }
-      const created =
-        commit === undefined
-          ? await createRepositoryWorktree(operationId, {
-              projectId: project.id,
-              expectedGeneration: project.catalog_generation,
-              expectedRevision: snapshot.revision,
-              reference: draft.reference,
-              expectedBranchHead: head,
-              relativePaths: paths,
-              newBranch: newBranch === "" ? null : newBranch,
-              detached: draft.detached,
-            })
-          : await createCommitWorktree(operationId, {
-              projectId: project.id,
-              expectedGeneration: project.catalog_generation,
-              expectedRevision: snapshot.revision,
-              commit,
-              relativePaths: paths,
-              newBranch: newBranch === "" ? null : newBranch,
-            });
+      const created = await createRepositoryWorktree(operationId, {
+        projectId: project.id,
+        expectedGeneration: project.catalog_generation,
+        expectedRevision: snapshot.revision,
+        reference: draft.reference,
+        expectedBranchHead: head,
+        relativePaths: paths,
+        newBranch: newBranch === "" ? null : newBranch,
+        detached: draft.detached,
+      });
       return { opened: created, selectionFailure: null };
     });
     if (result.kind === "done") {
@@ -263,30 +223,21 @@ export function WorktreeCheckoutDialog({
           <InfoButton title="About worktree checkout" details={detail} />
         </div>
         <fieldset className="repository-fieldset" disabled={busy}>
-          {commit === undefined ? (
-            <div className="dialog-field-row">
-              <label className="repository-field-label" htmlFor="worktree-source-branch">
-                Source branch
-              </label>
-              <PopUpButton
-                id="worktree-source-branch"
-                label="Source branch"
-                value={draft.reference}
-                options={sourceBranches.map((candidate) => ({
-                  value: candidate.reference,
-                  label: candidate.name,
-                }))}
-                onChange={chooseBranch}
-              />
-            </div>
-          ) : (
-            <div className="dialog-field-row">
-              <span className="repository-field-label">Source commit</span>
-              <span className="repository-commit" title={commit}>
-                {commit.slice(0, 7)}
-              </span>
-            </div>
-          )}
+          <div className="dialog-field-row">
+            <label className="repository-field-label" htmlFor="worktree-source-branch">
+              Source branch
+            </label>
+            <PopUpButton
+              id="worktree-source-branch"
+              label="Source branch"
+              value={draft.reference}
+              options={sourceBranches.map((candidate) => ({
+                value: candidate.reference,
+                label: candidate.name,
+              }))}
+              onChange={chooseBranch}
+            />
+          </div>
           {branch !== undefined && branch.worktree_path !== null && (
             <label className="dialog-check">
               <input
@@ -328,19 +279,17 @@ export function WorktreeCheckoutDialog({
                     change({ newBranch: event.target.value });
                   }}
                 />
-                {commit === undefined && (
-                  <label className="dialog-check">
-                    <input
-                      type="checkbox"
-                      checked={draft.detached}
-                      disabled={newBranch !== ""}
-                      onChange={(event) => {
-                        change({ detached: event.target.checked });
-                      }}
-                    />
-                    <span>Detached HEAD</span>
-                  </label>
-                )}
+                <label className="dialog-check">
+                  <input
+                    type="checkbox"
+                    checked={draft.detached}
+                    disabled={newBranch !== ""}
+                    onChange={(event) => {
+                      change({ detached: event.target.checked });
+                    }}
+                  />
+                  <span>Detached HEAD</span>
+                </label>
               </div>
             </>
           )}
@@ -358,17 +307,12 @@ export function WorktreeCheckoutDialog({
             </label>
           </div>
           {preview.kind === "loading" && (
-            <p className="repository-caption">
-              {commit === undefined
-                ? "Reading specifications on branch…"
-                : "Reading specifications at commit…"}
-            </p>
+            <p className="repository-caption">Reading specifications on branch…</p>
           )}
           {preview.kind === "loaded" &&
             (preview.preview.relative_paths.length === 0 ? (
               <p className="dialog-note">
-                No committed specifications in the configured locations{" "}
-                {commit === undefined ? "on this branch" : "at this commit"}.
+                No committed specifications in the configured locations on this branch.
               </p>
             ) : (
               <ul className="repository-spec-list" aria-label="Specifications on this branch">

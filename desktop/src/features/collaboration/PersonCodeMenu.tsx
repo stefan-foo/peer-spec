@@ -1,89 +1,116 @@
-import { type ReactElement, useEffect, useState } from "react";
+import type { ReactElement } from "react";
 
 import { Icon, type MenuAction, MenuButton } from "../../components";
-import type { PersonContext } from "../../generated/bindings";
-import { sharedCheckout } from "../../ipc/collaboration";
-import { describeFailure } from "../../ipc/host";
-import {
-  type CheckoutRead,
-  type PersonCodeAction,
-  type ReadyCheckout,
-  checkoutOf,
-  hasPersonCode,
-  personCodeItems,
-} from "./personCodeModel";
+import type { CodeContextStatus, PersonContext } from "../../generated/bindings";
+import { type CheckoutFix, type MatchRoute, matchLabel, matchPlan } from "./matchVersionModel";
 
-/** An entry chosen in a person's code menu, with this device's checkout as the menu read it. */
-export interface PersonCodeChoice {
-  action: PersonCodeAction;
-  person: PersonContext;
-  /** `null` for the Copy entries, which need no checkout. */
-  checkout: ReadyCheckout | null;
+/** An entry chosen in a person's code menu. */
+export type PersonCodeChoice =
+  | { kind: "match"; person: PersonContext; route: MatchRoute }
+  | { kind: "fix"; fix: CheckoutFix }
+  | { kind: "copy"; text: string };
+
+/** Whether a person's row offers the code menu: someone else whose branch or commit is known. */
+export function hasPersonCode(person: PersonContext): boolean {
+  return !person.is_self && (person.branch !== null || person.head !== null);
+}
+
+const notOnBranch = "They aren't on a branch";
+const commitUnknown = "Their commit isn't known yet";
+
+/**
+ * The entries of `person`'s code menu with everyone's code context as the core holds it: the ways
+ * onto their version ({@link matchPlan}), or what makes a checkout available when this device has
+ * none, then Copy branch name and Copy commit hash. Every unavailable entry stays in place,
+ * disabled, with its reason as the tooltip.
+ */
+export function personCodeActions(
+  person: PersonContext,
+  context: CodeContextStatus,
+  onChoose: (choice: PersonCodeChoice) => void,
+): MenuAction[] {
+  const plan = matchPlan(person, context.you, context.local);
+  const ways: MenuAction[] =
+    plan.options.length > 0
+      ? plan.options.map((option) => ({
+          id: option.route.kind,
+          label: option.label,
+          disabled: option.disabled,
+          title: option.title ?? undefined,
+          onSelect: () => {
+            onChoose({ kind: "match", person, route: option.route });
+          },
+        }))
+      : plan.fixes.length > 0
+        ? plan.fixes.map((fix) => ({
+            id: `fix:${fix.kind}:${fix.label}`,
+            label: fix.label,
+            title: plan.reason ?? undefined,
+            onSelect: () => {
+              onChoose({ kind: "fix", fix });
+            },
+          }))
+        : [
+            {
+              id: "unavailable",
+              label: matchLabel(person),
+              disabled: true,
+              title: plan.reason ?? undefined,
+              onSelect: () => undefined,
+            },
+          ];
+  const { branch, head } = person;
+  return [
+    ...ways,
+    {
+      id: "copyBranch",
+      label: "Copy branch name",
+      disabled: branch === null,
+      title: branch === null ? notOnBranch : undefined,
+      separated: true,
+      onSelect: () => {
+        if (branch !== null) onChoose({ kind: "copy", text: branch });
+      },
+    },
+    {
+      id: "copyCommit",
+      label: "Copy commit hash",
+      disabled: head === null,
+      title: head === null ? commitUnknown : undefined,
+      onSelect: () => {
+        if (head !== null) onChoose({ kind: "copy", text: head });
+      },
+    },
+  ];
 }
 
 /**
- * The "…" menu of another person's row in a shared specification: open their branch in a new
- * worktree, switch to it, copy the branch name or the full commit hash (`personCodeItems`). It
- * asks the core about this device's checkout (`shared_checkout`, Git metadata only) each time it
- * opens, never while it is closed, unless the caller already knows there is none (`known`: a guest
- * without a linked checkout), and nothing in it touches the network: only a chosen entry may,
- * through the caller. Open is controlled, so the row can open it on a right-click too.
+ * The "…" menu of another person's row in a shared specification ({@link personCodeActions}). Its
+ * entries come from the code context the core already holds, so opening it starts no Git process
+ * and nothing in it touches the network: only a chosen way may, through the match flow. Open is
+ * controlled, so the row can open it on a right-click too.
  */
 export function PersonCodeMenu({
-  specificationId,
   person,
+  context,
   name,
   open,
-  known,
   onOpenChange,
   onChoose,
 }: {
-  specificationId: string;
   person: PersonContext;
+  context: CodeContextStatus;
   /** The person as the row names them, for the button's accessible name. */
   name: string;
   open: boolean;
-  /** This device's checkout when the caller knows it without reading, so the entries never change while shown. */
-  known?: CheckoutRead | undefined;
   onOpenChange: (open: boolean) => void;
   onChoose: (choice: PersonCodeChoice) => void;
 }): ReactElement {
-  // The read of the current opening; a closed menu forgets it, so a reopened one reads again.
-  const [read, setRead] = useState<CheckoutRead | null>(null);
-  const { branch } = person;
-  const reads = known === undefined;
-  useEffect(() => {
-    if (!open || !reads) return;
-    let current = true;
-    sharedCheckout(specificationId, branch).then(
-      (checkout) => {
-        if (current) setRead({ kind: "read", checkout });
-      },
-      (error: unknown) => {
-        if (current) setRead({ kind: "failed", message: describeFailure(error) });
-      },
-    );
-    return () => {
-      current = false;
-      setRead(null);
-    };
-  }, [open, reads, specificationId, branch]);
-  const shown: CheckoutRead = known ?? read ?? { kind: "reading" };
-  const actions: MenuAction[] = personCodeItems(person, shown).map((item) => ({
-    id: item.action,
-    label: item.label,
-    disabled: item.disabled,
-    title: item.title ?? undefined,
-    separated: item.separated,
-    onSelect: () => {
-      onChoose({ action: item.action, person, checkout: checkoutOf(shown) });
-    },
-  }));
   return (
     <MenuButton
       label={`Actions for ${name}`}
       icon={<Icon name="more" />}
-      actions={actions}
+      actions={personCodeActions(person, context, onChoose)}
       open={open}
       onOpenChange={onOpenChange}
     />
@@ -99,19 +126,21 @@ export function PersonCodeMenu({
  */
 export function PersonCodeActions({
   person,
+  context,
   ...menu
 }: {
-  specificationId: string;
   person: PersonContext | null;
+  context: CodeContextStatus | null;
   name: string;
   open: boolean;
-  known?: CheckoutRead | undefined;
   onOpenChange: (open: boolean) => void;
   onChoose: (choice: PersonCodeChoice) => void;
 }): ReactElement {
   return (
     <span className="share-person-actions" data-open={menu.open || undefined}>
-      {person !== null && hasPersonCode(person) && <PersonCodeMenu person={person} {...menu} />}
+      {person !== null && context !== null && hasPersonCode(person) && (
+        <PersonCodeMenu person={person} context={context} {...menu} />
+      )}
     </span>
   );
 }
