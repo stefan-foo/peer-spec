@@ -150,8 +150,9 @@ export function useCompletion(
   const catalogQuery = catalogTrigger === null || token === null ? null : token.query;
   const catalog = catalogTrigger === null ? undefined : discovered[catalogTrigger];
   useEffect(() => {
-    if (catalogTrigger === null || catalogQuery === null || catalog === undefined) return;
+    // Counted before the guard, so a ranking still running for another token's catalog is dropped too.
     const generation = ++ranking.current;
+    if (catalogTrigger === null || catalogQuery === null || catalog === undefined) return;
     catalog.rank(catalogQuery).then(
       (items) => {
         if (ranking.current !== generation) return;
