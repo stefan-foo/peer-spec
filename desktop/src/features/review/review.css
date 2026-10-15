@@ -620,3 +620,10 @@
   flex-wrap: wrap;
   gap: 6px;
 }
+
+.proposal-decisions-end {
+  display: flex;
+  gap: inherit;
+  align-items: center;
+  margin-inline-start: auto;
+}
