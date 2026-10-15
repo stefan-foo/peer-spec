@@ -382,11 +382,13 @@ pub(crate) enum Resolution {
 }
 
 /// One specification's saved files as references read them: the inventory once, each text
-/// document at most once (bounded by the text limit), never cached beyond one use.
+/// document at most once (bounded by the text limit) and the headings of each Markdown document at
+/// most once, never cached beyond one use.
 pub(crate) struct SpecificationText {
     root: File,
     files: Vec<SpecPath>,
     sources: RefCell<HashMap<SpecPath, Result<Rc<str>, String>>>,
+    headings: RefCell<HashMap<SpecPath, Rc<[DocumentHeading]>>>,
 }
 
 impl SpecificationText {
@@ -401,6 +403,7 @@ impl SpecificationText {
             root,
             files,
             sources: RefCell::new(HashMap::new()),
+            headings: RefCell::new(HashMap::new()),
         })
     }
 
@@ -422,6 +425,19 @@ impl SpecificationText {
         .map(|text| Rc::from(text.strip_prefix('\u{feff}').unwrap_or(&text)));
         self.sources.borrow_mut().insert(path.clone(), read.clone());
         read
+    }
+
+    /// The headings of `source`, the saved text of the Markdown document `path`; each document is
+    /// parsed once however many references resolve against it.
+    fn document_headings(&self, path: &SpecPath, source: &str) -> Rc<[DocumentHeading]> {
+        if let Some(found) = self.headings.borrow().get(path) {
+            return found.clone();
+        }
+        let parsed: Rc<[DocumentHeading]> = headings(source).into();
+        self.headings
+            .borrow_mut()
+            .insert(path.clone(), parsed.clone());
+        parsed
     }
 
     fn markdown(&self) -> impl Iterator<Item = &SpecPath> {
@@ -448,11 +464,12 @@ impl SpecificationText {
                 for path in self.markdown() {
                     match self.source(path, cancellation) {
                         Ok(source) => {
-                            let found = headings(&source).into_iter().find(|heading| {
+                            let headings = self.document_headings(path, &source);
+                            let found = headings.iter().find(|heading| {
                                 requirement_of(&heading.title).is_some_and(|(found, _)| found == id)
                             });
                             if let Some(heading) = found {
-                                return section(path, &source, &heading);
+                                return section(path, &source, heading);
                             }
                         }
                         Err(reason) => unreadable = Some(reason),
@@ -465,11 +482,12 @@ impl SpecificationText {
                     return Resolution::Missing;
                 }
                 match self.source(path, cancellation) {
-                    Ok(source) => headings(&source)
-                        .into_iter()
+                    Ok(source) => self
+                        .document_headings(path, &source)
+                        .iter()
                         .find(|heading| &heading.slug == slug)
                         .map_or(Resolution::Missing, |heading| {
-                            section(path, &source, &heading)
+                            section(path, &source, heading)
                         }),
                     Err(reason) => Resolution::Unreadable(reason),
                 }
@@ -516,11 +534,11 @@ impl SpecificationText {
                 // The reader opens the passage at the innermost heading that holds it.
                 let start = range.start() as usize;
                 let anchor = if matches!(kind, DocumentKind::Markdown) {
-                    headings(&source)
-                        .into_iter()
+                    self.document_headings(path, &source)
+                        .iter()
                         .rev()
                         .find(|heading| heading.section.contains(&start))
-                        .map(|heading| HeadingAnchor::Slug(heading.slug).to_string())
+                        .map(|heading| HeadingAnchor::Slug(heading.slug.clone()).to_string())
                 } else {
                     None
                 };
