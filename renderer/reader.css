@@ -260,8 +260,9 @@ aside[role="note"], .diagram-error, .diagram-limit {
 }
 
 .diagram-viewport { position: relative; width: 100%; overflow: hidden; user-select: none; -webkit-user-select: none; }
-.diagram-canvas { position: absolute; inset: 0 auto auto 0; transform-origin: 0 0; }
-.diagram-canvas svg { width: 100%; height: 100%; max-width: none; margin: 0; }
+.diagram-canvas { position: absolute; inset: 0 auto auto 0; }
+/* The canvas carries the zoomed size; Mermaid's inline max-width (the natural width) would cap a zoomed SVG. */
+.diagram-canvas svg { width: 100%; height: 100%; max-width: none !important; margin: 0; }
 .diagram-canvas text, .diagram-canvas tspan { user-select: text; -webkit-user-select: text; cursor: text; }
 .diagram-can-pan { cursor: grab; }
 .diagram-panning { cursor: grabbing; }
