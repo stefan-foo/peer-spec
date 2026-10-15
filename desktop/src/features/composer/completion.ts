@@ -5,7 +5,7 @@
  * was typed. A further source (`#` references, T11) adds a trigger in `skillToken.ts`, an item kind
  * here and its rows; the list, its keyboard and its placement stay the same.
  */
-import type { AgentSkill, PersonRef } from "../../generated/bindings";
+import type { AgentSkill, EncodedPeerToken, PersonRef } from "../../generated/bindings";
 import type { AgentAction } from "./agentTag";
 import { agentCommands } from "./agentAddressing";
 import type { CompletionTrigger } from "./skillToken";
@@ -15,7 +15,8 @@ export type CompletionItem =
   | { kind: "skill"; skill: AgentSkill }
   /** Your own agent. Other people's agents join the list only where their owner introduced them (T9). */
   | { kind: "agent" }
-  | { kind: "person"; person: PersonRef }
+  /** A person with their token as the core encoded it. */
+  | { kind: "person"; person: PersonRef; token: EncodedPeerToken }
   | { kind: "command"; command: AgentAction; name: string; description: string };
 
 /** A source of rows the box lists without a provider: `@` and `/`. */
@@ -78,12 +79,18 @@ function matches(name: string, query: string): boolean {
     .some((word) => word.startsWith(folded));
 }
 
+/** A person the `@` list offers, with their token as the core encoded it. */
+export interface AddressablePerson {
+  person: PersonRef;
+  token: EncodedPeerToken;
+}
+
 /**
  * The `@` source: your agent first (unless the text already holds its token, REQ-114.3), then the
  * people of a shared discussion by name.
  */
 export function addressingSource(
-  people: ReadonlyArray<PersonRef>,
+  people: ReadonlyArray<AddressablePerson>,
   agentTokenPresent: boolean,
 ): LocalCompletionSource {
   return {
@@ -91,8 +98,8 @@ export function addressingSource(
     items: (query) => [
       ...(agentTokenPresent || !matches("agent", query) ? [] : [{ kind: "agent" } as const]),
       ...people
-        .filter((person) => !person.is_self && matches(person.label, query))
-        .map((person) => ({ kind: "person", person }) as const),
+        .filter(({ person }) => !person.is_self && matches(person.label, query))
+        .map(({ person, token }) => ({ kind: "person", person, token }) as const),
     ],
   };
 }

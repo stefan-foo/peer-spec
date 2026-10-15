@@ -37,6 +37,10 @@ pub(crate) const DOCUMENT_FRAGMENT_ATTRIBUTE: &str = "data-ps-doc-fragment";
 /// File citation in a message: the cited path and its first line.
 pub(crate) const CITATION_ATTRIBUTE: &str = "data-ps-citation";
 pub(crate) const CITATION_LINE_ATTRIBUTE: &str = "data-ps-citation-line";
+/// Agent or person token in a message (SPEC-018 design §4.1): `agent` or `person`, and the key
+/// pin it names (64 lowercase hex digits). Rendered on a `span` holding the label for the reader.
+pub(crate) const PEER_TOKEN_ATTRIBUTE: &str = "data-ps-peer";
+pub(crate) const PEER_TOKEN_PIN_ATTRIBUTE: &str = "data-ps-peer-pin";
 
 /// Longest reference path (asset, document or citation) in bytes.
 pub(crate) const MAXIMUM_REFERENCE_PATH_BYTES: u64 = 4_096;
@@ -936,6 +940,10 @@ pub fn document() -> String {
                 "attribute": CITATION_ATTRIBUTE,
                 "lineAttribute": CITATION_LINE_ATTRIBUTE,
             },
+            "peerToken": {
+                "attribute": PEER_TOKEN_ATTRIBUTE,
+                "pinAttribute": PEER_TOKEN_PIN_ATTRIBUTE,
+            },
         },
         "diagnostics": { "rejectedMessageFunction": REJECTION_REPORT_FUNCTION },
         "limits": limits,
@@ -1558,10 +1566,7 @@ mod tests {
         ));
         let mut negative = pin.clone();
         negative["width"] = json!(-1);
-        assert!(matches!(
-            placement(negative),
-            FrameMessage::Rejected { .. }
-        ));
+        assert!(matches!(placement(negative), FrameMessage::Rejected { .. }));
         let mut incomplete = pin;
         incomplete.as_object_mut().unwrap().remove("columnRight");
         assert!(matches!(

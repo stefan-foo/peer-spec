@@ -53,3 +53,20 @@ pub mod trust;
 
 #[cfg(test)]
 mod test_fixture;
+
+impl crate::Workbench {
+    /// Whether people besides this device's take part in `specification_id` now: this device
+    /// shares it now, or it is a joined specification. Decides how a new message starts
+    /// (SPEC-018 REQ-114.4). A paused or ended share is not collaborating.
+    pub(crate) fn is_collaborating(
+        &self,
+        connection: &rusqlite::Connection,
+        specification_id: &str,
+    ) -> Result<bool, crate::WorkbenchError> {
+        Ok(self.core.shares.hosts_now(specification_id)
+            || matches!(
+                replica::authority(connection, specification_id)?,
+                replica::Authority::Replica { .. }
+            ))
+    }
+}

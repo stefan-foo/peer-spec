@@ -12,7 +12,7 @@ import {
 
 import type { AgentSkill } from "../../generated/bindings";
 import { describeFailure } from "../../ipc/host";
-import { locateSkillMentions } from "../../ipc/composer";
+import { locatePeerTokens, locateSkillMentions } from "../../ipc/composer";
 import type { CompletionItem, LocalCompletionSource } from "./completion";
 import { composerHeight } from "./composerHeight";
 import { ImeGuard } from "./imeGuard";
@@ -388,14 +388,14 @@ export function SkillInput({
     // The offsets belong to this text; the core answers later, and an edit meanwhile would make
     // them point somewhere else.
     const pastedInto = editor.getProjection();
-    locateSkillMentions(text).then(
-      (located) => {
+    Promise.all([locateSkillMentions(text), mayHoldPeerToken(text) ? locatePeerTokens(text) : []]).then(
+      ([located, peers]) => {
         const current = editor.getProjection();
         if (current !== pastedInto) {
           onFailure("The text changed while the pasted selection was being read. Paste it again.");
           return;
         }
-        const insertion = insertionOf(text, located);
+        const insertion = insertionOf(text, located, peers);
         apply(replaceRange(current, start, end, insertion), start + insertion.text.length);
       },
       (error: unknown) => {

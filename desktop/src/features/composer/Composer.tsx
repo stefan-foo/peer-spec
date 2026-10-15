@@ -28,7 +28,7 @@ import {
   steersTurn,
 } from "./composerAdvice";
 import { isCollaborating } from "../collaboration/collaborationModel";
-import { useSharing } from "../collaboration/useSharing";
+import { type Sharing, useSharing } from "../collaboration/useSharing";
 import {
   type Addressed,
   chooseAgent,
@@ -49,7 +49,7 @@ import {
 } from "./agentTag";
 import { AgentTagBar } from "./AgentTagBar";
 import { type CompletionItem, addressingSource, commandSource } from "./completion";
-import { addressablePeople } from "./addressablePeople";
+import { addressablePeople, useAddressablePeople } from "./addressablePeople";
 import { draftOwner } from "./composerSession";
 import { ComposerOptions } from "./ComposerOptions";
 import { useComposerSession, useComposerSnapshot } from "./ComposerSessions";
@@ -97,6 +97,7 @@ export function Composer({
   placeholder,
   leading,
   transcript,
+  sharing,
 }: {
   draft: Draft;
   presentation: ComposerPresentation;
@@ -109,6 +110,8 @@ export function Composer({
   leading?: ReactNode;
   /** The posted discussion's messages as loaded, in order; none for a new discussion. */
   transcript?: ReadonlyArray<Message> | undefined;
+  /** The specification's sharing as the view showing the composer already reads it; read here when absent. */
+  sharing?: Sharing | null;
 }) {
   const owner = draftOwner(draft);
   // A project discussion has no specification and so no editing state (SPEC-014 project discussions).
@@ -134,8 +137,9 @@ export function Composer({
     if (specificationId === null && snapshot.loaded && snapshot.mode === "comment") session.setMode("ask");
   }, [specificationId, snapshot.loaded, snapshot.mode, session]);
   // Who reads the discussion decides the tag a new message starts with (REQ-114.4); unknown until read.
-  const sharing = useSharing(specificationId).sharing;
-  const sharingRead = sharing?.specificationId === specificationId ? sharing : null;
+  const ownSharing = useSharing(sharing === undefined ? specificationId : null).sharing;
+  const shown = sharing === undefined ? ownSharing : sharing;
+  const sharingRead = shown?.specificationId === specificationId ? shown : null;
   const audience: ComposerAudience | null =
     specificationId === null
       ? "solo"
@@ -144,19 +148,17 @@ export function Composer({
         : isCollaborating(sharingRead.share, sharingRead.replica)
           ? "shared"
           : "solo";
-  useEffect(() => {
-    if (audience !== null && snapshot.loaded) session.startWithDefault(audience);
-  }, [audience, snapshot.loaded, session]);
   const tag = tagOfMode(snapshot.mode, snapshot.untaggedAction);
   const messages = transcript ?? noMessages;
   const evidence = useMemo(() => transcriptEvidence(messages), [messages]);
   const stale = isTagStale(tag, audience ?? "solo", evidence, snapshot.tagAcknowledged);
   const agentTokenPresent = hasAgentToken(snapshot.projection);
   const replica = sharingRead?.replica ?? null;
-  const people = useMemo(
+  const peopleShown = useMemo(
     () => (audience === "shared" ? addressablePeople(messages, replica) : []),
     [audience, messages, replica],
   );
+  const { people, failure: peopleFailure } = useAddressablePeople(peopleShown);
   const activeRunId = snapshot.activeRunId;
 
   useEffect(() => (onPosted === undefined ? undefined : session.handlePosted(onPosted)), [session, onPosted]);
@@ -280,7 +282,7 @@ export function Composer({
         case "agent":
           return chooseAgent(state, start, end);
         case "person":
-          return choosePerson(state, start, end, item.person);
+          return choosePerson(state, start, end, item.token);
         case "command":
           return chooseCommand(state, item.command, start, end);
         case "skill":
@@ -373,6 +375,7 @@ export function Composer({
           </span>
         </InlineNotice>
       )}
+      {peopleFailure !== null && <InlineNotice>{peopleFailure}</InlineNotice>}
       {(snapshot.failure !== null || pasteFailure !== null) && (
         <InlineNotice
           onDismiss={() => {

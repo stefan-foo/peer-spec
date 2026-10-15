@@ -161,6 +161,14 @@ function typingSession(): ComposerSession {
     findAgentRun: never,
     stopAgent: never,
     locateSkillMentions: () => Promise.resolve([]),
+    locatePeerTokens: () => Promise.resolve([]),
+    encodePeerToken: (kind) =>
+      Promise.resolve({
+        source: `[@agent](peer-agent:${"a".repeat(64)})`,
+        label: "@agent",
+        kind,
+        pin: "a".repeat(64),
+      }),
     validateSkillMentions: never,
     refinePrompt: never,
     cancelOperation: never,

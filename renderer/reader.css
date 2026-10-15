@@ -107,6 +107,10 @@ body {
 .discussion-worked { margin: 0 0 6px; font-size: 0.86em; color: color-mix(in srgb, CanvasText 65%, Canvas); }
 /* SPEC-018 §4.4: the label of a message to an agent and the line where its answer will appear. */
 .discussion-addressed { margin: 0 0 2px; font-size: 0.82em; color: color-mix(in srgb, CanvasText 58%, Canvas); }
+/* SPEC-018 §4.1: an agent or person token reads as link-coloured text on the baseline, with no icon or pill;
+   a token that names the reader is highlighted for them. */
+.peer-token { color: LinkText; font-weight: 500; }
+.peer-token.is-reader { background: color-mix(in srgb, LinkText 16%, transparent); border-radius: 3px; padding: 0 2px; }
 .discussion-waiting { margin: 4px 0; font-size: 0.9em; color: color-mix(in srgb, CanvasText 60%, Canvas); }
 .discussion-message-menu {
   margin-left: auto;

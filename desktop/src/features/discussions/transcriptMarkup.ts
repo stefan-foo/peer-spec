@@ -1,11 +1,10 @@
 import { calendarDaysBetween, shortDate, yesterdayWord } from "../../components/localTime";
-import type { Message, MessageSync } from "../../generated/bindings";
+import type { AddressedAction, Message, MessageSync } from "../../generated/bindings";
 import { pluralize } from "../../components/pluralize";
 import { initials } from "../collaboration/collaborationModel";
 import { personColorOf } from "../collaboration/personColor";
 import { authorLabel } from "./discussionModel";
 import { type WorkLineModel, workLineModel } from "../agent/workLineModel";
-import type { AddressedMessages, AgentAction } from "../composer/agentTag";
 
 /**
  * The markup of a discussion transcript for the content surface (design §7.3: all messages of a
@@ -128,20 +127,18 @@ function continuesRun(message: Message, previous: Message | undefined): boolean 
 }
 
 /**
- * What the transcript marks about messages to an agent (SPEC-018 design §4.4, REQ-114.7).
- * `addressed` names your own messages that went to your agent and how; the core does not report it
- * yet (`addressed` on messages), so until it does the map is empty and no label shows. `waiting` is
- * your agent's turn in progress that has not answered yet, with its reported working time.
+ * What the transcript marks about messages to an agent besides their labels, which come with each
+ * message (`Message.addressed`, SPEC-018 design §4.4, REQ-114.7): `waiting` is your agent's turn in
+ * progress that has not answered yet, with its reported working time.
  */
 export interface TranscriptMarkers {
-  addressed: AddressedMessages;
   waiting: { elapsed: string | null } | null;
 }
 
-const noMarkers: TranscriptMarkers = { addressed: new Map(), waiting: null };
+const noMarkers: TranscriptMarkers = { waiting: null };
 
 /** The label at the top of your own message to your agent (D8): "Asked agent" or "Edit by agent". */
-export function addressedLabel(action: AgentAction): string {
+export function addressedLabel(action: AddressedAction): string {
   return action === "ask" ? "Asked agent" : "Edit by agent";
 }
 
@@ -160,7 +157,6 @@ function messageMarkup(
   sharedPins: ReadonlyMap<string, string> | null,
   work: ReadonlyMap<string, WorkLineModel>,
   spanIndex: number | undefined,
-  addressed: AgentAction | undefined,
 ): string {
   const agent = message.author !== "LocalHuman";
   const own = message.person.is_self;
@@ -189,11 +185,12 @@ function messageMarkup(
     `<header title="${escapeText(authorTitle)}">${agent ? avatar : ""}<strong>${escapeText(author)}</strong>` +
     (model === null ? "" : `<span class="discussion-message-meta">${escapeText(model)}</span>`) +
     `${syncMarkup}</header>`;
-  // Others' labels need the intent on the wire (T8); your own come from `addressed`.
+  // Your own messages to your own agent; others' labels need the intent on the wire (T8).
+  const addressed = message.addressed;
   const label =
-    agent || !own || addressed === undefined
+    agent || !own || addressed?.agent_owner.is_self !== true
       ? ""
-      : `<p class="discussion-addressed">${escapeText(addressedLabel(addressed))}</p>`;
+      : `<p class="discussion-addressed">${escapeText(addressedLabel(addressed.action))}</p>`;
   const time = `<span class="discussion-message-time" title="${escapeText(times.full)}">${escapeText(times.short)}</span>`;
   const body = `<div class="discussion-message-body">${agent ? workedMarkup(work.get(message.id) ?? workLineModel(null, null, now.getTime()), own) : ""}${message.html}</div>`;
   const open = `<article class="${classes.join(" ")}" tabindex="0"${spanIndex === undefined ? "" : ` data-ps-source="${String(spanIndex)}"`}>`;
@@ -217,15 +214,7 @@ export function transcriptMarkup(
 ): string {
   const articles = messages
     .map((message, index) =>
-      messageMarkup(
-        message,
-        messages[index - 1],
-        now,
-        sharedPins,
-        work,
-        messageSpans.get(message.id),
-        markers.addressed.get(message.id),
-      ),
+      messageMarkup(message, messages[index - 1], now, sharedPins, work, messageSpans.get(message.id)),
     )
     .join("");
   const waiting =

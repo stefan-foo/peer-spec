@@ -81,7 +81,12 @@ impl Workbench {
         let reads = self.core.reads()?;
         let transaction = reads.unchecked_transaction()?;
         required_conversation(&transaction, conversation_id)?;
-        page_after(&transaction, conversation_id, after)
+        page_after(
+            &transaction,
+            &self.token_reader(&transaction)?,
+            conversation_id,
+            after,
+        )
     }
 
     /// The page of the forward walk from the first page that holds the newest message; the first
@@ -99,7 +104,12 @@ impl Workbench {
             |row| row.get(0),
         )?;
         let after = page_start(&transaction, conversation_id, count.saturating_sub(1))?;
-        page_after(&transaction, conversation_id, after)
+        page_after(
+            &transaction,
+            &self.token_reader(&transaction)?,
+            conversation_id,
+            after,
+        )
     }
 
     /// The page of the forward walk that holds `message_id`, for revealing a search result or an
@@ -129,7 +139,12 @@ impl Workbench {
             |row| row.get(0),
         )?;
         let after = page_start(&transaction, conversation_id, position)?;
-        page_after(&transaction, conversation_id, after)
+        page_after(
+            &transaction,
+            &self.token_reader(&transaction)?,
+            conversation_id,
+            after,
+        )
     }
 }
 
@@ -153,6 +168,7 @@ fn page_start(
 
 fn page_after(
     connection: &Connection,
+    tokens: &crate::peer_tokens::PeerTokenReader,
     conversation_id: &str,
     after: i64,
 ) -> Result<MessagePage, WorkbenchError> {
@@ -164,7 +180,7 @@ fn page_after(
     let mut messages = query
         .query_map(
             params![conversation_id, after, MESSAGE_PAGE_SIZE as i64 + 1],
-            message_row,
+            message_row(tokens),
         )?
         .collect::<Result<Vec<_>, _>>()?;
     let has_more = messages.len() > MESSAGE_PAGE_SIZE;

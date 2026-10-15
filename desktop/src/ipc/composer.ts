@@ -8,7 +8,10 @@ import type {
   DiscussionOwner,
   DocumentSelection,
   Draft,
+  EncodedPeerToken,
+  LocatedPeerToken,
   LocatedSkillMention,
+  PeerTokenKind,
   SkillCatalog,
   SubmitReceipt,
   SubmitRequest,
@@ -171,4 +174,20 @@ export function rankSkills(skills: readonly AgentSkill[], query: string): Promis
 /** `locate_skill_mentions`: the active skill mentions of a body, in UTF-8 and UTF-16 offsets. */
 export function locateSkillMentions(body: string): Promise<LocatedSkillMention[]> {
   return call("locate_skill_mentions", { body });
+}
+
+/**
+ * `locate_peer_tokens`: the agent and person tokens of a body (SPEC-018 §4.1), in UTF-8 and UTF-16
+ * offsets, each with its label for this reader and the local person its key pin names.
+ */
+export function locatePeerTokens(body: string): Promise<LocatedPeerToken[]> {
+  return call("locate_peer_tokens", { body });
+}
+
+/**
+ * `encode_peer_token`: the token of a local person (or of their agent) as the composer inserts it.
+ * Your own agent's token creates this device's collaboration key when none exists yet.
+ */
+export function encodePeerToken(kind: PeerTokenKind, personId: string): Promise<EncodedPeerToken> {
+  return call("encode_peer_token", { kind, person_id: personId });
 }

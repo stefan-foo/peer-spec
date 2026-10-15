@@ -13,6 +13,7 @@ use peer_spec_core::agent::{
 use peer_spec_core::anchors::{AnchorKind, Utf16Range};
 use peer_spec_core::conversations::{ComposerPreferences, DiscussionOwner, Draft};
 use peer_spec_core::discussions::DiscussionAnchor;
+use peer_spec_core::peer_tokens::{EncodedPeerToken, LocatedPeerToken, PeerTokenKind};
 use peer_spec_core::skill_mentions::{self, LocatedSkillMention};
 use peer_spec_core::{DocumentSelection, Lane, WorkbenchFailure};
 use tauri::State;
@@ -391,6 +392,35 @@ pub async fn locate_skill_mentions(
 ) -> Result<Vec<LocatedSkillMention>, WorkbenchFailure> {
     let _ = workbench(&launched)?;
     submit(Lane::Interactive, move |_| skill_mentions::locate(&body)).await
+}
+
+/// The agent and person tokens of `body` in source order, located in UTF-8 and UTF-16 offsets,
+/// each with its label for this reader and the local person its key pin names (SPEC-018 §4.1).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn locate_peer_tokens(
+    launched: State<'_, LaunchedWorkbench>,
+    body: String,
+) -> Result<Vec<LocatedPeerToken>, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| {
+        workbench.locate_peer_tokens(&body)
+    })
+    .await
+}
+
+/// The token of `kind` for the local person `person_id` as the composer inserts it: its canonical
+/// link and label. Your own agent's token creates the device key when none exists yet.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn encode_peer_token(
+    launched: State<'_, LaunchedWorkbench>,
+    kind: PeerTokenKind,
+    person_id: String,
+) -> Result<EncodedPeerToken, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| {
+        workbench.encode_peer_token(kind, &person_id)
+    })
+    .await
 }
 
 #[cfg(test)]

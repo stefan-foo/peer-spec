@@ -19,9 +19,9 @@ use peer_spec_core::agent::scheduling::{
 use peer_spec_core::agent::skills::{AgentSkill, SkillCatalog};
 use peer_spec_core::agent::{
     AgentAction, AgentActionIntent, AgentAnswer, AgentConfiguration, AgentQuestionDraft, AgentRun,
-    AgentSetup, AgentSwitches, ClaudeCodeCommands, ClaudeCodeSettings,
-    CodexSettings, ComposerState, ConversationRunWorkSteps, FollowUpDelivery, FollowUpList,
-    FollowUpReceipt, FollowUpRequest, RunWorkStep, RunWorkStepKind, SubmitReceipt, SubmitRequest,
+    AgentSetup, AgentSwitches, ClaudeCodeCommands, ClaudeCodeSettings, CodexSettings,
+    ComposerState, ConversationRunWorkSteps, FollowUpDelivery, FollowUpList, FollowUpReceipt,
+    FollowUpRequest, RunWorkStep, RunWorkStepKind, SubmitReceipt, SubmitRequest,
 };
 use peer_spec_core::anchors::{AnchorKind, AnchorResolution, AttachmentBasis, UnattachedReason};
 use peer_spec_core::conversations::{
@@ -34,6 +34,7 @@ use peer_spec_core::conversations::{
     DiscussionInboxCursor, DiscussionInboxFilter, DiscussionInboxPage, DiscussionOwner,
 };
 use peer_spec_core::discussions::{DiscussionAnchor, SpecificationDiscussionAnchor};
+use peer_spec_core::peer_tokens::{EncodedPeerToken, LocatedPeerToken, PeerTokenKind};
 use peer_spec_core::preferences::{
     AgentEditPreferences, DocumentReading, InlineChatDefaults, ModelDefault, ModelPickerState,
     ModelVisibility, PresentationPreferences, ReadingHistory,
@@ -176,6 +177,9 @@ fn types() -> Types {
         .register::<AgentSkill>()
         .register::<SkillCatalog>()
         .register::<LocatedSkillMention>()
+        .register::<LocatedPeerToken>()
+        .register::<EncodedPeerToken>()
+        .register::<PeerTokenKind>()
         .register::<AgentPromptTemplates>()
         .register::<AgentPromptSettings>()
         .register::<PromptRefinementSettings>()

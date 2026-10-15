@@ -16,6 +16,7 @@ const message = (overrides: Partial<Message>): Message => ({
   author: "LocalHuman",
   person: { id: "self", label: "", is_self: true, pin: null },
   sync: "Committed",
+  addressed: null,
   recorded_at: "2026-10-05T10:42:00.000Z",
   ...overrides,
 });
@@ -299,25 +300,24 @@ describe("messageTimes", () => {
 });
 
 describe("markers of messages to an agent (SPEC-018 §4.4)", () => {
-  const jana = { id: "p-jana", label: "Jana", is_self: false, pin: "pin-p-jana" };
+  const jana = { id: "p-jana", label: "Jana", is_self: false, pin: "b".repeat(64) };
+  const self = { id: "self", label: "", is_self: true, pin: null };
   const now = new Date("2026-10-05T12:00:00.000Z");
 
   it("starts your own message to your agent with its label, and a plain message with none (SCN-346)", () => {
     const markup = transcriptMarkup(
-      [message({}), message({ id: "m2", ordinal: 2 }), message({ id: "m3", ordinal: 3, person: jana })],
+      [
+        message({ addressed: { action: "ask", agent_owner: self } }),
+        message({ id: "m2", ordinal: 2, addressed: { action: "edit", agent_owner: self } }),
+        // Others' labels need the intent on the wire (T8); none shows yet.
+        message({ id: "m3", ordinal: 3, person: jana, addressed: { action: "ask", agent_owner: jana } }),
+        message({ id: "m4", ordinal: 4 }),
+      ],
       now,
       new Map(),
       new Map(),
       null,
-      {
-        addressed: new Map([
-          ["m1", "ask"],
-          ["m2", "edit"],
-          // Others' labels need the intent on the wire (T8); none shows yet.
-          ["m3", "ask"],
-        ]),
-        waiting: null,
-      },
+      { waiting: null },
     );
     expect(markup).toContain(
       '<div class="discussion-bubble"><p class="discussion-addressed">Asked agent</p><header',
@@ -329,14 +329,12 @@ describe("markers of messages to an agent (SPEC-018 §4.4)", () => {
 
   it("shows the waiting line where the answer will appear while your agent works (SCN-370)", () => {
     const markup = transcriptMarkup([message({})], now, new Map(), new Map(), null, {
-      addressed: new Map(),
       waiting: { elapsed: "0:12" },
     });
     expect(
       markup.endsWith('<p class="discussion-waiting" role="status">The agent is working… 0:12</p></section>'),
     ).toBe(true);
     const unreported = transcriptMarkup([message({})], now, new Map(), new Map(), null, {
-      addressed: new Map(),
       waiting: { elapsed: null },
     });
     expect(unreported).toContain(">The agent is working…</p>");

@@ -295,3 +295,58 @@ fn a_pending_mode_change_refuses_new_editing_admission_and_keeps_the_draft() {
     assert_eq!(kept.body, "Start a worker edit");
     assert!(kept.conversation_id.is_none(), "nothing was posted");
 }
+
+/// SPEC-018 §4.4: Ask and Edit mark the posted message as sent to the own agent with their
+/// action, whether the turn starts or waits in the queue; a Post marks nothing.
+#[test]
+fn ask_and_edit_submissions_record_the_addressed_agent_and_a_post_none() {
+    use crate::conversations::AddressedAction;
+    let fixture = ProposalFixture::new();
+    configure(&fixture);
+    let app = fixture.app();
+    select_mode(
+        &app,
+        &fixture.specification_id,
+        EditingMode::SequentialSessions,
+    );
+    let addressed = |receipt: &SubmitReceipt| {
+        app.list_messages(&receipt.conversation_id, 0)
+            .unwrap()
+            .into_iter()
+            .find(|message| message.id == receipt.message_id)
+            .unwrap()
+            .addressed
+            .map(|addressed| (addressed.action, addressed.agent_owner.is_self))
+    };
+    let note = reply_draft(&app, &fixture.conversation_id, "Just a note");
+    let posted = app
+        .submit_and_act(request(
+            &note,
+            &uuid::Uuid::new_v4().to_string(),
+            SubmitMode::Post,
+        ))
+        .unwrap();
+    assert_eq!(addressed(&posted), None);
+    let edit = chat_draft(&app, &fixture.specification_id, "Edit the heading");
+    let queued = app
+        .submit_and_act(request(
+            &edit,
+            &uuid::Uuid::new_v4().to_string(),
+            SubmitMode::Agent,
+        ))
+        .unwrap();
+    assert!(matches!(queued.action, SubmitAction::Queued { .. }));
+    assert_eq!(addressed(&queued), Some((AddressedAction::Edit, true)));
+    let ask = chat_draft(&app, &fixture.specification_id, "Explain the rules file");
+    let ask_id = uuid::Uuid::new_v4().to_string();
+    let asked = app
+        .submit_and_act(request(&ask, &ask_id, SubmitMode::Ask))
+        .unwrap();
+    assert_eq!(addressed(&asked), Some((AddressedAction::Ask, true)));
+    await_terminal(&app, &ask_id);
+    app.scheduling.stop_and_join().unwrap();
+    assert!(
+        app.wait_for_agents_to_stop(Duration::from_secs(10))
+            .unwrap()
+    );
+}

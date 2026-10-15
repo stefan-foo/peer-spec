@@ -182,7 +182,8 @@ const ITEM_VERSION: u8 = 1;
 
 impl DeviceIdentity {
     /// The identity stored in `data_directory`, generating and storing one on first need. Call
-    /// only on the first Share, Join or Recover, never at launch (protocol §2.1). When two
+    /// only on the first Share, Join or Recover, or when the person first tags their own agent
+    /// (its token carries the pin, `peer_tokens`), never at launch (protocol §2.1). When two
     /// callers create at once, the file published first wins and both return its identity.
     pub fn load_or_create(data_directory: &Path) -> Result<Self, IdentityError> {
         if let Some(identity) = Self::load(data_directory)? {

@@ -354,7 +354,8 @@ impl Workbench {
 
     /// Admits the turn of a posted message inside the submission's transaction: a queued editing
     /// job when the intent is Request edit and the effective mode is not Parallel sessions,
-    /// otherwise a provider turn. The run (or job) identity is `run_id`.
+    /// otherwise a provider turn. The run (or job) identity is `run_id`. Marks the message as
+    /// sent to the own agent with the intent's action (`conversations::MessageAddressed`).
     #[allow(clippy::too_many_arguments)]
     pub(super) fn act(
         &self,
@@ -369,6 +370,8 @@ impl Workbench {
         let turn = turn.ok_or_else(|| {
             WorkbenchError::RecoveryRequired("The agent turn was not prepared.".into())
         })?;
+        // The posted message went to the own agent, whether its turn starts now or waits.
+        crate::conversations::mark_sent_to_own_agent(transaction, message_id, intent)?;
         // A project discussion's turn is never queued (SPEC-014 §2); its admission decides.
         let in_project = crate::conversations::required_conversation(transaction, conversation_id)?
             .project_id
