@@ -215,6 +215,35 @@ Viewers and commenters see the card without Accept or Reject.
 
 Validation: from `desktop/`, `npx vitest run src/features/review src/features/discussions`.
 
+## `#` references
+
+In a specification's discussion, typing `#` at the start, after a space or after `(` lists the
+specification's requirements, headings and files, filtered as you type (`#REQ-0` lists REQ-012 and
+REQ-013); **Up**, **Down**, **Enter** or **Tab** and **Escape** work as for `$` and `@`. A
+requirement is a heading whose title starts with its ID ("REQ-012: Retries"); the first such heading
+counts. The chosen reference is a tinted chip in the message box; editing any part of it removes it
+whole. In the transcript it is an accent chip: clicking it opens the document that holds the target.
+A reference points at the requirement ID, the heading's title or the file's path, so it follows
+edits that keep them and moves of a requirement to another document. When the target is gone, the
+chip is greyed and struck through, and its tooltip says it is no longer in the specification; it is
+never pointed at something else. Each reader's device checks references against its own copy of
+the specification, so a chip shows nothing the reader could not open.
+
+When you ask your agent, it receives the text of each referenced requirement or section (the heading
+and everything under it) or file, read from the saved specification when the turn starts, and is told
+which references are missing. At most 20 references per message and 256 KiB of their text are sent;
+a longer text is cut and marked as cut. The message keeps the reference as a Markdown link,
+`[#REQ-012](peer-ref:requirement/REQ-012)`, so an older version shows `#REQ-012` as plain text.
+
+Not yet: attaching a passage as a reference (choosing **Discuss** on a selection still starts an
+inline discussion of the passage, which the agent receives as before), revealing the heading when
+the chip opens its document, and `#` in the macOS app.
+
+Validation: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- spec_references
+agent::capture::tests::the_agent_receives_the_referenced_requirement_text peer_tokens reader::`; from
+`desktop/`, `npx vitest run src/features/composer src/features/discussions
+src/features/reader/sharedRenderer.test.ts`.
+
 ## Creating a specification moves its discussion
 
 Creating a specification from a project discussion's reviewed proposal moves that **same

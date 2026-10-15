@@ -9,11 +9,12 @@ const listLabels: Readonly<Record<CompletionTrigger, string>> = {
   $: "Skills",
   "@": "People and agents",
   "/": "Commands",
+  "#": "References",
 };
 
 /**
  * The message box's completion list (`conversations-review.md` §7; SPEC-018 design §4.2), for
- * skills (`$`), who to address (`@`) and commands (`/`): a list in a layer over the window, so the
+ * skills (`$`), who to address (`@`), commands (`/`) and references (`#`): a list in a layer over the window, so the
  * card or pane around the composer neither clips it nor moves. Two lines per row (its name and a
  * note, then its description), the selected one tinted; a click chooses without taking focus from
  * the text. The list is a listbox the text input points to (`aria-activedescendant`).

@@ -167,6 +167,7 @@ function typingSession(): ComposerSession {
     stopAgent: never,
     locateSkillMentions: () => Promise.resolve([]),
     locatePeerTokens: () => Promise.resolve([]),
+    locateReferences: () => Promise.resolve([]),
     encodePeerToken: (kind) =>
       Promise.resolve({
         source: `[@agent](peer-agent:${"a".repeat(64)})`,

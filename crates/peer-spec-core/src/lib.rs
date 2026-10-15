@@ -35,6 +35,7 @@ pub mod review;
 pub mod skill_mentions;
 pub mod source_diff;
 mod spec_path;
+pub mod spec_references;
 mod storage;
 pub mod storage_maintenance;
 #[cfg(test)]

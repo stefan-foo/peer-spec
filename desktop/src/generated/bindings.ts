@@ -2024,6 +2024,20 @@ export type LocatedSkillMention = {
 };
 
 /**
+ *  One reference of a body as the composer receives it. The `utf8` offsets index the body's bytes
+ *  and the `utf16` offsets its UTF-16 code units; both cover the complete Markdown link.
+ */
+export type LocatedSpecReference = {
+	kind: SpecReferenceKind,
+	/**  The link's words: the chip's label. */
+	label: string,
+	start_utf8: number,
+	end_utf8: number,
+	start_utf16: number,
+	end_utf16: number,
+};
+
+/**
  *  A guest's role in one shared specification (revision 2026-10-10, D11). The host is the
  *  owner, not a member role. Ordered by capability: each role includes the ones before it.
  */
@@ -2916,6 +2930,21 @@ export type RecoveryScope = ({ Specification: {
 	conversation_id: string,
 } }) & { Project?: never; Specification?: never };
 
+/**  One entry of the `#` list: the canonical link to insert, its label and what the row shows. */
+export type ReferenceCandidate = {
+	kind: SpecReferenceKind,
+	/**  The canonical Markdown link. */
+	source: string,
+	/**  What the chip shows: `#` and the name. */
+	label: string,
+	/**  The requirement ID, heading title or file name. */
+	name: string,
+	/**  The rest of a requirement's title; empty otherwise. */
+	title: string,
+	/**  The specification-relative path of the document or file. */
+	path: string,
+};
+
 /**
  *  A checked current-file destination and how an interface may open it. A citation is a locator,
  *  not proof of an agent's claim. The core never launches anything; interfaces open
@@ -3446,6 +3475,9 @@ export type SourceSpan = {
 
 /**  A renderer location is either text with UTF-16 endpoints or a complete diagram source block. */
 export type SourceSpanKind = "Text" | "Diagram";
+
+/**  What a reference points at. */
+export type SpecReferenceKind = "requirement" | "heading" | "file";
 
 /**
  *  One posted inline discussion of a specification with its anchor, as

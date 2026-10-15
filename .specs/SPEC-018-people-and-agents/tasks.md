@@ -726,6 +726,49 @@ the renderer chip, submission context.
   - SCN-362 (missing target).
 - Covers REQ-121.
 
+Done 2026-10-15 (no schema, wire-capability or renderer-protocol change):
+
+- Codec `spec_references.rs` (named so because `references.rs` already owns file citations), beside
+  `skill_mentions.rs` and `peer_tokens.rs`: `[#REQ-012](peer-ref:requirement/REQ-012)`,
+  `[#Title](peer-ref:heading/<path>#md-<slug>)`, `[#name](peer-ref:file/<path>)`, with paths and slugs
+  percent-encoded by the skill codec's `encode_path` (its decoder is shared as `percent_decode`). A
+  requirement is the first heading, in path order, whose title starts with the ID (an ASCII letter
+  first, a `-`, a digit last). Decode follows the message Markdown parser (no references in code or
+  block quotes); an invalid target is plain text. An older build shows the link's words.
+- Resolution (`SpecificationText`) reads the specification's saved files, never a discussion, so no
+  private discussion or undisclosed text can enter a reference; each device resolves against its own
+  copy. Gone targets are `Missing`; an unreadable specification or document is `Unreadable` with its
+  reason, never a default.
+- Transcript: discussion messages render a found reference as `<a class="peer-ref" data-ps-doc
+  data-ps-doc-fragment>`, reusing the document-link attributes (so no protocol change), and a gone one as
+  `<span class="peer-ref is-missing">` (or `is-unreadable`) with a tooltip; `reader.css` draws the
+  mockup's `.ref` chip. `message_row` takes `MessageReaders` (tokens and references, built per read);
+  the specification is opened only when a page holds a reference. In the writer-held reads
+  (`list_messages`, `correct_message`, `message_history`, `latest_human_message`) this reads files under
+  the writer when a message has a reference.
+- Agent context (SCN-361): `capture::build` resolves the triggering message's references from the saved
+  specification and records them in the capture manifest (`references`, serde default, so older captures
+  read unchanged); `additional_context` sends them as untrusted `peerspec_references`. Limits: each
+  target once, 20 resolved (later ones `omitted`), 256 KiB of text in all (cut text `truncated: true`).
+- Commands `reference_candidates`, `rank_references` (core ranking, buckets as for skills) and
+  `locate_references`; bindings regenerated; capabilities granted. FFI unchanged: the macOS app shows
+  the chips through the core's HTML, its composer has no `#` yet.
+- Composer: `#` trigger (start, whitespace or `(`), `reference` rows in the one list (name, path,
+  requirement title or "Section"/"File"), and `useCompletion` generalised from the skill catalog to
+  catalogs per trigger (`$`, `#`). A reference is a non-editable chip (`isChip`) drawn with the accent
+  tint without padding in the highlight layer; drafts, pastes and Copy keep the canonical link.
+- Not done: passage references (REQ-121.1, second sentence; Discuss still creates an inline discussion,
+  whose passage the agent already receives), revealing the heading when a chip opens its document (the
+  thread's link handler opens the document only), `#` in the macOS composer, e2e.
+- Validated: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- spec_references peer_tokens reader::
+  conversations:: agent:: discussions skill_mentions storage::` (536 passed), `--test conversations
+  --test workbench_flows --test discussion_rules --test agent_runs --test references` (55 passed),
+  `-p peer-spec-ffi --lib`, `-p peer-spec-desktop --lib` (47 passed; bindings regenerated; the stale
+  `arguments_use_the_core_wire_format` fixture gained `request_for`); from `desktop/`, `npm run
+  typecheck`, `npx vitest run src/features/composer src/features/discussions src/features/reader
+  src/features/settings src/app` (487 passed), eslint and prettier on the changed files. Not run: e2e,
+  the rebuilt app, macOS suites.
+
 ### T12 — Documentation and end-to-end pass (S, repeated)
 
 - After each user-visible task, update `docs/features/collaboration.md` and `docs/features/discussions.md` with the

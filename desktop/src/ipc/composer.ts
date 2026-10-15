@@ -13,7 +13,9 @@ import type {
   EncodedPeerToken,
   LocatedPeerToken,
   LocatedSkillMention,
+  LocatedSpecReference,
   PeerTokenKind,
+  ReferenceCandidate,
   SkillCatalog,
   SteerWithMessage,
   SubmitReceipt,
@@ -193,6 +195,27 @@ export function locateSkillMentions(body: string): Promise<LocatedSkillMention[]
  */
 export function locatePeerTokens(body: string): Promise<LocatedPeerToken[]> {
   return call("locate_peer_tokens", { body });
+}
+
+/**
+ * `reference_candidates`: what `#` offers in a specification (SPEC-018 §10): its requirements,
+ * headings and files, each with the canonical reference the composer inserts.
+ */
+export function referenceCandidates(specificationId: string): Promise<ReferenceCandidate[]> {
+  return call("reference_candidates", { specification_id: specificationId });
+}
+
+/** `rank_references`: the candidates that match the completion query, best first (the core's ranking). */
+export function rankReferences(
+  candidates: readonly ReferenceCandidate[],
+  query: string,
+): Promise<ReferenceCandidate[]> {
+  return call("rank_references", { candidates, query });
+}
+
+/** `locate_references`: the `#` references of a body, in UTF-8 and UTF-16 offsets. */
+export function locateReferences(body: string): Promise<LocatedSpecReference[]> {
+  return call("locate_references", { body });
 }
 
 /**
