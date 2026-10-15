@@ -94,14 +94,16 @@ const FIXTURE_MODELS = [{ id: "fixture", displayName: "Fixture", efforts: ["high
  * in Unix seconds) makes each turn report its token usage and answers the account limits read.
  * `workspaceSteps` are fake-codex steps (`{"write": {"path", "contents"}}`, `{"delete": path}`,
  * `{"rename": {"from", "to"}}`) each turn runs before its answer; the provider's working directory is
- * the turn's workspace, so relative paths change the agent's copy of the specification.
+ * the turn's workspace, so relative paths change the agent's copy of the specification. `fileName`
+ * (default `provider`) names the copied executable and its script, so a scenario can install a second,
+ * differently scripted provider that no running process of the first one can be mistaken for.
  */
-export async function installFakeProvider(app, finalText, { models = FIXTURE_MODELS, workSteps = false, releaseFile = null, usage = null, workspaceSteps = [] } = {}) {
+export async function installFakeProvider(app, finalText, { models = FIXTURE_MODELS, workSteps = false, releaseFile = null, usage = null, workspaceSteps = [], fileName = "provider" } = {}) {
   const fake = process.env.PEER_SPEC_E2E_FAKE_CODEX ?? join(process.env.LOCALAPPDATA, "peerspec-target", "debug", "fake-codex.exe");
   if (!existsSync(fake)) throw new Error("Build the repository's fake-codex binary first or set PEER_SPEC_E2E_FAKE_CODEX; this scenario never uses a real provider.");
-  const executable = join(app.runDirectory, "provider.exe");
+  const executable = join(app.runDirectory, `${fileName}.exe`);
   copyFileSync(fake, executable);
-  writeFileSync(join(app.runDirectory, "provider.json"), JSON.stringify(providerScript(finalText, { models, workSteps, releaseFile, usage, workspaceSteps })));
+  writeFileSync(join(app.runDirectory, `${fileName}.json`), JSON.stringify(providerScript(finalText, { models, workSteps, releaseFile, usage, workspaceSteps })));
   await invoke(app.window, "configure_agent", { configuration: { executable_path: executable,
     model: { provider: "Codex", model_id: models[0].id }, reasoning_effort: models[0].defaultEffort, mcp_servers_enabled: false,
     plugins_enabled: false, skills_enabled: false, debug_diagnostics: false } });
