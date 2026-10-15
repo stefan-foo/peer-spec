@@ -4,6 +4,8 @@ import type { AgentRun, Draft, SubmitReceipt } from "../../generated/bindings";
 import {
   composerState,
   composerStateForDraft,
+  encodePeerToken,
+  locatePeerTokens,
   locateSkillMentions,
   readDraft,
   refinePrompt,
@@ -41,6 +43,8 @@ const hostApi: ComposerApi = {
   findAgentRun,
   stopAgent,
   locateSkillMentions,
+  locatePeerTokens,
+  encodePeerToken,
   validateSkillMentions,
   refinePrompt,
   cancelOperation,

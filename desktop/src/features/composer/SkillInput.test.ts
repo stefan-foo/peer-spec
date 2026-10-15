@@ -41,6 +41,8 @@ function offlineSession(): ComposerSession {
         findAgentRun: never,
         stopAgent: never,
         locateSkillMentions: never,
+        locatePeerTokens: never,
+        encodePeerToken: never,
         validateSkillMentions: never,
         refinePrompt: never,
         cancelOperation: never,

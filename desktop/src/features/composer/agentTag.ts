@@ -2,12 +2,12 @@
  * The agent tag of a message box (SPEC-018 design §4.1, ADR-002): who the next message is for and
  * what the agent should do. Tagged, the message goes to your agent with Ask or Edit; untagged, it
  * is a plain message. The tag is presentation of the persisted `DiscussionComposerMode` (plain ↔
- * `comment`, Ask ↔ `ask`, Edit ↔ `agent`), which the core submits as `Post`, `Ask` or `Agent`; this
- * file holds no rule beyond that mapping, the box's defaults and what the loaded transcript shows.
+ * `comment`, Ask ↔ `ask`, Edit ↔ `agent`), which the core submits as `Post`, `Ask` or `Agent`; the
+ * core also gives a new draft its audience's default (REQ-114.4). This file holds no rule beyond
+ * that mapping and what the loaded transcript shows.
  * Typed shortcuts that change the tag are in `agentAddressing.ts`.
  */
 import type { DiscussionComposerMode, Message } from "../../generated/bindings";
-import { addressesOwnAgent } from "./peerTokens";
 
 /** What the tagged agent does: answer (Ask) or propose changes for review (Edit). */
 export type AgentAction = "ask" | "edit";
@@ -46,11 +46,6 @@ export function modeOfTag(tag: AgentTag): DiscussionComposerMode {
  */
 export type ComposerAudience = "solo" | "shared";
 
-/** The mode a new message starts in: your agent tagged with Ask, except in a shared discussion (REQ-114.4). */
-export function defaultMode(audience: ComposerAudience): DiscussionComposerMode {
-  return audience === "shared" ? "comment" : "ask";
-}
-
 /** The send button's words (REQ-114.7a); a dimmed tag reads the same. `starting` is a new discussion. */
 export function sendLabel(tag: AgentTag, starting: boolean): string {
   if (!tag.tagged) return starting ? "Start" : "Send";
@@ -60,13 +55,6 @@ export function sendLabel(tag: AgentTag, starting: boolean): string {
 
 /** The label of the Ask / Edit choice. */
 export const actionLabels: Readonly<Record<AgentAction, string>> = { ask: "Ask", edit: "Edit" };
-
-/**
- * Which messages were addressed to an agent and how, by message identity. The core does not report
- * it yet (`addressed` on messages, design §4.4); until it does, this map is empty and markers rest
- * on what the transcript itself shows.
- */
-export type AddressedMessages = ReadonlyMap<string, AgentAction>;
 
 /** What the loaded transcript says about your agent's part in the discussion. */
 export interface TranscriptEvidence {
@@ -80,13 +68,10 @@ export interface TranscriptEvidence {
 
 /**
  * Reads the evidence from `messages` (in order). A message of yours was addressed to your agent
- * when `addressed` names it, when it holds your agent's token, or when your agent answered after it
- * (an answer only follows a tagged message).
+ * when the core marks it so (`Message.addressed`), or when your agent answered after it (an answer
+ * only follows a tagged message; older messages carry no mark).
  */
-export function transcriptEvidence(
-  messages: ReadonlyArray<Message>,
-  addressed: AddressedMessages = new Map(),
-): TranscriptEvidence {
+export function transcriptEvidence(messages: ReadonlyArray<Message>): TranscriptEvidence {
   let lastAddressed: number | null = null;
   let newestFromOthers: number | null = null;
   let lastOwn: number | null = null;
@@ -101,7 +86,7 @@ export function transcriptEvidence(
       continue;
     }
     lastOwn = message.ordinal;
-    if (addressed.has(message.id) || addressesOwnAgent(message.body)) lastAddressed = message.ordinal;
+    if (message.addressed?.agent_owner.is_self === true) lastAddressed = message.ordinal;
   }
   return { lastAddressed, newestFromOthers, newest: messages.at(-1)?.ordinal ?? null };
 }

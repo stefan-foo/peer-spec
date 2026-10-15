@@ -577,13 +577,13 @@ fn a_project_composer_offers_every_mode_and_judges_the_provider_at_the_repositor
     let app = fixture.app();
     let draft = fixture.draft("What should we specify first?");
 
-    // A new project discussion is a comment, never queued; Agent mode proposes a specification (T8).
+    // A new project discussion asks your agent (SPEC-018 REQ-114.4), never queued; Agent mode
+    // proposes a specification (T8).
     let state = app.composer_state_for_draft(&draft.id).unwrap();
-    assert_eq!(state.mode, DiscussionComposerMode::Comment);
+    assert_eq!(state.mode, DiscussionComposerMode::Ask);
     assert!(state.agent_mode_available);
     assert!(!state.next_submission_queued);
     assert_eq!(state.waiting_job_id, None);
-    assert_eq!(state.send_unavailable, None);
 
     // Ask needs the provider, judged as for a specification's discussion.
     let preferences = ComposerPreferences {

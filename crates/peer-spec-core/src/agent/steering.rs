@@ -378,19 +378,25 @@ pub(super) fn complete(
     if status == AgentSteeringStatus::Delivered {
         let run = persistence::load(&transaction, &receipt.run_id)?
             .ok_or_else(|| WorkbenchError::Storage("Steering run is missing.".into()))?;
-        let follow_up: Option<String> = transaction
+        let follow_up: Option<(String, String)> = transaction
             .query_row(
-                "SELECT body FROM discussion_follow_ups WHERE id=?1 AND conversation_id=?2",
+                "SELECT body,mode FROM discussion_follow_ups WHERE id=?1 AND conversation_id=?2",
                 params![receipt.message_id, run.conversation_id],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?;
-        if let Some(body) = follow_up {
+        if let Some((body, mode)) = follow_up {
             crate::conversations::post_question_answer(
                 &transaction,
                 &run.conversation_id,
                 &receipt.message_id,
                 &body,
+            )?;
+            // The steering message went to the own agent with its follow-up's action.
+            crate::conversations::mark_sent_to_own_agent(
+                &transaction,
+                &receipt.message_id,
+                super::follow_ups::FollowUpMode::from_stored(&mode)?.intent(),
             )?;
             transaction.execute(
                 "DELETE FROM discussion_follow_ups WHERE id=?1",

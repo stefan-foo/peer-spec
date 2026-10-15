@@ -125,12 +125,11 @@ impl LiveStatus {
     pub(super) fn set_presence(&self, entries: Vec<PresenceEntry>) -> Option<u64> {
         let own = self.identities.own_member;
         let mut current = recover_lock(&self.presence);
-        let others = |list: &[PresenceEntry]| {
-            list.iter()
-                .filter(|entry| entry.member != Some(own))
-                .collect::<Vec<_>>()
-        };
-        let changed = others(&current) != others(&entries);
+        let other = |entry: &&PresenceEntry| entry.member != Some(own);
+        let changed = !current
+            .iter()
+            .filter(other)
+            .eq(entries.iter().filter(other));
         *current = entries;
         changed.then(|| self.presence_changed())
     }

@@ -165,6 +165,12 @@ pub(crate) fn person(connection: &Connection, id: &PersonId) -> Result<PersonRef
         .ok_or_else(|| WorkbenchError::NotFound("The person is not recorded.".into()))
 }
 
+/// The recorded person with an identity an interface holds (`PersonRef::id`); an unknown
+/// identity is refused with `NotFound`.
+pub(crate) fn person_by_id(connection: &Connection, id: &str) -> Result<PersonRef, WorkbenchError> {
+    person(connection, &PersonId(id.to_owned()))
+}
+
 /// Maps the columns `id, label, is_self, pin` of `people` starting at `first`.
 pub(crate) fn person_ref(row: &rusqlite::Row<'_>, first: usize) -> rusqlite::Result<PersonRef> {
     Ok(PersonRef {

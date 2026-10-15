@@ -9,8 +9,13 @@
  * texts and keeps the ranges right while the person types. Ranges are UTF-16 code units, which are
  * the textarea's and the core's `start_utf16` coordinates.
  */
-import type { AgentSkill, LocatedSkillMention, PersonRef } from "../../generated/bindings";
-import { type PeerToken, encodePeerToken, locatePeerTokens, peerTokenLabel } from "./peerTokens";
+import type {
+  AgentSkill,
+  EncodedPeerToken,
+  LocatedPeerToken,
+  LocatedSkillMention,
+} from "../../generated/bindings";
+import { type PeerToken, isOwnAgentToken, peerTokenTitle } from "./peerTokens";
 
 /**
  * One mention in the displayed text: where `$name` (or an agent or person token, SPEC-018 §4.1) is,
@@ -43,30 +48,15 @@ export function displayName(name: string): string {
   return `$${name}`;
 }
 
-/** The people a reader knows by identity, for the labels of tokens. */
-export type PeopleByIdentity = ReadonlyMap<string, PersonRef>;
-
-const noPeople: PeopleByIdentity = new Map();
-
-/** A token as the reader sees it: its label and its tooltip. */
-function shownToken(
-  token: PeerToken,
-  stored: string,
-  people: PeopleByIdentity,
-): { shown: string; title: string } {
-  const shown = peerTokenLabel(token, people) ?? stored;
-  return { shown, title: token.kind === "agent" && shown === "@agent" ? "Your agent" : shown.slice(1) };
-}
-
 /**
- * Shows `body` (canonical text) with every mention the core located as its compact name and every
- * agent or person token as its label for this reader. `located` is in source order, as the core
- * returns it.
+ * Shows `body` (canonical text) with every skill mention the core located as its compact name and
+ * every agent or person token the core located (`peers`) as its label for this reader. Both lists
+ * are in source order, as the core returns them.
  */
 export function projectBody(
   body: string,
   located: readonly LocatedSkillMention[],
-  people: PeopleByIdentity = noPeople,
+  peers: readonly LocatedPeerToken[] = [],
 ): Projection {
   const found = [
     ...located.map((mention) => ({
@@ -76,10 +66,13 @@ export function projectBody(
       path: mention.path,
       peer: undefined as PeerToken | undefined,
     })),
-    ...locatePeerTokens(body).map(({ start, end, token, stored }) => {
-      const { shown, title } = shownToken(token, stored, people);
-      return { start, end, shown, path: title, peer: token };
-    }),
+    ...peers.map((token) => ({
+      start: token.start_utf16,
+      end: token.end_utf16,
+      shown: token.label,
+      path: peerTokenTitle(token.label, isOwnAgentToken(token)),
+      peer: { kind: token.kind, pin: token.pin },
+    })),
   ].sort((a, b) => a.start - b.start);
   let text = "";
   let cursor = 0;
@@ -248,9 +241,9 @@ export function replaceRange(
 export function insertionOf(
   source: string,
   located: readonly LocatedSkillMention[],
-  people: PeopleByIdentity = noPeople,
+  peers: readonly LocatedPeerToken[] = [],
 ): Insertion {
-  const projected = projectBody(source, located, people);
+  const projected = projectBody(source, located, peers);
   return { text: projected.text, mentions: projected.mentions };
 }
 
@@ -264,19 +257,20 @@ export function insertionForSkill(skill: Pick<AgentSkill, "name" | "path" | "men
 }
 
 /**
- * A token as it is inserted: its label for this reader and a space, standing for its canonical
- * link. `name` is the person's name for a person token.
+ * A token the core encoded (`encode_peer_token`) as it is inserted: its label and a space, standing
+ * for its canonical link. `ownAgent` is whether it names your own agent, for its tooltip.
  */
-export function insertionForPeer(
-  token: PeerToken,
-  name: string,
-  people: PeopleByIdentity = noPeople,
-): Insertion {
-  const { shown, title } = shownToken(token, token.kind === "agent" ? "@agent" : `@${name}`, people);
+export function insertionForPeer(token: EncodedPeerToken, ownAgent: boolean): Insertion {
   return {
-    text: `${shown} `,
+    text: `${token.label} `,
     mentions: [
-      { start: 0, end: shown.length, source: encodePeerToken(token, name), path: title, peer: token },
+      {
+        start: 0,
+        end: token.label.length,
+        source: token.source,
+        path: peerTokenTitle(token.label, ownAgent),
+        peer: { kind: token.kind, pin: token.pin },
+      },
     ],
   };
 }

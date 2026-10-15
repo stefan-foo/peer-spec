@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { PersonRef } from "../../generated/bindings";
+import type { EncodedPeerToken, PersonRef } from "../../generated/bindings";
 import {
   type Addressed,
   addressEdit,
@@ -9,7 +9,6 @@ import {
   choosePerson,
   hasAgentToken,
   leadWithAgentToken,
-  removeTag,
   selectAction,
   toggleTag,
 } from "./agentAddressing";
@@ -17,11 +16,27 @@ import { addressingSource, commandSource } from "./completion";
 import { type Projection, editProjectionAt, sourceOf } from "./mentionProjection";
 import { findCompletionToken } from "./skillToken";
 
-const jana: PersonRef = { id: "p-jana", label: "Jana", is_self: false, pin: "pin-p-jana" };
+const ownPin = "a".repeat(64);
+const janaPin = "b".repeat(64);
+const jana: PersonRef = { id: "p-jana", label: "Jana", is_self: false, pin: janaPin };
+/** The tokens as the core encodes them (`encode_peer_token`). */
+const agentToken: EncodedPeerToken = {
+  source: `[@agent](peer-agent:${ownPin})`,
+  label: "@agent",
+  kind: "agent",
+  pin: ownPin,
+};
+const janaToken: EncodedPeerToken = {
+  source: `[@Jana](peer-person:${janaPin})`,
+  label: "@Jana",
+  kind: "person",
+  pin: janaPin,
+};
 const plain = (text: string): Projection => ({ text, mentions: [] });
 const untagged = (text: string): Addressed => ({
   projection: plain(text),
   tag: { tagged: false, action: "ask" },
+  agentToken,
 });
 
 /** Types `text` at the end of the draft, as the text area reports it, and lets the box address it. */
@@ -39,12 +54,20 @@ function backspace(state: Addressed, caret: number): Addressed {
 
 describe("the @ list (SCN-363)", () => {
   it("lists your agent first and the people of a shared discussion, filtered by what was typed", () => {
-    const source = addressingSource([jana, { id: "self", label: "", is_self: true, pin: null }], false);
-    expect(source.items("")).toEqual([{ kind: "agent" }, { kind: "person", person: jana }]);
+    const janaRow = { kind: "person", person: jana, token: janaToken };
+    const self = { id: "self", label: "", is_self: true, pin: null };
+    const source = addressingSource(
+      [
+        { person: jana, token: janaToken },
+        { person: self, token: agentToken },
+      ],
+      false,
+    );
+    expect(source.items("")).toEqual([{ kind: "agent" }, janaRow]);
     expect(source.items("a")).toEqual([{ kind: "agent" }]);
-    expect(source.items("ja")).toEqual([{ kind: "person", person: jana }]);
+    expect(source.items("ja")).toEqual([janaRow]);
     // At most one agent token: once it is in the text the list no longer offers it.
-    expect(addressingSource([jana], true).items("")).toEqual([{ kind: "person", person: jana }]);
+    expect(addressingSource([{ person: jana, token: janaToken }], true).items("")).toEqual([janaRow]);
   });
 
   it("replaces the typed @a with the agent token and turns the chip on with Ask", () => {
@@ -54,11 +77,15 @@ describe("the @ list (SCN-363)", () => {
     const chosen = chooseAgent(state, 4, 6);
     expect(chosen.tag).toEqual({ tagged: true, action: "ask" });
     expect(chosen.projection.text).toBe("Can @agent ");
-    expect(sourceOf(chosen.projection)).toBe("Can [@agent](peer-agent:self) ");
+    expect(sourceOf(chosen.projection)).toBe(`Can ${agentToken.source} `);
   });
 
   it("keeps Edit when it is already selected", () => {
-    const chosen = chooseAgent({ projection: plain("@"), tag: { tagged: true, action: "edit" } }, 0, 1);
+    const chosen = chooseAgent(
+      { projection: plain("@"), tag: { tagged: true, action: "edit" }, agentToken },
+      0,
+      1,
+    );
     expect(chosen.tag).toEqual({ tagged: true, action: "edit" });
   });
 });
@@ -82,12 +109,12 @@ describe("the / list (SCN-364, SCN-345)", () => {
     const typed = type(state, "tighten REQ-012");
     expect(typed.projection.text).toBe("@agent tighten REQ-012");
     expect(typed.projection.text).not.toContain("/edit");
-    expect(sourceOf(typed.projection)).toBe("[@agent](peer-agent:self) tighten REQ-012");
+    expect(sourceOf(typed.projection)).toBe(`${agentToken.source} tighten REQ-012`);
   });
 
   it("turns /ask into the tag with Ask and adds no token", () => {
     const chosen = chooseCommand(untagged("/as"), "ask", 0, 3);
-    expect(chosen).toEqual({ projection: plain(""), tag: { tagged: true, action: "ask" } });
+    expect(chosen).toEqual({ projection: plain(""), tag: { tagged: true, action: "ask" }, agentToken });
     expect(type(untagged(""), "/ask what changed?").projection.text).toBe("what changed?");
   });
 
@@ -104,12 +131,12 @@ describe("token and chip in sync (SCN-367)", () => {
     state = chooseAgent(state, 4, 5);
     state = type(state, "check REQ-012, and @");
     const at = state.projection.text.length;
-    state = choosePerson(state, at - 1, at, jana);
+    state = choosePerson(state, at - 1, at, janaToken);
     state = type(state, "confirm 57?");
     expect(state.projection.text).toBe("Can @agent check REQ-012, and @Jana confirm 57?");
     expect(state.tag).toEqual({ tagged: true, action: "ask" });
     expect(sourceOf(state.projection)).toBe(
-      "Can [@agent](peer-agent:self) check REQ-012, and [@Jana](peer-person:p-jana) confirm 57?",
+      `Can ${agentToken.source} check REQ-012, and ${janaToken.source} confirm 57?`,
     );
 
     // Backspace at the end of the agent token removes all of it and turns the chip off.
@@ -127,7 +154,7 @@ describe("token and chip in sync (SCN-367)", () => {
 
   it("removes the agent token with the chip's ✕", () => {
     const tagged = chooseAgent(untagged("Can @ help?"), 4, 5);
-    const removed = removeTag(tagged);
+    const removed = toggleTag(tagged);
     expect(removed.projection.text).toBe("Can help?");
     expect(removed.tag.tagged).toBe(false);
   });
@@ -135,7 +162,7 @@ describe("token and chip in sync (SCN-367)", () => {
   it("turns a typed @agent into the token, and leaves @agents and e-mail addresses as text", () => {
     const typed = type(untagged(""), "ask @agent, please");
     expect(typed.tag.tagged).toBe(true);
-    expect(sourceOf(typed.projection)).toBe("ask [@agent](peer-agent:self), please");
+    expect(sourceOf(typed.projection)).toBe(`ask ${agentToken.source}, please`);
     for (const text of ["@agents ", "email@agent ", "@agent-x "]) {
       expect(type(untagged(""), text).tag.tagged).toBe(false);
     }
@@ -143,14 +170,14 @@ describe("token and chip in sync (SCN-367)", () => {
 
   it("sets Ask / Edit only from the bar, tagging without a token", () => {
     const edit = selectAction(untagged("hello"), "edit");
-    expect(edit).toEqual({ projection: plain("hello"), tag: { tagged: true, action: "edit" } });
+    expect(edit).toEqual({ projection: plain("hello"), tag: { tagged: true, action: "edit" }, agentToken });
   });
 });
 
 describe("first entry (SCN-369)", () => {
   it("puts the agent token at the start unless the text holds one", () => {
-    const led = leadWithAgentToken(plain("what changed?"));
-    expect(sourceOf(led)).toBe("[@agent](peer-agent:self) what changed?");
-    expect(leadWithAgentToken(led)).toBe(led);
+    const led = leadWithAgentToken(plain("what changed?"), agentToken);
+    expect(sourceOf(led)).toBe(`${agentToken.source} what changed?`);
+    expect(leadWithAgentToken(led, agentToken)).toBe(led);
   });
 });

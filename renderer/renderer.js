@@ -68,7 +68,10 @@
     [references.document.attribute, { tag: "a", valid: validReferencePath }],
     [references.document.fragmentAttribute, { tag: "a", valid: value => anchorPattern.test(value) }],
     [references.citation.attribute, { tag: "a", valid: validReferencePath }],
-    [references.citation.lineAttribute, { tag: "a", valid: value => /^[1-9][0-9]{0,9}$/.test(value) }]
+    [references.citation.lineAttribute, { tag: "a", valid: value => /^[1-9][0-9]{0,9}$/.test(value) }],
+    // An agent or person token: what it names and by which key pin. The label is the element's text.
+    [references.peerToken.attribute, { tag: "span", valid: value => value === "agent" || value === "person" }],
+    [references.peerToken.pinAttribute, { tag: "span", valid: value => /^[a-f0-9]{64}$/.test(value) }]
   ]);
   const contentDataAttributes = ["data-ps-source", ...referenceRules.keys()];
   const appearance = window.matchMedia("(prefers-color-scheme: dark)");

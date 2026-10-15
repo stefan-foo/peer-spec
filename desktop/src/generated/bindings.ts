@@ -27,6 +27,13 @@ export type AddProjectResult = {
 	catalog: CatalogSnapshot,
 };
 
+/**  What a message asked its agent to do. */
+export type AddressedAction = 
+/**  Answer (submitted as `Ask`). */
+"ask" | 
+/**  Propose changes for review (submitted as `Agent`). */
+"edit";
+
 /**  Retained action metadata names the exact posted human message version in an immutable capture. */
 export type AgentAction = {
 	intent: AgentActionIntent,
@@ -1334,6 +1341,18 @@ export type EditingOptions = {
 };
 
 /**
+ *  A token chosen in the composer: the canonical link to save, the label it shows and what it
+ *  names.
+ */
+export type EncodedPeerToken = {
+	source: string,
+	label: string,
+	kind: PeerTokenKind,
+	/**  The key pin the token carries (lowercase hex). */
+	pin: string,
+};
+
+/**
  *  What enforces a property or an integration (design §5.2). Ordered from strongest to weakest
  *  by [`Enforcement::strength`].
  */
@@ -1845,6 +1864,25 @@ export type LimitsState =
 ({ NotSubscription: NonSubscriptionAuth }) & { Read?: never } | ({ Read: LimitsSnapshot }) & { NotSubscription?: never };
 
 /**
+ *  One token of a body as an interface receives it, with its label for this reader. The `utf8`
+ *  offsets index the body's bytes and the `utf16` offsets its UTF-16 code units; both cover the
+ *  complete Markdown link.
+ */
+export type LocatedPeerToken = {
+	kind: PeerTokenKind,
+	/**  The key pin the token carries (lowercase hex). */
+	pin: string,
+	label: string,
+	names_reader: boolean,
+	/**  The local person the pin names; `null` when this device knows nobody with it. */
+	person: PersonRef | null,
+	start_utf8: number,
+	end_utf8: number,
+	start_utf16: number,
+	end_utf16: number,
+};
+
+/**
  *  One active mention of a body as an interface receives it. The `utf8` offsets index the body's
  *  bytes and the `utf16` offsets its UTF-16 code units (JavaScript string and TextKit indices),
  *  so the interface never converts between them. Both cover the complete Markdown link.
@@ -1890,7 +1928,19 @@ export type Message = {
 	 *  every message outside a shared specification, are `Committed`.
 	 */
 	sync: MessageSync,
+	/**
+	 *  The agent the message was sent to and how; `None` for a plain message, agent output and
+	 *  messages of builds before SPEC-018 that no run evidence marks.
+	 */
+	addressed: MessageAddressed | null,
 	recorded_at: string,
+};
+
+/**  The agent a message was sent to: its owner and what it was asked to do. */
+export type MessageAddressed = {
+	action: AddressedAction,
+	/**  The person whose agent the message addressed (`is_self` for your own agent). */
+	agent_owner: PersonRef,
 };
 
 /**
@@ -2053,6 +2103,13 @@ export type PeerPublication = {
 	session: string,
 	operation: string,
 };
+
+/**  What a token names. */
+export type PeerTokenKind = 
+/**  The agent of the person whose pin the token carries. */
+"agent" | 
+/**  The person whose pin the token carries; it notifies them and runs nothing. */
+"person";
 
 /**  How many people are asking to join one hosted specification ([`Workbench::pending_join_counts`]). */
 export type PendingJoinCount = {

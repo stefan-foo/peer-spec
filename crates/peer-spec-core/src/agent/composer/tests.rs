@@ -346,7 +346,9 @@ fn composer_state_reads_the_provider_from_settings_and_the_discovery_cache_only(
     let app = fixture.app();
     let conversation = &fixture.conversation_id;
 
-    // The default composer mode is a comment: nothing about the provider matters.
+    // A comment: nothing about the provider matters. (The fixture's discussion started with the
+    // unshared default, Ask.)
+    set_composer_preferences(&fixture, r#"{"mode":"comment","model":null}"#);
     let state = app.composer_state(conversation).unwrap();
     assert_eq!(state.mode, Comment);
     assert_eq!(state.send_unavailable, None);
@@ -502,7 +504,11 @@ fn composer_state_for_an_unposted_chat_applies_the_same_rules_before_the_first_p
     )
     .unwrap();
 
-    // A new chat is a comment until another mode is chosen.
+    // A new chat of an unshared specification asks the agent (SPEC-018 REQ-114.4); as a comment
+    // nothing about the provider matters.
+    assert_eq!(app.composer_state_for_draft(&draft_id).unwrap().mode, Ask);
+    app.save_composer_preferences(&draft_id, ComposerPreferences::default())
+        .unwrap();
     let state = app.composer_state_for_draft(&draft_id).unwrap();
     assert_eq!(state.mode, Comment);
     assert_eq!(state.send_unavailable, None);

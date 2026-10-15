@@ -118,7 +118,7 @@ impl FollowUpMode {
         }
     }
 
-    fn intent(self) -> AgentActionIntent {
+    pub(super) fn intent(self) -> AgentActionIntent {
         match self {
             Self::Ask => AgentActionIntent::Answer,
             Self::Agent => AgentActionIntent::RequestEdit,
@@ -129,6 +129,17 @@ impl FollowUpMode {
         match self {
             Self::Ask => "Ask",
             Self::Agent => "Agent",
+        }
+    }
+
+    /// The stored mode; a value outside the schema is an error, never a default.
+    pub(super) fn from_stored(value: &str) -> Result<Self, WorkbenchError> {
+        match value {
+            "Ask" => Ok(Self::Ask),
+            "Agent" => Ok(Self::Agent),
+            other => Err(WorkbenchError::Storage(format!(
+                "A follow-up records an unknown mode {other:?}."
+            ))),
         }
     }
 }
@@ -1019,15 +1030,7 @@ fn read_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
 fn decode(row: Row, position: i64) -> Result<FollowUp, WorkbenchError> {
     let (id, conversation_id, body, mode, choice, reason, detail, created_at, version, sending) =
         row;
-    let mode = match mode.as_str() {
-        "Ask" => FollowUpMode::Ask,
-        "Agent" => FollowUpMode::Agent,
-        other => {
-            return Err(WorkbenchError::Storage(format!(
-                "A follow-up records an unknown mode {other:?}."
-            )));
-        }
-    };
+    let mode = FollowUpMode::from_stored(&mode)?;
     let state = match reason {
         _ if sending => FollowUpState::Sending,
         None => FollowUpState::Waiting,

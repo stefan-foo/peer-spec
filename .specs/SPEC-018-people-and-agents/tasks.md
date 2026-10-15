@@ -267,6 +267,43 @@ Done 2026-10-15 (desktop UI and renderer CSS only; no Rust or generated bindings
   `npx prettier --check` on the changed desktop files. Not run: e2e on a solo and a shared spec with screenshots, the
   rebuilt app, macOS suites.
 
+Core part done 2026-10-15 (items 1–5 above; 6 and the person card stay open):
+
+- Schema 28 → 29 (`conversations/addressed.rs` `upgrade_to_29`, transactional, no table rebuild): nullable
+  `messages.addressed_action` (`ask` | `edit`) and `messages.addressed_agent_owner` (a `people(id)`, `self` for your
+  own agent), both null or both set. Older builds cannot open the upgraded state. The upgrade backfills your own
+  human messages from the run evidence that names them as trigger (capture manifests, then admissions' manifests;
+  `Answer` → ask, `RequestEdit` → edit, the first run wins); a request queued but never admitted stays unmarked.
+- Token codec `peer_tokens.rs`: `[@agent](peer-agent:<key pin>)` / `[@Name](peer-person:<key pin>)`, never device
+  ids. `decode` uses the message Markdown parser, so code spans, fences and block quotes hold no tokens and an invalid
+  pin is plain text; an older build reads a token as its link words. Your own pin is the device user key's;
+  `encode_peer_token("agent", "self")` creates the key with `DeviceIdentity::load_or_create` (it writes only the key
+  file); reading never creates it. Commands `encode_peer_token(kind, person_id)` → `EncodedPeerToken {source, label,
+  kind, pin}` and `locate_peer_tokens(body)` → `LocatedPeerToken {kind, pin, label, names_reader, person, start/end
+  utf8/utf16}`; a token for your own person is refused, a remote person needs a stored pin.
+- Transcript: discussion messages render tokens as `<span class="peer-token[ is-reader]" data-ps-peer="agent|person"
+  data-ps-peer-pin="<pin>">` with the per-reader label from the core ("@agent", "@‹Name›'s agent", "@‹Name›", an unknown
+  pin's agent "@another person's agent"); renderer protocol `references.peerToken`, sanitizer rules, `reader.css`
+  (link colour, no icon, a tint when it names the reader). Documents and proposals keep links as before.
+- `Message.addressed: {action, agent_owner: PersonRef} | null` is set in `submit_and_act` (Ask, Agent; Post none) and
+  when a follow-up or steer is delivered; Continue conversation does not mark. The transcript's own labels and the
+  dimming read it (`noAddressedMessages` and the token heuristic are gone).
+- Draft default: the core creates a new unposted draft (chat and inline) with Ask when the specification is not
+  shared or joined and Comment when it is; `startWithDefault` and `defaultMode` are gone. Posted discussions keep their
+  stored mode, so an existing solo discussion that stored `comment` does not start tagged (it would need a data
+  migration).
+- Composer: the session reads your agent's token on the first `@` or `/` (or before a send that leads with it), so
+  opening a composer never creates the key; a deleted agent token now turns the tag off in the session too; `@`
+  people come with core-encoded tokens (`useAddressablePeople`); pastes and adopted texts locate tokens. `sharing` is
+  passed from `DiscussionThread`. FFI maps `Message.addressed` (unvalidated on macOS).
+- Validated: `pwsh scripts/test-core.ps1 -p peer-spec-core` with filters `peer_tokens`, `storage::`,
+  `conversations::`, `reader::`, `agent::`, `collaboration::`, `discussions`, `wire::`, `people::`, `review::`,
+  `renderer_protocol` and the integration tests `conversations`, `workbench_flows`, `discussion_rules`, `agent_runs`;
+  `-p peer-spec-ffi changes`; `-p peer-spec-desktop --lib` (bindings regenerated); `npm run typecheck`; `npx vitest run
+  src/features/composer src/features/discussions src/app` (284 passed); eslint and prettier on the changed files. Not
+  run: e2e, the rebuilt app, macOS suites. Resetting the device key changes your pin, so your older own tokens then
+  read as another person's agent.
+
 ### T7 — Private discussions (M)
 
 Owner: the discussions creation UI, the core conversation creation and `hosting/authority.rs` (verification), the

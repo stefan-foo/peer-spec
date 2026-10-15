@@ -142,6 +142,8 @@
     "allow-validate-skill-mentions",
     "allow-rank-skills",
     "allow-locate-skill-mentions",
+    "allow-locate-peer-tokens",
+    "allow-encode-peer-token",
     "allow-configure-agent",
     "allow-agent-switches",
     "allow-save-agent-switches",

@@ -1201,3 +1201,26 @@ fn the_runtime_discloses_a_rejection_after_the_decision_signal() {
         }
     ));
 }
+
+/// SCN-343 (REQ-114.4): a new message starts with your agent tagged (Ask) while the specification
+/// is not shared, and plain while it is shared.
+#[test]
+fn a_new_message_starts_tagged_alone_and_plain_while_shared() {
+    use crate::conversations::DiscussionComposerMode;
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    let mode = || {
+        app.start_chat_draft(
+            &DiscussionOwner::specification(&fixture.specification_id),
+            &new_id(),
+        )
+        .unwrap()
+        .composer_preferences
+        .mode
+    };
+    assert_eq!(mode(), DiscussionComposerMode::Ask);
+    fixture.share(false);
+    assert_eq!(mode(), DiscussionComposerMode::Comment);
+    app.stop_sharing(&fixture.specification_id).unwrap();
+    assert_eq!(mode(), DiscussionComposerMode::Ask);
+}
