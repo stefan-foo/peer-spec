@@ -14,14 +14,16 @@ export const invoke = (window, command, args = {}) => window.evaluate(
 
 /** Mirrors the core tests' scripted provider, including a simulated probe (not containment proof). */
 function providerScript(finalText, { models, workSteps = false, releaseFile = null, usage = null, workspaceSteps = [] }) {
-  const boundary = {
+  // A started thread gets an id of its own (a request id and the turn's workspace), as Codex gives
+  // each thread one: the core keeps one provider thread per agent context. A resumed thread is the one asked for.
+  const boundary = (threadId) => ({
     model: "${/params/model}", reasoningEffort: "high", modelProvider: "fixture",
     approvalPolicy: "never", approvalsReviewer: "user", activePermissionProfile: { id: "${/params/permissions}", extends: null },
     cwd: "${/params/cwd}", runtimeWorkspaceRoots: "${/params/runtimeWorkspaceRoots}", instructionSources: [],
-    thread: { id: "fixture-thread", ephemeral: false, cwd: "${/params/cwd}", environments: [{
+    thread: { id: threadId, ephemeral: false, cwd: "${/params/cwd}", environments: [{
       environmentId: "local", cwd: "${/params/cwd}", runtimeWorkspaceRoots: "${/params/runtimeWorkspaceRoots}",
     }] },
-  };
+  });
   // The current plan (policy 3) starts with the scratch and workspace writes and two reads that
   // succeed, then refused reads, writes and a connection. Match its exact argument count with
   // ascending absent-index rules; do not touch any denied-read fixture.
@@ -59,8 +61,8 @@ function providerScript(finalText, { models, workSteps = false, releaseFile = nu
       // Steer now: the fake takes every steered message into its turn (it answers once the turn's
       // own steps ran, so a held turn shows the message as sending until it is released).
       { method: "turn/steer", steps: [{ respond: { turnId: "fixture-turn" } }] },
-      { method: "thread/start", steps: [{ respond: boundary }] },
-      { method: "thread/resume", steps: [{ respond: boundary }] },
+      { method: "thread/start", steps: [{ respond: boundary("fixture-thread ${/id} ${/params/cwd}") }] },
+      { method: "thread/resume", steps: [{ respond: boundary("${/params/threadId}") }] },
       { method: "turn/start", steps: [
         { respond: { turn: { id: "fixture-turn" } } },
         ...(usage === null ? [] : [{ emit: { method: "thread/tokenUsage/updated", params: { threadId: "${/params/threadId}", turnId: "fixture-turn",
