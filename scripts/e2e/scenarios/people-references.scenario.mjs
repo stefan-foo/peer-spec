@@ -1,4 +1,4 @@
-// SPEC-018 T11 (REQ-119), two apps: `#REQ` in a shared discussion lists the requirements, a chosen one
+// SPEC-018 T11 (REQ-121), two apps: `#REQ` in a shared discussion lists the requirements, a chosen one
 // is a chip in the composer and in the sent message (also on the guest, resolved against its own copy),
 // and a click on the chip opens the document that holds it. See people-steps.mjs.
 

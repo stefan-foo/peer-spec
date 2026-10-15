@@ -1,4 +1,4 @@
-// SPEC-018 T10 (REQ-117), two apps: an Edit proposal of the host's agent shows the change card in the
+// SPEC-018 T10 (REQ-120), two apps: an Edit proposal of the host's agent shows the change card in the
 // discussion (file · section, +n −m, an excerpt, Accept / Reject for the host) and a Commenter gets no
 // decision. See people-steps.mjs.
 

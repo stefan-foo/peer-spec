@@ -1,4 +1,4 @@
-// SPEC-018 T8 (REQ-113), two apps: while the host's agent cooks in a shared discussion the guest sees
+// SPEC-018 T8 (REQ-117, REQ-119), two apps: while the host's agent cooks in a shared discussion the guest sees
 // "Alex's agent is cooking… N s" counting up and the host sees "Anna is typing…"; neither line
 // overlaps the transcript or the composer or clips a control at 1200 and 1000 px. See people-steps.mjs.
 
