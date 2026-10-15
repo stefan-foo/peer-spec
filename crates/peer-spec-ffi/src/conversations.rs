@@ -32,12 +32,18 @@ pub struct ComposerPreferences {
     pub model: Option<crate::preferences::InlineChatDefaults>,
     /// None inherits app settings; true/false is a retained session override.
     pub automatically_apply_edits: Option<bool>,
+    /// The action of a draft that is a request for another person's agent; None is Ask.
+    pub request_action: Option<AddressedAction>,
 }
 
 impl From<core::ComposerPreferences> for ComposerPreferences {
     fn from(value: core::ComposerPreferences) -> Self {
         Self {
             automatically_apply_edits: value.automatically_apply_edits,
+            request_action: value.request_action.map(|action| match action {
+                core::AddressedAction::Ask => AddressedAction::Ask,
+                core::AddressedAction::Edit => AddressedAction::Edit,
+            }),
             mode: match value.mode {
                 core::DiscussionComposerMode::Comment => DiscussionComposerMode::Comment,
                 core::DiscussionComposerMode::Ask => DiscussionComposerMode::Ask,
@@ -66,6 +72,10 @@ impl Workbench {
                 &draft_id,
                 core::ComposerPreferences {
                     automatically_apply_edits: preferences.automatically_apply_edits,
+                    request_action: preferences.request_action.map(|action| match action {
+                        AddressedAction::Ask => core::AddressedAction::Ask,
+                        AddressedAction::Edit => core::AddressedAction::Edit,
+                    }),
                     mode: match preferences.mode {
                         DiscussionComposerMode::Comment => core::DiscussionComposerMode::Comment,
                         DiscussionComposerMode::Ask => core::DiscussionComposerMode::Ask,

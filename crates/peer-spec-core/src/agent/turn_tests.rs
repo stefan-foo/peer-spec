@@ -123,6 +123,7 @@ fn saved_discussion_choice_precedes_the_settings_default() {
                 reasoning_effort: "medium".into(),
             }),
             automatically_apply_edits: None,
+            request_action: None,
         },
     )
     .unwrap();

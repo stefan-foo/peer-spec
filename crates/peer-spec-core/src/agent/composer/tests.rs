@@ -49,6 +49,7 @@ fn facts(mode: DiscussionComposerMode, effective: EditingMode) -> ComposerFacts 
             mode,
             model: None,
             automatically_apply_edits: None,
+            request_action: None,
         },
         selected_mode: effective,
         effective_mode: effective,
@@ -526,6 +527,7 @@ fn composer_state_for_an_unposted_chat_applies_the_same_rules_before_the_first_p
             mode: Agent,
             model: None,
             automatically_apply_edits: None,
+            request_action: None,
         },
     )
     .unwrap();

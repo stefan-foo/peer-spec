@@ -1,5 +1,7 @@
 //! Composer choices belong to a discussion independently of its message/draft versions.
-use super::{conflict, deletion, load_draft, required_conversation, required_draft};
+use super::{
+    AddressedAction, conflict, deletion, load_draft, required_conversation, required_draft,
+};
 use crate::{Workbench, WorkbenchError, preferences::InlineChatDefaults};
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
@@ -25,6 +27,12 @@ pub struct ComposerPreferences {
     /// None follows app settings; an explicit choice survives changes to those defaults.
     #[serde(default)]
     pub automatically_apply_edits: Option<bool>,
+    /// The action of a request for another person's agent that the draft holds (SPEC-018
+    /// REQ-115.2). Such a draft is stored as a plain message (`mode` `Comment`), so the choice
+    /// has no other place to survive a restart. `None` is Ask, the default action; only an
+    /// explicit Edit is stored. Stored JSON without the field reads as `None`.
+    #[serde(default)]
+    pub request_action: Option<AddressedAction>,
 }
 
 impl ComposerPreferences {
@@ -131,3 +139,7 @@ impl Workbench {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "preferences_tests.rs"]
+mod tests;

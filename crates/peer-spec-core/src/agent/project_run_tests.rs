@@ -591,6 +591,7 @@ fn a_project_composer_offers_every_mode_and_judges_the_provider_at_the_repositor
         mode: DiscussionComposerMode::Ask,
         model: None,
         automatically_apply_edits: None,
+        request_action: None,
     };
     app.save_composer_preferences(&draft.id, preferences)
         .unwrap();
@@ -622,6 +623,7 @@ fn a_project_composer_offers_every_mode_and_judges_the_provider_at_the_repositor
         mode: DiscussionComposerMode::Agent,
         model: None,
         automatically_apply_edits: None,
+        request_action: None,
     };
     app.save_composer_preferences(&draft.id, agent).unwrap();
     let state = app.composer_state_for_draft(&draft.id).unwrap();
