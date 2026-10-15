@@ -108,7 +108,8 @@ export function DecisionButtons({
       {reject}
       {needsRefresh(presentation) && refresh}
       <span className="proposal-decisions-spacer" />
-      {children}
+      {/* The caller's controls stay together at the end, wrapping as one group in a narrow card. */}
+      {children !== undefined && <span className="proposal-decisions-end">{children}</span>}
     </div>
   );
 }
