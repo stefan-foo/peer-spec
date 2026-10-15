@@ -19,11 +19,11 @@ mod visibility;
 pub use actor::Actor;
 pub use addressed::{AddressedAction, MessageAddressed};
 pub(crate) use addressed::{mark_sent_to_own_agent, upgrade_to_29};
-pub(crate) use agent_requests::upgrade_to_31;
 pub use agent_requests::{
     AgentRequestOutcome, AgentRequestState, AgentTalkOverride, AgentTalkPolicy, AgentTalkSettings,
     MessageAgentRequest,
 };
+pub(crate) use agent_requests::{upgrade_to_31, upgrade_to_32};
 pub use deletion::{DiscussionDeletionPreview, DraftDeletionPreview};
 pub(crate) use drafts::{TransientDraft, TransientInlineAnchor, append_to_reply};
 pub use inbox::{

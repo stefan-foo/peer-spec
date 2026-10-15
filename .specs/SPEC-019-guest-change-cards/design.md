@@ -48,7 +48,8 @@ and the diff; Tauri presents; the FFI maps types. No new dependency.
   footer with `DecisionButtons` (`FullReviewDialog.tsx:48-110`). Transcript slots come from `list_proposals` rows
   (`crates/peer-spec-desktop/src/commands/review.rs:93-135`) placed by `placement_message_id`
   (`desktop/src/features/review/transcriptSuggestions.ts:15`).
-- **Schema.** `SCHEMA_VERSION` = 11 + 20 upgrades = **31** (`storage.rs:30`, `:137-144`, last `upgrade_to_31`).
+- **Schema.** `SCHEMA_VERSION` = 11 + 21 upgrades = **32** (`storage.rs`, last `upgrade_to_32`, which records
+  requests that could not start without asking). Schema 32 is taken by that record, so this change uses **33**.
 - **e2e.** `scripts/e2e/scenarios/people-change-card.scenario.mjs:58` records "unverified: the Commenter's thread
   shows no change card at all".
 
@@ -168,9 +169,10 @@ ChangeContent { v: 1, proposal: WireUuid,
 
 - `guest.rs` decodes `FrameKind::ChangeCards` like `AgentNotes` (`guest.rs:1467`) and calls
   `ReplicaSink::change_cards`.
-- New module `replica/change_cards.rs` owns the table and its rules (`upgrade_to_32`, `apply`, `for_conversation`,
+- New module `replica/change_cards.rs` owns the table and its rules (`upgrade_to_33`, `apply`, `for_conversation`,
   fetch bookkeeping).
-- **Schema 32** (transactional, new table only, no rebuild; a schema-31 build refuses the store):
+- **Schema 33** (transactional, new table only, no rebuild; a schema-32 build refuses the store; 32 is taken by
+  the record of requests that could not start without asking):
 
 ```sql
 CREATE TABLE replica_change_cards (

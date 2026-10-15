@@ -343,8 +343,10 @@ impl Workbench {
 
     /// Runs this device's agent on every pending request in `specification_id` (and its
     /// project's discussions) whose author may talk to it without asking (REQ-115.3). Called after
-    /// a request arrived, never from an interface. A request that cannot run now stays pending
-    /// and is logged by error code only.
+    /// a request arrived, never from an interface. A request that cannot start stays pending for
+    /// the owner's Approve or Decline; its failure is recorded so it is not started
+    /// automatically again (also after a restart) and logged by error code only. A request
+    /// answered meanwhile is not a failure.
     pub(crate) fn answer_agent_requests_without_asking(&self, specification_id: &str) {
         let pending = self
             .core
@@ -364,13 +366,38 @@ impl Workbench {
             }
         };
         for message_id in pending {
-            if let Err(error) = self.approve_agent_request(&message_id) {
-                crate::diagnostics_log::warning(
+            let Err(error) = self.approve_agent_request(&message_id) else {
+                continue;
+            };
+            match self.record_auto_start_failure(&message_id, &error) {
+                Ok(true) => crate::diagnostics_log::warning(
                     "agent.requests",
                     format_args!("A request for your agent did not start: {}", error.code()),
-                );
+                ),
+                // Answered meanwhile: the request did not fail.
+                Ok(false) => {}
+                Err(record_error) => crate::diagnostics_log::warning(
+                    "agent.requests",
+                    format_args!(
+                        "A request for your agent did not start: {}; recording it failed: {}",
+                        error.code(),
+                        record_error.code()
+                    ),
+                ),
             }
         }
+    }
+
+    /// Records through the writer that the request `message_id` did not start without asking
+    /// (`error`); returns whether it recorded it (see
+    /// [`agent_requests::record_auto_start_failure`]).
+    fn record_auto_start_failure(
+        &self,
+        message_id: &str,
+        error: &WorkbenchError,
+    ) -> Result<bool, WorkbenchError> {
+        let state = self.writer()?;
+        agent_requests::record_auto_start_failure(&state.store.connection, message_id, error.code())
     }
 }
 
