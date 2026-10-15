@@ -125,14 +125,7 @@ export function useTooltip(
   const bubble = shown
     ? createPortal(
         <span ref={bubbleRef} id={bubbleId} role="tooltip" className="ps-tooltip">
-          {content.label.includes("\n")
-            ? content.label.split("\n").map((line, index) => (
-                <span key={index} className="ps-tooltip-line">
-                  {line}
-                  {"\n"}
-                </span>
-              ))
-            : content.label}
+          {content.label}
           {content.shortcut === undefined ? null : (
             <span className="ps-tooltip-shortcut">{content.shortcut}</span>
           )}

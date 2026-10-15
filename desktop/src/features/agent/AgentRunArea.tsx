@@ -76,14 +76,16 @@ export function AgentRunArea({
         <>
           {(active || showsRunLine(shown.status, weakest !== null)) && (
             <div className="agent-run-line" data-active={active || undefined}>
-              {active && states && <span className="composer-progress" aria-hidden="true" />}
-              {/* A run of another discussion is another element, so a switch is not announced as a change. */}
               {states && (
-                <span key={shown.run_id} className="agent-run-status" role="status">
-                  {statusLabel(shown.status)}
-                </span>
+                <>
+                  {active && <span className="composer-progress" aria-hidden="true" />}
+                  {/* A run of another discussion is another element, so a switch is not announced as a change. */}
+                  <span key={shown.run_id} className="agent-run-status" role="status">
+                    {statusLabel(shown.status)}
+                  </span>
+                  {!active && <span className="agent-run-model">{modelAndEffort(shown)}</span>}
+                </>
               )}
-              {states && !active && <span className="agent-run-model">{modelAndEffort(shown)}</span>}
               <span className="agent-run-spacer" />
               <InfoButton
                 title="Run details"
