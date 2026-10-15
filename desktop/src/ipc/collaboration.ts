@@ -12,6 +12,7 @@ import type {
   PresenceStatus,
   ReplicaStatus,
   ShareOptions,
+  SharedCheckout,
   ShareStatus,
   SuggestedCheckout,
 } from "../generated/bindings";
@@ -198,6 +199,15 @@ export function setReplicaOpenFile(specificationId: string, relativePath: string
 /** `collaboration_context`: everyone's code context compared with the host's; `null` when not shared now. */
 export function collaborationContext(specificationId: string): Promise<CodeContextStatus | null> {
   return call("collaboration_context", { specification_id: specificationId });
+}
+
+/**
+ * `shared_checkout`: the project this device would act on for the code of a person on `branch`
+ * (`null`: detached) in a shared specification, and why a switch to it would be refused now.
+ * Reads Git metadata only, never the network.
+ */
+export function sharedCheckout(specificationId: string, branch: string | null): Promise<SharedCheckout> {
+  return call("shared_checkout", { specification_id: specificationId, branch });
 }
 
 /** `suggested_replica_checkouts`: local projects of the repository the host shares. */

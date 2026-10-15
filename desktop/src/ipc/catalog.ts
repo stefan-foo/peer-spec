@@ -5,6 +5,7 @@ import type {
   DiscussionOwner,
   DocumentReading,
   PresentationPreferences,
+  ProjectRow,
   ReadingHistory,
   SpecificationRow,
 } from "../generated/bindings";
@@ -60,6 +61,12 @@ export function catalogHoldsOwner(catalog: CatalogPresentation, owner: Discussio
 /** Whether `owner` is in the complete catalog ({@link catalogHoldsOwner}), from one read of it. */
 export async function ownerRegistered(owner: DiscussionOwner): Promise<boolean> {
   return catalogHoldsOwner(await catalogView(anyOrder, "", "Complete"), owner);
+}
+
+/** The opened project `projectId` as the catalog has it now (its generation included), or `null` once it is closed. */
+export async function openedProject(projectId: string): Promise<ProjectRow | null> {
+  const catalog = await catalogView(anyOrder, "", "Complete");
+  return catalog.projects.find((project) => project.id === projectId) ?? null;
 }
 
 /** The titles of every registered specification ({@link completeCatalogRows}), by specification id. */

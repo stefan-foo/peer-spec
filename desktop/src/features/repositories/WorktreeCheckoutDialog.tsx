@@ -55,6 +55,11 @@ interface WorktreeCheckoutDialogProps {
   initialReference: string;
   /** Open the branch's existing worktree when it has one (Open worktree…), or create another (New worktree…). */
   initialUseExisting: boolean;
+  /**
+   * Start on a detached copy: for a branch that cannot be checked out again here (another
+   * worktree has it, or its local name is taken). The person can still type a new branch name.
+   */
+  initialDetached?: boolean;
   onOpened: (opened: OpenedWorktree) => void;
   /** The catalog may have changed although nothing opened (a cancelled or failed command). */
   onCatalogMayHaveChanged: () => void;
@@ -76,6 +81,7 @@ export function WorktreeCheckoutDialog({
   snapshot,
   initialReference,
   initialUseExisting,
+  initialDetached = false,
   onOpened,
   onCatalogMayHaveChanged,
   onClose,
@@ -83,7 +89,7 @@ export function WorktreeCheckoutDialog({
   const [draft, setDraft] = useState<CheckoutDraft>({
     reference: initialReference,
     newBranch: "",
-    detached: false,
+    detached: initialDetached,
     useExisting: initialUseExisting,
     showAll: false,
     selectedPaths: new Set(),

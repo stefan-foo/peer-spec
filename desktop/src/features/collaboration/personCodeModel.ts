@@ -1,0 +1,216 @@
+import type {
+  CheckoutUnavailable,
+  CommitSource,
+  PersonContext,
+  RepositorySnapshot,
+  SharedCheckout,
+  SwitchBlocker,
+} from "../../generated/bindings";
+
+/**
+ * A person's code menu in a shared specification (SPEC-009 D16): what the menu offers for
+ * another person's branch and commit, and why an entry is unavailable. Which project holds this
+ * device's code and why a switch would be refused are the core's (`shared_checkout`), and so is
+ * where a commit can be checked out from (`repository_commit_source`); this file only words them
+ * and picks the step that follows, so it holds no Git rule of its own.
+ */
+
+/** What the menu knows about this device's checkout, read when the menu opens. */
+export type CheckoutRead =
+  { kind: "reading" } | { kind: "read"; checkout: SharedCheckout } | { kind: "failed"; message: string };
+
+/** What an entry of the menu does. */
+export type PersonCodeAction = "open" | "switch" | "copyBranch" | "copyCommit";
+
+/** One entry of a person's code menu. */
+export interface PersonCodeItem {
+  action: PersonCodeAction;
+  label: string;
+  disabled: boolean;
+  /** The tooltip: why the entry is unavailable, or a caution about it; `null` for none. */
+  title: string | null;
+  /** Draws a separator above the entry. */
+  separated: boolean;
+}
+
+/** Whether a person's row offers the code menu: someone else whose branch or commit is known. */
+export function hasPersonCode(person: PersonContext): boolean {
+  return !person.is_self && (person.branch !== null || person.head !== null);
+}
+
+/** Why no Git command can act on this device's code. */
+export function unavailableReason(reason: CheckoutUnavailable): string {
+  switch (reason) {
+    case "NotInProject":
+      return "This specification isn't in a project";
+    case "NotGit":
+      return "Your project isn't in a Git repository";
+    case "Untrusted":
+      return "Trust your project to use Git with it";
+  }
+}
+
+/** Why switching to `branch` would be refused now. */
+export function switchBlockerReason(blocker: SwitchBlocker, branch: string): string {
+  if (typeof blocker === "object") return `${branch} is checked out in ${blocker.CheckedOutElsewhere.path}`;
+  switch (blocker) {
+    case "NoBranch":
+      return "They aren't on a branch";
+    case "AlreadyOnBranch":
+      return `You're already on ${branch}`;
+    case "UncommittedChanges":
+      return "You have uncommitted changes";
+    case "AgentRunning":
+      return "An agent is working in your checkout";
+  }
+}
+
+/** The project the commands act on and whether a fetch can bring commits, once the core said it can. */
+export interface ReadyCheckout {
+  projectId: string;
+  hasRemote: boolean;
+  switchBlocker: SwitchBlocker | null;
+}
+
+/** The checkout the commands act on, or why there is none (a sentence for a tooltip). */
+function readyCheckout(read: CheckoutRead): ReadyCheckout | string {
+  if (read.kind === "reading") return "Checking your checkout…";
+  if (read.kind === "failed") return read.message;
+  const { checkout } = read;
+  if ("Unavailable" in checkout) return unavailableReason(checkout.Unavailable.reason);
+  return {
+    projectId: checkout.Ready.project_id,
+    hasRemote: checkout.Ready.has_remote,
+    switchBlocker: checkout.Ready.switch_blocker,
+  };
+}
+
+/** The ready checkout of a read, or `null` while there is none. */
+export function checkoutOf(read: CheckoutRead): ReadyCheckout | null {
+  const ready = readyCheckout(read);
+  return typeof ready === "string" ? null : ready;
+}
+
+const notOnBranch = "They aren't on a branch";
+const commitUnknown = "Their commit isn't known yet";
+
+/**
+ * The entries of `person`'s code menu with this device's checkout as `read` found it: Open in new
+ * worktree (the safe default: it never touches the current checkout), Switch, and the two Copy
+ * entries, which need nothing but the person's own branch and commit. Every unavailable entry
+ * stays in place, disabled, with its reason as the tooltip.
+ */
+export function personCodeItems(person: PersonContext, read: CheckoutRead): PersonCodeItem[] {
+  const { branch, head } = person;
+  const ready = readyCheckout(read);
+  const blocked = typeof ready === "string" ? ready : null;
+  const openReason = blocked ?? (head === null ? commitUnknown : branch === null ? notOnBranch : null);
+  const switchReason =
+    blocked ??
+    (typeof ready !== "string" && ready.switchBlocker !== null
+      ? switchBlockerReason(ready.switchBlocker, branch ?? "")
+      : head === null
+        ? commitUnknown
+        : null);
+  return [
+    {
+      action: "open",
+      label: branch === null ? "Open their branch in new worktree…" : `Open ${branch} in new worktree…`,
+      disabled: openReason !== null,
+      title: openReason,
+      separated: false,
+    },
+    {
+      action: "switch",
+      label: branch === null ? "Switch to their branch" : `Switch to ${branch}`,
+      disabled: switchReason !== null,
+      title: switchReason,
+      separated: false,
+    },
+    {
+      action: "copyBranch",
+      label: "Copy branch name",
+      disabled: branch === null,
+      title: branch === null ? notOnBranch : null,
+      separated: true,
+    },
+    {
+      action: "copyCommit",
+      label: "Copy commit hash",
+      disabled: head === null,
+      title: head === null ? commitUnknown : null,
+      separated: false,
+    },
+  ];
+}
+
+/** The message that stops the flow when their branch and commit are on no remote this device fetched. */
+export const notOnRemote = "Their branch isn't on the remote. Ask them to push it.";
+
+/** The message that stops the flow when the remote has their branch without their latest commit. */
+export const latestNotOnRemote = "Their latest commit isn't on the remote. Ask them to push it.";
+
+/** What follows Open ‹branch› in new worktree… once the repository was read (and fetched). */
+export type OpenStep =
+  /** The worktree sheet, on `reference`; `detached` when the branch cannot be checked out again. */
+  | { kind: "checkout"; reference: string; detached: boolean }
+  /** Nothing to open: the flow stops with `message` before any dialog. */
+  | { kind: "stop"; message: string };
+
+/** What follows Switch to ‹branch› once the repository was read (and fetched). */
+export type SwitchStep = { kind: "switch"; reference: string } | { kind: "stop"; message: string };
+
+/** The local branch name a remote-tracking branch is checked out as (`origin/feature/x` gives `feature/x`). */
+function localName(remoteBranch: string): string {
+  const slash = remoteBranch.indexOf("/");
+  return slash < 0 ? remoteBranch : remoteBranch.slice(slash + 1);
+}
+
+/**
+ * Whether the worktree sheet must start on a detached copy of `reference`: a local branch another
+ * worktree has checked out cannot be checked out again, and a remote-tracking branch whose local
+ * name is taken cannot become a new tracking branch.
+ */
+export function needsDetachedCopy(snapshot: RepositorySnapshot, reference: string): boolean {
+  const branch = snapshot.branches.find((candidate) => candidate.reference === reference);
+  if (branch === undefined) return false;
+  if (!branch.remote) return branch.worktree_path !== null;
+  const name = localName(branch.name);
+  return snapshot.branches.some((candidate) => !candidate.remote && candidate.name === name);
+}
+
+/** Why the flow stops when `source` has no ref at their commit, or `null` when it has one. */
+function missingCode(source: CommitSource): string | null {
+  if (source.reference !== null && source.reference_at_commit) return null;
+  if (source.reference !== null && !source.commit_present) return latestNotOnRemote;
+  // Their commit is here without a branch of that name; Open commit (detached) is the way to it.
+  if (source.commit_present) return "Their commit isn't on a branch here";
+  return notOnRemote;
+}
+
+/** The step after the reads for Open in new worktree: the sheet on the ref at their commit, or a stop. */
+export function openStep(source: CommitSource, snapshot: RepositorySnapshot): OpenStep {
+  const missing = missingCode(source);
+  if (missing !== null || source.reference === null) return { kind: "stop", message: missing ?? notOnRemote };
+  return {
+    kind: "checkout",
+    reference: source.reference,
+    detached: needsDetachedCopy(snapshot, source.reference),
+  };
+}
+
+/**
+ * The step after the reads for Switch: the ref at their commit, unless switching to it would need
+ * a branch name this checkout already uses for something else, or another worktree has it.
+ */
+export function switchStep(source: CommitSource, snapshot: RepositorySnapshot, branch: string): SwitchStep {
+  const missing = missingCode(source);
+  if (missing !== null || source.reference === null) return { kind: "stop", message: missing ?? notOnRemote };
+  if (needsDetachedCopy(snapshot, source.reference)) {
+    return {
+      kind: "stop",
+      message: `You already have a different ${branch}, or another worktree has it. Open their branch in a new worktree instead.`,
+    };
+  }
+  return { kind: "switch", reference: source.reference };
+}
