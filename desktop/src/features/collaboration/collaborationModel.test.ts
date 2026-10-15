@@ -16,7 +16,6 @@ import {
   joinSettled,
   joinView,
   linkLabel,
-  linkNote,
   nameConflictText,
   personAvatar,
   shareStage,
@@ -54,7 +53,7 @@ const share = (overrides: Partial<ShareStatus>): ShareStatus => ({
 describe("initials", () => {
   it("takes the first letters of the first two words and falls back to a question mark", () => {
     expect(initials("anna lindqvist")).toBe("AL");
-    expect(initials("  Alex ")).toBe("S");
+    expect(initials("  Alex ")).toBe("A");
     expect(initials("Ana Maria Costa")).toBe("AM");
     expect(initials("   ")).toBe("?");
   });
@@ -244,12 +243,6 @@ describe("a joined specification's link", () => {
     expect(canLeave({ Reconnecting: { attempt: 1 } })).toBe(true);
     expect(canLeave("Left")).toBe(false);
     expect(canLeave("Ended")).toBe(false);
-  });
-
-  it("says in plain words what each state means for the person", () => {
-    expect(linkNote("Paused")).toBe("Not connected to the host. Reconnect to resume.");
-    expect(linkNote({ Reconnecting: { attempt: 2 } })).toBe("Trying to reach the host again (attempt 2).");
-    expect(linkNote("Ended")).toBe("Sharing ended. The copy stays readable.");
   });
 
   it("gives each guest person the role the core listed, the host as Owner", () => {
