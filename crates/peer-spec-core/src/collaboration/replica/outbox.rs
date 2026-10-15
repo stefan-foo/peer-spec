@@ -28,7 +28,7 @@ use crate::collaboration::share::{
 };
 use crate::collaboration::trust::MemberRole;
 use crate::conversations::shared::{Replication, set_message_sync};
-use crate::conversations::{Actor, MessageSync};
+use crate::conversations::{Actor, MessageSync, VISIBLE_TO_EVERYONE};
 use crate::execution::recover_lock;
 use crate::{ChangeKind, CoreState, Workbench, WorkbenchError};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -471,9 +471,13 @@ struct OwnedConversation {
 }
 
 /// The replica's discussions that may reach its host: an owner-only discussion never does, nor
-/// anything in it (SPEC-018 REQ-116.3; `conversations::VISIBLE_TO_EVERYONE`).
-const OWNED: &str = "(c.specification_id=?1 OR c.project_id=?2) AND c.visibility='everyone'
-    AND NOT EXISTS(SELECT 1 FROM discussion_deletions d WHERE d.conversation_id=c.id)";
+/// anything in it (SPEC-018 REQ-116.3).
+static OWNED: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    format!(
+        "(c.specification_id=?1 OR c.project_id=?2) AND {VISIBLE_TO_EVERYONE}
+         AND NOT EXISTS(SELECT 1 FROM discussion_deletions d WHERE d.conversation_id=c.id)"
+    )
+});
 
 fn conversations(
     connection: &Connection,
@@ -482,7 +486,8 @@ fn conversations(
 ) -> Result<Vec<OwnedConversation>, WorkbenchError> {
     let mut query = connection.prepare(&format!(
         "SELECT c.id,c.specification_id IS NOT NULL,c.scope='inline',c.title,c.title_origin,c.resolved,c.resolution_version
-         FROM conversations c WHERE {OWNED} AND {condition} ORDER BY c.ordinal LIMIT ?4"
+         FROM conversations c WHERE {owned} AND {condition} ORDER BY c.ordinal LIMIT ?4",
+        owned = *OWNED
     ))?;
     let rows = query.query_map(
         params![
@@ -657,10 +662,11 @@ impl Follow<'_> {
             "SELECT m.id,m.conversation_id,m.actor,v.body FROM messages m
              JOIN message_versions v ON v.message_id=m.id AND v.version=1
              JOIN conversations c ON c.id=m.conversation_id
-             WHERE {OWNED} AND m.person_id='self'
+             WHERE {owned} AND m.person_id='self'
              AND EXISTS(SELECT 1 FROM replica_sent s WHERE s.session=?3 AND s.local_key='conversation:'||c.id)
              AND NOT EXISTS(SELECT 1 FROM replica_sent s WHERE s.session=?3 AND s.local_key='message:'||m.id)
-             ORDER BY m.ordinal LIMIT ?4"
+             ORDER BY m.ordinal LIMIT ?4",
+            owned = *OWNED
         ))?;
         let rows = query
             .query_map(
@@ -722,9 +728,10 @@ impl Follow<'_> {
              JOIN message_versions v ON v.message_id=m.id AND v.version=1
              JOIN conversations c ON c.id=m.conversation_id
              JOIN replica_sent s ON s.session=?3 AND s.local_key='message:'||m.id
-             WHERE {OWNED} AND m.person_id='self' AND m.sync='pending'
+             WHERE {owned} AND m.person_id='self' AND m.sync='pending'
              AND (s.op IS NULL OR NOT EXISTS(SELECT 1 FROM replica_outbox o WHERE o.op=s.op))
-             ORDER BY m.ordinal LIMIT ?4"
+             ORDER BY m.ordinal LIMIT ?4",
+            owned = *OWNED
         ))?;
         let rows = query
             .query_map(
@@ -775,11 +782,12 @@ impl Follow<'_> {
             "SELECT m.id,v.version,v.body FROM messages m
              JOIN message_versions v ON v.message_id=m.id AND v.version>1
              JOIN conversations c ON c.id=m.conversation_id
-             WHERE {OWNED} AND m.person_id='self' AND m.actor='local-human'
+             WHERE {owned} AND m.person_id='self' AND m.actor='local-human'
              AND EXISTS(SELECT 1 FROM replica_sent s WHERE s.session=?3 AND s.local_key='message:'||m.id)
              AND NOT EXISTS(SELECT 1 FROM replica_sent s WHERE s.session=?3
                  AND s.local_key='version:'||m.id||':'||v.version)
-             ORDER BY m.ordinal,v.version LIMIT ?4"
+             ORDER BY m.ordinal,v.version LIMIT ?4",
+            owned = *OWNED
         ))?;
         let rows = query
             .query_map(

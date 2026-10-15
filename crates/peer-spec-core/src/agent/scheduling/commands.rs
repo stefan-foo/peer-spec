@@ -271,7 +271,7 @@ impl Workbench {
         crate::conversations::deletion::require_live(tx, conversation_id)?;
         // A guest's owner-only discussion takes no edit (SPEC-018 REQ-116.5).
         if intent == AgentActionIntent::RequestEdit {
-            crate::conversations::require_edit_allowed(tx, conversation_id)?;
+            crate::conversations::require_edit_allowed(tx, &conversation)?;
         }
         // A project discussion has no editing queue (SPEC-014 REQ-080.9).
         let id = &conversation.require_specification()?.to_owned();

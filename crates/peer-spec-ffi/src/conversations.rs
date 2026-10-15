@@ -755,6 +755,7 @@ mod tests {
         core::Conversation {
             scope: core::DiscussionScope::Global,
             visibility: core::DiscussionVisibility::Everyone,
+            may_delete: true,
             read_message_version: 0,
             id: "c".into(),
             specification_id: specification_id.map(str::to_owned),

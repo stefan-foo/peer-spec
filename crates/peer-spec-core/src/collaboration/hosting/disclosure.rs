@@ -399,7 +399,7 @@ pub(super) fn person_actor(
 }
 
 /// The wire identity of a stored UUID (canonical lowercase); `None` for a non-UUID identity.
-pub(super) fn wire_id(local: &str) -> Option<WireUuid> {
+pub(crate) fn wire_id(local: &str) -> Option<WireUuid> {
     uuid::Uuid::parse_str(local).ok().map(WireUuid)
 }
 

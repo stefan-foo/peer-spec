@@ -27,7 +27,13 @@ import type {
 } from "../../generated/bindings";
 import { describeFailure, failureCode } from "../../ipc/host";
 import { canResumeConversation, resumeIntent, steersTurn } from "./composerAdvice";
-import { type Projection, joinProjections, projectBody, sourceOf } from "./mentionProjection";
+import {
+  type Projection,
+  joinProjections,
+  locateProjection,
+  projectBody,
+  sourceOf,
+} from "./mentionProjection";
 import { mayHoldPeerToken } from "./peerTokens";
 import { submissionDigest } from "./submissionDigest";
 import {
@@ -1057,11 +1063,12 @@ export class ComposerSession {
 
   /** Canonical text as shown, with the skill mentions and tokens the core finds in it; as text when it can't. */
   private async projectSource(body: string): Promise<Projection> {
-    if (body.trim() === "") return projectBody(body, []);
+    const { api } = this.deps;
     try {
-      const located = await this.deps.api.locateSkillMentions(body);
-      const peers = mayHoldPeerToken(body) ? await this.deps.api.locatePeerTokens(body) : [];
-      return projectBody(body, located, peers);
+      return await locateProjection(body, {
+        skills: (text) => api.locateSkillMentions(text),
+        peers: (text) => api.locatePeerTokens(text),
+      });
     } catch {
       return projectBody(body, []);
     }

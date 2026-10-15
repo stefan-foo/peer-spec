@@ -923,13 +923,14 @@ impl Workbench {
             [run_id],
             |r| r.get(0),
         )?;
+        let admitted_conversation =
+            crate::conversations::required_conversation(transaction, conversation_id)?;
         // A guest's owner-only discussion takes no edit (SPEC-018 REQ-116.5), before anything
         // else about the turn is judged.
         if action_request.0 == AgentActionIntent::RequestEdit {
-            crate::conversations::require_edit_allowed(transaction, conversation_id)?;
+            crate::conversations::require_edit_allowed(transaction, &admitted_conversation)?;
         }
-        let admitted_owner =
-            crate::conversations::required_conversation(transaction, conversation_id)?.owner()?;
+        let admitted_owner = admitted_conversation.owner()?;
         match &admitted_owner {
             DiscussionOwner::Specification { specification_id } => {
                 // A Git checkout that is changing this specification's folder refuses new turns.

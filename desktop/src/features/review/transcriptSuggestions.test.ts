@@ -51,7 +51,7 @@ describe("proposal transcript placement", () => {
       ["pending", "Pending", 3],
     ]);
     const root = document.createElement("div");
-    root.innerHTML = transcriptMarkup(messages, new Date(), new Map(), placement.spans);
+    root.innerHTML = transcriptMarkup(messages, new Map(), placement.spans);
     expect(root.querySelector('article[data-ps-source="2"]')?.textContent).toContain("First answer");
     expect(root.querySelector('article[data-ps-source="2"]')?.nextElementSibling?.textContent).toContain(
       "Continue",

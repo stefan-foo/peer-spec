@@ -9,8 +9,8 @@
  */
 import type {
   AgentModeUnavailableReason,
+  DiscussionAudience,
   DiscussionComposerMode,
-  DiscussionVisibility,
   Message,
 } from "../../generated/bindings";
 
@@ -43,25 +43,6 @@ export function tagOfMode(mode: DiscussionComposerMode, untaggedAction: AgentAct
 export function modeOfTag(tag: AgentTag): DiscussionComposerMode {
   if (!tag.tagged) return "comment";
   return tag.action === "ask" ? "ask" : "agent";
-}
-
-/**
- * Who can read the discussion the box writes in: only you (a specification that is not shared, or
- * a discussion only you can see, SPEC-018 REQ-116.2) or other people too.
- */
-export type ComposerAudience = "solo" | "shared";
-
-/**
- * The audience of a discussion with `visibility` in a specification that is shared now or joined
- * (`collaborating`); `null` while the sharing is not known yet.
- */
-export function composerAudience(
-  visibility: DiscussionVisibility,
-  collaborating: boolean | null,
-): ComposerAudience | null {
-  if (visibility === "OnlyMe") return "solo";
-  if (collaborating === null) return null;
-  return collaborating ? "shared" : "solo";
 }
 
 /** The tooltip of the greyed Edit choice, from the core's reason; `null` while Edit is offered. */
@@ -127,11 +108,11 @@ export function transcriptEvidence(messages: ReadonlyArray<Message>): Transcript
  */
 export function isTagStale(
   tag: AgentTag,
-  audience: ComposerAudience,
+  audience: DiscussionAudience,
   evidence: TranscriptEvidence,
   acknowledged: number | null,
 ): boolean {
-  if (!tag.tagged || audience !== "shared" || evidence.newestFromOthers === null) return false;
+  if (!tag.tagged || audience !== "Shared" || evidence.newestFromOthers === null) return false;
   const since = Math.max(evidence.lastAddressed ?? -1, acknowledged ?? -1);
   return since >= 0 && evidence.newestFromOthers > since;
 }
@@ -143,9 +124,9 @@ export function isTagStale(
  */
 export function bringsAgentIn(
   tag: AgentTag,
-  audience: ComposerAudience,
+  audience: DiscussionAudience,
   evidence: TranscriptEvidence,
   hasAgentToken: boolean,
 ): boolean {
-  return tag.tagged && audience === "shared" && !hasAgentToken && evidence.lastAddressed === null;
+  return tag.tagged && audience === "Shared" && !hasAgentToken && evidence.lastAddressed === null;
 }

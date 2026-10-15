@@ -401,37 +401,31 @@ pub(super) fn start_live(
     Ok(())
 }
 
-/// Seeds the live replica's agent activity once from the store (SPEC-018 design §6), under the
-/// writer so no run publication interleaves. A failure is logged; the next run commit corrects
-/// the activity.
+/// Seeds the live replica's shared discussions and agent activity once from the store
+/// (SPEC-018 design §6), under the writer so no run publication interleaves. A failure is
+/// logged; the link's next refresh and the next run commit correct them.
 fn seed_activity(workbench: &Workbench, session: WireUuid) {
     let seeded = (|| -> Result<(), WorkbenchError> {
         let state = workbench.core.writer()?;
         let connection = &state.store.connection;
+        let replicas = workbench.core.replicas();
+        let Some(status) = replicas.status(session) else {
+            return Ok(());
+        };
+        status.set_shared_discussions(super::shared_discussions(connection, session)?);
         let mut version = None;
         for (run_id, conversation_id, waiting_for_owner) in activity::active_turns(connection)? {
-            let turn = match activity::wire_discussion(&conversation_id) {
-                Some(discussion)
-                    if super::shared_replica_discussion(connection, session, &conversation_id)? =>
-                {
-                    Some(activity::Turn {
-                        discussion,
-                        waiting_for_owner,
-                    })
+            let turn = crate::collaboration::hosting::wire_id(&conversation_id).map(|discussion| {
+                activity::Turn {
+                    discussion,
+                    waiting_for_owner,
                 }
-                _ => None,
-            };
-            version = workbench
-                .core
-                .replicas()
-                .run_activity(session, &run_id, turn)
+            });
+            version = replicas
+                .session_run_activity(session, &run_id, turn)
                 .or(version);
         }
-        let specification = workbench
-            .core
-            .replicas()
-            .status(session)
-            .and_then(|status| status.specification.get().cloned());
+        let specification = status.specification.get().cloned();
         if let (Some(version), Some(specification_id)) = (version, specification) {
             state.publish(crate::ChangeKind::PresenceChanged {
                 specification_id,

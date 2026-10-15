@@ -85,18 +85,13 @@ button.avatar:focus-visible {
   overflow-wrap: anywhere;
 }
 
-.avatar:not([data-connected]) {
+/* Not connected; a person asking to join has no connection state, so their circle shows in full colour. */
+.avatar[data-connected="false"] {
   opacity: 0.55;
 }
 
-/* A person asking to join is not "not connected": their circle shows in full colour. */
-.share-request .avatar,
-.join-toast .avatar {
-  opacity: 1;
-}
-
 /* Connected: a small dot at the lower end, ringed in the surface color. */
-.avatar[data-connected]::after {
+.avatar[data-connected="true"]::after {
   content: "";
   position: absolute;
   inset-inline-end: -2px;
@@ -108,7 +103,7 @@ button.avatar:focus-visible {
   border-radius: var(--radius-round);
 }
 
-.avatar[data-self][data-connected]::after {
+.avatar[data-self][data-connected="true"]::after {
   background: var(--color-text-secondary);
 }
 
@@ -117,7 +112,7 @@ button.avatar:focus-visible {
   border-color: var(--color-window);
 }
 
-.share-dialog .avatar[data-connected]::after {
+.share-dialog .avatar[data-connected="true"]::after {
   border-color: var(--color-window);
 }
 
@@ -218,7 +213,7 @@ button.avatar:focus-visible {
   border-color: var(--surface-raised);
 }
 
-.people-popover .avatar[data-connected]::after {
+.people-popover .avatar[data-connected="true"]::after {
   border-color: var(--surface-raised);
 }
 

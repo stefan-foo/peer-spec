@@ -10,6 +10,7 @@ const summary = (overrides: Partial<DiscussionSummary>): DiscussionSummary => ({
   project_id: null,
   scope: "Inline",
   visibility: "Everyone",
+  may_delete: true,
   title: "Paging",
   ordinal: 1,
   message_version: 1,

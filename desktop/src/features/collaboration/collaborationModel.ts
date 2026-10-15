@@ -4,6 +4,7 @@ import type {
   JoinMode,
   JoinStatus,
   MemberRole,
+  PersonRef,
   PresenceStatus,
   ReplicaLinkStatus,
   ReplicaRole,
@@ -79,7 +80,11 @@ export interface AvatarEntry {
   /** The person's palette index (`personColor`), the same in every avatar and message (REQ-113.2). */
   color: number;
   isSelf: boolean;
-  connected: boolean;
+  /**
+   * Whether the person is connected now; `null` where that does not apply (a device asking to join),
+   * whose circle is drawn neither connected nor dimmed. Only a connected person reports a file.
+   */
+  connected: boolean | null;
   openFile: string | null;
   /** The person's code context (D16), for example "feature/x @abc1234 · uncommitted code changes". */
   code?: string | null;
@@ -109,7 +114,7 @@ export function selfAvatar(
 /** Another person with access (or asking to join) as an avatar, coloured by their key pin. */
 export function personAvatar(
   person: { pin: string; label: string },
-  connected: boolean,
+  connected: boolean | null,
   openFile: string | null,
 ): AvatarEntry {
   return {
@@ -121,6 +126,25 @@ export function personAvatar(
     connected,
     openFile,
   };
+}
+
+/**
+ * A person of a transcript or of a joined specification (`PersonRef`, with their device key pin
+ * `pin`) as an avatar: this device's own person as {@link selfAvatar} names them, anyone else by
+ * their label; coloured as their messages are ({@link personColorOf}).
+ */
+export function personRefAvatar(
+  person: PersonRef,
+  pin: string | null,
+  selfName: string | null,
+  ownPin: string | null,
+  connected: boolean,
+  openFile: string | null,
+): AvatarEntry {
+  const shown = person.is_self
+    ? selfAvatar(selfName, ownPin, connected, openFile)
+    : personAvatar({ pin: pin ?? person.id, label: person.label }, connected, openFile);
+  return { ...shown, key: person.id, pin, color: personColorOf(person, ownPin) };
 }
 
 /** The person's full name as an avatar names it: "‹Name› (you)" for this device's person. */
@@ -190,15 +214,14 @@ export function guestAvatars(
 ): AvatarEntry[] {
   return replica.people.map((entry) => {
     const present = presentPerson(presence, { isSelf: entry.person.is_self, pin: entry.pin });
-    return {
-      key: entry.person.id,
-      pin: entry.pin,
-      name: entry.person.is_self ? (selfName ?? "You") : entry.person.label,
-      color: personColorOf(entry.person, ownPin),
-      isSelf: entry.person.is_self,
-      connected: present !== null,
-      openFile: present?.open_file ?? null,
-    };
+    return personRefAvatar(
+      entry.person,
+      entry.pin,
+      selfName,
+      ownPin,
+      present !== null,
+      present?.open_file ?? null,
+    );
   });
 }
 
@@ -232,14 +255,6 @@ export function canLeave(link: ReplicaLinkStatus): boolean {
 /** Whether the person may post in this joined specification's discussions (a Viewer reads only). */
 export function canComment(replica: ReplicaStatus | null): boolean {
   return replica === null || replica.role !== "Viewer";
-}
-
-/**
- * Whether the person may delete discussions of this specification: only of their own, never of
- * a joined one (Viewer, Commenter and Editor alike), whose discussions are the host's.
- */
-export function canDeleteDiscussions(replica: ReplicaStatus | null): boolean {
-  return replica === null;
 }
 
 /**

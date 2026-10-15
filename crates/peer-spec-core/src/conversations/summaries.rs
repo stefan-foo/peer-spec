@@ -265,6 +265,8 @@ pub struct DiscussionSummary {
     pub scope: DiscussionScope,
     /// Who can read the discussion: an owner-only one shows a lock (REQ-116.2).
     pub visibility: super::DiscussionVisibility,
+    /// This person may delete the discussion ([`super::Conversation::may_delete`]).
+    pub may_delete: bool,
     pub title: String,
     /// Creation order of the discussion.
     pub ordinal: i64,
@@ -532,7 +534,7 @@ pub(super) static SUMMARY_ROWS: std::sync::LazyLock<String> = std::sync::LazyLoc
                 hp.is_self AS preview_person_is_self,hp.pin AS preview_person_pin,
                 sp.id AS starter_person_id,sp.label AS starter_person_label,
                 sp.is_self AS starter_person_is_self,sp.pin AS starter_person_pin,
-                c.visibility AS visibility
+                c.visibility AS visibility,{may_delete} AS may_delete
          FROM conversations c LEFT JOIN specifications s ON s.id=c.specification_id
          LEFT JOIN projects p ON p.id=COALESCE(c.project_id,s.project_id)
          LEFT JOIN messages m ON m.ordinal=(SELECT MAX(ordinal) FROM messages WHERE conversation_id=c.id)
@@ -544,6 +546,7 @@ pub(super) static SUMMARY_ROWS: std::sync::LazyLock<String> = std::sync::LazyLoc
          LEFT JOIN people sp ON sp.id=fv.person_id
          WHERE NOT EXISTS(SELECT 1 FROM discussion_deletions WHERE conversation_id=c.id)",
         attention = *ATTENTION, group = *GROUP, local_human = super::actor::LOCAL_HUMAN,
+        may_delete = *super::deletion::MAY_DELETE,
     )
 });
 
@@ -688,6 +691,7 @@ fn summary(
         project_id: conversation.project_id,
         scope: conversation.scope,
         visibility: conversation.visibility,
+        may_delete: conversation.may_delete,
         title: conversation.title,
         ordinal: conversation.ordinal,
         message_version: conversation.message_version,

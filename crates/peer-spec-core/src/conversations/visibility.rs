@@ -15,7 +15,7 @@
 //!
 //! Dependency direction: used by `conversations`, `agent`, `review` presentation callers and
 //! `collaboration`; reads the replica binding through `collaboration::replica`.
-use super::{Draft, conflict, deletion, load_draft};
+use super::{Conversation, Draft, conflict, deletion, load_draft};
 use crate::{Workbench, WorkbenchError};
 use rusqlite::{Connection, params};
 
@@ -31,6 +31,13 @@ pub enum DiscussionVisibility {
 }
 
 impl DiscussionVisibility {
+    /// Whether a discussion with this visibility may leave this device: be disclosed to a
+    /// session, sent to a host or captured by a turn others can read. [`VISIBLE_TO_EVERYONE`] is
+    /// the same rule in SQL.
+    pub(crate) fn leaves_device(self) -> bool {
+        self == Self::Everyone
+    }
+
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Everyone => "everyone",
@@ -49,6 +56,19 @@ impl rusqlite::types::FromSql for DiscussionVisibility {
             )),
         }
     }
+}
+
+/// Who reads a discussion's messages besides you: decides the tag a new message starts with
+/// (SPEC-018 REQ-114.4, REQ-116.2) and whether typing is reported.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum DiscussionAudience {
+    /// Only you: a project discussion, a specification that is neither shared now nor joined,
+    /// or a discussion only you can see.
+    Solo,
+    /// Other people too: a discussion visible to everyone of a specification that is shared now
+    /// or joined.
+    Shared,
 }
 
 /// Why the composer does not offer agent edits.
@@ -84,7 +104,7 @@ pub(crate) fn agent_mode_unavailable(
     let Some(specification_id) = specification_id else {
         return Ok(None);
     };
-    if visibility == DiscussionVisibility::Everyone {
+    if visibility.leaves_device() {
         return Ok(None);
     }
     Ok(matches!(
@@ -94,14 +114,14 @@ pub(crate) fn agent_mode_unavailable(
     .then_some(AgentModeUnavailableReason::SharedDiscussionRequired))
 }
 
-/// Refuses an agent edit in `conversation_id` while [`agent_mode_unavailable`] says so, with
+/// Refuses an agent edit in `conversation` while [`agent_mode_unavailable`] says so, with
 /// [`WorkbenchError::SharedDiscussionRequired`]. Called by every admission of an edit turn
-/// (started, queued or delivered as a follow-up), inside the caller's transaction.
+/// (started, queued or delivered as a follow-up), inside the caller's transaction that read
+/// `conversation`.
 pub(crate) fn require_edit_allowed(
     connection: &Connection,
-    conversation_id: &str,
+    conversation: &Conversation,
 ) -> Result<(), WorkbenchError> {
-    let conversation = super::required_conversation(connection, conversation_id)?;
     match agent_mode_unavailable(
         connection,
         conversation.specification_id.as_deref(),
@@ -118,6 +138,25 @@ pub(crate) fn require_edit_allowed(
 }
 
 impl Workbench {
+    /// Who reads a discussion of `specification_id` with `visibility` besides you
+    /// ([`DiscussionAudience`]). A project discussion (`None`) is never shared.
+    pub(crate) fn audience(
+        &self,
+        connection: &Connection,
+        specification_id: Option<&str>,
+        visibility: DiscussionVisibility,
+    ) -> Result<DiscussionAudience, WorkbenchError> {
+        let shared = match specification_id {
+            Some(id) if visibility.leaves_device() => self.is_collaborating(connection, id)?,
+            _ => false,
+        };
+        Ok(if shared {
+            DiscussionAudience::Shared
+        } else {
+            DiscussionAudience::Solo
+        })
+    }
+
     /// Whether starting a discussion of this draft offers "Visible to: Everyone / Only me": an
     /// unposted specification draft while the specification is shared now or joined
     /// (REQ-116.1, .6).
@@ -179,11 +218,11 @@ impl Workbench {
         if draft.visibility == visibility {
             return Ok(draft);
         }
-        let composer_preferences = self.new_draft_preferences(
-            &transaction,
-            draft.specification_id.as_deref(),
+        let mut changed = Draft {
             visibility,
-        )?;
+            ..draft
+        };
+        changed.composer_preferences = self.new_draft_preferences(&transaction, &changed)?;
         // A live composer without a saved row keeps its choice in the writer state only.
         if transient
             .as_ref()
@@ -194,16 +233,11 @@ impl Workbench {
                 params![
                     draft_id,
                     visibility.as_str(),
-                    serde_json::to_string(&composer_preferences)?
+                    serde_json::to_string(&changed.composer_preferences)?
                 ],
             )?;
         }
         transaction.commit()?;
-        let changed = Draft {
-            visibility,
-            composer_preferences,
-            ..draft
-        };
         if let Some(transient) = state.transient_drafts.get_mut(draft_id) {
             transient.draft = changed.clone();
         }
@@ -211,5 +245,6 @@ impl Workbench {
     }
 }
 
-/// The SQL condition, over `conversations c`, that a discussion may leave this device.
+/// The SQL condition, over `conversations c`, that a discussion may leave this device
+/// ([`DiscussionVisibility::leaves_device`]).
 pub(crate) const VISIBLE_TO_EVERYONE: &str = "c.visibility='everyone'";

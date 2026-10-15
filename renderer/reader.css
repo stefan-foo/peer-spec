@@ -162,8 +162,8 @@ body {
   border-radius: 6px;
   font-size: 0.885em;
 }
-.discussion-transcript .discussion-message-body pre:not(:has(> .code-copy-control)),
-.discussion-transcript .discussion-message-body pre:has(> .code-copy-control) > code { padding: 6px 8px; }
+.discussion-transcript .discussion-message-body pre:not([data-peer-spec-copyable]),
+.discussion-transcript .discussion-message-body pre[data-peer-spec-copyable] > code { padding: 6px 8px; }
 .discussion-transcript .discussion-message-body > :first-child { margin-top: 0; }
 .discussion-transcript .discussion-message-body > :last-child { margin-bottom: 0; }
 .discussion-owner-1 { color: CanvasText; background: color-mix(in srgb, CanvasText 14%, Canvas); }
@@ -272,9 +272,9 @@ code, pre {
 /* A code block's Copy (renderer-owned, renderer.js) sits in its upper right while the block is hovered or holds
    focus, and while it says Copied. The code scrolls sideways instead of the block, so Copy stays in the corner;
    the padding moves to the code with it, so the block looks as before. */
-pre:has(> .code-copy-control) { position: relative; padding: 0; overflow: visible; }
-pre:has(> .code-copy-control) > code { display: block; padding: 14px; overflow-x: auto; border-radius: inherit; }
-pre:has(> .code-copy-control) > code.hljs { padding: calc(14px + 1em); }
+pre[data-peer-spec-copyable] { position: relative; padding: 0; overflow: visible; }
+pre[data-peer-spec-copyable] > code { display: block; padding: 14px; overflow-x: auto; border-radius: inherit; }
+pre[data-peer-spec-copyable] > code.hljs { padding: calc(14px + 1em); }
 .copy-control {
   display: inline-flex;
   flex: none;
@@ -316,6 +316,8 @@ pre:has(> .code-copy-control) > code.hljs { padding: calc(14px + 1em); }
 .code-copy-control svg { width: 14px; height: 14px; }
 pre:hover > .code-copy-control, pre:focus-within > .code-copy-control, .code-copy-control[data-peer-spec-copy] { opacity: 1; }
 @media (prefers-reduced-motion: reduce) { .code-copy-control { transition: none; } }
+/* A transcript's code block is the compact snippet, so its Copy is smaller and closer to the corner. */
+.discussion-transcript .code-copy-control { top: 4px; right: 4px; min-width: 22px; height: 22px; }
 
 /* The packaged syntax theme is dark; light appearance supplies the corresponding readable palette. */
 pre code.hljs { background: transparent; }

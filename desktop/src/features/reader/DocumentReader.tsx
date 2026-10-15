@@ -24,7 +24,7 @@ import { describeImage, listDocuments, readDocument } from "../../ipc/documents"
 import { describeFailure } from "../../ipc/host";
 import { openReference } from "../../ipc/references";
 import { isCollaborating } from "../collaboration/collaborationModel";
-import { useDisplayName, useSharing } from "../collaboration/useSharing";
+import { useSavedDisplayName, useSharing } from "../collaboration/useSharing";
 import { useComposerRegistry } from "../composer/ComposerSessions";
 import { waitsForPerson } from "../discussions/discussionModel";
 import { useReaderReview } from "../review/useReaderReview";
@@ -289,7 +289,7 @@ export function DocumentReader({
   }, [postedPassages, draftPassages]);
   // In a shared or joined specification a pin shows who started its discussion, the person too.
   const sharing = useSharing(specification.id).sharing;
-  const savedName = useDisplayName().saved;
+  const savedName = useSavedDisplayName();
   const collaborating = sharing !== null && isCollaborating(sharing.share, sharing.replica);
   const pinSelfName = collaborating ? savedName : null;
   // The anchored discussions in the text (SPEC-015 REQ-090.6): a pin at the end of each passage.

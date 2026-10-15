@@ -2,6 +2,7 @@
 import { act, createElement as h } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { EntityCache } from "../../app/entityCache";
 import { click, mount, query, queryOf } from "../../components/mountForTest";
 import type { ShareStatus } from "../../generated/bindings";
 import {
@@ -20,6 +21,8 @@ import { ShareDialog } from "./ShareDialog";
 
 vi.mock("../../app/useEntityRevision", () => ({ useEntityRevision: () => 0 }));
 vi.mock("../../app/useSettingsChanged", () => ({ useSettingsRevision: () => 0 }));
+const cache = new EntityCache();
+vi.mock("../../app/workbenchData", () => ({ useWorkbenchData: () => ({ cache, ready: true }) }));
 // Ben is present: who is connected comes from presence, not from the share (SPEC-018 §7.7).
 vi.mock("./usePresence", () => ({
   usePresence: () => ({

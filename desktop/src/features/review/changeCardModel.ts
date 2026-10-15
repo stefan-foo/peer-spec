@@ -1,5 +1,5 @@
 import type { ProposalDiffRow, ProposalPresentation } from "../../generated/bindings";
-import { entryKindLabel, reviewEntries } from "./reviewEntries";
+import { changeKindLabel } from "./reviewEntries";
 
 /** What a change card shows of a suggestion, from the core's overview (`ProposalPresentation.overview`). */
 export interface ChangeCardModel {
@@ -21,20 +21,19 @@ export interface ChangeCardModel {
 }
 
 /**
- * The change card of a suggestion (SPEC-018 REQ-120): "file · section", the first lines and the
- * "+n −m" count, all from the core's overview; only the kind label and the other-file count are
- * named here from the review entries. `null` for a suggestion without files.
+ * The change card of a suggestion (SPEC-018 REQ-120): "file · section", the first lines, the
+ * "+n −m" count, the first file's kind and the other files, all from the core's overview. `null`
+ * for a suggestion without files.
  */
 export function changeCardModel(presentation: ProposalPresentation): ChangeCardModel | null {
   const { overview } = presentation;
-  const [first, ...others] = reviewEntries(presentation.detail);
-  if (overview === null || first === undefined) return null;
+  if (overview === null) return null;
   return {
     file: overview.relative_path,
     section: overview.section.at(-1) ?? null,
     sectionPath: overview.section.join(" › "),
-    otherFiles: others.length,
-    kind: entryKindLabel(first),
+    otherFiles: overview.file_count - 1,
+    kind: changeKindLabel(overview.kind),
     excerpt: overview.excerpt,
     removed: overview.removed,
     added: overview.added,

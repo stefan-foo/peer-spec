@@ -27,8 +27,8 @@ import { usePresence } from "./usePresence";
 import {
   useCodeContext,
   useCollaborationEnabled,
-  useDisplayName,
   useOwnKeyPin,
+  useSavedDisplayName,
   useSharing,
 } from "./useSharing";
 
@@ -60,10 +60,10 @@ export function CollaborationControls({
   shownPath: string | null;
 }): ReactElement | null {
   const enabled = useCollaborationEnabled();
-  const displayName = useDisplayName();
+  const selfName = useSavedDisplayName();
   const { sharing, reload } = useSharing(specification?.id ?? null);
   const presence = usePresence(specification?.id ?? null);
-  const ownPin = useOwnKeyPin(specification?.id ?? null);
+  const ownPin = useOwnKeyPin();
   const context = useCodeContext(specification?.id ?? null, presence);
   const joinRequests = useJoinRequests();
   const [open, setOpen] = useState<"dialog" | "people" | "review" | null>(null);
@@ -122,7 +122,7 @@ export function CollaborationControls({
           replica={replica}
           presence={presence}
           context={context}
-          selfName={displayName.saved}
+          selfName={selfName}
           ownPin={ownPin}
           avatarNote={openFileFailure}
           failure={actionFailure}
@@ -177,16 +177,13 @@ export function CollaborationControls({
         <span
           title={openFileFailure === null ? undefined : `Your open file is not shown: ${openFileFailure}`}
         >
-          <AvatarRow entries={withCode(hostAvatars(share, displayName.saved, presence, ownPin), context)} />
+          <AvatarRow entries={withCode(hostAvatars(share, selfName, presence, ownPin), context)} />
         </span>
       )}
       {shown === "people" && share !== null && hosting && (
         <PeoplePopover
           specificationId={specification.id}
           share={share}
-          presence={presence}
-          hostName={displayName.saved ?? "You"}
-          ownPin={ownPin}
           anchor={shareButton}
           reload={reload}
           onClose={() => {

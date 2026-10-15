@@ -91,7 +91,9 @@ specification a message shows **Sending…** until the host confirms it and **No
 refused it; **Retry** under the messages sends your own refused message again. When the host only
 could not store it right now (for example its storage was unavailable), the message stays
 **Sending…** and is sent again on its own after a short wait. Only the host deletes the
-discussions of a shared specification: a joined specification offers no Delete.
+discussions of a shared specification: a joined specification offers Delete only for your own
+**Only me** discussions, which never left your device (the core reports it per discussion as
+`may_delete`).
 
 **Agent edits.** An Editor's agent suggestion in a joined specification goes to the host when it
 is accepted, with every file it changed, added or deleted (a rename is a deletion and an

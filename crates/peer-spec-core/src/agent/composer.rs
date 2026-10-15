@@ -48,8 +48,8 @@ use super::{
 use crate::{
     Workbench, WorkbenchError,
     conversations::{
-        AgentModeUnavailableReason, ComposerPreferences, DiscussionComposerMode, DiscussionOwner,
-        DiscussionVisibility,
+        AgentModeUnavailableReason, ComposerPreferences, DiscussionAudience,
+        DiscussionComposerMode, DiscussionOwner, DiscussionVisibility,
     },
 };
 use rusqlite::{Connection, OptionalExtension};
@@ -124,6 +124,9 @@ pub struct ComposerState {
     /// of a specification that is shared now or joined (SPEC-018 REQ-116.1, .6). The draft holds
     /// the choice ([`Workbench::set_draft_visibility`]).
     pub offers_visibility_choice: bool,
+    /// Who reads the discussion besides you ([`Workbench::audience`]): decides the tag a new
+    /// message starts with, whether a stale tag is flagged and whether typing is reported.
+    pub audience: DiscussionAudience,
     /// The discussion's turn in progress that a sent Ask or Agent message waits for as a
     /// follow-up and Steer now reaches (SPEC-016 D22): its own run, or the Single worker's run of
     /// the job it queued; `None` when none runs.
@@ -167,6 +170,7 @@ pub(super) struct ComposerFacts {
     pub provider: Provider,
     pub agent_mode_unavailable: Option<AgentModeUnavailableReason>,
     pub offers_visibility_choice: bool,
+    pub audience: DiscussionAudience,
 }
 
 /// Applies the composer rules. A pure function of the gathered facts.
@@ -229,6 +233,7 @@ pub(super) fn compose(facts: &ComposerFacts) -> ComposerState {
         send_unavailable,
         agent_mode_unavailable: facts.agent_mode_unavailable,
         offers_visibility_choice: facts.offers_visibility_choice,
+        audience: facts.audience,
         turn_run_id: facts.turn_run_id.clone(),
     }
 }
@@ -293,10 +298,23 @@ struct Rows {
     turn_run_id: Option<String>,
     agent_mode_unavailable: Option<AgentModeUnavailableReason>,
     offers_visibility_choice: bool,
+    audience: DiscussionAudience,
 }
 
-/// Reads a posted discussion's rows.
+/// The discussion-specific facts both targets read around their owner's editing state.
+struct DiscussionFacts {
+    preferences: ComposerPreferences,
+    visibility: DiscussionVisibility,
+    waiting_job_id: Option<String>,
+    turn_run_id: Option<String>,
+    offers_visibility_choice: bool,
+    audience: DiscussionAudience,
+}
+
+/// Reads a posted discussion's rows. A posted discussion's visibility is fixed, so it offers no
+/// visibility choice.
 fn read_conversation_rows(
+    workbench: &Workbench,
     connection: &Connection,
     conversation_id: &str,
 ) -> Result<Rows, WorkbenchError> {
@@ -312,10 +330,21 @@ fn read_conversation_rows(
     read_rows(
         connection,
         conversation.owner()?,
-        crate::conversations::preferences::for_conversation(connection, conversation_id)?,
-        conversation.visibility,
-        waiting_job_id,
-        super::discussion_turn_id(connection, conversation_id)?,
+        DiscussionFacts {
+            preferences: crate::conversations::preferences::for_conversation(
+                connection,
+                conversation_id,
+            )?,
+            visibility: conversation.visibility,
+            waiting_job_id,
+            turn_run_id: super::discussion_turn_id(connection, conversation_id)?,
+            offers_visibility_choice: false,
+            audience: workbench.audience(
+                connection,
+                conversation.specification_id.as_deref(),
+                conversation.visibility,
+            )?,
+        },
     )
 }
 
@@ -325,11 +354,16 @@ fn read_conversation_rows(
 fn read_rows(
     connection: &Connection,
     owner: DiscussionOwner,
-    preferences: ComposerPreferences,
-    visibility: DiscussionVisibility,
-    waiting_job_id: Option<String>,
-    turn_run_id: Option<String>,
+    discussion: DiscussionFacts,
 ) -> Result<Rows, WorkbenchError> {
+    let DiscussionFacts {
+        preferences,
+        visibility,
+        waiting_job_id,
+        turn_run_id,
+        offers_visibility_choice,
+        audience,
+    } = discussion;
     let specification_id = match &owner {
         DiscussionOwner::Specification { specification_id } => specification_id.clone(),
         DiscussionOwner::Project { .. } => {
@@ -342,7 +376,8 @@ fn read_rows(
                 waiting_job_id,
                 turn_run_id,
                 agent_mode_unavailable: None,
-                offers_visibility_choice: false,
+                offers_visibility_choice,
+                audience,
             });
         }
     };
@@ -369,7 +404,8 @@ fn read_rows(
             Some(specification_id),
             visibility,
         )?,
-        offers_visibility_choice: false,
+        offers_visibility_choice,
+        audience,
     })
 }
 
@@ -389,7 +425,7 @@ impl Workbench {
         let rows = {
             let reads = self.core.reads()?;
             let transaction = reads.unchecked_transaction()?;
-            read_conversation_rows(&transaction, conversation_id)?
+            read_conversation_rows(self, &transaction, conversation_id)?
         };
         self.compose_rows(rows)
     }
@@ -420,18 +456,19 @@ impl Workbench {
         let rows = {
             let reads = self.core.reads()?;
             let transaction = reads.unchecked_transaction()?;
-            let offers_visibility_choice = self.offers_visibility_choice(&transaction, &draft)?;
-            Rows {
-                offers_visibility_choice,
-                ..read_rows(
+            let facts = DiscussionFacts {
+                offers_visibility_choice: self.offers_visibility_choice(&transaction, &draft)?,
+                audience: self.audience(
                     &transaction,
-                    owner,
-                    draft.composer_preferences,
+                    draft.specification_id.as_deref(),
                     draft.visibility,
-                    None,
-                    None,
-                )?
-            }
+                )?,
+                preferences: draft.composer_preferences,
+                visibility: draft.visibility,
+                waiting_job_id: None,
+                turn_run_id: None,
+            };
+            read_rows(&transaction, owner, facts)?
         };
         self.compose_rows(rows)
     }
@@ -448,6 +485,7 @@ impl Workbench {
             provider,
             agent_mode_unavailable: rows.agent_mode_unavailable,
             offers_visibility_choice: rows.offers_visibility_choice,
+            audience: rows.audience,
         }))
     }
 

@@ -21,6 +21,8 @@ describe("the change card of a suggestion", () => {
     const model = changeCardModel(
       withOverview({
         relative_path: "requirements.md",
+        kind: "Modified",
+        file_count: 1,
         section: ["Plan", "Scope", "Limits"],
         added: 12,
         removed: 4,
@@ -41,12 +43,20 @@ describe("the change card of a suggestion", () => {
 
   it("has no section before the first heading", () => {
     const model = changeCardModel(
-      withOverview({ relative_path: "requirements.md", section: [], added: 1, removed: 0, excerpt: [] }),
+      withOverview({
+        relative_path: "requirements.md",
+        kind: "Modified",
+        file_count: 1,
+        section: [],
+        added: 1,
+        removed: 0,
+        excerpt: [],
+      }),
     );
     expect(model?.section).toBeNull();
   });
 
-  it("names a whole-file change and counts the other files, a rename once", () => {
+  it("names the core's kind of the first file and counts the other files", () => {
     const presentation = wholeFilePresentation([
       wholeFile("Added", "notes.md"),
       wholeFile("Deleted", "old.md"),
@@ -54,6 +64,18 @@ describe("the change card of a suggestion", () => {
     ]);
     const model = changeCardModel(presentation);
     expect(model).toMatchObject({ file: "notes.md", otherFiles: 1, kind: "New file" });
+    const renamed = changeCardModel(
+      withOverview({
+        relative_path: "new.md",
+        kind: { Renamed: { from: "old.md" } },
+        file_count: 1,
+        section: [],
+        added: 0,
+        removed: 0,
+        excerpt: [],
+      }),
+    );
+    expect(renamed).toMatchObject({ otherFiles: 0, kind: "Renamed from old.md" });
   });
 
   it("is absent without the core's overview", () => {
