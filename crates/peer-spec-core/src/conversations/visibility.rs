@@ -78,6 +78,9 @@ pub enum AgentModeUnavailableReason {
     /// An owner-only discussion of a joined specification: its edits would reach the host with
     /// the discussion behind them (REQ-116.5). Ask stays available.
     SharedDiscussionRequired,
+    /// A copy of a joined specification in the checkout on its host's code (SPEC-009 D16): the
+    /// specification is the host's, so it is read only here. Ask stays available.
+    SharedSpecificationCopy,
 }
 
 /// Schema 29 → 30 (SPEC-018 T7): the visibility of discussions and of unposted drafts. Every
@@ -104,6 +107,10 @@ pub(crate) fn agent_mode_unavailable(
     let Some(specification_id) = specification_id else {
         return Ok(None);
     };
+    if crate::collaboration::replica::checkout::shared_copy(connection, specification_id)?.is_some()
+    {
+        return Ok(Some(AgentModeUnavailableReason::SharedSpecificationCopy));
+    }
     if visibility.leaves_device() {
         return Ok(None);
     }
@@ -133,6 +140,17 @@ pub(crate) fn require_edit_allowed(
                 "Edits need a shared discussion. Ask your agent here, or start a discussion visible to everyone."
                     .into(),
             ))
+        }
+        Some(AgentModeUnavailableReason::SharedSpecificationCopy) => {
+            match conversation.specification_id.as_deref() {
+                Some(specification_id) => {
+                    crate::collaboration::replica::checkout::require_not_shared_copy(
+                        connection,
+                        specification_id,
+                    )
+                }
+                None => Ok(()),
+            }
         }
     }
 }

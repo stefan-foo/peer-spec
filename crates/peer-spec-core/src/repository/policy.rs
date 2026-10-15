@@ -177,6 +177,8 @@ pub(super) enum GitAccess {
 pub(super) enum UserOperation {
     Fetch,
     Switch,
+    /// `git merge --ff-only`: moves the current branch forward to a commit that contains it.
+    FastForward,
     WorktreeCreation,
     WorktreeDeletion,
 }
@@ -187,6 +189,7 @@ impl UserOperation {
         match self {
             Self::Fetch => "Fetch",
             Self::Switch => "Branch switch",
+            Self::FastForward => "Branch update",
             Self::WorktreeCreation => "Worktree creation",
             Self::WorktreeDeletion => "Worktree deletion",
         }

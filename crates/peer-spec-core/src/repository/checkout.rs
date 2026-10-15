@@ -1,5 +1,7 @@
 //! A checkout's code context for collaboration (SPEC-009 D16): the repository identity (its root
-//! commit) and the branch, HEAD and uncommitted changes outside the specification roots.
+//! commit), the branch, HEAD and uncommitted changes outside and inside the specification roots,
+//! the repository's worktrees and remotes, and what a switch to another commit would do with the
+//! uncommitted specification files.
 //!
 //! Passive inspection only ([`GitAccess::Inspection`]): no optional locks, no network, no hooks,
 //! each command bounded by Git's inspection time limit and by the caller's cancellation. Callers
@@ -20,6 +22,9 @@ pub(crate) struct CheckoutState {
     pub head: Option<String>,
     /// Uncommitted changes, untracked files included, outside every specification root.
     pub outside_spec_changes: bool,
+    /// Uncommitted changes, untracked files included, inside a specification root: they never
+    /// count as different code, but a switch carries them along (or Git refuses it).
+    pub specification_changes: bool,
 }
 
 /// Reads the code context of the repository enclosing `path`; `None` outside a Git repository.
@@ -53,15 +58,156 @@ pub(crate) fn checkout_state(
         cancellation,
     )?;
     let excluded = relative_roots(&root, specification_roots);
-    let outside_spec_changes = changed_paths(&status)?
-        .iter()
-        .any(|path| !excluded.iter().any(|root| within(path, root)));
+    let (inside, outside): (Vec<String>, Vec<String>) = changed_paths(&status)?
+        .into_iter()
+        .partition(|path| excluded.iter().any(|root| within(path, root)));
     Ok(Some(CheckoutState {
         root,
         branch,
         head,
-        outside_spec_changes,
+        outside_spec_changes: !outside.is_empty(),
+        specification_changes: !inside.is_empty(),
     }))
+}
+
+/// The worktrees of the repository enclosing `path` as Git lists them (bare and prunable ones
+/// left out) and whether it has a configured remote; `None` outside a Git repository. Passive
+/// inspection: two Git commands, no network.
+pub(crate) fn repository_layout(
+    data_directory: &Path,
+    path: &Path,
+    cancellation: &Cancellation,
+) -> Result<Option<RepositoryLayout>, WorkbenchError> {
+    let (directory, _) = files::canonical_directory(path)?;
+    let Some(root) = enclosing_root(&directory)? else {
+        return Ok(None);
+    };
+    let git = Git::open(data_directory)?;
+    let repository = git.at(&root, GitAccess::Inspection, cancellation)?;
+    let listed = repository.run(
+        &[
+            "worktree".into(),
+            "list".into(),
+            "--porcelain".into(),
+            "-z".into(),
+        ],
+        cancellation,
+    )?;
+    let worktrees = super::parse_worktrees(&listed)?
+        .into_iter()
+        .filter(|worktree| !worktree.bare && !worktree.prunable)
+        .collect();
+    Ok(Some(RepositoryLayout {
+        worktrees,
+        has_remote: !super::remotes(&repository, cancellation)?.is_empty(),
+    }))
+}
+
+/// A repository's worktrees and remotes, read by [`repository_layout`].
+#[derive(Debug, Clone)]
+pub(crate) struct RepositoryLayout {
+    pub worktrees: Vec<super::RepositoryWorktree>,
+    pub has_remote: bool,
+}
+
+/// What switching (or fast-forwarding) a checkout to another commit would do with its
+/// uncommitted work, read before Git runs so the refusal can say why and what to do instead.
+/// Git itself never loses that work: it carries an uncommitted file along when the file is the
+/// same in both commits and refuses the whole switch otherwise.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct SwitchCarry {
+    /// Uncommitted changes outside the specification roots: code that would travel along, so
+    /// the person's own work would mix with the other version.
+    pub outside_changes: bool,
+    /// Uncommitted files inside the specification roots that are the same in both commits: Git
+    /// carries them along unchanged.
+    pub carried: u32,
+    /// Uncommitted files inside the specification roots (repository-relative, `/`-separated)
+    /// that differ between the two commits: Git would refuse the switch to keep them.
+    pub conflicting: Vec<String>,
+}
+
+/// [`SwitchCarry`] for the checkout enclosing `path` and the commit `target` (a full commit
+/// name the repository holds), with `specification_roots` as in [`checkout_state`]. Passive
+/// inspection: status and a tree comparison, no network. `None` outside a Git repository.
+pub(crate) fn switch_carry(
+    data_directory: &Path,
+    path: &Path,
+    specification_roots: &[PathBuf],
+    target: &str,
+    cancellation: &Cancellation,
+) -> Result<Option<SwitchCarry>, WorkbenchError> {
+    let (directory, _) = files::canonical_directory(path)?;
+    let Some(root) = enclosing_root(&directory)? else {
+        return Ok(None);
+    };
+    let git = Git::open(data_directory)?;
+    let repository = git.at(&root, GitAccess::Inspection, cancellation)?;
+    super::require_commit(&repository, target, cancellation)?;
+    let status = repository.run(
+        &[
+            "status".into(),
+            "--porcelain=v1".into(),
+            "-z".into(),
+            "--untracked-files=all".into(),
+        ],
+        cancellation,
+    )?;
+    let excluded = relative_roots(&root, specification_roots);
+    let (inside, outside): (Vec<String>, Vec<String>) = changed_paths(&status)?
+        .into_iter()
+        .partition(|path| excluded.iter().any(|root| within(path, root)));
+    let mut inside = inside;
+    inside.sort();
+    inside.dedup();
+    let differing = if inside.is_empty() {
+        Vec::new()
+    } else {
+        // Literal pathspecs: a file name is never read as a pattern or a magic signature.
+        let mut args = vec![
+            "diff".to_owned(),
+            "--no-renames".into(),
+            "--name-only".into(),
+            "-z".into(),
+            "HEAD".into(),
+            target.into(),
+            "--".into(),
+        ];
+        args.extend(inside.iter().map(|path| format!(":(literal){path}")));
+        let listed = repository.run(&args, cancellation)?;
+        listed
+            .split(|byte| *byte == 0)
+            .filter(|field| !field.is_empty())
+            .map(|field| String::from_utf8_lossy(field).into_owned())
+            .collect::<Vec<_>>()
+    };
+    let conflicting: Vec<String> = inside
+        .iter()
+        .filter(|path| differing.contains(path))
+        .cloned()
+        .collect();
+    Ok(Some(SwitchCarry {
+        outside_changes: !outside.is_empty(),
+        carried: u32::try_from(inside.len() - conflicting.len()).unwrap_or(u32::MAX),
+        conflicting,
+    }))
+}
+
+/// Whether the commit `ancestor` is an ancestor of (or equal to) `descendant` in `repository`,
+/// both full commit names it holds.
+pub(super) fn is_ancestor(
+    repository: &super::RepositoryGit,
+    ancestor: &str,
+    descendant: &str,
+    cancellation: &Cancellation,
+) -> Result<bool, WorkbenchError> {
+    Ok(repository
+        .optional_text(
+            &["merge-base", "--is-ancestor", ancestor, descendant],
+            cancellation,
+        )?
+        .is_some())
 }
 
 /// The repository enclosing `path` and its identity: the lexicographically smallest root commit

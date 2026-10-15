@@ -109,7 +109,12 @@ export type AgentModeUnavailableReason =
  *  An owner-only discussion of a joined specification: its edits would reach the host with
  *  the discussion behind them (REQ-116.5). Ask stays available.
  */
-"SharedDiscussionRequired";
+"SharedDiscussionRequired" | 
+/**
+ *  A copy of a joined specification in the checkout on its host's code (SPEC-009 D16): the
+ *  specification is the host's, so it is read only here. Ask stays available.
+ */
+"SharedSpecificationCopy";
 
 /**
  *  One supported model of one provider and its exact advertised reasoning choices. Models of
@@ -581,21 +586,48 @@ export type ChangeNotice = {
 	kind: ChangeKind,
 };
 
-/**  Why no Git command can act on this device's code for a shared specification. */
-export type CheckoutUnavailable = 
+/**  An opened local project of the host's repository that a guest may choose as their checkout. */
+export type CheckoutCandidate = {
+	project_id: string,
+	project_label: string,
+	/**  The canonical repository root, the path to link. */
+	root: string,
+	/**  The project is trusted (D39); only a trusted project's checkout can be linked. */
+	trusted: boolean,
+};
+
+/**  Why this device has no checkout for a shared specification. */
+export type CheckoutMissing = 
+/**  The code watch has not read it yet. */
+"NotRead" | 
 /**  The specification is an independent folder, not part of a project. */
 "NotInProject" | 
-/**  The project is not in a Git repository. */
+/**  The project is not in a Git repository with commits. */
 "NotGit" | 
-/**  The project is not trusted, so network Git and checkouts are turned off for it (D39). */
-"Untrusted" | 
-/**  A guest who has not linked their own checkout of the host's repository. */
-"NoLinkedCheckout" | 
+/**  A guest whose host shares no repository. */
+"NoRepositoryShared" | 
+/**  A guest with no opened local project of the host's repository. */
+"NoMatchingProject" | 
 /**
- *  The linked checkout must be linked again: it was linked before links recorded their
- *  project, its project is no longer open, or its folder is no longer the one linked.
+ *  A guest with several trusted local checkouts of the host's repository and none linked:
+ *  the guest chooses one.
  */
-"RelinkCheckout";
+"SeveralCheckouts" | 
+/**
+ *  The only local project of the repository is not trusted, so Git and agents are turned
+ *  off for it (D39).
+ */
+({ Untrusted: {
+	project_id: string,
+	project_label: string,
+} }) & { CheckoutClosed?: never } | 
+/**
+ *  The linked checkout's project was closed or its folder replaced, and no other local
+ *  project of the repository can take its place.
+ */
+({ CheckoutClosed: {
+	path: string,
+} }) & { Untrusted?: never };
 
 /**  A folder the user chose in the native dialog. */
 export type ChosenFolder = {
@@ -662,6 +694,11 @@ export type CodeContextStatus = {
 	 *  true while only one person is present. Interfaces warn, never block, when false.
 	 */
 	aligned: boolean,
+	/**
+	 *  This device's checkouts of the repository, from which another person's version is
+	 *  matched ([`LocalCode`]).
+	 */
+	local: LocalCode,
 };
 
 /**
@@ -2052,6 +2089,66 @@ export type LimitsState =
 /**  Signed in without a subscription: no allowance is shown. */
 ({ NotSubscription: NonSubscriptionAuth }) & { Read?: never } | ({ Read: LimitsSnapshot }) & { NotSubscription?: never };
 
+/**  The checkout this device's agents read for a shared specification. */
+export type LocalCheckout = 
+/**
+ *  The trusted local project whose repository holds this device's code; the repository
+ *  commands take `project_id`.
+ */
+({ Ready: {
+	project_id: string,
+	project_label: string,
+	/**  The canonical repository root (the worktree's top folder). */
+	root: string,
+	/**
+	 *  Uncommitted changes inside the specification roots, which never count as different
+	 *  code but which a switch carries along.
+	 */
+	specification_changes: boolean,
+	/**
+	 *  An agent turn is reserved or running for a specification in the checkout, so a
+	 *  switch there would be refused; read when the code context is read.
+	 */
+	agent_running: boolean,
+} }) & { Missing?: never } | 
+/**  No checkout: see the reason. */
+({ Missing: {
+	reason: CheckoutMissing,
+} }) & { Ready?: never };
+
+/**  This device's code for a shared specification, as its code watch last read it. */
+export type LocalCode = {
+	/**  The checkout this device's agents read for the specification, or why there is none. */
+	checkout: LocalCheckout,
+	/**
+	 *  The worktrees of that checkout's repository as Git lists them, the checkout itself
+	 *  included; empty without a checkout.
+	 */
+	worktrees: LocalWorktree[],
+	/**  The checkout's repository has a configured remote, so a fetch can bring commits. */
+	has_remote: boolean,
+	/**
+	 *  On a guest, the opened local projects of the host's repository by repository root (one
+	 *  entry per root), which the guest may choose as their checkout; empty on the host.
+	 */
+	candidates: CheckoutCandidate[],
+};
+
+/**  One worktree of the checkout's repository. */
+export type LocalWorktree = {
+	/**  The worktree's folder as Git reports it. */
+	path: string,
+	/**  The checked-out branch; `None` when detached. */
+	branch: string | null,
+	/**  The full HEAD commit; `None` before the first commit. */
+	head: string | null,
+	/**  The opened local project inside the worktree, if any (the first in catalog order). */
+	project_id: string | null,
+	project_label: string | null,
+	/**  It is the checkout this device's agents read for the specification. */
+	current: boolean,
+};
+
 /**
  *  One token of a body as an interface receives it, with its label for this reader. The `utf8`
  *  offsets index the body's bytes and the `utf16` offsets its UTF-16 code units; both cover the
@@ -3145,7 +3242,10 @@ export type ReplicaStatus = {
 	refused_proposals: RefusedProposal[],
 	/**  The host shares a repository identity, so a checkout can be linked (D16). */
 	host_shares_repository: boolean,
-	/**  The repository root of this person's linked checkout, if any. */
+	/**
+	 *  The repository root of this person's linked checkout, if any: chosen, or linked by the
+	 *  code watch as the one trusted local checkout of the host's repository.
+	 */
 	linked_checkout: string | null,
 };
 
@@ -3425,26 +3525,19 @@ export type ShareStatus = {
 	invite_link: string | null,
 };
 
-/**  Where this device would act on another person's code in a shared specification. */
-export type SharedCheckout = 
 /**
- *  The catalog project whose repository holds this device's code for the specification; the
- *  repository commands take it.
+ *  A local specification that is a copy of a joined shared specification: it lies in the
+ *  checkout linked to that joined specification (the checkout on the host's code) and has the
+ *  same folder name. The shared specification is the host's, so this copy is read only: its agent
+ *  edits and accepted suggestions are refused. The host shares no repository path, so the folder
+ *  name is what identifies the copy.
  */
-({ Ready: {
-	project_id: string,
-	/**  The repository has a configured remote, so a fetch can bring the person's commits. */
-	has_remote: boolean,
-	/**
-	 *  Why switching this checkout to the person's branch would be refused now; `None` when
-	 *  it may be tried.
-	 */
-	switch_blocker: SwitchBlocker | null,
-} }) & { Unavailable?: never } | 
-/**  No Git command can act on the code here. */
-({ Unavailable: {
-	reason: CheckoutUnavailable,
-} }) & { Ready?: never };
+export type SharedCopy = {
+	/**  The joined (shared) specification. */
+	specification_id: string,
+	/**  The host as the joined specification names them. */
+	host_label: string,
+};
 
 /**
  *  A live composer with unsaved text, which closing would lose. A composer with no content yet
@@ -3829,34 +3922,29 @@ export type SubmitRequest = {
 	request_for: AgentRequestFor | null,
 };
 
-/**  A local project whose repository is the one the host shares (D16), suggested for linking. */
-export type SuggestedCheckout = {
-	/**  The repository root to pass to [`Workbench::link_replica_checkout`]. */
-	path: string,
-	project_label: string,
+/**
+ *  What switching (or fast-forwarding) a checkout to another commit would do with its
+ *  uncommitted work, read before Git runs so the refusal can say why and what to do instead.
+ *  Git itself never loses that work: it carries an uncommitted file along when the file is the
+ *  same in both commits and refuses the whole switch otherwise.
+ */
+export type SwitchCarry = {
+	/**
+	 *  Uncommitted changes outside the specification roots: code that would travel along, so
+	 *  the person's own work would mix with the other version.
+	 */
+	outside_changes: boolean,
+	/**
+	 *  Uncommitted files inside the specification roots that are the same in both commits: Git
+	 *  carries them along unchanged.
+	 */
+	carried: number,
+	/**
+	 *  Uncommitted files inside the specification roots (repository-relative, `/`-separated)
+	 *  that differ between the two commits: Git would refuse the switch to keep them.
+	 */
+	conflicting: string[],
 };
-
-/**
- *  Why switching a checkout to a branch would be refused or would carry work along now, read
- *  before the switch so a control can say why it is unavailable. The switch itself checks agents,
- *  reservations and Git's protection of local changes again.
- */
-export type SwitchBlocker = 
-/**  There is no branch to switch to: the other checkout's HEAD is detached. */
-"NoBranch" | 
-/**  The checkout is on that branch already. */
-"AlreadyOnBranch" | 
-/**  Another worktree has the branch checked out, and Git never takes a branch from one. */
-{ CheckedOutElsewhere: {
-	path: string,
-} } | 
-/**
- *  Uncommitted changes, untracked files included, which a switch would carry to the branch
- *  or refuse.
- */
-"UncommittedChanges" | 
-/**  An agent turn is reserved or running for a specification in the checkout. */
-"AgentRunning";
 
 /**
  *  Token counts as the provider reported them for one scope; `None` is unavailable, never zero.
