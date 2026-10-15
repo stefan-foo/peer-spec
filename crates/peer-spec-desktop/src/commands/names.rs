@@ -24,6 +24,7 @@ pub const COMMANDS: &[&str] = &[
     "set_host_open_file",
     "pending_join_counts",
     "presence_status",
+    "set_typing",
     "own_key_pin",
     "start_nearby_browse",
     "nearby_shares",

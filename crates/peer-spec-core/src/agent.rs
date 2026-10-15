@@ -24,7 +24,7 @@ mod reconciliation;
 pub mod refinement;
 pub(crate) mod repository;
 mod review_comments;
-mod run_summaries;
+pub(crate) mod run_summaries;
 mod runner;
 #[cfg(test)]
 mod runtime_tests;

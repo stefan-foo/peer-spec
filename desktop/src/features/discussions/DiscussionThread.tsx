@@ -46,6 +46,7 @@ import {
 import { useTetheredQuote } from "./tetherEnds";
 import { EditMessageDialog } from "./EditMessageDialog";
 import { ThreadBar, type ThreadPanelControls } from "./ThreadBar";
+import { PeerActivityLines } from "./PeerActivityLines";
 import { ThreadComposer } from "./ThreadComposer";
 import { ThreadParticipants } from "./ThreadParticipants";
 import { transcriptMarkup, unsentMessages } from "./transcriptMarkup";
@@ -678,6 +679,9 @@ export function DiscussionThread({
           onEndInView={setEndVisible}
         />
       </div>
+      {shared && (
+        <PeerActivityLines specificationId={specificationId} conversationId={selectedId} sharing={sharing} />
+      )}
       {unsent.length > 0 && (
         <ul className="discussion-unsent" aria-label="Messages not sent">
           {unsent.map((message) => (

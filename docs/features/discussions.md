@@ -156,6 +156,11 @@ command from the text.
 The send button says what will happen: **Send** or **Start** for an untagged message, **Ask agent**
 or **Edit with agent** for a tagged one, and **Start with agent** for a new discussion.
 
+A message sent to an agent starts with a small label for every reader: "Asked agent" or "Edit by
+agent" when it went to your own agent, "Asked ‹Name›'s agent" or "Edit by ‹Name›'s agent" when it
+went to another person's. Labels for other people's messages appear once their intent reaches this
+device (not yet carried between devices).
+
 Validation: from `desktop/`, `npx vitest run src/features/composer`.
 
 ## Change cards

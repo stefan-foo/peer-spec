@@ -551,6 +551,11 @@ impl<'a> WriterSection<'a> {
         &self.core.shares
     }
 
+    /// The live guest replicas of this workbench.
+    pub(crate) fn replicas(&self) -> &'a crate::collaboration::replica::ReplicaRuntime {
+        &self.core.replicas
+    }
+
     fn require_committed(&self, what: &str) -> Result<(), WorkbenchError> {
         if !self.store.connection.is_autocommit() {
             return Err(WorkbenchError::RecoveryRequired(format!(

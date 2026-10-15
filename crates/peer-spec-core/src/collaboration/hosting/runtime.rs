@@ -83,6 +83,8 @@ fn run(
             return;
         };
         let started = Instant::now();
+        // The host enforces every typing lease (REQ-119.3).
+        share.host.expire_typing();
         let mut changed = false;
         let mut next = share.host.wait_event(TICK);
         while let Some(event) = next {
