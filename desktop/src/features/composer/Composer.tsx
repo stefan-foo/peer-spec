@@ -498,95 +498,102 @@ export function Composer({
             onAction={chooseAction}
           />
         )}
-        <span className="composer-controls-spacer" />
-        {refining && (
-          <>
-            <span className="composer-progress" role="status" aria-label="Refining prompt" />
+        {/* The controls at the end wrap below the others as one group when the panel is narrow. */}
+        <span className="composer-controls-end">
+          {refining && (
+            <>
+              <span className="composer-progress" role="status" aria-label="Refining prompt" />
+              <IconButton
+                size="small"
+                variant="borderless"
+                label="Cancel prompt refinement"
+                title="Cancel prompt refinement and keep the draft"
+                icon={<Icon name="close" size={12} />}
+                onClick={() => {
+                  session.cancelRefinement();
+                }}
+              />
+            </>
+          )}
+          {snapshot.refinement.kind === "done" && (
             <IconButton
               size="small"
               variant="borderless"
-              label="Cancel prompt refinement"
-              title="Cancel prompt refinement and keep the draft"
-              icon={<Icon name="close" size={12} />}
+              label="Undo refinement"
+              disabled={busy}
+              icon={<Icon name="reopen" size={12} />}
               onClick={() => {
-                session.cancelRefinement();
+                session.undoRefinement();
               }}
             />
-          </>
-        )}
-        {snapshot.refinement.kind === "done" && (
-          <IconButton
-            size="small"
-            variant="borderless"
-            label="Undo refinement"
-            disabled={busy}
-            icon={<Icon name="reopen" size={12} />}
-            onClick={() => {
-              session.undoRefinement();
-            }}
+          )}
+          {/* While the turn is running a message waits for it (Queue) or steers it now (Steer). */}
+          {destination !== null && (
+            <span className="composer-session-destination" role="status" title={destination}>
+              {destination}
+            </span>
+          )}
+          {conversationId !== null && showsAgentControls && (
+            <ContextMeter
+              conversationId={conversationId}
+              runIds={meterRuns}
+              fallbackProvider={selectedProvider}
+            />
+          )}
+          <ComposerOptions
+            session={session}
+            agentControls={showsAgentControls}
+            hasText={hasText}
+            busy={busy}
           />
-        )}
-        {/* While the turn is running a message waits for it (Queue) or steers it now (Steer). */}
-        {destination !== null && (
-          <span className="composer-session-destination" role="status" title={destination}>
-            {destination}
-          </span>
-        )}
-        {conversationId !== null && showsAgentControls && (
-          <ContextMeter
-            conversationId={conversationId}
-            runIds={meterRuns}
-            fallbackProvider={selectedProvider}
-          />
-        )}
-        <ComposerOptions session={session} agentControls={showsAgentControls} hasText={hasText} busy={busy} />
-        {queues && (
-          <Button
-            size="small"
-            variant="borderless"
-            title={followUps.steerUnavailable ?? `Send into the running turn now (${steerShortcut})`}
-            disabled={!steerable}
-            onClick={steer}
-          >
-            Steer now
-          </Button>
-        )}
-        {/* While the turn is running Stop sits beside Send, which queues or steers a follow-up. */}
-        {running && (
-          <Button
-            size="small"
-            title="Stop the active agent turn (Esc)"
-            disabled={snapshot.stopping}
-            onClick={() => {
-              void session.stopRun();
-            }}
-          >
-            Stop
-          </Button>
-        )}
-        {advice.resume ? (
-          <IconButton
-            variant="prominent"
-            size="small"
-            label="Continue conversation"
-            title={`${advice.help} (Enter)`}
-            icon={<span className="agent-play-glyph" />}
-            disabled={!advice.canSend}
-            onClick={send}
-          />
-        ) : (
-          // The words follow the tag, dimmed or not (REQ-114.7a); the start composer always addresses the
-          // agent. Queueing behind a turn is in the tooltip.
-          <Button
-            variant="prominent"
-            size="small"
-            title={`${advice.help} (Enter); Shift+Enter adds a line`}
-            disabled={!advice.canSend}
-            onClick={send}
-          >
-            {sendLabel(starting ? { ...tag, tagged: true } : tag, conversationId === null)}
-          </Button>
-        )}
+          {queues && (
+            <Button
+              size="small"
+              variant="borderless"
+              title={followUps.steerUnavailable ?? `Send into the running turn now (${steerShortcut})`}
+              disabled={!steerable}
+              onClick={steer}
+            >
+              Steer now
+            </Button>
+          )}
+          {/* While the turn is running Stop sits beside Send, which queues or steers a follow-up. */}
+          {running && (
+            <Button
+              size="small"
+              title="Stop the active agent turn (Esc)"
+              disabled={snapshot.stopping}
+              onClick={() => {
+                void session.stopRun();
+              }}
+            >
+              Stop
+            </Button>
+          )}
+          {advice.resume ? (
+            <IconButton
+              variant="prominent"
+              size="small"
+              label="Continue conversation"
+              title={`${advice.help} (Enter)`}
+              icon={<span className="agent-play-glyph" />}
+              disabled={!advice.canSend}
+              onClick={send}
+            />
+          ) : (
+            // The words follow the tag, dimmed or not (REQ-114.7a); the start composer always addresses the
+            // agent. Queueing behind a turn is in the tooltip.
+            <Button
+              variant="prominent"
+              size="small"
+              title={`${advice.help} (Enter); Shift+Enter adds a line`}
+              disabled={!advice.canSend}
+              onClick={send}
+            >
+              {sendLabel(starting ? { ...tag, tagged: true } : tag, conversationId === null)}
+            </Button>
+          )}
+        </span>
       </div>
       {worker !== undefined && <WorkerRunArea runId={worker.run.run_id} />}
     </div>
