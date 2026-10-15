@@ -222,7 +222,8 @@ specification's requirements, headings and files, filtered as you type (`#REQ-0`
 REQ-013); **Up**, **Down**, **Enter** or **Tab** and **Escape** work as for `$` and `@`. A
 requirement is a heading whose title starts with its ID ("REQ-012: Retries"); the first such heading
 counts. The chosen reference is a tinted chip in the message box; editing any part of it removes it
-whole. In the transcript it is an accent chip: clicking it opens the document that holds the target.
+whole. In the transcript it is an accent chip: clicking it opens the document that holds the target
+and scrolls to the requirement or heading, as an in-document link does.
 A reference points at the requirement ID, the heading's title or the file's path, so it follows
 edits that keep them and moves of a requirement to another document. When the target is gone, the
 chip is greyed and struck through, and its tooltip says it is no longer in the specification; it is
@@ -236,13 +237,12 @@ a longer text is cut and marked as cut. The message keeps the reference as a Mar
 `[#REQ-012](peer-ref:requirement/REQ-012)`, so an older version shows `#REQ-012` as plain text.
 
 Not yet: attaching a passage as a reference (choosing **Discuss** on a selection still starts an
-inline discussion of the passage, which the agent receives as before), revealing the heading when
-the chip opens its document, and `#` in the macOS app.
+inline discussion of the passage, which the agent receives as before) and `#` in the macOS app.
 
 Validation: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- spec_references
 agent::capture::tests::the_agent_receives_the_referenced_requirement_text peer_tokens reader::`; from
 `desktop/`, `npx vitest run src/features/composer src/features/discussions
-src/features/reader/sharedRenderer.test.ts`.
+src/features/reader/sharedRenderer.test.ts src/features/reader/DocumentReader.test.ts`.
 
 ## Creating a specification moves its discussion
 

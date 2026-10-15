@@ -284,9 +284,11 @@ export function DiscussionThread({
     },
   });
 
-  // A link in a message to another document of the specification.
+  // A link in a message to another document of the specification; a `#` reference chip also names
+  // its heading, which the reader then scrolls to (SPEC-018 REQ-121.3).
+  const { revealHeading } = controls;
   const openLink = useCallback(
-    (path: string) => {
+    (path: string, fragment: string | null) => {
       if (specificationId === null) return;
       if (onOpenDocument === undefined) {
         setActionFailure(`Documents open in the main window. Follow this link there: ${path}`);
@@ -296,6 +298,7 @@ export function DiscussionThread({
         (entries) => {
           if (entries.some((entry) => entry.relative_path === path)) {
             onOpenDocument(specificationId, path);
+            if (fragment !== null) revealHeading({ specificationId, path }, fragment);
           } else {
             setActionFailure(
               `The link points to ${path}, which is not a document of this specification. Check the link in the message.`,
@@ -307,7 +310,7 @@ export function DiscussionThread({
         },
       );
     },
-    [specificationId, onOpenDocument],
+    [specificationId, onOpenDocument, revealHeading],
   );
   // File authority belongs to the discussion owner, including project discussions.
   const openCitation = useCallback(
