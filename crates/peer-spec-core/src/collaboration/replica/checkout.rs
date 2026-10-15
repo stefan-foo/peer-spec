@@ -10,7 +10,8 @@
 //! person chooses one ([`crate::Workbench::link_replica_checkout`]).
 //!
 //! Repository identities are read with Git (passive inspection) on the code watch's thread and
-//! remembered per project, so a project is inspected once while its watch runs.
+//! remembered per project, so a project is inspected once while its watch runs (again only when
+//! Git could not read it).
 //!
 //! Dependency direction: uses `binding`, `local_code`, `repository` and the catalog; the replica
 //! module's code watch and status use it, and `review` and `conversations` ask [`shared_copy`].
@@ -35,23 +36,26 @@ pub(crate) struct GuestCheckout {
     pub local: LocalCode,
 }
 
-/// The repository root and identity of each opened local project, as last read, by project ID
-/// with the path it was read at; `None` outside a Git repository with commits or when Git
-/// could not read it.
+/// The repository root and identity of each opened local project as Git last read them, by
+/// project ID with the path it was read at; `None` outside a Git repository with commits. A
+/// project whose Git could not be read is not remembered, so a transient failure (an index lock)
+/// never hides it: it is read again on the next refresh, and its failure is logged once.
 #[derive(Default)]
 pub(crate) struct RepositoryIdentities {
     known: HashMap<String, (String, Option<(PathBuf, String)>)>,
+    /// The failure last logged for each project whose Git could not be read.
+    unreadable: HashMap<String, String>,
 }
 
 /// The opened local projects in one repository root.
-struct RootProjects {
-    root: PathBuf,
+pub(super) struct RootProjects {
+    pub root: PathBuf,
     /// In catalog order, trusted ones first.
-    projects: Vec<ProjectRow>,
+    pub projects: Vec<ProjectRow>,
 }
 
 impl RootProjects {
-    fn trusted(&self) -> Option<&ProjectRow> {
+    pub(super) fn trusted(&self) -> Option<&ProjectRow> {
         self.projects
             .iter()
             .find(|project| project.trust == ProjectTrust::Trusted)
@@ -61,7 +65,7 @@ impl RootProjects {
 impl RepositoryIdentities {
     /// The opened local projects (not replicas) whose repository has the identity `host`,
     /// grouped by repository root in catalog order. Reads Git for projects not read before.
-    fn roots(
+    pub(super) fn roots(
         &mut self,
         core: &CoreState,
         catalog: &CatalogSnapshot,
@@ -73,8 +77,9 @@ impl RepositoryIdentities {
             .prepare("SELECT project_id FROM replica_bindings")?
             .query_map([], |row| row.get(0))?
             .collect::<Result<_, _>>()?;
-        self.known
-            .retain(|id, _| catalog.projects.iter().any(|project| &project.id == id));
+        let opened = |id: &String| catalog.projects.iter().any(|project| &project.id == id);
+        self.known.retain(|id, _| opened(id));
+        self.unreadable.retain(|id, _| opened(id));
         let mut roots: Vec<RootProjects> = Vec::new();
         for project in &catalog.projects {
             if replica_projects.contains(&project.id) {
@@ -85,18 +90,34 @@ impl RepositoryIdentities {
                 .get(&project.id)
                 .is_none_or(|(path, _)| path != &project.path);
             if fresh {
-                let read = match crate::repository::repository_identity(
+                match crate::repository::repository_identity(
                     core.directory(),
                     Path::new(&project.path),
                     cancellation,
                 ) {
-                    Ok(read) => read,
+                    Ok(read) => {
+                        self.unreadable.remove(&project.id);
+                        self.known
+                            .insert(project.id.clone(), (project.path.clone(), read));
+                    }
                     Err(error) if cancellation.is_cancelled() => return Err(error),
-                    // A project whose Git cannot be read is no checkout of the repository.
-                    Err(_) => None,
-                };
-                self.known
-                    .insert(project.id.clone(), (project.path.clone(), read));
+                    // A project whose Git cannot be read now is no checkout of the repository.
+                    Err(error) => {
+                        self.known.remove(&project.id);
+                        let message = error.to_string();
+                        if self.unreadable.get(&project.id) != Some(&message) {
+                            crate::diagnostics_log::warning(
+                                "replica",
+                                format_args!(
+                                    "The repository of project {} could not be read: {message}",
+                                    project.id
+                                ),
+                            );
+                            self.unreadable.insert(project.id.clone(), message);
+                        }
+                        continue;
+                    }
+                }
             }
             let Some((_, Some((root, identity)))) = self.known.get(&project.id) else {
                 continue;
@@ -160,7 +181,6 @@ pub(crate) fn guest_checkout(
         .map(|group| {
             let project = group.trusted().unwrap_or(&group.projects[0]);
             Ok(CheckoutCandidate {
-                project_id: project.id.clone(),
                 project_label: project.label.clone(),
                 root: files::path_string(&group.root)?,
                 trusted: project.trust == ProjectTrust::Trusted,
@@ -170,17 +190,14 @@ pub(crate) fn guest_checkout(
     let chosen = match linked.as_ref().and_then(|linked| usable(&catalog, linked)) {
         Some(chosen) => chosen,
         None => {
-            let trusted: Vec<&RootProjects> = roots
+            let trusted: Vec<(&PathBuf, &ProjectRow)> = roots
                 .iter()
-                .filter(|group| group.trusted().is_some())
+                .filter_map(|group| Some((&group.root, group.trusted()?)))
                 .collect();
             match trusted.as_slice() {
-                [only] => {
-                    let project = only.trusted().cloned().ok_or_else(|| {
-                        WorkbenchError::Unavailable("The checkout has no trusted project.".into())
-                    })?;
-                    link_automatically(core, &specification_id, &only.root, &project)?;
-                    (only.root.clone(), project)
+                [(root, project)] => {
+                    link(core, &specification_id, root, &project.id)?;
+                    ((*root).clone(), (*project).clone())
                 }
                 [] => {
                     let reason = match roots.first().map(|group| &group.projects[0]) {
@@ -188,10 +205,8 @@ pub(crate) fn guest_checkout(
                             project_id: project.id.clone(),
                             project_label: project.label.clone(),
                         },
-                        None => match linked {
-                            Some(linked) => CheckoutMissing::CheckoutClosed { path: linked.path },
-                            None => CheckoutMissing::NoMatchingProject,
-                        },
+                        None if linked.is_some() => CheckoutMissing::CheckoutClosed,
+                        None => CheckoutMissing::NoMatchingProject,
                     };
                     return Ok(missing(reason, candidates));
                 }
@@ -235,22 +250,25 @@ fn usable(
         .then(|| (root, project.clone()))
 }
 
-/// Links the checkout at `root` through the trusted `project` to `specification_id`, as the
-/// person would with [`crate::Workbench::link_replica_checkout`], and announces `ShareChanged`.
-fn link_automatically(
+/// Links the checkout at the repository root `root` to `specification_id` through the local
+/// project `project_id`, recording the root with its folder identity, and announces
+/// `ShareChanged`: the one way a checkout is linked, by the code watch or by the person
+/// ([`crate::Workbench::link_replica_checkout`]). `ProjectNotTrusted` unless the project is
+/// opened and trusted, checked in the writer section.
+pub(super) fn link(
     core: &CoreState,
     specification_id: &str,
     root: &Path,
-    project: &ProjectRow,
+    project_id: &str,
 ) -> Result<(), WorkbenchError> {
     let (root, identity) = files::canonical_directory(root)?;
     let checkout = binding::LinkedCheckout {
         path: files::path_string(&root)?,
         identity,
-        project_id: Some(project.id.clone()),
+        project_id: Some(project_id.to_owned()),
     };
     let state = core.writer()?;
-    crate::projects::require_trusted_checkout(&state.store.connection, Some(&project.id))?;
+    crate::projects::require_trusted_checkout(&state.store.connection, Some(project_id))?;
     binding::set_linked_checkout(&state.store.connection, specification_id, Some(&checkout))?;
     state.publish(ChangeKind::ShareChanged {
         specification_id: specification_id.to_owned(),
@@ -278,14 +296,20 @@ pub(crate) fn shared_copy(
     connection: &Connection,
     specification_id: &str,
 ) -> Result<Option<SharedCopy>, WorkbenchError> {
+    // Most devices link no checkout: then nothing is a copy.
+    let linked: bool = connection
+        .prepare_cached("SELECT EXISTS(SELECT 1 FROM replica_checkouts)")?
+        .query_row([], |row| row.get(0))?;
+    if !linked {
+        return Ok(None);
+    }
     let local: Option<(Option<String>, String)> = connection
-        .query_row(
+        .prepare_cached(
             "SELECT s.project_id,s.path FROM specifications s
              WHERE s.id=?1 AND NOT EXISTS
                 (SELECT 1 FROM replica_bindings b WHERE b.specification_id=s.id)",
-            [specification_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
+        )?
+        .query_row([specification_id], |row| Ok((row.get(0)?, row.get(1)?)))
         .optional()?;
     let Some((Some(_), path)) = local else {
         return Ok(None);
@@ -294,7 +318,7 @@ pub(crate) fn shared_copy(
     let Some(folder) = path.file_name() else {
         return Ok(None);
     };
-    let mut query = connection.prepare(
+    let mut query = connection.prepare_cached(
         "SELECT c.specification_id,c.path,b.host_label,r.path FROM replica_checkouts c
          JOIN replica_bindings b ON b.specification_id=c.specification_id
          JOIN specifications r ON r.id=c.specification_id

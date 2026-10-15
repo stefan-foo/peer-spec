@@ -588,7 +588,6 @@ export type ChangeNotice = {
 
 /**  An opened local project of the host's repository that a guest may choose as their checkout. */
 export type CheckoutCandidate = {
-	project_id: string,
 	project_label: string,
 	/**  The canonical repository root, the path to link. */
 	root: string,
@@ -617,17 +616,15 @@ export type CheckoutMissing =
  *  The only local project of the repository is not trusted, so Git and agents are turned
  *  off for it (D39).
  */
-({ Untrusted: {
+{ Untrusted: {
 	project_id: string,
 	project_label: string,
-} }) & { CheckoutClosed?: never } | 
+} } | 
 /**
  *  The linked checkout's project was closed or its folder replaced, and no other local
  *  project of the repository can take its place.
  */
-({ CheckoutClosed: {
-	path: string,
-} }) & { Untrusted?: never };
+"CheckoutClosed";
 
 /**  A folder the user chose in the native dialog. */
 export type ChosenFolder = {
@@ -2100,11 +2097,6 @@ export type LocalCheckout =
 	project_label: string,
 	/**  The canonical repository root (the worktree's top folder). */
 	root: string,
-	/**
-	 *  Uncommitted changes inside the specification roots, which never count as different
-	 *  code but which a switch carries along.
-	 */
-	specification_changes: boolean,
 	/**
 	 *  An agent turn is reserved or running for a specification in the checkout, so a
 	 *  switch there would be refused; read when the code context is read.

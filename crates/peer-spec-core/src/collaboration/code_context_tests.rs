@@ -226,6 +226,47 @@ fn git_counts_how_far_each_head_is_from_the_host_and_nothing_is_guessed() {
     ];
     assert!(!distances.attach(&mut again));
     assert_eq!(again[1].distance, distance(1, 0));
+
+    // A pair not counted while this device lacked the commits is counted once it holds them.
+    let later = CommitFacts::default();
+    let pair = [at(&next)];
+    let count_later = |folder: Option<&Path>| {
+        later
+            .count(
+                &data,
+                folder,
+                at(&host).as_ref(),
+                pair.iter().map(Option::as_ref),
+                &Cancellation::new(),
+            )
+            .unwrap()
+    };
+    count_later(None);
+    assert!(
+        count_later(Some(&repo)),
+        "counted once both commits are here"
+    );
+}
+
+#[test]
+fn only_the_most_recently_used_pairs_are_kept_and_never_one_in_use() {
+    let mut counted = CountedPairs::default();
+    let names: Vec<String> = (0..=KEPT_PAIRS).map(|index| index.to_string()).collect();
+    let uncountable = Counted::Uncountable { held: true };
+    for name in &names {
+        let used = HashSet::from([("host", name.as_str())]);
+        counted.update([(("host".to_owned(), name.clone()), uncountable)], &used);
+    }
+    assert_eq!(counted.pairs.len(), KEPT_PAIRS);
+    assert!(
+        counted.get("host", "0").is_none(),
+        "the oldest pair is forgotten"
+    );
+    assert!(counted.get("host", &names[KEPT_PAIRS]).is_some());
+    assert!(
+        !counted.due("host", "1"),
+        "a pair whose commits were both held stays counted"
+    );
 }
 
 fn on(branch: Option<&str>, head: &str) -> Option<RepositoryState> {

@@ -41,12 +41,12 @@ mod sink;
 #[cfg(test)]
 mod tests;
 
-use super::code_context::{CodeWatch, PresentPerson};
+use super::code_context::{self, CodeWatch, FailureLog, PresentPerson};
 use super::local_code::LocalCode;
 use super::protocol::scalar::WireUuid;
 use super::share::RepositoryState;
 use super::trust::MemberRole;
-use crate::{Cancellation, Workbench, WorkbenchError, files};
+use crate::{Cancellation, Workbench, WorkbenchError};
 use rusqlite::Connection;
 use std::path::Path;
 use std::sync::Arc;
@@ -207,12 +207,6 @@ pub struct ReplicaStatus {
     /// The repository root of this person's linked checkout, if any: chosen, or linked by the
     /// code watch as the one trusted local checkout of the host's repository.
     pub linked_checkout: Option<String>,
-}
-
-/// A local project's repository root, a candidate for a linked checkout.
-struct ProjectCheckout {
-    root: std::path::PathBuf,
-    project: crate::ProjectRow,
 }
 
 impl Workbench {
@@ -465,36 +459,6 @@ impl Workbench {
         Ok(Some((people, live.local.get())))
     }
 
-    /// The local projects (not replicas) inside a readable Git repository with commits, with
-    /// their repository root. A project whose Git cannot be read is left out.
-    fn local_checkouts(&self) -> Result<Vec<ProjectCheckout>, WorkbenchError> {
-        let replica_projects: Vec<String> = self
-            .core
-            .reads()?
-            .prepare("SELECT project_id FROM replica_bindings")?
-            .query_map([], |row| row.get(0))?
-            .collect::<Result<_, _>>()?;
-        let cancellation = Cancellation::new();
-        let mut checkouts = Vec::new();
-        for project in &self.core.catalog().projects {
-            if replica_projects.contains(&project.id) {
-                continue;
-            }
-            let Ok(Some((root, _))) = crate::repository::repository_identity(
-                self.core.directory(),
-                Path::new(&project.path),
-                &cancellation,
-            ) else {
-                continue;
-            };
-            checkouts.push(ProjectCheckout {
-                root,
-                project: project.clone(),
-            });
-        }
-        Ok(checkouts)
-    }
-
     /// Links this person's own checkout of the host's repository to a joined specification
     /// (D16): its agents then read that checkout as their read-only code context, and its
     /// branch, HEAD and outside changes travel in presence. The code watch links the one trusted
@@ -516,10 +480,11 @@ impl Workbench {
         let host = binding.host_repository.clone().ok_or_else(|| {
             WorkbenchError::Conflict("The host does not share a repository to link.".into())
         })?;
+        let cancellation = Cancellation::new();
         let (root, identity) = crate::repository::repository_identity(
             self.core.directory(),
             Path::new(path),
-            &Cancellation::new(),
+            &cancellation,
         )?
         .ok_or_else(|| {
             WorkbenchError::InvalidInput(
@@ -531,28 +496,26 @@ impl Workbench {
                 "This checkout is a different repository than the one the host shares.".into(),
             ));
         }
-        let (root, folder_identity) = files::canonical_directory(&root)?;
         // The project the checkout's files are trusted through: a trusted one when several local
         // projects share the root; the writer section checks the recorded answer again.
-        let mut projects = Vec::new();
-        for checkout in self.local_checkouts()? {
-            // Another project's folder that cannot be opened now is not this checkout.
-            if files::canonical_directory(&checkout.root).is_ok_and(|(other, _)| other == root) {
-                projects.push(checkout.project);
-            }
-        }
-        projects.sort_by_key(|project| project.trust != crate::ProjectTrust::Trusted);
-        let project = projects.into_iter().next().ok_or_else(|| {
-            WorkbenchError::ProjectNotTrusted(
-                "Add this checkout as a project and trust it before linking it: your agents read its files.".into(),
-            )
-        })?;
-        let checkout = binding::LinkedCheckout {
-            path: files::path_string(&root)?,
-            identity: folder_identity,
-            project_id: Some(project.id),
-        };
-        self.set_replica_checkout(&binding, &checkout)
+        let roots = checkout::RepositoryIdentities::default().roots(
+            &self.core,
+            &self.core.catalog(),
+            &host,
+            &cancellation,
+        )?;
+        let project = roots
+            .iter()
+            .find(|group| group.root == root)
+            .map(|group| group.trusted().unwrap_or(&group.projects[0]))
+            .ok_or_else(|| {
+                WorkbenchError::ProjectNotTrusted(
+                    "Add this checkout as a project and trust it before linking it: your agents read its files.".into(),
+                )
+            })?;
+        checkout::link(&self.core, &binding.specification_id, &root, &project.id)?;
+        self.core.replicas().refresh_code(binding.session());
+        Ok(())
     }
 
     /// The joined specification that the local specification `specification_id` is a read-only
@@ -562,30 +525,6 @@ impl Workbench {
         specification_id: &str,
     ) -> Result<Option<checkout::SharedCopy>, WorkbenchError> {
         checkout::shared_copy(&*self.core.reads()?, specification_id)
-    }
-
-    fn set_replica_checkout(
-        &self,
-        binding: &binding::Binding,
-        checkout: &binding::LinkedCheckout,
-    ) -> Result<(), WorkbenchError> {
-        {
-            let state = self.writer()?;
-            crate::projects::require_trusted_checkout(
-                &state.store.connection,
-                checkout.project_id.as_deref(),
-            )?;
-            binding::set_linked_checkout(
-                &state.store.connection,
-                &binding.specification_id,
-                Some(checkout),
-            )?;
-            state.publish(crate::ChangeKind::ShareChanged {
-                specification_id: binding.specification_id.clone(),
-            })?;
-        }
-        self.core.replicas().refresh_code(binding.session());
-        Ok(())
     }
 
     /// Sets the file this person has open in a replica (`None`: none), shown to the others and
@@ -689,8 +628,8 @@ pub(super) fn watch_linked_code(
     session: WireUuid,
 ) -> Result<CodeWatch, WorkbenchError> {
     let core = Arc::downgrade(&workbench.core);
-    let mut failure: Option<String> = None;
-    let mut count_failure: Option<String> = None;
+    let mut failure = FailureLog::new("replica", "The linked checkout could not be read");
+    let mut count_failure = FailureLog::new("replica", "The commits could not be compared");
     let mut identities = checkout::RepositoryIdentities::default();
     CodeWatch::start(move |cancellation| {
         let Some(core) = core.upgrade() else {
@@ -699,24 +638,11 @@ pub(super) fn watch_linked_code(
         if !core.replicas().is_running(session) {
             return;
         }
-        let found = match checkout::guest_checkout(&core, session, &mut identities, cancellation) {
-            Ok(found) => {
-                failure = None;
-                Some(found)
-            }
-            Err(_) if cancellation.is_cancelled() => return,
-            Err(error) => {
-                let message = error.to_string();
-                if failure.as_ref() != Some(&message) {
-                    crate::diagnostics_log::warning(
-                        "replica",
-                        format_args!("The linked checkout could not be read: {message}"),
-                    );
-                    failure = Some(message);
-                }
-                None
-            }
-        };
+        let read = checkout::guest_checkout(&core, session, &mut identities, cancellation);
+        let found = failure.check(read, cancellation);
+        if found.is_none() && cancellation.is_cancelled() {
+            return;
+        }
         let (specification_id, folder, state) = match &found {
             Some(found) => (
                 found.specification_id.clone(),
@@ -737,40 +663,24 @@ pub(super) fn watch_linked_code(
         let Some(status) = core.replicas().status(session) else {
             return;
         };
-        if let (Some(found), Some(specification_id)) = (found, specification_id.clone())
+        if let (Some(found), Some(specification_id)) = (found, &specification_id)
             && status.local.set(found.local)
         {
-            // Code context is re-read with the sharing (`useCodeContext`).
-            core.changes()
-                .publish(crate::ChangeKind::ShareChanged { specification_id });
+            code_context::announce_code_changed(&core, specification_id);
         }
         let (host, people) = status.compared_repositories();
-        match status.commits.count(
+        let counted = status.commits.count(
             core.directory(),
             folder.as_deref(),
             host.as_ref(),
             people.iter().map(Option::as_ref),
             cancellation,
+        );
+        if let (Some(true), Some(specification_id)) = (
+            count_failure.check(counted, cancellation),
+            &specification_id,
         ) {
-            Ok(found) => {
-                count_failure = None;
-                if let (true, Some(specification_id)) = (found, specification_id) {
-                    // Code context is re-read with the sharing (`useCodeContext`).
-                    core.changes()
-                        .publish(crate::ChangeKind::ShareChanged { specification_id });
-                }
-            }
-            Err(_) if cancellation.is_cancelled() => {}
-            Err(error) => {
-                let message = error.to_string();
-                if count_failure.as_ref() != Some(&message) {
-                    crate::diagnostics_log::warning(
-                        "replica",
-                        format_args!("The commits could not be compared: {message}"),
-                    );
-                    count_failure = Some(message);
-                }
-            }
+            code_context::announce_code_changed(&core, specification_id);
         }
     })
 }

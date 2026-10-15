@@ -147,19 +147,16 @@ export function createRepositoryWorktree(
   });
 }
 
-/** What `create_commit_worktree` creates: a worktree at a commit the repository holds, detached unless `newBranch` is named. */
+/** What `create_commit_worktree` creates: a detached worktree at a commit the repository holds. */
 export interface CommitWorktreeCreation {
   projectId: string;
   expectedGeneration: number;
   expectedRevision: string;
   /** The full commit name. */
   commit: string;
-  /** The specifications to show; `null` shows all. */
-  relativePaths: string[] | null;
-  newBranch: string | null;
 }
 
-/** `create_commit_worktree`: creates a worktree at a commit, in a folder the core allocates, and opens it; cancellable. */
+/** `create_commit_worktree`: creates a detached worktree at a commit, in a folder the core allocates, and opens it; cancellable. */
 export function createCommitWorktree(
   operationId: string,
   creation: CommitWorktreeCreation,
@@ -170,9 +167,6 @@ export function createCommitWorktree(
     expected_generation: creation.expectedGeneration,
     expected_revision: creation.expectedRevision,
     commit: creation.commit,
-    relative_paths: creation.relativePaths,
-    destination: null,
-    new_branch: creation.newBranch,
   });
 }
 

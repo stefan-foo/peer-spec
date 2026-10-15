@@ -7,14 +7,12 @@
 // local copy of the shared specification in that checkout is marked Read only. Light and dark
 // screenshots. Needs the machine to allow the host's listener on its local network address.
 
-import { spawnSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { REPOSITORY, launchApp } from "../app.mjs";
-import { knownConsoleError } from "../known-console-errors.mjs";
+import { REPOSITORY, git, launchApp } from "../app.mjs";
 import { StepFailure } from "../window.mjs";
-import { admitRequest, enableCollaboration, requestJoin, startSharing } from "./collaboration-steps.mjs";
+import { admitRequest, enableCollaboration, endGuest, requestJoin, startSharing } from "./collaboration-steps.mjs";
 import {
   addFixtureProject,
   FIXTURE_PROJECT_NAME,
@@ -22,22 +20,13 @@ import {
   openFixtureDocument,
   READER_FRAME,
 } from "./fixture-project.mjs";
+import { setAppearance } from "./people-steps.mjs";
 
 export const name = "match-version";
 export const description =
   "a guest whose project is a clone of the host's repository matches the host's new branch from the Different code warning, sees the confirmation with Switch back, switches back, and sees the local copy of the shared specification marked Read only";
 
 const NOTICE = ".code-context-notice";
-
-function git(directory, ...args) {
-  const result = spawnSync(
-    "git",
-    ["-c", "user.name=Peer Spec E2E", "-c", "user.email=e2e@peer-spec.invalid", "-c", "commit.gpgsign=false", ...args],
-    { cwd: directory, encoding: "utf8" },
-  );
-  if (result.status !== 0) throw new StepFailure(`git ${args.join(" ")} failed: ${result.stderr.trim()}`);
-  return result.stdout.trim();
-}
 
 /** The code notice under the guest's title bar: its text and buttons. */
 function notice(window) {
@@ -53,21 +42,6 @@ function notice(window) {
       })),
     };
   })()`);
-}
-
-/** Chooses the Light or Dark appearance in Settings > General. */
-async function setAppearance(window, appearance) {
-  await window.focusApplicationPage();
-  await window.press(",", { ctrl: true });
-  await window.waitForSelector(".settings-view");
-  await window.clickByName("General", { role: "option" });
-  await window.clickByName(appearance, { role: "radio" });
-  const theme = appearance.toLowerCase();
-  await window.waitUntil(`the window theme to be ${theme}`, () =>
-    window.evaluate(`document.documentElement.dataset.theme === ${JSON.stringify(theme)}`),
-  );
-  await window.press("Escape");
-  await window.waitUntil("Settings to close", () => window.evaluate(`document.querySelector(".settings-view") === null`));
 }
 
 export async function run(app) {
@@ -170,17 +144,5 @@ export async function run(app) {
   } catch (error) {
     failures.push(error);
   }
-  const unexpected = guestApp.consoleErrors.filter((candidate) => knownConsoleError(candidate) === undefined);
-  try {
-    await guestApp.quit();
-  } catch (error) {
-    failures.push(error);
-  }
-  if (failures.length === 0 && unexpected.length === 0) {
-    guestApp.removeRunDirectory();
-  } else {
-    if (unexpected.length > 0) failures.push(new StepFailure(`Guest console errors:\n  ${unexpected.join("\n  ")}`));
-    console.log(`    guest run directory kept: ${guestApp.runDirectory}`);
-    throw failures[0];
-  }
+  await endGuest(guestApp, failures);
 }

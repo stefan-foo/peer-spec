@@ -242,11 +242,9 @@ pub async fn create_repository_worktree(
     .await
 }
 
-/// Creates a worktree at the full commit `commit` (detached, or as the new branch `new_branch`) in
-/// a folder the core allocates (or the explicit absolute `destination`) and opens it as a project,
-/// as for `create_repository_worktree`. Cancellable under `operation_id`.
+/// Creates a detached worktree at the full commit `commit` in a folder the core allocates and opens
+/// it as a project, as for `create_repository_worktree`. Cancellable under `operation_id`.
 #[tauri::command(rename_all = "snake_case")]
-#[allow(clippy::too_many_arguments)] // The command's arguments are the core's, named by the interface.
 pub async fn create_commit_worktree(
     launched: State<'_, LaunchedWorkbench>,
     operation_id: String,
@@ -254,9 +252,6 @@ pub async fn create_commit_worktree(
     expected_generation: u64,
     expected_revision: String,
     commit: String,
-    relative_paths: Option<Vec<String>>,
-    destination: Option<String>,
-    new_branch: Option<String>,
 ) -> Result<AddProjectResult, WorkbenchFailure> {
     run_operation(
         workbench(&launched)?,
@@ -268,9 +263,6 @@ pub async fn create_commit_worktree(
                 expected_generation,
                 &expected_revision,
                 &commit,
-                relative_paths,
-                destination.as_deref(),
-                new_branch.as_deref(),
                 &cancellation,
             )
         },

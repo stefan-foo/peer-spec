@@ -176,7 +176,6 @@ fn specification_changes_come_along_only_when_both_commits_agree_on_them() {
             &Cancellation::new(),
         )
     };
-    assert!(!fixture.state().specification_changes);
     assert_eq!(
         carry(&feature).unwrap().unwrap(),
         SwitchCarry {
@@ -199,9 +198,7 @@ fn specification_changes_come_along_only_when_both_commits_agree_on_them() {
     .unwrap();
     std::fs::create_dir_all(fixture.repo.join(".specs/new")).unwrap();
     std::fs::write(fixture.repo.join(".specs/new/README.md"), "# New\n").unwrap();
-    let state = fixture.state();
-    assert!(state.specification_changes);
-    assert!(!state.outside_spec_changes);
+    assert!(!fixture.state().outside_spec_changes);
     assert_eq!(
         carry(&feature).unwrap().unwrap(),
         SwitchCarry {

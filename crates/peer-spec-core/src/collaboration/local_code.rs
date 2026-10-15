@@ -51,9 +51,6 @@ pub enum LocalCheckout {
         project_label: String,
         /// The canonical repository root (the worktree's top folder).
         root: String,
-        /// Uncommitted changes inside the specification roots, which never count as different
-        /// code but which a switch carries along.
-        specification_changes: bool,
         /// An agent turn is reserved or running for a specification in the checkout, so a
         /// switch there would be refused; read when the code context is read.
         agent_running: bool,
@@ -87,7 +84,7 @@ pub enum CheckoutMissing {
     },
     /// The linked checkout's project was closed or its folder replaced, and no other local
     /// project of the repository can take its place.
-    CheckoutClosed { path: String },
+    CheckoutClosed,
 }
 
 /// One worktree of the checkout's repository.
@@ -111,7 +108,6 @@ pub struct LocalWorktree {
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct CheckoutCandidate {
-    pub project_id: String,
     pub project_label: String,
     /// The canonical repository root, the path to link.
     pub root: String,
@@ -196,7 +192,6 @@ pub(crate) fn read_checkout(
             project_id: project.id.clone(),
             project_label: project.label.clone(),
             root: files::path_string(&state.root)?,
-            specification_changes: state.specification_changes,
             agent_running: false,
         },
         worktrees,

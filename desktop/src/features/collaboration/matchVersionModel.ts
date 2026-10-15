@@ -1,3 +1,4 @@
+import type { MenuItemAction } from "../../components";
 import type {
   CheckoutMissing,
   CommitSource,
@@ -81,11 +82,7 @@ export function matchLabel(person: PersonContext): string {
 
 /** Why this device has no checkout to act on, for a person to read. */
 export function missingReason(reason: CheckoutMissing): string {
-  if (typeof reason === "object") {
-    return "Untrusted" in reason
-      ? `Trust ${reason.Untrusted.project_label} to use Git with it`
-      : "Your checkout is no longer open. Add it as a project again";
-  }
+  if (typeof reason === "object") return `Trust ${reason.Untrusted.project_label} to use Git with it`;
   switch (reason) {
     case "NotRead":
       return "Checking your checkout…";
@@ -99,29 +96,25 @@ export function missingReason(reason: CheckoutMissing): string {
       return "Open your checkout of the shared repository as a project";
     case "SeveralCheckouts":
       return "Choose which of your checkouts to use";
+    case "CheckoutClosed":
+      return "Your checkout is no longer open. Add it as a project again";
   }
-}
-
-/** What makes a checkout available when `local` has none; empty when it has one. */
-export function checkoutFixes(local: LocalCode): CheckoutFix[] {
-  return "Missing" in local.checkout ? fixesFor(local.checkout.Missing.reason, local) : [];
 }
 
 /** What makes a checkout available for `reason`, with `local`'s candidates for a choice. */
-function fixesFor(reason: CheckoutMissing, local: LocalCode): CheckoutFix[] {
+export function fixesFor(reason: CheckoutMissing, local: LocalCode): CheckoutFix[] {
   if (typeof reason === "object") {
-    return "Untrusted" in reason
-      ? [
-          {
-            kind: "trust",
-            projectId: reason.Untrusted.project_id,
-            label: `Trust ${reason.Untrusted.project_label}`,
-          },
-        ]
-      : [{ kind: "addProject", label: "Add your checkout…" }];
+    return [
+      {
+        kind: "trust",
+        projectId: reason.Untrusted.project_id,
+        label: `Trust ${reason.Untrusted.project_label}`,
+      },
+    ];
   }
   switch (reason) {
     case "NoMatchingProject":
+    case "CheckoutClosed":
       return [{ kind: "addProject", label: "Add your checkout…" }];
     case "SeveralCheckouts":
       return local.candidates
@@ -136,7 +129,8 @@ function fixesFor(reason: CheckoutMissing, local: LocalCode): CheckoutFix[] {
   }
 }
 
-const commitUnknown = "Their commit isn't known yet";
+/** Why a way onto their commit, or copying it, is unavailable while their commit is not known. */
+export const commitUnknown = "Their commit isn't known yet";
 const commitUnchecked = "Checking their commit…";
 const detachedMissing = "Their commit isn't on a branch in your repository. Ask them to push it to a branch";
 const noRemote = "Their commit isn't in your repository, which has no remote";
@@ -171,7 +165,7 @@ function worktreeName(worktree: LocalWorktree): string {
  * A worktree of yours (not the current checkout) to use for `person`'s version: one already on
  * their commit, else one that has their branch checked out (Git lets no other checkout take it).
  */
-export function worktreeFor(
+function worktreeFor(
   person: PersonContext,
   local: LocalCode,
 ): { worktree: LocalWorktree; moveForward: boolean } | null {
@@ -254,6 +248,30 @@ export function matchPlan(person: PersonContext, you: PersonContext, local: Loca
   };
 }
 
+/** The ways in `plan` as menu entries, each choosing its route. */
+export function optionActions(plan: MatchPlan, choose: (route: MatchRoute) => void): MenuItemAction[] {
+  return plan.options.map((option) => ({
+    id: option.route.kind,
+    label: option.label,
+    disabled: option.disabled,
+    title: option.title ?? undefined,
+    onSelect: () => {
+      choose(option.route);
+    },
+  }));
+}
+
+/** `fix` as a menu entry that chooses it. */
+export function fixAction(fix: CheckoutFix, choose: (fix: CheckoutFix) => void): MenuItemAction {
+  return {
+    id: `${fix.kind}:${fix.label}`,
+    label: fix.label,
+    onSelect: () => {
+      choose(fix);
+    },
+  };
+}
+
 /** Whether a notice offers to match `person`: someone else whose commit differs from yours. */
 export function offersMatch(person: PersonContext, you: PersonContext): boolean {
   return !person.is_self && person.head !== null && person.head !== you.head;
@@ -276,7 +294,7 @@ function localName(remoteBranch: string): string {
  * checked out cannot be checked out again, and a remote-tracking branch whose local name is taken
  * cannot become a new tracking branch.
  */
-export function needsDetachedCopy(snapshot: RepositorySnapshot, reference: string): boolean {
+function needsDetachedCopy(snapshot: RepositorySnapshot, reference: string): boolean {
   const branch = snapshot.branches.find((candidate) => candidate.reference === reference);
   if (branch === undefined) return false;
   if (!branch.remote) return branch.worktree_path !== null;

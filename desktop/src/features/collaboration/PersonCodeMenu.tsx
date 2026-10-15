@@ -1,8 +1,16 @@
-import type { ReactElement } from "react";
+import { type MouseEvent, type ReactElement, useState } from "react";
 
 import { Icon, type MenuAction, MenuButton } from "../../components";
 import type { CodeContextStatus, PersonContext } from "../../generated/bindings";
-import { type CheckoutFix, type MatchRoute, matchLabel, matchPlan } from "./matchVersionModel";
+import {
+  type CheckoutFix,
+  commitUnknown,
+  fixAction,
+  type MatchRoute,
+  matchLabel,
+  matchPlan,
+  optionActions,
+} from "./matchVersionModel";
 
 /** An entry chosen in a person's code menu. */
 export type PersonCodeChoice =
@@ -16,7 +24,6 @@ export function hasPersonCode(person: PersonContext): boolean {
 }
 
 const notOnBranch = "They aren't on a branch";
-const commitUnknown = "Their commit isn't known yet";
 
 /**
  * The entries of `person`'s code menu with everyone's code context as the core holds it: the ways
@@ -32,24 +39,16 @@ export function personCodeActions(
   const plan = matchPlan(person, context.you, context.local);
   const ways: MenuAction[] =
     plan.options.length > 0
-      ? plan.options.map((option) => ({
-          id: option.route.kind,
-          label: option.label,
-          disabled: option.disabled,
-          title: option.title ?? undefined,
-          onSelect: () => {
-            onChoose({ kind: "match", person, route: option.route });
-          },
-        }))
+      ? optionActions(plan, (route) => {
+          onChoose({ kind: "match", person, route });
+        })
       : plan.fixes.length > 0
-        ? plan.fixes.map((fix) => ({
-            id: `fix:${fix.kind}:${fix.label}`,
-            label: fix.label,
-            title: plan.reason ?? undefined,
-            onSelect: () => {
-              onChoose({ kind: "fix", fix });
-            },
-          }))
+        ? plan.fixes.map((fix) => {
+            const action = fixAction(fix, (chosen) => {
+              onChoose({ kind: "fix", fix: chosen });
+            });
+            return { ...action, id: `fix:${fix.kind}:${fix.label}`, title: plan.reason ?? undefined };
+          })
         : [
             {
               id: "unavailable",
@@ -87,14 +86,15 @@ export function personCodeActions(
 /**
  * The "…" menu of another person's row in a shared specification ({@link personCodeActions}). Its
  * entries come from the code context the core already holds, so opening it starts no Git process
- * and nothing in it touches the network: only a chosen way may, through the match flow. Open is
- * controlled, so the row can open it on a right-click too.
+ * and nothing in it touches the network: only a chosen way may, through the match flow. It keeps
+ * its own open state unless `open` and `onOpenChange` control it, as a people list does so a row
+ * can open it on a right-click too.
  */
 export function PersonCodeMenu({
   person,
   context,
   name,
-  open,
+  open: controlledOpen,
   onOpenChange,
   onChoose,
 }: {
@@ -102,19 +102,49 @@ export function PersonCodeMenu({
   context: CodeContextStatus;
   /** The person as the row names them, for the button's accessible name. */
   name: string;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
   onChoose: (choice: PersonCodeChoice) => void;
 }): ReactElement {
+  const [ownOpen, setOwnOpen] = useState(false);
   return (
     <MenuButton
       label={`Actions for ${name}`}
       icon={<Icon name="more" />}
       actions={personCodeActions(person, context, onChoose)}
-      open={open}
-      onOpenChange={onOpenChange}
+      open={controlledOpen ?? ownOpen}
+      onOpenChange={onOpenChange ?? setOwnOpen}
     />
   );
+}
+
+/** One person's code menu in a people list: whether it is open and how the row opens it. */
+export interface PersonCodeMenuState {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  /** Opens the menu on a right-click on the row, when the row's person has a code menu. */
+  onContextMenu: (event: MouseEvent<HTMLElement>) => void;
+}
+
+/**
+ * The open code menu of a people list, at most one at a time: given a row's key and its person's
+ * code context (`null` while not known), the state its {@link PersonCodeActions} and its row's
+ * right-click use.
+ */
+export function usePersonCodeMenu(): (key: string, person: PersonContext | null) => PersonCodeMenuState {
+  // The row whose code menu is open, from its button or a right-click on the row.
+  const [menuFor, setMenuFor] = useState<string | null>(null);
+  return (key, person) => ({
+    open: menuFor === key,
+    onOpenChange: (open) => {
+      setMenuFor(open ? key : null);
+    },
+    onContextMenu: (event) => {
+      if (person === null || !hasPersonCode(person)) return;
+      event.preventDefault();
+      setMenuFor(key);
+    },
+  });
 }
 
 /**
@@ -122,7 +152,7 @@ export function PersonCodeMenu({
  * every row keeps its columns; it holds the menu only for another person whose branch or commit is
  * known (`person`, `null` while the core has not reported it). The button shows on the row's hover
  * and keyboard focus and while its menu is open (collaboration.css); the row opens the same menu
- * on a right-click.
+ * on a right-click ({@link usePersonCodeMenu}).
  */
 export function PersonCodeActions({
   person,

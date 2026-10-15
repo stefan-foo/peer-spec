@@ -1255,7 +1255,6 @@ fn the_guests_checkout_is_linked_automatically_by_repository_identity() {
             project_id: project_id.clone(),
             project_label: "Same".into(),
             root: canonical(&same),
-            specification_changes: false,
             agent_running: false,
         }
     );
@@ -1330,9 +1329,7 @@ fn the_guests_checkout_is_linked_automatically_by_repository_identity() {
     assert_eq!(
         guest_code(&replica, &mut identities).local.checkout,
         LocalCheckout::Missing {
-            reason: CheckoutMissing::CheckoutClosed {
-                path: canonical(&same)
-            }
+            reason: CheckoutMissing::CheckoutClosed
         }
     );
     let _ = std::fs::remove_dir_all(&checkouts);

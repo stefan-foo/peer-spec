@@ -10,7 +10,7 @@ import { personAvatar, selfAvatar } from "./collaborationModel";
 import { useJoinRequests } from "./JoinRequests";
 import { personMeta, visibleNearby } from "./joinRequestModel";
 import { presentPerson } from "./presenceModel";
-import { hasPersonCode, type PersonCodeChoice, PersonCodeActions } from "./PersonCodeMenu";
+import { type PersonCodeChoice, PersonCodeActions, usePersonCodeMenu } from "./PersonCodeMenu";
 import { PendingRequests } from "./ShareSections";
 import { type InviteCopy, useShareActions } from "./useShareActions";
 import { usePresence } from "./usePresence";
@@ -56,8 +56,8 @@ export function PeoplePopover({
   const popover = useRef<HTMLDivElement>(null);
   const titleId = useId();
   const [copied, setCopied] = useState<InviteCopy | null>(null);
-  // The person whose code menu is open (by key pin), from its button or a right-click on the row.
-  const [menuFor, setMenuFor] = useState<string | null>(null);
+  // The people's code menus, by key pin.
+  const codeMenu = usePersonCodeMenu();
   const close = useCallback(() => {
     onClose();
   }, [onClose]);
@@ -126,16 +126,9 @@ export function PeoplePopover({
           {share.people.map((person) => {
             const present = presentPerson(presence, { isSelf: false, pin: person.pin });
             const code = personFor(context, { isSelf: false, pin: person.pin });
+            const menu = codeMenu(person.pin, code);
             return (
-              <li
-                key={person.pin}
-                className="share-person"
-                onContextMenu={(event) => {
-                  if (code === null || !hasPersonCode(code)) return;
-                  event.preventDefault();
-                  setMenuFor(person.pin);
-                }}
-              >
+              <li key={person.pin} className="share-person" onContextMenu={menu.onContextMenu}>
                 <Avatar entry={personAvatar(person, present !== null, present?.open_file ?? null)} />
                 <span className="share-person-name">{person.label}</span>
                 <span className="share-person-role">{personMeta(person, presence)}</span>
@@ -143,10 +136,8 @@ export function PeoplePopover({
                   person={code}
                   context={context}
                   name={person.label}
-                  open={menuFor === person.pin}
-                  onOpenChange={(open) => {
-                    setMenuFor(open ? person.pin : null);
-                  }}
+                  open={menu.open}
+                  onOpenChange={menu.onOpenChange}
                   onChoose={(choice) => {
                     close();
                     anchor.current?.focus();

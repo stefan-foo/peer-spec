@@ -1,3 +1,4 @@
+import { pluralize } from "../../components/pluralize";
 import type { CodeContextStatus, CommitDistance, LocalCode, PersonContext } from "../../generated/bindings";
 
 /**
@@ -55,19 +56,14 @@ export function codeNote(person: PersonContext): string | null {
   return shown.length === 0 ? null : shown.join(" · ");
 }
 
-/** "1 commit", "2 commits". */
-function commits(count: number): string {
-  return `${String(count)} ${count === 1 ? "commit" : "commits"}`;
-}
-
 /**
  * How a different commit compares with the host's, as the core counted it: "2 commits ahead",
  * "1 commit behind", "2 ahead, 1 behind"; "different commit" when the core could not count it.
  */
 function differentCommit(distance: CommitDistance | null): string {
   if (distance === null) return "different commit";
-  if (distance.behind === 0) return `${commits(distance.ahead)} ahead`;
-  if (distance.ahead === 0) return `${commits(distance.behind)} behind`;
+  if (distance.behind === 0) return `${pluralize(distance.ahead, "commit")} ahead`;
+  if (distance.ahead === 0) return `${pluralize(distance.behind, "commit")} behind`;
   return `${String(distance.ahead)} ahead, ${String(distance.behind)} behind`;
 }
 
@@ -118,12 +114,19 @@ export function checkoutLabel(local: LocalCode | null, you: PersonContext | null
   if (local === null) return "Checking checkout…";
   if ("Missing" in local.checkout) {
     const { reason } = local.checkout.Missing;
-    if (typeof reason === "object") return "Untrusted" in reason ? "Checkout not trusted" : "No checkout";
-    return reason === "NotRead"
-      ? "Checking checkout…"
-      : reason === "SeveralCheckouts"
-        ? "Choose checkout"
-        : "No checkout";
+    if (typeof reason === "object") return "Checkout not trusted";
+    switch (reason) {
+      case "NotRead":
+        return "Checking checkout…";
+      case "SeveralCheckouts":
+        return "Choose checkout";
+      case "CheckoutClosed":
+      case "NotInProject":
+      case "NotGit":
+      case "NoRepositoryShared":
+      case "NoMatchingProject":
+        return "No checkout";
+    }
   }
   if (you === null || you.head_short === null) return local.checkout.Ready.project_label;
   return you.branch ?? `Detached · ${you.head_short}`;
