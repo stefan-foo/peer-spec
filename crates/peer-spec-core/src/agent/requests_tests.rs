@@ -392,6 +392,28 @@ fn steering_is_refused_without_a_running_turn_and_for_own_messages() {
     assert_eq!(request_state(&app, &conversation, &message), None);
 }
 
+/// "Steer my agent" follows what the interface offers: a message written to another person's
+/// agent never steers this device's agent, even while it cooks in the discussion.
+#[test]
+fn a_message_for_another_persons_agent_does_not_steer_your_agent() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let ana = ana(&app);
+    let _turn = cooking(&app, &fixture);
+    let message = received(
+        &app,
+        &fixture.conversation_id,
+        &ana,
+        "Ask my own agent",
+        Some((AddressedAction::Ask, &ana)),
+    );
+    assert!(matches!(
+        app.steer_agent_with_message(&message),
+        Err(WorkbenchError::Conflict(_))
+    ));
+    assert!(follow_up_bodies(&app, &fixture.conversation_id).is_empty());
+}
+
 /// The fixture's run as the discussion's own turn in progress; keep the lease while it runs.
 fn cooking(app: &Workbench, fixture: &ProposalFixture) -> RunLease {
     let lease = RunLease::acquire(&fixture.root.join("state"), &fixture.run_id)
