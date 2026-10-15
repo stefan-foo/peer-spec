@@ -124,15 +124,20 @@ avatar and colour; each person has one of eight colours, derived from their key.
 messages from one author within five minutes share one avatar and name. Agent answers are
 unboxed full-width text with a square avatar in the owner's colour. Your agent is named **Agent**
 and another person's is **‹Name›'s agent**. Your agent's answers show its model and reasoning
-level, for example "Opus 5.5 · High"; another person's answers show the model. A message's time
-appears below it only while it is hovered or focused.
+level, for example "Opus 5.5 · High"; another person's answers show the model. While a message is
+hovered or focused, a small row below it (under your bubble at the right, under others' at the
+left) shows how long ago it was written ("5 minutes ago", the full date in its tooltip) and
+**Copy**, which copies the message's text as its author wrote it, with tags as their names. The
+row overlays the space below the message, so the transcript stays compact. Every code block, in
+messages and documents, shows **Copy** in its upper right while it is hovered or focused; a
+button says **Copied** once the clipboard holds the text.
 
 Your agent's answer has a **Worked for** disclosure with its duration and commands; it opens to
 the reasoning summary. Another person's answer shows only its duration, when one is reported. The thread bar lists
 everyone who has written, with connected people marked. A specification that is not shared shows
 no avatars, participants or colours.
 
-Validation: from `desktop/`, `npx vitest run src/features/discussions`.
+Validation: from `desktop/`, `npx vitest run src/features/discussions src/features/reader/ContentSurface.test.ts src/features/reader/sharedRenderer.test.ts`; the copy messages: `./scripts/test-core.sh -p peer-spec-core renderer_protocol`.
 
 ## Desktop message box
 

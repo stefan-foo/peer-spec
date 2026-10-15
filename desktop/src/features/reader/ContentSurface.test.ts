@@ -602,3 +602,60 @@ describe("discussion tether wiring", () => {
     view.unmount();
   });
 });
+
+describe("copy requests from the frame", () => {
+  it("writes a code block's text or a message's text to the clipboard and tells the frame how it went", async () => {
+    mocks.call.mockReset();
+    mocks.call.mockResolvedValue({});
+    const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    const onCopyMessage = vi.fn((id: string) => Promise.resolve(`Text of ${id}`));
+    const props = {
+      title: "Discussion",
+      content: { document: { specificationId: "spec", path: "discussion" }, markup: "<p>Reply</p>" },
+      hidden: false,
+      zoom: 1,
+      positions: new ReadingPositions(),
+      reveal: null,
+      onRevealed: vi.fn(),
+      onOpenDocument: vi.fn(),
+      onFindTarget: vi.fn(),
+      onCopyMessage,
+    };
+    const view = mount(h(ContentSurface, props));
+    await act(async () => {
+      mocks.events?.ready();
+      await Promise.resolve();
+    });
+    const settle = async () => {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    };
+
+    act(() => {
+      mocks.events?.rendererMessage("copyCode", { generation: "1", copyID: 1, text: "let x = 1;" });
+    });
+    await settle();
+    expect(writeText).toHaveBeenLastCalledWith("let x = 1;");
+    expect(mocks.call).toHaveBeenCalledWith("copyFinished", { copyID: 1, copied: true });
+
+    act(() => {
+      mocks.events?.rendererMessage("copyMessage", { generation: "1", copyID: 2, messageID: "m7" });
+    });
+    await settle();
+    expect(onCopyMessage).toHaveBeenCalledWith("m7");
+    expect(writeText).toHaveBeenLastCalledWith("Text of m7");
+    expect(mocks.call).toHaveBeenCalledWith("copyFinished", { copyID: 2, copied: true });
+
+    // A refused clipboard is reported on the surface, and the frame's button says it could not copy.
+    writeText.mockRejectedValueOnce(Object.assign(new Error("denied"), { name: "NotAllowedError" }));
+    act(() => {
+      mocks.events?.rendererMessage("copyCode", { generation: "1", copyID: 3, text: "y" });
+    });
+    await settle();
+    expect(mocks.call).toHaveBeenCalledWith("copyFinished", { copyID: 3, copied: false });
+    expect(view.container.textContent).toContain("The clipboard could not accept this code.");
+    view.unmount();
+  });
+});
