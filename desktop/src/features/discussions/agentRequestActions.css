@@ -12,8 +12,10 @@
   list-style: none;
 }
 
+/* In a narrow panel the actions wrap below the message as one group, aligned to the end. */
 .discussion-agent-request {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
@@ -26,10 +28,21 @@
 }
 
 .discussion-agent-request-excerpt {
-  flex: 1 1 auto;
+  flex: 1 1 6rem;
   min-width: 0;
   overflow: hidden;
   color: var(--color-text-secondary);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.discussion-agent-request-actions {
+  display: inline-flex;
+  flex: none;
+  gap: var(--space-2);
+  margin-inline-start: auto;
+}
+
+.discussion-agent-request-actions:empty {
+  display: none;
 }
