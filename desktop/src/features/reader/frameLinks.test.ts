@@ -20,7 +20,9 @@ describe("a link menu request", () => {
 
   it("reads each kind of link and refuses a payload that is not one", () => {
     const place = { fragment: null, x: 0, y: 0 };
-    expect(parseLinkMenu({ ...place, kind: "citation", target: "../src/A.java", line: 1 }, bounds)?.link).toEqual({
+    expect(
+      parseLinkMenu({ ...place, kind: "citation", target: "../src/A.java", line: 1 }, bounds)?.link,
+    ).toEqual({
       kind: "citation",
       path: "../src/A.java",
       line: 1,
@@ -56,7 +58,9 @@ describe("the menu of a link", () => {
 
   it("offers one entry that opens a web or mail link in the application that handles it", () => {
     expect(labels({ kind: "external", url: "https://example.com" }, everything)).toEqual(["Open in browser"]);
-    expect(labels({ kind: "external", url: "MAILTO:team@example.com" }, everything)).toEqual(["Open in mail app"]);
+    expect(labels({ kind: "external", url: "MAILTO:team@example.com" }, everything)).toEqual([
+      "Open in mail app",
+    ]);
   });
 
   it("leaves out what the owner cannot do and runs the entry that was chosen", () => {

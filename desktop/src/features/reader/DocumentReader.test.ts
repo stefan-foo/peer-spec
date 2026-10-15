@@ -279,7 +279,9 @@ describe("reader document links", () => {
       { relative_path: "adrs/ADR-001.md", title: "ADR-001.md", kind: "Markdown", size: 10 },
       { relative_path: "diagrams/flow.png", title: "flow.png", kind: "Image", size: 10 },
     ]);
-    mocks.openDocumentExternally.mockResolvedValue({ OpenInEditor: { path: "C:/spec/diagrams/flow.png", line: 1 } });
+    mocks.openDocumentExternally.mockResolvedValue({
+      OpenInEditor: { path: "C:/spec/diagrams/flow.png", line: 1 },
+    });
     const onOpenDocument = vi.fn();
     const view = mount(
       h(
@@ -371,7 +373,13 @@ describe("reader links opened outside the reader", () => {
     );
     mocks.openDocumentExternally.mockClear();
     mocks.openReference.mockResolvedValueOnce({
-      Specification: { specification_id: "s2", relative_path: "design.md", revision: "r", start_utf8: 0, end_utf8: 1 },
+      Specification: {
+        specification_id: "s2",
+        relative_path: "design.md",
+        revision: "r",
+        start_utf8: 0,
+        end_utf8: 1,
+      },
     });
     await act(async () => {
       surface().onOpenLinkExternally({ kind: "citation", path: "../other/design.md", line: 1 });
