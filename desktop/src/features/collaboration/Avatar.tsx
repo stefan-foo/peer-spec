@@ -123,8 +123,25 @@ function AvatarButton({ entry }: { entry: AvatarEntry }): ReactElement {
   );
 }
 
-/** The people of a shared specification, as overlapping avatars that each name their person. */
-export function AvatarRow({ entries }: { entries: ReadonlyArray<AvatarEntry> }): ReactElement {
+/**
+ * The people of a shared specification, as overlapping avatars that each name their person. A
+ * decorative row sits inside a control that names the people itself, so its avatars are plain.
+ */
+export function AvatarRow({
+  entries,
+  decorative = false,
+}: {
+  entries: ReadonlyArray<AvatarEntry>;
+  decorative?: boolean;
+}): ReactElement {
+  if (decorative)
+    return (
+      <span className="avatar-row">
+        {entries.map((entry) => (
+          <Avatar key={entry.key} entry={entry} decorative />
+        ))}
+      </span>
+    );
   return (
     <span className="avatar-row" role="group" aria-label="People in this specification">
       {entries.map((entry) => (

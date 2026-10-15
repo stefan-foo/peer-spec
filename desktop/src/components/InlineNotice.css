@@ -88,11 +88,8 @@
 }
 
 .ps-notice[data-density="compact"] .ps-notice-title {
-  font-weight: var(--font-weight-medium);
-}
-
-.ps-notice[data-density="compact"] .ps-notice-title {
   margin-inline-end: 0.3em;
+  font-weight: var(--font-weight-medium);
 }
 
 .ps-notice-dismiss {
