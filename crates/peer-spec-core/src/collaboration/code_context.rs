@@ -7,6 +7,9 @@
 //!   specification roots; branch names are informational only;
 //! - the status interfaces show ([`CodeContextStatus`], [`Workbench::collaboration_context`]),
 //!   computed against the host's state for a host's share and a guest's replica alike;
+//! - [`CommitDistances`]: how many commits each person's HEAD is ahead of and behind the host's,
+//!   counted by Git in this device's own repository (the host's project, or the guest's linked
+//!   checkout) on the code watch's thread and read from memory;
 //! - [`CodeWatch`]: the per-share and per-replica thread that refreshes a checkout's
 //!   [`RepositoryState`] off the execution lanes, at start, when woken and at least every
 //!   [`REFRESH_INTERVAL`], each read bounded by Git's inspection time limit and cancelled on stop.
@@ -17,8 +20,10 @@
 //! catalog; `hosting` and `replica` use it; nothing it uses depends on it.
 use super::identity::KeyPin;
 use super::share::RepositoryState;
-use crate::repository::{CheckoutState, checkout_state};
+use crate::execution::recover_lock;
+use crate::repository::{CheckoutState, checkout_state, commit_distance};
 use crate::{Cancellation, CatalogSnapshot, CoreState, Workbench, WorkbenchError};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
@@ -66,6 +71,22 @@ pub struct PersonContext {
     pub head_short: Option<String>,
     pub outside_spec_changes: bool,
     pub state: CodeContextState,
+    /// How far this person's HEAD is from the host's, when both HEADs are known and differ and
+    /// this device's repository could count it. `None` otherwise: for the host and anyone on the
+    /// host's commit, an unknown HEAD, a commit this device's repository does not hold (the
+    /// other side's commit is known only by its name), unrelated histories, a guest without a
+    /// linked checkout, or before it was counted.
+    pub distance: Option<CommitDistance>,
+}
+
+/// How far one person's HEAD commit is from the host's, as Git counted it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct CommitDistance {
+    /// Commits of the person's HEAD that the host's HEAD does not contain.
+    pub ahead: u32,
+    /// Commits of the host's HEAD that the person's HEAD does not contain.
+    pub behind: u32,
 }
 
 /// Everyone's code context in a shared specification, compared with the host's.
@@ -89,6 +110,8 @@ pub(crate) struct PresentPerson {
     pub is_self: bool,
     pub is_host: bool,
     pub repository: Option<RepositoryState>,
+    /// The person's distance from the host as last counted ([`CommitDistances::attach`]).
+    pub distance: Option<CommitDistance>,
 }
 
 /// The divergence rule (D16): how `person`'s code compares with the host's `host` state. Spec
@@ -111,12 +134,28 @@ pub(crate) fn context_state(
     }
 }
 
-/// The status of the present `people`, or `None` when this device's person is not among them.
-pub(crate) fn status(people: Vec<PresentPerson>) -> Option<CodeContextStatus> {
-    let host = people
+/// The two HEADs to count between: the host's and the person's, when both are known and differ.
+fn compared_heads<'a>(
+    host: Option<&'a RepositoryState>,
+    person: Option<&'a RepositoryState>,
+) -> Option<(&'a str, &'a str)> {
+    match (host?.head.as_deref(), person?.head.as_deref()) {
+        (Some(host), Some(head)) if host != head => Some((host, head)),
+        _ => None,
+    }
+}
+
+/// The host's code context among the present `people`.
+fn host_repository(people: &[PresentPerson]) -> Option<RepositoryState> {
+    people
         .iter()
         .find(|person| person.is_host)
-        .and_then(|person| person.repository.clone());
+        .and_then(|person| person.repository.clone())
+}
+
+/// The status of the present `people`, or `None` when this device's person is not among them.
+pub(crate) fn status(people: Vec<PresentPerson>) -> Option<CodeContextStatus> {
+    let host = host_repository(&people);
     let people: Vec<PersonContext> = people
         .into_iter()
         .map(|person| PersonContext {
@@ -138,6 +177,7 @@ pub(crate) fn status(people: Vec<PresentPerson>) -> Option<CodeContextStatus> {
             pin: person.pin,
             is_self: person.is_self,
             is_host: person.is_host,
+            distance: person.distance,
         })
         .collect();
     let you = people.iter().find(|person| person.is_self)?.clone();
@@ -153,6 +193,78 @@ pub(crate) fn status(people: Vec<PresentPerson>) -> Option<CodeContextStatus> {
         people,
         aligned,
     })
+}
+
+/// The commit distances of a share or replica (D16), by host HEAD and person HEAD, as this
+/// device's repository counted them. The owner's code watch counts on its own thread
+/// ([`Self::count`]); status reads only memory ([`Self::attach`]). A counted distance between two
+/// commits never changes, so it is kept while both HEADs are present; a pair Git could not count
+/// is counted again on each refresh, because a fetch may bring the missing commit.
+#[derive(Default)]
+pub(crate) struct CommitDistances {
+    /// `None` for a pair Git could not count.
+    counted: Mutex<HashMap<(String, String), Option<CommitDistance>>>,
+}
+
+impl CommitDistances {
+    /// Gives each of `people` their distance from the host as last counted. Returns true when a
+    /// pair of different HEADs was not counted yet, so the owner should wake its code watch.
+    pub(crate) fn attach(&self, people: &mut [PresentPerson]) -> bool {
+        let host = host_repository(people);
+        let counted = recover_lock(&self.counted);
+        let mut uncounted = false;
+        for person in people.iter_mut() {
+            person.distance = None;
+            let Some((host, head)) = compared_heads(host.as_ref(), person.repository.as_ref())
+            else {
+                continue;
+            };
+            match counted.get(&(host.to_owned(), head.to_owned())) {
+                Some(distance) => person.distance = *distance,
+                None => uncounted = true,
+            }
+        }
+        uncounted
+    }
+
+    /// Counts the distance of each of `people`'s HEADs from the `host`'s in the repository
+    /// enclosing `folder` (`None`: this device has no checkout, so nothing can be counted) and
+    /// forgets pairs no longer present. Runs Git: call it off the execution lanes. Returns true
+    /// when a distance was newly counted, which interfaces should read again. A failed or
+    /// cancelled count changes nothing.
+    pub(crate) fn count<'a>(
+        &self,
+        data_directory: &Path,
+        folder: Option<&Path>,
+        host: Option<&'a RepositoryState>,
+        people: impl IntoIterator<Item = Option<&'a RepositoryState>>,
+        cancellation: &Cancellation,
+    ) -> Result<bool, WorkbenchError> {
+        let pairs: HashSet<(&str, &str)> = people
+            .into_iter()
+            .filter_map(|person| compared_heads(host, person))
+            .collect();
+        let previous = recover_lock(&self.counted).clone();
+        let mut next = HashMap::with_capacity(pairs.len());
+        let mut found = false;
+        for (host, head) in pairs {
+            let key = (host.to_owned(), head.to_owned());
+            let distance = match (previous.get(&key), folder) {
+                (Some(Some(distance)), _) => Some(*distance),
+                (_, None) => None,
+                (_, Some(folder)) => {
+                    let distance =
+                        commit_distance(data_directory, folder, head, host, cancellation)?
+                            .map(|(ahead, behind)| CommitDistance { ahead, behind });
+                    found |= distance.is_some();
+                    distance
+                }
+            };
+            next.insert(key, distance);
+        }
+        *recover_lock(&self.counted) = next;
+        Ok(found)
+    }
 }
 
 impl From<CheckoutState> for RepositoryState {

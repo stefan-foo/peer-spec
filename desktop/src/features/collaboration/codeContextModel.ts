@@ -1,4 +1,4 @@
-import type { CodeContextStatus, PersonContext } from "../../generated/bindings";
+import type { CodeContextStatus, CommitDistance, PersonContext } from "../../generated/bindings";
 
 /**
  * Wording of everyone's code context in a shared specification (SPEC-009 D16). Whether people's
@@ -55,17 +55,34 @@ export function codeNote(person: PersonContext): string | null {
   return shown.length === 0 ? null : shown.join(" · ");
 }
 
+/** "1 commit", "2 commits". */
+function commits(count: number): string {
+  return `${String(count)} ${count === 1 ? "commit" : "commits"}`;
+}
+
+/**
+ * How a different commit compares with the host's, as the core counted it: "2 commits ahead",
+ * "1 commit behind", "2 ahead, 1 behind"; "different commit" when the core could not count it.
+ */
+function differentCommit(distance: CommitDistance | null): string {
+  if (distance === null) return "different commit";
+  if (distance.behind === 0) return `${commits(distance.ahead)} ahead`;
+  if (distance.ahead === 0) return `${commits(distance.behind)} behind`;
+  return `${String(distance.ahead)} ahead, ${String(distance.behind)} behind`;
+}
+
 /**
  * The code part of a person's row, without the commit hash (the tooltip has it): the branch, how the
- * commit compares with the host's, and uncommitted code changes. "feature/x · different commit",
- * "main · same as host", "main · uncommitted code changes"; the host's own row has no comparison.
+ * commit compares with the host's, and uncommitted code changes. "feature/x · 2 commits ahead",
+ * "feature/x · different commit" (not counted), "main · same as host", "main · uncommitted code
+ * changes"; the host's own row has no comparison.
  */
 export function codeSummary(person: PersonContext): string | null {
   if (person.head_short === null && !person.outside_spec_changes) return null;
   const comparison = person.is_host
     ? null
     : person.state === "DifferentCommit"
-      ? "different commit"
+      ? differentCommit(person.distance)
       : person.state === "Matches"
         ? "same as host"
         : null;

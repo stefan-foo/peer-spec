@@ -6,7 +6,7 @@ mod locks;
 mod policy;
 mod process;
 mod selection;
-pub(crate) use checkout::{CheckoutState, checkout_state, repository_identity};
+pub(crate) use checkout::{CheckoutState, checkout_state, commit_distance, repository_identity};
 pub use selection::ProjectSpecificationSelection;
 #[cfg(test)]
 mod hardening_tests;
