@@ -3,8 +3,9 @@
 Status: **Draft, 2026-10-16.** Decisions D1–D8 and the answers under "Recorded with the user" come from the
 user's review of the proposal packages on 2026-10-15/16. Open questions Q1–Q3 keep their proposed default until
 answered. Implementation is authorized only for what the user's prompt names. Tasks: [tasks.md](tasks.md). Design
-notes: [design.md](design.md). Proposal with mockups (private link, may expire):
-<[private design reference removed]> ("Package 1, One composer").
+notes: [design.md](design.md). Visual proposal (open in a browser; read "Package 1, One composer" and its panels
+1a to 1i): [design/proposal.html](design/proposal.html). It is the reference for look and density; this
+document wins where they differ (the page still shows packages 2 and 3, which are not chosen).
 
 ## Outcome and scope
 
