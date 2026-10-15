@@ -1,4 +1,5 @@
-import type { CodeContextStatus, PersonContext } from "../../generated/bindings";
+import { pluralize } from "../../components/pluralize";
+import type { CodeContextStatus, CommitDistance, LocalCode, PersonContext } from "../../generated/bindings";
 
 /**
  * Wording of everyone's code context in a shared specification (SPEC-009 D16). Whether people's
@@ -56,16 +57,28 @@ export function codeNote(person: PersonContext): string | null {
 }
 
 /**
+ * How a different commit compares with the host's, as the core counted it: "2 commits ahead",
+ * "1 commit behind", "2 ahead, 1 behind"; "different commit" when the core could not count it.
+ */
+function differentCommit(distance: CommitDistance | null): string {
+  if (distance === null) return "different commit";
+  if (distance.behind === 0) return `${pluralize(distance.ahead, "commit")} ahead`;
+  if (distance.ahead === 0) return `${pluralize(distance.behind, "commit")} behind`;
+  return `${String(distance.ahead)} ahead, ${String(distance.behind)} behind`;
+}
+
+/**
  * The code part of a person's row, without the commit hash (the tooltip has it): the branch, how the
- * commit compares with the host's, and uncommitted code changes. "feature/x · different commit",
- * "main · same as host", "main · uncommitted code changes"; the host's own row has no comparison.
+ * commit compares with the host's, and uncommitted code changes. "feature/x · 2 commits ahead",
+ * "feature/x · different commit" (not counted), "main · same as host", "main · uncommitted code
+ * changes"; the host's own row has no comparison.
  */
 export function codeSummary(person: PersonContext): string | null {
   if (person.head_short === null && !person.outside_spec_changes) return null;
   const comparison = person.is_host
     ? null
     : person.state === "DifferentCommit"
-      ? "different commit"
+      ? differentCommit(person.distance)
       : person.state === "Matches"
         ? "same as host"
         : null;
@@ -93,9 +106,28 @@ export function personFor(
   );
 }
 
-/** The sidebar footer's label for a joined specification's linked checkout. */
-export function checkoutLabel(linked: string | null, you: PersonContext | null): string {
-  if (linked === null) return "Link your checkout…";
-  if (you === null || you.head_short === null) return "Linked checkout";
+/**
+ * The sidebar footer's label for the checkout a joined specification's agents read: its branch,
+ * or in short why there is none.
+ */
+export function checkoutLabel(local: LocalCode | null, you: PersonContext | null): string {
+  if (local === null) return "Checking checkout…";
+  if ("Missing" in local.checkout) {
+    const { reason } = local.checkout.Missing;
+    if (typeof reason === "object") return "Checkout not trusted";
+    switch (reason) {
+      case "NotRead":
+        return "Checking checkout…";
+      case "SeveralCheckouts":
+        return "Choose checkout";
+      case "CheckoutClosed":
+      case "NotInProject":
+      case "NotGit":
+      case "NoRepositoryShared":
+      case "NoMatchingProject":
+        return "No checkout";
+    }
+  }
+  if (you === null || you.head_short === null) return local.checkout.Ready.project_label;
   return you.branch ?? `Detached · ${you.head_short}`;
 }

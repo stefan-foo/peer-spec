@@ -1405,3 +1405,175 @@ fn cancelling_a_hanging_fetch_interrupts_git_and_reports_leftover_locks() {
     assert!(lock.exists(), "lock files are reported, never deleted");
     drop(connection);
 }
+
+/// A person's branch and commit resolve to the ref whose tip is their commit, local first; a
+/// commit held without such a ref is checked out by name; a missing commit falls back to the
+/// tracking branch of that name. Nothing is fetched and invalid names find nothing.
+#[test]
+fn a_commit_source_prefers_the_ref_at_the_commit_and_never_guesses() {
+    let f = Fixture::new();
+    let remote = f.base.join("remote.git");
+    git(
+        &f.base,
+        &[
+            "clone",
+            "--bare",
+            f.repo.to_str().unwrap(),
+            remote.to_str().unwrap(),
+        ],
+    );
+    git(
+        &f.repo,
+        &["remote", "add", "origin", remote.to_str().unwrap()],
+    );
+    git(&f.repo, &["fetch", "origin"]);
+    let main = git(&f.repo, &["rev-parse", "main"]);
+    let feature = git(&f.repo, &["rev-parse", "feature/review"]);
+    let source = |branch: Option<&str>, commit: &str| {
+        f.app()
+            .repository_commit_source(&f.project_id, branch, commit, &Cancellation::new())
+    };
+    let found = |reference: Option<&str>, at_commit: bool, present: bool| CommitSource {
+        reference: reference.map(Into::into),
+        reference_at_commit: at_commit,
+        commit_present: present,
+    };
+
+    assert_eq!(
+        source(Some("feature/review"), &feature).unwrap(),
+        found(Some("refs/heads/feature/review"), true, true)
+    );
+    // A stale local branch of that name gives way to the tracking branch at the commit.
+    git(&f.repo, &["branch", "-f", "feature/review", "main"]);
+    assert_eq!(
+        source(Some("feature/review"), &feature).unwrap(),
+        found(Some("refs/remotes/origin/feature/review"), true, true)
+    );
+    // A commit this repository holds but no ref of that name points at is checked out by name.
+    assert_eq!(
+        source(Some("unpushed"), &main).unwrap(),
+        found(None, false, true)
+    );
+    assert_eq!(source(None, &main).unwrap(), found(None, false, true));
+    // A commit missing here: the branch as the remote has it, else nothing.
+    let missing = "f".repeat(40);
+    assert_eq!(
+        source(Some("feature/review"), &missing).unwrap(),
+        found(Some("refs/remotes/origin/feature/review"), false, false)
+    );
+    assert_eq!(
+        source(Some("unpushed"), &missing).unwrap(),
+        found(None, false, false)
+    );
+    // A name another device sent that is not a branch name finds no ref; only full commit
+    // names count.
+    for invalid in ["-x", "a..b", "x*", "main@{1}", "HEAD"] {
+        assert_eq!(
+            source(Some(invalid), &missing).unwrap(),
+            found(None, false, false),
+            "{invalid}"
+        );
+    }
+    for commit in ["HEAD", "main", &main[..7], "--all"] {
+        assert!(
+            matches!(
+                source(Some("main"), commit),
+                Err(WorkbenchError::InvalidInput(_))
+            ),
+            "{commit}"
+        );
+    }
+}
+
+#[test]
+fn a_commit_opens_in_a_detached_worktree_only_when_the_repository_has_it() {
+    let f = Fixture::new();
+    let commit = git(&f.repo, &["rev-parse", "feature/review"]);
+    let create = |commit: &str| {
+        f.app().create_commit_worktree(
+            &f.project_id,
+            f.generation(),
+            &f.snapshot().revision,
+            commit,
+            &Cancellation::new(),
+        )
+    };
+    let opened = create(&commit).unwrap();
+    let folder = &opened
+        .catalog
+        .projects
+        .iter()
+        .find(|project| project.id == opened.project_id)
+        .unwrap()
+        .path;
+    let folder = Path::new(folder);
+    assert_eq!(git(folder, &["rev-parse", "HEAD"]), commit);
+    assert_eq!(git(folder, &["branch", "--show-current"]), "");
+
+    // A commit this repository lacks, or a name that is not a full commit name, is refused before
+    // Git creates anything.
+    let missing = "f".repeat(40);
+    assert!(matches!(create(&missing), Err(WorkbenchError::Conflict(_))));
+    assert!(matches!(
+        create("main"),
+        Err(WorkbenchError::InvalidInput(_))
+    ));
+}
+
+#[test]
+fn a_branch_moves_forward_only_to_a_commit_that_contains_it() {
+    let f = Fixture::new();
+    let feature = git(&f.repo, &["rev-parse", "feature/review"]);
+    let forward = |commit: &str| {
+        f.app().fast_forward_repository_branch(
+            &f.project_id,
+            f.generation(),
+            &f.snapshot().revision,
+            commit,
+            &test_operation(),
+            &Cancellation::new(),
+        )
+    };
+    // A branch with its own commits would need a merge: refused before Git changes anything.
+    git(&f.repo, &["switch", "-c", "diverged"]);
+    git(&f.repo, &["commit", "--allow-empty", "-m", "Diverged"]);
+    let diverged = git(&f.repo, &["rev-parse", "HEAD"]);
+    let refused = forward(&feature);
+    assert!(
+        matches!(refused, Err(WorkbenchError::Conflict(_))),
+        "{refused:?}"
+    );
+    assert_eq!(git(&f.repo, &["rev-parse", "HEAD"]), diverged);
+    // A detached checkout has no branch to move.
+    git(&f.repo, &["switch", "--detach", "main"]);
+    let refused = forward(&feature);
+    assert!(
+        matches!(refused, Err(WorkbenchError::Conflict(_))),
+        "{refused:?}"
+    );
+
+    // Uncommitted work both commits agree on comes along.
+    git(&f.repo, &["switch", "main"]);
+    std::fs::write(f.repo.join("notes.md"), "Mine\n").unwrap();
+    let catalog = forward(&feature).unwrap();
+    assert_eq!(git(&f.repo, &["rev-parse", "main"]), feature);
+    assert_eq!(f.snapshot().branch.as_deref(), Some("main"));
+    assert_eq!(
+        std::fs::read_to_string(f.repo.join("notes.md")).unwrap(),
+        "Mine\n"
+    );
+    assert_eq!(
+        catalog
+            .projects
+            .iter()
+            .find(|project| project.id == f.project_id)
+            .unwrap()
+            .specifications
+            .iter()
+            .filter(|specification| specification.available)
+            .count(),
+        2
+    );
+    // Already there: nothing to do.
+    forward(&feature).unwrap();
+}
