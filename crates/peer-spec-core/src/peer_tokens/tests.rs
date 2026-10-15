@@ -15,6 +15,11 @@ fn person(id: &str, label: &str, pin: Option<KeyPin>) -> PersonRef {
     }
 }
 
+/// The references of a discussion without a specification (these bodies hold none).
+fn no_references() -> crate::spec_references::MessageReferences {
+    crate::spec_references::MessageReferences::without_specification()
+}
+
 /// Alex reads on this device (pin 1); Jana (pin 2) is known; pin 3 is nobody this device knows.
 fn alexs_reader() -> PeerTokenReader {
     PeerTokenReader {
@@ -78,7 +83,8 @@ fn tokens_are_labelled_for_each_reader() {
             "<span class=\"{class}\" data-ps-peer=\"{kind}\" data-ps-peer-pin=\"{pin}\">{label}</span>"
         )
     };
-    let alex = crate::reader::render_discussion_message(&body, &alexs_reader());
+    let alex =
+        crate::reader::render_discussion_message(&body, &alexs_reader(), &no_references());
     for expected in [
         span("agent", pin(1), "peer-token", "@agent"),
         span("agent", pin(2), "peer-token", "@Jana&#39;s agent"),
@@ -96,7 +102,7 @@ fn tokens_are_labelled_for_each_reader() {
             (pin(1), person("alex-id", "Alex", Some(pin(1)))),
         ]),
     };
-    let jana = crate::reader::render_discussion_message(&body, &jana);
+    let jana = crate::reader::render_discussion_message(&body, &jana, &no_references());
     for expected in [
         span("agent", pin(1), "peer-token", "@Alex&#39;s agent"),
         span("agent", pin(2), "peer-token", "@agent"),

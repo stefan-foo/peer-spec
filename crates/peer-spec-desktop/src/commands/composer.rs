@@ -17,6 +17,7 @@ use peer_spec_core::conversations::{
 use peer_spec_core::discussions::DiscussionAnchor;
 use peer_spec_core::peer_tokens::{EncodedPeerToken, LocatedPeerToken, PeerTokenKind};
 use peer_spec_core::skill_mentions::{self, LocatedSkillMention};
+use peer_spec_core::spec_references::{self, LocatedSpecReference, ReferenceCandidate};
 use peer_spec_core::{DocumentSelection, Lane, WorkbenchFailure};
 use tauri::State;
 
@@ -481,6 +482,51 @@ pub async fn encode_peer_token(
     .await
 }
 
+/// What `#` offers in `specification_id`: its requirements, headings and files with the canonical
+/// reference of each (SPEC-018 §10). Reads the specification's saved files and stores nothing.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn reference_candidates(
+    launched: State<'_, LaunchedWorkbench>,
+    specification_id: String,
+) -> Result<Vec<ReferenceCandidate>, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |cancellation| {
+        workbench.reference_candidates(&specification_id, &cancellation)
+    })
+    .await
+}
+
+/// The `candidates` that match the completion `query`, best first (the core's ranking).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn rank_references(
+    launched: State<'_, LaunchedWorkbench>,
+    candidates: Vec<ReferenceCandidate>,
+    query: String,
+) -> Result<Vec<ReferenceCandidate>, WorkbenchFailure> {
+    let _ = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| {
+        Ok(spec_references::rank(&candidates, &query)
+            .into_iter()
+            .cloned()
+            .collect())
+    })
+    .await
+}
+
+/// The `#` references of `body` in source order, located in UTF-8 and UTF-16 offsets. Reads no
+/// file.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn locate_references(
+    launched: State<'_, LaunchedWorkbench>,
+    body: String,
+) -> Result<Vec<LocatedSpecReference>, WorkbenchFailure> {
+    let _ = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| {
+        Ok(spec_references::locate(&body))
+    })
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use peer_spec_core::agent::{SubmitMode, SubmitRequest};
@@ -507,7 +553,7 @@ mod tests {
         );
         let request: SubmitRequest = serde_json::from_value(json!({
             "draft_id": "d", "draft_revision": 2, "submission_id": "s", "content_digest": "c",
-            "mode": "Post", "choice": null, "refinement_id": null
+            "mode": "Post", "choice": null, "refinement_id": null, "request_for": null
         }))
         .unwrap();
         assert_eq!(request.mode, SubmitMode::Post);

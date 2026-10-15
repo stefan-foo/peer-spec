@@ -19,6 +19,7 @@ import type {
   FollowUpRequest,
   InlineChatDefaults,
   LocatedPeerToken,
+  LocatedSpecReference,
   LocatedSkillMention,
   Message,
   PeerTokenKind,
@@ -33,6 +34,7 @@ import {
   type Projection,
   joinProjections,
   locateProjection,
+  mayHoldReference,
   projectBody,
   sourceOf,
 } from "./mentionProjection";
@@ -87,6 +89,7 @@ export interface ComposerApi extends SubmissionApi {
   stopAgent: (runId: string) => Promise<unknown>;
   locateSkillMentions: (body: string) => Promise<LocatedSkillMention[]>;
   locatePeerTokens: (body: string) => Promise<LocatedPeerToken[]>;
+  locateReferences: (body: string) => Promise<LocatedSpecReference[]>;
   encodePeerToken: (kind: PeerTokenKind, personId: string) => Promise<EncodedPeerToken>;
   validateSkillMentions: (operationId: string, owner: DiscussionOwner, body: string) => Promise<unknown>;
   refinePrompt: (operationId: string, owner: DiscussionOwner, draft: string) => Promise<string>;
@@ -356,23 +359,28 @@ export class ComposerSession {
   /** The text as shown, for the text input that edits it. */
   readonly getProjection = (): Projection => this.current.projection;
 
-  /** Shows the saved text with its skill mentions and agent and person tokens, which only the core's codecs can find. */
+  /**
+   * Shows the saved text with its skill mentions, agent and person tokens and `#` references,
+   * which only the core's codecs can find.
+   */
   async load(): Promise<void> {
     const body = this.current.draft.body;
     let located: LocatedSkillMention[] = [];
     let peers: LocatedPeerToken[] = [];
+    let references: LocatedSpecReference[] = [];
     let failure: string | null = null;
     if (body.trim() !== "") {
       try {
         located = await this.deps.api.locateSkillMentions(body);
         if (mayHoldPeerToken(body)) peers = await this.deps.api.locatePeerTokens(body);
+        if (mayHoldReference(body)) references = await this.deps.api.locateReferences(body);
       } catch (error: unknown) {
-        failure = `The draft’s skill selections and tags could not be read: ${describeFailure(error)} They are shown as text.`;
+        failure = `The draft’s skill selections, tags and references could not be read: ${describeFailure(error)} They are shown as text.`;
       }
     }
     if (this.current.loaded) return;
     const typed = this.current.projection.text !== body;
-    const projection = typed ? this.current.projection : projectBody(body, located, peers);
+    const projection = typed ? this.current.projection : projectBody(body, located, peers, references);
     const taggedAgent = agentTokenOwner(projection);
     this.patch({
       loaded: true,
@@ -1100,6 +1108,7 @@ export class ComposerSession {
       return await locateProjection(body, {
         skills: (text) => api.locateSkillMentions(text),
         peers: (text) => api.locatePeerTokens(text),
+        references: (text) => api.locateReferences(text),
       });
     } catch {
       return projectBody(body, []);

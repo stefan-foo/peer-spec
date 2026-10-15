@@ -261,6 +261,20 @@ pub(crate) fn encode_path(path: &str) -> String {
 }
 
 fn decode_path(path: &str) -> Result<String, WorkbenchError> {
+    match percent_decode(path) {
+        Some(Ok(path)) => Ok(path),
+        Some(Err(())) => Err(WorkbenchError::InvalidEncoding(
+            "The selected skill path is not UTF-8.".into(),
+        )),
+        None => Err(WorkbenchError::InvalidInput(
+            "The selected skill path has invalid escaping.".into(),
+        )),
+    }
+}
+
+/// Reverses [`encode_path`]: `None` when an escape is invalid, `Some(Err(()))` when the bytes are
+/// not UTF-8. Specification references (`spec_references`) share it.
+pub(crate) fn percent_decode(path: &str) -> Option<Result<String, ()>> {
     let mut bytes = Vec::new();
     let mut remaining = path.as_bytes();
     while let Some((&first, rest)) = remaining.split_first() {
@@ -270,12 +284,7 @@ fn decode_path(path: &str) -> Result<String, WorkbenchError> {
                 // `from_str_radix` alone would also accept a sign, as in `%+f`.
                 .filter(|hex| hex.iter().all(u8::is_ascii_hexdigit))
                 .and_then(|hex| std::str::from_utf8(hex).ok())
-                .and_then(|hex| u8::from_str_radix(hex, 16).ok())
-                .ok_or_else(|| {
-                    WorkbenchError::InvalidInput(
-                        "The selected skill path has invalid escaping.".into(),
-                    )
-                })?;
+                .and_then(|hex| u8::from_str_radix(hex, 16).ok())?;
             bytes.push(value);
             remaining = &rest[2..];
         } else {
@@ -283,13 +292,11 @@ fn decode_path(path: &str) -> Result<String, WorkbenchError> {
             remaining = rest;
         }
     }
-    String::from_utf8(bytes).map_err(|_| {
-        WorkbenchError::InvalidEncoding("The selected skill path is not UTF-8.".into())
-    })
+    Some(String::from_utf8(bytes).map_err(|_| ()))
 }
 
 /// Splits folded text into runs of letters, digits and combining marks.
-fn tokens(value: &str) -> Vec<String> {
+pub(crate) fn tokens(value: &str) -> Vec<String> {
     let mut result = Vec::new();
     let mut token = String::new();
     for character in value.chars() {
@@ -307,7 +314,7 @@ fn tokens(value: &str) -> Vec<String> {
 
 /// Every query word must prefix a later name word than the previous one. Skipped name words weigh
 /// ten and partial words one, so earlier and exact words rank higher.
-fn token_match(query_tokens: &[String], name_tokens: &[String]) -> Option<usize> {
+pub(crate) fn token_match(query_tokens: &[String], name_tokens: &[String]) -> Option<usize> {
     if query_tokens.is_empty() {
         return None;
     }
@@ -331,7 +338,7 @@ fn token_match(query_tokens: &[String], name_tokens: &[String]) -> Option<usize>
 }
 
 /// Compares folded names the way a person sorts them: runs of ASCII digits by numeric value.
-fn natural_order(left: &str, right: &str) -> Ordering {
+pub(crate) fn natural_order(left: &str, right: &str) -> Ordering {
     let (mut left, mut right) = (left.chars().peekable(), right.chars().peekable());
     loop {
         match (left.peek().copied(), right.peek().copied()) {

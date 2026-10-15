@@ -1131,15 +1131,15 @@ impl Workbench {
         after: i64,
     ) -> Result<Vec<Message>, WorkbenchError> {
         let state = self.writer()?;
-        required_conversation(&state.store.connection, conversation_id)?;
-        let tokens = self.token_reader(&state.store.connection)?;
+        let conversation = required_conversation(&state.store.connection, conversation_id)?;
+        let readers = self.message_readers(&state.store.connection, &conversation)?;
         let mut query = state.store.connection.prepare(&format!(
             "SELECT {MESSAGE_COLUMNS}
              FROM messages m JOIN message_versions v ON v.message_id=m.id AND v.version=m.version
              {PERSON_JOIN} WHERE m.conversation_id=?1 AND m.ordinal>?2 ORDER BY m.ordinal LIMIT 50"
         ))?;
         Ok(query
-            .query_map(params![conversation_id, after], message_row(&tokens))?
+            .query_map(params![conversation_id, after], message_row(&readers))?
             .collect::<Result<Vec<_>, _>>()?)
     }
 
@@ -1150,8 +1150,8 @@ impl Workbench {
         conversation_id: &str,
     ) -> Result<Option<Message>, WorkbenchError> {
         let state = self.writer()?;
-        required_conversation(&state.store.connection, conversation_id)?;
-        let tokens = self.token_reader(&state.store.connection)?;
+        let conversation = required_conversation(&state.store.connection, conversation_id)?;
+        let readers = self.message_readers(&state.store.connection, &conversation)?;
         Ok(state
             .store
             .connection
@@ -1163,7 +1163,7 @@ impl Workbench {
              ORDER BY m.ordinal DESC LIMIT 1"
                 ),
                 [conversation_id],
-                message_row(&tokens),
+                message_row(&readers),
             )
             .optional()?)
     }
@@ -1210,7 +1210,8 @@ impl Workbench {
                 "This message has already been sent to an agent. Post a new message to correct it.",
             ));
         }
-        let tokens = self.token_reader(&transaction)?;
+        let conversation = required_conversation(&transaction, &conversation_id)?;
+        let readers = self.message_readers(&transaction, &conversation)?;
         record_correction(&transaction, message_id, &target, body, RecordedAt::Now)?;
         let result = transaction.query_row(
             &format!(
@@ -1219,7 +1220,7 @@ impl Workbench {
                  {PERSON_JOIN} WHERE m.id=?1"
             ),
             [message_id],
-            message_row(&tokens),
+            message_row(&readers),
         )?;
         transaction.commit()?;
         publish_changed(&state, &conversation_id)?;
@@ -1233,24 +1234,29 @@ impl Workbench {
         after_version: i64,
     ) -> Result<Vec<Message>, WorkbenchError> {
         let state = self.writer()?;
-        let exists: bool = state.store.connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM messages WHERE id=?1)",
-            [message_id],
-            |r| r.get(0),
-        )?;
-        if !exists {
+        let conversation_id: Option<String> = state
+            .store
+            .connection
+            .query_row(
+                "SELECT conversation_id FROM messages WHERE id=?1",
+                [message_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(conversation_id) = conversation_id else {
             return Err(WorkbenchError::Unavailable(
                 "The message does not exist.".into(),
             ));
-        }
-        let tokens = self.token_reader(&state.store.connection)?;
+        };
+        let conversation = required_conversation(&state.store.connection, &conversation_id)?;
+        let readers = self.message_readers(&state.store.connection, &conversation)?;
         let mut query = state.store.connection.prepare(&format!(
             "SELECT {MESSAGE_COLUMNS}
              FROM messages m JOIN message_versions v ON v.message_id=m.id
              {PERSON_JOIN} WHERE m.id=?1 AND v.version>?2 ORDER BY v.version LIMIT 50"
         ))?;
         Ok(query
-            .query_map(params![message_id, after_version], message_row(&tokens))?
+            .query_map(params![message_id, after_version], message_row(&readers))?
             .collect::<Result<Vec<_>, _>>()?)
     }
 
@@ -1552,9 +1558,17 @@ pub(super) const MESSAGE_COLUMNS: &str = "m.id,m.conversation_id,m.ordinal,v.ver
 pub(super) const PERSON_JOIN: &str = "JOIN people p ON p.id=v.person_id LEFT JOIN people a ON a.id=m.addressed_agent_owner
      LEFT JOIN message_agent_outcomes o ON o.message_id=m.id LEFT JOIN people op ON op.id=o.agent_owner";
 
-/// Maps [`MESSAGE_COLUMNS`], rendering the body's tokens for `tokens`' reader.
+/// What renders the messages of one read: the reader of agent and person tokens on this device and
+/// the specification references resolve against (`spec_references`). Built once per read, never
+/// kept across reads.
+pub(super) struct MessageReaders {
+    tokens: crate::peer_tokens::PeerTokenReader,
+    references: crate::spec_references::MessageReferences,
+}
+
+/// Maps [`MESSAGE_COLUMNS`], rendering the body's tokens and references for `readers`.
 fn message_row(
-    tokens: &crate::peer_tokens::PeerTokenReader,
+    readers: &MessageReaders,
 ) -> impl Fn(&rusqlite::Row<'_>) -> rusqlite::Result<Message> + '_ {
     move |r| {
         let body: String = r.get(4)?;
@@ -1571,7 +1585,11 @@ fn message_row(
             conversation_id: r.get(1)?,
             ordinal: r.get(2)?,
             version: r.get(3)?,
-            html: crate::reader::render_discussion_message(&body, tokens),
+            html: crate::reader::render_discussion_message(
+                &body,
+                &readers.tokens,
+                &readers.references,
+            ),
             body,
             actor: r.get(5)?,
             author: r.get(5)?,
@@ -1585,12 +1603,20 @@ fn message_row(
 }
 
 impl Workbench {
-    /// The reader of tokens in messages read now on `connection`.
-    pub(super) fn token_reader(
+    /// The readers of the messages of `conversation` read now on `connection`.
+    pub(super) fn message_readers(
         &self,
         connection: &Connection,
-    ) -> Result<crate::peer_tokens::PeerTokenReader, WorkbenchError> {
-        crate::peer_tokens::PeerTokenReader::load(connection, self.data_directory())
+        conversation: &Conversation,
+    ) -> Result<MessageReaders, WorkbenchError> {
+        Ok(MessageReaders {
+            tokens: crate::peer_tokens::PeerTokenReader::load(connection, self.data_directory())?,
+            references: crate::spec_references::MessageReferences::new(
+                &self.core.catalog(),
+                connection,
+                conversation.specification_id.as_deref(),
+            ),
+        })
     }
 }
 fn submission_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Submission> {

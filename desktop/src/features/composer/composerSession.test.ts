@@ -121,6 +121,7 @@ function fakeApi() {
     stopAgent: never,
     locateSkillMentions: () => Promise.resolve([]),
     locatePeerTokens: () => Promise.resolve([]),
+    locateReferences: () => Promise.resolve([]),
     encodePeerToken: () => Promise.resolve(ownAgentToken),
     validateSkillMentions: never,
     refinePrompt: never,

@@ -4,7 +4,7 @@ import { entityKeys } from "../../app/entityCache";
 import { useWorkbenchData } from "../../app/workbenchData";
 import { Button, Icon, IconButton, InlineNotice, useFocusAfterBusy } from "../../components";
 import type { Draft, FollowUp, Message, PersonRef, SubmitReceipt } from "../../generated/bindings";
-import { discoverSkills } from "../../ipc/composer";
+import { discoverSkills, rankReferences, referenceCandidates } from "../../ipc/composer";
 import { AgentRunArea } from "../agent/AgentRunArea";
 import { useActivityPresenter } from "../editing/ActivityPresenter";
 import { EditingReceipt } from "../editing/EditingReceipt";
@@ -58,6 +58,7 @@ import { ComposerOptions } from "./ComposerOptions";
 import { useComposerSession, useComposerSnapshot } from "./ComposerSessions";
 import { FollowUpList, useFollowUps } from "./FollowUps";
 import { SkillInput } from "./SkillInput";
+import type { CatalogCompletionSource } from "./useSkillCompletion";
 import { VisibilityChoice } from "./VisibilityChoice";
 import { useTypingReport } from "./useTypingReport";
 
@@ -244,6 +245,27 @@ export function Composer({
     [starting, people, introducedAgents, taggedAgent, presence],
   );
 
+  // `#` lists the specification's requirements, headings and files (SPEC-018 §10); a project has none.
+  const catalogs = useMemo<CatalogCompletionSource[]>(
+    () =>
+      specificationId === null
+        ? []
+        : [
+            {
+              trigger: "#",
+              discover: () =>
+                referenceCandidates(specificationId).then((candidates) => ({
+                  diagnostic: null,
+                  rank: (query) =>
+                    rankReferences(candidates, query).then((found) =>
+                      found.map((reference) => ({ kind: "reference", reference }) as const),
+                    ),
+                })),
+            },
+          ],
+    [specificationId],
+  );
+
   // The runs whose notices can change the discussion's context reading, and its selected model's provider.
   const latestRunId = snapshot.latestRunId;
   const meterRuns = useMemo(
@@ -310,6 +332,7 @@ export function Composer({
         case "command":
           return chooseCommand(state, item.command, start, end);
         case "skill":
+        case "reference":
           return state;
       }
     };
@@ -449,6 +472,7 @@ export function Composer({
         }}
         onFailure={setPasteFailure}
         sources={sources}
+        catalogs={catalogs}
         onChooseItem={chooseItem}
       />
       <div className="composer-controls">

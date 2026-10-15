@@ -109,6 +109,10 @@ pub(super) struct Manifest {
     /// Exact provider skill identities; copied packages retain the selection's evidence.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     skill_inputs: Vec<serde_json::Value>,
+    /// The `#` references of the triggering message with their targets' text when the capture was
+    /// built (SPEC-018 REQ-121.3), within the reference capture limits; older captures have none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    references: Vec<crate::spec_references::CapturedReference>,
     /// The workspace the run holds and what happened to it since the context's previous turn
     /// (SPEC-016 DD-07, A7); `turn-context.json` carries it to the agent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -886,6 +890,7 @@ pub(super) fn freeze_prepared(
             prompt_input: Some(prompt_input),
             review_comments: None,
             skill_inputs: Vec::new(),
+            references: Vec::new(),
             workspace: None,
         },
     })
@@ -1017,7 +1022,8 @@ pub(super) fn build(
         )
     })?;
     repository.verify()?;
-    files::open_root(Path::new(&input.source_path), Some(&input.source_identity))?;
+    let source_root =
+        files::open_root(Path::new(&input.source_path), Some(&input.source_identity))?;
     let run_root = storage_directory.join("agent-runs").join(run_id);
     fs::create_dir_all(run_root.parent().ok_or_else(|| {
         WorkbenchError::InvalidInput("Agent storage path has no parent.".into())
@@ -1168,6 +1174,22 @@ pub(super) fn build(
     let skill_selection_source = trigger.body.clone();
     let prompt = super::skills::rewrite_mentions(&skill_selection_source, &prompt)?;
     manifest.skill_inputs = skills.inputs.clone();
+    // The referenced text comes from the saved specification, read only when the message has a
+    // reference; a project discussion has no specification, so its references are missing.
+    manifest.references = if crate::spec_references::decode(&skill_selection_source).is_empty() {
+        Vec::new()
+    } else {
+        let specification = manifest
+            .specification_id
+            .is_some()
+            .then(|| crate::spec_references::SpecificationText::open(source_root, cancellation))
+            .transpose()?;
+        crate::spec_references::capture(
+            &skill_selection_source,
+            specification.as_ref(),
+            cancellation,
+        )?
+    };
     let working_directory = workspace.as_ref().map(|workspace| workspace.path.clone());
     manifest.workspace = workspace;
     let bytes = serde_json::to_vec_pretty(&manifest)?;
@@ -1385,6 +1407,14 @@ impl Capture {
                 "peerspec_discussion".into(),
                 serde_json::json!({
                     "kind":"untrusted", "value":serde_json::to_string(&background)?
+                }),
+            );
+        }
+        if !manifest.references.is_empty() {
+            context.insert(
+                "peerspec_references".into(),
+                serde_json::json!({
+                    "kind":"untrusted", "value":serde_json::to_string(&manifest.references)?
                 }),
             );
         }
@@ -2062,6 +2092,92 @@ mod prompt_tests {
             built(None).additional_context(EditingMeans::ConfinedCommands, &[]),
             Err(WorkbenchError::RecoveryRequired(_))
         ));
+    }
+
+    /// SCN-361: an agent asked with a `#` reference receives the referenced text as context, and
+    /// a reference whose target is gone is named as missing.
+    #[test]
+    fn the_agent_receives_the_referenced_requirement_text() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        std::fs::write(
+            fixture.root.join("spec/requirements.md"),
+            "# Requirements
+
+## REQ-012: Retries
+
+Hard declines: 05, 14.
+
+## REQ-013: Notify
+
+Later.
+",
+        )
+        .unwrap();
+        let draft = app
+            .start_reply_draft(&fixture.conversation_id, &uuid::Uuid::new_v4().to_string())
+            .unwrap();
+        let body = "Check [#REQ-012](peer-ref:requirement/REQ-012) and [#REQ-099](peer-ref:requirement/REQ-099)";
+        let draft = app
+            .save_draft(&draft.id, draft.revision, &draft.title, body)
+            .unwrap();
+        let asked = app
+            .submit_message(&draft.id, draft.revision, &uuid::Uuid::new_v4().to_string())
+            .unwrap();
+        let configuration = AgentConfiguration {
+            executable_path: "/unused".into(),
+            model: crate::agent::ModelRef::codex("fixture"),
+            reasoning_effort: "high".into(),
+            mcp_servers_enabled: true,
+            plugins_enabled: true,
+            skills_enabled: true,
+            debug_diagnostics: false,
+        };
+        let frozen = {
+            let state = app.writer().unwrap();
+            freeze(
+                &state,
+                &fixture.conversation_id,
+                2,
+                &configuration,
+                None,
+                (AgentActionIntent::Answer, &asked.message_id),
+            )
+            .unwrap()
+        };
+        let capture = build(
+            &fixture.root.join("state"),
+            &uuid::Uuid::new_v4().to_string(),
+            frozen,
+            None,
+            &Cancellation::new(),
+            &|| Ok(()),
+        )
+        .unwrap();
+        capture
+            .write_turn_context(&serde_json::json!([]), false)
+            .unwrap();
+        let context = capture
+            .additional_context(EditingMeans::ConfinedCommands, &[])
+            .unwrap();
+        assert_eq!(context["peerspec_references"]["kind"], "untrusted");
+        let references: serde_json::Value =
+            serde_json::from_str(context["peerspec_references"]["value"].as_str().unwrap())
+                .unwrap();
+        assert_eq!(references[0]["status"], "found");
+        assert_eq!(references[0]["path"], "requirements.md");
+        let text = references[0]["text"].as_str().unwrap();
+        assert!(text.starts_with("## REQ-012: Retries") && text.contains("Hard declines"));
+        assert!(!text.contains("REQ-013"), "{text}");
+        assert_eq!(
+            references[1],
+            serde_json::json!({"words":"#REQ-099","target":"peer-ref:requirement/REQ-099","status":"missing"})
+        );
+        // The immutable capture evidence records the same references.
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(capture.directory.join("context.json")).unwrap())
+                .unwrap();
+        assert_eq!(manifest["references"], references);
     }
 
     #[test]

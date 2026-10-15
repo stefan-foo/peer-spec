@@ -94,10 +94,10 @@ impl Workbench {
     ) -> Result<MessagePage, WorkbenchError> {
         let reads = self.core.reads()?;
         let transaction = reads.unchecked_transaction()?;
-        required_conversation(&transaction, conversation_id)?;
+        let conversation = required_conversation(&transaction, conversation_id)?;
         page_after(
             &transaction,
-            &self.token_reader(&transaction)?,
+            &self.message_readers(&transaction, &conversation)?,
             conversation_id,
             after,
         )
@@ -111,7 +111,7 @@ impl Workbench {
     ) -> Result<MessagePage, WorkbenchError> {
         let reads = self.core.reads()?;
         let transaction = reads.unchecked_transaction()?;
-        required_conversation(&transaction, conversation_id)?;
+        let conversation = required_conversation(&transaction, conversation_id)?;
         let count: i64 = transaction.query_row(
             "SELECT COUNT(*) FROM messages WHERE conversation_id=?1",
             [conversation_id],
@@ -120,7 +120,7 @@ impl Workbench {
         let after = page_start(&transaction, conversation_id, count.saturating_sub(1))?;
         page_after(
             &transaction,
-            &self.token_reader(&transaction)?,
+            &self.message_readers(&transaction, &conversation)?,
             conversation_id,
             after,
         )
@@ -135,7 +135,7 @@ impl Workbench {
     ) -> Result<MessagePage, WorkbenchError> {
         let reads = self.core.reads()?;
         let transaction = reads.unchecked_transaction()?;
-        required_conversation(&transaction, conversation_id)?;
+        let conversation = required_conversation(&transaction, conversation_id)?;
         let exists: bool = transaction.query_row(
             "SELECT EXISTS(SELECT 1 FROM messages WHERE id=?1 AND conversation_id=?2)",
             params![message_id, conversation_id],
@@ -155,7 +155,7 @@ impl Workbench {
         let after = page_start(&transaction, conversation_id, position)?;
         page_after(
             &transaction,
-            &self.token_reader(&transaction)?,
+            &self.message_readers(&transaction, &conversation)?,
             conversation_id,
             after,
         )
@@ -182,7 +182,7 @@ fn page_start(
 
 fn page_after(
     connection: &Connection,
-    tokens: &crate::peer_tokens::PeerTokenReader,
+    readers: &MessageReaders,
     conversation_id: &str,
     after: i64,
 ) -> Result<MessagePage, WorkbenchError> {
@@ -194,7 +194,7 @@ fn page_after(
     let mut messages = query
         .query_map(
             params![conversation_id, after, MESSAGE_PAGE_SIZE as i64 + 1],
-            message_row(tokens),
+            message_row(readers),
         )?
         .collect::<Result<Vec<_>, _>>()?;
     let has_more = messages.len() > MESSAGE_PAGE_SIZE;

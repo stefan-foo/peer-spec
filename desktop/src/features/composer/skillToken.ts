@@ -1,8 +1,8 @@
 /**
  * Completion tokens around the caret (`conversations-review.md` §7, `SkillCompletionToken`; SPEC-018
- * design §4.2): a trigger character, then letters, digits and `-_:./`. `$` (skills) and `@` (who to
- * address) start the text or follow whitespace (`@` also an opening parenthesis); `/` (an agent
- * command) only starts the message. The characters after the caret that continue the token are
+ * design §4.2): a trigger character, then letters, digits and `-_:./`. `$` (skills), `@` (who to
+ * address) and `#` (references, §10) start the text or follow whitespace (`@` and `#` also an
+ * opening parenthesis); `/` (an agent command) only starts the message. The characters after the caret that continue the token are
  * replaced too. Ranges are UTF-16 code units, the textarea's coordinates.
  */
 export interface SkillToken {
@@ -14,11 +14,8 @@ export interface SkillToken {
   query: string;
 }
 
-/**
- * The characters that open a completion list. `#` (references, SPEC-018 T11) is added here with
- * its source in `completion.ts`.
- */
-export type CompletionTrigger = "$" | "@" | "/";
+/** The characters that open a completion list; each has its source in `completion.ts`. */
+export type CompletionTrigger = "$" | "@" | "/" | "#";
 
 /** A token and the list it opens. */
 export interface CompletionToken extends SkillToken {
@@ -33,7 +30,7 @@ function opensAt(trigger: CompletionTrigger, text: string, index: number): boole
   if (index === 0) return true;
   if (trigger === "/") return false;
   const before = text.charAt(index - 1);
-  return /\s/u.test(before) || (trigger === "@" && before === "(");
+  return /\s/u.test(before) || ((trigger === "@" || trigger === "#") && before === "(");
 }
 
 /**

@@ -117,6 +117,19 @@ afterEach(() => {
 
 // The order matters: Mermaid is loaded once per renderer document, by the second test.
 describe("Mermaid loading", () => {
+  it("lets a found # reference chip open its document and leaves a missing one inert (SPEC-018 §10)", async () => {
+    await render(
+      '<p>Check <a class="peer-ref" data-ps-doc="requirements.md" data-ps-doc-fragment="md-req-012-retries" ' +
+        'title="Open requirements.md">#REQ-012</a> and <span class="peer-ref is-missing">#REQ-099</span></p>',
+    );
+    const found = documentRoot().querySelector<HTMLAnchorElement>("a.peer-ref");
+    expect(found?.getAttribute("href")).toBe("document:");
+    expect(found?.textContent).toBe("#REQ-012");
+    const missing = documentRoot().querySelector(".peer-ref.is-missing");
+    expect(missing?.tagName).toBe("SPAN");
+    expect(missing?.hasAttribute("href")).toBe(false);
+  });
+
   it("does not load Mermaid for a document without a diagram", async () => {
     await render(
       '<p data-ps-source="0">Plain text</p><pre><code class="language-rust">fn main() {}</code></pre>',
