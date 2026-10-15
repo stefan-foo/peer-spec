@@ -6,7 +6,10 @@ mod locks;
 mod policy;
 mod process;
 mod selection;
-pub(crate) use checkout::{CheckoutState, checkout_state, commit_distance, repository_identity};
+pub(crate) use checkout::{
+    CheckoutState, HeadPresence, checkout_state, commit_distance, head_presence,
+    repository_identity,
+};
 pub use selection::ProjectSpecificationSelection;
 #[cfg(test)]
 mod hardening_tests;
@@ -119,6 +122,19 @@ pub struct CommitSource {
     pub commit_present: bool,
 }
 
+/// What a new worktree checks out.
+enum WorktreeSource<'a> {
+    /// A branch of the snapshot, whose tip must still be `expected_head`; `detached` checks out a
+    /// detached copy of it.
+    Branch {
+        reference: &'a str,
+        expected_head: &'a str,
+        detached: bool,
+    },
+    /// A commit the repository holds (a full commit name), detached unless a new branch is named.
+    Commit { commit: &'a str },
+}
+
 impl Workbench {
     /// Local Git for one operation, with its empty hooks folder under this data directory.
     fn git(&self) -> Result<Git, WorkbenchError> {
@@ -177,6 +193,35 @@ impl Workbench {
         Ok(RepositoryBranchPreview {
             reference: reference.into(),
             head,
+            relative_paths,
+        })
+    }
+
+    /// [`Self::repository_branch_preview`] for a commit the repository holds (a full commit
+    /// name), as another person's detached HEAD gives it. Reads Git objects only. `Conflict` when
+    /// the repository lacks the commit.
+    pub fn repository_commit_preview(
+        &self,
+        project_id: &str,
+        commit: &str,
+        cancellation: &Cancellation,
+    ) -> Result<RepositoryBranchPreview, WorkbenchError> {
+        let row = project(&self.core.catalog(), project_id)?;
+        let snapshot = self
+            .repository_snapshot(project_id, cancellation)?
+            .ok_or_else(non_git)?;
+        let git = self.git()?;
+        let repository = git.at(
+            Path::new(&snapshot.root),
+            GitAccess::Inspection,
+            cancellation,
+        )?;
+        require_commit(&repository, commit, cancellation)?;
+        let relative_paths =
+            branch_specifications(&repository, &snapshot, &row.roots, commit, cancellation)?;
+        Ok(RepositoryBranchPreview {
+            reference: commit.into(),
+            head: commit.into(),
             relative_paths,
         })
     }
@@ -556,6 +601,61 @@ impl Workbench {
         detached: bool,
         cancellation: &Cancellation,
     ) -> Result<AddProjectResult, WorkbenchError> {
+        self.create_worktree(
+            project_id,
+            expected_generation,
+            expected_revision,
+            WorktreeSource::Branch {
+                reference,
+                expected_head: expected_branch_head,
+                detached,
+            },
+            relative_paths,
+            destination,
+            new_branch,
+            cancellation,
+        )
+    }
+
+    /// [`Self::create_repository_worktree`] for a commit the repository holds (a full commit
+    /// name), as another person's detached HEAD gives it: a detached checkout, or a new branch
+    /// `new_branch` at the commit. `Conflict` when the repository lacks the commit.
+    pub fn create_commit_worktree(
+        &self,
+        project_id: &str,
+        expected_generation: u64,
+        expected_revision: &str,
+        commit: &str,
+        relative_paths: Option<Vec<String>>,
+        destination: Option<&str>,
+        new_branch: Option<&str>,
+        cancellation: &Cancellation,
+    ) -> Result<AddProjectResult, WorkbenchError> {
+        self.create_worktree(
+            project_id,
+            expected_generation,
+            expected_revision,
+            WorktreeSource::Commit { commit },
+            relative_paths,
+            destination,
+            new_branch,
+            cancellation,
+        )
+    }
+
+    /// The worktree creation both public commands share; see [`Self::create_repository_worktree`].
+    #[allow(clippy::too_many_arguments)]
+    fn create_worktree(
+        &self,
+        project_id: &str,
+        expected_generation: u64,
+        expected_revision: &str,
+        worktree_source: WorktreeSource<'_>,
+        relative_paths: Option<Vec<String>>,
+        destination: Option<&str>,
+        new_branch: Option<&str>,
+        cancellation: &Cancellation,
+    ) -> Result<AddProjectResult, WorkbenchError> {
         let source = project(&self.core.catalog(), project_id)?;
         let identity = {
             let reads = self.core.reads()?;
@@ -570,19 +670,32 @@ impl Workbench {
             expected_revision,
             cancellation,
         )?;
-        let branch = require_branch(&snapshot, reference)?;
         let inspection = git.at(
             Path::new(&snapshot.root),
             GitAccess::Inspection,
             cancellation,
         )?;
-        let branch_head = inspection.text(
-            &["rev-parse", "--verify", &format!("{reference}^{{commit}}")],
-            cancellation,
-        )?;
-        if branch_head != expected_branch_head {
-            return Err(WorkbenchError::Conflict("The selected branch changed after its specification preview. Refresh the preview before creating a worktree.".into()));
-        }
+        let branch_head = match worktree_source {
+            WorktreeSource::Branch {
+                reference,
+                expected_head,
+                ..
+            } => {
+                require_branch(&snapshot, reference)?;
+                let head = inspection.text(
+                    &["rev-parse", "--verify", &format!("{reference}^{{commit}}")],
+                    cancellation,
+                )?;
+                if head != expected_head {
+                    return Err(WorkbenchError::Conflict("The selected branch changed after its specification preview. Refresh the preview before creating a worktree.".into()));
+                }
+                head
+            }
+            WorktreeSource::Commit { commit } => {
+                require_commit(&inspection, commit, cancellation)?;
+                commit.to_owned()
+            }
+        };
         if let Some(paths) = &relative_paths {
             selection::validate(project_id, paths)?;
             let available = branch_specifications(
@@ -657,30 +770,45 @@ impl Workbench {
         }
         let target_text = files::path_string(&target)?;
         let mut args = vec!["worktree".into(), "add".into()];
-        if detached {
-            if new_branch.is_some() {
-                return Err(WorkbenchError::InvalidInput(
-                    "A detached copy cannot also create a branch.".into(),
-                ));
+        let checked_out = match worktree_source {
+            WorktreeSource::Branch {
+                reference,
+                detached,
+                ..
+            } => {
+                let branch = require_branch(&snapshot, reference)?;
+                if detached {
+                    if new_branch.is_some() {
+                        return Err(WorkbenchError::InvalidInput(
+                            "A detached copy cannot also create a branch.".into(),
+                        ));
+                    }
+                    args.push("--detach".into());
+                } else if let Some(name) = new_branch {
+                    validate_branch(&inspection, name, cancellation)?;
+                    args.extend(["--no-track".into(), "-b".into(), name.into()]);
+                } else if branch.remote {
+                    let name = remote_local_name(branch)?;
+                    validate_branch(&inspection, name, cancellation)?;
+                    args.extend(["--track".into(), "-b".into(), name.into()]);
+                }
+                if new_branch.is_none() && !branch.remote && !detached {
+                    branch.name.clone()
+                } else {
+                    reference.into()
+                }
             }
-            args.push("--detach".into());
-        } else if let Some(name) = new_branch {
-            validate_branch(&inspection, name, cancellation)?;
-            args.extend(["--no-track".into(), "-b".into(), name.into()]);
-        } else if branch.remote {
-            let name = remote_local_name(branch)?;
-            validate_branch(&inspection, name, cancellation)?;
-            args.extend(["--track".into(), "-b".into(), name.into()]);
-        }
-        args.extend([
-            "--".into(),
-            target_text.clone(),
-            if new_branch.is_none() && !branch.remote && !detached {
-                branch.name.clone()
-            } else {
-                reference.into()
-            },
-        ]);
+            WorktreeSource::Commit { commit } => {
+                if let Some(name) = new_branch {
+                    validate_branch(&inspection, name, cancellation)?;
+                    args.extend(["--no-track".into(), "-b".into(), name.into()]);
+                } else {
+                    args.push("--detach".into());
+                }
+                commit.into()
+            }
+        };
+        args.extend(["--".into(), target_text.clone(), checked_out]);
         let reservation = {
             let state = self.writer()?;
             projects::require_generation(&state.store, project_id, expected_generation)?;
@@ -917,6 +1045,21 @@ fn resolve_commit(
     Ok(repository
         .optional_text(&["rev-parse", "--verify", "--quiet", &object], cancellation)?
         .is_some())
+}
+
+/// Refuses a commit the repository lacks (or that is not a full commit name).
+fn require_commit(
+    repository: &RepositoryGit,
+    commit: &str,
+    cancellation: &Cancellation,
+) -> Result<(), WorkbenchError> {
+    if resolve_commit(repository, commit, cancellation)? {
+        Ok(())
+    } else {
+        Err(WorkbenchError::Conflict(
+            "This repository doesn't have that commit. Fetch, then try again.".into(),
+        ))
+    }
 }
 
 /// Whether `name` can name a local branch (`git check-ref-format --branch` without Git's

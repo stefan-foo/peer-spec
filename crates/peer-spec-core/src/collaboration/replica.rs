@@ -460,9 +460,10 @@ impl Workbench {
                 is_host: entry.member.is_none(),
                 repository,
                 distance: None,
+                head_facts: None,
             });
         }
-        if live.distances.attach(&mut people) {
+        if live.commits.attach(&mut people) {
             self.core.replicas().refresh_code(binding.session());
         }
         Ok(Some(people))
@@ -782,7 +783,7 @@ pub(super) fn watch_linked_code(
             return;
         };
         let (host, people) = status.compared_repositories();
-        match status.distances.count(
+        match status.commits.count(
             core.directory(),
             folder.as_deref(),
             host.as_ref(),
@@ -803,7 +804,7 @@ pub(super) fn watch_linked_code(
                 if count_failure.as_ref() != Some(&message) {
                     crate::diagnostics_log::warning(
                         "replica",
-                        format_args!("The commit distances could not be counted: {message}"),
+                        format_args!("The commits could not be compared: {message}"),
                     );
                     count_failure = Some(message);
                 }

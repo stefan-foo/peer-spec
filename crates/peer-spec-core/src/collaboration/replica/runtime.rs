@@ -13,7 +13,7 @@
 use super::join::JoinSlot;
 use super::outbox::Follower;
 use crate::collaboration::activity::{Known, RunActivities, Turn};
-use crate::collaboration::code_context::{CodeWatch, CommitDistances};
+use crate::collaboration::code_context::{CodeWatch, CommitFacts};
 use crate::collaboration::discovery::Browser;
 use crate::collaboration::guest::ReplicaLink;
 use crate::collaboration::identity::KeyPin;
@@ -72,8 +72,9 @@ pub(crate) struct LiveStatus {
     typing: Mutex<Option<TypingLease>>,
     /// This person's own code context as last read (D16).
     repository: Mutex<Option<RepositoryState>>,
-    /// How far each present person's HEAD is from the host's, counted in the linked checkout.
-    pub(super) distances: CommitDistances,
+    /// How far each present person's HEAD is from the host's, and what the linked checkout's
+    /// repository knows about each HEAD.
+    pub(super) commits: CommitFacts,
     /// This person's own open file as last set.
     file: Mutex<Option<String>>,
     /// The replica's specification once known: from the binding when the link started, or
@@ -109,7 +110,7 @@ impl LiveStatus {
             shared_discussions: Mutex::new(HashSet::new()),
             typing: Mutex::new(None),
             repository: Mutex::new(None),
-            distances: CommitDistances::default(),
+            commits: CommitFacts::default(),
             file: Mutex::new(None),
             specification: known,
             identities,

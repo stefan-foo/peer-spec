@@ -289,6 +289,10 @@
   flex: 0 0 auto;
 }
 
+.repository-commit {
+  font-family: var(--font-family-mono);
+}
+
 .repository-existing {
   display: flex;
   flex-direction: column;

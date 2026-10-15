@@ -8,6 +8,7 @@ import type {
   SwitchBlocker,
 } from "../../generated/bindings";
 import {
+  branchNotPushed,
   type CheckoutRead,
   hasPersonCode,
   latestNotOnRemote,
@@ -31,6 +32,8 @@ function person(overrides: Partial<PersonContext> = {}): PersonContext {
     outside_spec_changes: false,
     state: "DifferentCommit",
     distance: null,
+    commit: "Present",
+    remote_branch: "Pushed",
     ...overrides,
   };
 }
@@ -106,13 +109,51 @@ describe("a person's code menu", () => {
     expect(shown(blocked("UncommittedChanges"))[0]?.[1]).toBe(false);
   });
 
-  it("disables what a detached HEAD or an unknown commit cannot do", () => {
-    const detached = person({ branch: null });
-    expect(shown(ready, detached)).toEqual([
-      ["Open their branch in new worktree…", true, "They aren't on a branch"],
-      ["Switch to their branch", false, null],
+  it("opens a detached HEAD only when this repository holds the commit", () => {
+    const noBranch: CheckoutRead = {
+      kind: "read",
+      checkout: { Ready: { project_id: "p", has_remote: true, switch_blocker: "NoBranch" } },
+    };
+    expect(shown(noBranch, person({ branch: null, remote_branch: "Unknown" }))).toEqual([
+      ["Open commit in detached worktree…", false, null],
+      ["Switch to their branch", true, "They aren't on a branch"],
       ["Copy branch name", true, "They aren't on a branch"],
       ["Copy commit hash", false, null],
+    ]);
+    expect(shown(noBranch, person({ branch: null, commit: "Missing" }))[0]).toEqual([
+      "Open commit in detached worktree…",
+      true,
+      "Their commit isn't in your repository",
+    ]);
+    expect(shown(noBranch, person({ branch: null, commit: "Unknown" }))[0]?.[1]).toBe(true);
+  });
+
+  it("cuts off what no fetch can reach and cautions about a branch the remote lacked", () => {
+    const local: CheckoutRead = {
+      kind: "read",
+      checkout: { Ready: { project_id: "p", has_remote: false, switch_blocker: null } },
+    };
+    const missing = person({ commit: "Missing", remote_branch: "NoRemote" });
+    expect(shown(local, missing).slice(0, 2)).toEqual([
+      ["Open feature/x in new worktree…", true, "Their commit isn't in your repository, which has no remote"],
+      ["Switch to feature/x", true, "Their commit isn't in your repository, which has no remote"],
+    ]);
+    // Without a remote, a commit this repository holds still opens.
+    expect(shown(local, person({ remote_branch: "NoRemote" }))[0]).toEqual([
+      "Open feature/x in new worktree…",
+      false,
+      null,
+    ]);
+    // The remote lacked their branch at the last fetch; the fetch the action runs may bring it.
+    expect(shown(ready, person({ remote_branch: "NotPushed" })).slice(0, 2)).toEqual([
+      ["Open feature/x in new worktree…", false, branchNotPushed],
+      ["Switch to feature/x", false, branchNotPushed],
+    ]);
+    expect(shown(ready, person({ commit: "Missing", remote_branch: "NotPushed" }))[0]?.[1]).toBe(false);
+    expect(shown(ready, person({ head: null, head_short: null }))[0]).toEqual([
+      "Open feature/x in new worktree…",
+      true,
+      "Their commit isn't known yet",
     ]);
   });
 });
@@ -150,37 +191,37 @@ describe("after the fetch", () => {
   const local = "refs/heads/feature/x";
 
   it("opens the sheet on the ref at their commit, detached when it cannot be checked out again", () => {
-    expect(openStep(source(remote, true, true), snapshot([branch(remote)]))).toEqual({
+    expect(openStep(source(remote, true, true), snapshot([branch(remote)]), head)).toEqual({
       kind: "checkout",
       reference: remote,
       detached: false,
     });
     // Their branch name is taken here by another branch: a tracking branch cannot be made.
-    expect(openStep(source(remote, true, true), snapshot([branch(local), branch(remote)]))).toEqual({
+    expect(openStep(source(remote, true, true), snapshot([branch(local), branch(remote)]), head)).toEqual({
       kind: "checkout",
       reference: remote,
       detached: true,
     });
     // Another worktree has the local branch (their checkout on this computer).
-    expect(openStep(source(local, true, true), snapshot([branch(local, "C:\\theirs")]))).toEqual({
+    expect(openStep(source(local, true, true), snapshot([branch(local, "C:\\theirs")]), head)).toEqual({
       kind: "checkout",
       reference: local,
       detached: true,
     });
   });
 
+  it("opens the sheet on their commit when no branch of that name is at it", () => {
+    expect(openStep(source(null, false, true), snapshot([]), head)).toEqual({ kind: "commit", commit: head });
+  });
+
   it("stops before any sheet when their commit cannot be reached", () => {
-    expect(openStep(source(null, false, false), snapshot([]))).toEqual({
+    expect(openStep(source(null, false, false), snapshot([]), head)).toEqual({
       kind: "stop",
       message: notOnRemote,
     });
-    expect(openStep(source(remote, false, false), snapshot([branch(remote)]))).toEqual({
+    expect(openStep(source(remote, false, false), snapshot([branch(remote)]), head)).toEqual({
       kind: "stop",
       message: latestNotOnRemote,
-    });
-    expect(openStep(source(null, false, true), snapshot([]))).toEqual({
-      kind: "stop",
-      message: "Their commit isn't on a branch here",
     });
   });
 
@@ -199,6 +240,10 @@ describe("after the fetch", () => {
     expect(switchStep(source(null, false, false), snapshot([]), "feature/x")).toEqual({
       kind: "stop",
       message: notOnRemote,
+    });
+    expect(switchStep(source(null, false, true), snapshot([]), "feature/x")).toEqual({
+      kind: "stop",
+      message: "Their commit isn't on a branch here. Open it in a new worktree instead.",
     });
   });
 });

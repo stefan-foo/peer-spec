@@ -24,6 +24,11 @@ export function repositoryBranchPreview(
   return call("repository_branch_preview", { project_id: projectId, reference });
 }
 
+/** `repository_commit_preview`: the specifications committed at the full commit `commit`, which the repository must hold. */
+export function repositoryCommitPreview(projectId: string, commit: string): Promise<RepositoryBranchPreview> {
+  return call("repository_commit_preview", { project_id: projectId, commit });
+}
+
 /**
  * `repository_commit_source`: where the full commit `commit`, last seen on a branch named `branch`
  * (`null`: detached), can be checked out from: the ref at the commit, the commit itself, or the
@@ -111,6 +116,35 @@ export function createRepositoryWorktree(
     destination: null,
     new_branch: creation.newBranch,
     detached: creation.detached,
+  });
+}
+
+/** What `create_commit_worktree` creates: a worktree at a commit the repository holds, detached unless `newBranch` is named. */
+export interface CommitWorktreeCreation {
+  projectId: string;
+  expectedGeneration: number;
+  expectedRevision: string;
+  /** The full commit name. */
+  commit: string;
+  /** The specifications to show; `null` shows all. */
+  relativePaths: string[] | null;
+  newBranch: string | null;
+}
+
+/** `create_commit_worktree`: creates a worktree at a commit, in a folder the core allocates, and opens it; cancellable. */
+export function createCommitWorktree(
+  operationId: string,
+  creation: CommitWorktreeCreation,
+): Promise<AddProjectResult> {
+  return call("create_commit_worktree", {
+    operation_id: operationId,
+    project_id: creation.projectId,
+    expected_generation: creation.expectedGeneration,
+    expected_revision: creation.expectedRevision,
+    commit: creation.commit,
+    relative_paths: creation.relativePaths,
+    destination: null,
+    new_branch: creation.newBranch,
   });
 }
 

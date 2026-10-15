@@ -140,6 +140,72 @@ pub(crate) fn commit_distance(
     }
 }
 
+/// What a repository knows about another checkout's HEAD, read without network.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct HeadPresence {
+    /// The repository holds the commit.
+    pub present: bool,
+    /// The repository has a configured remote.
+    pub has_remote: bool,
+    /// Whether a remote-tracking branch with the checkout's branch name (`<remote>/<branch>`)
+    /// contains the commit, as of the last fetch: false when the repository lacks the commit.
+    /// `None` without a branch, for a name that cannot name a local branch, or without a remote.
+    pub on_remote: Option<bool>,
+}
+
+/// What the repository enclosing `path` knows about each of `heads` (a full commit name and the
+/// branch it was checked out on, `None` when detached), in order; `None` outside a Git
+/// repository. Reads refs and objects only: whether a branch is pushed is as of the last fetch.
+pub(crate) fn head_presence(
+    data_directory: &Path,
+    path: &Path,
+    heads: &[(&str, Option<&str>)],
+    cancellation: &Cancellation,
+) -> Result<Option<Vec<HeadPresence>>, WorkbenchError> {
+    let (directory, _) = files::canonical_directory(path)?;
+    let Some(root) = enclosing_root(&directory)? else {
+        return Ok(None);
+    };
+    let git = Git::open(data_directory)?;
+    let repository = git.at(&root, GitAccess::Inspection, cancellation)?;
+    let remotes = super::remotes(&repository, cancellation)?;
+    let mut found = Vec::with_capacity(heads.len());
+    for (head, branch) in heads {
+        let present = super::resolve_commit(&repository, head, cancellation)?;
+        let branch = branch.filter(|name| super::branch_name(name));
+        let on_remote = match branch {
+            None => None,
+            Some(_) if remotes.is_empty() => None,
+            // A commit the repository lacks is on none of its remote-tracking branches.
+            Some(_) if !present => Some(false),
+            Some(branch) => {
+                let candidates: Vec<String> = remotes
+                    .iter()
+                    .map(|remote| format!("refs/remotes/{remote}/{branch}"))
+                    .collect();
+                let mut args = vec![
+                    "for-each-ref".to_owned(),
+                    "--format=%(refname)".into(),
+                    format!("--contains={head}"),
+                ];
+                args.extend(candidates.iter().cloned());
+                let bytes = repository.run(&args, cancellation)?;
+                let text = String::from_utf8_lossy(&bytes);
+                Some(
+                    text.lines()
+                        .any(|reference| candidates.iter().any(|asked| asked == reference)),
+                )
+            }
+        };
+        found.push(HeadPresence {
+            present,
+            has_remote: !remotes.is_empty(),
+            on_remote,
+        });
+    }
+    Ok(Some(found))
+}
+
 /// The specification roots inside `root`, as `/`-separated repository-relative prefixes (the
 /// spelling of Git's porcelain paths). The repository root itself is the empty prefix.
 fn relative_roots(root: &Path, specification_roots: &[PathBuf]) -> Vec<String> {

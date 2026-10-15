@@ -23,6 +23,7 @@ fn person(
         is_host: host,
         repository,
         distance: None,
+        head_facts: None,
     }
 }
 
@@ -167,7 +168,7 @@ fn git_counts_how_far_each_head_is_from_the_host_and_nothing_is_guessed() {
         person("Unrelated", false, false, at(&other)),
         person("Unlinked", false, false, None),
     ];
-    let distances = CommitDistances::default();
+    let distances = CommitFacts::default();
     assert!(distances.attach(&mut people), "nothing is counted yet");
     let repositories: Vec<Option<RepositoryState>> = people
         .iter()
@@ -204,8 +205,10 @@ fn git_counts_how_far_each_head_is_from_the_host_and_nothing_is_guessed() {
     );
     assert_eq!(shown.people[4].state, CodeContextState::DifferentCommit);
 
-    // Counted distances stay; nothing new is found, even without a checkout to count in.
+    // Counted distances stay; nothing new is found while the checkout stays. Without one every
+    // HEAD becomes unknown, once.
     assert!(!count(Some(&repo)));
+    assert!(count(None));
     assert!(!count(None));
     let mut again = vec![
         person("Ana", true, true, at(&host)),
@@ -213,6 +216,102 @@ fn git_counts_how_far_each_head_is_from_the_host_and_nothing_is_guessed() {
     ];
     assert!(!distances.attach(&mut again));
     assert_eq!(again[1].distance, distance(1, 0));
+}
+
+fn on(branch: Option<&str>, head: &str) -> Option<RepositoryState> {
+    Some(RepositoryState {
+        branch: branch.map(Into::into),
+        head: Some(head.into()),
+        outside_spec_changes: false,
+    })
+}
+
+#[test]
+fn git_tells_which_heads_are_here_and_which_branches_were_pushed_as_of_the_last_fetch() {
+    use crate::test_support::git::{repository, run};
+    use CommitAvailability::{Missing, Present};
+    use RemoteBranchState::{NoRemote, NotPushed, Pushed, Unknown};
+    let folder = Folder(
+        crate::test_support::non_repository_temp_dir()
+            .join(format!("peer-head-facts-{}", uuid::Uuid::new_v4())),
+    );
+    let (repo, data) = (folder.0.join("repo"), folder.0.join("data"));
+    std::fs::create_dir_all(&data).unwrap();
+    let pushed = repository(&repo, &[("README.md", "x\n")]);
+    let check = |people: &[Option<RepositoryState>]| {
+        let facts = CommitFacts::default();
+        facts
+            .count(
+                &data,
+                Some(&repo),
+                None,
+                people.iter().map(Option::as_ref),
+                &Cancellation::new(),
+            )
+            .unwrap();
+        let mut present: Vec<PresentPerson> = people
+            .iter()
+            .map(|repository| person("P", false, false, repository.clone()))
+            .collect();
+        assert!(!facts.attach(&mut present), "every HEAD is checked");
+        present
+            .into_iter()
+            .map(|person| {
+                person
+                    .head_facts
+                    .map(|facts| (facts.commit, facts.remote_branch))
+            })
+            .collect::<Vec<_>>()
+    };
+
+    // Without a remote nothing can be pushed.
+    assert_eq!(
+        check(&[on(Some("main"), &pushed)]),
+        vec![Some((Present, NoRemote))]
+    );
+
+    let remote = folder.0.join("remote.git");
+    run(
+        &folder.0,
+        &[
+            "clone",
+            "--bare",
+            repo.to_str().unwrap(),
+            remote.to_str().unwrap(),
+        ],
+    );
+    run(
+        &repo,
+        &["remote", "add", "origin", remote.to_str().unwrap()],
+    );
+    run(&repo, &["fetch", "origin"]);
+    run(&repo, &["commit", "--allow-empty", "-m", "Local"]);
+    let local = run(&repo, &["rev-parse", "HEAD"]);
+    let missing = "f".repeat(40);
+    assert_eq!(
+        check(&[
+            on(Some("main"), &pushed),
+            // A commit after the fetch is not on the remote's branch.
+            on(Some("main"), &local),
+            // A branch the remote never had.
+            on(Some("feature/x"), &pushed),
+            // A commit this repository lacks is on none of its branches.
+            on(Some("main"), &missing),
+            // Detached, or a name that cannot be a branch: nothing to look for.
+            on(None, &pushed),
+            on(Some("a..b"), &pushed),
+            None,
+        ]),
+        vec![
+            Some((Present, Pushed)),
+            Some((Present, NotPushed)),
+            Some((Present, NotPushed)),
+            Some((Missing, NotPushed)),
+            Some((Present, Unknown)),
+            Some((Present, Unknown)),
+            None,
+        ]
+    );
 }
 
 #[test]

@@ -16,6 +16,8 @@ function person(overrides: Partial<PersonContext>): PersonContext {
     outside_spec_changes: false,
     state: "Matches",
     distance: null,
+    commit: "Present",
+    remote_branch: "Pushed",
     ...overrides,
   };
 }

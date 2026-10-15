@@ -32,17 +32,20 @@ type Stage =
       snapshot: RepositorySnapshot;
       reference: string;
       detached: boolean;
-    };
+    }
+  | { kind: "commit"; project: ProjectRow; snapshot: RepositorySnapshot; commit: string };
 
 /** The flow's ending: the flow stops with `message`, or the read failed with the core's reason. */
 class Stop extends Error {}
 
 /**
  * Takes another person's branch to this device (SPEC-009 D16) after a choice in their code menu.
- * It fetches first when the repository has a remote (Git's progress and Cancel, as in the Git
- * dialog), then asks the core where their commit can be checked out from. Open continues in the
- * worktree sheet with that branch chosen, so the current checkout and its uncommitted work are
- * never touched; Switch switches the current checkout. When their commit cannot be reached, or
+ * It fetches first when the repository has a remote and they are on a branch (Git's progress and
+ * Cancel, as in the Git dialog; a detached HEAD has no name a fetch could bring), then asks the
+ * core where their commit can be checked out from. Open continues in the worktree sheet with that
+ * branch chosen, or on their commit when this repository holds it without such a branch, so the
+ * current checkout and its uncommitted work are never touched; Switch switches the current
+ * checkout. When their commit cannot be reached, or
  * switching to it would need a branch name this checkout uses for something else, the flow stops
  * with a sentence saying so before any sheet opens. Every failure shows the core's reason.
  */
@@ -63,6 +66,7 @@ export function PersonCheckoutFlow({
   const [projectLabel, setProjectLabel] = useState<string | null>(null);
   const { action, person, checkout } = request;
   const branch = person.branch ?? "their branch";
+  const subject = person.branch ?? (person.head === null ? "their commit" : person.head.slice(0, 7));
   // The steps run once per request, also under a development remount, and report only while
   // the flow is shown; the latest callbacks are read when they end.
   const callbacks = useRef({ onSwitched, onClose });
@@ -88,9 +92,10 @@ export function PersonCheckoutFlow({
       return row;
     };
     const steps = async () => {
-      if (person.head === null) throw new Stop("Their commit isn't known yet.");
+      const { head } = person;
+      if (head === null) throw new Stop("Their commit isn't known yet.");
       let snapshot: RepositorySnapshot | null;
-      if (checkout.hasRemote) {
+      if (checkout.hasRemote && person.branch !== null) {
         const fetched = await run("Fetching branches…", (id) =>
           fetchRepositoryBranches(id, checkout.projectId),
         );
@@ -103,18 +108,22 @@ export function PersonCheckoutFlow({
       if (snapshot === null) throw new Stop("Your project isn't in a Git repository.");
       const row = await project();
       if (mounted.current) setProjectLabel(row.label);
-      const source = await repositoryCommitSource(checkout.projectId, person.branch, person.head);
+      const source = await repositoryCommitSource(checkout.projectId, person.branch, head);
       if (action === "open") {
-        const step = openStep(source, snapshot);
+        const step = openStep(source, snapshot, head);
         if (step.kind === "stop") throw new Stop(step.message);
         if (mounted.current) {
-          setStage({
-            kind: "checkout",
-            project: row,
-            snapshot,
-            reference: step.reference,
-            detached: step.detached,
-          });
+          setStage(
+            step.kind === "commit"
+              ? { kind: "commit", project: row, snapshot, commit: step.commit }
+              : {
+                  kind: "checkout",
+                  project: row,
+                  snapshot,
+                  reference: step.reference,
+                  detached: step.detached,
+                },
+          );
         }
         return "shown";
       }
@@ -138,6 +147,18 @@ export function PersonCheckoutFlow({
     );
   }, [action, person, checkout, branch, run]);
 
+  if (stage.kind === "commit") {
+    return (
+      <WorktreeCheckoutDialog
+        project={stage.project}
+        snapshot={stage.snapshot}
+        commit={stage.commit}
+        onOpened={onOpened}
+        onCatalogMayHaveChanged={onSwitched}
+        onClose={onClose}
+      />
+    );
+  }
   if (stage.kind === "checkout") {
     return (
       <WorktreeCheckoutDialog
@@ -159,13 +180,13 @@ export function PersonCheckoutFlow({
   };
   return (
     <ModalDialog
-      title={action === "open" ? `Open ${branch}` : `Switch to ${branch}`}
+      title={action === "open" ? `Open ${subject}` : `Switch to ${branch}`}
       onCancel={closeOrStop}
       className="person-checkout-dialog"
     >
       <div className="dialog-subtitle">
         <span className="dialog-subtitle-text">
-          {person.person === "" ? branch : `${person.person} · ${branch}`}
+          {person.person === "" ? subject : `${person.person} · ${subject}`}
           {projectLabel === null ? "" : ` · ${projectLabel}`}
         </span>
       </div>
