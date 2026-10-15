@@ -161,10 +161,10 @@ export async function run(app) {
       await host.waitUntil("the person card to close", () => host.evaluate(`document.querySelector(".person-card") === null`));
     });
 
-    await part("Layout the shared transcript has 20 px between messages and 28 px around agent answers, at 1200 and 1000 px", async () => {
+    await part("Layout the shared transcript has 20 px between messages and 28 px around agent answers, at 1200, 1000 and 800 px", async () => {
       for (const [who, window] of [["the host", host], ["the guest", guest]]) {
         await openDiscussion(window, SHARED_MARK);
-        for (const width of [1200, 1000]) {
+        for (const width of [1200, 1000, 800]) {
           await resize(window, width);
           await window.evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 300))))");
           await assertGaps(window, `${who} at ${String(width)} px`);
