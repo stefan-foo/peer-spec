@@ -130,6 +130,36 @@ then read the linked checkout as their read-only code; without a link they read 
 when that project is no longer trusted or is closed, as for the project itself. The state is read off
 the agent lanes, at most every 10 seconds and after file changes.
 
+**Another person's code.** Each other person's row whose branch or commit is known has a **…**
+menu at its end (shown on hover and keyboard focus; a right-click on the row opens it too), and
+their avatar's popover has the same menu beside the name:
+
+- **Open ‹branch› in new worktree…** fetches first when your repository has a remote (with
+  progress and **Cancel**), then opens the Git dialog's worktree sheet on the ref at their commit
+  (your local branch or the remote's), or on their commit itself when your repository has it
+  without such a branch. Your current checkout and its uncommitted work are never touched. A
+  person on a detached HEAD has **Open commit in detached worktree…** instead, offered only when
+  your repository already holds the commit (no fetch can name it).
+- **Switch to ‹branch›** fetches the same way and switches your checkout. It is disabled with the
+  reason while you have uncommitted changes, an agent is working in the checkout, you are already
+  on the branch, another worktree has it, or they are not on a branch.
+- **Copy branch name** and **Copy commit hash** (the full hash; the row shows the short summary).
+
+Before anything runs, the menu says what cannot work: an untrusted project (trust it first), a
+specification outside a project or Git, their commit missing from a repository with no remote, or a
+detached commit your repository lacks. Whether their branch was on the remote is known from your last
+fetch, without network: when it was not, Open and Switch say "Their branch is not on the remote" and
+still try, and when the fetch finds neither their branch nor their commit the action stops with
+"Their branch isn't on the remote. Ask them to push it." Opening or reading the menu never touches
+the network; only the chosen action fetches. Every failure shows the reason. A worktree that opens is
+shown as from the Git dialog.
+
+As a guest, the menu is in the rows of the joined specification's popover and acts on your linked
+checkout, through the trusted project it was linked with. Without a linked checkout it offers
+**Link your checkout…** (choose the folder, as in the navigator footer); a checkout linked by an
+older version, or whose project was closed or folder replaced, is linked again the same way. When
+the host shares no repository nothing can be checked out, and the menu says so.
+
 The interface holds no sharing rules: roles, access, codes, presence, code context and message
 states are the core's. The title bar reports the file you have open so the others' avatars can
 show it.
@@ -137,7 +167,9 @@ show it.
 Validation: from `desktop/`, `npx vitest run src/features/collaboration src/features/settings
 src/features/discussions`; `pwsh scripts/test-core.ps1 -p peer-spec-desktop --lib` (commands and
 bindings); code context: `pwsh scripts/test-core.ps1 -p peer-spec-core collaboration repository
-storage`; agent edits with entry kinds: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib --
+storage`; another person's code: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- person_code
+commit_ code_context a_guest_acts` and, from `desktop/`, `npx vitest run src/features/collaboration
+src/features/repositories`; agent edits with entry kinds: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib --
 collaboration::hosting collaboration::replica`; on screen, after `pwsh scripts/run-desktop.ps1 -BuildOnly`, `node scripts/e2e/run.mjs
 share share-join` (the second needs two apps on one computer and the host's listener allowed by
 the firewall).
