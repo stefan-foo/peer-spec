@@ -4,6 +4,7 @@ import type {
   CommitSource,
   RepositoryBranchPreview,
   RepositorySnapshot,
+  SwitchCarry,
 } from "../generated/bindings";
 import { call } from "./host";
 
@@ -24,9 +25,14 @@ export function repositoryBranchPreview(
   return call("repository_branch_preview", { project_id: projectId, reference });
 }
 
-/** `repository_commit_preview`: the specifications committed at the full commit `commit`, which the repository must hold. */
-export function repositoryCommitPreview(projectId: string, commit: string): Promise<RepositoryBranchPreview> {
-  return call("repository_commit_preview", { project_id: projectId, commit });
+/**
+ * `repository_switch_carry`: what switching or moving the project's checkout forward to the full
+ * commit `commit` (which the repository must hold) would do with its uncommitted work: code changes
+ * outside the specification roots, specification files carried along, and those in the way.
+ * Passive inspection, never the network.
+ */
+export function repositorySwitchCarry(projectId: string, commit: string): Promise<SwitchCarry> {
+  return call("repository_switch_carry", { project_id: projectId, commit });
 }
 
 /**
@@ -71,6 +77,28 @@ export function switchRepositoryBranch(
     expected_revision: expectedRevision,
     reference,
     new_branch: newBranch,
+  });
+}
+
+/**
+ * `fast_forward_repository_branch`: moves the checkout's current branch forward to the full commit
+ * `commit` (`git merge --ff-only`), against the generation and snapshot revision the interface
+ * displayed; refused when the branch has commits `commit` lacks. Cancellable, with progress as for
+ * fetch.
+ */
+export function fastForwardRepositoryBranch(
+  operationId: string,
+  projectId: string,
+  expectedGeneration: number,
+  expectedRevision: string,
+  commit: string,
+): Promise<CatalogSnapshot> {
+  return call("fast_forward_repository_branch", {
+    operation_id: operationId,
+    project_id: projectId,
+    expected_generation: expectedGeneration,
+    expected_revision: expectedRevision,
+    commit,
   });
 }
 

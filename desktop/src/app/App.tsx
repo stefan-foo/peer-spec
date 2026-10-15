@@ -475,6 +475,7 @@ function Workbench({
             <OpenDocumentNotice />
             <CodeContextNotice
               specificationId={shownEntry?.kind === "specification" ? shownEntry.specification.id : null}
+              onShowProject={showProject}
             />
             <ContentArea
               host={host}

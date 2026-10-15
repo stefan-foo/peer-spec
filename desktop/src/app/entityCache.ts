@@ -52,6 +52,11 @@ export const entityKeys = {
    */
   joinRequests: "join-requests",
   /**
+   * Any specification's sharing: marked once per batch with a `ShareChanged` notice, for what
+   * depends on another specification's sharing (the read-only copy of a joined specification).
+   */
+  anySharing: "any-sharing",
+  /**
    * A specification's presence, held in memory by the core. Its versions start again with a new
    * session or link, so a notice's version cannot order snapshots across them.
    */
@@ -228,6 +233,7 @@ export class EntityCache {
         }
         if (typeof notice.kind === "object" && "ShareChanged" in notice.kind) {
           invalidated.add(entityKeys.joinRequests);
+          invalidated.add(entityKeys.anySharing);
         }
       }
     }

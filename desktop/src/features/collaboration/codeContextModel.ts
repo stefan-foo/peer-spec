@@ -1,4 +1,4 @@
-import type { CodeContextStatus, CommitDistance, PersonContext } from "../../generated/bindings";
+import type { CodeContextStatus, CommitDistance, LocalCode, PersonContext } from "../../generated/bindings";
 
 /**
  * Wording of everyone's code context in a shared specification (SPEC-009 D16). Whether people's
@@ -110,9 +110,21 @@ export function personFor(
   );
 }
 
-/** The sidebar footer's label for a joined specification's linked checkout. */
-export function checkoutLabel(linked: string | null, you: PersonContext | null): string {
-  if (linked === null) return "Link your checkout…";
-  if (you === null || you.head_short === null) return "Linked checkout";
+/**
+ * The sidebar footer's label for the checkout a joined specification's agents read: its branch,
+ * or in short why there is none.
+ */
+export function checkoutLabel(local: LocalCode | null, you: PersonContext | null): string {
+  if (local === null) return "Checking checkout…";
+  if ("Missing" in local.checkout) {
+    const { reason } = local.checkout.Missing;
+    if (typeof reason === "object") return "Untrusted" in reason ? "Checkout not trusted" : "No checkout";
+    return reason === "NotRead"
+      ? "Checking checkout…"
+      : reason === "SeveralCheckouts"
+        ? "Choose checkout"
+        : "No checkout";
+  }
+  if (you === null || you.head_short === null) return local.checkout.Ready.project_label;
   return you.branch ?? `Detached · ${you.head_short}`;
 }

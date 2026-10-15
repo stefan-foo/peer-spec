@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { CodeContextStatus, PersonContext } from "../../generated/bindings";
+import type { CheckoutMissing, CodeContextStatus, LocalCode, PersonContext } from "../../generated/bindings";
 import { avatarTooltip } from "./collaborationModel";
 import { checkoutLabel, codeNote, codeSummary, divergenceText, personFor } from "./codeContextModel";
 
@@ -25,7 +25,12 @@ function person(overrides: Partial<PersonContext>): PersonContext {
 function status(people: PersonContext[], aligned: boolean): CodeContextStatus {
   const you = people.find((entry) => entry.is_self);
   if (you === undefined) throw new Error("a status names its own person");
-  return { you, people, aligned };
+  return {
+    you,
+    people,
+    aligned,
+    local: { checkout: { Missing: { reason: "NotRead" } }, worktrees: [], has_remote: false, candidates: [] },
+  };
 }
 
 describe("code context wording", () => {
@@ -119,9 +124,29 @@ describe("code context wording", () => {
   });
 
   it("labels the joined specification's checkout in the sidebar", () => {
-    expect(checkoutLabel(null, null)).toBe("Link your checkout…");
-    expect(checkoutLabel("C:/work/repo", null)).toBe("Linked checkout");
-    expect(checkoutLabel("C:/work/repo", person({ branch: "dev" }))).toBe("dev");
-    expect(checkoutLabel("C:/work/repo", person({ branch: null }))).toBe("Detached · abc1234");
+    const ready: LocalCode = {
+      checkout: {
+        Ready: {
+          project_id: "p",
+          project_label: "Repo",
+          root: "C:/work/repo",
+          specification_changes: false,
+          agent_running: false,
+        },
+      },
+      worktrees: [],
+      has_remote: false,
+      candidates: [],
+    };
+    const missing = (reason: CheckoutMissing): LocalCode => ({ ...ready, checkout: { Missing: { reason } } });
+    expect(checkoutLabel(null, null)).toBe("Checking checkout…");
+    expect(checkoutLabel(ready, null)).toBe("Repo");
+    expect(checkoutLabel(ready, person({ branch: "dev" }))).toBe("dev");
+    expect(checkoutLabel(ready, person({ branch: null }))).toBe("Detached · abc1234");
+    expect(checkoutLabel(missing("NoMatchingProject"), null)).toBe("No checkout");
+    expect(checkoutLabel(missing("SeveralCheckouts"), null)).toBe("Choose checkout");
+    expect(checkoutLabel(missing({ Untrusted: { project_id: "p", project_label: "Repo" } }), null)).toBe(
+      "Checkout not trusted",
+    );
   });
 });
