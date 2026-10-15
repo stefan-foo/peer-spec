@@ -1,19 +1,19 @@
 import type { ReactElement } from "react";
 
-import { Button, Icon } from "../../components";
+import { Button } from "../../components";
 import type { ProposalPresentation } from "../../generated/bindings";
 import { pluralize } from "../../components/pluralize";
 import { changeCardModel } from "./changeCardModel";
-import { decisionHelp, proposalStateLabel } from "./reviewModel";
+import { DecisionButtons } from "./DecisionButtons";
+import { proposalStateLabel } from "./reviewModel";
 import { ProposalDiffBlock } from "./ProposalDiff";
 import type { DiscussionReview } from "./reviewStore";
 
 /**
  * The change card of an Edit turn's outstanding proposal (SPEC-018 REQ-120): file, the first
  * changed lines, the "+n −m" count and Accept, Reject and Open in review. It is a front for the
- * existing review: Accept takes the whole suggestion and Reject rejects it through
- * `DiscussionReview.decide`, enabled only as the core's decisions say; the core revalidates every
- * decision. Without `canDecide` (a Viewer or Commenter) the card has no Accept or Reject.
+ * existing review: its decisions are the review's own `DecisionButtons`, enabled only as the
+ * core's decisions say; the core revalidates every decision. Without `canDecide` (a Viewer or Commenter) the card has no Accept or Reject.
  */
 export function ChangeCard({
   presentation,
@@ -36,7 +36,6 @@ export function ChangeCard({
 }): ReactElement | null {
   const model = changeCardModel(presentation.detail);
   if (model === null) return null;
-  const { decisions } = presentation;
   const { summary } = presentation.detail;
   const state = summary.status === "Pending" ? null : proposalStateLabel(summary);
   const more = model.otherFiles === 0 ? null : `and ${pluralize(model.otherFiles, "other file")}`;
@@ -59,38 +58,16 @@ export function ChangeCard({
       {model.excerpt.length > 0 && (
         <ProposalDiffBlock rows={model.excerpt} label={`Changes in ${model.file}`} />
       )}
-      <div className="proposal-decisions">
-        {canDecide && (
-          <>
-            <Button
-              size="small"
-              variant="prominent"
-              disabled={busy || decisions.accept_all !== "Available" || acceptUnavailable !== null}
-              title={
-                acceptUnavailable ??
-                decisionHelp(decisions.accept_all, "Accept all changes in this suggestion, across all files")
-              }
-              onClick={() => {
-                void review.decide(presentation, { kind: "acceptAll" });
-              }}
-            >
-              <Icon name="check" size={12} />
-              Accept
-            </Button>
-            <Button
-              size="small"
-              disabled={busy || decisions.reject !== "Available"}
-              title={decisionHelp(decisions.reject, "Reject this suggestion without changing source files")}
-              onClick={() => {
-                void review.decide(presentation, { kind: "reject" });
-              }}
-            >
-              <Icon name="close" size={12} />
-              Reject
-            </Button>
-          </>
-        )}
-        <span className="proposal-decisions-spacer" />
+      {canDecide && (
+        <DecisionButtons
+          presentation={presentation}
+          review={review}
+          busy={busy}
+          acceptUnavailable={acceptUnavailable}
+          layout="inline"
+        />
+      )}
+      <div className="change-card-links">
         {onShowInDocument !== null && (
           <Button size="small" variant="borderless" disabled={busy} onClick={onShowInDocument}>
             Show in document

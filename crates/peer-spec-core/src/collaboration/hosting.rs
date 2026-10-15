@@ -43,7 +43,7 @@ use super::enrollment::DisplayName;
 use super::host::{
     AdmitError, Arrival, HostConfig, HostError, HostSession, HostTimings, RequestId,
 };
-use super::identity::{DeviceIdentity, KeyPin};
+use super::identity::{DeviceIdentity, IdentityError, KeyPin};
 use super::lifecycle::{CollaborationPhase, CollaborationRegistration};
 use super::pairing::JoinMode;
 use super::persistence::{SqliteTrustStore, role_from_stored, stored_role};
@@ -280,12 +280,8 @@ impl Shares {
         if let Some(device) = device.as_ref() {
             return Ok(Arc::clone(device));
         }
-        let identity =
-            DeviceIdentity::load_or_create(workbench.data_directory()).map_err(|error| {
-                WorkbenchError::Unavailable(format!(
-                    "Your collaboration key is unavailable: {error}"
-                ))
-            })?;
+        let identity = DeviceIdentity::load_or_create(workbench.data_directory())
+            .map_err(IdentityError::unavailable)?;
         let loaded = Arc::new(Device {
             identity: Arc::new(identity),
             known_people: Arc::new(Mutex::new(load_known_people(workbench)?)),

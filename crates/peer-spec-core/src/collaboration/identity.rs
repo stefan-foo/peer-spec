@@ -145,6 +145,13 @@ impl fmt::Display for IdentityError {
 
 impl std::error::Error for IdentityError {}
 
+impl IdentityError {
+    /// The interface error for a device key that cannot be read or created.
+    pub(crate) fn unavailable(self) -> crate::WorkbenchError {
+        crate::WorkbenchError::Unavailable(format!("Your collaboration key is unavailable: {self}"))
+    }
+}
+
 impl From<std::io::Error> for IdentityError {
     fn from(error: std::io::Error) -> Self {
         Self::File(error.into())

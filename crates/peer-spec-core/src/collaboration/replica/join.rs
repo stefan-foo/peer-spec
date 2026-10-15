@@ -321,9 +321,7 @@ fn device_identity(workbench: &Workbench, create: bool) -> Result<DeviceIdentity
     };
     match identity {
         Some(Ok(identity)) => Ok(identity),
-        Some(Err(error)) => Err(WorkbenchError::Unavailable(format!(
-            "Your collaboration key is unavailable: {error}"
-        ))),
+        Some(Err(error)) => Err(error.unavailable()),
         None => Err(WorkbenchError::Unavailable(
             "There is no collaboration key in this data directory; join the specification again."
                 .into(),
@@ -340,9 +338,7 @@ pub(super) fn start_live(
     join: Option<Arc<JoinSlot>>,
 ) -> Result<(), WorkbenchError> {
     let session = target.session;
-    let host_pin = KeyPin::parse(&target.host_pin).map_err(|_| {
-        WorkbenchError::RecoveryRequired("A replica binding names an invalid host.".into())
-    })?;
+    let host_pin = super::parse_host_pin(&target.host_pin)?;
     // Read once here, so presence names people from memory while the link runs.
     let (specification, members) = {
         let reads = workbench.core.reads()?;

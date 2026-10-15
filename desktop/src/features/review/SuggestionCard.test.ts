@@ -12,8 +12,8 @@ import { ReviewStore } from "./reviewStore";
 import { SuggestionCard } from "./SuggestionCard";
 
 function buttonNamed(container: HTMLElement, name: string): HTMLElement {
-  const button = Array.from(container.querySelectorAll("button")).find(
-    (candidate) => candidate.textContent.trim() === name,
+  const button = Array.from(container.querySelectorAll("button")).find((candidate) =>
+    candidate.textContent.trim().startsWith(name),
   );
   if (button === undefined) throw new Error(`No button named ${name}`);
   return button;

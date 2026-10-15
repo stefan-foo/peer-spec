@@ -10,7 +10,7 @@
 //!
 //! Dependency direction: uses `hosting` and `replica` for the in-memory state and `identity` for
 //! the key; nothing in `collaboration` depends on it.
-use super::identity::{DeviceIdentity, KeyPin};
+use super::identity::{DeviceIdentity, IdentityError, KeyPin};
 use super::share::RepositoryState;
 use crate::{Workbench, WorkbenchError};
 
@@ -81,10 +81,6 @@ impl Workbench {
     pub fn own_key_pin(&self) -> Result<Option<String>, WorkbenchError> {
         DeviceIdentity::load(self.data_directory())
             .map(|identity| identity.map(|identity| identity.pin().to_string()))
-            .map_err(|error| {
-                WorkbenchError::Unavailable(format!(
-                    "Your collaboration key is unavailable: {error}"
-                ))
-            })
+            .map_err(IdentityError::unavailable)
     }
 }
