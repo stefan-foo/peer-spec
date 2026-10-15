@@ -145,21 +145,18 @@ export function modelMeta(model: string, effort: string | undefined): string {
 }
 
 /**
- * The label on the name line of a message to an agent (D8, REQ-114.7): "Asked agent" or "Edit by agent"
- * for your own agent, "Asked ‹Name›'s agent" or "Edit by ‹Name›'s agent" for another person's.
+ * The label on the name line of a message to an agent (D8, REQ-114.7): "Asked agent" or "Asked agent for edit"
+ * for your own agent, "Asked ‹Name›'s agent" or "Asked ‹Name›'s agent for edit" for another person's.
  */
 export function addressedLabel(action: AddressedAction, owner: PersonRef): string {
   const agent = owner.is_self ? "agent" : `${owner.label}'s agent`;
-  return action === "ask" ? `Asked ${agent}` : `Edit by ${agent}`;
+  return action === "ask" ? `Asked ${agent}` : `Asked ${agent} for edit`;
 }
 
 /** The line where your agent's answer will appear while its turn works (REQ-114.7). */
 export function waitingText(elapsed: string | null): string {
   return elapsed === null ? "The agent is working…" : `The agent is working… ${elapsed}`;
 }
-
-/** The glyph of an agent's square avatar. */
-const agentGlyph = "›_";
 
 /** The work line of an answer whose run is not known: a settled line has nothing to measure. */
 const unknownWork = workLineModel(null, null, 0);
@@ -191,8 +188,8 @@ function messageMarkup(
   if (shared) {
     classes.push(`person-${String(personColorOf(message.person, ownPin))}`);
     if (continuesRun(message, previous)) classes.push("is-continued");
-    if (agent) avatar = `<span class="discussion-avatar" aria-hidden="true">${agentGlyph}</span>`;
-    else if (!own)
+    // An agent has no avatar: its name ("Agent", "Jana's agent") says whose it is.
+    if (!agent && !own)
       avatar = `<span class="discussion-avatar" aria-hidden="true">${escapeText(initials(author))}</span>`;
   }
   const syncMarkup =
@@ -206,7 +203,7 @@ function messageMarkup(
       ? ""
       : `<span class="discussion-addressed">${escapeText(addressedLabel(addressed.action, addressed.agent_owner))}</span>`;
   const header =
-    `<header title="${escapeText(authorTitle)}">${agent ? avatar : ""}<strong>${escapeText(author)}</strong>` +
+    `<header title="${escapeText(authorTitle)}"><strong>${escapeText(author)}</strong>` +
     (model === null ? "" : `<span class="discussion-message-meta">${escapeText(model)}</span>`) +
     `${syncMarkup}${label}</header>`;
   // A request to another person's agent, or a steer, says where it stands (REQ-115.3, .7).
@@ -222,8 +219,8 @@ function messageMarkup(
   const actions = `<div class="discussion-message-actions">${time}</div>`;
   const body = `<div class="discussion-message-body">${agent ? workedMarkup(work.get(message.id) ?? unknownWork, own) : ""}${message.html}</div>`;
   const open = `<article id="message-${escapeText(message.id)}" class="${classes.join(" ")}" tabindex="0"${spanIndex === undefined ? "" : ` data-ps-source="${String(spanIndex)}"`}>`;
-  // Agent answers are unboxed with the avatar leading the header; people's messages are bubbles with the avatar beside.
-  return `${open}${agent ? "" : avatar}<div class="discussion-bubble">${header}${body}${status}</div>${actions}</article>`;
+  // Agent answers are unboxed under their name; people's messages are bubbles with the avatar beside.
+  return `${open}${avatar}<div class="discussion-bubble">${header}${body}${status}</div>${actions}</article>`;
 }
 
 /**

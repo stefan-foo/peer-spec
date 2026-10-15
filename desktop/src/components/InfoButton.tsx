@@ -14,6 +14,8 @@ export interface InfoButtonProps {
   title: string;
   /** The optional explanation, plain text. */
   details: string;
+  /** Lays out a longer popover, for example several fields on separate lines. */
+  popoverClassName?: string;
 }
 
 /**
@@ -24,7 +26,7 @@ export interface InfoButtonProps {
  * hear it without opening anything; the visible popover is therefore hidden from the accessibility
  * tree to avoid reading it twice.
  */
-export function InfoButton({ title, details }: InfoButtonProps): ReactElement {
+export function InfoButton({ title, details, popoverClassName }: InfoButtonProps): ReactElement {
   const [open, setOpen] = useState(false);
   const pinned = useRef(false);
   const closeTimer = useRef<number | undefined>(undefined);
@@ -117,7 +119,13 @@ export function InfoButton({ title, details }: InfoButtonProps): ReactElement {
       {open && (
         // Keep the dialog ancestry so its modal interaction boundary includes the explanation.
         // The top layer escapes ancestor clipping and transforms without a document-body portal.
-        <span ref={popoverRef} id={popoverId} className="ps-info-popover" popover="manual" aria-hidden="true">
+        <span
+          ref={popoverRef}
+          id={popoverId}
+          className={["ps-info-popover", popoverClassName].filter(Boolean).join(" ")}
+          popover="manual"
+          aria-hidden="true"
+        >
           {details}
         </span>
       )}

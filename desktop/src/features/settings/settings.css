@@ -679,8 +679,11 @@
 
 /* Reading: the size stepper (prototype `.stepper`) and the live preview. */
 .settings-reading-preview {
+  --preview-padding-inline: 20px;
+  /* Shows the chosen measure at true scale, but never wider than the settings rows above it. */
+  max-width: calc(100% - 2 * var(--preview-padding-inline) - 2px);
   margin: 14px 0 0;
-  padding: 16px 20px;
+  padding: 16px var(--preview-padding-inline);
   overflow-wrap: break-word;
   background: var(--surface-paper);
   border: 1px solid var(--line);

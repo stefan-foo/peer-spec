@@ -26,6 +26,7 @@ pub use agent_requests::{
 pub(crate) use agent_requests::{upgrade_to_31, upgrade_to_32};
 pub use deletion::{DiscussionDeletionPreview, DraftDeletionPreview};
 pub(crate) use drafts::{TransientDraft, TransientInlineAnchor, append_to_reply};
+pub(crate) use summaries::preview_text;
 pub use inbox::{
     DiscussionGroupCounts, DiscussionInboxCursor, DiscussionInboxFilter, DiscussionInboxPage,
     DiscussionInboxRow,
