@@ -98,9 +98,8 @@ describe("AgentRunArea details", () => {
       }),
     );
     expect(query(view.container, ".agent-run-area").firstElementChild?.className).toBe("agent-run-line");
-    expect(query(view.container, ".agent-run-line[data-active]").textContent).toContain(
-      "The agent is working",
-    );
+    // The transcript's "Cooking…" line says the turn runs; the composer repeats nothing.
+    expect(query(view.container, ".agent-run-line[data-active]").textContent).not.toContain("working");
     view.unmount();
   });
 

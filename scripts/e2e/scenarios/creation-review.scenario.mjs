@@ -126,7 +126,7 @@ export async function run(app) {
     // The running line sits under the agent's name: "Cooking… 0:05", folded, with a ticking clock.
     await window.waitUntil("SCN-301 the running line and its elapsed time", () => window.evaluateInFrame(frame, `(() => {
       const toggle = document.querySelector('.discussion-work.is-running .discussion-work-toggle');
-      return toggle !== null && toggle.getAttribute('aria-expanded') === 'false' && /^Cooking… \d+:\d{2}$/.test(toggle.textContent);
+      return toggle !== null && toggle.getAttribute('aria-expanded') === 'false' && /^Cooking… \\d+:\\d{2}$/.test(toggle.textContent);
     })()`));
     await window.screenshot("00-live-agent-work-collapsed");
     await window.evaluateInFrame(frame, `document.querySelector('.discussion-work-toggle').click()`);
@@ -137,12 +137,15 @@ export async function run(app) {
     await window.screenshot("00-live-agent-work-expanded");
     writeFileSync(releaseFile, "release");
   });
-  // SCN-301: the committed answer carries its duration in the name line, with the steps folded.
+  // SCN-301: the committed answer carries its duration in the name line; the steps opened while the
+  // turn ran stay open for the same message.
   const frame = `${THREAD} iframe.content-surface-frame`;
   await window.waitUntil("the agent reply's work duration", () => window.evaluateInFrame(frame, `(() => {
     const toggle = document.querySelector('header > .discussion-work-toggle');
-    return toggle !== null && /· \d+(m \d+)?s$/.test(toggle.textContent) && toggle.getAttribute('aria-expanded') === 'false';
+    return toggle !== null && /· \\d+(m \\d+)?s$/.test(toggle.textContent) && toggle.getAttribute('aria-expanded') === 'true';
   })()`));
+  await window.screenshot("00-finished-agent-work-expanded");
+  await window.evaluateInFrame(frame, `document.querySelector('header > .discussion-work-toggle').click()`);
   await window.screenshot("00-finished-agent-work");
   const reportedWork = await window.evaluateInFrame(frame, `(() => {
     document.querySelector('header > .discussion-work-toggle').click();
