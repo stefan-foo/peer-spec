@@ -255,6 +255,56 @@ fn existing_discussions_stay_private_unless_included() {
     );
 }
 
+/// A discussion started with a title its draft names (an Edit request, "Fix Mermaid diagram")
+/// carries that title to the session; one started without a title stays provisional (no title),
+/// so each guest names it from its first message as the host does.
+#[test]
+fn a_chosen_discussion_title_is_disclosed_and_a_provisional_one_is_not() {
+    let fixture = Fixture::new();
+    fixture.share(false);
+    let share = fixture.active();
+    let app = fixture.app();
+    let draft = app
+        .start_chat_draft(
+            &DiscussionOwner::specification(&fixture.specification_id),
+            &new_id(),
+        )
+        .unwrap();
+    let draft = app
+        .save_draft(
+            &draft.id,
+            draft.revision,
+            "Reword the bullet list",
+            "Reword the first bullet item.",
+        )
+        .unwrap();
+    let titled = app
+        .submit_message(&draft.id, draft.revision, &new_id())
+        .unwrap()
+        .conversation_id;
+    let untitled = fixture.post_discussion("Is the scope right?");
+    share.disclose(&app.core, false).unwrap();
+    let created: Vec<_> = fixture
+        .records()
+        .into_iter()
+        .filter(|record| record.kind == EventKind::Known(KnownEventKind::DiscussionCreated))
+        .map(|record| {
+            (
+                record.body["conversation"].as_str().unwrap().to_owned(),
+                record.body.get("title").cloned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        created,
+        [
+            (titled.to_lowercase(), Some(json!("Reword the bullet list"))),
+            (untitled.to_lowercase(), None),
+        ]
+    );
+    assert!(!fixture.kinds().contains(&KnownEventKind::DiscussionRenamed));
+}
+
 /// SCN-350: an owner-only discussion, its messages and its agent's answer reach no peer: no
 /// record names it and the session's records do not grow, so no count of it can be derived
 /// either. A discussion visible to everyone started next is disclosed as before.
