@@ -19,16 +19,24 @@ export function personStyle(color: number): CSSProperties {
 
 /**
  * One person as initials in a circle in their colour. A dot marks a person who is connected now; the tooltip says
- * who it is and which file they have open ("‹Name› · viewing ‹file›").
+ * who it is and which file they have open ("‹Name› · viewing ‹file›"). A decorative avatar sits inside a
+ * control that names the people itself, so it has no name or tooltip of its own.
  */
-export function Avatar({ entry }: { entry: AvatarEntry }): ReactElement {
+export function Avatar({
+  entry,
+  decorative = false,
+}: {
+  entry: AvatarEntry;
+  decorative?: boolean;
+}): ReactElement {
   const tooltip = avatarTooltip(entry);
+  const naming = decorative
+    ? ({ "aria-hidden": true } as const)
+    : ({ role: "img", "aria-label": tooltip, title: tooltip } as const);
   return (
     <span
       className="avatar"
-      role="img"
-      aria-label={tooltip}
-      title={tooltip}
+      {...naming}
       data-connected={entry.connected ?? undefined}
       data-self={entry.isSelf || undefined}
       style={personStyle(entry.color)}
