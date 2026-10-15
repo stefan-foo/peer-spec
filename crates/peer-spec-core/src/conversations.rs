@@ -1455,6 +1455,24 @@ pub(crate) fn publish_changed(
     publish_groups(state, &owner, Some(conversation_id))
 }
 
+/// The provisional name a discussion gets from its first committed message, as a replica names a
+/// shared discussion that arrives without a title; `None` while it has no committed message.
+pub(crate) fn first_message_title(
+    connection: &Connection,
+    conversation_id: &str,
+) -> Result<Option<String>, WorkbenchError> {
+    let body: Option<String> = connection
+        .query_row(
+            "SELECT v.body FROM messages m JOIN message_versions v
+                ON v.message_id=m.id AND v.version=1
+             WHERE m.conversation_id=?1 AND m.sync='committed' ORDER BY m.ordinal LIMIT 1",
+            [conversation_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(body.as_deref().map(initial_title))
+}
+
 /// Uses the opening sentence (or its first 80 Unicode characters) as the provisional name.
 fn initial_title(body: &str) -> String {
     let normalized = body.split_whitespace().collect::<Vec<_>>().join(" ");

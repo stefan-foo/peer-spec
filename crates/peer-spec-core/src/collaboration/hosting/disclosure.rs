@@ -206,7 +206,7 @@ pub(super) fn disclose_discussions(
                     } else {
                         Scope::Global
                     },
-                    title: (!conversation.provisional_title).then(|| conversation.title.clone()),
+                    title: disclosed_title(connection, &conversation)?,
                     anchor,
                     resolved: false,
                 };
@@ -235,6 +235,27 @@ pub(super) fn disclose_discussions(
         }
     }
     Ok(())
+}
+
+/// The title a new discussion is disclosed with. A provisional title that is the name of its
+/// first message is left out: each guest names the discussion from that message as this device
+/// did. Any other title, including a provisional one taken from the draft (an Edit request,
+/// "Fix Mermaid diagram"), is what this device shows, so it is disclosed.
+fn disclosed_title(
+    connection: &Connection,
+    conversation: &StoredConversation,
+) -> Result<Option<String>, WorkbenchError> {
+    // An empty provisional title is not a name yet.
+    if conversation.title.is_empty() {
+        return Ok(None);
+    }
+    if conversation.provisional_title
+        && crate::conversations::first_message_title(connection, &conversation.id)?.as_deref()
+            == Some(conversation.title.as_str())
+    {
+        return Ok(None);
+    }
+    Ok(Some(conversation.title.clone()))
 }
 
 /// Messages and corrections of one discussion that the session does not hold.
