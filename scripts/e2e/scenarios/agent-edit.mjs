@@ -68,7 +68,7 @@ export async function requestEdit(
       content_digest: postDigest(body),
       mode: "Post",
       choice: null,
-      refinement_id: null,
+      refinement_id: null, request_for: null,
     },
   });
   const runId = randomUUID();
