@@ -51,8 +51,10 @@ import { ThreadParticipants } from "./ThreadParticipants";
 import { transcriptMarkup, unsentMessages } from "./transcriptMarkup";
 import { useReadAcknowledgement } from "./useReadAcknowledgement";
 import { useTranscript } from "./useTranscript";
+import type { AddressedMessages } from "../composer/agentTag";
 import { useTranscriptWork } from "./useTranscriptWork";
 
+const noAddressedMessages: AddressedMessages = new Map();
 /** The part of an original revision digest the native app shows. */
 const shownRevisionCharacters = 8;
 
@@ -246,15 +248,21 @@ export function DiscussionThread({
     () => (sharedPins === null || messages === undefined ? [] : transcriptParticipants(messages)),
     [sharedPins, messages],
   );
+  const workLines = work?.work;
+  const waiting = work?.waiting ?? null;
   const content = useMemo(
     () =>
       selectedId === null || messages === undefined || messages.length === 0
         ? null
         : {
             document: transcriptKey(selectedId),
-            markup: transcriptMarkup(messages, new Date(day), work?.work, proposals.messageSpans, sharedPins),
+            markup: transcriptMarkup(messages, new Date(day), workLines, proposals.messageSpans, sharedPins, {
+              // The core does not report which messages went to an agent yet (SPEC-018 §4.4).
+              addressed: noAddressedMessages,
+              waiting: waiting === null ? null : { elapsed: waiting.elapsed },
+            }),
           },
-    [selectedId, messages, day, work?.work, proposals.messageSpans, sharedPins],
+    [selectedId, messages, day, workLines, waiting, proposals.messageSpans, sharedPins],
   );
   // The person's own messages the host refused, each offered again under the transcript.
   const unsent = useMemo(() => (messages === undefined ? [] : unsentMessages(messages)), [messages]);
@@ -692,7 +700,12 @@ export function DiscussionThread({
       )}
       <CreationProposals conversationId={selectedId} presentation={presentation} />
       {proposals.footer}
-      <ThreadComposer conversationId={selectedId} presentation={presentation} onPosted={state.reload} />
+      <ThreadComposer
+        conversationId={selectedId}
+        presentation={presentation}
+        onPosted={state.reload}
+        transcript={messages}
+      />
       {editing && editable !== undefined && (
         <EditMessageDialog
           message={editable}

@@ -141,6 +141,51 @@ Owner:
   - e2e on a solo spec and a shared spec.
 - Covers REQ-114.
 
+Done 2026-10-15 (desktop UI and renderer CSS only; no Rust or generated bindings changed):
+
+- Step 0: the core records each run's trigger and intent in its immutable capture manifest
+  (`AgentAction { intent, trigger_message_id, trigger_message_version }`, `agent/types.rs`, `agent/capture.rs`), but
+  no interface DTO carries it: `AgentRun` has `captured_message_version` only, `ConversationRunWorkSteps` has `run_id`,
+  `status` and `steps`, and `AgentAction` is exported to `bindings.ts` without being used by any command result. Own
+  markers are therefore not derivable today. Skill mentions are a core codec (`skill_mentions.rs`: encode, decode,
+  `locate` over IPC); the composer projects them as compact names that serialize back to the canonical link
+  (`mentionProjection.ts`). Agent and person tokens follow the same pattern.
+- Composer (`features/composer/`): `agentTag.ts` holds the `AgentTag { tagged, action }` model, its mapping to the
+  persisted `DiscussionComposerMode` (plain ↔ `comment`, Ask ↔ `ask`, Edit ↔ `agent`) and from there to `SubmitMode`
+  (Post / Ask / Agent), the defaults, the send labels, the derived dimming and the first-entry rule, all from the loaded
+  transcript. `agentAddressing.ts` is the single mapping from typed `@agent`, `/ask`, `/edit`, the `@` / `/` choices,
+  the chip, its ✕ and Alt+1–3 to the tag, keeping token and chip in sync (at most one agent token; deleting it turns
+  the tag off; ✕ removes it; the chip and shortcuts add none). `AgentTagBar.tsx` replaces the Comment / Ask / Edit
+  control (chip with ✕ or an "@ Agent" button, Ask / Edit greyed with a tooltip when untagged, dashed and dimmed with
+  "Still asking your agent"). Send is a text button ("Ask agent", "Edit with agent", "Start with agent", "Send",
+  "Start"). `peerTokens.ts` is the TS side of the token codec (`[@agent](peer-agent:<person id>)`,
+  `[@Jana](peer-person:<person id>)`) with per-reader labels; tokens are non-editable mentions in the projection
+  (an edit that touches one removes it whole) and show as a link-coloured underline in the highlight layer, because
+  the text area draws the words. The `$` completion is generalised into one list (`completion.ts`, `skillToken.ts`
+  `findCompletionToken`, `useCompletion`, `SkillPopup`) with `@` (your agent, then people) and `/` (`/ask`, `/edit`)
+  sources; `#` (T11) adds a trigger and an item kind. Per D18 (350b59b) other people's agents are not listed; the
+  token codec and labels already handle `peer-agent:<another person id>`, and the tag can gain a target field in T9.
+- Transcript: `transcriptMarkup.ts` renders the own "Asked agent" / "Edit by agent" label as the first line of the
+  bubble from an optional `addressed` map (empty until the core reports it) and the waiting line "The agent is
+  working… ‹clock›" from the turn in progress that has no answer yet (`useTranscriptWork` `waiting`, existing run
+  state). Others' labels remain T8.
+- Core work still needed: (1) the codec beside `skill_mentions.rs` (encode, decode, locate) so the desktop stops
+  decoding links itself; (2) person ids are device-local (`self` here, a UUID per remote person), so replication must
+  translate token identities (local id ↔ key pin) or the format must carry pins, otherwise a peer reads Alex's
+  `peer-agent:self` as their own agent; (3) `render_message` turns every non-citation link into a `<span>` and drops
+  the target, so the transcript cannot draw tokens per reader or open the person card: it needs a token element with
+  a renderer-protocol attribute; (4) `addressed: ask | edit` per message (from the run's `AgentAction`, or a nullable
+  column for local messages, design §4.4) for the own labels; (5) drafts start with the core's `comment` default, so
+  only new unposted drafts get the solo default from the composer; a posted discussion keeps its stored mode; the core
+  should create drafts with the audience default; (6) `SharePerson` has no person id, so on the host the `@` list
+  offers only people who already wrote (guests use `ReplicaStatus.people`). Not done: opening the person card from a
+  token (no token element in the transcript yet), the "highlighted for her" style.
+- Validated: `npx vitest run src/features/composer src/features/discussions src/features/collaboration
+  src/features/settings` (289 passed; new: `agentTag.test.ts`, `agentAddressing.test.ts`, `peerTokens.test.ts`, the
+  tag block in `composerSession.test.ts`, markers in `transcriptMarkup.test.ts`), `npm run typecheck`, `npx eslint` and
+  `npx prettier --check` on the changed desktop files. Not run: e2e on a solo and a shared spec with screenshots, the
+  rebuilt app, macOS suites.
+
 ### T7 — Private discussions (M)
 
 Owner: the discussions creation UI, the core conversation creation and `hosting/authority.rs` (verification), the
