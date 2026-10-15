@@ -9,30 +9,74 @@ import { useQuestionSessions } from "../agent/QuestionSessions";
 import { useAgentRun } from "../agent/useRunData";
 import { DiscussionRow } from "./DiscussionRow";
 import { HomeSection } from "./HomeSection";
-import { type DiscussionLine, discussionLine, isProposalRow } from "./homeModel";
+import { type DiscussionLine, type JoinRequestLine, discussionLine, isProposalRow } from "./homeModel";
 import { useConversationRun } from "./useConversationRun";
 
 /**
- * Needs you (REQ-096.1): the discussions that wait for the person, in the core's order, each with
- * the one action that resolves it. A question is answered in the row itself with the agent's
- * own question form; the others open their discussion where it lives (a suggestion or proposal is
- * reviewed there, a failed run continues there). Nothing is drawn while nothing waits.
+ * Needs you (REQ-096.1): the people asking to join a specification this window shares (SPEC-018
+ * REQ-111.5), each with Review, which shows the specification with its people popover; then the
+ * discussions that wait for the person, in the core's order, each with the one action that
+ * resolves it. A question is answered in the row itself with the agent's own question form; the
+ * others open their discussion where it lives (a suggestion or proposal is reviewed there, a failed
+ * run continues there). Nothing is drawn while nothing waits.
  */
 export function NeedsYouSection({
+  joinRequests,
   items,
   onOpen,
+  onReviewJoin,
 }: {
+  joinRequests: ReadonlyArray<JoinRequestLine>;
   items: ReadonlyArray<DiscussionInboxRow>;
   onOpen: (item: DiscussionInboxRow) => void;
+  onReviewJoin: (specificationId: string) => void;
 }) {
   const now = useMinuteClock();
-  if (items.length === 0) return null;
+  if (items.length === 0 && joinRequests.length === 0) return null;
   return (
-    <HomeSection title="Needs you" count={items.length}>
+    <HomeSection title="Needs you" count={joinRequests.length + items.length}>
+      {joinRequests.map((line) => (
+        <JoinRequestRow key={line.key} line={line} onReview={onReviewJoin} />
+      ))}
       {items.map((item) => (
         <ActionRow key={item.discussion.id} item={item} line={discussionLine(item, now)} onOpen={onOpen} />
       ))}
     </HomeSection>
+  );
+}
+
+/** "‹Name› is asking to join", the specification, and Review. */
+function JoinRequestRow({
+  line,
+  onReview,
+}: {
+  line: JoinRequestLine;
+  onReview: (specificationId: string) => void;
+}) {
+  const review = () => {
+    onReview(line.specificationId);
+  };
+  return (
+    <li className="home-row">
+      <div className="home-row-line">
+        <span className="home-row-kind" data-attention="Join">
+          Join
+        </span>
+        <button type="button" className="home-row-main" aria-label={line.spoken} onClick={review}>
+          <span className="home-row-title" title={line.title}>
+            {line.title}
+          </span>
+          {line.caption !== null && (
+            <span className="home-row-caption" title={line.caption}>
+              {line.caption}
+            </span>
+          )}
+        </button>
+        <Button size="small" variant="prominent" onClick={review}>
+          Review
+        </Button>
+      </div>
+    </li>
   );
 }
 

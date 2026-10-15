@@ -231,3 +231,37 @@ export function specificationLines(
     available: specification.available,
   }));
 }
+
+/** One join request under Needs you (SPEC-018 REQ-111.5): "Mina is asking to join", where, and its key. */
+export interface JoinRequestLine {
+  key: string;
+  specificationId: string;
+  title: string;
+  /** The specification's title, when the catalog lists it. */
+  caption: string | null;
+  spoken: string;
+}
+
+/** Words the window's join requests for Needs you, in the core's order, titled from the catalog. */
+export function joinRequestLines(
+  requests: ReadonlyArray<{ key: string; specificationId: string; request: { label: string } }>,
+  presentation: CatalogPresentation | null,
+): JoinRequestLine[] {
+  const titles = new Map(
+    [
+      ...(presentation?.projects.flatMap((project) => project.specifications) ?? []),
+      ...(presentation?.standalone_specs ?? []),
+    ].map((specification) => [specification.id, specification.title]),
+  );
+  return requests.map(({ key, specificationId, request }) => {
+    const caption = titles.get(specificationId) ?? null;
+    const title = `${request.label} is asking to join`;
+    return {
+      key,
+      specificationId,
+      title,
+      caption,
+      spoken: caption === null ? title : `${title} ${caption}`,
+    };
+  });
+}

@@ -1,4 +1,4 @@
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import { UserAttentionType, getCurrentWindow } from "@tauri-apps/api/window";
 
 import { hasHost } from "./host";
 
@@ -50,4 +50,14 @@ export async function isWindowMaximized(): Promise<boolean> {
  */
 export async function setWindowTitle(title: string): Promise<void> {
   if (hasHost()) await getCurrentWindow().setTitle(title);
+}
+
+/**
+ * Asks the system to draw attention to the window (the taskbar button flashes on Windows, the
+ * Dock icon bounces once on macOS) without taking focus: a join request arrived while the window
+ * was not focused (SPEC-018 REQ-111.6). The host grants this to the main window only
+ * (`capabilities/window-attention.json`).
+ */
+export async function requestWindowAttention(): Promise<void> {
+  if (hasHost()) await getCurrentWindow().requestUserAttention(UserAttentionType.Informational);
 }
