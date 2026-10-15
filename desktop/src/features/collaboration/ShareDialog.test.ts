@@ -7,6 +7,7 @@ import type { ShareStatus } from "../../generated/bindings";
 import {
   admitShareRequest,
   collaborationProfile,
+  ownKeyPin,
   replicaStatus,
   setShareAccess,
   shareSpecification,
@@ -36,6 +37,7 @@ vi.mock("../../ipc/collaboration", () => ({
   collaborationState: vi.fn(),
   createShareInvitation: vi.fn(),
   declineShareRequest: vi.fn(),
+  ownKeyPin: vi.fn(),
   replicaStatus: vi.fn(),
   resumeSharing: vi.fn(),
   saveCollaborationProfile: vi.fn(),
@@ -90,6 +92,7 @@ function buttonNamed(container: HTMLElement, text: string): HTMLButtonElement {
 beforeEach(() => {
   vi.resetAllMocks();
   vi.mocked(replicaStatus).mockResolvedValue(null);
+  vi.mocked(ownKeyPin).mockResolvedValue(null);
   vi.mocked(collaborationProfile).mockResolvedValue({ display_name: "Alex" });
   vi.mocked(suggestedDisplayName).mockResolvedValue(null);
 });
