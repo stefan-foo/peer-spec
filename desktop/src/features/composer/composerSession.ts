@@ -102,8 +102,11 @@ export interface ComposerDeps {
   admitted?: (draftId: string, run: AgentRun) => void;
 }
 
-/** How long typing pauses before the draft is saved (the native composer's 200 ms). */
-export const autosaveMilliseconds = 200;
+/**
+ * How long typing must pause before the draft is saved; every change restarts the wait, so typing
+ * does not write on every keystroke. Leaving the composer and quitting save at once.
+ */
+export const autosaveMilliseconds = 1000;
 
 /**
  * Who a composer's draft belongs to: its specification, or its project for a project discussion.
@@ -516,7 +519,9 @@ export class ComposerSession {
 
   private scheduleSave(): void {
     this.patch({ unsaved: this.hasUnsaved() });
-    if (this.cancelAutosave !== null || !this.hasUnsaved()) return;
+    this.cancelAutosave?.();
+    this.cancelAutosave = null;
+    if (!this.hasUnsaved()) return;
     this.cancelAutosave = this.deps.later(() => {
       this.cancelAutosave = null;
       void this.save();
