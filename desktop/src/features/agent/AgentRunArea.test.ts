@@ -1,13 +1,14 @@
 // @vitest-environment happy-dom
 import { createElement as h } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { click, mount, query } from "../../components/mountForTest";
-import type { AgentRun, RunContainmentView } from "../../generated/bindings";
+import type { AgentRun, AgentRunInput, RunContainmentView } from "../../generated/bindings";
 import type { ComposerSession, ComposerSnapshot } from "../composer/composerSession";
 import { AgentRunArea } from "./AgentRunArea";
 
 const runAppCommand = vi.hoisted(() => vi.fn());
+const runInput = vi.hoisted(() => ({ input: null as AgentRunInput | null, failure: null }));
 vi.mock("../../app/appCommands", () => ({ runAppCommand }));
 
 const containment = vi.hoisted(
@@ -34,7 +35,7 @@ const containment = vi.hoisted(
 vi.mock("./useRunData", () => ({
   useRunContainment: () => ({ containment, failure: null }),
   useRunOutcome: () => ({ outcome: null }),
-  useRunInput: () => ({ input: null, failure: null }),
+  useRunInput: () => runInput,
 }));
 vi.mock("./QuestionSessions", () => ({ useQuestionSessions: () => ({ sessions: [], failure: null }) }));
 
@@ -63,7 +64,34 @@ const snapshot = {
   stopping: false,
 } as ComposerSnapshot;
 
+beforeEach(() => {
+  runInput.input = null;
+});
+
 describe("AgentRunArea details", () => {
+  it("groups Show activity with Instructions sent and Run details, even before a run is read", () => {
+    runInput.input = {
+      instructions: { text: "Instructions", bytes: 12 },
+      prompt: { text: "Prompt", bytes: 6 },
+      entries: [],
+      output_schema: { text: "{}", bytes: 2 },
+    };
+    const show = vi.fn();
+    const activityAction = h("button", { onClick: show }, "Show activity");
+    const props = { session: {} as ComposerSession, snapshot, readFailure: null, activityAction };
+    const view = mount(h(AgentRunArea, { ...props, run: { ...run, status: "Completed" } }));
+    const line = query(view.container, ".agent-run-line");
+    expect(
+      [...line.querySelectorAll("button")].map(
+        (button) => button.getAttribute("aria-label") ?? button.textContent,
+      ),
+    ).toEqual(["Show activity", "Instructions sent", "Run details"]);
+    click(query(line, "button"));
+    expect(show).toHaveBeenCalledOnce();
+    view.rerender(h(AgentRunArea, { ...props, run: null }));
+    expect(query(view.container, ".agent-run-line").textContent).toBe("Show activity");
+    view.unmount();
+  });
   it("opens containment from Run details, and a completed run states no status of its own", () => {
     const view = mount(
       h(AgentRunArea, {

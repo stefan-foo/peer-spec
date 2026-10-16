@@ -1,4 +1,4 @@
-import { type ReactElement, useLayoutEffect, useRef } from "react";
+import { type ReactElement, type ReactNode, useLayoutEffect, useRef } from "react";
 
 import { Button, Icon, InfoButton, InlineNotice } from "../../components";
 import type { AgentRun } from "../../generated/bindings";
@@ -38,6 +38,7 @@ export function AgentRunArea({
   snapshot,
   run,
   readFailure,
+  activityAction = null,
 }: {
   session: ComposerSession;
   snapshot: ComposerSnapshot;
@@ -45,6 +46,8 @@ export function AgentRunArea({
   run: AgentRun | null;
   /** Why the run could not be read. */
   readFailure: string | null;
+  /** The receipt's Show activity action, alongside the run's instructions and details. */
+  activityAction?: ReactNode;
 }): ReactElement | null {
   // In the specification's Single worker mode the worker's runs are shown by the activity, so a
   // personal run is shown only while it is active or has failed.
@@ -62,9 +65,37 @@ export function AgentRunArea({
   // A completed answer speaks for itself; its model is in Run details. A running turn is the transcript's
   // "Cooking…" line, so the composer adds no second indicator for it.
   const states = shown !== null && shown.status !== "Completed" && shown.status !== "Running";
+  const showRunLine = shown !== null && (active || showsRunLine(shown.status, weakest !== null));
 
-  const nothing = shown === null && readFailure === null && pending === null && stopFailure === null;
+  const nothing =
+    shown === null &&
+    readFailure === null &&
+    pending === null &&
+    stopFailure === null &&
+    activityAction === null;
   if (nothing) return null;
+
+  const line = (instructions: ReactNode) =>
+    (showRunLine || instructions !== null || activityAction !== null) && (
+      <div className="agent-run-line" data-active={active || undefined}>
+        {shown !== null && states && (
+          <>
+            {active && <span className="composer-progress" aria-hidden="true" />}
+            {/* A run of another discussion is another element, so a switch is not announced as a change. */}
+            <span key={shown.run_id} className="agent-run-status" role="status">
+              {statusLabel(shown.status)}
+            </span>
+            {!active && <span className="agent-run-model">{modelAndEffort(shown)}</span>}
+          </>
+        )}
+        <span className="agent-run-spacer" />
+        {activityAction}
+        {instructions}
+        {shown !== null && (
+          <InfoButton title="Run details" details={details} popoverClassName="agent-run-details-popover" />
+        )}
+      </div>
+    );
 
   return (
     <div className="agent-run-area">
@@ -73,34 +104,10 @@ export function AgentRunArea({
           {readFailure}
         </InlineNotice>
       )}
+      {/* The run's line also holds "Instructions sent", which opens below it. */}
+      {shown === null ? line(null) : <RunInput run={shown}>{line}</RunInput>}
       {shown !== null && (
         <>
-          {/* The run's line also holds "Instructions sent", which opens below it. */}
-          <RunInput run={shown}>
-            {(instructions) =>
-              (active || instructions !== null || showsRunLine(shown.status, weakest !== null)) && (
-                <div className="agent-run-line" data-active={active || undefined}>
-                  {states && (
-                    <>
-                      {active && <span className="composer-progress" aria-hidden="true" />}
-                      {/* A run of another discussion is another element, so a switch is not announced as a change. */}
-                      <span key={shown.run_id} className="agent-run-status" role="status">
-                        {statusLabel(shown.status)}
-                      </span>
-                      {!active && <span className="agent-run-model">{modelAndEffort(shown)}</span>}
-                    </>
-                  )}
-                  <span className="agent-run-spacer" />
-                  {instructions}
-                  <InfoButton
-                    title="Run details"
-                    details={details}
-                    popoverClassName="agent-run-details-popover"
-                  />
-                </div>
-              )
-            }
-          </RunInput>
           <WorkspaceResult run={shown} />
           {!active && shown.provisional_text !== "" && shown.status !== "Completed" && (
             <ProvisionalText text={shown.provisional_text} />

@@ -1,4 +1,4 @@
-//! Which agent changes wait for review even when auto-accept is on (SPEC-020 D9, Q2).
+//! Which agent changes wait for review even when auto-accept is on.
 //!
 //! Auto-accept applies a change without asking; a few kinds of change are too consequential for
 //! that. They stay `Pending` for a person to accept. Auto-accept records the reason with the
@@ -21,14 +21,14 @@ const LARGE_CHANGE_DIVISOR: u64 = 4;
 const LARGE_CHANGE_MINIMUM_LINES: u64 = 10;
 
 /// Why a change is held for review although auto-accept is on. The first rule that applies wins,
-/// in the order of the variants. Stored by its serialized name.
+/// in rule order. Stored by its serialized name; legacy reasons remain readable.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum HeldReason {
     /// A file is deleted or renamed.
     DeletesFile,
-    /// A design document is touched: `design.md`, or a file under the specification's `design/`
-    /// folder.
+    /// A design document was held by an earlier build. Retained for recorded proposal history;
+    /// new design changes follow the same rules as other documents.
     DesignDocument,
     /// At least a quarter of a document's lines, and at least ten lines, changed, or the
     /// comparison is too large to tell.
@@ -38,16 +38,9 @@ pub enum HeldReason {
 /// One file of a change as the held rule reads it. `before` and `after` name a modified file's
 /// two texts for the rule's reader; they are absent for an added or deleted file.
 struct ChangedFile<'a> {
-    pub relative_path: &'a str,
     pub kind: EntryKind,
     pub before: Option<&'a str>,
     pub after: Option<&'a str>,
-}
-
-/// Whether `relative_path` names a design document of a specification.
-fn is_design_document(relative_path: &str) -> bool {
-    let path = relative_path.to_ascii_lowercase();
-    path == "design.md" || path.starts_with("design/")
 }
 
 /// Whether a quarter of the lines of a modified document, and at least
@@ -74,12 +67,6 @@ fn held_reason(
     if files.iter().any(|file| file.kind == EntryKind::Deleted) {
         return Ok(Some(HeldReason::DeletesFile));
     }
-    if files
-        .iter()
-        .any(|file| is_design_document(file.relative_path))
-    {
-        return Ok(Some(HeldReason::DesignDocument));
-    }
     for file in files {
         if let (EntryKind::Modified, Some(before), Some(after)) =
             (file.kind, file.before, file.after)
@@ -101,7 +88,6 @@ pub(super) fn for_proposal(
         .entries
         .iter()
         .map(|entry| ChangedFile {
-            relative_path: &entry.relative_path,
             kind: entry.kind,
             before: entry.before_digest.as_deref(),
             after: entry.after_digest.as_deref(),

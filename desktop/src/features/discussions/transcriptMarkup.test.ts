@@ -394,7 +394,7 @@ describe("markers of messages to an agent (SPEC-018 §4.4)", () => {
     expect(shared.match(/discussion-replying/g)).toHaveLength(2);
   });
 
-  it("shows the running disclosure beside the agent's name where the answer will appear (SCN-370)", () => {
+  it("shows the running disclosure below the agent's name where the answer will appear (SCN-370)", () => {
     const steps = [
       {
         kind: "Command" as const,
@@ -410,22 +410,51 @@ describe("markers of messages to an agent (SPEC-018 §4.4)", () => {
     };
     const markup = transcriptMarkup([message({})], new Map(), new Map(), false, { working });
     expect(markup).toContain(
-      '<header><strong>Agent</strong><span class="discussion-message-meta discussion-work-toggle">',
+      '<header><strong>Agent</strong></header><div class="discussion-message-body"><div class="discussion-work is-running" id="work-run-1"><p class="discussion-work-summary">',
     );
     expect(markup).toContain(
-      '<span class="discussion-message-meta discussion-work-toggle"><span class="discussion-work-label">Cooking…</span> ' +
-        '<time class="discussion-work-clock" datetime="2026-10-05T10:00:00.000Z" aria-hidden="true"></time></span>',
+      '<span class="discussion-work-toggle"><span class="discussion-work-label">Cooking…</span> ' +
+        '<time class="discussion-work-clock" datetime="2026-10-05T10:00:00.000Z" aria-hidden="true"></time></span></p>',
     );
     expect(markup).toContain('<span class="visually-hidden" role="status">The agent is cooking</span>');
     expect(markup).toContain('<div class="discussion-work is-running" id="work-run-1">');
     expect(markup).toContain("cat a.md");
     expect(markup).toContain('<p class="discussion-work-interim">I’ll inspect &lt;the file&gt;.</p>');
-    expect(markup).not.toContain("discussion-work-summary");
+    expect(markup.match(/Cooking…/g)).toHaveLength(1);
     // No step has begun yet: the line has no clock to count from.
     const early = transcriptMarkup([message({})], new Map(), new Map(), false, {
       working: { runId: "run-1", work: workLineModel("Preparing", null, 0) },
     });
     expect(early).toContain("Cooking…");
     expect(early).not.toContain("discussion-work-clock");
+  });
+
+  it("keeps the active answer's model on the right and moves only the settled disclosure there", () => {
+    const steps = [
+      {
+        kind: "ReasoningSummary" as const,
+        label: "Thinking",
+        detail: "Checking the workspace.",
+        started_at: "2026-10-05T10:00:00.000Z",
+        ended_at: "2026-10-05T10:00:03.000Z",
+      },
+    ];
+    const answer = message({ id: "run", author: { Provider: { provider: "codex", model: "gpt" } } });
+    const render = (status: "Running" | "Completed") =>
+      transcriptMarkup([answer], new Map([["run", workLineModel(status, steps, Date.now())]]));
+    const active = render("Running");
+    expect(active).toContain(
+      '<strong>Agent</strong><span class="discussion-message-meta">gpt</span></header>',
+    );
+    expect(active).toContain(
+      '<div class="discussion-work is-running" id="work-run"><p class="discussion-work-summary">',
+    );
+    expect(active.match(/discussion-work-toggle/g)).toHaveLength(1);
+    const completed = render("Completed");
+    expect(completed).toContain(
+      '<strong>Agent</strong><span class="discussion-message-meta discussion-work-toggle">gpt · 3s</span></header>',
+    );
+    expect(completed).not.toContain("discussion-work-summary");
+    expect(completed).not.toContain("Cooking…");
   });
 });
