@@ -191,8 +191,8 @@ export async function run(app) {
   await window.screenshot("08-project-menu-light");
   await window.press("Escape");
   await appearance(window, "Dark");
-  // Let the composer's autosave (200 ms after typing pauses) reach the core before quitting.
-  await new Promise((resolve) => setTimeout(resolve, 1_000));
+  // Let the composer's autosave (1 s after typing pauses) reach the core before quitting.
+  await new Promise((resolve) => setTimeout(resolve, 2_000));
 
   await app.restart();
   ({ window } = app);
