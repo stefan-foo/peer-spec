@@ -114,7 +114,7 @@ export async function run(app) {
       `document.querySelector(${JSON.stringify(POINTED_COMPOSER)}) === null`,
     ),
   );
-  if ((await framePointerMode(window)) !== "ask")
+  if ((await framePointerMode(window)) !== "own_agent")
     throw new StepFailure("Cancelling the composer left pointer mode.");
   await window.press("Escape");
   await window.waitUntil(

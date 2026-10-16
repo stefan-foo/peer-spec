@@ -5,28 +5,53 @@ import type {
   SendUnavailableReason,
 } from "../../generated/bindings";
 import type { ComposerSnapshot } from "./composerSession";
-import { type ComposerRecipient, chatName } from "./recipient";
+import { type ComposerRecipient, chatName, recipientUnavailableText } from "./recipient";
 
 /**
  * What the composer tells the person about sending (`conversations-review.md` §6, §10). Whether a
  * send is possible, and why not, is the core's answer (`composer_state`); this file only words the
  * core's typed reasons, words the recipients and decides when the interface-local states (a post in
- * flight, an empty draft, another person's agent out of reach) hold Send back.
+ * flight, an empty draft) hold Send back.
  */
 
+/** The keys the placeholder names, as this platform spells them. */
+export interface PlaceholderKeys {
+  /** Steer now while the turn runs. */
+  steer: string;
+  /** Switch To between Chat and your agent. */
+  toggle: string;
+}
+
 /**
- * What the empty input says the next message does (SPEC-020 D1), in the words of To: "Message your
- * agent", "Message Anna's agent", "Message the discussion", "Write a note". While the discussion's
- * own turn runs, a message to your agent waits for it.
+ * What the empty input says the next message does (SPEC-020 D1), in the words of To, with the one
+ * key that matters now, on one short line that fits the narrow panel: "Message your agent · Enter
+ * to continue", "Message your agent · /ask answers only", "Message the discussion · Alt+1 for your
+ * agent", "Message Anna's agent", "Write a note".
+ * While the discussion's own turn runs, a message to your agent waits for it or steers it.
  */
-export function placeholderFor(snapshot: ComposerSnapshot, toName: string): string {
-  const { to, answerOnly, state } = snapshot;
+export function placeholderFor(
+  snapshot: ComposerSnapshot,
+  toName: string,
+  resume: boolean,
+  keys: PlaceholderKeys,
+): string {
+  const { to, state } = snapshot;
   switch (to.kind) {
     case "chat":
-      return state?.audience === "Shared" ? "Message the discussion" : "Write a note";
-    case "own_agent":
-      if (steersTurn(snapshot)) return "Add to the conversation; it waits for the current turn";
-      return answerOnly ? "Ask your agent; it answers only" : "Message your agent";
+      return state?.audience === "Shared"
+        ? `Message the discussion · ${keys.toggle} for your agent`
+        : "Write a note";
+    case "own_agent": {
+      if (steersTurn(snapshot)) return `Queue for your agent · ${keys.steer} to steer`;
+      // One key fits the narrow panel: Play's Enter wins over the `/ask` hint.
+      if (resume)
+        return answersOnly(snapshot)
+          ? "Ask your agent · Enter to continue"
+          : "Message your agent · Enter to continue";
+      return answersOnly(snapshot)
+        ? "Ask your agent · it answers only"
+        : "Message your agent · /ask answers only";
+    }
     case "person_agent":
       return `Message ${toName}`;
   }
@@ -77,8 +102,6 @@ export interface AdviceContext {
   snapshot: ComposerSnapshot;
   /** A model discovery is running; its result changes what the core advises. */
   discoveringModels: boolean;
-  /** Why the chosen person's agent cannot take a message now (REQ-128.5); `null` otherwise. */
-  recipientUnavailable: string | null;
 }
 
 /**
@@ -217,7 +240,7 @@ export function canSteerNow(
 const resumeHelp = "Continue conversation: your agent responds to what was written since";
 
 /** The advice for the composer as it is shown now. */
-export function sendAdvice({ snapshot, discoveringModels, recipientUnavailable }: AdviceContext): SendAdvice {
+export function sendAdvice({ snapshot, discoveringModels }: AdviceContext): SendAdvice {
   const { to, state, stateFailure, activeRunId, posting, submissionPending, loaded, draft, pendingAction } =
     snapshot;
   const hasText = snapshot.projection.text.trim() !== "";
@@ -239,9 +262,11 @@ export function sendAdvice({ snapshot, discoveringModels, recipientUnavailable }
     };
   }
   if (submissionPending) return { canSend: true, notice: null, help: helpFor(snapshot, null), resume: false };
-  // Another person's agent out of reach refuses the send with the reason (REQ-128.5).
-  if (recipientUnavailable !== null) {
-    return { canSend: false, notice: recipientUnavailable, help: recipientUnavailable, resume: false };
+  // Another person's agent out of reach refuses the send with the core's reason (REQ-128.5).
+  const unavailable = state?.to_unavailable ?? null;
+  if (unavailable !== null) {
+    const notice = recipientUnavailableText(unavailable);
+    return { canSend: false, notice, help: notice, resume: false };
   }
   if (to.kind !== "own_agent")
     return { canSend: true, notice: null, help: helpFor(snapshot, null), resume: false };
@@ -274,35 +299,4 @@ export function sendAdvice({ snapshot, discoveringModels, recipientUnavailable }
   const reason = blockingReason(snapshot, state);
   const notice = reason === null ? null : sendUnavailableMessage(reason);
   return { canSend: notice === null, notice, help: helpFor(snapshot, notice), resume: false };
-}
-
-/** One key hint under the empty field: the key as the platform spells it and what it does. */
-export interface KeyHint {
-  keys: string;
-  action: string;
-}
-
-/**
- * The few shortcuts that matter for the empty field now (D1), at most three: what Enter does (send,
- * Play, or queue behind the running turn with the steering key beside it), then `/ask` while To is
- * your agent, and Alt+1 to switch between Chat and your agent. A project discussion always goes to
- * your agent, so it has no Alt+1.
- */
-export function keyHints(
-  snapshot: ComposerSnapshot,
-  advice: SendAdvice,
-  keys: { steer: string; toggle: string },
-  inProject: boolean,
-): KeyHint[] {
-  const { to } = snapshot;
-  if (steersTurn(snapshot)) {
-    return [
-      { keys: "Enter", action: "queue for the next turn" },
-      { keys: keys.steer, action: "steer now" },
-    ];
-  }
-  const hints: KeyHint[] = [{ keys: "Enter", action: advice.resume ? "continue conversation" : "send" }];
-  if (to.kind === "own_agent" && !snapshot.answerOnly) hints.push({ keys: "/ask", action: "answer only" });
-  if (!inProject) hints.push({ keys: keys.toggle, action: to.kind === "chat" ? "to your agent" : "to chat" });
-  return hints;
 }

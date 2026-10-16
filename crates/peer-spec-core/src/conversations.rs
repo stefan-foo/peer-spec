@@ -23,7 +23,7 @@ pub use agent_requests::{
     AgentRequestCard, AgentRequestOutcome, AgentRequestState, AgentTalkOverride, AgentTalkPolicy,
     AgentTalkSettings, MessageAgentRequest,
 };
-pub(crate) use agent_requests::{upgrade_to_31, upgrade_to_32};
+pub(crate) use agent_requests::{discussion_people, upgrade_to_31, upgrade_to_32};
 pub use deletion::{DiscussionDeletionPreview, DraftDeletionPreview};
 pub(crate) use drafts::{TransientDraft, TransientInlineAnchor, append_to_reply};
 pub use inbox::{
@@ -32,8 +32,8 @@ pub use inbox::{
 };
 pub use marks::{SpecificationMark, SpecificationMarks};
 pub use preferences::{ComposerPreferences, ComposerRecipient};
-pub(crate) use snapshot::has_following_person_message;
 pub use snapshot::{ConversationSnapshot, MESSAGE_PAGE_SIZE, MessagePage};
+pub(crate) use snapshot::{has_following_person_message, person_message_after_own_agent_message};
 pub(crate) use summaries::preview_text;
 pub(crate) use summaries::publish_groups;
 

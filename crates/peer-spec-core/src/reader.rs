@@ -1,7 +1,7 @@
 //! Saved Markdown presentation. Source bytes remain authoritative; HTML never grants file authority.
 use crate::collaboration::identity::KeyPin;
 use crate::heading_anchor::{self, HeadingAnchor};
-use crate::peer_tokens::{PeerTokenKind, PeerTokenReader};
+use crate::peer_tokens::PeerTokenReader;
 use crate::platform::NameCase;
 use crate::renderer_protocol::{
     ASSET_ATTRIBUTE, ASSET_REVISION_ATTRIBUTE, ASSET_SPECIFICATION_ATTRIBUTE, CITATION_ATTRIBUTE,
@@ -73,9 +73,9 @@ fn render(source: &str, readers: Option<(&PeerTokenReader, &MessageReferences)>)
             && quoted == 0
             && let Some((tokens, references)) = readers
         {
-            if let Some((kind, pin)) = crate::peer_tokens::target(dest_url) {
+            if let Some(pin) = crate::peer_tokens::target(dest_url) {
                 replaced = Some("</span>");
-                return Event::Html(token_element(tokens, kind, &pin, &source[range]).into());
+                return Event::Html(token_element(tokens, &pin, &source[range]).into());
             }
             if let Some(target) = crate::spec_references::target(dest_url) {
                 let (element, closing) = reference_element(references, &target, &source[range]);
@@ -150,24 +150,15 @@ fn render(source: &str, readers: Option<(&PeerTokenReader, &MessageReferences)>)
 }
 
 /// The opening element of a token and its label for this reader; `link` is the token's source.
-fn token_element(
-    tokens: &PeerTokenReader,
-    kind: PeerTokenKind,
-    pin: &KeyPin,
-    link: &str,
-) -> String {
-    let shown = tokens.presentation(kind, pin, link_words(link));
+fn token_element(tokens: &PeerTokenReader, pin: &KeyPin, link: &str) -> String {
+    let shown = tokens.presentation(pin, link_words(link));
     let class = if shown.names_reader {
         "peer-token is-reader"
     } else {
         "peer-token"
     };
-    let kind = match kind {
-        PeerTokenKind::Agent => "agent",
-        PeerTokenKind::Person => "person",
-    };
     format!(
-        "<span class=\"{class}\" {PEER_TOKEN_ATTRIBUTE}=\"{kind}\" {PEER_TOKEN_PIN_ATTRIBUTE}=\"{pin}\">{}",
+        "<span class=\"{class}\" {PEER_TOKEN_ATTRIBUTE}=\"person\" {PEER_TOKEN_PIN_ATTRIBUTE}=\"{pin}\">{}",
         escape(&shown.label)
     )
 }

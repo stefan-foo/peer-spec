@@ -68,9 +68,9 @@ export async function requestEdit(
       draft_revision: saved.revision,
       submission_id: randomUUID(),
       content_digest: postDigest(body),
-      mode: "Post",
+      to: { kind: "chat" }, answer_only: false,
       choice: null,
-      refinement_id: null, request_for: null,
+      refinement_id: null,
     },
   });
   const runId = randomUUID();

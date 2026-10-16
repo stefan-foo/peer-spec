@@ -6,9 +6,16 @@
  * (`useCompletion`); the other sources are the box's own short lists, filtered by what was typed.
  * The list, its keyboard and its placement are the same for every source.
  */
-import type { AgentSkill, EncodedPeerToken, PersonRef, ReferenceCandidate } from "../../generated/bindings";
+import type {
+  AgentSkill,
+  EncodedPeerToken,
+  PersonAgent,
+  PersonRef,
+  ReferenceCandidate,
+} from "../../generated/bindings";
+import { personAgentLabel } from "../discussions/discussionModel";
 import { type AgentCommand, agentCommands } from "./agentAddressing";
-import { type AgentOwner, type ComposerRecipient, agentOf, agentUnavailable } from "./recipient";
+import { type ComposerRecipient, recipientUnavailableText } from "./recipient";
 import type { CompletionTrigger } from "./skillToken";
 
 /** One row of the list. */
@@ -77,10 +84,10 @@ export function itemPresentation(item: CompletionItem): {
       };
     case "otherAgent":
       return {
-        name: agentOf(item.person),
+        name: personAgentLabel(item.person),
         note: "",
-        description: `Send this to ${agentOf(item.person)}`,
-        title: item.unavailable ?? agentOf(item.person),
+        description: `Send this to ${personAgentLabel(item.person)}`,
+        title: item.unavailable ?? personAgentLabel(item.person),
         unavailable: item.unavailable,
       };
     case "person":
@@ -147,7 +154,7 @@ export interface AddressablePerson {
  */
 export function addressingSource(
   people: ReadonlyArray<AddressablePerson>,
-  owners: ReadonlyArray<AgentOwner>,
+  agents: ReadonlyArray<PersonAgent>,
   to: ComposerRecipient,
 ): LocalCompletionSource {
   return {
@@ -156,16 +163,19 @@ export function addressingSource(
       ...(to.kind === "own_agent" || !(matches("agent", query) || matches("your agent", query))
         ? []
         : [{ kind: "agent" } as const]),
-      ...owners
+      ...agents
         .filter(
           ({ person }) =>
-            !person.is_self &&
             !(to.kind === "person_agent" && to.person_id === person.id) &&
-            matches(agentOf(person), query),
+            matches(personAgentLabel(person), query),
         )
         .map(
-          (owner) =>
-            ({ kind: "otherAgent", person: owner.person, unavailable: agentUnavailable(owner) }) as const,
+          ({ person, unavailable }) =>
+            ({
+              kind: "otherAgent",
+              person,
+              unavailable: unavailable === null ? null : recipientUnavailableText(unavailable),
+            }) as const,
         ),
       ...people
         .filter(({ person }) => !person.is_self && matches(person.label, query))

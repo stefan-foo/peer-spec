@@ -222,13 +222,6 @@ export type AgentRequestCard =
 /**  The owner approved it, but the run ended without an answer. */
 "Unfinished";
 
-/**  Whose agent a posted message asks, and how. */
-export type AgentRequestFor = {
-	/**  The agent's owner (`PersonRef::id`), another person. */
-	person_id: string,
-	action: AddressedAction,
-};
-
 /**  What approving a request did. */
 export type AgentRequestReceipt = 
 /**  The agent took the message: a turn started, or an edit was queued. */
@@ -800,10 +793,26 @@ export type ComposerSelection = {
 /**  The composer of one discussion: its next submission and whether it can be sent. */
 export type ComposerState = {
 	/**
-	 *  Who the next message goes to (the persisted To choice), which the answers below assume.
-	 *  Only your own agent runs here: Chat and another person's agent post without a run.
+	 *  Who the next message goes to, which the answers below assume: the persisted To choice,
+	 *  or your agent when an empty composer's To cannot take a message (`to_notice`). Only your
+	 *  own agent runs here: Chat and another person's agent post without a run.
 	 */
 	to: ComposerRecipient,
+	/**  Why the persisted To (another person's agent) was answered with your agent (D10). */
+	to_notice: RecipientUnavailable | null,
+	/**  Why To cannot take the written message now; Send is refused with it (REQ-128.5). */
+	to_unavailable: RecipientUnavailable | null,
+	/**
+	 *  Every other person's agent the To menu and `@` offer in a shared discussion: the people
+	 *  who wrote in it and a joined specification's members, each once.
+	 */
+	agents: PersonAgent[],
+	/**
+	 *  With To on your agent in a shared discussion, the newest message another person wrote
+	 *  after your last message to your agent (SCN-393): the composer offers "Switch to Chat"
+	 *  until you send to your agent again.
+	 */
+	switch_to_chat_offer: string | null,
 	/**
 	 *  What the editing mode is called and does: "Agent" in Parallel and Sequential specifications,
 	 *  "Submit work" when the selected mode is Single worker.
@@ -1566,7 +1575,6 @@ export type EditingOptions = {
 export type EncodedPeerToken = {
 	source: string,
 	label: string,
-	kind: PeerTokenKind,
 	/**  The key pin the token carries (lowercase hex). */
 	pin: string,
 };
@@ -1707,7 +1715,11 @@ export type FollowUpRequest = {
 	draft_revision: number,
 	submission_id: string,
 	content_digest: string,
-	mode: FollowUpMode,
+	/**
+	 *  `/ask`: the message asks for an answer, never a change. Where the discussion offers no
+	 *  edits it asks for an answer too (the core decides the follow-up's [`FollowUpMode`]).
+	 */
+	answer_only: boolean,
 	choice: AgentChoice | null,
 	/**
 	 *  Steer now: hand the text to the discussion's running turn at once (SPEC-016 DD-13a)
@@ -2106,7 +2118,6 @@ export type LimitsState =
  *  complete Markdown link.
  */
 export type LocatedPeerToken = {
-	kind: PeerTokenKind,
 	/**  The key pin the token carries (lowercase hex). */
 	pin: string,
 	label: string,
@@ -2396,13 +2407,6 @@ export type PeerPublication = {
 	operation: string,
 };
 
-/**  What a token names. */
-export type PeerTokenKind = 
-/**  The agent of the person whose pin the token carries. */
-"agent" | 
-/**  The person whose pin the token carries; it notifies them and runs nothing. */
-"person";
-
 /**  How many people are asking to join one hosted specification ([`Workbench::pending_join_counts`]). */
 export type PendingJoinCount = {
 	specification_id: string,
@@ -2424,6 +2428,13 @@ export type PersonActivity = {
 	elapsed_ms: number,
 	/**  The agent waits for its owner's answer (Q4). */
 	waiting_for_owner: boolean,
+};
+
+/**  Another person's agent the composer can offer, with why it cannot take a message now. */
+export type PersonAgent = {
+	/**  The agent's owner. */
+	person: PersonRef,
+	unavailable: RecipientUnavailable | null,
 };
 
 /**  One person's code context in a shared specification. */
@@ -3012,6 +3023,23 @@ export type ReasoningVisibilityToggle = {
 	shown: boolean,
 	can_toggle: boolean,
 };
+
+/**
+ *  Why another person's agent cannot take a message now (SPEC-020 REQ-128.5): the composer's
+ *  To is refused or moved with it, and the To menu lists the agent disabled with it. Interfaces
+ *  word each reason; the person is named where the reason is about them.
+ */
+export type RecipientUnavailable = 
+/**  The person is not one of this discussion's people, or only you read it. */
+"NotInDiscussion" | 
+/**  The owner is not present now. */
+({ Offline: {
+	person: PersonRef,
+} }) & { NotIntroduced?: never } | 
+/**  The owner has not brought their agent into this discussion (SPEC-018 REQ-115.1). */
+({ NotIntroduced: {
+	person: PersonRef,
+} }) & { Offline?: never };
 
 /**
  *  A confirmed action that resolves a blocker. Source operations take
@@ -3794,15 +3822,6 @@ export type SubmitAction = "None" | ({ TurnStarted: {
 	position: number,
 } }) & { Queued?: never; StartedNewTurn?: never; Steered?: never; TurnStarted?: never };
 
-/**  What a submission does after posting. */
-export type SubmitMode = 
-/**  Post the message only. */
-"Post" | 
-/**  Ask the agent (answer only); never queued. */
-"Ask" | 
-/**  Request edits under the specification's effective editing mode. */
-"Agent";
-
 /**  The durable outcome of one submission, returned again for an identical retry. */
 export type SubmitReceipt = {
 	submission_id: string,
@@ -3814,7 +3833,12 @@ export type SubmitReceipt = {
 };
 
 /**
- *  One submission of a saved draft revision; see the module documentation.
+ *  One submission of a saved draft revision; see the module documentation. The message goes to
+ *  `to` (the composer's To) and the core derives what it does: Chat posts only; your own agent
+ *  takes an Answer turn when `answer_only` or where the discussion offers no edits
+ *  (`agent_mode_unavailable`), else a Request edit turn under the specification's editing mode;
+ *  another person's agent gets a post marked as a request for it (SPEC-018 REQ-115.2), with
+ *  the same action, and nothing runs on this device.
  * 
  *  On the interface wire every field is required and unknown fields are refused; `null` is how an
  *  interface says none (see `crate::wire`).
@@ -3824,17 +3848,13 @@ export type SubmitRequest = {
 	draft_revision: number,
 	submission_id: string,
 	content_digest: string,
-	mode: SubmitMode,
-	/**  The provider choice of a started or queued turn; refused for `Post`. */
+	to: ComposerRecipient,
+	/**  `/ask`: the message asks for an answer, never a change (SPEC-020 D2). */
+	answer_only: boolean,
+	/**  The provider choice of a started or queued turn; refused unless `to` is your own agent. */
 	choice: AgentChoice | null,
-	/**  The proposal an `Agent` submission refines; refused for other modes. */
+	/**  The proposal an editing request refines; refused for any other submission. */
 	refinement_id: string | null,
-	/**
-	 *  A `Post` sent to another person's agent (SPEC-018 REQ-115.2): the message is posted and
-	 *  marked for that agent, and nothing runs on this device. Refused for other modes, for
-	 *  your own person and where that agent is not introduced (REQ-115.1).
-	 */
-	request_for: AgentRequestFor | null,
 };
 
 /**  A local project whose repository is the one the host shares (D16), suggested for linking. */

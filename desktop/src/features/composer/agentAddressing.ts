@@ -79,7 +79,7 @@ export function choosePerson(
   end: number,
   token: EncodedPeerToken,
 ): Addressed {
-  const insertion = insertionForPeer(token, false);
+  const insertion = insertionForPeer(token);
   const spaced = /^\s/u.test(state.projection.text.slice(end, end + 1));
   const text = spaced ? insertion.text.trimEnd() : insertion.text;
   return {

@@ -18,10 +18,10 @@ fn ask(app: &Workbench, chat: &str) -> AgentRun {
             draft_revision: draft.revision,
             submission_id: uuid::Uuid::new_v4().to_string(),
             content_digest: crate::files::digest(draft.body.as_bytes()),
-            mode: crate::agent::SubmitMode::Ask,
+            to: crate::conversations::ComposerRecipient::OwnAgent,
+            answer_only: true,
             choice: None,
             refinement_id: None,
-            request_for: None,
         })
         .unwrap();
     let crate::agent::SubmitAction::Queued { job_id, .. } = receipt.action else {

@@ -8,10 +8,10 @@
 import type { ComposerRecipient, RenderedSelection } from "../../generated/bindings";
 
 /**
- * The pointer modes (SPEC-020 D3): C opens the composer to Chat (`comment`), A to your agent
- * (`ask`). The names are the renderer protocol's.
+ * The pointer modes (SPEC-020 D3): C opens the composer to Chat, A to your agent. A mode is the
+ * kind of the composer's To it opens with, as the renderer protocol names it.
  */
-export type PointerMode = "comment" | "ask";
+export type PointerMode = Extract<ComposerRecipient["kind"], "chat" | "own_agent">;
 
 /** What a target is: a word, a dragged or keyed selection, the smallest element, or a whole diagram. */
 export type CommentTargetKind = "word" | "selection" | "element" | "diagram";
@@ -50,15 +50,10 @@ export const pointerModeChoices: ReadonlyArray<{
   label: string;
   action: string;
 }> = [
-  { mode: "comment", key: "C", label: "Chat", action: "Discuss with the people here" },
-  { mode: "ask", key: "A", label: "Your agent", action: "Ask your agent" },
+  { mode: "chat", key: "C", label: "Chat", action: "Discuss with the people here" },
+  { mode: "own_agent", key: "A", label: "Your agent", action: "Ask your agent" },
 ];
 const targetKinds: readonly CommentTargetKind[] = ["word", "selection", "element", "diagram"];
-
-/** Who the composer a pointer mode opens sends to. */
-export function recipientOf(mode: PointerMode): ComposerRecipient {
-  return mode === "comment" ? { kind: "chat" } : { kind: "own_agent" };
-}
 
 /** The pointer mode a key chooses (C or A, either case), or `null` for any other key. */
 export function pointerModeOfKey(key: string): PointerMode | null {

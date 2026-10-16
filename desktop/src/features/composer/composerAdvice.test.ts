@@ -5,7 +5,6 @@ import type { ComposerSnapshot } from "./composerSession";
 import {
   canResumeConversation,
   canSteerNow,
-  keyHints,
   placeholderFor,
   resumeIntent,
   sendAdvice,
@@ -37,6 +36,10 @@ const readyState: ComposerState = {
   offers_visibility_choice: false,
   audience: "Solo",
   turn_run_id: null,
+  to_notice: null,
+  to_unavailable: null,
+  agents: [],
+  switch_to_chat_offer: null,
 };
 
 /** The core's answer while the discussion's own turn `r1` runs. */
@@ -57,7 +60,7 @@ function snapshot(overrides: Partial<ComposerSnapshot>): ComposerSnapshot {
     to: ownAgent,
     answerOnly: false,
     toNotice: null,
-    introducedAgents: [],
+    agents: [],
     model: null,
     state: readyState,
     stateFailure: null,
@@ -99,11 +102,8 @@ const comment: Message = {
 const anna = { kind: "person_agent", person_id: "anna" } as const;
 const empty = { projection: { text: "", mentions: [] } };
 
-const advise = (
-  overrides: Partial<ComposerSnapshot>,
-  discoveringModels = false,
-  recipientUnavailable: string | null = null,
-) => sendAdvice({ snapshot: snapshot(overrides), discoveringModels, recipientUnavailable });
+const advise = (overrides: Partial<ComposerSnapshot>, discoveringModels = false) =>
+  sendAdvice({ snapshot: snapshot(overrides), discoveringModels });
 
 /** Whether the composer offers Steer now for `overrides`, with the core's reason when the turn takes no messages. */
 const steerable = (overrides: Partial<ComposerSnapshot>, steerUnavailable: string | null = null) =>
@@ -116,8 +116,10 @@ describe("sendAdvice", () => {
     expect(advise({ to: chat, state: null })).toMatchObject({ canSend: true });
   });
 
-  it("refuses a message for another person's agent out of reach, with the reason", () => {
-    expect(advise({ to: anna }, false, "Anna is offline")).toMatchObject({
+  it("refuses a message for another person's agent out of reach, with the core's reason", () => {
+    const person = { id: "anna", label: "Anna", is_self: false, pin: "a".repeat(64) };
+    const offline = { ...readyState, to: anna, to_unavailable: { Offline: { person } } };
+    expect(advise({ to: anna, state: offline })).toMatchObject({
       canSend: false,
       notice: "Anna is offline",
     });
@@ -258,38 +260,20 @@ describe("wording", () => {
     );
   });
 
-  it("says in the empty field what the next message does", () => {
-    expect(placeholderFor(snapshot({}), "Your agent")).toBe("Message your agent");
-    expect(placeholderFor(snapshot({ to: anna }), "Anna's agent")).toBe("Message Anna's agent");
-    expect(placeholderFor(snapshot({ to: chat }), "Note")).toBe("Write a note");
-    const shared = { ...readyState, audience: "Shared" } as const;
-    expect(placeholderFor(snapshot({ to: chat, state: shared }), "Chat")).toBe("Message the discussion");
-    expect(placeholderFor(snapshot({ activeRunId: "r1", state: duringTurn }), "Your agent")).toContain(
-      "waits for the current turn",
-    );
-  });
-
-  it("hints at most three keys for the state, and no Alt+1 in a project discussion", () => {
+  it("says in the empty field what the next message does, with the key that matters now", () => {
     const keys = { steer: "Ctrl+Enter", toggle: "Alt+1" };
-    expect(keyHints(snapshot(empty), advise(empty), keys, false)).toEqual([
-      { keys: "Enter", action: "send" },
-      { keys: "/ask", action: "answer only" },
-      { keys: "Alt+1", action: "to chat" },
-    ]);
-    const toChat = { ...empty, to: chat };
-    expect(keyHints(snapshot(toChat), advise(toChat), keys, false)).toEqual([
-      { keys: "Enter", action: "send" },
-      { keys: "Alt+1", action: "to your agent" },
-    ]);
-    const running = { ...empty, activeRunId: "r1", state: duringTurn };
-    expect(keyHints(snapshot(running), advise(running), keys, false)).toEqual([
-      { keys: "Enter", action: "queue for the next turn" },
-      { keys: "Ctrl+Enter", action: "steer now" },
-    ]);
-    const play = { ...empty, latestHuman: comment };
-    expect(keyHints(snapshot(play), advise(play), keys, true)).toEqual([
-      { keys: "Enter", action: "continue conversation" },
-      { keys: "/ask", action: "answer only" },
-    ]);
+    const say = (overrides: Partial<ComposerSnapshot>, toName: string, resume = false) =>
+      placeholderFor(snapshot(overrides), toName, resume, keys);
+    expect(say({}, "Your agent")).toBe("Message your agent · /ask answers only");
+    expect(say({}, "Your agent", true)).toBe("Message your agent · Enter to continue");
+    expect(say({ answerOnly: true }, "Your agent", true)).toBe("Ask your agent · Enter to continue");
+    expect(say({ answerOnly: true }, "Your agent")).toBe("Ask your agent · it answers only");
+    expect(say({ to: anna }, "Anna's agent")).toBe("Message Anna's agent");
+    expect(say({ to: chat }, "Note")).toBe("Write a note");
+    const shared = { ...readyState, audience: "Shared" } as const;
+    expect(say({ to: chat, state: shared }, "Chat")).toBe("Message the discussion · Alt+1 for your agent");
+    expect(say({ activeRunId: "r1", state: duringTurn }, "Your agent")).toBe(
+      "Queue for your agent · Ctrl+Enter to steer",
+    );
   });
 });

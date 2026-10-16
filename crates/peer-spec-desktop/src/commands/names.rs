@@ -128,7 +128,6 @@ pub const COMMANDS: &[&str] = &[
     "save_draft",
     "save_composer_preferences",
     "set_draft_visibility",
-    "composer_state",
     "composer_state_for_draft",
     "submit_and_act",
     "submission_receipt",

@@ -64,11 +64,27 @@ export async function run(app) {
   await startDiscussion(window);
   await expectRecipient(window, "own_agent");
   await expectNoOldControls(window);
-  if ((await placeholder(window)) !== "Message your agent") {
-    throw new StepFailure(`The empty field reads ${JSON.stringify(await placeholder(window))}; expected "Message your agent".`);
+  // The placeholder says what the next message does and the key that matters; there is no hint row.
+  const agentPlaceholder = "Message your agent · /ask answers only";
+  if ((await placeholder(window)) !== agentPlaceholder) {
+    throw new StepFailure(`The empty field reads ${JSON.stringify(await placeholder(window))}; expected ${JSON.stringify(agentPlaceholder)}.`);
   }
-  const hints = await window.evaluate(`document.querySelector(${JSON.stringify(`${PANEL_THREAD} .composer-key-hints`)})?.innerText ?? ""`);
-  if (!/Enter/.test(hints) || !hints.includes("/ask")) throw new StepFailure(`The key hints read ${JSON.stringify(hints)}; expected Enter and /ask.`);
+  const fitsOneLine = await window.evaluate(`(() => {
+    const field = document.querySelector(${JSON.stringify(FIELD)});
+    const probe = document.createElement("span");
+    probe.style.cssText = "position:absolute;visibility:hidden;white-space:nowrap;font:" + getComputedStyle(field).font;
+    probe.textContent = field.placeholder;
+    document.body.append(probe);
+    const style = getComputedStyle(field);
+    const room = field.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    const fits = probe.getBoundingClientRect().width <= room;
+    probe.remove();
+    return fits;
+  })()`);
+  if (!fitsOneLine) throw new StepFailure("The placeholder does not fit on one line of the field.");
+  if (await window.evaluate(`document.querySelector(${JSON.stringify(`${PANEL_THREAD} .composer-key-hints`)}) !== null`)) {
+    throw new StepFailure("The composer shows a key hint row.");
+  }
   await window.screenshot("01-to-your-agent");
 
   // The To menu, open (a private discussion lists Your agent and the note choice).

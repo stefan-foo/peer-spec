@@ -34,7 +34,7 @@ use peer_spec_core::conversations::{
     DiscussionInboxCursor, DiscussionInboxFilter, DiscussionInboxPage, DiscussionOwner,
 };
 use peer_spec_core::discussions::{DiscussionAnchor, SpecificationDiscussionAnchor};
-use peer_spec_core::peer_tokens::{EncodedPeerToken, LocatedPeerToken, PeerTokenKind};
+use peer_spec_core::peer_tokens::{EncodedPeerToken, LocatedPeerToken};
 use peer_spec_core::preferences::{
     AgentEditPreferences, DocumentReading, InlineChatDefaults, ModelDefault, ModelPickerState,
     ModelVisibility, PresentationPreferences, ReadingHistory,
@@ -186,7 +186,6 @@ fn types() -> Types {
         .register::<LocatedSkillMention>()
         .register::<LocatedPeerToken>()
         .register::<EncodedPeerToken>()
-        .register::<PeerTokenKind>()
         .register::<LocatedSpecReference>()
         .register::<ReferenceCandidate>()
         .register::<SpecReferenceKind>()

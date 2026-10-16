@@ -22,7 +22,6 @@ const mina: PersonRef = { id: "p-mina", label: "Mina", is_self: false, pin: "c".
 const janaToken: EncodedPeerToken = {
   source: `[@Jana](peer-person:${janaPin})`,
   label: "@Jana",
-  kind: "person",
   pin: janaPin,
 };
 const plain = (text: string): Projection => ({ text, mentions: [] });
@@ -37,8 +36,8 @@ function type(state: Addressed, text: string): Addressed {
 describe("the @ list (SCN-363)", () => {
   const janaRow = { kind: "person", person: jana, token: janaToken };
   const owners = [
-    { person: jana, introduced: true, offline: false },
-    { person: mina, introduced: false, offline: false },
+    { person: jana, unavailable: null },
+    { person: mina, unavailable: { NotIntroduced: { person: mina } } },
   ];
 
   it("lists your agent, the other people's agents with why one is out of reach, then the people", () => {
@@ -50,9 +49,11 @@ describe("the @ list (SCN-363)", () => {
       janaRow,
     ]);
     expect(source.items("ja")).toEqual([{ kind: "otherAgent", person: jana, unavailable: null }, janaRow]);
-    const [, offline] = addressingSource([], [{ person: jana, introduced: true, offline: true }], chat).items(
-      "",
-    );
+    const [, offline] = addressingSource(
+      [],
+      [{ person: jana, unavailable: { Offline: { person: jana } } }],
+      chat,
+    ).items("");
     if (offline === undefined) throw new Error("Jana's agent is not offered");
     expect(itemPresentation(offline).unavailable).toBe("Jana is offline");
   });
