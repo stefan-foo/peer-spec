@@ -58,6 +58,17 @@ Evidence for each task goes in `evidence/`. Do not edit frozen specifications. D
   fake-claude: 31/31), `-p peer-spec-desktop --lib` (47), desktop typecheck, lint, vitest 463/463. Not yet run:
   Tauri build and e2e (T7 updates the scenarios that use the old tag bar, Ask/Edit and in-document marks), macOS.
 
+- **T4 — done 2026-10-16.** Reader-relative labels ("to your agent", "to ‹Name›'s agent"); agent answers record
+  `messages.replies_to` (added in the same schema 33 upgrade, shared both ways in `MessagePostedBody` /
+  `PostMessageInput`) and show "Replying to ‹name›"/"Replying to you" in shared discussions; one request card under the
+  question (`AgentRequestCard.tsx`): owner sees Decline and a split Approve with "Always allow ‹person›" (sets the
+  per-person override), others see "Requires ‹Owner›'s approval", "Cooking…" (with the owner's checkout when it
+  differs) or "Declined"; agent context rule (D6, Q3) in `capture_messages`. Validation: `pwsh
+  scripts/test-core.ps1 -p peer-spec-core --lib -- conversations:: agent:: collaboration:: storage wire::
+  renderer_protocol review::` (938), `--test baseline_store` (6), `-p peer-spec-desktop --lib` (47), desktop
+  typecheck, lint, vitest discussions/composer/collaboration/review (365). Known gap: a requester is not told when an
+  approved run fails (card stays on "Cooking…"). Not run: Tauri build, e2e, macOS.
+
 ## Verify before editing — answers
 
 | # | Answer |

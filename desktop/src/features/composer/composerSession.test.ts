@@ -56,6 +56,7 @@ const comment = {
   sync: "Committed",
   addressed: null,
   agent_request: null,
+  replies_to: null,
   recorded_at: "2026-10-06T10:00:00Z",
 } satisfies Message;
 

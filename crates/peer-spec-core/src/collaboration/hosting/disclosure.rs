@@ -265,14 +265,16 @@ fn disclose_messages(
     conversation: WireUuid,
 ) -> Result<(), WorkbenchError> {
     let connection = log.connection();
-    let messages: Vec<(String, i64)> = connection
+    let messages: Vec<(String, i64, Option<String>)> = connection
         .prepare(
-            "SELECT id,version FROM messages WHERE conversation_id=?1 AND sync='committed'
+            "SELECT id,version,replies_to FROM messages WHERE conversation_id=?1 AND sync='committed'
              ORDER BY ordinal",
         )?
-        .query_map([conversation_id], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .query_map([conversation_id], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })?
         .collect::<Result<_, _>>()?;
-    for (id, version) in messages {
+    for (id, version, replies_to) in messages {
         let Some(message) = wire_id(&id) else {
             continue;
         };
@@ -304,6 +306,8 @@ fn disclose_messages(
                         message,
                         body,
                         agent,
+                        // Message identities are UUIDs, as `wire_id` above requires.
+                        replies_to: replies_to.as_deref().and_then(wire_id),
                     },
                 )?;
             } else {

@@ -284,6 +284,7 @@ fn stale_or_nonhuman_action_triggers_refuse_admission_without_a_run_or_capture()
         &agent_message_id,
         "A fixture agent message",
         "codex:fixture",
+        &human.id,
     )
     .unwrap();
     let unknown = uuid::Uuid::new_v4().to_string();
@@ -488,6 +489,7 @@ fn latest_human_trigger_is_independent_of_transcript_pages_and_agent_replies() {
         &uuid::Uuid::new_v4().to_string(),
         "Newest fixture agent answer",
         "codex:fixture",
+        &newest,
     )
     .unwrap();
     assert!(matches!(

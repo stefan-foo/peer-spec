@@ -489,7 +489,11 @@ impl FrozenInput {
                     "Queued session lost its admitted triggering message version.".into(),
                 )
             })?;
-        let mut messages = capture_messages(&state.store.connection, &conversation.id)?;
+        let mut messages = capture_messages(
+            &state.store.connection,
+            &conversation.id,
+            &self.manifest.action.trigger_message_id,
+        )?;
         if !messages
             .iter()
             .any(|m| m.id == trigger.id && m.version == trigger.version)
@@ -680,19 +684,29 @@ pub(super) fn identity(
 }
 
 /// Reads exact posted versions with their person under existing bounded capture limits.
+///
+/// The agent reads only what its owner allows (SPEC-020 D6, Q3, REQ-130.3): every agent answer,
+/// the owner's own messages, the messages of people allowed to ask it (their "Talk to my agent
+/// without asking" override, else the device's "Let others talk to my agent") and the messages of
+/// the author of `trigger_message_id`, whose request the owner approved for this turn.
 fn capture_messages(
     connection: &rusqlite::Connection,
     conversation_id: &str,
+    trigger_message_id: &str,
 ) -> Result<Vec<CapturedMessage>, WorkbenchError> {
     let mut query = connection.prepare(
         "SELECT m.id,m.version,v.actor,v.body,p.is_self,p.label FROM messages m
          JOIN message_versions v ON v.message_id=m.id AND v.version=m.version
          JOIN people p ON p.id=v.person_id
-         WHERE m.conversation_id=?1 ORDER BY m.ordinal",
+         WHERE m.conversation_id=?1
+           AND (v.actor<>'local-human' OR p.is_self
+                OR v.person_id=(SELECT person_id FROM messages WHERE id=?2)
+                OR COALESCE(p.agent_talk,(SELECT policy FROM agent_talk_settings WHERE id=1))='without_asking')
+         ORDER BY m.ordinal",
     )?;
     let mut messages = Vec::new();
     let mut total = 0usize;
-    for item in query.query_map([conversation_id], |row| {
+    for item in query.query_map([conversation_id, trigger_message_id], |row| {
         Ok(CapturedMessage {
             id: row.get(0)?,
             version: row.get(1)?,
@@ -930,8 +944,8 @@ pub(super) fn freeze_prepared(
             .map(|id| crate::review::capture_refinement(&state.store, conversation_id, id))
             .transpose()?
     };
-    let messages = capture_messages(&state.store.connection, conversation_id)?;
     let (intent, trigger_id) = action_request;
+    let messages = capture_messages(&state.store.connection, conversation_id, trigger_id)?;
     let trigger = messages
         .iter()
         .find(|message| message.id == trigger_id && message.actor == "local-human")
@@ -2656,5 +2670,84 @@ Later.
         let (changed, text) = turn(true, Some(&digest));
         assert_ne!(changed, digest);
         assert!(text.contains("Changed rules."), "{text}");
+    }
+
+    /// SPEC-020 D6, Q3 (REQ-130.3): the agent reads its owner's messages, every agent answer, the
+    /// messages of people allowed to ask it and those of the person whose request it answers,
+    /// never the messages of anyone else.
+    #[test]
+    fn the_agent_reads_only_the_messages_its_owner_allows() {
+        use crate::collaboration::identity::KeyPin;
+        use crate::conversations::shared::{PostedMessage, post_shared_message};
+        use crate::conversations::{Actor, MessageSync};
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let state = app.writer().unwrap();
+        let connection = &state.store.connection;
+        let person = |byte: u8, name: &str| {
+            crate::people::upsert_remote(connection, &KeyPin::from([byte; 32]), name).unwrap()
+        };
+        let (ana, bo, cy) = (person(3, "Ana"), person(4, "Bo"), person(5, "Cy"));
+        connection
+            .execute(
+                "UPDATE people SET agent_talk='without_asking' WHERE id=?1",
+                [bo.as_str()],
+            )
+            .unwrap();
+        let post = |body: &str, author: Actor, who: &crate::people::PersonId| {
+            let id = uuid::Uuid::new_v4().to_string();
+            post_shared_message(
+                connection,
+                &PostedMessage {
+                    conversation_id: fixture.conversation_id.clone(),
+                    message_id: id.clone(),
+                    body: body.into(),
+                    author,
+                    person: who.clone(),
+                    recorded_at_ms: 1_700_000_000_000,
+                    sync: MessageSync::Committed,
+                    replies_to: None,
+                },
+            )
+            .unwrap();
+            id
+        };
+        let own = crate::conversations::newest_message_id(connection, &fixture.conversation_id);
+        let from_ana = post("Ana thinks aloud", Actor::LocalHuman, &ana);
+        let ana_agent = post(
+            "Ana's agent answers",
+            Actor::Provider {
+                provider: "codex".into(),
+                model: "gpt-test".into(),
+            },
+            &ana,
+        );
+        let from_bo = post("Bo may ask", Actor::LocalHuman, &bo);
+        let earlier_cy = post("Cy's context", Actor::LocalHuman, &cy);
+        let request = post("Cy asks your agent", Actor::LocalHuman, &cy);
+        let read = |trigger: &str| -> Vec<String> {
+            capture_messages(connection, &fixture.conversation_id, trigger)
+                .unwrap()
+                .into_iter()
+                .map(|message| message.id)
+                .collect()
+        };
+        let ids = |ids: &[&String]| -> Vec<String> { ids.iter().map(|id| (*id).clone()).collect() };
+        assert_eq!(
+            read(&request),
+            ids(&[&own, &ana_agent, &from_bo, &earlier_cy, &request])
+        );
+        assert_eq!(read(&own), ids(&[&own, &ana_agent, &from_bo]));
+        // "Without asking" for everyone lets the agent read everyone but a person set to ask.
+        connection
+            .execute_batch(
+                "UPDATE agent_talk_settings SET policy='without_asking';
+                 UPDATE people SET agent_talk='ask_each_time' WHERE label='Bo';",
+            )
+            .unwrap();
+        assert_eq!(
+            read(&own),
+            ids(&[&own, &from_ana, &ana_agent, &earlier_cy, &request])
+        );
     }
 }

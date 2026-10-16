@@ -100,8 +100,11 @@ export interface MenuButtonProps {
   onOpenChange: (open: boolean) => void;
   /** The button stays out of the tab order when the menu belongs to a focusable row. */
   excludeFromTabOrder?: boolean;
-  /** The button style: borderless in rows and headers (default), toolbar in the title bar. */
-  variant?: Extract<ButtonVariant, "borderless" | "toolbar">;
+  /**
+   * The button style: borderless in rows and headers (default), toolbar in the title bar, prominent
+   * as the menu half of a split default action.
+   */
+  variant?: Extract<ButtonVariant, "borderless" | "toolbar" | "prominent">;
   size?: ControlSize;
   disabled?: boolean;
   /** Which edge of the button the menu lines up with. */

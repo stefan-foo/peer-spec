@@ -2161,6 +2161,11 @@ export type Message = {
 	 *  stands (SPEC-018 REQ-115.3, .7); `None` otherwise.
 	 */
 	agent_request: MessageAgentRequest | null,
+	/**
+	 *  The message an agent answer replies to: the message that started its turn (SPEC-020
+	 *  D11). `None` for a person's message.
+	 */
+	replies_to: string | null,
 	recorded_at: string,
 };
 

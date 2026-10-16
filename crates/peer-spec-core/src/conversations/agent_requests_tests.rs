@@ -33,6 +33,7 @@ fn post(
             person: author.clone(),
             recorded_at_ms: 1_700_000_000_000,
             sync: MessageSync::Committed,
+            replies_to: None,
         },
     )
     .unwrap();
