@@ -80,6 +80,53 @@
   visibility: hidden;
 }
 
+/*
+ * The panel's own controls (Pin, Expand, Close) at the right end of the list header and of a
+ * thread's bar, set off from the actions on what the bar shows by a short divider.
+ */
+.panel-controls {
+  display: flex;
+  flex: 0 0 auto;
+  gap: var(--space-1);
+  align-items: center;
+}
+
+.panel-controls > .ps-separator {
+  align-self: center;
+  height: 16px;
+  min-height: 0;
+  margin-inline: var(--space-1);
+}
+
+/*
+ * An expanded browser with a thread open shows the list as a column beside it: the header (title,
+ * New discussion, menu) over the list, the thread's own bar (with the panel controls) over the
+ * thread. The thread starts where the list column ends, so nothing is hidden or inert.
+ */
+.discussions-panel {
+  --discussions-list-column: clamp(260px, 32%, 360px);
+}
+
+.discussions-panel[data-list-beside] .discussions-panel-header {
+  box-sizing: border-box;
+  width: var(--discussions-list-column);
+  padding-inline: var(--space-4) var(--space-2-5);
+  border-right: 1px solid var(--color-separator);
+  visibility: visible;
+}
+
+.discussions-panel[data-list-beside] .discussions-panel-list {
+  flex: 0 0 var(--discussions-list-column);
+  width: var(--discussions-list-column);
+  max-width: none;
+  margin-inline: 0;
+  border-right: 1px solid var(--color-separator);
+}
+
+.discussions-panel[data-list-beside] .discussions-panel-thread {
+  inset-inline-start: var(--discussions-list-column);
+}
+
 /* The thread lies over the whole panel, its own bar over the header. */
 .discussions-panel-thread {
   position: absolute;

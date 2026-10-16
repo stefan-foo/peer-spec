@@ -111,19 +111,14 @@ function Panel({ initiallyExpanded = true }: { initiallyExpanded?: boolean }) {
 }
 
 describe("expanded discussion navigation", () => {
-  it.each(["button", "Escape", "Escape outside panel"])(
+  it.each(["Escape", "Escape outside panel"])(
     "returns to the expanded list with %s and opens another chat there",
     (via) => {
       state.threadOpen = true;
       state.showList.mockReset();
       state.openDiscussion.mockReset();
       const view = mount(h(Panel));
-      const back = [...view.container.querySelectorAll<HTMLElement>("button")].find(
-        (button) => button.textContent === "Back to list",
-      );
-      if (back === undefined) throw new Error("Back to list is missing");
-      if (via === "button") click(back);
-      else pressKey(via === "Escape" ? query(view.container, "textarea") : document.body, "Escape");
+      pressKey(via === "Escape" ? query(view.container, "textarea") : document.body, "Escape");
       expect(state.showList).toHaveBeenCalledOnce();
       expect(query(view.container, ".discussions-panel").dataset.expanded).toBe("true");
       expect(view.container.querySelector('[data-thread-id="thread"]')).toBeNull();
@@ -138,6 +133,35 @@ describe("expanded discussion navigation", () => {
       view.unmount();
     },
   );
+
+  it("shows the list beside an expanded thread, with the panel controls on the thread's bar only", () => {
+    state.threadOpen = true;
+    state.openDiscussion.mockReset();
+    const view = mount(h(Panel));
+    const panel = query(view.container, ".discussions-panel");
+    expect(panel.dataset.listBeside).toBe("true");
+    expect(query(view.container, ".discussions-panel-header").hasAttribute("inert")).toBe(false);
+    expect(query(view.container, ".discussions-panel-list").hasAttribute("inert")).toBe(false);
+    expect(view.container.querySelector('[aria-label="Back to list"]')).toBeNull();
+    expect(view.container.querySelectorAll(".panel-controls")).toHaveLength(1);
+    expect(query(view.container, ".discussion-thread-bar .panel-controls")).toBeDefined();
+    click(query(view.container, '[role="listbox"] button'));
+    expect(state.openDiscussion).toHaveBeenCalledWith("thread");
+    view.unmount();
+  });
+
+  it("keeps Back beside the document and puts the panel controls in the header when no thread is open", () => {
+    state.threadOpen = true;
+    const beside = mount(h(Panel, { initiallyExpanded: false }));
+    expect(query(beside.container, ".discussions-panel").dataset.listBeside).toBeUndefined();
+    expect(query(beside.container, ".discussions-panel-header").hasAttribute("inert")).toBe(true);
+    expect(query(beside.container, '[aria-label="Back to list"]')).toBeDefined();
+    beside.unmount();
+    state.threadOpen = false;
+    const list = mount(h(Panel, { initiallyExpanded: false }));
+    expect(query(list.container, ".discussions-panel-header .panel-controls")).toBeDefined();
+    list.unmount();
+  });
 
   it("leaves Escape consumed by an overlay or an open dialog to that control", () => {
     state.threadOpen = true;
@@ -161,16 +185,17 @@ describe("expanded discussion navigation", () => {
     view.unmount();
   });
 
-  it("exposes the browser and chat controls without using the menu", () => {
+  it("exposes the expand control of the list and of the chat without using the menu", () => {
     state.threadOpen = false;
     const view = mount(h(Panel, { initiallyExpanded: false }));
-    click(query(view.container, '[aria-label="Open discussion browser"]'));
+    click(query(view.container, '[aria-label="Expand discussions"]'));
     expect(query(view.container, ".discussions-panel").dataset.expanded).toBe("true");
+    expect(query(view.container, '[aria-label="Collapse discussions"]')).toBeDefined();
     click(query(view.container, '[role="listbox"] button'));
-    click(query(view.container, '[aria-label="Show chat beside specification"]'));
+    click(query(view.container, '[aria-label="Collapse discussion"]'));
     expect(query(view.container, ".discussions-panel").dataset.expanded).toBeUndefined();
     expect(query(view.container, '[data-thread-id="thread"]')).toBeDefined();
-    click(query(view.container, '[aria-label="Open chat"]'));
+    click(query(view.container, '[aria-label="Expand discussion"]'));
     expect(query(view.container, ".discussions-panel").dataset.expanded).toBe("true");
     view.unmount();
   });
