@@ -226,6 +226,18 @@ join running: the title bar shows a short status that reads `Connecting to ‹Ho
 `Waiting for ‹Host›` and the code to compare (the tooltip says it in full), with **Cancel**. A failed join stays in the chip until
 **Dismiss**.
 
+Rejoining a retained session reopens its existing replica project, even if it was removed from the
+navigator. Its specification, discussions and verified history are reused. The host confirms the
+saved checkpoint by replaying that exact record once before sending newer events; the guest verifies
+the replay before completing the join. Source files continue to arrive through the existing object
+transfer. Admission or an open connection alone does not reopen the project. No local checkout of
+the host's repository is required to receive and read the specification. Both devices need this
+resume-confirmation behavior when there are no newer events. A changed history, revoked access or
+cancellation does not reopen the removed project.
+
+Focused core checks: `./scripts/test-core.sh -p peer-spec-core --lib collaboration::replica::join`
+and `./scripts/test-core.sh -p peer-spec-core --lib collaboration::guest`.
+
 **Presence.** The avatar row, the Share dialog, the people popover and a discussion's participants
 show who is connected and which file each person has open. Presence is read from memory and
 updates when it changes; an open file may take about a second to appear. A peer that vanishes
