@@ -542,6 +542,7 @@ describe("discussion tether wiring", () => {
         pointerMode: null,
         onPointerModeRequest: vi.fn(),
         onTarget: null,
+        overlay: h("div", { className: "comment-composer" }, "Message"),
       },
     };
     const pinned = {
@@ -564,11 +565,16 @@ describe("discussion tether wiring", () => {
     // Off: the frame is never told about the tether, and a pin it reports is not taken.
     expect(tetherCalls()).toEqual([]);
     expect(discussionTether.ends.get().pin).toBeNull();
+    expect(discussionTether.overlay.get()).toBeNull();
 
     act(() => {
       discussionTether.activate();
     });
     expect(tetherCalls()).toEqual([["setDiscussionTether", { enabled: true }]]);
+    expect(discussionTether.overlay.get()).toEqual({
+      element: query(view.container, ".comment-target-layer"),
+      viewport: query(view.container, ".content-surface-scroller"),
+    });
     act(() => {
       mocks.events?.rendererMessage("focusedDiscussionPlacement", { ...pinned, sequence: 2 });
     });
@@ -596,6 +602,7 @@ describe("discussion tether wiring", () => {
     });
     expect(tetherCalls().at(-1)).toEqual(["setDiscussionTether", { enabled: false }]);
     expect(discussionTether.ends.get().pin).toBeNull();
+    expect(discussionTether.overlay.get()).toBeNull();
     act(() => {
       discussionTether.deactivate();
     });

@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { InlineNotice } from "../../components";
 import { runForwardedShortcut } from "../../app/appCommands";
@@ -268,6 +268,7 @@ export function ContentSurface({
 }: ContentSurfaceProps) {
   const frameRef = useRef<HTMLIFrameElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
+  const commentLayerRef = useRef<HTMLDivElement>(null);
   const getScroller = useCallback(() => scrollerRef.current, []);
   // The frame's size in the scroll content, which the frame's viewport fractions are of.
   const frameSize = useCallback(
@@ -295,6 +296,16 @@ export function ContentSurface({
   // The open discussion's pin is reported to the discussion tether while it is drawn in this window
   // and this surface shows the document of the open discussion.
   const tethers = useTetherActive() && !hidden && (discussions?.focused ?? null) !== null;
+  const commentOverlay = discussions?.overlay;
+  useLayoutEffect(() => {
+    const element = commentLayerRef.current;
+    const viewport = scrollerRef.current;
+    if (!tethers || element === null || viewport === null) return;
+    discussionTether.setOverlay({ element, viewport });
+    return () => {
+      discussionTether.clearOverlay(element);
+    };
+  }, [tethers, commentOverlay]);
   // What the frame's messages need, without recreating the channel when it changes.
   const latest = useRef({
     content,
@@ -1168,8 +1179,10 @@ export function ContentSurface({
             {diagramReport !== null && (
               <DiagramControls report={diagramReport} onZoom={zoomDiagram} onReset={resetDiagram} />
             )}
-            {discussions?.overlay != null && !hidden && (
-              <div className="comment-target-layer">{discussions.overlay}</div>
+            {commentOverlay != null && !hidden && (
+              <div ref={commentLayerRef} className="comment-target-layer">
+                {commentOverlay}
+              </div>
             )}
             {linkMenu !== null &&
               linkMenu.content === content &&

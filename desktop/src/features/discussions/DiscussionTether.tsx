@@ -14,6 +14,8 @@ const ribbonStops = [
 ] as const;
 /** A sliver from the reader's edge starts fainter. */
 const sliverStartOpacity = 0.2;
+/** Leaves room for a floating control's shadow and its small opening motion. */
+const overlayClearancePadding = 6;
 
 /**
  * Whether the discussion tether is turned on in Settings (`discussion_tether`), read again when the
@@ -70,6 +72,7 @@ function DiscussionTether({ panel }: { panel: RefObject<HTMLElement | null> }) {
   const gradientRef = useRef<SVGLinearGradientElement>(null);
   const firstStopRef = useRef<SVGStopElement>(null);
   const clearanceRef = useRef<SVGCircleElement>(null);
+  const overlayClearanceRef = useRef<SVGGElement>(null);
   const bandRef = useRef<SVGPathElement>(null);
   const upperRef = useRef<SVGPathElement>(null);
   const lowerRef = useRef<SVGPathElement>(null);
@@ -80,6 +83,7 @@ function DiscussionTether({ panel }: { panel: RefObject<HTMLElement | null> }) {
       schedule();
     });
     let observed: readonly Element[] = [];
+    let overlayElement: HTMLElement | null = null;
 
     const hide = () => {
       svgRef.current?.removeAttribute("data-shown");
@@ -142,6 +146,27 @@ function DiscussionTether({ panel }: { panel: RefObject<HTMLElement | null> }) {
         clearance.setAttribute("cy", String(ribbon.pinClearance?.y ?? 0));
         clearance.setAttribute("r", String(ribbon.pinClearance?.radius ?? 0));
       }
+      const overlay = discussionTether.overlay.get();
+      const clearances: SVGRectElement[] = [];
+      if (overlay?.element.isConnected === true && overlay.viewport.isConnected) {
+        const viewport = overlay.viewport.getBoundingClientRect();
+        for (const child of overlay.element.children) {
+          const rect = child.getBoundingClientRect();
+          if (rect.width <= 0 || rect.height <= 0) continue;
+          const left = Math.max(viewport.left, rect.left - overlayClearancePadding);
+          const top = Math.max(viewport.top, rect.top - overlayClearancePadding);
+          const right = Math.min(viewport.right, rect.right + overlayClearancePadding);
+          const bottom = Math.min(viewport.bottom, rect.bottom + overlayClearancePadding);
+          if (right <= left || bottom <= top) continue;
+          const cleared = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+          cleared.setAttribute("x", String(left - origin.left));
+          cleared.setAttribute("y", String(top - origin.top));
+          cleared.setAttribute("width", String(right - left));
+          cleared.setAttribute("height", String(bottom - top));
+          clearances.push(cleared);
+        }
+      }
+      overlayClearanceRef.current?.replaceChildren(...clearances);
       svg.toggleAttribute("data-edge", ribbon.edge);
       svg.setAttribute("data-shown", "");
       discussionTether.drawn.set(pin.discussionId);
@@ -151,12 +176,18 @@ function DiscussionTether({ panel }: { panel: RefObject<HTMLElement | null> }) {
       if (frame === 0) frame = window.requestAnimationFrame(draw);
     }
 
-    // The ends, and what moves them without a scroll: their own size, the reader's and the panel's.
+    // The ends and floating controls follow layout changes as well as scrolling.
     const follow = () => {
       const { pin, quote } = discussionTether.ends.get();
-      const next = [pin?.frame, pin?.viewport, quote?.element, panel.current].filter(
-        (element): element is HTMLElement => element !== null && element !== undefined,
-      );
+      const overlay = discussionTether.overlay.get();
+      const next = [
+        pin?.frame,
+        pin?.viewport,
+        quote?.element,
+        panel.current,
+        overlay?.viewport,
+        ...(overlay?.element.children ?? []),
+      ].filter((element): element is Element => element !== null && element !== undefined);
       if (next.length !== observed.length || next.some((element, index) => element !== observed[index])) {
         resize.disconnect();
         next.forEach((element) => {
@@ -164,11 +195,17 @@ function DiscussionTether({ panel }: { panel: RefObject<HTMLElement | null> }) {
         });
         observed = next;
       }
+      if ((overlay?.element ?? null) !== overlayElement) {
+        overlayElement?.removeEventListener("animationend", schedule);
+        overlayElement = overlay?.element ?? null;
+        overlayElement?.addEventListener("animationend", schedule);
+      }
       schedule();
     };
 
     discussionTether.activate();
     const unsubscribe = discussionTether.ends.subscribe(follow);
+    const unsubscribeOverlay = discussionTether.overlay.subscribe(follow);
     window.addEventListener("resize", schedule);
     // Capturing: scrolling the reader or the thread moves an end, and scroll events do not bubble.
     document.addEventListener("scroll", schedule, { capture: true, passive: true });
@@ -176,6 +213,8 @@ function DiscussionTether({ panel }: { panel: RefObject<HTMLElement | null> }) {
     return () => {
       if (frame !== 0) window.cancelAnimationFrame(frame);
       unsubscribe();
+      unsubscribeOverlay();
+      overlayElement?.removeEventListener("animationend", schedule);
       window.removeEventListener("resize", schedule);
       document.removeEventListener("scroll", schedule, { capture: true });
       resize.disconnect();
@@ -196,10 +235,11 @@ function DiscussionTether({ panel }: { panel: RefObject<HTMLElement | null> }) {
             />
           ))}
         </linearGradient>
-        {/* The pin and its ring stay on top: the ribbon is not painted over them. */}
+        {/* Keep the pin and floating reader controls clear without hiding the rest of the ribbon. */}
         <mask id={maskId} maskUnits="userSpaceOnUse" x="0" y="0" width="100%" height="100%">
           <rect x="0" y="0" width="100%" height="100%" fill="white" />
           <circle ref={clearanceRef} r="0" fill="black" />
+          <g ref={overlayClearanceRef} fill="black" />
         </mask>
       </defs>
       <g className="discussion-tether-ribbon" mask={`url(#${maskId})`}>
