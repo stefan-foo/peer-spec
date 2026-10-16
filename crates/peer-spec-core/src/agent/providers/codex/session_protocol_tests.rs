@@ -55,7 +55,11 @@ fn streamed_answer_case(stop: bool) {
         digest: capture.digest.clone(),
     };
     capture
-        .write_turn_context(&json!([]), false, None, &[])
+        .write_turn_context(
+            &crate::agent::continuity::Continuation::new_context(),
+            false,
+            &[],
+        )
         .unwrap();
     let events_sent = fixture.root.join("pre-ack-events-sent");
     let release_final = fixture.root.join("release-final");
@@ -232,7 +236,11 @@ fn steering_terminal_case(acknowledge: bool, async_terminal: bool) {
         digest: capture.digest.clone(),
     };
     capture
-        .write_turn_context(&json!([]), false, None, &[])
+        .write_turn_context(
+            &crate::agent::continuity::Continuation::new_context(),
+            false,
+            &[],
+        )
         .unwrap();
     let requests = fixture.root.join("protocol-requests");
     let executable = crate::test_support::fake_provider::install(

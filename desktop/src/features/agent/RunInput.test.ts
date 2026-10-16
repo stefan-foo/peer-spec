@@ -17,13 +17,13 @@ vi.mock("../../ipc/agentRuns", () => ({ agentRunInputEntry: vi.fn() }));
 
 const run = { run_id: "run", status: "Completed" } as AgentRun;
 const input: AgentRunInput = {
-  instructions: "Stable instructions.",
-  prompt: "Add a rule.",
+  instructions: { text: "Stable instructions.", bytes: 20 },
+  prompt: { text: "Add a rule.", bytes: 11 },
   entries: [
     { name: "peerspec_action", kind: "Application", bytes: 40, text: "From Anna to you." },
     { name: "peerspec_discussion", kind: "Untrusted", bytes: 2000, text: null },
   ],
-  output_schema: "{}",
+  output_schema: { text: "{}", bytes: 2 },
 };
 
 async function settle(): Promise<void> {

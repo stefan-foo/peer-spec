@@ -62,17 +62,8 @@
     background: linear-gradient(90deg, var(--text-3) 0%, var(--text) 50%, var(--text-3) 100%);
     background-size: 200% 100%;
     background-clip: text;
-    animation: agent-request-cooking 2.4s linear infinite;
-  }
-}
-
-@keyframes agent-request-cooking {
-  from {
-    background-position: 100% 0;
-  }
-
-  to {
-    background-position: -100% 0;
+    /* The work line's shimmer (agent/workLine.css), slower on a card. */
+    animation: agent-work-shimmer 2.4s linear infinite;
   }
 }
 

@@ -723,6 +723,7 @@ fn schema_14_store_upgrades_owner_columns_preserving_rows_ordinals_and_triggers(
             "sqlite_autoindex_agent_request_auto_start_failures_1",
             "agent_request_auto_start_failure_message_deleted",
             "sqlite_autoindex_held_proposals_1",
+            "messages_replies_to",
         ]
         .map(str::to_owned),
     );
@@ -2463,8 +2464,9 @@ fn schema_31_upgrade_keeps_rows_and_records_no_failed_start() {
 /// Schema 33 adds the record of changes auto-accept held for review (SPEC-020 D9), a new, empty
 /// table, and the message an agent answer replies to (D11), a nullable column that existing
 /// messages leave empty and a person's message never sets, and rebuilds the owners' outcomes so an
-/// approved request whose run did not finish can be recorded (D6), every outcome kept; a schema 32
-/// build refuses the upgraded store.
+/// approved request whose run did not finish can be recorded (D6), every outcome kept, and the
+/// repository instructions each agent context holds (decision 3), which no existing context has on
+/// record; a schema 32 build refuses the upgraded store.
 #[test]
 fn schema_33_upgrade_records_no_held_change_and_no_reply() {
     let scratch = Scratch::new("held-proposals-upgrade");
@@ -2507,6 +2509,14 @@ fn schema_33_upgrade_records_no_held_change_and_no_reply() {
             .is_err(),
         "a person's message never replies"
     );
+    let held_instructions: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM agent_continuity WHERE instructions_digest IS NOT NULL",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(held_instructions, 0);
     drop(store);
     assert_eq!(inspect_for(&scratch.0, 32).unwrap(), StoreGeneration::Newer);
 }

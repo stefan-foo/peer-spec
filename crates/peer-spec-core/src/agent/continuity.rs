@@ -31,6 +31,16 @@ pub(super) fn upgrade_to_12(connection: &Connection) -> Result<(), WorkbenchErro
     Ok(())
 }
 
+/// Schema 32 → 33 (SPEC-020 decision 3): the digest of the repository instructions each context
+/// holds, recorded when a turn is acknowledged, so the next turn sends them in full only when they
+/// changed. Nullable: an existing context holds none on record and its next turn sends them in
+/// full.
+pub(super) fn upgrade_to_33(connection: &Connection) -> Result<(), WorkbenchError> {
+    connection
+        .execute_batch("ALTER TABLE agent_continuity ADD COLUMN instructions_digest TEXT;")?;
+    Ok(())
+}
+
 /// The stable instructions of every context under containment policy version 3 (SPEC-016
 /// REQ-105.6, revised by SPEC-020 REQ-132): environment facts, the agent's freedom to answer or
 /// change the copy, the boundaries and the output contract. They name no path, so they are the
@@ -97,6 +107,21 @@ pub(super) struct Continuation {
     pub thread_id: Option<String>,
     pub boundary: Option<Value>,
     pub sent_messages: Value,
+    /// The digest of the repository instructions the context's latest acknowledged turn gave;
+    /// `None` when it gave none.
+    pub instructions_digest: Option<String>,
+}
+
+impl Continuation {
+    /// A context that has not sent a turn: no thread, no posted versions, no instructions.
+    pub(super) fn new_context() -> Self {
+        Self {
+            thread_id: None,
+            boundary: None,
+            sent_messages: json!([]),
+            instructions_digest: None,
+        }
+    }
 }
 
 pub(super) fn refused() -> WorkbenchError {
@@ -133,23 +158,20 @@ pub(super) fn load(
         connection.query_row("SELECT provider_thread_id FROM agent_contexts WHERE conversation_id=?1 AND context_id=?2", params![run.conversation_id,run.context_id],|r|r.get(0))?
     };
     let row = connection.query_row(
-        "SELECT provider_thread_id,boundary,pending_run_id,sent_messages,provider FROM agent_continuity WHERE context_id=?1",
-        [&run.context_id], |row| Ok((row.get::<_, Option<String>>(0)?, row.get::<_, Option<String>>(1)?, row.get::<_, Option<String>>(2)?, row.get::<_, String>(3)?, row.get::<_, Option<String>>(4)?)),
+        "SELECT provider_thread_id,boundary,pending_run_id,sent_messages,provider,instructions_digest FROM agent_continuity WHERE context_id=?1",
+        [&run.context_id], |row| Ok((row.get::<_, Option<String>>(0)?, row.get::<_, Option<String>>(1)?, row.get::<_, Option<String>>(2)?, row.get::<_, String>(3)?, row.get::<_, Option<String>>(4)?, row.get::<_, Option<String>>(5)?)),
     ).optional()?;
     let provider = run.requested_model.provider.id();
     match row {
-        None if owner.is_none() => Ok(Continuation {
-            thread_id: None,
-            boundary: None,
-            sent_messages: json!([]),
-        }),
-        Some((Some(id), Some(boundary), None, messages, Some(bound)))
+        None if owner.is_none() => Ok(Continuation::new_context()),
+        Some((Some(id), Some(boundary), None, messages, Some(bound), instructions_digest))
             if owner.as_ref() == Some(&id) && bound == provider =>
         {
             Ok(Continuation {
                 thread_id: Some(id),
                 boundary: Some(serde_json::from_str(&boundary)?),
                 sent_messages: serde_json::from_str(&messages)?,
+                instructions_digest,
             })
         }
         _ => Err(refused()),
@@ -212,14 +234,15 @@ pub(super) fn bind(
     Ok(())
 }
 
-/// A provider acknowledgement establishes which exact posted versions are already in its history.
+/// A provider acknowledgement establishes which exact posted versions are already in its history,
+/// and which repository instructions: those the turn gave, `None` when it gave none.
 pub(super) fn acknowledged(
     connection: &Connection,
     run: &AgentRun,
     capture: &Capture,
 ) -> Result<(), WorkbenchError> {
-    let changed = connection.execute("UPDATE agent_continuity SET sent_messages=?3,pending_run_id=NULL WHERE context_id=?1 AND pending_run_id=?2",
-        params![run.context_id, run.run_id, serde_json::to_string(&capture.message_receipts()?)?])?;
+    let changed = connection.execute("UPDATE agent_continuity SET sent_messages=?3,pending_run_id=NULL,instructions_digest=?4 WHERE context_id=?1 AND pending_run_id=?2",
+        params![run.context_id, run.run_id, serde_json::to_string(&capture.message_receipts()?)?, capture.sent_instructions_digest()])?;
     if changed != 1 {
         return Err(refused());
     }

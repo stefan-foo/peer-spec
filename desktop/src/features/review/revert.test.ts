@@ -188,7 +188,7 @@ describe("a discussion's Revert", () => {
 });
 
 describe("an applied change's card", () => {
-  it("is read again until someone writes after it, so it folds as soon as the chat moves on", async () => {
+  it("is read again when the discussion changes until someone wrote after it, so it folds as the chat moves on", async () => {
     const presentation = reviewPresentation();
     const applied = {
       ...presentation,
@@ -207,20 +207,39 @@ describe("an applied change's card", () => {
       revertibility: () => Promise.resolve("Revertible"),
       revert: () => Promise.resolve(current.detail),
     };
-    const review = new DiscussionReview("c1", new EntityCache(), api);
+    const cache = new EntityCache();
+    const review = new DiscussionReview("c1", cache, api);
+    const release = review.attach();
     review.want("p1");
     await settle();
-    const held = () => review.getSnapshot().presentations.get("p1")?.transcript.has_following_person_message;
-    expect(held()).toBe(false);
+    const folded = () => review.getSnapshot().presentations.get("p1")?.transcript.starts_collapsed;
+    expect(folded()).toBe(false);
 
-    current = { ...applied, transcript: { ...applied.transcript, has_following_person_message: true } };
-    await review.collectOutstanding();
-    expect(held()).toBe(true);
+    current = {
+      ...applied,
+      transcript: { ...applied.transcript, has_following_person_message: true, starts_collapsed: true },
+    };
+    // A change elsewhere (its run) does not read it again.
+    const before = read.mock.calls.length;
+    await act(async () => {
+      cache.apply([{ sequence: 1, kind: { RunChanged: { run_id: "run-p1", version: 2 } } }]);
+      await settle();
+    });
+    expect(read.mock.calls.length).toBe(before);
+    await act(async () => {
+      cache.apply([{ sequence: 2, kind: { ConversationChanged: { conversation_id: "c1", version: 2 } } }]);
+      await settle();
+    });
+    expect(folded()).toBe(true);
 
-    // Once folded by a later message it is not read again for that.
+    // Once folded it is not read again for a later message.
     const reads = read.mock.calls.length;
-    await review.collectOutstanding();
+    await act(async () => {
+      cache.apply([{ sequence: 3, kind: { ConversationChanged: { conversation_id: "c1", version: 3 } } }]);
+      await settle();
+    });
     expect(read.mock.calls.length).toBe(reads);
+    release();
   });
 });
 

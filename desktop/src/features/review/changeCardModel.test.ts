@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { ProposalDiffRow, ProposalOverview, ProposalPresentation } from "../../generated/bindings";
-import { changeCardModel } from "./changeCardModel";
+import { changeCardLines, changeCardModel, hasLines } from "./changeCardModel";
 import { reviewPresentation, wholeFile, wholeFilePresentation } from "./reviewFixtures";
 
 const removed: ProposalDiffRow = {
@@ -34,7 +34,7 @@ function modifiedWithRows(rows: ProposalDiffRow[]): ProposalPresentation {
     ...base,
     detail: { ...base.detail, files: [{ ...file, blocks: [{ ...block, rows }] }] },
     overview: {
-      files: [{ relative_path: "requirements.md", kind: "Modified", added: 1, removed: 1 }],
+      files: [{ relative_path: "requirements.md", file_index: 0, kind: "Modified", added: 1, removed: 1 }],
       added: 1,
       removed: 1,
     },
@@ -51,9 +51,9 @@ describe("the change card of a suggestion", () => {
       ]),
       overview: {
         files: [
-          { relative_path: "requirements.md", kind: "Modified", added: 500, removed: 40 },
-          { relative_path: "design.md", kind: "Modified", added: 170, removed: 12 },
-          { relative_path: "tasks.md", kind: "Modified", added: 29, removed: 6 },
+          { relative_path: "requirements.md", file_index: 0, kind: "Modified", added: 500, removed: 40 },
+          { relative_path: "design.md", file_index: 1, kind: "Modified", added: 170, removed: 12 },
+          { relative_path: "tasks.md", file_index: 2, kind: "Modified", added: 29, removed: 6 },
         ],
         added: 699,
         removed: 58,
@@ -74,9 +74,10 @@ describe("the change card of a suggestion", () => {
 
   it("gives a modified file all the core's rows and never cuts them", () => {
     const many = Array.from({ length: 300 }, (_, index) => ({ ...added, after_line_number: index + 1 }));
-    const model = changeCardModel(modifiedWithRows([removed, ...many]));
-    expect(model?.files[0]?.rows).toHaveLength(301);
-    expect(model?.files[0]?.text).toBeNull();
+    const file = changeCardModel(modifiedWithRows([removed, ...many]))?.files[0];
+    if (file === undefined) throw new Error("The card has no file.");
+    expect(hasLines(file)).toBe(true);
+    expect(changeCardLines(file)).toEqual({ rows: [removed, ...many] });
   });
 
   it("gives an added or deleted file its whole text, and a rename nothing to expand", () => {
@@ -87,19 +88,22 @@ describe("the change card of a suggestion", () => {
       wholeFile("Added", "after.md", { renamedFrom: "before.md", text: "same\n" }),
     ]);
     const model = changeCardModel(presentation);
-    expect(model?.files.map((file) => [file.path, file.kind, file.text, file.rows.length])).toEqual([
-      ["notes.md", "New file", { change: "Added", source: "new\n" }, 0],
-      ["old.md", "Deleted file", { change: "Deleted", source: "gone\n" }, 0],
-      ["after.md", "Renamed from before.md", null, 0],
+    expect(
+      model?.files.map((file) => [file.path, file.label, hasLines(file), changeCardLines(file)]),
+    ).toEqual([
+      ["notes.md", "New file", true, { text: { change: "Added", source: "new\n" } }],
+      ["old.md", "Deleted file", true, { text: { change: "Deleted", source: "gone\n" } }],
+      ["after.md", "Renamed from before.md", false, null],
     ]);
   });
 
   it("says in a few words why auto-accept held the change", () => {
     const base = reviewPresentation();
-    expect(changeCardModel(base)?.held).toBeNull();
-    expect(changeCardModel({ ...base, held: "LargeChange" })?.held).toBe("Held: large change");
-    expect(changeCardModel({ ...base, held: "DeletesFile" })?.held).toBe("Held: deletes a file");
-    expect(changeCardModel({ ...base, held: "DesignDocument" })?.held).toBe("Held: design document");
+    expect(changeCardModel(base)?.state).toBeNull();
+    expect(changeCardModel({ ...base, held: "LargeChange" })?.state).toBe("Held: large change");
+    expect(changeCardModel({ ...base, held: "DeletesFile" })?.state).toBe("Held: deletes a file");
+    expect(changeCardModel({ ...base, held: "DesignDocument" })?.state).toBe("Held: design document");
+    expect(changeCardModel({ ...base, held: "DesignDocument" })?.held).toBe(true);
   });
 
   it("is absent without the core's overview", () => {

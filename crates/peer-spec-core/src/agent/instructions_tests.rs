@@ -105,7 +105,11 @@ fn a_run_records_its_effective_input() {
     )
     .unwrap();
     capture
-        .write_turn_context(&serde_json::json!([]), false, None, &[])
+        .write_turn_context(
+            &crate::agent::continuity::Continuation::new_context(),
+            false,
+            &[],
+        )
         .unwrap();
     let context = capture
         .additional_context(EditingMeans::ConfinedCommands)
@@ -113,10 +117,15 @@ fn a_run_records_its_effective_input() {
     let schema = capture.output_schema().unwrap();
     record_effective_input(&capture, "The question", &context, &schema).unwrap();
     let input = app.agent_run_input(&fixture.run_id).unwrap().unwrap();
-    assert_eq!(input.instructions, continuity::DEVELOPER_INSTRUCTIONS);
-    assert_eq!(input.prompt, "The question");
+    assert_eq!(input.instructions.text, continuity::DEVELOPER_INSTRUCTIONS);
     assert_eq!(
-        input.output_schema,
+        input.instructions.bytes,
+        continuity::DEVELOPER_INSTRUCTIONS.len() as u64
+    );
+    assert_eq!(input.prompt.text, "The question");
+    assert_eq!(input.prompt.bytes, 12);
+    assert_eq!(
+        input.output_schema.text,
         serde_json::to_string_pretty(&schema).unwrap()
     );
     let entry = |name: &str| {

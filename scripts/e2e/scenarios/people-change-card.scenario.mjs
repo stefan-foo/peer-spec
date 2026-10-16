@@ -29,9 +29,9 @@ export async function run(app) {
       await requestEdit(host, specification.id, "Reword the first bullet item and add a second.", EDIT_TITLE);
       await openDiscussion(host, EDIT_TITLE);
       const card = await host.waitUntil("the change card", () => changeCard(host), { timeout: 60_000 });
-      must(card.title === "Changed requirements.md" && card.files.join() === "requirements.md", `The card reads ${JSON.stringify({ title: card.title, files: card.files })}; expected "Changed requirements.md" with that one file row.`);
+      must(card.title === "Changed requirements.md" && card.files.length === 0, `The card reads ${JSON.stringify({ title: card.title, files: card.files })}; expected "Changed requirements.md" without a row repeating that one file.`);
       must(card.count === "+2 −1", `The card counts ${JSON.stringify(card.count)}; expected "+2 −1".`);
-      must(card.excerptRows > 0, "The card's only file is not open under its row, so no changed lines show.");
+      must(card.excerptRows > 0, "The card's only file shows no changed lines under its title.");
       must(card.buttons.some((text) => /^Accept/.test(text)) && card.buttons.includes("Reject") && card.buttons.includes("Open in review") && !card.buttons.includes("Show in document"),
         `The host's card offers ${JSON.stringify(card.buttons)}.`);
       // The mockup's density: one header line, one action row, Accept first, no Refresh for a fresh proposal.

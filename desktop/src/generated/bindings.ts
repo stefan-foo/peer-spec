@@ -104,8 +104,8 @@ export type AgentInputEntry = {
 	/**  The entry's size in UTF-8 bytes. */
 	bytes: number,
 	/**
-	 *  The entry's text. `None` for an untrusted entry of a run, which
-	 *  [`Workbench::agent_run_input_entry`] returns on demand.
+	 *  The entry's text. `None` for an untrusted entry, whose text the run's `turn-context.json`
+	 *  already holds; [`Workbench::agent_run_input_entry`] returns it on demand.
 	 */
 	text: string | null,
 };
@@ -115,6 +115,13 @@ export type AgentInputEntry = {
  *  (discussion messages, references and source fragments).
  */
 export type AgentInputEntryKind = "Application" | "Untrusted";
+
+/**  One part of a turn's input with its size, so a view only formats it. */
+export type AgentInputText = {
+	text: string,
+	/**  The text's size in UTF-8 bytes. */
+	bytes: number,
+};
 
 /**  Integration switches chosen for one turn. */
 export type AgentIntegrations = {
@@ -200,6 +207,21 @@ export type AgentQuestionRequest = {
 	is_async_message?: boolean,
 };
 
+/**
+ *  The card a request shows under it for the reader on this device (SPEC-020 D6, REQ-130.1). The
+ *  owner of the agent decides; everyone else sees where the request stands. The answer itself
+ *  follows in the transcript.
+ */
+export type AgentRequestCard = 
+/**  The reader owns the agent: Decline and Approve. */
+"Decide" | 
+/**  It waits for the owner's approval. */
+"Waiting" | 
+/**  The owner approved it and their agent cooks on it; no answer yet. */
+"Cooking" | "Declined" | 
+/**  The owner approved it, but the run ended without an answer. */
+"Unfinished";
+
 /**  Whose agent a posted message asks, and how. */
 export type AgentRequestFor = {
 	/**  The agent's owner (`PersonRef::id`), another person. */
@@ -270,16 +292,22 @@ export type AgentRun = {
 	workspace_notes?: WorkspaceNote[],
 };
 
-/**  What a run's agent received for its turn (SPEC-020 REQ-132.3), read-only. */
+/**
+ *  What a run's agent received for its turn (SPEC-020 REQ-132.3), read-only. Recorded as is in
+ *  [`EFFECTIVE_INPUT_FILE`].
+ */
 export type AgentRunInput = {
-	/**  The stable instructions the turn ran under. */
-	instructions: string,
+	/**
+	 *  The stable instructions the turn ran under, kept with the run because a later build may
+	 *  word them differently.
+	 */
+	instructions: AgentInputText,
 	/**  The rendered prompt: the user's template around the message. */
-	prompt: string,
+	prompt: AgentInputText,
 	/**  The context entries in the order sent. */
 	entries: AgentInputEntry[],
 	/**  The output contract, as pretty-printed JSON Schema. */
-	output_schema: string,
+	output_schema: AgentInputText,
 };
 
 /**  Durable execution state. Terminal states cannot accept clarification answers. */
@@ -1751,7 +1779,7 @@ export type GeneralAccess =
 
 /**
  *  Why a change is held for review although auto-accept is on. The first rule that applies wins,
- *  in the order of the variants.
+ *  in the order of the variants. Stored by its serialized name.
  */
 export type HeldReason = 
 /**  A file is deleted or renamed. */
@@ -2183,6 +2211,12 @@ export type MessageAgentRequest = {
 	/**  Whose agent: `is_self` when it is this device's agent. */
 	agent_owner: PersonRef,
 	state: AgentRequestState,
+	/**
+	 *  The card this reader sees under the request; `None` when it shows none: a steer, an
+	 *  answered request, the owner's own approved or unfinished request (their agent shows its
+	 *  own line) or a request the owner wrote to their own agent.
+	 */
+	card: AgentRequestCard | null,
 };
 
 /**
@@ -2330,6 +2364,8 @@ export type OutstandingProposals = {
 export type OverviewFile = {
 	/**  A rename by its new path. */
 	relative_path: string,
+	/**  The position in `ProposalDetail::files` of the file whose lines this one shows. */
+	file_index: number,
 	kind: ProposalOverviewKind,
 	/**
 	 *  A modified file's changed lines, every line of an added file; none for a deleted or renamed
@@ -2705,7 +2741,7 @@ export type ProposalOrigin =
 /**
  *  What a change card shows of a proposal (SPEC-018 REQ-120, SPEC-020 D8): every affected file with
  *  its counts, and the totals. The old name of a rename is not a file of its own here. The lines
- *  themselves are `ProposalDetail::files`.
+ *  themselves are `ProposalDetail::files`, which each file names by position.
  */
 export type ProposalOverview = {
 	/**  The affected files in proposal order, a rename counted once under its new path. */
@@ -2811,7 +2847,15 @@ export type ProposalTranscriptPlacement = {
 	 *  `false` also when no such message exists in the conversation.
 	 */
 	has_following_person_message: boolean,
-	/**  The inline suggestion starts collapsed: it is decided, or the discussion has moved on. */
+	/**
+	 *  The transcript shows the suggestion as a change card: it has files and is outstanding or
+	 *  accepted. Otherwise it is a one-line record.
+	 */
+	shows_card: boolean,
+	/**
+	 *  The change card starts folded to one line: an accepted change after a person wrote. A
+	 *  card that waits for a decision never folds.
+	 */
 	starts_collapsed: boolean,
 	/**
 	 *  The inline transcript controls offer decisions: outstanding, not followed by a person's

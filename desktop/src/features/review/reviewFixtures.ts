@@ -75,6 +75,7 @@ export function reviewPresentation(
     },
     transcript: {
       after_message_id: "message",
+      shows_card: files[0] !== undefined,
       starts_collapsed: false,
       offers_inline_decisions: true,
       has_following_person_message: false,
@@ -84,8 +85,9 @@ export function reviewPresentation(
       files[0] === undefined
         ? null
         : {
-            files: files.map((file) => ({
+            files: files.map((file, index) => ({
               relative_path: file.path,
+              file_index: index,
               kind: "Modified" as const,
               added: 1,
               removed: 1,
@@ -153,21 +155,24 @@ export function wholeFilePresentation(
       summary: { ...base.detail.summary, affected_paths: files.map((file) => file.relative_path) },
       files: [...files],
     },
+    transcript: { ...base.transcript, shows_card: files[0] !== undefined },
     overview:
       files[0] === undefined
         ? null
         : {
             // As the core lists them: the old name of a rename is not a file of its own.
             files: files
+              .map((file, index) => ({ file, index }))
               .filter(
-                (file) =>
+                ({ file }) =>
                   !(
                     file.kind === "Deleted" &&
                     files.some((other) => other.renamed_from === file.relative_path)
                   ),
               )
-              .map((file) => ({
+              .map(({ file, index }) => ({
                 relative_path: file.relative_path,
+                file_index: index,
                 kind:
                   file.kind === "Modified" || file.kind === "Deleted"
                     ? file.kind

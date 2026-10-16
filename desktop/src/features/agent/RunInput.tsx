@@ -64,8 +64,8 @@ function RunInputParts({ runId, input }: { runId: string; input: AgentRunInput }
   // Copying is the person asking for everything, so it reads the entries that were not opened.
   const read = async (): Promise<string> =>
     copyText([
-      { name: "Instructions", text: input.instructions },
-      { name: "Prompt", text: input.prompt },
+      { name: "Instructions", text: input.instructions.text },
+      { name: "Prompt", text: input.prompt.text },
       ...(await Promise.all(
         input.entries.map(async (entry) => ({
           name: entry.name,
@@ -77,10 +77,10 @@ function RunInputParts({ runId, input }: { runId: string; input: AgentRunInput }
     <div className="agent-run-input agent-input-parts" role="region" aria-label="Instructions sent">
       <TurnInputPart
         label="Instructions"
-        meta={tokenLabel(input.instructions.length)}
-        text={input.instructions}
+        meta={tokenLabel(input.instructions.bytes)}
+        text={input.instructions.text}
       />
-      <TurnInputPart label="Prompt" meta={tokenLabel(input.prompt.length)} text={input.prompt} />
+      <TurnInputPart label="Prompt" meta={tokenLabel(input.prompt.bytes)} text={input.prompt.text} />
       {input.entries.map((entry) => (
         <TurnInputPart
           key={entry.name}

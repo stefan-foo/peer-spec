@@ -166,6 +166,12 @@ pub(crate) fn upgrade_to_12(connection: &rusqlite::Connection) -> Result<(), Wor
     providers::upgrade_to_12(connection)
 }
 
+/// The agent tables' part of the schema 32 → 33 upgrade, inside the caller's transaction: the
+/// repository instructions each context holds (`continuity`).
+pub(crate) fn upgrade_to_33(connection: &rusqlite::Connection) -> Result<(), WorkbenchError> {
+    continuity::upgrade_to_33(connection)
+}
+
 /// The agent tables' part of the schema 14 → 15 upgrade, inside the caller's transaction: run
 /// reservations owned by a specification or a project (`persistence`).
 pub(crate) fn upgrade_to_15(connection: &rusqlite::Connection) -> Result<(), WorkbenchError> {
