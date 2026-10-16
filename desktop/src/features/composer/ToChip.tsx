@@ -73,12 +73,6 @@ export function ToChip({
   ];
   const style =
     tint === null ? undefined : ({ "--to-tint": `var(--person-${String(tint)})` } as CSSProperties);
-  const label = (
-    <>
-      <span className="composer-chip-name">{name}</span>
-      {answerOnly && <span className="composer-chip-level">· answer only</span>}
-    </>
-  );
   return (
     <span className="composer-to">
       <button
@@ -102,8 +96,11 @@ export function ToChip({
           }
         }}
       >
-        {label}
-        <Icon name="menu" size={11} />
+        <span className="composer-chip-name">
+          {name}
+          {answerOnly && " · answer only"}
+        </span>
+        <Icon name="menu" size={12} />
       </button>
       {open && (
         <MenuPopup

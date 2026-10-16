@@ -139,19 +139,6 @@
   min-width: 0;
 }
 
-.composer-visibility {
-  display: inline-flex;
-  flex: none;
-  gap: var(--space-1);
-  align-items: center;
-}
-
-.composer-visibility-caption {
-  color: var(--color-text-secondary);
-  font-size: var(--font-size-caption);
-  white-space: nowrap;
-}
-
 .composer-controls .ps-button[data-variant="prominent"][data-icon-only="true"] {
   flex: none;
   width: var(--size-toolbar-item);
@@ -426,13 +413,43 @@
 }
 
 /*
- * The To chip (SPEC-020 D1): the model chip's shape, tinted by whose agent the message goes to
- * (`--to-tint`, a person colour); Chat stays neutral.
+ * Matching compact visibility and recipient controls. The To chip (SPEC-020 D1) is tinted by
+ * whose agent the message goes to (`--to-tint`, a person colour); Chat stays neutral.
  */
+.composer-visibility,
 .composer-to {
   display: inline-flex;
-  flex: 0 1 auto;
-  min-width: 4.5rem;
+  flex: 0 0 5.5rem;
+  min-width: 0;
+}
+
+.composer-visibility .ps-popup {
+  width: 100%;
+}
+
+.composer-visibility .ps-popup[data-size="small"] .ps-popup-select,
+.composer-to-chip {
+  box-sizing: border-box;
+  width: 100%;
+  height: 22px;
+}
+
+.composer-visibility .ps-popup[data-size="small"] .ps-popup-select {
+  padding-inline: var(--space-2-5) 22px;
+}
+
+.composer-visibility .ps-popup-chevrons {
+  right: var(--space-2-5);
+  width: 12px;
+}
+
+.composer-to-chip {
+  gap: var(--space-1);
+  justify-content: space-between;
+}
+
+.composer-to-chip .composer-chip-name {
+  min-width: 0;
 }
 
 /* SCN-393: the quiet way back to Chat beside the chip. */
