@@ -972,6 +972,18 @@
       },
       "purpose": "A key press with Ctrl or Cmd in the Tauri frame, which the frame does not handle itself (copy and select all stay in the frame), so the shell can run its keyboard shortcut (next file, find, zoom). Keys inside the opaque frame do not reach the shell; the shell owns the keymap. The macOS shim does not post it."
     },
+    "showInstructions": {
+      "fields": {
+        "generation": {
+          "type": "string"
+        },
+        "messageID": {
+          "limit": "maximumIdentifierBytes",
+          "type": "string"
+        }
+      },
+      "purpose": "The person opened Instructions sent beside Copy on their own agent's transcript message. The host checks that the message belongs to the current discussion and their own agent, then opens its recorded input read-only."
+    },
     "sourceSelection": {
       "fields": {
         "generation": {

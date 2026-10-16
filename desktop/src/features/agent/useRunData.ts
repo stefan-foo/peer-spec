@@ -3,21 +3,8 @@ import { useEffect, useState } from "react";
 import { entityKeys } from "../../app/entityCache";
 import { useCoalescedRead } from "../../app/useCoalescedRead";
 import { useWorkbenchData } from "../../app/workbenchData";
-import type {
-  AgentActionIntent,
-  AgentRun,
-  AgentRunInput,
-  AgentRunStatus,
-  ProposalSummary,
-  RunContainmentView,
-} from "../../generated/bindings";
-import {
-  agentAction,
-  agentRun,
-  agentRunContainment,
-  agentRunInput,
-  agentRunProposal,
-} from "../../ipc/agentRuns";
+import type { AgentRun, AgentRunInput } from "../../generated/bindings";
+import { agentRun, agentRunInput } from "../../ipc/agentRuns";
 import { describeFailure } from "../../ipc/host";
 
 /** A run read from the core, and why reading it failed. */
@@ -56,108 +43,34 @@ export function useAgentRun(runId: string | null): RunRead {
   return { run: state.run, failure: state.failure };
 }
 
-/**
- * What contained a run's provider session and the core's weakest label, read when the run's status
- * changes (the record is written when the session opens). `null` before it opened, and while the
- * run is not known.
- */
-export function useRunContainment(
-  runId: string | null,
-  status: AgentRunStatus | null,
-): { containment: RunContainmentView | null; failure: string | null } {
-  const { record, failure } = useRunRecord(runId, status, agentRunContainment, "rereads");
-  return { containment: record, failure };
-}
-
-/** What a finished run published: the action it was admitted for and its suggestion, if any. */
-export interface RunOutcome {
-  intent: AgentActionIntent;
-  proposal: ProposalSummary | null;
-}
-
-/**
- * The outcome of a run that ended in Completed, read once when it did (`agent_action`, and for a
- * Request edit `agent_run_proposal`). Reading never starts an agent.
- */
-export function useRunOutcome(
-  runId: string | null,
-  status: AgentRunStatus | null,
-): { outcome: RunOutcome | null; failure: string | null } {
+/** Reads a run's immutable input only when its instructions are opened; starts no agent. */
+export function useRunInput(runId: string): {
+  input: AgentRunInput | null;
+  failure: string | null;
+  loaded: boolean;
+} {
   const { ready } = useWorkbenchData();
   const [state, setState] = useState<{
     runId: string;
-    outcome: RunOutcome | null;
+    input: AgentRunInput | null;
     failure: string | null;
   } | null>(null);
-  const completed = status === "Completed";
   useEffect(() => {
-    if (!ready || runId === null || !completed) return;
+    if (!ready) return;
     let current = true;
-    const read = async (): Promise<RunOutcome> => {
-      const action = await agentAction(runId);
-      const proposal = action.intent === "RequestEdit" ? await agentRunProposal(runId) : null;
-      return { intent: action.intent, proposal };
-    };
-    read().then(
-      (outcome) => {
-        if (current) setState({ runId, outcome, failure: null });
+    agentRunInput(runId).then(
+      (input) => {
+        if (current) setState({ runId, input, failure: null });
       },
       (error: unknown) => {
-        if (current) setState({ runId, outcome: null, failure: describeFailure(error) });
+        if (current) setState({ runId, input: null, failure: describeFailure(error) });
       },
     );
     return () => {
       current = false;
     };
-  }, [ready, runId, completed]);
-  if (runId === null || !completed || state?.runId !== runId) return { outcome: null, failure: null };
-  return { outcome: state.outcome, failure: state.failure };
-}
-
-/**
- * What a run's agent received for its turn (`agent_run_input`), read when the run's status changes
- * until it is there (the record is written once, as the turn is sent). `null` while the run has not
- * been read and for a run without a record, which is not a failure.
- */
-export function useRunInput(
-  runId: string,
-  status: AgentRunStatus,
-): { input: AgentRunInput | null; failure: string | null } {
-  const { record, failure } = useRunRecord(runId, status, agentRunInput, "written once");
-  return { input: record, failure };
-}
-
-/**
- * A record of run `runId` read with `read` whenever its status changes, kept while it is read
- * again. A record that is `written once` is not read again once it is there. `null` while the run
- * is not known or has no record, which is not a failure.
- */
-function useRunRecord<T>(
-  runId: string | null,
-  status: AgentRunStatus | null,
-  read: (runId: string) => Promise<T | null>,
-  lifetime: "rereads" | "written once",
-): { record: T | null; failure: string | null } {
-  const { ready } = useWorkbenchData();
-  const [state, setState] = useState<{ runId: string; record: T | null; failure: string | null } | null>(
-    null,
-  );
-  const known = state?.runId === runId ? state : null;
-  const settled = lifetime === "written once" && known !== null && known.record !== null;
-  useEffect(() => {
-    if (!ready || runId === null || status === null || settled) return;
-    let current = true;
-    read(runId).then(
-      (record) => {
-        if (current) setState({ runId, record, failure: null });
-      },
-      (error: unknown) => {
-        if (current) setState({ runId, record: null, failure: describeFailure(error) });
-      },
-    );
-    return () => {
-      current = false;
-    };
-  }, [ready, runId, status, settled, read]);
-  return known === null ? { record: null, failure: null } : { record: known.record, failure: known.failure };
+  }, [ready, runId]);
+  return state?.runId === runId
+    ? { input: state.input, failure: state.failure, loaded: true }
+    : { input: null, failure: null, loaded: false };
 }

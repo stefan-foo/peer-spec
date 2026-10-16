@@ -268,6 +268,11 @@ export function authorLabel(author: Actor, person: PersonRef): string {
   return person.is_self ? agentLabel : personAgentLabel(person);
 }
 
+/** Saved attribution keeps a discussion's participants visible after live sharing ends. */
+export function hasOtherParticipants(messages: ReadonlyArray<{ person: PersonRef }>): boolean {
+  return messages.some(({ person }) => !person.is_self);
+}
+
 /**
  * The distinct people of a loaded transcript in order of first appearance (REQ-113.5): a person and
  * their agent count once.

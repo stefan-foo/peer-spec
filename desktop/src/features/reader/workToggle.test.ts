@@ -11,6 +11,8 @@ import viewportSource from "../../../../renderer/diagram-viewport.js?raw";
 import bridgeSource from "../../../../renderer/host-bridge.js?raw";
 import rendererSource from "../../../../renderer/renderer.js?raw";
 import rendererProtocol from "../../../../renderer/protocol.json";
+import { workLineModel } from "../agent/workLineModel";
+import { transcriptMarkup, transcriptWorkUpdates } from "../discussions/transcriptMarkup";
 
 type RendererWindow = Window & {
   peerSpecProtocol?: unknown;
@@ -67,6 +69,33 @@ const toggle = () => document.querySelector<HTMLElement>(".discussion-work-toggl
 const work = () => document.querySelector(".discussion-work");
 
 describe("an agent's work toggle", () => {
+  it("accepts the transcript producer's live work for an unposted agent answer", async () => {
+    const model = workLineModel(
+      "Running",
+      [
+        {
+          kind: "FileRead",
+          label: "requirements.md",
+          detail: null,
+          started_at: "2026-10-05T10:00:00Z",
+          ended_at: null,
+        },
+      ],
+      Date.parse("2026-10-05T10:00:42Z"),
+      "Inspecting the passage.",
+    );
+    const working = { runId: "r1", work: model };
+    await rendererWindow.peerSpecRender(
+      `\n${transcriptMarkup([], new Map(), new Map(), false, { working })}`,
+      "produced",
+      {},
+    );
+    for (const update of transcriptWorkUpdates(new Map(), working)) {
+      expect(rendererWindow.peerSpecSetDiscussionWork(update.runId, update.markup, "produced")).toBe(true);
+    }
+    expect(work()?.nextElementSibling?.textContent).toBe("Inspecting the passage.");
+  });
+
   it("makes the running line a keyboard toggle that opens the steps and stays open across renders", async () => {
     await rendererWindow.peerSpecRender(transcript(running("")), "discussion-1", {});
     expect(toggle()?.getAttribute("role")).toBe("button");

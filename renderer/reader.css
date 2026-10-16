@@ -333,7 +333,7 @@ code, pre {
 pre[data-peer-spec-copyable] { position: relative; padding: 0; overflow: visible; }
 pre[data-peer-spec-copyable] > code { display: block; padding: 14px; overflow-x: auto; border-radius: inherit; }
 pre[data-peer-spec-copyable] > code.hljs { padding: calc(14px + 1em); }
-.copy-control {
+.copy-control, .message-instructions-control {
   display: inline-flex;
   flex: none;
   gap: 4px;
@@ -350,13 +350,13 @@ pre[data-peer-spec-copyable] > code.hljs { padding: calc(14px + 1em); }
   font: 500 11px/1 system-ui, sans-serif;
   cursor: default;
 }
-.copy-control svg { width: 13px; height: 13px; fill: currentColor; }
-.copy-control:hover { color: CanvasText; background: color-mix(in srgb, CanvasText 9%, transparent); }
-.copy-control:focus-visible { outline: 2px solid LinkText; outline-offset: 1px; }
+.copy-control svg, .message-instructions-control svg { width: 13px; height: 13px; fill: currentColor; }
+.copy-control:hover, .message-instructions-control:hover { color: CanvasText; background: color-mix(in srgb, CanvasText 9%, transparent); }
+.copy-control:focus-visible, .message-instructions-control:focus-visible { outline: 2px solid LinkText; outline-offset: 1px; }
 .copy-control .copied-glyph, .copy-control[data-peer-spec-copy] .copy-glyph { display: none; }
 .copy-control[data-peer-spec-copy="copied"] .copied-glyph { display: inline; }
 .copy-control[data-peer-spec-copy="failed"] { color: var(--error-accent); }
-.message-copy-control { min-width: 16px; height: 16px; }
+.message-copy-control, .message-instructions-control { min-width: 16px; height: 16px; }
 .copy-control[data-peer-spec-copy="failed"]::after { content: "Couldn’t copy"; }
 .code-copy-control {
   position: absolute;

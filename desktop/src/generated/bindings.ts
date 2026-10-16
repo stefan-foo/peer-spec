@@ -898,12 +898,6 @@ export type ComposerState = {
 	 */
 	agents: PersonAgent[],
 	/**
-	 *  With To on your agent in a shared discussion, the newest message another person wrote
-	 *  after your last message to your agent (SCN-393): the composer offers "Switch to Chat"
-	 *  until you send to your agent again.
-	 */
-	switch_to_chat_offer: string | null,
-	/**
 	 *  What the editing mode is called and does: "Agent" in Parallel and Sequential specifications,
 	 *  "Submit work" when the selected mode is Single worker.
 	 */
@@ -1888,14 +1882,14 @@ export type GeneralAccess =
 
 /**
  *  Why a change is held for review although auto-accept is on. The first rule that applies wins,
- *  in the order of the variants. Stored by its serialized name.
+ *  in rule order. Stored by its serialized name; legacy reasons remain readable.
  */
 export type HeldReason = 
 /**  A file is deleted or renamed. */
 "DeletesFile" | 
 /**
- *  A design document is touched: `design.md`, or a file under the specification's `design/`
- *  folder.
+ *  A design document was held by an earlier build. Retained for recorded proposal history;
+ *  new design changes follow the same rules as other documents.
  */
 "DesignDocument" | 
 /**
