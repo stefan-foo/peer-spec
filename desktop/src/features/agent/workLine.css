@@ -186,3 +186,8 @@
     transition: none;
   }
 }
+
+/* "Instructions sent": a single quiet line; the run area's gap spaces it. */
+.agent-work-line.agent-run-input {
+  margin: 0;
+}

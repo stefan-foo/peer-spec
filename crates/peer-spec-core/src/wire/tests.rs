@@ -720,3 +720,28 @@ fn specification_origin_wire_is_explicit() {
         json!({"creation_proposal_id":"proposal","conversation_id":"discussion","run_id":"run","files":[["requirements.md","revision"]]})
     );
 }
+
+/// SPEC-020 REQ-132.3: the read-only view of what a run's agent was told.
+#[test]
+fn agent_instruction_views_have_a_pinned_shape() {
+    use crate::agent::instructions::{AgentInputEntry, AgentInputEntryKind, AgentRunInput};
+    pinned(
+        AgentRunInput {
+            instructions: "i".into(),
+            prompt: "p".into(),
+            entries: vec![AgentInputEntry {
+                name: "peerspec_discussion".into(),
+                kind: AgentInputEntryKind::Untrusted,
+                bytes: 3,
+                text: None,
+            }],
+            output_schema: "{}".into(),
+        },
+        json!({
+            "instructions": "i",
+            "prompt": "p",
+            "entries": [{"name": "peerspec_discussion", "kind": "Untrusted", "bytes": 3, "text": null}],
+            "output_schema": "{}"
+        }),
+    );
+}

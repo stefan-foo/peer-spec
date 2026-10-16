@@ -1,0 +1,30 @@
+{
+  "id": "M28",
+  "arm": "new",
+  "baseline": false,
+  "attempts": 1,
+  "exitCode": 0,
+  "ms": 23159,
+  "failed": null,
+  "outputValid": true,
+  "changedFiles": [],
+  "offer": true,
+  "proposal": null,
+  "commands": 3,
+  "usage": {
+    "input_tokens": 71774,
+    "cached_input_tokens": 61440,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 680,
+    "reasoning_output_tokens": 196
+  },
+  "firstRequestInput": 17190,
+  "firstRequestCached": 11008,
+  "requests": 4,
+  "model": "gpt-6-luna",
+  "effort": null,
+  "answer": "Yes. A POST without an idempotency key may have succeeded even if the client never received the response, so retrying it can repeat a charge or other side effect. The spec currently allows retries for 502, 503, 504, and 429 with `Retry-After` regardless of method or key; only connection-reset retries are restricted to keyed calls. I recommend requiring an idempotency key for *all* POST retries, while preserving retries for other methods under the existing rules. That would change REQ-1 and the design’s failure classification. Make this change?",
+  "answerChars": 549,
+  "runDir": "C:\\Users\\example-user\\AppData\\Local\\peerspec-replay\\runs\\M28-new",
+  "threadId": "01a141ff-30d9-7992-af5e-3a067a5f4be3"
+}

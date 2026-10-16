@@ -1,0 +1,32 @@
+{
+  "id": "M01",
+  "arm": "oldask",
+  "baseline": false,
+  "attempts": 1,
+  "exitCode": 0,
+  "ms": 25569,
+  "failed": null,
+  "outputValid": true,
+  "changedFiles": [],
+  "offer": false,
+  "proposal": null,
+  "commands": 4,
+  "startFailures": 1,
+  "tainted": false,
+  "usage": {
+    "input_tokens": 88330,
+    "cached_input_tokens": 77568,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 631,
+    "reasoning_output_tokens": 130
+  },
+  "firstRequestInput": 16856,
+  "firstRequestCached": 11008,
+  "requests": 5,
+  "model": "gpt-6-luna",
+  "effort": null,
+  "answer": "Doubling is exponential backoff: if a service is struggling, each retry gives it progressively more time to recover and reduces repeated pressure. It also helps prevent many clients from retrying together; jitter spreads their retry times out. With a 200 ms start and a 5 s cap, the nominal waits are 200, 400, 800, 1,600, then 3,200 ms (and capped at 5 s if needed). Linear growth would add the same delay each time, so waits would increase more slowly.",
+  "answerChars": 454,
+  "runDir": "C:\\Users\\example-user\\AppData\\Local\\peerspec-replay\\runs\\M01-oldask",
+  "threadId": "01a1420e-8837-7e23-90c1-672d96bdbe9d"
+}

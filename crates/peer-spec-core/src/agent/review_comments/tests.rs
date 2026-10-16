@@ -229,9 +229,11 @@ fn global_capture_advertises_lookup_without_injecting_comments_and_old_admission
         &|| Ok(()),
     )
     .unwrap();
-    capture.write_turn_context(&json!([]), false).unwrap();
+    capture
+        .write_turn_context(&json!([]), false, None, &[])
+        .unwrap();
     let context = capture
-        .additional_context(crate::agent::providers::EditingMeans::ConfinedCommands, &[])
+        .additional_context(crate::agent::providers::EditingMeans::ConfinedCommands)
         .unwrap();
     assert!(
         context["peerspec_review_comments"]["value"]
@@ -280,10 +282,10 @@ fn global_capture_advertises_lookup_without_injecting_comments_and_old_admission
     )
     .unwrap();
     resumed
-        .write_turn_context(&json!([[trigger.id, 1]]), true)
+        .write_turn_context(&json!([[trigger.id, 1]]), true, None, &[])
         .unwrap();
     let instructions = resumed
-        .additional_context(crate::agent::providers::EditingMeans::ConfinedCommands, &[])
+        .additional_context(crate::agent::providers::EditingMeans::ConfinedCommands)
         .unwrap()["peerspec_review_comments"]["value"]
         .as_str()
         .unwrap()
@@ -307,10 +309,12 @@ fn global_capture_advertises_lookup_without_injecting_comments_and_old_admission
         &|| Ok(()),
     )
     .unwrap();
-    legacy.write_turn_context(&json!([]), true).unwrap();
+    legacy
+        .write_turn_context(&json!([]), true, None, &[])
+        .unwrap();
     assert!(
         legacy
-            .additional_context(crate::agent::providers::EditingMeans::ConfinedCommands, &[])
+            .additional_context(crate::agent::providers::EditingMeans::ConfinedCommands)
             .unwrap()
             .get("peerspec_review_comments")
             .is_none()

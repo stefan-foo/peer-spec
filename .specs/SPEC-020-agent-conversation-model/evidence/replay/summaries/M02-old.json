@@ -1,0 +1,34 @@
+{
+  "id": "M02",
+  "arm": "old",
+  "baseline": false,
+  "attempts": 1,
+  "exitCode": 0,
+  "ms": 46713,
+  "failed": null,
+  "outputValid": true,
+  "changedFiles": [
+    "requirements.md"
+  ],
+  "offer": false,
+  "proposal": {
+    "rationale": "Clarified REQ-4 in the private specification copy to make header use, key generation, and caller-supplied key reuse explicit."
+  },
+  "commands": 6,
+  "usage": {
+    "input_tokens": 134124,
+    "cached_input_tokens": 109056,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 1447,
+    "reasoning_output_tokens": 471
+  },
+  "firstRequestInput": 17130,
+  "firstRequestCached": 0,
+  "requests": 7,
+  "model": "gpt-6-luna",
+  "effort": null,
+  "answer": "REQ-4.1 and REQ-4.2 cover the header: REQ-4.1 makes it a condition for retrying after a connection reset; REQ-4.2 specifies that `OutboundClient` sends the same header on every attempt and generates a key when the caller has not supplied one. I also clarified in REQ-4.3 that caller-supplied keys are reused unchanged.",
+  "answerChars": 318,
+  "runDir": "C:\\Users\\example-user\\AppData\\Local\\peerspec-replay\\runs\\M02-old",
+  "threadId": "01a141e1-9dc9-7b81-83aa-8c46c004df4e"
+}

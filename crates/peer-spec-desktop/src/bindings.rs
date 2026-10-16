@@ -192,6 +192,7 @@ fn types() -> Types {
         .register::<SpecReferenceKind>()
         .register::<AgentPromptTemplates>()
         .register::<AgentPromptSettings>()
+        .register::<peer_spec_core::agent::instructions::AgentRunInput>()
         .register::<PromptRefinementSettings>()
         .register::<AgentEditPreferences>()
         .register::<ConflictPolicy>()

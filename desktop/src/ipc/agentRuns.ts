@@ -4,6 +4,7 @@ import type {
   AgentAnswer,
   AgentQuestionDraft,
   AgentRun,
+  AgentRunInput,
   ConversationRunWorkSteps,
   Message,
   ProposalSummary,
@@ -50,6 +51,20 @@ export function agentRunProposal(runId: string): Promise<ProposalSummary | null>
 /** `agent_run_containment`: what contained the run's provider session, or `null` before it opened. */
 export function agentRunContainment(runId: string): Promise<RunContainmentView | null> {
   return call("agent_run_containment", { run_id: runId });
+}
+
+/**
+ * `agent_run_input`: what the run's agent received for its turn (instructions, prompt, context
+ * entries by name and size), or `null` when the run sent no turn or ran before it was recorded.
+ * Untrusted entries come without their text; {@link agentRunInputEntry} returns it. Starts nothing.
+ */
+export function agentRunInput(runId: string): Promise<AgentRunInput | null> {
+  return call("agent_run_input", { run_id: runId });
+}
+
+/** `agent_run_input_entry`: the text of one context entry of the run's recorded turn input. */
+export function agentRunInputEntry(runId: string, name: string): Promise<string> {
+  return call("agent_run_input_entry", { run_id: runId, name });
 }
 
 /**

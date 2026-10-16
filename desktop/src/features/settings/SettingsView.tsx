@@ -97,7 +97,13 @@ const sections: ReadonlyArray<SectionDefinition> = [
   {
     id: "prompts",
     title: "Prompts",
-    names: ["Comment prompts", "Ask", "Request edit", "Steer", "Prompt refiner instructions"],
+    names: [
+      "Comment prompts",
+      "/ask messages",
+      "Messages to your agent",
+      "Steer",
+      "Prompt refiner instructions",
+    ],
     content: () => <PromptsSettings />,
   },
   {

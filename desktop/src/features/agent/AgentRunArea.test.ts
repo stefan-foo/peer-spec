@@ -34,6 +34,7 @@ const containment = vi.hoisted(
 vi.mock("./useRunData", () => ({
   useRunContainment: () => ({ containment, failure: null }),
   useRunOutcome: () => ({ outcome: null }),
+  useRunInput: () => ({ input: null, failure: null }),
 }));
 vi.mock("./QuestionSessions", () => ({ useQuestionSessions: () => ({ sessions: [], failure: null }) }));
 

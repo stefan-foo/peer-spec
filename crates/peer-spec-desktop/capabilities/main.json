@@ -197,6 +197,8 @@
     "allow-agent-action",
     "allow-agent-run-proposal",
     "allow-agent-run-containment",
+    "allow-agent-run-input",
+    "allow-agent-run-input-entry",
     "allow-begin-agent-action",
     "allow-latest-human-message",
     "allow-list-agent-question-drafts",

@@ -85,8 +85,9 @@ suspended; the failure message lists the ended PIDs. The app's own job (see
 | `people-popout` | SPEC-018 T12 (REQ-122.5), two apps: the host's shared thread in its popped-out window ("Open in window", read through the browser's targets, at its default size, light and dark): the typing line, Approve / Decline, Steer my agent and the message gaps |
 | `people-join-expiry` | SPEC-018 T4 (REQ-111, REQ-112), two apps: the join request's "· N s ago" and, after the fixed 120 s pairing lifetime, "· Expired" with its actions disabled and the guest's chip failed (waits about two minutes) |
 | `change-card-refresh` | The change card of an Edit proposal (single app, needs the fake-codex binary): a file now exists where the suggestion adds one, so the core has no current preview and the card reads Accept (disabled), Reject, Refresh, Open in review (screenshot; the buttons wrap onto two lines at the panel's default width, printed not asserted); Refresh while still blocked keeps Refresh and a disabled Accept; once the file is gone the app re-reads the preview itself (DocumentChanged) and Accept is available again |
+| `agent-instructions` | SPEC-020 T2 (REQ-132): Settings > Prompts ("/ask messages", "Messages to your agent", "Steer") and "Instructions sent" in the run area after one scripted turn (folded, opened, an untrusted entry opened); screenshots at the default size and at 900 px (needs the fake-codex binary) |
 
-`review`, `review-added-deleted`, `creation-review`, `change-card-refresh`, `steer-now`, the `people-*` scenarios and `quit` additionally require the existing `fake-codex.exe` binary target of `peer-spec-core`,
+`review`, `review-added-deleted`, `creation-review`, `change-card-refresh`, `agent-instructions`, `steer-now`, the `people-*` scenarios and `quit` additionally require the existing `fake-codex.exe` binary target of `peer-spec-core`,
 built with the Windows MSVC/reviewed SQLite environment. Set `PEER_SPEC_E2E_FAKE_CODEX` if it is
 not in `%LOCALAPPDATA%\peerspec-target\debug`. A focused core test invocation without `--lib`,
 such as `pwsh scripts/test-core.ps1 -p peer-spec-core provider_cache`, builds that binary. The

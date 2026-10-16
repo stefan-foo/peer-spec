@@ -1,0 +1,36 @@
+{
+  "id": "M13",
+  "arm": "old",
+  "baseline": false,
+  "attempts": 1,
+  "exitCode": 0,
+  "ms": 41167,
+  "failed": null,
+  "outputValid": true,
+  "changedFiles": [
+    "design.md",
+    "requirements.md",
+    "tasks.md"
+  ],
+  "offer": false,
+  "proposal": {
+    "rationale": "Renamed the counter consistently across the design, requirements, and tasks."
+  },
+  "commands": 6,
+  "usage": {
+    "input_tokens": 125102,
+    "cached_input_tokens": 113920,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 1010,
+    "reasoning_output_tokens": 177
+  },
+  "firstRequestInput": 17138,
+  "firstRequestCached": 11008,
+  "requests": 7,
+  "model": "gpt-6-luna",
+  "effort": null,
+  "answer": "Updated the counter name to `outbound_retry_attempts_total` throughout the specification.",
+  "answerChars": 89,
+  "runDir": "C:\\Users\\example-user\\AppData\\Local\\peerspec-replay\\runs\\M13-old",
+  "threadId": "01a141ec-5ef1-7132-83c7-390b6d95e000"
+}

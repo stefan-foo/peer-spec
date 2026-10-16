@@ -6,6 +6,9 @@ references: [instructions-audit.md](instructions-audit.md).
 **Token counts are approximate: characters ÷ 4, rounded.** No tokenizer was available and none was installed.
 Rendered examples use the audit's sample paths (about 25 tokens per path).
 
+
+> **Superseded in part (2026-10-16):** decision 4 (previous-default detection) is withdrawn and the Settings view in §4 is not built (requirements D12, D13); the exact text an agent received is shown only in the run's details. After the replay ([instructions-replay.md](instructions-replay.md)) the stable text also says to end with exactly "Make this change?" instead of an open question and to name files by their path inside the specification.
+
 ## Decisions for you
 
 1. **Existing Codex discussions after the update.**

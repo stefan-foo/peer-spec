@@ -142,7 +142,7 @@ fn acknowledged_comment_resumes_without_repeating_its_request() {
             .unwrap();
     }
     let continued = prompt_for(&app, &fixture.conversation_id, &comment.id);
-    assert!(continued.contains("Continue this discussion from the last reply"));
+    assert!(continued.contains("Continue: respond to the messages since your last turn"));
     assert!(!continued.contains(&comment.body));
     let new_comment = reply(&app, &fixture.conversation_id, "A new follow-up question");
     assert!(
