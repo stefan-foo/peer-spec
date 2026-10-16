@@ -44,7 +44,6 @@ const state: ComposerState = {
   to_notice: null,
   to_unavailable: null,
   agents: [],
-  switch_to_chat_offer: null,
 };
 
 const comment = {

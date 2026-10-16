@@ -247,29 +247,6 @@ fn editable_message_id(
         .optional()?)
 }
 
-/// The newest message another person wrote in `conversation_id` after your last message to your
-/// own agent (SPEC-020 SCN-393); `None` when none follows it or you never wrote to your agent.
-pub(crate) fn person_message_after_own_agent_message(
-    connection: &Connection,
-    conversation_id: &str,
-) -> Result<Option<String>, WorkbenchError> {
-    Ok(connection
-        .query_row(
-            "SELECT later.id FROM messages later
-             WHERE later.conversation_id=?1 AND later.actor=?2 AND later.person_id!=?3
-               AND later.ordinal>(SELECT MAX(ordinal) FROM messages WHERE conversation_id=?1
-                   AND actor=?2 AND person_id=?3 AND addressed_agent_owner=?3)
-             ORDER BY later.ordinal DESC LIMIT 1",
-            params![
-                conversation_id,
-                actor::LOCAL_HUMAN,
-                crate::people::SELF_PERSON_ID
-            ],
-            |row| row.get(0),
-        )
-        .optional()?)
-}
-
 /// Whether a message a person wrote follows the message `message_id` in the conversation. A
 /// message that is not in the conversation has no followers: the answer is `false`, not an error,
 /// because a suggestion may name the run that produced it before any answer was committed.

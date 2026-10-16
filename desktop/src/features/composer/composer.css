@@ -1,6 +1,6 @@
 /*
  * The composer (T3.2, conversations-review.md section 6 and 7): notices, the text input (a field of
- * radius 8 with 8 px of inset, two to fifteen lines), the control row and the skill suggestions.
+ * radius 8 with 8 px of inset, three to fifteen lines), the control row and the skill suggestions.
  */
 .composer {
   display: flex;
@@ -453,11 +453,6 @@
 }
 
 /* SCN-393: the quiet way back to Chat beside the chip. */
-.composer-switch-offer {
-  display: inline-flex;
-  align-items: center;
-  flex: 0 0 auto;
-}
 
 .composer-to-chip[data-tinted] {
   color: var(--color-text);

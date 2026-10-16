@@ -7,8 +7,6 @@ import type {
   AgentRunInput,
   ConversationRunWorkSteps,
   Message,
-  ProposalSummary,
-  RunContainmentView,
   RunWorkStep,
 } from "../generated/bindings";
 import { call } from "./host";
@@ -49,16 +47,6 @@ export function dismissRunFailure(runId: string): Promise<null> {
 /** `agent_action`: the action a run was admitted for. */
 export function agentAction(runId: string): Promise<AgentAction> {
   return call("agent_action", { run_id: runId });
-}
-
-/** `agent_run_proposal`: the suggestion this exact run published, or `null`. */
-export function agentRunProposal(runId: string): Promise<ProposalSummary | null> {
-  return call("agent_run_proposal", { run_id: runId });
-}
-
-/** `agent_run_containment`: what contained the run's provider session, or `null` before it opened. */
-export function agentRunContainment(runId: string): Promise<RunContainmentView | null> {
-  return call("agent_run_containment", { run_id: runId });
 }
 
 /**

@@ -2,20 +2,21 @@
 import { act, createElement as h } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { ReactNode } from "react";
-
 import { formatBytes } from "../../components";
 import { click, fire, mount, query } from "../../components/mountForTest";
-import type { AgentRun, AgentRunInput } from "../../generated/bindings";
+import type { AgentRunInput } from "../../generated/bindings";
 import { agentRunInputEntry } from "../../ipc/agentRuns";
 import { RunInput } from "./RunInput";
 import { tokenLabel } from "./turnInput";
 
-const read = vi.hoisted(() => ({ input: null as AgentRunInput | null, failure: null as string | null }));
+const read = vi.hoisted(() => ({
+  input: null as AgentRunInput | null,
+  failure: null as string | null,
+  loaded: true,
+}));
 vi.mock("./useRunData", () => ({ useRunInput: () => read }));
 vi.mock("../../ipc/agentRuns", () => ({ agentRunInputEntry: vi.fn() }));
 
-const run = { run_id: "run", status: "Completed" } as AgentRun;
 const input: AgentRunInput = {
   instructions: { text: "Stable instructions.", bytes: 20 },
   prompt: { text: "Add a rule.", bytes: 11 },
@@ -38,16 +39,9 @@ function open(details: Element): void {
   fire(details, "toggle");
 }
 
-/** The run's line as the run area draws it: only the button that opens the instructions. */
+/** The read-only sheet opened from the transcript's hover row. */
 function view() {
-  return mount(
-    h(RunInput, { run, children: (button: ReactNode) => h("div", { className: "line" }, button) }),
-  );
-}
-
-/** Opens the instructions from the run's line. */
-function openInstructions(container: HTMLElement): void {
-  click(query(container, 'button[aria-label="Instructions sent"]'));
+  return mount(h(RunInput, { runId: "run", onClose: vi.fn() }));
 }
 
 function part(container: HTMLElement, label: string): HTMLDetailsElement {
@@ -65,14 +59,12 @@ beforeEach(() => {
 });
 
 describe("the instructions sent to a run's agent", () => {
-  it("is a button on the run's line, lists the entries by name and size once opened, and reads no untrusted text until opened", async () => {
+  it("explains delivery, lists recorded entries and reads no untrusted text until opened", async () => {
     vi.mocked(agentRunInputEntry).mockResolvedValue("Anna: please add a rule.");
     const view_ = view();
-    const button = query(view_.container, 'button[aria-label="Instructions sent"]');
-    expect(button.getAttribute("aria-expanded")).toBe("false");
-    expect(view_.container.querySelector(".agent-run-input")).toBeNull();
-    openInstructions(view_.container);
-    expect(button.getAttribute("aria-expanded")).toBe("true");
+    expect(query(view_.container, "dialog").getAttribute("aria-labelledby")).not.toBeNull();
+    expect(view_.container.textContent).toContain("First turn, then when changed");
+    expect(view_.container.textContent).toContain("starting or resuming a Codex session");
     expect(part(view_.container, "Instructions").textContent).toContain(tokenLabel(20));
     // Every foldable part shows the disclosure chevron.
     for (const summary of view_.container.querySelectorAll("details.agent-input-part > summary")) {
@@ -89,9 +81,6 @@ describe("the instructions sent to a run's agent", () => {
     await settle();
     expect(agentRunInputEntry).toHaveBeenCalledExactlyOnceWith("run", "peerspec_discussion");
     expect(untrusted.querySelector("pre")?.textContent).toBe("Anna: please add a rule.");
-    // The same button closes it again.
-    openInstructions(view_.container);
-    expect(view_.container.querySelector(".agent-run-input")).toBeNull();
     view_.unmount();
   });
 
@@ -100,7 +89,6 @@ describe("the instructions sent to a run's agent", () => {
       .mockRejectedValueOnce(new Error("The entry is gone."))
       .mockResolvedValue("text");
     const view_ = view();
-    openInstructions(view_.container);
     const untrusted = part(view_.container, "peerspec_discussion");
     open(untrusted);
     await settle();
@@ -117,7 +105,6 @@ describe("the instructions sent to a run's agent", () => {
     const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     const view_ = view();
-    openInstructions(view_.container);
     const copy = [...view_.container.querySelectorAll("button")].find(
       (button) => button.textContent === "Copy",
     );
@@ -130,15 +117,16 @@ describe("the instructions sent to a run's agent", () => {
         "## Prompt\n\nAdd a rule.",
         "## peerspec_action\n\nFrom Anna to you.",
         "## peerspec_discussion\n\nAnna: please add a rule.",
+        "## Output format\n\n{}",
       ].join("\n\n"),
     );
     view_.unmount();
   });
 
-  it("gives the run's line no button for a run without a record", () => {
+  it("explicitly reports a turn without a recorded input", () => {
     read.input = null;
     const view_ = view();
-    expect(view_.container.innerHTML).toBe('<div class="line"></div>');
+    expect(view_.container.textContent).toContain("No instructions were recorded for this turn.");
     view_.unmount();
   });
 });

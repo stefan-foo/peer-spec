@@ -16,44 +16,42 @@ import { type ComposerRecipient, chatName, recipientUnavailableText } from "./re
 
 /** The keys the placeholder names, as this platform spells them. */
 export interface PlaceholderKeys {
-  /** Steer now while the turn runs. */
-  steer: string;
-  /** Switch To between Chat and your agent. */
-  toggle: string;
+  /** Steer now while the turn runs; null when the provider cannot take steering. */
+  steer: string | null;
 }
 
-/**
- * What the empty input says the next message does (SPEC-020 D1), in the words of To, with the one
- * key that matters now, on one short line that fits the narrow panel: "Message your agent · Enter
- * to continue", "Message your agent · /ask answers only", "Message the discussion · Alt+1 for your
- * agent", "Message Anna's agent", "Write a note".
- * While the discussion's own turn runs, a message to your agent waits for it or steers it.
- */
+/** The empty field names its recipient and the most useful action in the current discussion. */
 export function placeholderFor(
   snapshot: ComposerSnapshot,
   toName: string,
   resume: boolean,
   keys: PlaceholderKeys,
 ): string {
-  const { to, state } = snapshot;
+  const { to, state, latestHuman } = snapshot;
   switch (to.kind) {
     case "chat":
       return state?.audience === "Shared"
-        ? `Message the discussion · ${keys.toggle} for your agent`
-        : "Write a note";
+        ? "Reply to the people here · /agent to ask your agent"
+        : "Write a note · /agent to ask your agent";
     case "own_agent": {
-      if (steersTurn(snapshot)) return `Queue for your agent · ${keys.steer} to steer`;
-      // One key fits the narrow panel: Play's Enter wins over the `/ask` hint.
+      if (steersTurn(snapshot))
+        return keys.steer === null
+          ? "Write a follow-up · Enter to queue it for the next turn"
+          : `Enter to queue a follow-up · ${keys.steer} to steer the agent now`;
+      if (state?.audience === "Shared" && latestHuman !== null && !latestHuman.person.is_self)
+        return "Use /chat to reply directly without the agent";
       if (resume)
         return answersOnly(snapshot)
-          ? "Ask your agent · Enter to continue"
-          : "Message your agent · Enter to continue";
-      return answersOnly(snapshot)
-        ? "Ask your agent · it answers only"
-        : "Message your agent · /ask answers only";
+          ? "Enter to continue with an answer only · or write a message"
+          : "Enter to continue with your agent · /ask for an answer only";
+      if (state?.agent_mode_unavailable != null)
+        return "Ask your agent · this discussion supports answers only";
+      return snapshot.answerOnly
+        ? "Ask your agent · /agent to allow changes"
+        : "Message your agent · /ask for an answer only";
     }
     case "person_agent":
-      return `Message ${toName}`;
+      return `Message ${toName} · /agent for your own agent`;
   }
 }
 

@@ -1,14 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import type { AgentQuestionRequest, AgentRunStatus, ProposalSummary } from "../../generated/bindings";
+import type { AgentQuestionRequest, AgentRunStatus } from "../../generated/bindings";
 import {
   deliveryLabel,
   enforcementLabel,
   isActiveStatus,
   questionTitle,
-  showsRunLine,
   statusLabel,
-  suggestedNothing,
 } from "./runPresentation";
 
 const everyStatus: readonly AgentRunStatus[] = [
@@ -72,35 +70,10 @@ describe("answers", () => {
   });
 });
 
-describe("what a completed run produced", () => {
-  const proposal = { proposal_id: "p" } as ProposalSummary;
-
-  it("reports no suggestion only for a completed Request edit without one", () => {
-    expect(suggestedNothing("RequestEdit", "Completed", null)).toBe(true);
-    expect(suggestedNothing("RequestEdit", "Completed", proposal)).toBe(false);
-    expect(suggestedNothing("RequestEdit", "Failed", null)).toBe(false);
-    expect(suggestedNothing("Answer", "Completed", null)).toBe(false);
-  });
-});
-
 describe("enforcement labels", () => {
   it("names the core's labels without ranking them", () => {
     expect(enforcementLabel("OsEnforced")).toBe("OS-enforced");
     expect(enforcementLabel("NotSandboxed")).toBe("Not sandboxed");
     expect(enforcementLabel("ProviderEnforced")).toBe("Provider-enforced");
-  });
-});
-
-describe("showsRunLine", () => {
-  it("leaves a completed or working run to the work line until containment is recorded", () => {
-    expect(showsRunLine("Completed", false)).toBe(false);
-    expect(showsRunLine("Running", false)).toBe(false);
-    expect(showsRunLine("Completed", true)).toBe(true);
-  });
-
-  it("always states a run that waits, failed, stopped or was interrupted", () => {
-    for (const status of ["Preparing", "WaitingForAnswers", "Failed", "Stopped", "Interrupted"] as const) {
-      expect(showsRunLine(status, false)).toBe(true);
-    }
   });
 });
