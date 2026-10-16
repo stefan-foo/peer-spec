@@ -145,10 +145,11 @@ fn only_an_approved_request_of_this_agent_becomes_unfinished() {
     let (ana, bo) = (person(&app, 3, "Ana"), person(&app, 4, "Bo"));
     let conversation = fixture.conversation_id.as_str();
     let own = PersonId::own();
-    let (approved, declined, theirs) = (
+    let (approved, declined, theirs, answered) = (
         post(&app, conversation, &bo, Some(&own)),
         post(&app, conversation, &bo, Some(&own)),
         post(&app, conversation, &bo, Some(&ana)),
+        post(&app, conversation, &bo, Some(&own)),
     );
     let state = app.writer().unwrap();
     let db = &state.store.connection;
@@ -163,6 +164,20 @@ fn only_an_approved_request_of_this_agent_becomes_unfinished() {
     assert!(is_unfinished(db, &approved).unwrap());
     assert!(!record_unfinished(db, &approved).unwrap(), "recorded once");
     assert!(!is_unfinished(db, &declined).unwrap() && !is_unfinished(db, &theirs).unwrap());
+
+    // A run that failed while applying its change still answered: nothing is unfinished.
+    assert!(record_outcome(db, &answered, &own, AgentRequestOutcome::Approved).unwrap());
+    crate::conversations::append_agent_message(
+        db,
+        conversation,
+        &id(),
+        "The answer",
+        "codex:fixture",
+        &answered,
+    )
+    .unwrap();
+    assert!(!record_unfinished(db, &answered).unwrap());
+    assert!(!is_unfinished(db, &answered).unwrap());
 
     let unfinished = AgentRequestOutcome::Unfinished;
     assert!(may_record_outcome(db, &theirs, &ana, unfinished).unwrap());
