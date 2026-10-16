@@ -16,6 +16,7 @@ import {
 import { attachmentOf } from "./discussionModel";
 import { countLabel, draftIdOf, openDiscussionCount, type PlaceFilter } from "./discussionsViewModel";
 import { DiscussionThread } from "./DiscussionThread";
+import { type PanelChrome, PanelControls } from "./PanelControls";
 import type { ThreadPanelControls } from "./ThreadBar";
 import { ResolveAllDialog } from "./ResolveAllDialog";
 import { UnpostedDiscussion } from "./UnpostedDiscussion";
@@ -64,10 +65,14 @@ function enter(element: HTMLElement): void {
  * under an open thread, so its scroll and selection stay; Back or Escape returns to it with the row
  * focused. A thread whose passage is in a document is opened at its passage: the document it is in
  * is shown and scrolled there. The list's header holds the title with the count of open
- * discussions, New discussion, the specification's menu (agent mode, Resolve all, Edit history),
- * Open discussion browser, the pin and, while the panel floats, Close. An open thread covers it with its own one-line bar
- * (`ThreadBar`): Back, the title, Resolve, Open chat (the browser takes the document area; Back returns to its expanded list) and its menu. `needsYou` is the caller's reading of what needs the
- * person; `shown` is whether the panel is on screen.
+ * discussions, New discussion, the specification's menu (agent mode, Resolve all, Edit history)
+ * and, after a divider, the panel's own controls (`PanelControls`: Pin, Expand and, while the panel
+ * floats, Close). An open thread covers it with its own one-line bar (`ThreadBar`): Back, the
+ * title, Resolve, its menu and the same panel controls. Expanding gives the browser the document
+ * area: its list is wide and centred, and with a thread open the list sits beside the thread as a
+ * column of its own, whose header then holds only the title, New discussion and the menu (the
+ * thread's bar holds the panel controls), so there is no Back. `needsYou` is the caller's reading
+ * of what needs the person; `shown` is whether the panel is on screen.
  */
 export function DiscussionsPanel({
   needsYou,
@@ -102,7 +107,8 @@ export function DiscussionsPanel({
   const unposted = unpostedDrafts.find((draft) => draft.id === selectedDraftId);
   const showsThread = threadOpen && (unposted !== undefined || selectedId !== null);
   const { onExpandedChange, floating, expanded, onClose } = placement;
-  const pinned = placement.pinned && !placement.temporarilyFloating;
+  // An expanded browser shows the list beside the open thread; otherwise the thread covers the list.
+  const listBeside = showsThread && expanded;
   // Ctrl+Shift+Enter expands the open thread over the document, and restores it (§7.3).
   const toggleExpanded = useCallback(() => {
     onExpandedChange(!placement.expanded);
@@ -129,13 +135,16 @@ export function DiscussionsPanel({
     discussions.showList();
   }, [discussions]);
 
-  const threadControls: ThreadPanelControls = {
-    expanded: placement.expanded,
-    floating: placement.floating,
-    onBack: backToList,
+  const chrome: PanelChrome = {
+    expanded,
+    floating,
+    pinned: placement.pinned,
+    pinDisabled: placement.temporarilyFloating,
     onExpandedChange,
-    onClose: placement.onClose,
+    onPinnedChange: placement.onPinnedChange,
+    onClose,
   };
+  const threadControls: ThreadPanelControls = { ...chrome, onBack: backToList };
 
   const openEntry = (via: "keyboard" | "pointer", entry: string) => {
     if (via === "keyboard") after.current = "focusComposer";
@@ -210,9 +219,10 @@ export function DiscussionsPanel({
       aria-label="Discussions"
       data-expanded={placement.expanded || undefined}
       data-thread={showsThread || undefined}
+      data-list-beside={listBeside || undefined}
       onKeyDown={handleKeyDown}
     >
-      <header className="discussions-panel-header" inert={showsThread}>
+      <header className="discussions-panel-header" inert={showsThread && !listBeside}>
         <h2 className="discussions-panel-title">
           Discussions {count !== null && <span className="discussions-panel-count">{count}</span>}
         </h2>
@@ -224,15 +234,6 @@ export function DiscussionsPanel({
           icon={<Icon name="add" />}
           onClick={discussions.newDiscussion}
         />
-        <IconButton
-          variant="borderless"
-          size="small"
-          label={placement.expanded ? "Show discussions beside specification" : "Open discussion browser"}
-          icon={<Icon name="openExternally" />}
-          aria-pressed={placement.expanded}
-          disabled={specificationId === null}
-          onClick={toggleExpanded}
-        />
         <MenuButton
           label="This specification"
           icon={<Icon name="more" />}
@@ -241,33 +242,15 @@ export function DiscussionsPanel({
           onOpenChange={setMenuOpen}
           disabled={specificationId === null}
         />
-        <IconButton
-          variant="borderless"
-          size="small"
-          label={pinned ? "Unpin panel" : "Pin panel"}
-          aria-pressed={pinned}
-          disabled={placement.temporarilyFloating}
-          icon={<Icon name="pin" filled={placement.pinned} />}
-          onClick={() => {
-            placement.onPinnedChange(!placement.pinned);
-          }}
-        />
-        {placement.floating && (
-          <IconButton
-            variant="borderless"
-            size="small"
-            label="Close panel"
-            shortcut="Esc"
-            icon={<Icon name="close" />}
-            onClick={placement.onClose}
-          />
+        {!listBeside && (
+          <PanelControls panel={chrome} subject="discussions" expandDisabled={specificationId === null} />
         )}
       </header>
       <div className="discussions-panel-body">
         <div
           className="discussions-panel-list"
-          inert={showsThread}
-          data-hidden-region={showsThread || undefined}
+          inert={showsThread && !listBeside}
+          data-hidden-region={(showsThread && !listBeside) || undefined}
         >
           <DiscussionList
             needsYou={needsYou}

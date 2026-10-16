@@ -164,7 +164,14 @@ export async function pinDiscussionsPanel(window) {
 /** Returns the panel to its list when it shows a thread. */
 export async function showPanelList(window) {
   const inThread = await window.evaluate(`document.querySelector(${JSON.stringify(PANEL_THREAD)}) !== null`);
-  if (inThread) await window.clickByName("Back to list", { role: "button" });
+  if (inThread) {
+    // An expanded thread has the list beside it, so no Back: Escape returns to the list there.
+    const hasBack = await window.evaluate(
+      `document.querySelector(${JSON.stringify(PANEL_THREAD)} + ' button[aria-label="Back to list"]') !== null`,
+    );
+    if (hasBack) await window.clickByName("Back to list", { role: "button" });
+    else await window.press("Escape");
+  }
   await window.waitUntil("the panel's list", () =>
     window.evaluate(`document.querySelector(${JSON.stringify(PANEL_THREAD)}) === null`),
   );

@@ -1,5 +1,5 @@
 // The Discussions panel and the window's regions (SPEC-015 DD-01, REQ-086, REQ-089): the document
-// stays beside an open thread (SCN-296), Open chat gives the thread the document area, Escape
+// stays beside an open thread (SCN-296), Expand discussion gives the thread the document area, with the list beside it, Escape
 // returns to the list there with the thread's row focused, the navigator unpins only while
 // the window is too narrow and returns when it widens (SCN-297), and the panel floats in a narrow
 // window. In One session mode the list shows the session strip (REQ-099.4–5).
@@ -79,8 +79,8 @@ export async function run(app) {
     if (beside.content < 560) throw new StepFailure(`The document is ${String(beside.content)} px wide beside the thread; expected at least 560.`);
     await window.screenshot("01-thread-beside-document");
 
-    // Open chat: the thread takes the document area, which is inert.
-    await window.clickByName("Open chat", { role: "button" });
+    // Expand discussion: the thread takes the document area, which is inert, with the list beside it.
+    await window.clickByName("Expand discussion", { role: "button" });
     await window.waitUntil("the thread to expand", async () => (await regions(window)).expanded);
     await settled(window);
     const expanded = await window.evaluate(`({
@@ -92,6 +92,26 @@ export async function run(app) {
       throw new StepFailure(`The expanded thread is ${String(expanded.panel)} px wide in a ${String(expanded.body)} px area.`);
     }
     if (!expanded.inert) throw new StepFailure("The document stays interactive under the expanded thread.");
+    const columns = await window.evaluate(`(() => {
+      const list = document.querySelector(${JSON.stringify(PANEL_LIST)}).getBoundingClientRect();
+      const thread = document.querySelector(${JSON.stringify(PANEL_THREAD)}).getBoundingClientRect();
+      const bar = document.querySelector(${JSON.stringify(PANEL_THREAD)} + " .discussion-thread-bar");
+      return {
+        list: list.width,
+        thread: thread.width,
+        adjacent: Math.abs(list.right - thread.left) <= 1,
+        listVisible: getComputedStyle(document.querySelector(${JSON.stringify(PANEL_LIST)})).visibility === "visible",
+        back: bar.querySelector('button[aria-label="Back to list"]') !== null,
+        controls: [...bar.querySelectorAll(".panel-controls button")].map((button) => button.getAttribute("aria-label")),
+      };
+    })()`);
+    if (!columns.listVisible || !columns.adjacent || columns.list < 240 || columns.thread < columns.list) {
+      throw new StepFailure(`The expanded thread has a ${String(columns.list)} px list and a ${String(columns.thread)} px thread (adjacent: ${String(columns.adjacent)}, list visible: ${String(columns.listVisible)}); expected the list beside it.`);
+    }
+    if (columns.back) throw new StepFailure("The expanded thread offers Back although the list is beside it.");
+    if (!columns.controls.includes("Collapse discussion") || !columns.controls.includes("Pin panel") && !columns.controls.includes("Unpin panel")) {
+      throw new StepFailure(`The expanded thread's panel controls are ${JSON.stringify(columns.controls)}.`);
+    }
     await window.screenshot("02-thread-expanded");
 
     // Escape returns to the list, still over the document area, with the thread's row focused.
@@ -113,7 +133,7 @@ export async function run(app) {
     if (!focus.inList) throw new StepFailure("Escape from the thread did not focus the discussion list.");
     if (focus.row === null) throw new StepFailure("No row of the list is selected after Escape.");
     await window.screenshot("03-list-row-focused");
-    await window.clickByName("Show discussions beside specification", { role: "button" });
+    await window.clickByName("Collapse discussions", { role: "button" });
     await window.waitUntil("the list to return beside the document", async () => !(await regions(window)).expanded);
     await settled(window);
 
