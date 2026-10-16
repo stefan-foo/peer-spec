@@ -183,22 +183,26 @@ their own agent); before that, and while the owner is offline, the entry is list
 with the reason in its tooltip. Sending a message to it runs nothing on your computer. The message
 reads **to ‹Name›'s agent** on your screen and everyone else's, and **to your agent** on its owner's.
 
-**The request card.** Every request has one card directly under the question, worded for the reader:
+**Where a request stands.** Only the owner decides on a card; everyone else reads one quiet line
+inside the question's own bubble, like a steered message:
 
-- The owner sees "‹Name› asks your agent" with **Decline** and a split **Approve**. The menu of the
-  Approve arrow has **Always allow ‹Name›**, which approves this request and lets ‹Name› talk to
-  your agent without asking from now on (the per-person setting below).
-- Everyone else sees "Requires ‹Owner›'s approval". Once the owner approved it, the card reads
-  "Cooking…", with "on ‹branch› @‹commit›" when the owner's checkout differs from yours, and it
-  leaves when the answer arrives under the question ("Replying to you"). If the owner declined
-  it, it reads "Declined". If the approved run failed or was stopped, it reads "Didn't finish"; the
-  owner's core records that with the run and tells the others.
-- On the owner's own screen an approved request has no card: the agent's own "Cooking…" line, or its
-  error, takes over.
+- The owner sees a decision card under the question, styled like a suggestion's change card:
+  "‹Name› asks your agent", then a split **Approve** and **Decline**. The menu of the Approve arrow
+  has **Always allow ‹Name›**, which approves this request and lets ‹Name› talk to your agent
+  without asking from now on (the per-person setting below).
+- Everyone else reads "Waiting for ‹Owner› to approve". Once approved it reads "‹Owner› approved",
+  with "on ‹branch› @‹commit›" when the owner's checkout differs from yours, while the owner's
+  live line under the transcript says "‹Owner›'s agent is cooking… 12 s" (the owner's own turn
+  time); the line leaves when the answer arrives ("Replying to you"). A declined request reads
+  "‹Owner› declined" ("You declined" for the owner); an approved run that failed or was stopped
+  reads "‹Owner›'s agent didn't finish", which the owner's core records with the run and tells the
+  others.
+- On the owner's own screen an approved request has no line: the agent's own "Cooking…" line, or
+  its error, takes over.
 
 On the owner's computer, **Let others talk to my agent** decides what happens:
 
-- **Ask me each time** (the default): the request card offers Approve and Decline, and the request
+- **Ask me each time** (the default): the decision card offers Approve and Decline, and the request
   counts in the owner's attention badge and the discussion's "Agent request" mark. Nothing runs
   until the owner approves.
 - **Without asking**: the owner's agent starts on the message when it arrives, with the owner's

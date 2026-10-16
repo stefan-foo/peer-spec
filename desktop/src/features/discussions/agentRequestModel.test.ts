@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type {
+  AgentRequestCard,
   AgentRequestState,
   CodeContextStatus,
   Message,
@@ -11,7 +12,7 @@ import {
   alwaysAllowLabel,
   canSteerWith,
   ownerCheckout,
-  steerStatusText,
+  requestStatusText,
   steerableMessages,
 } from "./agentRequestModel";
 import { transcriptMarkup } from "./transcriptMarkup";
@@ -23,7 +24,7 @@ const mina: PersonRef = { id: "p-mina", label: "Mina", is_self: false, pin: "c".
 function message(
   ordinal: number,
   person: PersonRef,
-  request: { owner: PersonRef; state: AgentRequestState } | null = null,
+  request: { owner: PersonRef; state: AgentRequestState; card?: AgentRequestCard | undefined } | null = null,
   agent = false,
 ): Message {
   return {
@@ -38,8 +39,11 @@ function message(
     person,
     sync: "Committed",
     addressed: request === null ? null : { action: "ask", agent_owner: request.owner },
-    // The card is the core's; these tests read only the state.
-    agent_request: request === null ? null : { agent_owner: request.owner, state: request.state, card: null },
+    // The card is the core's; a test that does not name one reads only the state.
+    agent_request:
+      request === null
+        ? null
+        : { agent_owner: request.owner, state: request.state, card: request.card ?? null },
     replies_to: null,
     recorded_at: "2026-10-15T10:00:00Z",
   };
@@ -95,28 +99,57 @@ describe("the owner's checkout on the requester's Cooking line", () => {
   });
 });
 
-describe("the line a steered message carries for each reader (REQ-115.7)", () => {
+describe("the line a request or steer carries in its bubble (REQ-115.7, SPEC-020 D6)", () => {
   it("tells the author their message steered, and everyone else which message", () => {
-    expect(steerStatusText(message(2, self, { owner: jana, state: "Steered" }))).toBe(
+    expect(requestStatusText(message(2, self, { owner: jana, state: "Steered" }))).toBe(
       "Jana steered their agent with your message",
     );
-    expect(steerStatusText(message(2, mina, { owner: jana, state: "Steered" }))).toBe(
+    expect(requestStatusText(message(2, mina, { owner: jana, state: "Steered" }))).toBe(
       "Jana steered their agent with this message",
     );
-    expect(steerStatusText(message(2, jana, { owner: self, state: "Steered" }))).toBe(
+    expect(requestStatusText(message(2, jana, { owner: self, state: "Steered" }))).toBe(
       "You steered your agent with this message",
     );
-    expect(steerStatusText(message(2, self, { owner: jana, state: "Waiting" }))).toBeNull();
   });
 
-  it("is drawn quietly inside the steered message's bubble; a request carries no line, its card says it", () => {
+  it("says where a request stands with the owner, as the core's card for this reader says", () => {
+    const status = (state: AgentRequestState, card: AgentRequestCard | undefined, owner = jana) =>
+      requestStatusText(message(2, self, { owner, state, card }), null);
+    expect(status("Waiting", "Waiting")).toBe("Waiting for Jana to approve");
+    expect(status("Approved", "Cooking")).toBe("Jana approved");
+    expect(
+      requestStatusText(
+        message(2, self, { owner: jana, state: "Approved", card: "Cooking" }),
+        "on feature/x @def5678",
+      ),
+    ).toBe("Jana approved · on feature/x @def5678");
+    expect(status("Declined", "Declined")).toBe("Jana declined");
+    expect(status("Declined", "Declined", self)).toBe("You declined");
+    expect(status("Unfinished", "Unfinished")).toBe("Jana's agent didn’t finish");
+    // The owner decides on a card; an answered request says nothing more.
+    expect(status("Waiting", "Decide", self)).toBeNull();
+    expect(status("Approved", undefined)).toBeNull();
+    expect(requestStatusText(message(2, self))).toBeNull();
+  });
+
+  it("is drawn quietly inside the message's bubble, with the owner's checkout when it differs", () => {
     const steered = transcriptMarkup([message(2, self, { owner: jana, state: "Steered" })]);
     expect(steered).toContain(
       '<p class="discussion-addressed discussion-request-status">Jana steered their agent with your message</p></div>',
     );
-    expect(transcriptMarkup([message(2, self, { owner: jana, state: "Waiting" })])).not.toContain(
-      "discussion-request-status",
+    const cooking = transcriptMarkup(
+      [message(2, self, { owner: jana, state: "Approved", card: "Cooking" })],
+      undefined,
+      undefined,
+      true,
+      { working: null, checkouts: new Map([[jana.id, "on feature/x @def5678"]]) },
     );
+    expect(cooking).toContain(
+      '<p class="discussion-addressed discussion-request-status">Jana approved · on feature/x @def5678</p></div>',
+    );
+    expect(
+      transcriptMarkup([message(2, jana, { owner: self, state: "Waiting", card: "Decide" })]),
+    ).not.toContain("discussion-request-status");
   });
 });
 

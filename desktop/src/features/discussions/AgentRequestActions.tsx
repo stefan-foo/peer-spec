@@ -47,8 +47,8 @@ const excerptKey = (message: Message) => `${message.id}:${String(message.version
  * "Steer my agent" beside another person's later message while this device's agent cooks in the
  * discussion, under its transcript (SPEC-018 REQ-115.7). The renderer's transcript has no controls,
  * so each row names the person and shows the message's start; the row leaves as soon as the core
- * reports an outcome. Requests to the agent have their card under the question instead
- * (`AgentRequestCard`).
+ * reports an outcome. Requests to the agent have their decision card under the question instead
+ * (`useRequestCardSlots`).
  */
 export function AgentRequestActions({
   messages,

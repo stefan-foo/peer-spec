@@ -1,8 +1,8 @@
 // SPEC-018 T9 (REQ-115) and SPEC-020 D6 (REQ-130), two apps: the guest talks to the host's agent. The `@`
-// list offers "Alex's agent", the request card under the question reads "Requires Alex’s approval" for
-// the guest, the host's card offers Decline and a split Approve (with the attention badge and the row
-// status), "Declined" reaches the guest, an approved request cooks and a later message offers "Steer my
-// agent"; Settings > Agent > "Let others talk to my agent" and the person card. The rows and the finished transcript (16 px / 20 px gaps) are checked at
+// list offers "Alex's agent", the question's own status line reads "Waiting for Alex to approve" for
+// the guest, the host's decision card offers a split Approve and Decline (with the attention badge and the
+// row status), "Alex declined" reaches the guest, an approved request reads "Alex approved" while the
+// host's agent cooks, and a later message offers "Steer my agent"; Settings > Agent > "Let others talk to my agent" and the person card. The rows and the finished transcript (16 px / 20 px gaps) are checked at
 // 1200 and 1000 px in light and dark. See people-steps.mjs.
 
 import { PANEL_THREAD, showPanelList } from "./fixture-project.mjs";
@@ -25,6 +25,7 @@ import {
   REQUEST_CARD,
   REQUESTS,
   requestCard,
+  requestStatus,
   resize,
   SHARED_MARK,
   shots,
@@ -60,14 +61,15 @@ export async function run(app) {
       await waitForRecipientName(guest, "Alex's agent");
       await guest.screenshot("guest-t9-02-ask-hosts-agent");
       await guest.press("Enter");
-      const waiting = await requestCard(guest, "waiting");
-      must(waiting.text === "Requires Alex’s approval" && waiting.buttons.length === 0, `The guest's card reads ${JSON.stringify(waiting)}; expected "Requires Alex’s approval" without buttons.`);
-      await guest.screenshot("guest-t9-03-waiting");
+      const waiting = await requestStatus(guest, "Waiting for Alex to approve");
+      must(waiting.messageText.includes("What is the retry policy?"), `The waiting line belongs to ${JSON.stringify(waiting.messageText)}.`);
+      must(await guest.evaluate(`document.querySelector(".agent-request-card") === null`), "The guest is shown a request card; only the owner decides on one.");
+      await shots(guest, "guest-t9-03-waiting");
 
       // The host: one card under the question with Decline and a split Approve, and the attention badge ("Ask me each time" is the default).
       const row = await requestCard(host, "decide");
       must(row.text.startsWith("Anna asks your agent"), `The host's card reads ${JSON.stringify(row)}.`);
-      must(["Decline", "Approve", "More approval choices"].every((label) => row.buttons.some((button) => button.text === label && !button.disabled)), `The card's buttons are ${JSON.stringify(row.buttons)}; expected Decline, Approve and More approval choices enabled.`);
+      must(JSON.stringify(row.buttons.map((button) => button.text)) === JSON.stringify(["Approve", "More approval choices", "Decline"]) && row.buttons.every((button) => !button.disabled), `The card's buttons are ${JSON.stringify(row.buttons)}; expected Approve, More approval choices and Decline enabled.`);
       const badge = await host.evaluate(`({ count: document.querySelector(".titlebar-panel-count")?.textContent ?? null,
         label: document.querySelector(".titlebar-panel-toggle button")?.getAttribute("aria-label") ?? null })`);
       must(badge.count !== null && Number(badge.count) >= 1 && /need you/.test(badge.label ?? ""), `The attention badge reads ${JSON.stringify(badge)}.`);
@@ -88,10 +90,11 @@ export async function run(app) {
       note(`The host's row status reads ${JSON.stringify(listed.status)}, the badge ${JSON.stringify(badge.count)}.`);
       await openDiscussion(host, SHARED_MARK);
       await clickButton(host, REQUEST_CARD, "Decline");
-      const declined = await requestCard(guest, "declined");
-      must(declined.text === "Declined", `The guest's card reads ${JSON.stringify(declined)}; expected "Declined".`);
-      await guest.screenshot("guest-t9-07-declined");
-      await requestCard(host, "declined");
+      const declined = await requestStatus(guest, "Alex declined");
+      must(declined.messageText.includes("What is the retry policy?"), `The declined line belongs to ${JSON.stringify(declined.messageText)}.`);
+      await shots(guest, "guest-t9-07-declined");
+      await requestStatus(host, "You declined");
+      must(await host.evaluate(`document.querySelector(".agent-request-card") === null`), "The host's decision card stays after Decline.");
       await host.screenshot("t9-08-host-declined");
     });
 
@@ -107,7 +110,9 @@ export async function run(app) {
       await guest.waitUntil("the host's agent to cook", async () =>
         (await guest.evaluate(`document.querySelector(${JSON.stringify(ACTIVITY)})?.innerText ?? ""`)).includes("Alex's agent is cooking…"),
       { timeout: 60_000 });
-      await guest.screenshot("guest-t9-09-approved-cooking");
+      const approved = await requestStatus(guest, "Alex approved");
+      must(approved.messageText.includes("Summarise the retry policy in one line"), `The approved line belongs to ${JSON.stringify(approved.messageText)}.`);
+      await shots(guest, "guest-t9-09-approved-cooking");
       // A later plain message of the guest can steer the running turn.
       await postComment(guest, PANEL_THREAD, "Also mention the design document");
       await transcriptShows(guest, "Also mention the design document");
