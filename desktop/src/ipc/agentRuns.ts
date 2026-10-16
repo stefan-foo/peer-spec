@@ -38,6 +38,14 @@ export function stopAgent(runId: string): Promise<AgentRun> {
   return call("stop_agent", { run_id: runId });
 }
 
+/**
+ * `dismiss_run_failure`: the person acknowledged the failure of their own failed or interrupted
+ * run, so its discussion no longer needs them; the run stays unchanged. Repeating it changes nothing.
+ */
+export function dismissRunFailure(runId: string): Promise<null> {
+  return call("dismiss_run_failure", { run_id: runId });
+}
+
 /** `agent_action`: the action a run was admitted for. */
 export function agentAction(runId: string): Promise<AgentAction> {
   return call("agent_action", { run_id: runId });

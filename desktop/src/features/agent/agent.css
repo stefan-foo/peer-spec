@@ -200,21 +200,21 @@
   outline-offset: 0;
 }
 
-.agent-run-caption {
-  display: flex;
-  gap: var(--space-2);
-  align-items: center;
-  margin: 0;
-  font-size: var(--font-size-caption);
-  color: var(--color-text-secondary);
-}
-
 /* The retained agent action. */
 .agent-pending {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
   min-width: 0;
+}
+
+/* Retry, Open settings and Dismiss of a failed run, on their own line under its error. */
+.agent-run-failure-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  align-items: center;
+  margin-block-start: var(--space-1);
 }
 
 .agent-pending-actions {

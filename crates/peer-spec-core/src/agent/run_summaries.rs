@@ -6,9 +6,12 @@
 //! activity instead. The native app decided this with `AgentRunPresentation.isWorkerRun` over the
 //! editing job list; the core now marks each run summary and names the discussion's active and
 //! latest personal runs in its conversation snapshot, so no interface filters runs itself.
+//!
+//! The newest personal run that failed needs the person until a newer run supersedes it or the
+//! person dismisses it; a dismissal is its own row and never changes the run's evidence.
 use super::AgentRun;
 use crate::{Workbench, WorkbenchError};
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 
 /// SQL condition, for an `agent_runs` row aliased `r`, that the run is executed by a
 /// specification's Single worker: it is the job's own run or the reconciliation run of a Single
@@ -30,13 +33,44 @@ pub(crate) const ACTIVE_RUN: &str =
 /// statuses, for `json_extract(r.snapshot,'$.status') IN ...`; the two change together.
 pub(crate) const ENDED_WITHOUT_RESULT: &str = "('Failed','Interrupted')";
 
-/// SQL expression, for a `conversations` row aliased `c`, of the status of the discussion's newest
-/// personal run (the run [`personal_run_ids`] names as latest); NULL without one.
-pub(crate) fn latest_personal_run_status() -> String {
+/// SQL condition, for a `conversations` row aliased `c`, that the discussion's newest personal run
+/// (the run [`personal_run_ids`] names as latest) ended without a result
+/// ([`ENDED_WITHOUT_RESULT`]) and the person has not dismissed that failure
+/// ([`Workbench::dismiss_run_failure`]). A newer run supersedes an older failure, dismissed or
+/// not; false without a personal run.
+pub(crate) fn latest_personal_run_failed() -> String {
     format!(
-        "(SELECT json_extract(r.snapshot,'$.status') FROM agent_runs r
-          WHERE r.conversation_id=c.id AND NOT {WORKER_RUN} ORDER BY r.ordinal DESC LIMIT 1)"
+        "COALESCE((SELECT json_extract(r.snapshot,'$.status') IN {ENDED_WITHOUT_RESULT}
+                     AND NOT EXISTS(SELECT 1 FROM agent_run_dismissals d WHERE d.run_id=r.id)
+          FROM agent_runs r WHERE r.conversation_id=c.id AND NOT {WORKER_RUN}
+          ORDER BY r.ordinal DESC LIMIT 1),0)"
     )
+}
+
+/// Schema 33 → 34: the failures of personal runs the person dismissed (`agent_run_dismissals`),
+/// so a failed or interrupted run stops counting as needing them while it stays in the history
+/// unchanged. A new table only; existing rows are kept. A schema 33 build refuses the upgraded
+/// store as newer.
+pub(crate) fn upgrade_to_34(connection: &Connection) -> Result<(), WorkbenchError> {
+    connection.execute_batch(
+        "CREATE TABLE agent_run_dismissals (
+            run_id TEXT PRIMARY KEY REFERENCES agent_runs(id),
+            dismissed_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+         );",
+    )?;
+    Ok(())
+}
+
+/// Whether the person dismissed the failure of `run_id` ([`Workbench::dismiss_run_failure`]).
+pub(crate) fn failure_dismissed(
+    connection: &Connection,
+    run_id: &str,
+) -> Result<bool, WorkbenchError> {
+    Ok(connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM agent_run_dismissals WHERE run_id=?1)",
+        [run_id],
+        |row| row.get(0),
+    )?)
 }
 
 /// A run snapshot with the classification the interface needs.
@@ -111,6 +145,59 @@ pub(crate) fn is_discussion_turn(
 }
 
 impl Workbench {
+    /// Dismisses the failure of the person's own run `run_id` (Dismiss on a failed run): the
+    /// discussion no longer needs the person for it ([`DiscussionAttention::RunFailed`] and the
+    /// "needs you" group derive from [`latest_personal_run_failed`]). The run and its evidence are
+    /// unchanged and stay in the history. Repeating it changes nothing and announces nothing.
+    /// Otherwise commits on the writer and publishes `ConversationChanged` and the discussion's
+    /// group change.
+    ///
+    /// # Errors
+    ///
+    /// [`WorkbenchError::NotFound`] for an unknown run; [`WorkbenchError::Conflict`] for a run
+    /// that did not end without a result (failed or interrupted) or that the specification's
+    /// Single worker executes, which is not the discussion's own.
+    ///
+    /// [`DiscussionAttention::RunFailed`]: crate::conversations::DiscussionAttention::RunFailed
+    pub fn dismiss_run_failure(&self, run_id: &str) -> Result<(), WorkbenchError> {
+        crate::conversations::valid_id(run_id)?;
+        let state = self.writer()?;
+        let transaction = rusqlite::Transaction::new_unchecked(
+            &state.store.connection,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        let (conversation_id, ended, worker): (String, bool, bool) = transaction
+            .query_row(
+                &format!(
+                    "SELECT r.conversation_id,json_extract(r.snapshot,'$.status') IN {ENDED_WITHOUT_RESULT},{WORKER_RUN}
+                     FROM agent_runs r WHERE r.id=?1"
+                ),
+                [run_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()?
+            .ok_or_else(|| WorkbenchError::NotFound("The agent run does not exist.".into()))?;
+        if worker || !ended {
+            return Err(WorkbenchError::Conflict(
+                "Only a failed or interrupted run of your own agent can be dismissed.".into(),
+            ));
+        }
+        let inserted = transaction.execute(
+            "INSERT INTO agent_run_dismissals(run_id) VALUES(?1) ON CONFLICT(run_id) DO NOTHING",
+            [run_id],
+        )?;
+        if inserted == 0 {
+            return Ok(());
+        }
+        // The discussion snapshot names whether its newest run's failure was dismissed.
+        transaction.execute(
+            "UPDATE conversations SET version=version+1 WHERE id=?1",
+            [&conversation_id],
+        )?;
+        transaction.commit()?;
+        crate::conversations::publish_changed(&state, &conversation_id)
+    }
+
     /// The conversation's runs, newest first and at most 100, each with whether the Single worker
     /// executes it. Reads the read pool; changes nothing.
     pub fn list_agent_run_summaries(

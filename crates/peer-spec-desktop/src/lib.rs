@@ -296,6 +296,7 @@ pub fn run() {
             commands::agent_runs::conversation_work_steps,
             commands::agent_runs::find_agent_run,
             commands::agent_runs::stop_agent,
+            commands::agent_runs::dismiss_run_failure,
             commands::agent_runs::agent_action,
             commands::agent_runs::agent_run_proposal,
             commands::agent_runs::agent_run_containment,

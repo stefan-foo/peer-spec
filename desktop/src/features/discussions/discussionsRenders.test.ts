@@ -167,6 +167,8 @@ function typingSession(): ComposerSession {
     latestHumanMessage: never,
     beginAgentAction: never,
     findAgentRun: never,
+    agentAction: never,
+    dismissRunFailure: never,
     stopAgent: never,
     locateSkillMentions: () => Promise.resolve([]),
     locatePeerTokens: () => Promise.resolve([]),

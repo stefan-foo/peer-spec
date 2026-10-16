@@ -82,8 +82,8 @@ pub(crate) use requests::steerable_after_ordinal;
 pub use requests::{AgentRequestReceipt, PersonAgent, RecipientUnavailable, SteerWithMessage};
 pub use run_summaries::AgentRunSummary;
 pub(crate) use run_summaries::{
-    ACTIVE_RUN, DISCUSSION_TURN, ENDED_WITHOUT_RESULT, WORKER_RUN, discussion_turn_id,
-    is_discussion_turn, latest_personal_run_status, personal_run_ids,
+    ACTIVE_RUN, DISCUSSION_TURN, WORKER_RUN, discussion_turn_id, failure_dismissed,
+    is_discussion_turn, latest_personal_run_failed, personal_run_ids, upgrade_to_34,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 pub use shutdown::{
