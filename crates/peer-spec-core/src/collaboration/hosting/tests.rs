@@ -325,6 +325,7 @@ fn an_only_me_discussion_and_its_answer_never_reach_the_session() {
             &answer,
             "Private answer",
             "codex:fixture",
+            &crate::conversations::newest_message_id(&transaction, &private),
         )
         .unwrap();
         transaction.commit().unwrap();

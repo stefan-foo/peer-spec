@@ -240,6 +240,7 @@ fn commit_creation(
         &run.run_id,
         &output.answer,
         &run.requested_model.author(),
+        &identity.action.trigger_message_id,
     )?;
     tx.execute(
         "INSERT INTO agent_result_receipts(run_id,digest,creation_proposal_id) VALUES(?1,?2,?3)",
@@ -618,6 +619,7 @@ pub(super) fn commit(
             &run.run_id,
             &output.answer,
             &run.requested_model.author(),
+            &identity.action.trigger_message_id,
         )?;
         transaction.execute(
             "INSERT INTO agent_result_receipts(run_id,digest,proposal_id) VALUES(?1,?2,?3)",

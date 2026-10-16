@@ -7,7 +7,6 @@
  */
 import { locatePeerTokens, locateReferences, locateSkillMentions } from "../../ipc/composer";
 import { type MentionLocators, locateProjection } from "../composer/mentionProjection";
-import { isOwnAgentToken } from "../composer/peerTokens";
 
 const coreLocators: MentionLocators = {
   skills: locateSkillMentions,
@@ -18,23 +17,4 @@ const coreLocators: MentionLocators = {
 /** The text of `body` as its author wrote it; rejects when the core cannot locate its mentions. */
 export async function messageText(body: string, locate: MentionLocators = coreLocators): Promise<string> {
   return (await locateProjection(body, locate)).text;
-}
-
-/**
- * The text of a request for this reader's agent as its owner's request row shows it (SPEC-018
- * REQ-115.3): {@link messageText} without a leading token naming this reader's own agent, since the
- * row already says "asked your agent". Rejects when the core cannot locate the mentions.
- */
-export async function agentRequestText(
-  body: string,
-  locate: MentionLocators = coreLocators,
-): Promise<string> {
-  const projection = await locateProjection(body, locate);
-  const lead = projection.mentions[0];
-  const ownAgentFirst =
-    lead !== undefined &&
-    lead.peer !== undefined &&
-    isOwnAgentToken({ kind: lead.peer.kind, person: lead.peer.person ?? null }) &&
-    projection.text.slice(0, lead.start).trim() === "";
-  return ownAgentFirst ? projection.text.slice(lead.end).trimStart() : projection.text;
 }

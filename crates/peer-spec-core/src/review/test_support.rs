@@ -173,10 +173,13 @@ impl ProposalFixture {
         run.run_id = uuid::Uuid::new_v4().to_string();
         run.context_id = context_id.into();
         run.status = AgentRunStatus::Running;
+        // The turn answers the discussion's newest message, which its answer replies to.
+        let trigger =
+            crate::conversations::newest_message_id(&self.database(), &self.conversation_id);
         let manifest = json!({"specification_id": self.specification_id,
             "conversation_id": self.conversation_id, "sources": [],
             "proposal_id": uuid::Uuid::new_v4().to_string(), "prior_proposals": [],
-            "action": {"intent": intent, "trigger_message_id": "trigger", "trigger_message_version": 1}})
+            "action": {"intent": intent, "trigger_message_id": trigger, "trigger_message_version": 1}})
         .to_string();
         run.capture = crate::agent::AgentCaptureState::Ready {
             digest: files::digest(manifest.as_bytes()),

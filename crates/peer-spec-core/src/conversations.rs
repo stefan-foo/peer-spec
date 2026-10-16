@@ -460,6 +460,9 @@ pub struct Message {
     /// The message's request to another person's agent, or its steer of one, and where it
     /// stands (SPEC-018 REQ-115.3, .7); `None` otherwise.
     pub agent_request: Option<MessageAgentRequest>,
+    /// The message an agent answer replies to: the message that started its turn (SPEC-020
+    /// D11). `None` for a person's message.
+    pub replies_to: Option<String>,
     pub recorded_at: String,
 }
 
@@ -1571,7 +1574,7 @@ fn conversation_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Conversation> {
 }
 /// The columns [`message_row`] maps, over `messages m`, one of its versions `v`, that version's
 /// person `p` and the owner `a` of the agent the message addressed ([`PERSON_JOIN`]).
-pub(super) const MESSAGE_COLUMNS: &str = "m.id,m.conversation_id,m.ordinal,v.version,v.body,v.actor,v.recorded_at,p.id,p.label,p.is_self,p.pin,m.sync,m.addressed_action,a.id,a.label,a.is_self,a.pin,o.outcome,op.id,op.label,op.is_self,op.pin";
+pub(super) const MESSAGE_COLUMNS: &str = "m.id,m.conversation_id,m.ordinal,v.version,v.body,v.actor,v.recorded_at,p.id,p.label,p.is_self,p.pin,m.sync,m.addressed_action,a.id,a.label,a.is_self,a.pin,o.outcome,op.id,op.label,op.is_self,op.pin,m.replies_to";
 /// Joins the person of message version `v` as `p`, the addressed agent's owner as `a` and the
 /// owner's outcome `o` with its owner `op`.
 pub(super) const PERSON_JOIN: &str = "JOIN people p ON p.id=v.person_id LEFT JOIN people a ON a.id=m.addressed_agent_owner
@@ -1617,6 +1620,7 @@ fn message_row(
             sync: r.get(11)?,
             addressed,
             agent_request,
+            replies_to: r.get(22)?,
         })
     }
 }
@@ -1691,15 +1695,47 @@ fn conflict(message: &str) -> WorkbenchError {
     WorkbenchError::Conflict(message.into())
 }
 
+/// Schema 32 → 33 (SPEC-020 D11): the message an agent answer replies to (`messages.replies_to`),
+/// nullable and never set on a person's message. Existing answers are not backfilled (D13). Part
+/// of the same schema step as `review::upgrade_to_33`.
+pub(crate) fn upgrade_to_33(connection: &Connection) -> Result<(), WorkbenchError> {
+    connection.execute_batch(
+        "ALTER TABLE messages ADD COLUMN replies_to TEXT
+             CHECK(replies_to IS NULL OR actor<>'local-human');",
+    )?;
+    Ok(())
+}
+
+/// Refuses `replies_to` unless it names a message of `conversation_id`.
+fn require_reply_target(
+    connection: &Connection,
+    conversation_id: &str,
+    replies_to: &str,
+) -> Result<(), WorkbenchError> {
+    let found = connection
+        .query_row(
+            "SELECT 1 FROM messages WHERE id=?1 AND conversation_id=?2",
+            params![replies_to, conversation_id],
+            |_| Ok(()),
+        )
+        .optional()?;
+    found.ok_or_else(|| {
+        WorkbenchError::InvalidInput(
+            "An agent answer must reply to a message of its discussion.".into(),
+        )
+    })
+}
+
 /// Appends one provider-owned message inside the caller's transaction; a retry must match all evidence.
 /// This does not resolve/reopen the discussion or execute a provider. The message is the own
-/// person's agent's.
+/// person's agent's answer to `replies_to`, the message that started its turn (SPEC-020 D11).
 pub(crate) fn append_agent_message(
     connection: &Connection,
     conversation_id: &str,
     message_id: &str,
     body: &str,
     actor: &str,
+    replies_to: &str,
 ) -> Result<(), WorkbenchError> {
     valid_id(message_id)?;
     let author = match Actor::from_stored(actor) {
@@ -1711,9 +1747,13 @@ pub(crate) fn append_agent_message(
         }
     };
     valid_agent_body(body)?;
-    let existing = connection.query_row("SELECT m.conversation_id,v.body,v.actor FROM messages m JOIN message_versions v ON v.message_id=m.id AND v.version=1 WHERE m.id=?1",[message_id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?))).optional()?;
-    if let Some((thread, text, author)) = existing {
-        if thread != conversation_id || text != body || author != actor {
+    let existing = connection.query_row("SELECT m.conversation_id,v.body,v.actor,m.replies_to FROM messages m JOIN message_versions v ON v.message_id=m.id AND v.version=1 WHERE m.id=?1",[message_id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,Option<String>>(3)?))).optional()?;
+    if let Some((thread, text, author, replied)) = existing {
+        if thread != conversation_id
+            || text != body
+            || author != actor
+            || replied.as_deref() != Some(replies_to)
+        {
             return Err(conflict(
                 "Agent message identity has different captured output.",
             ));
@@ -1721,6 +1761,7 @@ pub(crate) fn append_agent_message(
         return Ok(());
     }
     let conversation = required_conversation(connection, conversation_id)?;
+    require_reply_target(connection, conversation_id, replies_to)?;
     record_posted_message(
         connection,
         &conversation,
@@ -1731,8 +1772,21 @@ pub(crate) fn append_agent_message(
             person: &PersonId::own(),
             recorded_at: RecordedAt::Now,
             sync: MessageSync::Committed,
+            replies_to: Some(replies_to),
         },
     )
+}
+
+/// The newest message of `conversation_id`: what a test's agent answer replies to.
+#[cfg(test)]
+pub(crate) fn newest_message_id(connection: &Connection, conversation_id: &str) -> String {
+    connection
+        .query_row(
+            "SELECT id FROM messages WHERE conversation_id=?1 ORDER BY ordinal DESC LIMIT 1",
+            [conversation_id],
+            |row| row.get(0),
+        )
+        .expect("the discussion has a message")
 }
 
 fn valid_agent_body(body: &str) -> Result<(), WorkbenchError> {
@@ -1765,6 +1819,7 @@ pub(crate) fn post_question_answer(
             person: &PersonId::own(),
             recorded_at: RecordedAt::Now,
             sync: MessageSync::Committed,
+            replies_to: None,
         },
     )
 }
@@ -1777,6 +1832,8 @@ struct NewMessage<'a> {
     person: &'a PersonId,
     recorded_at: RecordedAt,
     sync: MessageSync,
+    /// The message an agent answer replies to; `None` for a person's message.
+    replies_to: Option<&'a str>,
 }
 
 /// Inserts a new message as version 1 and applies every posting side effect, inside the caller's
@@ -1798,13 +1855,14 @@ fn record_posted_message(
 ) -> Result<(), WorkbenchError> {
     let actor = message.author.to_stored();
     connection.execute(
-        "INSERT INTO messages(id,conversation_id,version,actor,person_id,sync) VALUES(?1,?2,1,?3,?4,?5)",
+        "INSERT INTO messages(id,conversation_id,version,actor,person_id,sync,replies_to) VALUES(?1,?2,1,?3,?4,?5,?6)",
         params![
             message.id,
             conversation.id,
             actor,
             message.person.as_str(),
-            message.sync.as_str()
+            message.sync.as_str(),
+            message.replies_to
         ],
     )?;
     connection.execute(

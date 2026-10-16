@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { Message } from "../../generated/bindings";
+import type { Message, PersonRef } from "../../generated/bindings";
 import { workLineModel } from "../agent/workLineModel";
 import { personColor } from "../collaboration/personColor";
 import {
@@ -24,6 +24,7 @@ const message = (overrides: Partial<Message>): Message => ({
   sync: "Committed",
   addressed: null,
   agent_request: null,
+  replies_to: null,
   recorded_at: "2026-10-05T10:42:00.000Z",
   ...overrides,
 });
@@ -344,24 +345,53 @@ describe("markers of messages to an agent (SPEC-018 §4.4)", () => {
       false,
       { working: null },
     );
-    expect(markup).toContain('<span class="discussion-addressed">Asked agent</span></header>');
-    expect(markup).toContain('<span class="discussion-addressed">Asked agent for edit</span></header>');
-    expect(markup).toContain(`<span class="discussion-addressed">Asked Jana's agent</span></header>`);
+    // One wording for asking and editing: what the agent does is its own choice (SPEC-020 D5).
+    expect(markup.match(/<span class="discussion-addressed">to your agent<\/span><\/header>/g)).toHaveLength(
+      2,
+    );
+    expect(markup).toContain(`<span class="discussion-addressed">to Jana's agent</span></header>`);
     expect(markup.match(/discussion-addressed/g)).toHaveLength(3);
     expect(transcriptMarkup([message({})])).not.toContain("discussion-addressed");
   });
 
-  it("names another person's agent for every reader (SCN-346 peers)", () => {
-    expect(addressedLabel("ask", jana)).toBe("Asked Jana's agent");
-    expect(addressedLabel("edit", jana)).toBe("Asked Jana's agent for edit");
-    expect(addressedLabel("ask", self)).toBe("Asked agent");
-    // Your message to Jana's agent, and Jana's to yours (T9), are named by the agent's owner.
+  it("words the label for the reader: your agent, or the owner's (REQ-129.4)", () => {
+    expect(addressedLabel(jana)).toBe("to Jana's agent");
+    expect(addressedLabel(self)).toBe("to your agent");
+    // Your message to Jana's agent, and Jana's to yours, are named by the agent's owner as you see them.
     const markup = transcriptMarkup([
       message({ addressed: { action: "edit", agent_owner: jana } }),
       message({ id: "m2", ordinal: 2, person: jana, addressed: { action: "ask", agent_owner: self } }),
     ]);
-    expect(markup).toContain("Asked Jana's agent for edit");
-    expect(markup).toContain('<span class="discussion-addressed">Asked agent</span></header>');
+    expect(markup).toContain(`<span class="discussion-addressed">to Jana's agent</span></header>`);
+    expect(markup).toContain('<span class="discussion-addressed">to your agent</span></header>');
+  });
+
+  it("says whom an agent answer replies to in a shared discussion, you for the reader (SPEC-020 D11, SCN-394)", () => {
+    const answer = (id: string, ordinal: number, repliesTo: string, owner: PersonRef = self) =>
+      message({
+        id,
+        ordinal,
+        person: owner,
+        actor: "codex:gpt",
+        author: { Provider: { provider: "codex", model: "gpt" } },
+        replies_to: repliesTo,
+      });
+    const messages = [
+      message({ id: "q1", person: jana, addressed: { action: "ask", agent_owner: self } }),
+      answer("a1", 2, "q1"),
+      message({ id: "q2", ordinal: 3, addressed: { action: "ask", agent_owner: jana } }),
+      answer("a2", 4, "q2", jana),
+    ];
+    const shared = transcriptMarkup(messages, new Map(), new Map(), true, { working: null });
+    expect(shared).toContain(
+      '<strong>Agent</strong><span class="discussion-replying">Replying to Jana</span>',
+    );
+    expect(shared).toContain(
+      `<strong>Jana's agent</strong><span class="discussion-replying">Replying to you</span>`,
+    );
+    // Alone there is no one else to reply to; a person's message never replies.
+    expect(transcriptMarkup(messages)).not.toContain("discussion-replying");
+    expect(shared.match(/discussion-replying/g)).toHaveLength(2);
   });
 
   it("shows the running line under the agent's name where the answer will appear (SCN-370)", () => {

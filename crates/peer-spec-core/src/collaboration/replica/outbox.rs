@@ -608,6 +608,16 @@ impl Follow<'_> {
     }
 
     /// Whose agent the human message `message` asks, with the owner's key pin.
+    /// The message an own agent's answer replies to (SPEC-020 D11); `None` for a person's message.
+    fn replies_to(&self, message: &str) -> Result<Option<WireUuid>, WorkbenchError> {
+        let replied: Option<String> = self.connection.query_row(
+            "SELECT replies_to FROM messages WHERE id=?1",
+            [message],
+            |row| row.get(0),
+        )?;
+        replied.as_deref().map(uuid).transpose()
+    }
+
     fn addressed(&self, message: &str) -> Result<Option<WireAddressed>, WorkbenchError> {
         type Row = (
             Option<crate::conversations::AddressedAction>,
@@ -810,12 +820,14 @@ impl Follow<'_> {
             }),
         };
         let addressed = self.addressed(message)?;
+        let replies_to = self.replies_to(message)?;
         let value = input(&PostMessageInput {
             conversation: uuid(conversation)?,
             message: uuid(message)?,
             body,
             agent,
             addressed,
+            replies_to,
         })?;
         let sent = self.submit(CommandKind::PostMessage, value, &[key::message(message)])?;
         self.mark_message(message, sent)
@@ -860,12 +872,14 @@ impl Follow<'_> {
                 Actor::Provider { provider, model } => Some(AgentAuthor { provider, model }),
             };
             let addressed = self.addressed(&message)?;
+            let replies_to = self.replies_to(&message)?;
             let value = input(&PostMessageInput {
                 conversation: uuid(&conversation)?,
                 message: uuid(&message)?,
                 body,
                 agent,
                 addressed,
+                replies_to,
             })?;
             if !self.submit(CommandKind::PostMessage, value, &[key::message(&message)])? {
                 self.pass.changed.push(set_message_sync(

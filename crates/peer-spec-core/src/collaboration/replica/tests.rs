@@ -173,6 +173,7 @@ impl Replica {
                 message,
                 body: "Is the scope right?".into(),
                 agent: None,
+                replies_to: None,
             },
         );
         self.sink.apply(&[created, posted]).unwrap();
@@ -269,6 +270,7 @@ fn records_become_rows_with_their_people_and_committed_sync() {
             message: other_message,
             body: "Looks right to me.".into(),
             agent: None,
+            replies_to: None,
         },
     );
     replica.sink.apply(&[posted]).unwrap();
@@ -324,6 +326,7 @@ fn a_resolution_applied_after_messages_stays_resolved() {
             message: uuid(),
             body: "Settled.".into(),
             agent: None,
+            replies_to: None,
         },
     );
     let resolved = replica.record(
@@ -454,6 +457,7 @@ fn an_own_post_is_sent_pending_and_committed_by_its_receipt() {
             message: WireUuid(message.parse().unwrap()),
             body: "Add the export step.".into(),
             agent: None,
+            replies_to: None,
         },
     );
     replica.sink.apply(&[posted]).unwrap();
@@ -1512,6 +1516,7 @@ fn agent_notes_introduce_agents_and_requests_and_outcomes_travel_by_pin() {
             message: asked,
             body: "Your agent, please".into(),
             agent: None,
+            replies_to: None,
         },
     );
     replica.sink.apply(&[record]).unwrap();
