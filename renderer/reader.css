@@ -692,6 +692,7 @@ html.discussion-pins .discussion-source-focused { outline: none; background: non
 .discussion-pin:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .discussion-pin[data-state="needsYou"] { box-shadow: 0 0 0 2px var(--content-canvas), 0 0 0 3.5px var(--attention); }
 .discussion-pin[data-state="review"] { box-shadow: 0 0 0 2px var(--content-canvas), 0 0 0 3.5px var(--accent); }
+.discussion-pin.discussion-pin-person { background: var(--person); color: var(--person-on); }
 .discussion-pin[data-state="draft"] { background: var(--accent); color: var(--accent-on); }
 .discussion-pin.discussion-pin-open { box-shadow: 0 0 0 2px var(--content-canvas), 0 0 0 3.5px var(--text); }
 .discussion-pin-count {

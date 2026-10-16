@@ -25,7 +25,7 @@ import { describeImage, listDocuments, readDocument } from "../../ipc/documents"
 import { describeFailure } from "../../ipc/host";
 import { openDocumentExternally, openExternalLink, openReference } from "../../ipc/references";
 import { isCollaborating } from "../collaboration/collaborationModel";
-import { useSavedDisplayName, useSharing } from "../collaboration/useSharing";
+import { useOwnKeyPin, useSavedDisplayName, useSharing } from "../collaboration/useSharing";
 import { useComposerRegistry } from "../composer/ComposerSessions";
 import { insertionForReference } from "../composer/mentionProjection";
 import { sameRecipient } from "../composer/recipient";
@@ -365,6 +365,7 @@ export function DocumentReader({
   const savedName = useSavedDisplayName();
   const collaborating = sharing !== null && isCollaborating(sharing.share, sharing.replica);
   const pinSelfName = collaborating ? savedName : null;
+  const ownPin = useOwnKeyPin();
   // The anchored discussions in the text (SPEC-015 REQ-090.6): a pin at the end of each passage.
   const pins = useMemo(
     () =>
@@ -377,8 +378,9 @@ export function DocumentReader({
           ...draftPassages.map((anchored) => ({ anchored, summary: null })),
         ],
         pinSelfName,
+        ownPin,
       ),
-    [postedPassages, draftPassages, anchors.summaries, pinSelfName],
+    [postedPassages, draftPassages, anchors.summaries, pinSelfName, ownPin],
   );
   const reattaching = reattach?.specificationId === specification.id ? reattach : null;
   const overviewMarkers = useMemo(

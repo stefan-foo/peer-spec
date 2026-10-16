@@ -342,7 +342,7 @@
         }
       ],
       "function": "peerSpecSetDiscussionPins",
-      "purpose": "Replaces the pins of anchored discussions (SPEC-015 REQ-090.6): each discussion's passage as renderer endpoints (a whole diagram is one span with zero offsets), tinted and underlined, with a pin at its end that shows the starter's initials (null: a discussion glyph) and is labelled with the title. `state` is `needsYou`, `review`, `open` or `draft`; the open thread (setFocusedDiscussion) is tinted strongly. Pins at one place stack with a count; choosing one posts discussionMarker. Once called, the block markers of setDiscussionMarkers are not drawn."
+      "purpose": "Replaces the pins of anchored discussions (SPEC-015 REQ-090.6): each discussion's passage as renderer endpoints (a whole diagram is one span with zero offsets), tinted and underlined, with a pin at its end that shows the starter's initials (null: a discussion glyph) in the starter's person colour (`color`, 0 to 7, the host's `--person-*` palette; null: neutral) and is labelled with the title. `state` is `needsYou`, `review`, `open` or `draft`; the open thread (setFocusedDiscussion) is tinted strongly. Pins at one place stack with a count; choosing one posts discussionMarker. Once called, the block markers of setDiscussionMarkers are not drawn."
     },
     "setDiscussionTether": {
       "arguments": [
@@ -569,6 +569,7 @@
     "maximumInlineSlotHeight": 10000,
     "maximumInlineSlotMarkupCharacters": 1000000,
     "maximumInlineSlots": 128,
+    "maximumPersonColor": 7,
     "maximumPlacementSequence": 9007199254740991,
     "maximumReaderSize": 22,
     "maximumReferencePathBytes": 4096,
@@ -1021,6 +1022,11 @@
       }
     },
     "discussionPin": {
+      "color": {
+        "limit": "maximumPersonColor",
+        "nullable": true,
+        "type": "integer"
+      },
       "initials": {
         "limit": "maximumIdentifierBytes",
         "nullable": true,

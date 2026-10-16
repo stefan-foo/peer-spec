@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { DiscussionSummary } from "../../generated/bindings";
+import { personColor } from "../collaboration/personColor";
 import type { AnchoredSpan } from "./anchoredSpans";
 import { discussionPins } from "./discussionPins";
 
@@ -45,6 +46,7 @@ describe("discussionPins", () => {
         { anchored: passage("draft"), summary: null },
       ],
       null,
+      null,
     );
     expect(pins.map(({ markerID, state, label }) => ({ markerID, state, label }))).toEqual([
       { markerID: "needs", state: "needsYou", label: "Paging" },
@@ -61,6 +63,7 @@ describe("discussionPins", () => {
       discussionPins(
         [{ anchored: passage("done"), summary: summary({ resolved: true, group: null }) }],
         null,
+        null,
       ),
     ).toEqual([]);
   });
@@ -75,7 +78,26 @@ describe("discussionPins", () => {
       { anchored: passage("own"), summary: own },
       { anchored: passage("draft"), summary: null },
     ];
-    expect(discussionPins(pinned, null).map((pin) => pin.initials)).toEqual(["AP", null, null]);
-    expect(discussionPins(pinned, "Alex S").map((pin) => pin.initials)).toEqual(["AP", "AE", null]);
+    expect(discussionPins(pinned, null, null).map((pin) => pin.initials)).toEqual(["AP", null, null]);
+    expect(discussionPins(pinned, "Alex S", null).map((pin) => pin.initials)).toEqual(["AP", "AE", null]);
+  });
+
+  it("colours a pin as its starter is coloured elsewhere", () => {
+    const ana = summary({
+      starter: { id: "ana", label: "Ana Petrović", is_self: false, pin: "a".repeat(64) },
+    });
+    const own = summary({ starter: { id: "self", label: "", is_self: true, pin: null } });
+    const pinned = [
+      { anchored: passage("peer"), summary: ana },
+      { anchored: passage("own"), summary: own },
+      { anchored: passage("draft"), summary: null },
+    ];
+    const ownPin = "b".repeat(64);
+    expect(discussionPins(pinned, "Alex S", ownPin).map((pin) => pin.color)).toEqual([
+      personColor("a".repeat(64)),
+      personColor(ownPin),
+      null,
+    ]);
+    expect(discussionPins(pinned, null, ownPin).map((pin) => pin.color)).toEqual([personColor("a".repeat(64)), null, null]);
   });
 });
