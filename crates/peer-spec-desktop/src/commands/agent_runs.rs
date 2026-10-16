@@ -102,6 +102,21 @@ pub async fn stop_agent(
     submit(Lane::Control, move |_| workbench.stop_agent(&run_id)).await
 }
 
+/// Dismisses the failure of the person's own failed or interrupted run, so its discussion no
+/// longer needs them; the run stays in the history unchanged. Repeating it changes nothing; the
+/// change arrives as `ConversationChanged` and group notices.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn dismiss_run_failure(
+    launched: State<'_, LaunchedWorkbench>,
+    run_id: String,
+) -> Result<(), WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.dismiss_run_failure(&run_id)
+    })
+    .await
+}
+
 /// The action a run was admitted for: its intent and the exact posted comment version.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn agent_action(

@@ -196,6 +196,7 @@ pub const COMMANDS: &[&str] = &[
     "conversation_work_steps",
     "find_agent_run",
     "stop_agent",
+    "dismiss_run_failure",
     "agent_action",
     "agent_run_proposal",
     "agent_run_containment",

@@ -74,7 +74,11 @@ const jana = { id: "p-jana", label: "Jana", is_self: false, pin: "b".repeat(64) 
 
 /** A host with a posted discussion whose agent action the test lets fail or succeed. */
 function fakeApi() {
-  const calls = { begin: [] as string[], find: 0 };
+  const calls = {
+    begin: [] as Array<{ runId: string; trigger: string; intent: string }>,
+    find: 0,
+    dismissed: [] as string[],
+  };
   const behavior = {
     begin: [] as Array<Error | null>,
     found: null as AgentRun | null,
@@ -98,14 +102,20 @@ function fakeApi() {
         latest_run_id: null,
       } as ConversationSnapshot),
     latestHumanMessage: () => Promise.resolve(comment),
-    beginAgentAction: (_conversation, runId) => {
-      calls.begin.push(runId);
+    beginAgentAction: (_conversation, runId, _version, trigger, intent) => {
+      calls.begin.push({ runId, trigger, intent });
       const next = behavior.begin.shift();
       return next === undefined || next === null ? Promise.resolve(admittedRun) : Promise.reject(next);
     },
     findAgentRun: () => {
       calls.find += 1;
       return behavior.findFails ? Promise.reject(new Error("read failed")) : Promise.resolve(behavior.found);
+    },
+    agentAction: () =>
+      Promise.resolve({ intent: "RequestEdit", trigger_message_id: "m0", trigger_message_version: 1 }),
+    dismissRunFailure: (runId) => {
+      calls.dismissed.push(runId);
+      return Promise.resolve(null);
     },
     stopAgent: never,
     locateSkillMentions: () => Promise.resolve([]),
@@ -183,7 +193,7 @@ describe("Continue conversation", () => {
     session.continueConversation();
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    expect(host.calls.begin).toEqual(["id-1"]);
+    expect(host.calls.begin.map((call) => call.runId)).toEqual(["id-1"]);
     expect(session.getSnapshot().pendingAction).toBeNull();
   });
 
@@ -205,7 +215,7 @@ describe("Continue conversation", () => {
     session.retryAgentAction();
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    expect(host.calls.begin).toEqual(["id-1", "id-1"]);
+    expect(host.calls.begin.map((call) => call.runId)).toEqual(["id-1", "id-1"]);
     expect(session.getSnapshot().pendingAction).toBeNull();
   });
 
@@ -221,13 +231,13 @@ describe("Continue conversation", () => {
     expect(held?.notice?.text).toContain("Codex needs its elevated sandbox.");
     // A held action blocks another one until it is retired.
     session.continueConversation();
-    expect(host.calls.begin).toEqual(["id-1"]);
+    expect(host.calls.begin.map((call) => call.runId)).toEqual(["id-1"]);
 
     session.retireAgentAction();
     expect(session.getSnapshot().pendingAction).toBeNull();
     session.continueConversation();
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(host.calls.begin).toEqual(["id-1", "id-2"]);
+    expect(host.calls.begin.map((call) => call.runId)).toEqual(["id-1", "id-2"]);
   });
 
   it("treats an absence it could not confirm as uncertain, not refused", async () => {
@@ -240,6 +250,60 @@ describe("Continue conversation", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect(session.getSnapshot().pendingAction?.mayRetire).toBe(false);
+  });
+});
+
+describe("A failed run", () => {
+  it("retries the failed run's own comment and intent under a new run identity, posting nothing", async () => {
+    const host = fakeApi();
+    const session = await readySession(host);
+
+    await session.retryFailedRun("r-failed");
+
+    expect(host.calls.begin).toEqual([{ runId: "id-1", trigger: "m0", intent: "RequestEdit" }]);
+    expect(session.getSnapshot().pendingAction).toBeNull();
+    expect(session.getSnapshot().runFailureActionFailure).toBeNull();
+  });
+
+  it("keeps a refused retry as the retained agent action, which can be retired", async () => {
+    const host = fakeApi();
+    host.behavior.begin.push(failure("conflict", "This discussion already has an active agent turn."));
+    const session = await readySession(host);
+
+    await session.retryFailedRun("r-failed");
+
+    expect(session.getSnapshot().pendingAction?.mayRetire).toBe(true);
+    expect(session.getSnapshot().pendingAction?.notice?.text).toContain("already has an active agent turn");
+  });
+
+  it("dismisses the failure through the core and reads the discussion again", async () => {
+    const host = fakeApi();
+    const session = await readySession(host);
+    host.api.conversationSnapshot = () =>
+      Promise.resolve({
+        conversation: { message_version: 7 },
+        active_run_id: null,
+        latest_run_id: "r-failed",
+        latest_run_failure_dismissed: true,
+      } as ConversationSnapshot);
+
+    await session.dismissRunFailure("r-failed");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(host.calls.dismissed).toEqual(["r-failed"]);
+    expect(session.getSnapshot().latestRunFailureDismissed).toBe(true);
+    expect(session.getSnapshot().runFailureBusy).toBe(false);
+  });
+
+  it("shows why a dismissal was refused", async () => {
+    const host = fakeApi();
+    host.api.dismissRunFailure = () =>
+      Promise.reject(failure("conflict", "Only a failed run can be dismissed."));
+    const session = await readySession(host);
+
+    await session.dismissRunFailure("r1");
+
+    expect(session.getSnapshot().runFailureActionFailure).toContain("Only a failed run can be dismissed.");
   });
 });
 

@@ -39,6 +39,7 @@ export function AgentRunArea({
   run,
   readFailure,
   activityAction = null,
+  retriedElsewhere = false,
 }: {
   session: ComposerSession;
   snapshot: ComposerSnapshot;
@@ -48,6 +49,8 @@ export function AgentRunArea({
   readFailure: string | null;
   /** The receipt's Show activity action, alongside the run's instructions and details. */
   activityAction?: ReactNode;
+  /** The run is a queued request, whose receipt already offers Retry. */
+  retriedElsewhere?: boolean;
 }): ReactElement | null {
   // In the specification's Single worker mode the worker's runs are shown by the activity, so a
   // personal run is shown only while it is active or has failed.
@@ -60,7 +63,10 @@ export function AgentRunArea({
   const weakest = containment?.weakest_label ?? null;
   const { outcome } = useRunOutcome(runId, status);
   const { sessions: questions, failure: questionFailure } = useQuestionSessions(shown);
-  const { pendingAction: pending, stopFailure } = snapshot;
+  const { pendingAction: pending, stopFailure, runFailureActionFailure } = snapshot;
+  // A dismissed failure keeps its caption and details; only its notice goes.
+  const failureDismissed =
+    shown !== null && shown.run_id === snapshot.latestRunId && snapshot.latestRunFailureDismissed;
   const details = shown === null ? "" : runDetailsText(shown, containment, containmentFailure);
   // A completed answer speaks for itself; its model is in Run details. A running turn is the transcript's
   // "Cooking…" line, so the composer adds no second indicator for it.
@@ -72,6 +78,7 @@ export function AgentRunArea({
     readFailure === null &&
     pending === null &&
     stopFailure === null &&
+    runFailureActionFailure === null &&
     activityAction === null;
   if (nothing) return null;
 
@@ -109,10 +116,26 @@ export function AgentRunArea({
       {shown !== null && (
         <>
           <WorkspaceResult run={shown} />
-          {!active && shown.provisional_text !== "" && shown.status !== "Completed" && (
-            <ProvisionalText text={shown.provisional_text} />
+          {!active &&
+            shown.provisional_text !== "" &&
+            shown.status !== "Completed" &&
+            shown.status !== "Failed" && <ProvisionalText text={shown.provisional_text} />}
+          {!failureDismissed && (
+            <RunFailure
+              run={shown}
+              actions={{
+                onRetry: retriedElsewhere
+                  ? null
+                  : () => {
+                      void session.retryFailedRun(shown.run_id);
+                    },
+                onDismiss: () => {
+                  void session.dismissRunFailure(shown.run_id);
+                },
+                busy: snapshot.runFailureBusy || pending !== null,
+              }}
+            />
           )}
-          <RunFailure run={shown} />
           {outcome !== null && suggestedNothing(outcome.intent, shown.status, outcome.proposal) && (
             <NothingSuggested run={shown} />
           )}
@@ -133,6 +156,9 @@ export function AgentRunArea({
               />
             ))}
         </>
+      )}
+      {runFailureActionFailure !== null && (
+        <InlineNotice density="compact">{runFailureActionFailure}</InlineNotice>
       )}
       {stopFailure !== null && (
         <InlineNotice

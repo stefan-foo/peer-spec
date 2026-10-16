@@ -15,7 +15,14 @@ import {
   submitAndAct,
   validateSkillMentions,
 } from "../../ipc/composer";
-import { beginAgentAction, findAgentRun, latestHumanMessage, stopAgent } from "../../ipc/agentRuns";
+import {
+  agentAction,
+  beginAgentAction,
+  dismissRunFailure,
+  findAgentRun,
+  latestHumanMessage,
+  stopAgent,
+} from "../../ipc/agentRuns";
 import { conversationSnapshot } from "../../ipc/discussions";
 import { editFollowUp, queueFollowUp } from "../../ipc/followUps";
 import { cancelOperation } from "../../ipc/projects";
@@ -41,6 +48,8 @@ const hostApi: ComposerApi = {
   latestHumanMessage,
   beginAgentAction,
   findAgentRun,
+  agentAction,
+  dismissRunFailure,
   stopAgent,
   locateSkillMentions,
   locatePeerTokens,
