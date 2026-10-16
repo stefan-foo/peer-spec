@@ -1066,6 +1066,53 @@ fn a_linked_checkout_must_be_the_hosts_repository_and_becomes_the_agents_code_co
     let _ = std::fs::remove_dir_all(&checkouts);
 }
 
+/// A joined specification without a linked checkout is its own repository root, whatever `.git`
+/// sits above Peer Spec's data directory (an empty `.git` in a home folder once made the whole
+/// home the agent's repository); its project's discussions start in the same folder.
+#[test]
+fn a_replica_without_a_checkout_never_takes_a_git_root_above_its_folder() {
+    use crate::agent::repository::RepositoryContext;
+    use crate::conversations::DiscussionOwner;
+
+    let mut replica = Replica::new("editor");
+    let specification_id = replica.joined();
+    let app = &replica.app;
+    // An empty folder, and then a real repository marker, above the replica's project folder.
+    std::fs::create_dir(replica.root.join(".git")).unwrap();
+    let project_id: String = app
+        .core
+        .reads()
+        .unwrap()
+        .query_row(
+            "SELECT project_id FROM replica_bindings WHERE specification_id=?1",
+            [&specification_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let project_folder = {
+        let reads = app.core.reads().unwrap();
+        let path: String = reads
+            .query_row("SELECT path FROM projects WHERE id=?1", [&project_id], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        crate::platform::canonicalize(std::path::Path::new(&path)).unwrap()
+    };
+    for marker in [false, true] {
+        if marker {
+            std::fs::write(replica.root.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+        }
+        let specification = DiscussionOwner::specification(&specification_id);
+        let context = RepositoryContext::resolve_owner(&app.core, &specification).unwrap();
+        assert_eq!(context.root, project_folder, "marker: {marker}");
+        context.verify().unwrap();
+        let project = DiscussionOwner::project(&project_id);
+        let context = RepositoryContext::resolve_owner(&app.core, &project).unwrap();
+        assert_eq!(context.root, project_folder, "marker: {marker}");
+        assert_eq!(context.working_directory, project_folder);
+    }
+}
+
 /// A host that shares no repository leaves nothing to link and suggests nothing.
 #[test]
 fn without_the_hosts_repository_no_checkout_can_be_linked() {
