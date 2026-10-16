@@ -1,0 +1,35 @@
+{
+  "id": "M12",
+  "arm": "new",
+  "baseline": false,
+  "attempts": 1,
+  "exitCode": 0,
+  "ms": 37736,
+  "failed": null,
+  "outputValid": true,
+  "changedFiles": [
+    "design.md",
+    "requirements.md"
+  ],
+  "offer": false,
+  "proposal": {
+    "rationale": "Clarified the retry logging requirement and reflected its required fields in the design sequence."
+  },
+  "commands": 3,
+  "usage": {
+    "input_tokens": 114495,
+    "cached_input_tokens": 101888,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 1094,
+    "reasoning_output_tokens": 237
+  },
+  "firstRequestInput": 17585,
+  "firstRequestCached": 11008,
+  "requests": 6,
+  "model": "gpt-6-luna",
+  "effort": null,
+  "answer": "Updated REQ-5.1 to require the idempotency key in every retry log line, and aligned the retry sequence description in the design. No tests were run; this was a specification-only change.",
+  "answerChars": 186,
+  "runDir": "C:\\Users\\example-user\\AppData\\Local\\peerspec-replay\\runs\\M12-new",
+  "threadId": "01a141eb-cb71-7b10-bcf6-c9241c67b95b"
+}

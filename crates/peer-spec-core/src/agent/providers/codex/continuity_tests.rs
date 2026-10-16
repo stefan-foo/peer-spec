@@ -572,3 +572,34 @@ fn a_workspace_context_starts_and_resumes_its_thread_in_the_workspace() {
     assert_eq!(started["thread"]["id"], resumed["thread"]["id"]);
     assert_eq!(resumed["thread"]["cwd"], json!(workspace));
 }
+
+/// SPEC-020 decision 1: a context whose boundary records other developer instructions (an
+/// earlier Peer Spec wording) is refused once with that reason; any other boundary change keeps
+/// the permission-settings reason.
+#[test]
+fn changed_instructions_name_the_reason_for_a_new_context() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let run = app.agent_run(&fixture.run_id).unwrap();
+    bind_context(&app, &run);
+    let capture = captured(&app, &run);
+    let policy = context_policy(&app, &run);
+    let requested = boundary::requested(&configuration(), &capture, &[], &policy).unwrap();
+    let response = establish(&app, &run, &capture, &Provider::new(&fixture.root, "ok")).unwrap();
+    let mut earlier = requested.clone();
+    earlier["developerInstructions"] = json!("Earlier Peer Spec instructions.");
+    let recorded =
+        Boundary::from_response(earlier.clone(), &response, &configuration(), &capture).unwrap();
+    let error = recorded.verify_requested(&requested).unwrap_err();
+    assert!(
+        error.to_string().contains("agent instructions changed"),
+        "{error}"
+    );
+    earlier["repository"] = json!("elsewhere");
+    let recorded = Boundary::from_response(earlier, &response, &configuration(), &capture).unwrap();
+    let error = recorded.verify_requested(&requested).unwrap_err();
+    assert!(
+        error.to_string().contains("permission settings changed"),
+        "{error}"
+    );
+}

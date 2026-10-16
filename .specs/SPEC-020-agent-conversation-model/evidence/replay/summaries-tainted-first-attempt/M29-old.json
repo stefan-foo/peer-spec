@@ -1,0 +1,30 @@
+{
+  "id": "M29",
+  "arm": "old",
+  "baseline": false,
+  "attempts": 1,
+  "exitCode": 0,
+  "ms": 12110,
+  "failed": null,
+  "outputValid": true,
+  "changedFiles": [],
+  "offer": false,
+  "proposal": null,
+  "commands": 1,
+  "usage": {
+    "input_tokens": 33819,
+    "cached_input_tokens": 16128,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 174,
+    "reasoning_output_tokens": 55
+  },
+  "firstRequestInput": 16840,
+  "firstRequestCached": 0,
+  "requests": 2,
+  "model": "gpt-6-luna",
+  "effort": null,
+  "answer": "Agreed. Add a rule that retries stop after a hard failure; only retry transient failures.",
+  "answerChars": 89,
+  "runDir": "C:\\Users\\example-user\\AppData\\Local\\peerspec-replay\\runs\\M29-old",
+  "threadId": "01a141ff-8ba2-77b3-95fa-1fec8c862f2d"
+}

@@ -1,0 +1,35 @@
+{
+  "id": "M26",
+  "arm": "old",
+  "baseline": false,
+  "attempts": 1,
+  "exitCode": 0,
+  "ms": 49947,
+  "failed": null,
+  "outputValid": true,
+  "changedFiles": [
+    "design.md",
+    "requirements.md"
+  ],
+  "offer": false,
+  "proposal": {
+    "rationale": "Clarifies the expected behavior for unknown configuration keys in both the requirements and design."
+  },
+  "commands": 6,
+  "usage": {
+    "input_tokens": 153653,
+    "cached_input_tokens": 140288,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 1764,
+    "reasoning_output_tokens": 349
+  },
+  "firstRequestInput": 17135,
+  "firstRequestCached": 11008,
+  "requests": 8,
+  "model": "gpt-6-luna",
+  "effort": null,
+  "answer": "An unknown key is not currently covered. I’ve added a requirement and matching config-loading behavior: an unknown `retry.toml` key raises `ConfigError` naming the key and prevents startup.",
+  "answerChars": 189,
+  "runDir": "C:\\Users\\example-user\\AppData\\Local\\peerspec-replay\\runs\\M26-old",
+  "threadId": "01a141fb-9e70-7301-8c52-75b8ce1bb1a6"
+}

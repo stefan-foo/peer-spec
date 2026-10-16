@@ -29,13 +29,28 @@ Evidence for each task goes in `evidence/`. Do not edit frozen specifications. D
   manual review is refused and rerun (check `review::apply_agent_proposal_with_policy`); whether Codex keeps the
   per-turn context in thread history and whether instructions sent on resume replace the stored ones.
 
+- **T2 — done 2026-10-16.** New stable text (`agent/continuity.rs`), per-turn context, creation, review-comment and
+  worker texts (`agent/instructions.rs`, `capture.rs`, `review_comments.rs`, `codex/refinement.rs`), default templates
+  (`{{comment}}`), author/people/addressee in the capture manifest, repository instructions in full on a context's
+  first turn or when changed (pointer otherwise), per-run `effective-input.json` with `agent_run_input` /
+  `agent_run_input_entry` and the folded "Instructions sent" line in the run area; Prompts labels "/ask messages",
+  "Messages to your agent", "Steer". Not built (D12, D13): a Settings instruction view, previous-default detection.
+  Policy version stays 3; a Codex context refuses once with "Peer Spec's agent instructions changed…". Stale changes
+  are carried over or shown as a conflict, never "refused and rerun" (text says so). Replay on real Codex
+  ([evidence/instructions-replay.md](evidence/instructions-replay.md)): correct decisions 22/42 → 40/42, wrong edits
+  21 → 0; its two wording fixes are applied (not replayed again). Validation: `pwsh scripts/test-core.ps1 -p
+  peer-spec-core --lib -- agent:: wire::`, `-p peer-spec-desktop --lib`, desktop typecheck/lint/vitest (settings,
+  agent, ipc), e2e `node scripts/e2e/run.mjs agent-instructions` (real window). Known failure fixed in T3:
+  `wire::tests::skills_and_composer_choices_cross_the_boundary` (pre-existing on main). Not validated: multi-turn
+  caching and token effect, Claude Code provider, macOS.
+
 ## Verify before editing — answers
 
 | # | Answer |
 |---|---|
-| 1 | Before T3. |
-| 2 | Before T3. |
-| 3 | Before T4. |
+| 1 | In the core, not the interface: `DiscussionComposerMode` (`comment`, `ask`, `agent`) and `request_action` inside `ComposerPreferences` (`conversations/preferences.rs`), stored as JSON text in `drafts.composer_preferences` (unposted) and `conversations.composer_preferences` (per discussion). Another person's agent as target (`requestOwner`) is not stored; the interface rebuilds it from the agent token in the draft. Preferences are local to each person's store, so "per person" holds by construction. Storing To needs no new column or `SCHEMA_VERSION` change: an optional `serde(default)` field in the JSON; `deny_unknown_fields` means an older build cannot read a preference that sets it. |
+| 2 | `composerAdvice.ts` `showsResumeAction`: empty field, mode not `comment`, a human message exists; enabled by `canResumeConversation`. Click → `continueConversation()` → `latest_human_message` + `begin_agent_action` with the newest local human message as trigger. On a continued context `write_turn_context` sends the human messages not yet in `agent_continuity.sent_messages` (a delta since the context last saw them); a re-sent trigger becomes "Continue this discussion from the last reply…". |
+| 3 | `messages.addressed_action` + `addressed_agent_owner` → `Message.addressed { action, agent_owner: PersonRef{is_self,label} }`; shared as `AgentNote` under capability `agent-requests`. "to your agent" / "to Anna's agent" derive at render time with no wire or schema change. "Replying to ‹name›" is not recorded: an agent answer's id is its run id and the trigger (`action.trigger_message_id`) is only in the local capture manifest, so it is resolvable for your own agent's answers on your device only. |
 | 4 | The output schema (`agent/output.rs` `schema()`) already requires `answer` plus a nullable `proposal`. A Request edit turn can answer and propose; an Answer turn skips reading the private copy and refuses a proposal (`output.rs`, "Only a Request edit action can publish proposed source changes"). The provider output schema needs no change; a new intent value would change stored data, the collaborator format and interface types. |
 | 5 | Not needed: T6 is not authorized (Q1 open). |
 | 6 | Codex stores the full `DEVELOPER_INSTRUCTIONS` in each context's boundary (`providers/codex/boundary.rs`) and compares it on resume, so any wording change makes every existing Codex context ask once to start a new context. Claude Code's boundary records only the contract and policy version. `CONTAINMENT_POLICY_VERSION` (3) is checked strictly (`agent/policy.rs`); a rewording that keeps every containment fact does not require a bump. |

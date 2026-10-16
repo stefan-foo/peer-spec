@@ -353,7 +353,7 @@ fn deletion_is_unavailable_without_commands() {
     );
     let text = last_user_text(&claude);
     assert!(
-        text.contains("is a private copy of the specification"),
+        text.contains(&format!("Copy: {}", workspace.display())),
         "{text}"
     );
     let containment = claude

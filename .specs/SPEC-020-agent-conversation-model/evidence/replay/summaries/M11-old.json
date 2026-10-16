@@ -1,0 +1,35 @@
+{
+  "id": "M11",
+  "arm": "old",
+  "baseline": false,
+  "attempts": 1,
+  "exitCode": 0,
+  "ms": 34050,
+  "failed": null,
+  "outputValid": true,
+  "changedFiles": [
+    "design.md",
+    "requirements.md"
+  ],
+  "offer": false,
+  "proposal": {
+    "rationale": "Changed the maximum total attempts from 4 to 5 in the requirement and aligned the design’s retry-exhaustion step."
+  },
+  "commands": 5,
+  "usage": {
+    "input_tokens": 111864,
+    "cached_input_tokens": 87808,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 841,
+    "reasoning_output_tokens": 190
+  },
+  "firstRequestInput": 17527,
+  "firstRequestCached": 0,
+  "requests": 6,
+  "model": "gpt-6-luna",
+  "effort": null,
+  "answer": "Updated the selected discussion with the specification change.",
+  "answerChars": 62,
+  "runDir": "C:\\Users\\example-user\\AppData\\Local\\peerspec-replay\\runs\\M11-old",
+  "threadId": "01a141ea-6379-72e2-b162-ccd859606015"
+}

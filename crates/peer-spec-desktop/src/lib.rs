@@ -296,6 +296,8 @@ pub fn run() {
             commands::agent_runs::agent_action,
             commands::agent_runs::agent_run_proposal,
             commands::agent_runs::agent_run_containment,
+            commands::agent_runs::agent_run_input,
+            commands::agent_runs::agent_run_input_entry,
             commands::agent_runs::begin_agent_action,
             commands::agent_runs::latest_human_message,
             commands::agent_runs::list_agent_question_drafts,

@@ -6,11 +6,18 @@ import { useWorkbenchData } from "../../app/workbenchData";
 import type {
   AgentActionIntent,
   AgentRun,
+  AgentRunInput,
   AgentRunStatus,
   ProposalSummary,
   RunContainmentView,
 } from "../../generated/bindings";
-import { agentAction, agentRun, agentRunContainment, agentRunProposal } from "../../ipc/agentRuns";
+import {
+  agentAction,
+  agentRun,
+  agentRunContainment,
+  agentRunInput,
+  agentRunProposal,
+} from "../../ipc/agentRuns";
 import { describeFailure } from "../../ipc/host";
 
 /** A run read from the core, and why reading it failed. */
@@ -127,4 +134,39 @@ export function useRunOutcome(
   }, [ready, runId, completed]);
   if (runId === null || !completed || state?.runId !== runId) return { outcome: null, failure: null };
   return { outcome: state.outcome, failure: state.failure };
+}
+
+/**
+ * What a run's agent received for its turn (`agent_run_input`), read again when the run's status
+ * changes (the record is written as the turn is sent) and kept meanwhile. `null` while the run has
+ * not been read and for a run without a record, which is not a failure.
+ */
+export function useRunInput(
+  runId: string,
+  status: AgentRunStatus,
+): { input: AgentRunInput | null; failure: string | null } {
+  const { ready } = useWorkbenchData();
+  const [state, setState] = useState<{
+    runId: string;
+    input: AgentRunInput | null;
+    failure: string | null;
+  } | null>(null);
+  useEffect(() => {
+    if (!ready) return;
+    let current = true;
+    agentRunInput(runId).then(
+      (input) => {
+        if (current) setState({ runId, input, failure: null });
+      },
+      (error: unknown) => {
+        if (current) setState({ runId, input: null, failure: describeFailure(error) });
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [ready, runId, status]);
+  return state?.runId === runId
+    ? { input: state.input, failure: state.failure }
+    : { input: null, failure: null };
 }
