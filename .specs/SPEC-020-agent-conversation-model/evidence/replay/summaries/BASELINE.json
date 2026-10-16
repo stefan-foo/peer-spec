@@ -1,0 +1,30 @@
+{
+  "id": "BASELINE",
+  "arm": "old",
+  "baseline": true,
+  "attempts": 1,
+  "exitCode": 0,
+  "ms": 4787,
+  "failed": null,
+  "outputValid": true,
+  "changedFiles": [],
+  "offer": false,
+  "proposal": null,
+  "commands": 0,
+  "usage": {
+    "input_tokens": 16523,
+    "cached_input_tokens": 0,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 40,
+    "reasoning_output_tokens": 18
+  },
+  "firstRequestInput": 16523,
+  "firstRequestCached": 0,
+  "requests": 1,
+  "model": "gpt-6-luna",
+  "effort": null,
+  "answer": "Understood.",
+  "answerChars": 11,
+  "runDir": "C:\\Users\\example-user\\AppData\\Local\\peerspec-replay\\runs\\BASELINE-old",
+  "threadId": "01a141df-029e-71b2-9637-a5803b616845"
+}

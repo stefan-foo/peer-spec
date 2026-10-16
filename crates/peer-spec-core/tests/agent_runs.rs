@@ -947,7 +947,7 @@ fn real_codex_questions_and_explicit_steering() {
                     draft_revision: draft.revision,
                     submission_id: steering_id.clone(),
                     content_digest: "steer".into(),
-                    mode: peer_spec_core::agent::FollowUpMode::Ask,
+                    answer_only: true,
                     choice: None,
                     steer: true,
                 })

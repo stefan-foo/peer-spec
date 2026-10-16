@@ -6,7 +6,7 @@ import type { ContentSuggestions } from "../reader/ContentSurface";
 import { FullReviewDialog } from "./FullReviewDialog";
 import { passageId } from "./inlineReviewModel";
 import { SuggestionCard, type SuggestionResolution } from "./SuggestionCard";
-import { firstTranscriptSpan, transcriptSuggestions } from "./transcriptSuggestions";
+import { firstTranscriptSpan, transcriptSlots } from "./transcriptSlots";
 import { useDiscussionReview } from "./useDiscussionReview";
 
 /**
@@ -27,7 +27,7 @@ export function useTranscriptSuggestions(
   // The transcript's span scan depends on the messages only, not on each record change.
   const firstSpan = useMemo(() => firstTranscriptSpan(messages), [messages]);
   const placement = useMemo(
-    () => transcriptSuggestions(messages, state.rows, firstSpan),
+    () => transcriptSlots(messages, state.rows, (row) => row.placement_message_id, firstSpan),
     [messages, state.rows, firstSpan],
   );
   const measure = useCallback((id: string, height: number) => {
@@ -40,7 +40,7 @@ export function useTranscriptSuggestions(
     slots:
       review === null
         ? []
-        : placement.placed.map(({ row, spanIndex }) => ({
+        : placement.placed.map(({ item: row, spanIndex }) => ({
             id: passageId(row.proposal_id, "transcript", "record"),
             spanIndex,
             markup: "",

@@ -35,7 +35,7 @@ async function ask(window, specificationId, body, choice) {
   });
   await invoke(window, "save_composer_preferences", {
     draft_id: draft.id,
-    preferences: { ...draft.composer_preferences, mode: "ask" },
+    preferences: { ...draft.composer_preferences, to: { kind: "own_agent" } },
   });
   const id = randomUUID();
   return invoke(window, "submit_and_act", {
@@ -44,9 +44,9 @@ async function ask(window, specificationId, body, choice) {
       draft_revision: draft.revision,
       submission_id: id,
       content_digest: id,
-      mode: "Ask",
+      to: { kind: "own_agent" }, answer_only: true,
       choice: { ...choice, integrations: null },
-      refinement_id: null, request_for: null,
+      refinement_id: null,
     },
   });
 }
@@ -70,7 +70,7 @@ async function queue(window, conversationId, text, mode) {
       draft_revision: draft.revision,
       submission_id: id,
       content_digest: id,
-      mode,
+      answer_only: mode === "Ask",
       choice: null,
       steer: false,
     },

@@ -1,7 +1,7 @@
 //! Saved Markdown presentation. Source bytes remain authoritative; HTML never grants file authority.
 use crate::collaboration::identity::KeyPin;
 use crate::heading_anchor::{self, HeadingAnchor};
-use crate::peer_tokens::{PeerTokenKind, PeerTokenReader};
+use crate::peer_tokens::PeerTokenReader;
 use crate::platform::NameCase;
 use crate::renderer_protocol::{
     ASSET_ATTRIBUTE, ASSET_REVISION_ATTRIBUTE, ASSET_SPECIFICATION_ATTRIBUTE, CITATION_ATTRIBUTE,
@@ -24,44 +24,6 @@ pub(crate) const MESSAGE_MARKDOWN: Options = Options::ENABLE_TABLES
 
 /// The Markdown extensions of specification documents.
 pub(crate) const DOCUMENT_MARKDOWN: Options = MESSAGE_MARKDOWN.union(Options::ENABLE_FOOTNOTES);
-
-/// The titles of the headings whose sections contain the UTF-8 `offset` of a Markdown document,
-/// outermost first, as the reader's outline names them; empty before the first heading. A heading
-/// that starts at `offset` is included.
-pub(crate) fn heading_path(source: &str, offset: usize) -> Vec<String> {
-    let parsed_source = source.strip_prefix('\u{feff}').unwrap_or(source);
-    let offset = offset.saturating_sub(source.len() - parsed_source.len());
-    let mut path: Vec<(u32, String)> = Vec::new();
-    let mut heading: Option<(u32, String)> = None;
-    for (event, range) in Parser::new_ext(parsed_source, DOCUMENT_MARKDOWN).into_offset_iter() {
-        match event {
-            Event::Start(Tag::Heading { level, .. }) => {
-                if range.start > offset {
-                    break;
-                }
-                heading = Some((level as u32, String::new()));
-            }
-            Event::End(TagEnd::Heading(_)) => {
-                if let Some((level, title)) = heading.take() {
-                    path.retain(|(outer, _)| *outer < level);
-                    path.push((level, title));
-                }
-            }
-            Event::Text(text) | Event::Code(text) => {
-                if let Some((_, title)) = &mut heading {
-                    title.push_str(&text);
-                }
-            }
-            Event::SoftBreak | Event::HardBreak => {
-                if let Some((_, title)) = &mut heading {
-                    title.push(' ');
-                }
-            }
-            _ => {}
-        }
-    }
-    path.into_iter().map(|(_, title)| title).collect()
-}
 
 /// Formats Markdown that is not a discussion message (proposed specification files) with inert
 /// file citations, without reading files or granting asset access. A token link there is plain
@@ -111,9 +73,9 @@ fn render(source: &str, readers: Option<(&PeerTokenReader, &MessageReferences)>)
             && quoted == 0
             && let Some((tokens, references)) = readers
         {
-            if let Some((kind, pin)) = crate::peer_tokens::target(dest_url) {
+            if let Some(pin) = crate::peer_tokens::target(dest_url) {
                 replaced = Some("</span>");
-                return Event::Html(token_element(tokens, kind, &pin, &source[range]).into());
+                return Event::Html(token_element(tokens, &pin, &source[range]).into());
             }
             if let Some(target) = crate::spec_references::target(dest_url) {
                 let (element, closing) = reference_element(references, &target, &source[range]);
@@ -188,24 +150,15 @@ fn render(source: &str, readers: Option<(&PeerTokenReader, &MessageReferences)>)
 }
 
 /// The opening element of a token and its label for this reader; `link` is the token's source.
-fn token_element(
-    tokens: &PeerTokenReader,
-    kind: PeerTokenKind,
-    pin: &KeyPin,
-    link: &str,
-) -> String {
-    let shown = tokens.presentation(kind, pin, link_words(link));
+fn token_element(tokens: &PeerTokenReader, pin: &KeyPin, link: &str) -> String {
+    let shown = tokens.presentation(pin, link_words(link));
     let class = if shown.names_reader {
         "peer-token is-reader"
     } else {
         "peer-token"
     };
-    let kind = match kind {
-        PeerTokenKind::Agent => "agent",
-        PeerTokenKind::Person => "person",
-    };
     format!(
-        "<span class=\"{class}\" {PEER_TOKEN_ATTRIBUTE}=\"{kind}\" {PEER_TOKEN_PIN_ATTRIBUTE}=\"{pin}\">{}",
+        "<span class=\"{class}\" {PEER_TOKEN_ATTRIBUTE}=\"person\" {PEER_TOKEN_PIN_ATTRIBUTE}=\"{pin}\">{}",
         escape(&shown.label)
     )
 }

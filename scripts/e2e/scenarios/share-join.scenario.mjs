@@ -22,7 +22,7 @@ import {
   POINTED_COMPOSER,
   pointAtWord,
   READER_FRAME,
-  setMessageMode,
+  setRecipient,
   showDiscussionsPanel,
   showPanelList,
 } from "./fixture-project.mjs";
@@ -82,9 +82,9 @@ async function guestAction(window, label) {
   return window.clickByName(label, { role: "button" });
 }
 
-/** Types `text` into the composer inside `scope` and sends it as a comment, so posting needs no agent. */
+/** Types `text` into the composer inside `scope` and sends it to Chat, so posting needs no agent. */
 async function postComment(window, scope, text) {
-  await choose(window, scope, "Message mode", "comment");
+  await choose(window, scope, "Send to", "chat");
   await window.click(`${scope} .composer textarea`);
   await window.type(text);
   await window.press("Enter");
@@ -324,7 +324,7 @@ export async function run(app) {
 
     // Anna comments on a passage: both readers pin it with her initial, not the discussion glyph.
     await pointAtWord(guest, "c", "small");
-    await setMessageMode(guest, POINTED_COMPOSER, "comment");
+    await setRecipient(guest, POINTED_COMPOSER, "chat");
     await guest.click(`${POINTED_COMPOSER} .composer textarea`);
     await guest.type("Anna on a passage");
     await guest.press("Enter");

@@ -102,6 +102,8 @@ body {
 }
 .discussion-message.is-continued .discussion-avatar { visibility: hidden; }
 .discussion-message-meta { color: color-mix(in srgb, CanvasText 52%, Canvas); font-size: 11px; }
+/* SPEC-020 D5: whom an agent answer replies to, quiet beside the agent's name. */
+.discussion-replying { color: color-mix(in srgb, CanvasText 52%, Canvas); font-size: 11px; white-space: nowrap; }
 .discussion-message-sync { color: var(--warning-accent); font-size: 11px; }
 /* SPEC-018 §4.4: the label of a message to an agent and the line where its answer will appear. */
 .discussion-addressed { margin: 0 0 2px; font-size: 11px; font-weight: 600; line-height: 1.4; color: color-mix(in srgb, CanvasText 58%, Canvas); }

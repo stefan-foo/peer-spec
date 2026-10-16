@@ -11,7 +11,9 @@ use super::{
     transport::Transport,
 };
 use crate::agent::policy::{ContainmentPolicy, RunContainment};
-use crate::agent::{capture::Capture, runner::Command, stop::StopCheckpoint, unavailable, *};
+use crate::agent::{
+    capture::Capture, instructions, runner::Command, stop::StopCheckpoint, unavailable, *,
+};
 use crate::{CoreState, WorkbenchError};
 use serde_json::{Value, json};
 use std::sync::{Arc, mpsc};
@@ -27,10 +29,10 @@ pub(in crate::agent) fn turn(
     commands: &mpsc::Receiver<Command>,
 ) -> Result<output::FinalOutput, WorkbenchError> {
     let policy = {
-        let guard = state
-            .writer()
+        let reads = state
+            .reads()
             .map_err(|_| unavailable("Workbench storage is unavailable."))?;
-        let version = continuity::policy_version(&guard.store.connection, &run.context_id)?;
+        let version = continuity::policy_version(&reads, &run.context_id)?;
         ContainmentPolicy::for_version(version, state.directory())?
     };
     if configuration.debug_diagnostics {
@@ -129,10 +131,14 @@ pub(in crate::agent) fn turn(
     let mut input = vec![json!({"type":"text","text":prompt})];
     input.extend(capture.skill_inputs.iter().cloned());
     // Codex's commands always run in its OS sandbox (DD-08).
-    let additional_context = capture.additional_context(
-        crate::agent::providers::EditingMeans::ConfinedCommands,
-        &policy.denied_reads,
-    )?;
+    let additional_context =
+        capture.additional_context(crate::agent::providers::EditingMeans::ConfinedCommands)?;
+    let output_schema = if capture.is_reconciliation()? {
+        output::reconciliation_schema()
+    } else {
+        capture.output_schema()?
+    };
+    instructions::record_effective_input(capture, &prompt, &additional_context, &output_schema)?;
     {
         let guard = state
             .writer()
@@ -143,7 +149,7 @@ pub(in crate::agent) fn turn(
         "turn/start",
         json!({"threadId":thread_id,"model":configuration.model.model_id,"effort":configuration.reasoning_effort,
             "input":input,"additionalContext":additional_context,
-            "clientUserMessageId":run.run_id,"outputSchema":if capture.is_reconciliation()?{output::reconciliation_schema()}else{capture.output_schema()?}}),
+            "clientUserMessageId":run.run_id,"outputSchema":output_schema}),
     )?;
     drive_turn(
         state, run, capture, stop, commands, transport, thread_id, start_id,
@@ -173,28 +179,28 @@ fn open_thread(
     policy: &ContainmentPolicy,
     transport: &mut Transport,
 ) -> Result<Value, WorkbenchError> {
-    let continuation = {
-        let state = state
-            .writer()
-            .map_err(|_| unavailable("Workbench storage is unavailable."))?;
-        continuity::load(&state.store.connection, run)?
-    };
+    let continuation = continuity::load(
+        &*state
+            .reads()
+            .map_err(|_| unavailable("Workbench storage is unavailable."))?,
+        run,
+    )?;
     let mut requested = boundary::requested(configuration, capture, overrides, policy)?;
     requested["effectiveSettingsDigest"] = json!(crate::files::digest(&serde_json::to_vec(
         integration_settings
     )?));
     let previous: Option<Boundary> = continuation
         .boundary
+        .clone()
         .map(serde_json::from_value)
         .transpose()?;
     if let Some(boundary) = &previous {
-        boundary
-            .verify_requested(&requested)
-            .map_err(|_| continuity::refused())?;
+        boundary.verify_requested(&requested)?;
     }
     capture.write_turn_context(
-        &continuation.sent_messages,
+        &continuation,
         continuation.thread_id.is_some() && previous.as_ref().is_some_and(|b| b.input_version == 1),
+        &policy.denied_reads,
     )?;
     let runtime_workspace_roots = policy::runtime_workspace_roots(
         &capture.repository.root,

@@ -16,7 +16,8 @@
 //! eligibility here only says what the displayed evidence permits, so a stale answer can enable a
 //! control whose command is then refused, never the other way round.
 use super::{
-    EntryKind, ProposalDetail, ProposalFile, ProposalStatus, ProposalSummary, SourceOperationStatus,
+    EntryKind, HeldReason, LineChanges, ProposalDetail, ProposalFile, ProposalStatus,
+    ProposalSummary, SourceOperationStatus, held,
 };
 use crate::{
     DocumentSnapshot, SourceSpan, Workbench, WorkbenchError,
@@ -27,9 +28,6 @@ use serde::Serialize;
 
 /// Most changed passages one file places inline; a larger proposal is reviewed as a whole.
 pub const MAXIMUM_INLINE_PASSAGES: usize = 64;
-
-/// Most rows a change card shows (SPEC-018 REQ-120.4); larger changes are reviewed in full.
-pub const MAXIMUM_EXCERPT_ROWS: usize = 6;
 
 /// Why a decision cannot be made from the displayed evidence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -122,7 +120,11 @@ pub struct ProposalTranscriptPlacement {
     /// A message written by the person follows `after_message_id`; the discussion has moved on.
     /// `false` also when no such message exists in the conversation.
     pub has_following_person_message: bool,
-    /// The inline suggestion starts collapsed: it is decided, or the discussion has moved on.
+    /// The transcript shows the suggestion as a change card: it has files and is outstanding or
+    /// accepted. Otherwise it is a one-line record.
+    pub shows_card: bool,
+    /// The change card starts folded to one line: an accepted change after a person wrote. A
+    /// card that waits for a decision never folds.
     pub starts_collapsed: bool,
     /// The inline transcript controls offer decisions: outstanding, not followed by a person's
     /// message and no settled or in-flight source operation recorded. The reader and the review
@@ -142,16 +144,19 @@ pub fn placement_message_id(summary: &ProposalSummary) -> &str {
     )
 }
 
-/// Places a suggestion in the transcript.
+/// Places a suggestion in the transcript; `has_files` says whether it changes any file.
 pub fn transcript_placement(
     summary: &ProposalSummary,
     has_following_person_message: bool,
+    has_files: bool,
 ) -> ProposalTranscriptPlacement {
     let outstanding = is_outstanding(summary.status);
+    let accepted = summary.status == ProposalStatus::Accepted;
     ProposalTranscriptPlacement {
         after_message_id: placement_message_id(summary).to_owned(),
         has_following_person_message,
-        starts_collapsed: !outstanding || has_following_person_message,
+        shows_card: has_files && (outstanding || accepted),
+        starts_collapsed: accepted && has_following_person_message,
         offers_inline_decisions: outstanding
             && !has_following_person_message
             && summary.operation_status.is_none(),
@@ -222,31 +227,36 @@ pub struct ProposalFilePresentation {
     pub placement: InlinePlacement,
 }
 
-/// What a change card shows of a proposal (SPEC-018 REQ-120): where its first change is, its
-/// size and its first lines. The old name of a rename is not a file of its own here.
+/// What a change card shows of a proposal (SPEC-018 REQ-120, SPEC-020 D8): every affected file with
+/// its counts, and the totals. The old name of a rename is not a file of its own here. The lines
+/// themselves are `ProposalDetail::files`, which each file names by position.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ProposalOverview {
-    /// The first affected file; a rename by its new path.
-    pub relative_path: String,
-    /// How the first affected file changes.
-    pub kind: ProposalOverviewKind,
-    /// The affected files, a rename counted once.
-    pub file_count: u64,
-    /// The headings above the first change of a modified Markdown file, outermost first. Empty
-    /// for a change before the first heading, a whole-file change and source text.
-    pub section: Vec<String>,
-    /// Lines added and removed over every file: a modified file's changed lines, every line of an
-    /// added or deleted file; a rename changes none.
+    /// The affected files in proposal order, a rename counted once under its new path.
+    pub files: Vec<OverviewFile>,
+    /// Lines added and removed over every file.
     pub added: u64,
     pub removed: u64,
-    /// The first file's first rows, at most [`MAXIMUM_EXCERPT_ROWS`]: a modified file's removed
-    /// and added rows, the first lines of an added (`Added`), deleted (`Removed`) or renamed
-    /// (`Context`) file.
-    pub excerpt: Vec<ProposalDiffRow>,
 }
 
-/// How the first file of a change card changes.
+/// One affected file of a change card.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct OverviewFile {
+    /// A rename by its new path.
+    pub relative_path: String,
+    /// The position in `ProposalDetail::files` of the file whose lines this one shows.
+    pub file_index: u64,
+    pub kind: ProposalOverviewKind,
+    /// A modified file's changed lines, every line of an added file; none for a deleted or renamed
+    /// file's added side.
+    pub added: u64,
+    /// A modified file's changed lines, every line of a deleted file.
+    pub removed: u64,
+}
+
+/// How an affected file of a change card changes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum ProposalOverviewKind {
@@ -265,86 +275,39 @@ pub fn overview(files: &[ProposalFile]) -> Option<ProposalOverview> {
         .iter()
         .filter_map(|file| file.renamed_from.as_deref())
         .collect();
-    let shown: Vec<&ProposalFile> = files
+    let shown: Vec<OverviewFile> = files
         .iter()
-        .filter(|file| {
+        .enumerate()
+        .filter(|(_, file)| {
             !(file.kind == EntryKind::Deleted && renamed.contains(file.relative_path.as_str()))
         })
-        .collect();
-    let first = *shown.first()?;
-    let (mut added, mut removed) = (0, 0);
-    for file in &shown {
-        match file.kind {
-            EntryKind::Modified => {
-                for row in file.blocks.iter().flat_map(|block| &block.rows) {
-                    match row.kind {
-                        ProposalDiffRowKind::Added => added += 1,
-                        ProposalDiffRowKind::Removed => removed += 1,
-                        ProposalDiffRowKind::Context => {}
-                    }
+        .map(|(index, file)| {
+            let LineChanges { added, removed } = file.line_changes();
+            let kind = match (file.kind, &file.renamed_from) {
+                (EntryKind::Modified, _) => ProposalOverviewKind::Modified,
+                (EntryKind::Added, Some(from)) => {
+                    ProposalOverviewKind::Renamed { from: from.clone() }
                 }
+                (EntryKind::Added, None) => ProposalOverviewKind::Added,
+                (EntryKind::Deleted, _) => ProposalOverviewKind::Deleted,
+            };
+            OverviewFile {
+                relative_path: file.relative_path.clone(),
+                file_index: index as u64,
+                kind,
+                added,
+                removed,
             }
-            // A rename changes no line.
-            EntryKind::Added if file.renamed_from.is_some() => {}
-            EntryKind::Added => added += line_count(file.after_source.as_deref()),
-            EntryKind::Deleted => removed += line_count(file.before_source.as_deref()),
-        }
+        })
+        .collect();
+    if shown.is_empty() {
+        return None;
     }
-    let excerpt = match first.kind {
-        EntryKind::Modified => first
-            .blocks
-            .iter()
-            .flat_map(|block| &block.rows)
-            .filter(|row| row.kind != ProposalDiffRowKind::Context)
-            .take(MAXIMUM_EXCERPT_ROWS)
-            .cloned()
-            .collect(),
-        EntryKind::Added | EntryKind::Deleted => {
-            whole_file_rows(first).take(MAXIMUM_EXCERPT_ROWS).collect()
-        }
-    };
-    let section = match (first.kind, &first.before_source, first.blocks.first()) {
-        (EntryKind::Modified, Some(before), Some(block))
-            if matches!(
-                crate::files::kind(&first.relative_path),
-                crate::DocumentKind::Markdown
-            ) =>
-        {
-            crate::reader::heading_path(before, block.before_start as usize)
-        }
-        _ => Vec::new(),
-    };
-    let kind = match (first.kind, &first.renamed_from) {
-        (EntryKind::Modified, _) => ProposalOverviewKind::Modified,
-        (EntryKind::Added, Some(from)) => ProposalOverviewKind::Renamed { from: from.clone() },
-        (EntryKind::Added, None) => ProposalOverviewKind::Added,
-        (EntryKind::Deleted, _) => ProposalOverviewKind::Deleted,
-    };
     Some(ProposalOverview {
-        relative_path: first.relative_path.clone(),
-        kind,
-        file_count: shown.len() as u64,
-        section,
-        added,
-        removed,
-        excerpt,
+        added: shown.iter().map(|file| file.added).sum(),
+        removed: shown.iter().map(|file| file.removed).sum(),
+        files: shown,
     })
-}
-
-/// The lines of a whole added or deleted file, as [`whole_file_rows`] splits them.
-fn line_count(source: Option<&str>) -> u64 {
-    source.unwrap_or_default().split_inclusive('\n').count() as u64
-}
-
-/// The lines of a whole-file change: an added file's after source, a deleted file's before
-/// source, and the unchanged bytes of a rename as context.
-fn whole_file_rows(file: &ProposalFile) -> impl Iterator<Item = ProposalDiffRow> + '_ {
-    let (source, kind) = match (file.kind, &file.renamed_from) {
-        (EntryKind::Added, Some(_)) => (&file.after_source, ProposalDiffRowKind::Context),
-        (EntryKind::Added, None) => (&file.after_source, ProposalDiffRowKind::Added),
-        _ => (&file.before_source, ProposalDiffRowKind::Removed),
-    };
-    crate::source_diff::whole_file_rows(source.as_deref().unwrap_or_default(), kind)
 }
 
 /// One proposal as the interface shows it: the retained or current evidence plus every derived
@@ -362,8 +325,12 @@ pub struct ProposalPresentation {
     /// The rejected proposal whose edits this one may still contain: its turn started from that
     /// proposal's changes, which were rejected while the turn ran (SPEC-016 REQ-102.6).
     pub may_contain_rejected: Option<String>,
-    /// The change card's file, section, counts and first lines; `None` without files.
+    /// The change card's files and counts; `None` without files.
     pub overview: Option<ProposalOverview>,
+    /// Why auto-accept left this change for review (SPEC-020 D9): the proposal is pending and
+    /// auto-accept recorded that it held it. `None` for every other proposal, including one
+    /// waiting because its run did not choose auto-accept or its reconciliation withdrew it.
+    pub held: Option<HeldReason>,
     /// Whether this person may accept or reject it at all (SPEC-018 REQ-120.3): on a joined
     /// specification only an Editor. `decisions` says which decisions the evidence permits.
     pub may_decide: bool,
@@ -574,7 +541,7 @@ impl Workbench {
     ) -> Result<ProposalPresentation, WorkbenchError> {
         let detail = self.proposal_preview(proposal_id)?;
         let summary = &detail.summary;
-        let (has_following_person_message, may_contain_rejected, may_decide) = {
+        let (has_following_person_message, may_contain_rejected, may_decide, held) = {
             let reads = self.core.reads()?;
             let placement_message = placement_message_id(summary);
             let following = crate::conversations::has_following_person_message(
@@ -587,11 +554,15 @@ impl Workbench {
                     .and_then(|run| run.may_contain_rejected().map(str::to_owned)),
                 None => None,
             };
+            let held = match summary.status {
+                ProposalStatus::Pending => held::recorded(&reads, &summary.proposal_id)?,
+                _ => None,
+            };
             let may_decide = crate::collaboration::replica::decides_proposals(
                 &reads,
                 &summary.specification_id,
             )?;
-            (following, rejected, may_decide)
+            (following, rejected, may_decide, held)
         };
         let outstanding = is_outstanding(summary.status);
         let files = detail
@@ -613,9 +584,14 @@ impl Workbench {
             .collect::<Result<Vec<_>, WorkbenchError>>()?;
         Ok(ProposalPresentation {
             decisions: decisions(summary, detail.acceptance_digest.is_some()),
-            transcript: transcript_placement(summary, has_following_person_message),
+            transcript: transcript_placement(
+                summary,
+                has_following_person_message,
+                !detail.files.is_empty(),
+            ),
             files,
             overview: overview(&detail.files),
+            held,
             detail,
             may_contain_rejected,
             may_decide,

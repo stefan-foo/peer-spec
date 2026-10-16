@@ -25,6 +25,7 @@ fn reply(app: &Workbench, conversation: &str) {
         &id(),
         "An agent reply",
         "codex:fixture",
+        &crate::conversations::newest_message_id(&transaction, conversation),
     )
     .unwrap();
     transaction.commit().unwrap();

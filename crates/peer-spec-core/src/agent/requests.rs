@@ -22,11 +22,11 @@ use super::{
     follow_ups::{self, FollowUpMode},
     persistence,
     steering::{self, PreparedSteering, SteeringAdmission},
-    submission::{AgentRequestFor, Effect, SubmitAction, started_or_queued},
+    submission::{Effect, SubmitAction, started_or_queued},
 };
 use crate::conversations::agent_requests::{self, AgentRequestOutcome, PendingRequest};
 use crate::conversations::{AddressedAction, valid_id};
-use crate::people::PersonId;
+use crate::people::{PersonId, PersonRef};
 use crate::{Workbench, WorkbenchError};
 use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
@@ -54,6 +54,25 @@ pub enum SteerWithMessage {
     },
 }
 
+/// The message that started the run `?1`, from its capture or, before that, its admission; NULL
+/// when the run recorded none. Reading it parses the run's frozen input, so a query evaluates it
+/// only where it needs it.
+const TRIGGER_OF_RUN: &str = "COALESCE(
+     (SELECT json_extract(c.manifest,'$.action.trigger_message_id') FROM agent_captures c WHERE c.run_id=?1),
+     (SELECT json_extract(a.input,'$.manifest.action.trigger_message_id') FROM agent_admissions a WHERE a.run_id=?1))";
+
+/// The message that started `run_id` ([`TRIGGER_OF_RUN`]); `None` when the run recorded none.
+fn trigger_message_id(
+    connection: &Connection,
+    run_id: &str,
+) -> Result<Option<String>, WorkbenchError> {
+    Ok(
+        connection.query_row(&format!("SELECT {TRIGGER_OF_RUN}"), [run_id], |row| {
+            row.get(0)
+        })?,
+    )
+}
+
 /// While the discussion's own turn runs, the ordinal of the message that started it: later
 /// messages of other people may steer it. `None` while no turn runs or its trigger is unknown.
 pub(crate) fn steerable_after_ordinal(
@@ -63,49 +82,137 @@ pub(crate) fn steerable_after_ordinal(
     let Some(run_id) = super::discussion_turn_id(connection, conversation_id)? else {
         return Ok(None);
     };
+    let Some(trigger) = trigger_message_id(connection, &run_id)? else {
+        return Ok(None);
+    };
     Ok(connection
         .query_row(
-            "SELECT m.ordinal FROM messages m WHERE m.conversation_id=?2 AND m.id=COALESCE(
-                 (SELECT json_extract(c.manifest,'$.action.trigger_message_id') FROM agent_captures c WHERE c.run_id=?1),
-                 (SELECT json_extract(a.input,'$.manifest.action.trigger_message_id') FROM agent_admissions a WHERE a.run_id=?1))",
-            [run_id.as_str(), conversation_id],
+            "SELECT ordinal FROM messages WHERE conversation_id=?2 AND id=?1",
+            [trigger.as_str(), conversation_id],
             |row| row.get(0),
         )
         .optional()?)
 }
 
-/// Marks the just posted own message `message_id` as a request for `request`'s agent, inside
-/// the submission's transaction. Refused for your own person and for an agent its owner has not
-/// introduced in this discussion (REQ-115.1).
+/// A run that ended without an answer (failed, stopped, interrupted) turns the request it
+/// answered into "unfinished" when the owner had approved it, inside the transaction that saved
+/// the run, so the requester sees that nothing follows. Any other trigger is left alone.
+pub(super) fn record_unfinished(
+    connection: &Connection,
+    run_id: &str,
+) -> Result<(), WorkbenchError> {
+    if let Some(message_id) = trigger_message_id(connection, run_id)? {
+        agent_requests::record_unfinished(connection, &message_id)?;
+    }
+    Ok(())
+}
+
+/// The request that `run_id` left unfinished, once recorded: the one the owner's devices relay to
+/// the other people after the run's commit. The run's trigger is resolved only when its
+/// discussion has an unfinished request, so publishing a run rarely reads its frozen input.
+pub(super) fn unfinished_request(
+    connection: &Connection,
+    run_id: &str,
+) -> Result<Option<String>, WorkbenchError> {
+    Ok(connection
+        .query_row(
+            &format!(
+                "SELECT o.message_id FROM message_agent_outcomes o JOIN messages m ON m.id=o.message_id
+                 WHERE o.outcome='unfinished'
+                   AND m.conversation_id=(SELECT conversation_id FROM agent_runs WHERE id=?1)
+                   AND o.message_id={TRIGGER_OF_RUN}"
+            ),
+            [run_id],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+/// Why another person's agent cannot take a message now (SPEC-020 REQ-128.5): the composer's
+/// To is refused or moved with it, and the To menu lists the agent disabled with it. Interfaces
+/// word each reason; the person is named where the reason is about them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum RecipientUnavailable {
+    /// The person is not one of this discussion's people, or only you read it.
+    NotInDiscussion,
+    /// The owner is not present now.
+    Offline { person: PersonRef },
+    /// The owner has not brought their agent into this discussion (SPEC-018 REQ-115.1).
+    NotIntroduced { person: PersonRef },
+}
+
+/// Another person's agent the composer can offer, with why it cannot take a message now.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct PersonAgent {
+    /// The agent's owner.
+    pub person: PersonRef,
+    pub unavailable: Option<RecipientUnavailable>,
+}
+
+/// Why `person`'s agent cannot take a message in a discussion now; `None` when it can. `shared`
+/// says other people read the discussion. `conversation_id` is `None` for an unposted
+/// discussion, where no agent is introduced yet. `present` is whether the owner is present: the
+/// composer reads it from presence, while a submission does not judge it (presence is advisory
+/// and lags; the request waits for its owner).
+pub(crate) fn agent_unavailable(
+    connection: &Connection,
+    conversation_id: Option<&str>,
+    shared: bool,
+    person: &PersonRef,
+    present: bool,
+) -> Result<Option<RecipientUnavailable>, WorkbenchError> {
+    if person.is_self || !shared {
+        return Ok(Some(RecipientUnavailable::NotInDiscussion));
+    }
+    if !present {
+        return Ok(Some(RecipientUnavailable::Offline {
+            person: person.clone(),
+        }));
+    }
+    let introduced = match conversation_id {
+        Some(conversation_id) => {
+            agent_requests::is_introduced(connection, conversation_id, &person.person_id())?
+        }
+        None => false,
+    };
+    Ok((!introduced).then(|| RecipientUnavailable::NotIntroduced {
+        person: person.clone(),
+    }))
+}
+
+/// Marks the just posted own message `message_id` as a request for `person_id`'s agent,
+/// inside the submission's transaction. Refused while that agent cannot take a message
+/// ([`agent_unavailable`]: your own person, a discussion only you read, an agent its owner
+/// has not introduced here).
 pub(super) fn mark_posted_request(
     transaction: &Connection,
     conversation_id: &str,
     message_id: &str,
-    request: &AgentRequestFor,
+    person_id: &str,
+    action: AddressedAction,
 ) -> Result<(), WorkbenchError> {
-    let person = crate::people::person_by_id(transaction, &request.person_id)?;
-    if person.is_self {
-        return Err(WorkbenchError::InvalidInput(
-            "Tag your own agent with the agent tag, not as a request.".into(),
-        ));
-    }
-    if !crate::conversations::required_conversation(transaction, conversation_id)?
+    let person = crate::people::person_by_id(transaction, person_id)?;
+    // A discussion visible to everyone is shared even while its sharing session is paused.
+    let shared = crate::conversations::required_conversation(transaction, conversation_id)?
         .visibility
-        .leaves_device()
-    {
-        return Err(WorkbenchError::InvalidInput(
-            "Only you can read this discussion, so another person's agent cannot be asked here."
-                .into(),
-        ));
+        .leaves_device();
+    match agent_unavailable(transaction, Some(conversation_id), shared, &person, true)? {
+        None => {}
+        Some(RecipientUnavailable::NotIntroduced { person }) => {
+            return Err(WorkbenchError::InvalidInput(format!(
+                "{}'s agent is not in this discussion yet. {} has to bring it in first.",
+                person.label, person.label
+            )));
+        }
+        Some(_) => {
+            return Err(WorkbenchError::InvalidInput(
+                "That person's agent cannot be asked in this discussion.".into(),
+            ));
+        }
     }
-    let owner = person.person_id();
-    if !agent_requests::is_introduced(transaction, conversation_id, &owner)? {
-        return Err(WorkbenchError::InvalidInput(format!(
-            "{}'s agent is not in this discussion yet. {} has to bring it in first.",
-            person.label, person.label
-        )));
-    }
-    agent_requests::mark_request(transaction, message_id, request.action, &owner)?;
+    agent_requests::mark_request(transaction, message_id, action, &person.person_id())?;
     Ok(())
 }
 

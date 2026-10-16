@@ -13,7 +13,7 @@ import {
   PANEL_THREAD,
   panelState,
   pinDiscussionsPanel,
-  setMessageMode,
+  setRecipient,
   showDiscussionsPanel,
 } from "./fixture-project.mjs";
 
@@ -50,7 +50,7 @@ const settled = (window) =>
 async function postSpecificationComment(window, text) {
   await window.click(`${PANEL} .discussion-start-field`);
   await window.waitForSelector(`${PANEL_THREAD} .composer textarea:focus`);
-  await setMessageMode(window, PANEL_THREAD, "comment");
+  await setRecipient(window, PANEL_THREAD, "chat");
   await window.click(`${PANEL_THREAD} .composer textarea`);
   await window.type(text);
   await window.press("Enter");

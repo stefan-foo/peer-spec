@@ -48,6 +48,8 @@ function ReaderExactReview({
 /** How long a keyboard decision stays undoable before it is sent to the core. */
 const undoWindowMs = 5000;
 
+const noSuggestions: readonly OutstandingSuggestion[] = [];
+
 /** A keyboard decision held back from the core so Undo can cancel it; nothing is written yet. */
 interface HeldDecision {
   entry: ReviewStep;
@@ -55,7 +57,7 @@ interface HeldDecision {
   kind: "accept" | "reject";
 }
 
-const heldWording: Readonly<Record<HeldDecision["kind"], string>> = {
+const keyDecisionWording: Readonly<Record<HeldDecision["kind"], string>> = {
   accept: "Accepting change",
   reject: "Rejecting suggestion",
 };
@@ -70,6 +72,11 @@ const heldWording: Readonly<Record<HeldDecision["kind"], string>> = {
  * within the window cancels it, and a result is announced only once the core confirms it. The
  * pointer controls decide at once. A and R do nothing without a focused change, so a pointer mode
  * (SPEC-015, where C, A and E choose a tool while nothing is pending) never competes with review.
+ *
+ * A pending change is marked in the document only while it is being reviewed (SPEC-020 D8): the
+ * review page's "In document" starts that review (`ReviewNavigation.reviewing`), Done in the bar
+ * ends it, and deciding the last pending change ends it too. Outside a review the document, its
+ * keys and its toolbar show nothing of the pending changes.
  */
 export function useReaderReview(
   specificationId: string,
@@ -81,6 +88,9 @@ export function useReaderReview(
   const state = useSpecificationReview(specificationId);
   const controls = useReaderControls();
   const navigation = useReviewNavigation();
+  const reviewing = navigation?.reviewing === specificationId;
+  // Outside a review the reader sees none of the pending changes (SPEC-020 D8).
+  const pending = reviewing ? state.suggestions : noSuggestions;
   const [selected, setSelected] = useState<{ specificationId: string; id: string } | null>(null);
   const [localReveal, setLocalReveal] = useState<{ id: string; serial: number } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -92,20 +102,14 @@ export function useReaderReview(
   const sendDecision = useRef<(entry: ReviewStep, decision: Decision) => Promise<void>>(() =>
     Promise.resolve(),
   );
-  const passages = useMemo(
-    () => orderedPassages(state.suggestions, state.documents),
-    [state.suggestions, state.documents],
-  );
-  const wholeFiles = useMemo(() => wholeFileSteps(state.suggestions), [state.suggestions]);
+  const passages = useMemo(() => orderedPassages(pending, state.documents), [pending, state.documents]);
+  const wholeFiles = useMemo(() => wholeFileSteps(pending), [pending]);
   const shown = useMemo(() => documentPassages(passages, path, revision), [passages, path, revision]);
   const unplaced = useMemo(
-    () => unplacedSuggestions(state.suggestions, path, revision, shown.overflow),
-    [state.suggestions, path, revision, shown.overflow],
+    () => unplacedSuggestions(pending, path, revision, shown.overflow),
+    [pending, path, revision, shown.overflow],
   );
-  const counts = useMemo(
-    () => changeCounts(state.suggestions, state.documents),
-    [state.suggestions, state.documents],
-  );
+  const counts = useMemo(() => changeCounts(pending, state.documents), [pending, state.documents]);
   const requested = navigation?.reveal;
   const request =
     requested?.specificationId === specificationId && requested.path === path ? requested : null;
@@ -207,7 +211,7 @@ export function useReaderReview(
     if (busy) return;
     await commitHeld();
     setBusy(true);
-    const confirmed = await decideSuggestions(state.suggestions, kind);
+    const confirmed = await decideSuggestions(pending, kind);
     setAnnouncement(
       confirmed
         ? kind === "reject"
@@ -251,7 +255,7 @@ export function useReaderReview(
   const safe =
     !state.loading &&
     state.readFailure === null &&
-    state.suggestions.every(({ review }) => {
+    pending.every(({ review }) => {
       const view = review.getSnapshot();
       return view.deciding === null && view.loadFailure === null && view.readFailures.size === 0;
     });
@@ -274,12 +278,17 @@ export function useReaderReview(
           accept: inlineDecision(focusedEntry, "accept") !== null,
           reject: inlineDecision(focusedEntry, "reject") !== null,
         };
+  const endReview = navigation?.endReview;
+  const nothingPending = !state.loading && state.suggestions.length === 0;
+  useEffect(() => {
+    if (reviewing && nothingPending) endReview?.();
+  }, [reviewing, nothingPending, endReview]);
   const toolbar = (
     <>
-      {state.suggestions.length > 0 && (
+      {pending.length > 0 && (
         <ReviewBar
           counts={counts}
-          outstanding={state.suggestions.length}
+          outstanding={pending.length}
           unplaced={unplaced}
           busy={busy}
           source={controls.mode === "source"}
@@ -317,9 +326,14 @@ export function useReaderReview(
             void bulk(kind);
           }}
           onExactSource={setExact}
+          onDone={() => {
+            void commitHeld().then(() => {
+              endReview?.();
+            });
+          }}
           canAccept={
             safe &&
-            state.suggestions.every(
+            pending.every(
               ({ presentation, review }) =>
                 decisionRequest(presentation, { kind: "acceptAll" }) !== null &&
                 !review.getSnapshot().acceptUnavailable.has(presentation.detail.summary.proposal_id),
@@ -327,9 +341,7 @@ export function useReaderReview(
           }
           canReject={
             safe &&
-            state.suggestions.every(
-              ({ presentation }) => decisionRequest(presentation, { kind: "reject" }) !== null,
-            )
+            pending.every(({ presentation }) => decisionRequest(presentation, { kind: "reject" }) !== null)
           }
           announcement={announcement}
         />
@@ -347,7 +359,7 @@ export function useReaderReview(
       {held !== null && (
         <div className="reader-undo-toast" role="status">
           <span>
-            {heldWording[held.kind]} in {held.entry.path}
+            {keyDecisionWording[held.kind]} in {held.entry.path}
           </span>
           <button
             type="button"
@@ -361,9 +373,8 @@ export function useReaderReview(
       <span className="reader-review-announcement" aria-live="polite">
         {state.suggestions.length === 0 ? announcement : ""}
       </span>
-      {[...new Set(state.failures)].map((failure) => (
-        <InlineNotice key={failure}>{failure}</InlineNotice>
-      ))}
+      {reviewing &&
+        [...new Set(state.failures)].map((failure) => <InlineNotice key={failure}>{failure}</InlineNotice>)}
       {exact !== null && (
         <ReaderExactReview
           suggestion={exact}

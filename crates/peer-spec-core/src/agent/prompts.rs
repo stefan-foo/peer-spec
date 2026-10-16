@@ -11,7 +11,10 @@ const TEMPLATE_LIMIT: usize = 64 * 1024;
 // JSON can escape every template byte with six bytes, plus its enclosing structure.
 const FILE_LIMIT: u64 = (TEMPLATE_LIMIT * 18 + 4096) as u64;
 
-/// Personal wording for explicit comment actions. Each template contains exactly one comment token.
+/// Personal wording around a message to the agent. Each template contains exactly one comment
+/// token. `ask` wraps `/ask` messages (an answer only), `request_edit` every other message to the
+/// agent, which may answer, change the copy or both (SPEC-020 decision 2), and `steer` a message
+/// that steers a running turn. The field names are the saved file's format.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -21,13 +24,13 @@ pub struct AgentPromptTemplates {
     pub steer: String,
 }
 
+/// The built-in templates pass the message on unchanged: the turn context says whether it is an
+/// `/ask` message, so no wording presumes a mode (SPEC-020 REQ-132.2).
 impl Default for AgentPromptTemplates {
     fn default() -> Self {
         Self {
-            ask: "Answer the following comment.\n\n{{comment}}".into(),
-            request_edit:
-                "Suggest specification changes for review based on this comment.\n\n{{comment}}"
-                    .into(),
+            ask: "{{comment}}".into(),
+            request_edit: "{{comment}}".into(),
             steer: "{{comment}}".into(),
         }
     }

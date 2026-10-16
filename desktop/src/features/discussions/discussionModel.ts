@@ -253,6 +253,11 @@ export function isOwnMessage(author: Actor, person: PersonRef): boolean {
 /** What the interface calls an agent: "Agent", whatever the provider (SPEC-015 D8). */
 export const agentLabel = "Agent";
 
+/** Another person's agent as every view names it: "‹Name›'s agent". */
+export function personAgentLabel(owner: Pick<PersonRef, "label">): string {
+  return `${owner.label}'s agent`;
+}
+
 /**
  * Who a message is from, as the transcript names it (SPEC-018 REQ-113.3, with SPEC-015 D8): the
  * person's own message is "You"; another person's is their name; an agent of this person is "Agent";
@@ -260,7 +265,7 @@ export const agentLabel = "Agent";
  */
 export function authorLabel(author: Actor, person: PersonRef): string {
   if (author === "LocalHuman") return person.is_self ? "You" : person.label;
-  return person.is_self ? agentLabel : `${person.label}'s agent`;
+  return person.is_self ? agentLabel : personAgentLabel(person);
 }
 
 /**

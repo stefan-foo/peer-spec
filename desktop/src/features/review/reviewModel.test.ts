@@ -51,12 +51,14 @@ function presentation(evidence: ProposalDetail = detail()): ProposalPresentation
     transcript: {
       after_message_id: "message-1",
       has_following_person_message: false,
-      starts_collapsed: decided,
+      shows_card: false,
+      starts_collapsed: false,
       offers_inline_decisions: !decided,
     },
     files: [],
     may_contain_rejected: null,
     overview: null,
+    held: null,
     may_decide: true,
   };
 }

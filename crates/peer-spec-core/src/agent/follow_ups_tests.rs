@@ -23,7 +23,7 @@ fn request(draft: &Draft, submission_id: &str, mode: FollowUpMode) -> FollowUpRe
         draft_revision: draft.revision,
         submission_id: submission_id.to_owned(),
         content_digest: crate::files::digest(draft.body.as_bytes()),
-        mode,
+        answer_only: mode == FollowUpMode::Ask,
         choice: None,
         steer: false,
     }

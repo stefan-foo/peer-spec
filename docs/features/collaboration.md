@@ -235,18 +235,21 @@ discussions that are not shared, and a peer on an older build neither sends nor 
 line.
 
 **Talking to another person's agent.** Which agent a message asks and the owner's outcome
-(approved, declined, steered) travel between builds that both support it (capability
-`agent-requests`); the shared history itself is unchanged, so older builds keep reading it. The
-host refuses a message for an agent its owner has not brought into that discussion, accepts an
-outcome only from the agent's owner and sends outcomes to the others when they change and when
-they reconnect. A host or guest on an older build never sees either: a message to another person's
-agent sent to an older host goes as a plain message, and an outcome is not sent. Requests concern
-shared discussions only; a private discussion is never shared, so nobody can ask an agent there. See
+(approved, declined, steered, or unfinished when the approved run failed or was stopped) travel as
+notes beside the shared history, which the `agent-requests` handshake still negotiates. The host
+refuses a message for an agent its owner has not brought into that discussion, accepts an outcome
+only from the agent's owner and sends outcomes to the others when they change and when they
+reconnect. Which message an agent's answer replies to (`replies_to`) is part of the answer's own
+record, carried by every host and guest with no handshake, so each reader sees "Replying to ‹name›"
+under the right question; the host refuses a reply target on a person's message. Older builds are
+not served (SPEC-020 D11): the answer's reply target and the unfinished outcome are kept in the
+schema 33 store, which older builds cannot open. Requests concern shared discussions only; a private
+discussion is never shared, so nobody can ask an agent there. See
 [Discussions](discussions.md#talking-to-another-persons-agent).
 
 Validation: from `desktop/`, `npx vitest run src/features/collaboration src/features/home`;
 `npx vitest run src/features/discussions/peerActivityModel.test.ts src/features/composer/typingReport.test.ts`;
-`pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- collaboration::`; on screen, after
+`pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- collaboration:: agent::requests`; on screen, after
 `pwsh scripts/run-desktop.ps1 -BuildOnly`, `node scripts/e2e/run.mjs share share-join`.
 
 ## Native macOS settings

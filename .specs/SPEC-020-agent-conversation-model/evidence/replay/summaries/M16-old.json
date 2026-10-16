@@ -1,0 +1,34 @@
+{
+  "id": "M16",
+  "arm": "old",
+  "baseline": false,
+  "attempts": 1,
+  "exitCode": 0,
+  "ms": 52335,
+  "failed": null,
+  "outputValid": true,
+  "changedFiles": [
+    "design.md"
+  ],
+  "offer": false,
+  "proposal": {
+    "rationale": "Replaced the vague jitter description in the design with the precise full-jitter range."
+  },
+  "commands": 10,
+  "usage": {
+    "input_tokens": 155491,
+    "cached_input_tokens": 140288,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 1664,
+    "reasoning_output_tokens": 332
+  },
+  "firstRequestInput": 17148,
+  "firstRequestCached": 11008,
+  "requests": 8,
+  "model": "gpt-6-luna",
+  "effort": null,
+  "answer": "Updated the backoff design to define full jitter for `Retry`: the actual wait is selected uniformly from zero through the nominal wait, inclusive. The existing `RetryAfter` rule remains unchanged.",
+  "answerChars": 196,
+  "runDir": "C:\\Users\\example-user\\AppData\\Local\\peerspec-replay\\runs\\M16-old",
+  "threadId": "01a141ef-eb2c-76b1-a499-0904ff666ae7"
+}

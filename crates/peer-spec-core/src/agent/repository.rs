@@ -12,6 +12,15 @@ const INSTRUCTION_FILES: [&str; 2] = ["AGENTS.md", "CLAUDE.md"];
 /// instructions is 32 KiB).
 const INSTRUCTION_LIMIT: u64 = 64 * 1024;
 
+/// The repository's instruction files as one turn reads them ([`RepositoryContext::instructions`]).
+pub(crate) struct RepositoryInstructions {
+    /// Every file's text under its heading, and a note for each file left out; empty when there
+    /// is none.
+    pub text: String,
+    /// The repository-relative names of the files whose text is included, root first.
+    pub files: Vec<String>,
+}
+
 /// Admission retains the repository identity and specification cwd, not a snapshot of repository code.
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct RepositoryContext {
@@ -158,11 +167,10 @@ impl RepositoryContext {
     /// identity one name at a time without following links, at most [`INSTRUCTION_LIMIT`] bytes in
     /// total; a link, a file that is not ordinary or one beyond the limit is named as left out. A
     /// file inside a `denied_reads` location of the containment policy is never read or named.
-    /// Empty when there is none.
-    pub(crate) fn instruction_text(
+    pub(crate) fn instructions(
         &self,
         denied_reads: &[PathBuf],
-    ) -> Result<String, WorkbenchError> {
+    ) -> Result<RepositoryInstructions, WorkbenchError> {
         let relative = self
             .working_directory
             .strip_prefix(&self.root)
@@ -182,6 +190,7 @@ impl RepositoryContext {
         }
         let cancellation = Cancellation::new();
         let mut sections = Vec::new();
+        let mut included = Vec::new();
         let mut total = 0_u64;
         for folder in folders {
             for name in INSTRUCTION_FILES {
@@ -211,6 +220,7 @@ impl RepositoryContext {
                             "Repository instructions from {shown} (read-only):\n{}",
                             String::from_utf8_lossy(&bytes)
                         ));
+                        included.push(shown);
                     }
                     Err(WorkbenchError::NotFound(_)) => {}
                     Err(_) => sections.push(format!(
@@ -220,7 +230,10 @@ impl RepositoryContext {
                 }
             }
         }
-        Ok(sections.join("\n\n"))
+        Ok(RepositoryInstructions {
+            text: sections.join("\n\n"),
+            files: included,
+        })
     }
 
     /// Refuse replaced directories before capture and again immediately before starting a provider thread.
@@ -328,8 +341,10 @@ mod tests {
             &spec,
         )
         .unwrap();
+        let instructions = context.instructions(&[]).unwrap();
+        assert_eq!(instructions.files, ["AGENTS.md", "specs/CLAUDE.md"]);
         assert_eq!(
-            context.instruction_text(&[]).unwrap(),
+            instructions.text,
             "Repository instructions from AGENTS.md (read-only):\nRoot rules.\n\n\
              Repository instructions from specs/CLAUDE.md (read-only):\nSpecification rules."
         );
@@ -338,7 +353,9 @@ mod tests {
             "x".repeat(INSTRUCTION_LIMIT as usize),
         )
         .unwrap();
-        let text = context.instruction_text(&[]).unwrap();
+        let instructions = context.instructions(&[]).unwrap();
+        assert_eq!(instructions.files, ["AGENTS.md"]);
+        let text = instructions.text;
         assert!(text.contains("Root rules."));
         assert!(
             text.contains("from specs/CLAUDE.md were left out"),
@@ -368,8 +385,9 @@ mod tests {
         )
         .unwrap();
         let text = context
-            .instruction_text(&[context.root.join("specs")])
-            .unwrap();
+            .instructions(&[context.root.join("specs")])
+            .unwrap()
+            .text;
         assert!(!text.contains("Outside the repository."), "{text}");
         assert!(text.contains("from AGENTS.md were left out"), "{text}");
         assert!(!text.contains("CLAUDE.md"), "{text}");

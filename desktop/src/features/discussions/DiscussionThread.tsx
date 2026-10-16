@@ -24,10 +24,12 @@ import { readingColumnWidth } from "../reader/readingPresentation";
 import { useReadingPreferences } from "../reader/useReadingPreferences";
 import { CreationProposals } from "../review/CreationProposals";
 import { useTranscriptSuggestions } from "../review/ProposalSuggestions";
+import { firstTranscriptSpan } from "../review/transcriptSlots";
 import { DeleteDiscussionDialog } from "./DeleteDiscussionDialog";
 import { useDiscussions } from "./DiscussionsContext";
 import { isCollaborating } from "../collaboration/collaborationModel";
-import { useOwnKeyPin, useSharing } from "../collaboration/useSharing";
+import { usePresence } from "../collaboration/usePresence";
+import { useCodeContext, useOwnKeyPin, useSharing } from "../collaboration/useSharing";
 import {
   type Attachment,
   attachmentOf,
@@ -41,6 +43,8 @@ import { EditMessageDialog } from "./EditMessageDialog";
 import { messageText } from "./messageText";
 import { ThreadBar, type ThreadPanelControls } from "./ThreadBar";
 import { AgentRequestActions } from "./AgentRequestActions";
+import { useRequestCardSlots } from "./AgentRequestCard";
+import type { AgentRequestOutcome } from "./agentRequestModel";
 import { PeerActivityLines } from "./PeerActivityLines";
 import { ThreadComposer } from "./ThreadComposer";
 import { ThreadParticipants } from "./ThreadParticipants";
@@ -236,6 +240,26 @@ export function DiscussionThread({
   );
   // People, avatars and person colours appear only in a specification that is shared or joined (REQ-113.6).
   const shared = sharing !== null && isCollaborating(sharing.share, replica);
+  const codeContext = useCodeContext(
+    shared ? specificationId : null,
+    usePresence(shared ? specificationId : null),
+  );
+  const firstSpan = useMemo(() => firstTranscriptSpan(messages ?? noMessages), [messages]);
+  const showOutcome = useCallback((outcome: AgentRequestOutcome) => {
+    setActionFailure(outcome.failure);
+    setActionNotice(outcome.notice);
+  }, []);
+  // Each request to another person's agent has its card directly under it (SPEC-020 D6).
+  const requests = useRequestCardSlots({
+    messages: messages ?? noMessages,
+    takenSpans: proposals.messageSpans,
+    firstSpan,
+    usedSlots: proposals.suggestions.slots.length,
+    codeContext,
+    onChanged: state.reload,
+    onOutcome: showOutcome,
+  });
+  const messageSpans = requests.spans;
   const ownPin = useOwnKeyPin();
   const participants = useMemo(
     () => (!shared || messages === undefined ? [] : transcriptParticipants(messages)),
@@ -250,13 +274,13 @@ export function DiscussionThread({
         ? null
         : {
             document: transcriptKey(selectedId),
-            markup: transcriptMarkup(messages, workLines, proposals.messageSpans, shared, {
+            markup: transcriptMarkup(messages, workLines, messageSpans, shared, {
               working,
               reasoning,
               ownPin,
             }),
           },
-    [selectedId, messages, workLines, reasoning, working, proposals.messageSpans, shared, ownPin],
+    [selectedId, messages, workLines, reasoning, working, messageSpans, shared, ownPin],
   );
   // The person's own messages the host refused, each offered again under the transcript.
   const unsent = useMemo(() => (messages === undefined ? [] : unsentMessages(messages)), [messages]);
@@ -694,22 +718,23 @@ export function DiscussionThread({
           onEscape={panel?.onBack}
           onFindTarget={setFindTarget}
           startAt="end"
-          suggestions={proposals.suggestions}
+          suggestions={{
+            ...proposals.suggestions,
+            slots: [...requests.slots, ...proposals.suggestions.slots],
+          }}
           onEndInView={setEndVisible}
         />
       </div>
       {shared && (
         <PeerActivityLines specificationId={specificationId} conversationId={selectedId} sharing={sharing} />
       )}
+      {requests.unplaced}
       {transcript !== null && (
         <AgentRequestActions
           messages={transcript.messages}
           steerableAfter={transcript.snapshot.steerable_after_ordinal}
           onChanged={state.reload}
-          onOutcome={(outcome) => {
-            setActionFailure(outcome.failure);
-            setActionNotice(outcome.notice);
-          }}
+          onOutcome={showOutcome}
         />
       )}
       {unsent.length > 0 && (
@@ -736,13 +761,7 @@ export function DiscussionThread({
       )}
       <CreationProposals conversationId={selectedId} presentation={presentation} />
       {proposals.footer}
-      <ThreadComposer
-        conversationId={selectedId}
-        presentation={presentation}
-        onPosted={state.reload}
-        transcript={messages}
-        sharing={sharing}
-      />
+      <ThreadComposer conversationId={selectedId} presentation={presentation} onPosted={state.reload} />
       {editing && editable !== undefined && (
         <EditMessageDialog
           message={editable}

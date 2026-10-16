@@ -399,6 +399,7 @@ impl ShareAuthority {
                         body: input.body,
                         agent: None,
                         addressed: input.addressed,
+                        replies_to: None,
                     },
                 )?;
             }
@@ -538,6 +539,10 @@ impl ShareAuthority {
                 Some((addressed.action.into(), owner))
             }
         };
+        // Only an agent's answer replies to a message (SPEC-020 D11).
+        if input.replies_to.is_some() && input.agent.is_none() {
+            return Err(Refusal::terminal(ErrorCategory::InvalidFrame));
+        }
         let author = match &input.agent {
             None => Author::LocalHuman,
             Some(agent) => Author::Provider {
@@ -555,6 +560,7 @@ impl ShareAuthority {
                 person: person.clone(),
                 recorded_at_ms: log.recorded_at_ms(),
                 sync: MessageSync::Committed,
+                replies_to: input.replies_to.map(|replied| replied.to_string()),
             },
         )?);
         if let Some((action, owner)) = addressed {
@@ -574,6 +580,7 @@ impl ShareAuthority {
                     message: input.message,
                     body: input.body,
                     agent: input.agent,
+                    replies_to: input.replies_to,
                 },
             )?;
         }

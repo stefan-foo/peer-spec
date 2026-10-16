@@ -1,10 +1,11 @@
 // SPEC-018 T7 (REQ-116), two apps: "Visible to" on a new discussion of a shared specification, the lock
-// of an "Only me" discussion in its header and row, Edit greyed in the guest's own private discussion,
-// and neither side's private discussion reaching the other (checked after a shared one synced).
+// of an "Only me" discussion in its header and row, the guest's own private discussion sending to
+// Your agent for an answer only (SPEC-020 D1; the core offers no edits there), and neither side's private
+// discussion reaching the other (checked after a shared one synced).
 // See people-steps.mjs.
 
 import { choose } from "./collaboration-steps.mjs";
-import { PANEL_THREAD, setMessageMode, showPanelList } from "./fixture-project.mjs";
+import { PANEL_THREAD, recipient, setRecipient, showPanelList } from "./fixture-project.mjs";
 import {
   COMPOSER,
   listRows,
@@ -17,11 +18,15 @@ import {
 } from "./people-steps.mjs";
 
 export const name = "people-private";
-export const description = "two apps: Visible to, the lock of an Only me discussion, Edit greyed for the guest, private discussions stay on their device";
+export const description = "two apps: Visible to, the lock of an Only me discussion, answer-only sending for the guest, private discussions stay on their device";
 
 const PRIVATE_HOST = "Private notes from Alex";
 const PRIVATE_GUEST = "Private notes from Anna";
 const ONLY_YOU = "Only you can see this discussion";
+
+/** Send's tooltip in the thread's composer; it names an answer-only send ("Send to your agent for an answer"). */
+const sendTitle = (window) =>
+  window.evaluate(`document.querySelector(${JSON.stringify(`${PANEL_THREAD} .composer button[data-variant="prominent"][aria-label="Send"]`)})?.title ?? ""`);
 
 export async function run(app) {
   await withPeopleSession(app, name, async (session) => {
@@ -40,13 +45,13 @@ export async function run(app) {
       await host.waitUntil("'Visible to' to read Only me", () =>
         host.evaluate(`document.querySelector(${JSON.stringify(`${PANEL_THREAD} select[aria-label="Visible to"]`)})?.value === "OnlyMe"`),
       );
-      // "Only me" starts like a solo discussion: your agent tagged with Ask; the host may also Edit there.
-      const mode = await host.evaluate(`document.querySelector(${JSON.stringify(`${PANEL_THREAD} .composer-tag-name`)})?.textContent ?? null`);
-      if (mode !== "Agent") note(`An 'Only me' draft starts with the agent tag ${JSON.stringify(mode)}; expected "Agent" (tagged, Ask).`);
-      const edit = await host.evaluate(`[...document.querySelectorAll(${JSON.stringify(`${PANEL_THREAD} [role=radiogroup][aria-label="Agent action"] [role=radio]`)})].map((radio) => ({ text: radio.textContent, disabled: radio.disabled }))`);
-      must(edit.some((radio) => radio.text === "Edit" && !radio.disabled), `The host's own Only me discussion greys Edit: ${JSON.stringify(edit)}.`);
+      // "Only me" starts like a solo discussion: To is Your agent, and the host's agent may change the specification there.
+      const to = await recipient(host, PANEL_THREAD);
+      if (to !== "own_agent") note(`An 'Only me' draft starts To ${JSON.stringify(to)}; expected "own_agent".`);
+      const hostSend = await sendTitle(host);
+      must(!hostSend.includes("for an answer"), `The host's own Only me discussion offers answers only: ${JSON.stringify(hostSend)}.`);
       await host.screenshot("t7-02-only-me-composer");
-      await setMessageMode(host, PANEL_THREAD, "comment");
+      await setRecipient(host, PANEL_THREAD, "chat");
       await host.click(`${COMPOSER} textarea`);
       await host.type(PRIVATE_HOST);
       await host.press("Enter");
@@ -63,7 +68,7 @@ export async function run(app) {
       await host.screenshot("t7-04-private-row");
     });
 
-    await part("T7 the guest's own Only me discussion greys Edit with its reason and stays on the guest's device", async () => {
+    await part("T7 the guest's own Only me discussion sends to Your agent for an answer only and stays on the guest's device", async () => {
       await showPanelList(guest);
       await guest.click(".discussion-start-field");
       await guest.waitForSelector(`${PANEL_THREAD} .composer textarea:focus`);
@@ -71,16 +76,9 @@ export async function run(app) {
       await guest.waitUntil("'Visible to' to read Only me", () =>
         guest.evaluate(`document.querySelector(${JSON.stringify(`${PANEL_THREAD} select[aria-label="Visible to"]`)})?.value === "OnlyMe"`),
       );
-      await guest.waitUntil("the Ask / Edit control to explain Edit", () =>
-        guest.evaluate(`document.querySelector(${JSON.stringify(`${PANEL_THREAD} [role=radiogroup][aria-label="Agent action"]`)})?.parentElement.title === "Edits need a shared discussion"`),
-      { timeout: 20_000 });
-      const edit = await guest.evaluate(`(() => {
-        const group = document.querySelector(${JSON.stringify(`${PANEL_THREAD} [role=radiogroup][aria-label="Agent action"]`)});
-        const radio = [...group.querySelectorAll("[role=radio]")].find((entry) => entry.textContent === "Edit");
-        return { disabled: radio.disabled, title: group.parentElement.title };
-      })()`);
-      must(edit.disabled, `Edit is not greyed in the guest's Only me discussion: ${JSON.stringify(edit)}.`);
-      await guest.screenshot("guest-t7-05-edit-greyed");
+      await guest.waitUntil("Send to name an answer-only send", async () => (await sendTitle(guest)).includes("for an answer"), { timeout: 20_000 });
+      must((await recipient(guest, PANEL_THREAD)) === "own_agent", "The guest's Only me discussion does not start To Your agent.");
+      await guest.screenshot("guest-t7-05-answer-only");
       await postComment(guest, PANEL_THREAD, PRIVATE_GUEST);
       await transcriptShows(guest, PRIVATE_GUEST);
       await showPanelList(guest);

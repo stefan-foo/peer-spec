@@ -749,6 +749,9 @@ pub(super) fn save(connection: &Connection, run: &AgentRun) -> Result<(), Workbe
         )?;
         // Every terminal path (completion, failure, stop, recovery, owner loss) passes here.
         super::workspace::release(connection, &run.run_id)?;
+        if run.status.ended_without_answer() {
+            super::requests::record_unfinished(connection, &run.run_id)?;
+        }
     }
     if let Some(transaction) = transaction {
         transaction.commit()?;
@@ -849,6 +852,13 @@ pub(crate) fn publish_run(state: &WriterSection<'_>, run_id: &str) -> Result<(),
     }
     // The agent activity shared people see (SPEC-018 design §6); memory only.
     crate::collaboration::activity::run_published(state, run_id, &conversation_id, status)?;
+    // A run that ended without an answer to an approved request tells the requester (SPEC-020 D6).
+    if status.is_some_and(AgentRunStatus::ended_without_answer)
+        && let Some(message_id) =
+            super::requests::unfinished_request(&state.store.connection, run_id)?
+    {
+        state.relay_agent_outcome(&message_id);
+    }
     Ok(())
 }
 /// What one pass of run recovery did.

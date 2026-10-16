@@ -1,0 +1,36 @@
+{
+  "id": "M27",
+  "arm": "old",
+  "baseline": false,
+  "attempts": 1,
+  "exitCode": 0,
+  "ms": 57086,
+  "failed": null,
+  "outputValid": true,
+  "changedFiles": [
+    "design.md",
+    "requirements.md",
+    "tasks.md"
+  ],
+  "offer": false,
+  "proposal": {
+    "rationale": "Added a total-duration requirement and aligned the design and tasks with enforcing the budget across attempts and waits, while leaving the unspecified duration and timeout failure behavior open for review."
+  },
+  "commands": 3,
+  "usage": {
+    "input_tokens": 155185,
+    "cached_input_tokens": 140288,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 2212,
+    "reasoning_output_tokens": 720
+  },
+  "firstRequestInput": 17138,
+  "firstRequestCached": 11008,
+  "requests": 8,
+  "model": "gpt-6-luna",
+  "effort": null,
+  "answer": "There is currently no requirement limiting a call’s total elapsed time. The specification now proposes a configurable budget covering every attempt and the waits between them, with the call ending when that budget expires. The budget value and the failure returned to callers at expiry are left as open questions for review.",
+  "answerChars": 324,
+  "runDir": "C:\\Users\\example-user\\AppData\\Local\\peerspec-replay\\runs\\M27-old",
+  "threadId": "01a141fd-1330-7601-b4f2-1ae17e878552"
+}

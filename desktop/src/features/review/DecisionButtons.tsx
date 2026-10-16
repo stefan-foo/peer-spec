@@ -41,11 +41,17 @@ export function DecisionButtons({
   const id = summary.proposal_id;
   const inline = layout === "inline";
   if (isDecided(presentation)) {
-    if (!canOfferRevert(summary)) return <></>;
-    const revert = (
+    const revert = canOfferRevert(summary) ? (
       <RevertButton summary={summary} review={review} busy={busy} size={inline ? "small" : "regular"} />
+    ) : null;
+    if (!inline) return revert ?? <></>;
+    return (
+      <div className="proposal-decisions">
+        {revert}
+        <span className="proposal-decisions-spacer" />
+        {children !== undefined && <span className="proposal-decisions-end">{children}</span>}
+      </div>
     );
-    return inline ? <div className="proposal-decisions">{revert}</div> : revert;
   }
   const size = inline ? "small" : "regular";
   const refresh = (

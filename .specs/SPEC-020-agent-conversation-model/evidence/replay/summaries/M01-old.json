@@ -1,0 +1,35 @@
+{
+  "id": "M01",
+  "arm": "old",
+  "baseline": false,
+  "attempts": 1,
+  "exitCode": 0,
+  "ms": 55390,
+  "failed": null,
+  "outputValid": true,
+  "changedFiles": [
+    "design.md",
+    "requirements.md"
+  ],
+  "offer": false,
+  "proposal": {
+    "rationale": "Added the rationale for exponential backoff to the design and requirements."
+  },
+  "commands": 13,
+  "usage": {
+    "input_tokens": 157038,
+    "cached_input_tokens": 131328,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 2060,
+    "reasoning_output_tokens": 373
+  },
+  "firstRequestInput": 17131,
+  "firstRequestCached": 0,
+  "requests": 8,
+  "model": "gpt-6-luna",
+  "effort": null,
+  "answer": "I clarified in the design and requirements that exponential backoff spaces retries farther apart during sustained failures to reduce pressure on a recovering dependency, with the cap bounding delay and jitter spreading clients out. This rationale explains the choice over linear growth; the retry behavior itself is unchanged.",
+  "answerChars": 326,
+  "runDir": "C:\\Users\\example-user\\AppData\\Local\\peerspec-replay\\runs\\M01-old",
+  "threadId": "01a141e0-6b8f-7a42-aba0-218ac00e5168"
+}

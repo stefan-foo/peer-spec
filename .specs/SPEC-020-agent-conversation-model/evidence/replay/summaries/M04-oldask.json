@@ -1,0 +1,32 @@
+{
+  "id": "M04",
+  "arm": "oldask",
+  "baseline": false,
+  "attempts": 1,
+  "exitCode": 0,
+  "ms": 20991,
+  "failed": null,
+  "outputValid": true,
+  "changedFiles": [],
+  "offer": false,
+  "proposal": null,
+  "commands": 4,
+  "startFailures": 2,
+  "tainted": false,
+  "usage": {
+    "input_tokens": 87463,
+    "cached_input_tokens": 76544,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 471,
+    "reasoning_output_tokens": 88
+  },
+  "firstRequestInput": 16860,
+  "firstRequestCached": 11008,
+  "requests": 5,
+  "model": "gpt-6-luna",
+  "effort": null,
+  "answer": "A 429 response without a `Retry-After` header is returned to the caller immediately; it is not retried. The design classifies it as `Fail`, consistent with REQ-1.4.",
+  "answerChars": 164,
+  "runDir": "C:\\Users\\example-user\\AppData\\Local\\peerspec-replay\\runs\\M04-oldask",
+  "threadId": "01a1420f-a135-7280-84f9-00fb9776a8cf"
+}

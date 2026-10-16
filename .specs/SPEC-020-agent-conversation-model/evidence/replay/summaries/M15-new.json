@@ -1,0 +1,34 @@
+{
+  "id": "M15",
+  "arm": "new",
+  "baseline": false,
+  "attempts": 1,
+  "exitCode": 0,
+  "ms": 59841,
+  "failed": null,
+  "outputValid": true,
+  "changedFiles": [
+    "tasks.md"
+  ],
+  "offer": false,
+  "proposal": {
+    "rationale": "Added a rollout-gated load test for the retry policy and updated the rollout task number."
+  },
+  "commands": 8,
+  "usage": {
+    "input_tokens": 170313,
+    "cached_input_tokens": 144384,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 1416,
+    "reasoning_output_tokens": 295
+  },
+  "firstRequestInput": 17189,
+  "firstRequestCached": 0,
+  "requests": 9,
+  "model": "gpt-6-luna",
+  "effort": null,
+  "answer": "Added a load-testing task before rollout in `tasks.md`. It requires representative concurrent traffic with transient failures, records workload/retry/latency/gateway-volume results, and makes review and acceptance a prerequisite for enabling retries. The rollout section is now T6.",
+  "answerChars": 281,
+  "runDir": "C:\\Users\\example-user\\AppData\\Local\\peerspec-replay\\runs\\M15-new",
+  "threadId": "01a141ef-0106-78e0-9157-2feb19eb5635"
+}

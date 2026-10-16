@@ -15,7 +15,7 @@ import {
   PANEL_THREAD,
   pinDiscussionsPanel,
   READER_FRAME,
-  setMessageMode,
+  setRecipient,
   showDiscussionsPanel,
 } from "./fixture-project.mjs";
 
@@ -59,9 +59,9 @@ async function clipboardAfterCopy(window, description) {
   return text;
 }
 
-/** Sets the composer inside `scope` to Comment, types `text` (line breaks included) and sends it. */
+/** Sets the composer inside `scope` to Chat, types `text` (line breaks included) and sends it. */
 async function postComment(window, scope, text) {
-  await setMessageMode(window, scope, "comment");
+  await setRecipient(window, scope, "chat");
   await window.click(`${scope} .composer textarea`);
   await window.type(text);
   await window.press("Enter");

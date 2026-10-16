@@ -1,5 +1,5 @@
-/* The owner's Approve, Decline and "Steer my agent" rows under a shared discussion's transcript
-   (SPEC-018 REQ-115.3, .7). Same rhythm as the unsent-message rows. */
+/* The owner's "Steer my agent" rows under a shared discussion's transcript (SPEC-018 REQ-115.7).
+   Same rhythm as the unsent-message rows. */
 .discussion-agent-requests {
   display: flex;
   flex: 0 0 auto;

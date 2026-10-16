@@ -131,12 +131,12 @@ fn a_settled_operation_does_not_block_a_decision_the_native_review_allowed() {
 
 #[test]
 fn the_transcript_places_a_suggestion_after_its_answer_or_its_run() {
-    let placed = transcript_placement(&summary(ProposalStatus::Pending, None), false);
+    let placed = transcript_placement(&summary(ProposalStatus::Pending, None), false, true);
     assert_eq!(placed.after_message_id, "answer");
     let mut unanswered = summary(ProposalStatus::Pending, None);
     unanswered.after_message_id = None;
     assert_eq!(
-        transcript_placement(&unanswered, false).after_message_id,
+        transcript_placement(&unanswered, false, true).after_message_id,
         "run"
     );
     // The list rows carry the same key without a presentation read.
@@ -147,22 +147,31 @@ fn the_transcript_places_a_suggestion_after_its_answer_or_its_run() {
     );
 }
 
+/// SPEC-020 D8: a suggestion that waits for a decision is an open card even after a person wrote;
+/// an accepted change folds to one line once a person wrote after it; a rejected one, or one
+/// without files, is a one-line record.
 #[test]
-fn a_later_person_message_or_a_decision_collapses_the_inline_suggestion() {
-    let open = transcript_placement(&summary(ProposalStatus::Pending, None), false);
-    assert!(!open.starts_collapsed);
+fn only_an_accepted_change_folds_once_the_discussion_moved_on() {
+    let open = transcript_placement(&summary(ProposalStatus::Pending, None), false, true);
+    assert!(open.shows_card && !open.starts_collapsed);
     assert!(open.offers_inline_decisions);
 
-    let continued = transcript_placement(&summary(ProposalStatus::Pending, None), true);
-    assert!(continued.starts_collapsed);
+    let continued = transcript_placement(&summary(ProposalStatus::Pending, None), true, true);
+    assert!(continued.shows_card && !continued.starts_collapsed);
     assert!(!continued.offers_inline_decisions);
     assert!(continued.has_following_person_message);
 
-    for status in [ProposalStatus::Accepted, ProposalStatus::Rejected] {
-        let decided = transcript_placement(&summary(status, None), false);
-        assert!(decided.starts_collapsed, "{status:?}");
-        assert!(!decided.offers_inline_decisions, "{status:?}");
-    }
+    let applied = transcript_placement(&summary(ProposalStatus::Accepted, None), false, true);
+    assert!(applied.shows_card && !applied.starts_collapsed);
+    assert!(!applied.offers_inline_decisions);
+    let folded = transcript_placement(&summary(ProposalStatus::Accepted, None), true, true);
+    assert!(folded.shows_card && folded.starts_collapsed);
+
+    let rejected = transcript_placement(&summary(ProposalStatus::Rejected, None), false, true);
+    assert!(!rejected.shows_card && !rejected.offers_inline_decisions);
+    assert!(
+        !transcript_placement(&summary(ProposalStatus::Pending, None), false, false).shows_card
+    );
 }
 
 #[test]
@@ -172,10 +181,16 @@ fn inline_transcript_decisions_are_withheld_while_any_operation_is_recorded() {
         SourceOperationStatus::RecoveryRequired,
         SourceOperationStatus::Failed,
     ] {
-        let placed =
-            transcript_placement(&summary(ProposalStatus::Conflicted, Some(operation)), false);
+        let placed = transcript_placement(
+            &summary(ProposalStatus::Conflicted, Some(operation)),
+            false,
+            true,
+        );
         assert!(!placed.offers_inline_decisions, "{operation:?}");
-        assert!(!placed.starts_collapsed, "{operation:?}");
+        assert!(
+            placed.shows_card && !placed.starts_collapsed,
+            "{operation:?}"
+        );
     }
 }
 
@@ -551,9 +566,11 @@ fn presentation_of_a_real_proposal_places_it_and_offers_its_decisions() {
         "the presentation carries the card of its own files"
     );
     assert_eq!(
-        presentation.overview.as_ref().unwrap().relative_path,
+        presentation.overview.as_ref().unwrap().files[0].relative_path,
         "README.md"
     );
+    // The fixture run did not choose auto-accept, so nothing was held by it.
+    assert_eq!(presentation.held, None);
     assert_eq!(
         presentation
             .files
@@ -622,7 +639,8 @@ fn a_person_message_after_the_suggestion_collapses_it_in_the_presentation() {
         .proposal_presentation(&proposal.summary.proposal_id)
         .unwrap();
     assert!(presentation.transcript.has_following_person_message);
-    assert!(presentation.transcript.starts_collapsed);
+    // A card that waits for a decision stays open.
+    assert!(presentation.transcript.shows_card && !presentation.transcript.starts_collapsed);
     assert!(!presentation.transcript.offers_inline_decisions);
     // Posting keeps the suggestion pending (SPEC-016 D11): it can still be rejected.
     assert_eq!(presentation.decisions.reject, available());
@@ -656,7 +674,7 @@ fn a_decided_proposal_is_retained_evidence_without_placement() {
             InlineUnplacedReason::NotOutstanding
         );
     }
-    assert!(presentation.transcript.starts_collapsed);
+    assert!(!presentation.transcript.shows_card);
 }
 
 #[test]
@@ -831,69 +849,59 @@ fn whole_file(path: &str, kind: crate::review::EntryKind, source: &str) -> Propo
     }
 }
 
-/// SPEC-018 REQ-120.1, .4: the card names the section of the first change, counts every changed
-/// line of every file and shows at most six changed rows.
+/// SPEC-020 D8: the card lists every affected file with its own counts and the totals in the title.
 #[test]
-fn the_overview_names_the_first_changes_section_and_counts_every_file() {
-    let before = "# Plan\n\nIntro\n\n## Scope\n\n### Limits\n\none\ntwo\nthree\nfour\n";
-    let after = "# Plan\n\nIntro\n\n## Scope\n\n### Limits\n\n1\n2\n3\n4\n";
-    let added = whole_file(
-        "notes.md",
-        crate::review::EntryKind::Added,
-        "a\nb\nc\nd\ne\nf\ng\nh",
-    );
-    let overview = overview(&[file(before, after, "base"), added]).unwrap();
-    assert_eq!(overview.relative_path, "review.md");
-    assert_eq!(overview.section, ["Plan", "Scope", "Limits"]);
-    // Four replaced lines, plus eight added in the new file.
-    assert_eq!((overview.added, overview.removed), (12, 4));
-    assert_eq!(overview.excerpt.len(), MAXIMUM_EXCERPT_ROWS);
-    assert!(
-        overview
-            .excerpt
-            .iter()
-            .all(|row| row.kind != ProposalDiffRowKind::Context)
-    );
-    assert_eq!(overview.excerpt[0].source, "one");
-
-    let first_line = overview_of_change("Intro\n", "Changed\n");
-    assert!(first_line.section.is_empty(), "before any heading");
-    assert_eq!(
-        overview_of_change("# Title\n", "# Renamed title\n").section,
-        ["Title"]
-    );
-}
-
-fn overview_of_change(before: &str, after: &str) -> ProposalOverview {
-    overview(&[file(before, after, "base")]).unwrap()
-}
-
-/// Whole-file changes have no block rows: the card shows their first lines, an added file's as
-/// added, a deleted file's as removed, a rename's unchanged ones as context, counted once.
-#[test]
-fn whole_file_changes_have_a_bounded_excerpt_and_a_rename_counts_once() {
+fn the_overview_lists_every_file_with_its_counts() {
     use crate::review::EntryKind;
-    let source = "1\n2\n3\n4\n5\n6\n7\n";
-    let added = overview(&[whole_file("new.md", EntryKind::Added, source)]).unwrap();
-    assert_eq!((added.added, added.removed), (7, 0));
-    assert_eq!(added.excerpt.len(), MAXIMUM_EXCERPT_ROWS);
-    assert_eq!(added.excerpt[0].kind, ProposalDiffRowKind::Added);
-    assert_eq!(added.excerpt[0].after_line_number, Some(1));
-    assert_eq!(added.excerpt[0].before_line_number, None);
-    assert!(added.section.is_empty());
+    let before = "# Plan\n\nIntro\n\none\ntwo\nthree\nfour\n";
+    let after = "# Plan\n\nIntro\n\n1\n2\n3\n4\n";
+    let added = whole_file("notes.md", EntryKind::Added, "a\nb\nc\nd\ne\nf\ng\nh");
+    let deleted = whole_file("old.md", EntryKind::Deleted, "x\r\ny");
+    let overview = overview(&[file(before, after, "base"), added, deleted]).unwrap();
+    let listed: Vec<_> = overview
+        .files
+        .iter()
+        .map(|file| {
+            (
+                file.relative_path.as_str(),
+                file.file_index,
+                file.kind.clone(),
+                file.added,
+                file.removed,
+            )
+        })
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("review.md", 0, ProposalOverviewKind::Modified, 4, 4),
+            ("notes.md", 1, ProposalOverviewKind::Added, 8, 0),
+            ("old.md", 2, ProposalOverviewKind::Deleted, 0, 2),
+        ]
+    );
+    assert_eq!((overview.added, overview.removed), (12, 6));
+}
 
-    let deleted = overview(&[whole_file("old.md", EntryKind::Deleted, "x\r\ny")]).unwrap();
-    assert_eq!((deleted.added, deleted.removed), (0, 2));
-    assert_eq!(deleted.excerpt[0].kind, ProposalDiffRowKind::Removed);
-    assert_eq!(deleted.excerpt[0].line_ending, ProposalDiffLineEnding::Crlf);
-    assert_eq!(deleted.excerpt[1].line_ending, ProposalDiffLineEnding::None);
-
+/// A rename is one row under its new path, with no changed line; the old name is not a file.
+#[test]
+fn a_rename_is_one_file_without_changed_lines() {
+    use crate::review::EntryKind;
+    let source = "1\n2\n3\n";
     let mut new_name = whole_file("renamed.md", EntryKind::Added, source);
     new_name.renamed_from = Some("old.md".into());
-    let renamed = overview(&[whole_file("old.md", EntryKind::Deleted, source), new_name]).unwrap();
-    assert_eq!(renamed.relative_path, "renamed.md");
-    assert_eq!((renamed.added, renamed.removed), (0, 0));
-    assert_eq!(renamed.excerpt.len(), MAXIMUM_EXCERPT_ROWS);
-    assert_eq!(renamed.excerpt[0].kind, ProposalDiffRowKind::Context);
-    assert!(overview(&[]).is_none());
+    let overview = overview(&[whole_file("old.md", EntryKind::Deleted, source), new_name]).unwrap();
+    assert_eq!(overview.files.len(), 1);
+    assert_eq!(overview.files[0].relative_path, "renamed.md");
+    assert_eq!(
+        overview.files[0].file_index, 1,
+        "the added half carries the lines"
+    );
+    assert_eq!(
+        overview.files[0].kind,
+        ProposalOverviewKind::Renamed {
+            from: "old.md".into()
+        }
+    );
+    assert_eq!((overview.added, overview.removed), (0, 0));
+    assert!(super::overview(&[]).is_none());
 }

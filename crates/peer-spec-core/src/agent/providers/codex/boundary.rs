@@ -77,13 +77,26 @@ impl Boundary {
         &self.effective
     }
 
+    /// Requires that `requested` keeps the recorded security boundary. A boundary that differs
+    /// only in its developer instructions (a Peer Spec update that rewords them, SPEC-020
+    /// decision 1) is refused with that reason, so the user knows why the context restarts.
     pub fn verify_requested(&self, requested: &Value) -> Result<(), WorkbenchError> {
-        if security_request(&self.requested)? != security_request(requested)? {
-            return Err(unavailable(
-                "The repository or agent permission settings changed. Start a new agent context explicitly.",
-            ));
+        let mut recorded = security_request(&self.requested)?;
+        let mut requested = security_request(requested)?;
+        if recorded == requested {
+            return Ok(());
         }
-        Ok(())
+        for value in [&mut recorded, &mut requested] {
+            value
+                .as_object_mut()
+                .ok_or_else(refused)?
+                .remove("developerInstructions");
+        }
+        Err(unavailable(if recorded == requested {
+            "Peer Spec's agent instructions changed. Start a new agent context explicitly; the discussion and its messages stay."
+        } else {
+            "The repository or agent permission settings changed. Start a new agent context explicitly."
+        }))
     }
 
     pub fn from_response(

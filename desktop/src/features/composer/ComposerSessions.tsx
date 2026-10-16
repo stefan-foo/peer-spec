@@ -2,9 +2,7 @@ import { type ReactNode, createContext, useContext, useEffect, useMemo, useSyncE
 
 import type { AgentRun, Draft, SubmitReceipt } from "../../generated/bindings";
 import {
-  composerState,
   composerStateForDraft,
-  encodePeerToken,
   locatePeerTokens,
   locateReferences,
   locateSkillMentions,
@@ -38,7 +36,6 @@ const hostApi: ComposerApi = {
   readDraft,
   saveComposerPreferences,
   setDraftVisibility,
-  composerState,
   composerStateForDraft,
   conversationSnapshot,
   latestHumanMessage,
@@ -48,7 +45,6 @@ const hostApi: ComposerApi = {
   locateSkillMentions,
   locatePeerTokens,
   locateReferences,
-  encodePeerToken,
   validateSkillMentions,
   refinePrompt,
   cancelOperation,

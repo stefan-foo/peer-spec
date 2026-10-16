@@ -1,0 +1,34 @@
+{
+  "id": "M06",
+  "arm": "old",
+  "baseline": false,
+  "attempts": 1,
+  "exitCode": 0,
+  "ms": 51257,
+  "failed": null,
+  "outputValid": true,
+  "changedFiles": [
+    "requirements.md"
+  ],
+  "offer": false,
+  "proposal": {
+    "rationale": "Replaced the open-question bullets in the requirements with one short paragraph preserving both unresolved decisions."
+  },
+  "commands": 8,
+  "usage": {
+    "input_tokens": 252829,
+    "cached_input_tokens": 217856,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 1329,
+    "reasoning_output_tokens": 236
+  },
+  "firstRequestInput": 17131,
+  "firstRequestCached": 0,
+  "requests": 10,
+  "model": "gpt-6-luna",
+  "effort": null,
+  "answer": "The open questions are whether the tax service needs retry limits separate from the shared policy and how retries should interact with the circuit breaker in SPEC-006.",
+  "answerChars": 167,
+  "runDir": "C:\\Users\\example-user\\AppData\\Local\\peerspec-replay\\runs\\M06-old",
+  "threadId": "01a141e5-fda1-7e51-a158-07393297024d"
+}

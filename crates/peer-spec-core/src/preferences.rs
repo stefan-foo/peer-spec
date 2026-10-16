@@ -156,6 +156,21 @@ impl CollaborationProfile {
     }
 }
 
+/// The saved collaboration profile in the data `directory`, read without the writer (an agent
+/// admission names its owner with it, SPEC-020). An absent file is the default profile; an
+/// invalid one is an error.
+pub(crate) fn collaboration_profile_at(
+    directory: &std::path::Path,
+) -> Result<CollaborationProfile, WorkbenchError> {
+    let path = directory.join("collaboration-profile.json");
+    if !path.try_exists()? {
+        return Ok(CollaborationProfile::default());
+    }
+    let profile: CollaborationProfile = serde_json::from_slice(&std::fs::read(path)?)?;
+    profile.validate()?;
+    Ok(profile)
+}
+
 /// Model and effort used for initial defaults or an explicit discussion selection.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -604,13 +619,7 @@ impl Workbench {
     /// Reads the person's name for shared specifications; none is saved until they choose one.
     pub fn collaboration_profile(&self) -> Result<CollaborationProfile, WorkbenchError> {
         let state = self.writer()?;
-        let path = state.store.directory.join("collaboration-profile.json");
-        if !path.try_exists()? {
-            return Ok(CollaborationProfile::default());
-        }
-        let profile: CollaborationProfile = serde_json::from_slice(&std::fs::read(path)?)?;
-        profile.validate()?;
-        Ok(profile)
+        collaboration_profile_at(&state.store.directory)
     }
 
     /// Atomically replaces the name used in shared specifications. Names already given to hosts

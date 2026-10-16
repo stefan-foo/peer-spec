@@ -1,4 +1,4 @@
-// Home: the start page and the sidebar's Home row, the composer without agent tag controls (SPEC-015 D6),
+// Home: the start page and the sidebar's Home row, the composer without a To chip (SPEC-015 D6, SPEC-020 D1),
 // Continue listing a recently read specification and opening its last document, and a reopened
 // window going back to the specification and the document it last showed.
 
@@ -14,7 +14,7 @@ import {
 
 export const name = "home";
 export const description =
-  "show Home without agent tag controls, read a specification's second document, find it under Continue, open it from there and keep it across a restart";
+  "show Home without a To chip, read a specification's second document, find it under Continue, open it from there and keep it across a restart";
 
 const HOME_ROW = "button.sidebar-home-row";
 const homeSelected = (window) =>
@@ -40,15 +40,15 @@ export async function run(app) {
   await window.screenshot("01-home");
   if (!(await homeSelected(window))) throw new StepFailure("the sidebar's Home row is not selected on Home");
   // Home has the start composer with no project chosen in a fresh window (SPEC-014 D11) and no
-  // agent tag controls (D6); with nothing waiting, running, shared or read there is no list at all.
+  // To chip (everything typed there goes to the agent); with nothing waiting, running, shared or read there is no list at all.
   const start = await window.evaluate(`({
     composers: document.querySelectorAll("main.home .home-start-composer textarea").length,
     project: document.querySelector("main.home .home-project-button")?.textContent ?? null,
-    modes: document.querySelectorAll('main.home .home-start-composer [aria-label="Agent action"], main.home .home-start-composer .composer-tag').length,
+    recipients: document.querySelectorAll("main.home .home-start-composer .composer-to-chip").length,
     sections: document.querySelectorAll("main.home .home-section").length,
   })`);
-  if (start.composers !== 1 || start.project !== "Choose project" || start.modes !== 0 || start.sections !== 0) {
-    throw new StepFailure(`Home shows ${JSON.stringify(start)}; expected one start composer with "Choose project", no agent tag controls and no list`);
+  if (start.composers !== 1 || start.project !== "Choose project" || start.recipients !== 0 || start.sections !== 0) {
+    throw new StepFailure(`Home shows ${JSON.stringify(start)}; expected one start composer with "Choose project", no To chip and no list`);
   }
   const cut = await window.truncatedTexts(".home-title, .sidebar-home-row");
   if (cut.length > 0) throw new StepFailure(`Home truncates: ${cut.join(", ")}`);

@@ -1,46 +1,59 @@
 import type {
   AgentActionIntent,
   ComposerState,
-  DiscussionComposerMode,
   EditingMode,
   SendUnavailableReason,
 } from "../../generated/bindings";
 import type { ComposerSnapshot } from "./composerSession";
+import { type ComposerRecipient, chatName, recipientUnavailableText } from "./recipient";
 
 /**
  * What the composer tells the person about sending (`conversations-review.md` §6, §10). Whether a
  * send is possible, and why not, is the core's answer (`composer_state`); this file only words the
- * core's typed reasons, words the modes and decides when the interface-local states (a post in
+ * core's typed reasons, words the recipients and decides when the interface-local states (a post in
  * flight, an empty draft) hold Send back.
  */
 
-/** What each stored mode does with the next message, for Send's tooltip (the agent tag, SPEC-018 §4.1). */
-const modeHelp: Readonly<Record<DiscussionComposerMode, string>> = {
-  comment: "Post your message without starting your agent",
-  ask: "Post your message and ask the agent to discuss it",
-  agent: "Post your message and ask the agent to propose changes for review",
-};
+/** The keys the placeholder names, as this platform spells them. */
+export interface PlaceholderKeys {
+  /** Steer now while the turn runs. */
+  steer: string;
+  /** Switch To between Chat and your agent. */
+  toggle: string;
+}
 
 /**
- * What the empty input suggests for the mode (an improvement over the native composer, which has
- * none): what the next message will do, in the words of the mode. In a project discussion Agent
- * proposes a new specification (SPEC-014 T8) rather than changes.
+ * What the empty input says the next message does (SPEC-020 D1), in the words of To, with the one
+ * key that matters now, on one short line that fits the narrow panel: "Message your agent · Enter
+ * to continue", "Message your agent · /ask answers only", "Message the discussion · Alt+1 for your
+ * agent", "Message Anna's agent", "Write a note".
+ * While the discussion's own turn runs, a message to your agent waits for it or steers it.
  */
 export function placeholderFor(
-  mode: DiscussionComposerMode,
-  state: ComposerState | null,
-  inProject = false,
+  snapshot: ComposerSnapshot,
+  toName: string,
+  resume: boolean,
+  keys: PlaceholderKeys,
 ): string {
-  switch (mode) {
-    case "comment":
-      return "Write a message";
-    case "ask":
-      return "Ask the agent about this";
-    case "agent":
-      if (inProject) return "Describe the specification you want";
-      return state?.editing_action === "SubmitWork"
-        ? "Describe the work to hand over"
-        : "Describe the change you want";
+  const { to, state } = snapshot;
+  switch (to.kind) {
+    case "chat":
+      return state?.audience === "Shared"
+        ? `Message the discussion · ${keys.toggle} for your agent`
+        : "Write a note";
+    case "own_agent": {
+      if (steersTurn(snapshot)) return `Queue for your agent · ${keys.steer} to steer`;
+      // One key fits the narrow panel: Play's Enter wins over the `/ask` hint.
+      if (resume)
+        return answersOnly(snapshot)
+          ? "Ask your agent · Enter to continue"
+          : "Message your agent · Enter to continue";
+      return answersOnly(snapshot)
+        ? "Ask your agent · it answers only"
+        : "Message your agent · /ask answers only";
+    }
+    case "person_agent":
+      return `Message ${toName}`;
   }
 }
 
@@ -71,7 +84,7 @@ export function sendUnavailableMessage(reason: SendUnavailableReason): string {
     return "This chat’s saved model is unavailable. Choose another model or refresh models.";
   }
   if ("EffortUnsupported" in reason) return "Choose a supported reasoning effort for this model.";
-  return `Switching to ${editingModeLabel(reason.ModeChangePending.selected_mode)}. Finish or resolve existing requests in Activity before sending edits. Ask remains available.`;
+  return `Switching to ${editingModeLabel(reason.ModeChangePending.selected_mode)}. Finish or resolve existing requests in Activity before sending changes. Messages with /ask remain available.`;
 }
 
 /** Whether Send is available, the notice that explains why not, and Send's tooltip. */
@@ -80,7 +93,7 @@ export interface SendAdvice {
   /** A required decision shown beside a draft; `null` when nothing holds the send back or the draft is empty. */
   notice: string | null;
   help: string;
-  /** Send is Continue conversation: it acts on the newest posted comment and posts nothing. */
+  /** Send is Play (Continue conversation): your agent responds to what was written since; nothing is posted. */
   resume: boolean;
 }
 
@@ -101,39 +114,46 @@ export function hasDiscussionTurn(snapshot: ComposerSnapshot): boolean {
 }
 
 /**
- * Whether the next Ask or Agent message meets the discussion’s turn in progress: it then waits for
+ * Whether the next message to your agent meets the discussion’s turn in progress: it then waits for
  * the turn as a follow-up (Enter) or steers it (Steer now) instead of starting or queuing another,
  * whatever the editing mode.
  */
 export function steersTurn(snapshot: ComposerSnapshot): boolean {
-  return snapshot.mode !== "comment" && hasDiscussionTurn(snapshot);
+  return snapshot.to.kind === "own_agent" && hasDiscussionTurn(snapshot);
 }
 
 /**
- * Whether an empty Ask or Agent composer offers Continue conversation: acting on the newest
- * posted comment of a person without adding a message (`conversations-review.md` §6.2). The
- * specification's worker takes the draft in its own mode, so it has no such action.
+ * Whether an empty composer offers Play (D4, REQ-129.3): To is your agent and a person has
+ * written; your agent then responds to what was written since its last turn without a new
+ * message. The specification's worker takes the draft in its own mode, so it has no such action.
  */
 export function showsResumeAction(snapshot: ComposerSnapshot): boolean {
-  const { mode, state, latestHuman, projection } = snapshot;
+  const { to, state, latestHuman, projection } = snapshot;
   return (
-    mode !== "comment" &&
+    to.kind === "own_agent" &&
     latestHuman !== null &&
-    !(mode === "agent" && state?.editing_action === "SubmitWork") &&
+    state?.editing_action !== "SubmitWork" &&
     projection.text.trim() === ""
   );
 }
 
-/** The explicit action Continue conversation asks for: Ask answers, Agent proposes changes. */
-export function resumeIntent(mode: DiscussionComposerMode): AgentActionIntent {
-  return mode === "ask" ? "Answer" : "RequestEdit";
+/** What Play asks for: a Request edit turn, or an Answer turn under `/ask` or where edits are not offered. */
+export function resumeIntent(snapshot: Pick<ComposerSnapshot, "answerOnly" | "state">): AgentActionIntent {
+  return answersOnly(snapshot) ? "Answer" : "RequestEdit";
 }
 
 /**
- * Whether Continue conversation can be chosen now, from what the session itself knows: nothing is
- * being sent, retained or followed, the turn in progress (if any) is not the composer's own, and
- * the core's answer for the choices shown says a send is possible. A posted discussion waits for
- * that answer.
+ * Whether the next message to your agent asks for an answer only: `/ask` chose it, or the core does
+ * not offer changes in this discussion (`agent_mode_unavailable`).
+ */
+export function answersOnly(snapshot: Pick<ComposerSnapshot, "answerOnly" | "state">): boolean {
+  return snapshot.answerOnly || (snapshot.state?.agent_mode_unavailable ?? null) !== null;
+}
+
+/**
+ * Whether Play can be chosen now, from what the session itself knows: nothing is being sent,
+ * retained or followed, the turn in progress (if any) is not the composer's own, and the core's
+ * answer for the choices shown says a send is possible. A posted discussion waits for that answer.
  */
 export function canResumeConversation(snapshot: ComposerSnapshot): boolean {
   const { loaded, posting, submissionPending, pendingAction, state, messageVersion, activeRunId } = snapshot;
@@ -145,9 +165,21 @@ export function canResumeConversation(snapshot: ComposerSnapshot): boolean {
     pendingAction === null &&
     messageVersion !== null &&
     state !== null &&
-    state.send_unavailable === null &&
+    blockingReason(snapshot, state) === null &&
     (activeRunId === null || state.next_submission_queued)
   );
+}
+
+/**
+ * The core's reason that holds a message to your agent back. A pending editing mode change holds
+ * back changes only, so a message under `/ask` passes it.
+ */
+function blockingReason(
+  snapshot: Pick<ComposerSnapshot, "answerOnly" | "state">,
+  state: ComposerState,
+): SendUnavailableReason | null {
+  const reason = state.send_unavailable;
+  return answersOnly(snapshot) && isModeChangePending(reason) ? null : reason;
 }
 
 /** Whether the reason is resolved in the Agent settings (set up the agent, choose its default model). */
@@ -162,23 +194,33 @@ export function isModeChangePending(reason: SendUnavailableReason | null): boole
   return reason !== null && typeof reason === "object" && "ModeChangePending" in reason;
 }
 
-function helpFor(snapshot: ComposerSnapshot, reason: string | null): string {
-  const { mode, state } = snapshot;
-  if (reason !== null) return reason;
-  const base = modeHelp[mode];
-  if (mode === "agent" && state !== null && isModeChangePending(state.send_unavailable)) {
-    return "New edits are paused until existing work finishes or is resolved. Ask remains available.";
+/** What a message does for each recipient, for Send's tooltip. */
+function recipientHelp(to: ComposerRecipient, snapshot: ComposerSnapshot): string {
+  switch (to.kind) {
+    case "chat":
+      return snapshot.state?.audience === "Shared"
+        ? "Send to the people here; no agent runs"
+        : `Save as a ${chatName("Solo").toLowerCase()}; no agent runs`;
+    case "own_agent":
+      return answersOnly(snapshot) ? "Send to your agent for an answer" : "Send to your agent";
+    case "person_agent":
+      return "Send to this person's agent; it runs on their computer";
   }
+}
+
+function helpFor(snapshot: ComposerSnapshot, reason: string | null): string {
+  const { to, state } = snapshot;
+  if (reason !== null) return reason;
   if (steersTurn(snapshot)) {
     return "Queue this message for the agent’s next turn; it is sent when the current turn ends";
   }
-  if (mode === "agent" && state?.next_submission_queued === true) {
+  if (to.kind === "own_agent" && !answersOnly(snapshot) && state?.next_submission_queued === true) {
     if (state.waiting_job_id !== null) return "Update this queued chat without changing its position";
     return state.editing_action === "SubmitWork"
       ? "Queue this chat for the specification’s worker"
       : "Queue this chat for editing";
   }
-  return base;
+  return recipientHelp(to, snapshot);
 }
 
 /**
@@ -195,16 +237,11 @@ export function canSteerNow(
   return advice.canSend && !advice.resume && steersTurn(snapshot) && steerUnavailable === null;
 }
 
-/** What Continue conversation does, in the words of the mode. */
-function resumeHelp(mode: DiscussionComposerMode): string {
-  return mode === "ask"
-    ? "Ask the agent about your latest comment"
-    : "Ask the agent to propose changes from your latest comment";
-}
+const resumeHelp = "Continue conversation: your agent responds to what was written since";
 
 /** The advice for the composer as it is shown now. */
 export function sendAdvice({ snapshot, discoveringModels }: AdviceContext): SendAdvice {
-  const { mode, state, stateFailure, activeRunId, posting, submissionPending, loaded, draft, pendingAction } =
+  const { to, state, stateFailure, activeRunId, posting, submissionPending, loaded, draft, pendingAction } =
     snapshot;
   const hasText = snapshot.projection.text.trim() !== "";
   const unposted = draft.conversation_id === null;
@@ -212,21 +249,27 @@ export function sendAdvice({ snapshot, discoveringModels }: AdviceContext): Send
   if (!loaded || posting) return none(helpFor(snapshot, null));
   if (!hasText) {
     if (!showsResumeAction(snapshot)) return none(helpFor(snapshot, null));
-    // An empty Ask or Agent composer acts on the newest posted comment; the required decisions
-    // stay visible beside it, as they do beside a draft.
-    if (pendingAction !== null || submissionPending) return { ...none(resumeHelp(mode)), resume: true };
-    const reason = state?.send_unavailable ?? null;
+    // An empty composer to your agent offers Play; the required decisions stay visible beside it,
+    // as they do beside a draft.
+    if (pendingAction !== null || submissionPending) return { ...none(resumeHelp), resume: true };
+    const reason = state === null ? null : blockingReason(snapshot, state);
     const notice = reason === null ? null : sendUnavailableMessage(reason);
     return {
       canSend: canResumeConversation(snapshot) && !discoveringModels,
       notice,
-      help: notice ?? resumeHelp(mode),
+      help: notice ?? resumeHelp,
       resume: true,
     };
   }
-  if (submissionPending || mode === "comment") {
-    return { canSend: true, notice: null, help: helpFor(snapshot, null), resume: false };
+  if (submissionPending) return { canSend: true, notice: null, help: helpFor(snapshot, null), resume: false };
+  // Another person's agent out of reach refuses the send with the core's reason (REQ-128.5).
+  const unavailable = state?.to_unavailable ?? null;
+  if (unavailable !== null) {
+    const notice = recipientUnavailableText(unavailable);
+    return { canSend: false, notice, help: notice, resume: false };
   }
+  if (to.kind !== "own_agent")
+    return { canSend: true, notice: null, help: helpFor(snapshot, null), resume: false };
   // A held action is settled before another message.
   if (pendingAction !== null) return none(helpFor(snapshot, null));
   // Whether a message steers the running turn or is queued behind it is the core's answer for the
@@ -253,6 +296,7 @@ export function sendAdvice({ snapshot, discoveringModels }: AdviceContext): Send
       resume: false,
     };
   }
-  const notice = state.send_unavailable === null ? null : sendUnavailableMessage(state.send_unavailable);
+  const reason = blockingReason(snapshot, state);
+  const notice = reason === null ? null : sendUnavailableMessage(reason);
   return { canSend: notice === null, notice, help: helpFor(snapshot, notice), resume: false };
 }

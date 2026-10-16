@@ -2,6 +2,7 @@
 //! this module owns the review decision, retained evidence, and durable source reservation.
 mod blocks;
 pub(crate) mod creation;
+mod held;
 mod persistence;
 pub mod presentation;
 mod preview;
@@ -20,9 +21,11 @@ use crate::{
 pub use creation::{
     CreationProposalDetail, CreationProposalFile, CreationProposalStatus, CreationProposalSummary,
 };
+pub use held::HeldReason;
+pub(crate) use held::upgrade_to_33;
 pub use presentation::{
     DecisionAvailability, DecisionBlocker, InlinePassage, InlinePlacement, InlineUnplacedReason,
-    MAXIMUM_EXCERPT_ROWS, MAXIMUM_INLINE_PASSAGES, ProposalDecisions, ProposalFilePresentation,
+    MAXIMUM_INLINE_PASSAGES, OverviewFile, ProposalDecisions, ProposalFilePresentation,
     ProposalOverview, ProposalOverviewKind, ProposalPresentation, ProposalTranscriptPlacement,
 };
 pub use revert::Revertibility;
@@ -1082,6 +1085,40 @@ pub(crate) fn apply_agent_proposal_with_policy(
     policy: crate::agent::scheduling::ConflictPolicy,
 ) -> Result<AutomaticApplication, WorkbenchError> {
     apply_agent_candidate(core, proposal_id, run_id, policy, true)
+}
+
+/// What auto-accept did with an agent run's proposal.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum AutoAcceptOutcome {
+    /// The change is too consequential to apply unasked (SPEC-020 D9): the proposal stays
+    /// `Pending` for a person to accept, with the reason the card shows.
+    Held(HeldReason),
+    /// The change was not held; this is what applying it did.
+    Decided(AutomaticApplication),
+}
+
+/// The auto-accept of a run's proposal: leaves a change that the held rule names for review,
+/// recording why, and otherwise applies it as [`apply_agent_proposal_with_policy`] does. The
+/// caller has established that the run still chose auto-accept after its output was committed
+/// (a reconciliation can withdraw it); a peer publication was accepted by its member before it
+/// reaches the host and does not come through here.
+pub(crate) fn auto_accept_agent_proposal(
+    core: &CoreState,
+    proposal_id: &str,
+    run_id: &str,
+    policy: crate::agent::scheduling::ConflictPolicy,
+) -> Result<AutoAcceptOutcome, WorkbenchError> {
+    let proposal = persistence::load(&*core.reads()?, proposal_id)?;
+    if matches!(
+        proposal.summary.status,
+        ProposalStatus::Pending | ProposalStatus::Conflicted
+    ) && let Some(reason) = held::for_proposal(core.objects(), &proposal)?
+    {
+        held::record(&core.writer()?.store.connection, proposal_id, reason)?;
+        return Ok(AutoAcceptOutcome::Held(reason));
+    }
+    apply_agent_proposal_with_policy(core, proposal_id, Some(run_id), policy)
+        .map(AutoAcceptOutcome::Decided)
 }
 
 /// A single recapture may handle a target race before source admission; journalled operations never retry.
