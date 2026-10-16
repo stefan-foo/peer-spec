@@ -2459,6 +2459,22 @@ fn schema_31_upgrade_keeps_rows_and_records_no_failed_start() {
     assert_eq!(inspect_for(&scratch.0, 31).unwrap(), StoreGeneration::Newer);
 }
 
+/// Schema 33 adds the record of changes auto-accept held for review (SPEC-020 D9): a new, empty
+/// table, and a schema 32 build refuses the upgraded store.
+#[test]
+fn schema_33_upgrade_records_no_held_change() {
+    let scratch = Scratch::new("held-proposals-upgrade");
+    populated_schema_31(&scratch);
+    let store = scratch.open().unwrap();
+    let db = &store.connection;
+    let held: i64 = db
+        .query_row("SELECT COUNT(*) FROM held_proposals", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(held, 0);
+    drop(store);
+    assert_eq!(inspect_for(&scratch.0, 32).unwrap(), StoreGeneration::Newer);
+}
+
 #[test]
 fn a_failed_schema_32_upgrade_leaves_the_schema_31_store_unmodified() {
     let scratch = Scratch::new("auto-start-failure-rollback");

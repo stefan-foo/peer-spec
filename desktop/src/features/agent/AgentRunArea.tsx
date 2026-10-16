@@ -75,28 +75,33 @@ export function AgentRunArea({
       )}
       {shown !== null && (
         <>
-          {(active || showsRunLine(shown.status, weakest !== null)) && (
-            <div className="agent-run-line" data-active={active || undefined}>
-              {states && (
-                <>
-                  {active && <span className="composer-progress" aria-hidden="true" />}
-                  {/* A run of another discussion is another element, so a switch is not announced as a change. */}
-                  <span key={shown.run_id} className="agent-run-status" role="status">
-                    {statusLabel(shown.status)}
-                  </span>
-                  {!active && <span className="agent-run-model">{modelAndEffort(shown)}</span>}
-                </>
-              )}
-              <span className="agent-run-spacer" />
-              <InfoButton
-                title="Run details"
-                details={details}
-                popoverClassName="agent-run-details-popover"
-              />
-            </div>
-          )}
+          {/* The run's line also holds "Instructions sent", which opens below it. */}
+          <RunInput run={shown}>
+            {(instructions) =>
+              (active || instructions !== null || showsRunLine(shown.status, weakest !== null)) && (
+                <div className="agent-run-line" data-active={active || undefined}>
+                  {states && (
+                    <>
+                      {active && <span className="composer-progress" aria-hidden="true" />}
+                      {/* A run of another discussion is another element, so a switch is not announced as a change. */}
+                      <span key={shown.run_id} className="agent-run-status" role="status">
+                        {statusLabel(shown.status)}
+                      </span>
+                      {!active && <span className="agent-run-model">{modelAndEffort(shown)}</span>}
+                    </>
+                  )}
+                  <span className="agent-run-spacer" />
+                  {instructions}
+                  <InfoButton
+                    title="Run details"
+                    details={details}
+                    popoverClassName="agent-run-details-popover"
+                  />
+                </div>
+              )
+            }
+          </RunInput>
           <WorkspaceResult run={shown} />
-          <RunInput run={shown} />
           {shown.provisional_text !== "" && shown.status !== "Completed" && (
             <ProvisionalText text={shown.provisional_text} />
           )}

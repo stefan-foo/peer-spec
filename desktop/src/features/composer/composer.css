@@ -425,40 +425,58 @@
   box-shadow: none;
 }
 
-/* The agent tag in the control row (SPEC-018 §4.1): a pill with the agent's square avatar and ✕. */
-.composer-tag {
+/*
+ * The To chip (SPEC-020 D1): the model chip's shape, tinted by whose agent the message goes to
+ * (`--to-tint`, a person colour); Chat stays neutral.
+ */
+.composer-to {
   display: inline-flex;
-  flex: none;
-  gap: var(--space-2);
+  flex: 0 1 auto;
+  min-width: 4.5rem;
+}
+
+/* SCN-393: the quiet way back to Chat beside the chip. */
+.composer-switch-offer {
+  display: inline-flex;
   align-items: center;
-  height: var(--size-control-height-small);
-  padding: 0 var(--space-1);
+  flex: 0 0 auto;
+}
+
+.composer-to-chip[data-tinted] {
+  color: var(--color-text);
+  background: color-mix(in srgb, var(--to-tint) 14%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--to-tint) 40%, transparent);
+}
+
+.composer-to-chip[data-tinted]:hover,
+.composer-to-chip[data-tinted][aria-expanded="true"] {
+  background: color-mix(in srgb, var(--to-tint) 22%, transparent);
+}
+
+/* The few shortcuts that matter for the empty, focused field: one quiet line under it (D1). */
+.composer-key-hints {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-3);
+  margin: 0;
+  padding-inline: var(--space-1);
   font-size: var(--font-size-caption);
-  white-space: nowrap;
-  background: var(--color-control);
-  border: 1px solid var(--color-control-border);
-  border-radius: var(--radius-pill);
+  color: var(--color-text-tertiary);
 }
 
-.composer-tag[data-stale] {
-  border-style: dashed;
-  opacity: 0.55;
-}
-
-.composer-tag-avatar {
-  display: inline-grid;
-  place-items: center;
-  width: 18px;
-  height: 18px;
-  font-family: var(--font-family-mono);
-  font-size: 9px;
-  color: var(--person-on);
-  background: var(--person-0);
+.composer-key-hints kbd {
+  padding: 0 var(--space-1);
+  border: 1px solid var(--color-separator);
   border-radius: var(--radius-small);
+  font: var(--font-weight-regular) var(--font-size-mini) / 16px var(--font-family-ui);
 }
 
-.composer-tag-name {
-  padding-right: var(--space-1);
+/* Why To moved to your agent when the discussion opened (D10); it goes with the next action. */
+.composer-to-notice {
+  margin: 0;
+  padding-inline: var(--space-1);
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
 }
 
 @media (forced-colors: active) {

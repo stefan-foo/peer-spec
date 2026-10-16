@@ -563,8 +563,9 @@
 }
 
 /*
- * The change card of an outstanding suggestion in the transcript (SPEC-018 REQ-120): one header
- * line above the first changed lines, one action row below. Colours come from the diff rows.
+ * The change card of a suggestion in the transcript (SPEC-018 REQ-120, SPEC-020 D8): a header line,
+ * one row per changed file whose lines expand directly below it, one action row. Colours come from
+ * the diff rows.
  */
 .change-card {
   display: flex;
@@ -573,7 +574,8 @@
   min-width: 0;
 }
 
-.change-card-header {
+.change-card-header,
+.change-card-file-row {
   display: flex;
   gap: var(--space-2);
   align-items: baseline;
@@ -582,26 +584,78 @@
   white-space: nowrap;
 }
 
-.change-card-file {
-  flex: none;
-  max-width: 60%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-family: var(--font-family-mono);
-  user-select: text;
+/* The header of an applied change is a button that folds it; a card that waits has a plain one. */
+button.change-card-header,
+.change-card-file-row {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 0;
+  font: inherit;
+  font-size: var(--font-size-caption);
+  color: inherit;
+  text-align: start;
+  cursor: default;
+  background: none;
+  border: 0;
 }
 
-/* The section is what gives way when the line is too narrow. */
-.change-card-section {
+button.change-card-header:focus-visible,
+.change-card-file-row:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 1px;
+}
+
+.change-card-title {
   flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
+  font-weight: var(--font-weight-medium);
   text-overflow: ellipsis;
+}
+
+.change-card-header .proposal-secondary,
+.change-card-kind {
+  flex: none;
+}
+
+.change-card-header [data-held] {
+  color: var(--color-warning);
+}
+
+.change-card-files {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.change-card-file {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.change-card-file-row:disabled {
+  color: inherit;
+}
+
+.change-card-chevron {
+  display: inline-flex;
+  flex: none;
+  align-self: center;
+  width: 12px;
   color: var(--color-text-secondary);
 }
 
-.change-card-header .proposal-secondary {
-  flex: none;
+.change-card-path {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--font-family-mono);
+  text-overflow: ellipsis;
 }
 
 .change-card-count {
@@ -612,7 +666,10 @@
   font-variant-numeric: tabular-nums;
 }
 
-.change-card .proposal-diff {
+/* An expanded file scrolls on its own: a large change never stretches the transcript. */
+.change-card .proposal-diff,
+.change-card-lines {
+  max-height: 240px;
   min-height: 0;
 }
 

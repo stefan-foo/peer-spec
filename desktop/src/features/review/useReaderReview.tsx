@@ -70,6 +70,11 @@ const heldWording: Readonly<Record<HeldDecision["kind"], string>> = {
  * within the window cancels it, and a result is announced only once the core confirms it. The
  * pointer controls decide at once. A and R do nothing without a focused change, so a pointer mode
  * (SPEC-015, where C, A and E choose a tool while nothing is pending) never competes with review.
+ *
+ * A pending change is marked in the document only while it is being reviewed (SPEC-020 D8): the
+ * review page's "In document" starts that review (`ReviewNavigation.reviewing`), Done in the bar
+ * ends it, and deciding the last pending change ends it too. Outside a review the document, its
+ * keys and its toolbar show nothing of the pending changes.
  */
 export function useReaderReview(
   specificationId: string,
@@ -81,6 +86,7 @@ export function useReaderReview(
   const state = useSpecificationReview(specificationId);
   const controls = useReaderControls();
   const navigation = useReviewNavigation();
+  const reviewing = navigation?.reviewing === specificationId;
   const [selected, setSelected] = useState<{ specificationId: string; id: string } | null>(null);
   const [localReveal, setLocalReveal] = useState<{ id: string; serial: number } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -156,12 +162,13 @@ export function useReaderReview(
   );
   const step = (direction: -1 | 1) => {
     const entry = adjacentPassage(traversable, selectedId, path, direction);
-    if (busy || entry === null) return;
+    if (!reviewing || busy || entry === null) return;
     void commitHeld();
     go(entry);
   };
   /** Holds a decision on the focused change; returns whether a change is focused (the key is consumed). */
   const decideFocused = (kind: HeldDecision["kind"]): boolean => {
+    if (!reviewing) return false;
     const entry = traversable.find((candidate) => candidate.id === selectedId);
     if (entry === undefined || controls.mode === "source") return false;
     if (busy || heldRef.current !== null) return true;
@@ -220,7 +227,7 @@ export function useReaderReview(
   };
   const suggestions: ContentSuggestions = {
     slots:
-      controls.mode === "source"
+      controls.mode === "source" || !reviewing
         ? []
         : shown.placed.map((entry) => ({
             id: entry.id,
@@ -240,7 +247,7 @@ export function useReaderReview(
                 }}
                 onDiscussion={(entry) => {
                   const summary = entry.presentation.detail.summary;
-                  navigation?.inDiscussion(specificationId, summary.conversation_id, summary.proposal_id);
+                  navigation.inDiscussion(specificationId, summary.conversation_id, summary.proposal_id);
                 }}
               />
             ),
@@ -274,9 +281,14 @@ export function useReaderReview(
           accept: inlineDecision(focusedEntry, "accept") !== null,
           reject: inlineDecision(focusedEntry, "reject") !== null,
         };
+  const endReview = navigation?.endReview;
+  const nothingPending = !state.loading && state.suggestions.length === 0;
+  useEffect(() => {
+    if (reviewing && nothingPending) endReview?.();
+  }, [reviewing, nothingPending, endReview]);
   const toolbar = (
     <>
-      {state.suggestions.length > 0 && (
+      {reviewing && state.suggestions.length > 0 && (
         <ReviewBar
           counts={counts}
           outstanding={state.suggestions.length}
@@ -317,6 +329,11 @@ export function useReaderReview(
             void bulk(kind);
           }}
           onExactSource={setExact}
+          onDone={() => {
+            void commitHeld().then(() => {
+              navigation.endReview();
+            });
+          }}
           canAccept={
             safe &&
             state.suggestions.every(
@@ -334,7 +351,7 @@ export function useReaderReview(
           announcement={announcement}
         />
       )}
-      {pendingRemoval !== null && (
+      {reviewing && pendingRemoval !== null && (
         <InlineNotice
           severity="information"
           title={pendingRemoval.entry.kind === "Deleted" ? "Deleted file" : "Renamed file"}
@@ -361,9 +378,8 @@ export function useReaderReview(
       <span className="reader-review-announcement" aria-live="polite">
         {state.suggestions.length === 0 ? announcement : ""}
       </span>
-      {[...new Set(state.failures)].map((failure) => (
-        <InlineNotice key={failure}>{failure}</InlineNotice>
-      ))}
+      {reviewing &&
+        [...new Set(state.failures)].map((failure) => <InlineNotice key={failure}>{failure}</InlineNotice>)}
       {exact !== null && (
         <ReaderExactReview
           suggestion={exact}

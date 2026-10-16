@@ -554,26 +554,28 @@ pub async fn locate_references(
 #[cfg(test)]
 mod tests {
     use peer_spec_core::agent::{SubmitMode, SubmitRequest};
-    use peer_spec_core::conversations::{ComposerPreferences, DiscussionComposerMode};
+    use peer_spec_core::conversations::{ComposerPreferences, ComposerRecipient};
     use serde_json::json;
 
     /// The interface sends the composer's choices and a submission as JSON in the core's wire
-    /// format (D28): the mode as its snake_case name, an absent value as `null`.
+    /// format (D28): the recipient tagged by its snake_case kind, an absent value as `null`.
     #[test]
     fn arguments_use_the_core_wire_format() {
         let preferences: ComposerPreferences = serde_json::from_value(json!({
-            "mode": "agent",
+            "to": {"kind": "own_agent"},
             "model": {
                 "model": {"provider": "Codex", "model_id": "m"},
                 "reasoning_effort": "high"
             }
         }))
         .unwrap();
-        assert_eq!(preferences.mode, DiscussionComposerMode::Agent);
+        assert_eq!(preferences.to, ComposerRecipient::OwnAgent);
         assert_eq!(preferences.automatically_apply_edits, None);
         assert!(
-            serde_json::from_value::<ComposerPreferences>(json!({"mode": "Agent", "model": null}))
-                .is_err()
+            serde_json::from_value::<ComposerPreferences>(
+                json!({"to": {"kind": "OwnAgent"}, "model": null})
+            )
+            .is_err()
         );
         let request: SubmitRequest = serde_json::from_value(json!({
             "draft_id": "d", "draft_revision": 2, "submission_id": "s", "content_digest": "c",

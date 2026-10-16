@@ -462,13 +462,12 @@ mod tests {
         assert_eq!(usage.percent_used, None);
         assert_eq!(usage.gap, Some(UsageGap::WindowUnknown));
         let mut preferences = ComposerPreferences {
-            mode: crate::conversations::DiscussionComposerMode::Comment,
+            to: crate::conversations::ComposerRecipient::Chat,
             model: Some(crate::preferences::InlineChatDefaults {
                 model: ModelRef::codex("another-model"),
                 reasoning_effort: "high".into(),
             }),
             automatically_apply_edits: None,
-            request_action: None,
         };
         let save = |preferences: &ComposerPreferences| {
             fixture

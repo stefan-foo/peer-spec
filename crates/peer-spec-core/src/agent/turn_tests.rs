@@ -117,13 +117,12 @@ fn saved_discussion_choice_precedes_the_settings_default() {
     app.save_composer_preferences(
         &draft.id,
         crate::conversations::ComposerPreferences {
-            mode: crate::conversations::DiscussionComposerMode::Ask,
+            to: crate::conversations::ComposerRecipient::OwnAgent,
             model: Some(crate::preferences::InlineChatDefaults {
                 model: crate::agent::ModelRef::codex("chat-model"),
                 reasoning_effort: "medium".into(),
             }),
             automatically_apply_edits: None,
-            request_action: None,
         },
     )
     .unwrap();
