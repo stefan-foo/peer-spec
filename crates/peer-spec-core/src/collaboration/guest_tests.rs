@@ -260,6 +260,29 @@ fn catch_up_from_genesis_continues_live_and_resumes_without_duplicates() {
 }
 
 #[test]
+fn a_current_checkpoint_is_confirmed_without_any_new_events() {
+    let host = host();
+    host.authority.commit(0);
+    let guest = Guest::new();
+    let target = guest.target(&host, "Bob", MemberRole::Viewer);
+    let checkpoint = host.authority.records()[0].clone();
+    let sink = Arc::new(FakeSink::at(checkpoint.seq, record_digest(&checkpoint)));
+
+    let link = guest.link(&target, &sink);
+
+    wait_until(|| (sink.checkpoint_replays.load(Ordering::SeqCst) > 0).then_some(()));
+    assert!(
+        sink.applied().is_empty(),
+        "confirmation does not publish another event"
+    );
+    assert_eq!(
+        sink.last_applied(),
+        Some((checkpoint.seq, record_digest(&checkpoint)))
+    );
+    link.stop();
+}
+
+#[test]
 fn a_forked_history_ends_the_link_with_history_mismatch() {
     let host = host();
     host.authority.commit(0);
@@ -279,6 +302,7 @@ fn a_forked_history_ends_the_link_with_history_mismatch() {
             .then_some(())
     });
     assert!(sink.applied().is_empty());
+    assert_eq!(sink.checkpoint_replays.load(Ordering::SeqCst), 0);
     link.stop();
 
     // The genuine position resumes normally.

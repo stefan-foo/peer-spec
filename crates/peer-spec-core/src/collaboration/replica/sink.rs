@@ -41,7 +41,8 @@ pub(crate) struct Sink {
     pub(super) core: Arc<CoreState>,
     pub(super) target: LinkTarget,
     pub(super) status: Arc<LiveStatus>,
-    /// The join that started this link, until genesis registered the replica.
+    /// The explicit join that started this link, completed by verified registration or receipt
+    /// for its retained replica.
     pub(super) join: Option<Arc<JoinSlot>>,
     /// Serializes folder materialization between the control and object threads.
     pub(super) materializing: Mutex<()>,
@@ -70,6 +71,11 @@ struct Effects {
     changed: Vec<Replication>,
     /// The specification genesis registered.
     registered: Option<String>,
+    /// A new record or the exact retained checkpoint was verified in this batch.
+    confirmed: bool,
+    reopened: bool,
+    /// This explicit join received authenticated evidence for its registered replica.
+    ready: Option<String>,
     /// Specifications whose proposals the host decided.
     decided: Vec<String>,
     manifest: bool,
@@ -146,6 +152,7 @@ impl Sink {
                         };
                         binding = Some(applying.apply(binding.take(), &record)?);
                         position = next;
+                        effects.confirmed = true;
                     }
                     // A later kind this build cannot apply: nothing of the batch is kept.
                     Ok(EventStep::Pause { .. }) => return Err(ReplicaFailure::Invalid),
@@ -154,10 +161,11 @@ impl Sink {
                         // harmless duplicate.
                         let text =
                             std::str::from_utf8(&bytes).map_err(|_| ReplicaFailure::Invalid)?;
-                        if seq.checked_add(1) == Some(position.next_seq)
-                            && event_record_digest(&record.prev_hash, text) != position.prev_hash
-                        {
-                            return Err(ReplicaFailure::Diverged);
+                        if seq.checked_add(1) == Some(position.next_seq) {
+                            if event_record_digest(&record.prev_hash, text) != position.prev_hash {
+                                return Err(ReplicaFailure::Diverged);
+                            }
+                            effects.confirmed = true;
                         }
                     }
                     Err(ChainError::PreviousHashMismatch { .. }) => {
@@ -182,6 +190,37 @@ impl Sink {
                     )
                     .map_err(|error| failure(error.into()))?;
             }
+            if effects.confirmed
+                && self.join.as_ref().is_some_and(|join| join.receiving())
+                && let Some(binding) = &binding
+                && binding.state != ReplicaState::Ended
+            {
+                effects.reopened =
+                    crate::projects::reopen_retained_project(&state.store, &binding.project_id)
+                        .map_err(failure)?;
+                if effects.registered.is_none()
+                    && matches!(binding.state, ReplicaState::Paused | ReplicaState::Left)
+                {
+                    let materialized: bool = transaction
+                        .query_row(
+                            "SELECT EXISTS(SELECT 1 FROM replica_files WHERE session=?1)",
+                            [self.session().to_string()],
+                            |row| row.get(0),
+                        )
+                        .map_err(|error| failure(error.into()))?;
+                    binding::set_state(
+                        &transaction,
+                        self.session(),
+                        if materialized {
+                            ReplicaState::Active
+                        } else {
+                            ReplicaState::Joining
+                        },
+                    )
+                    .map_err(failure)?;
+                }
+                effects.ready = Some(binding.specification_id.clone());
+            }
             transaction
                 .commit()
                 .map_err(|error| failure(error.into()))?;
@@ -192,7 +231,7 @@ impl Sink {
         for specification_id in &effects.decided {
             crate::review::publish_host_decision(&state, specification_id).map_err(failure)?;
         }
-        if effects.registered.is_some() {
+        if effects.registered.is_some() || effects.reopened {
             state.publish_catalog().map_err(failure)?;
         }
         Ok(effects)
@@ -664,9 +703,11 @@ impl ReplicaSink for Sink {
         self.refresh_shared();
         if let Some(specification_id) = &effects.registered {
             let _known = self.status.specification.set(specification_id.clone());
-            if let Some(join) = &self.join {
-                join.joined(specification_id.clone());
-            }
+        }
+        if let Some(specification_id) = &effects.ready
+            && let Some(join) = &self.join
+        {
+            join.joined(specification_id.clone());
         }
         self.announce();
         self.announce_presence(self.status.remember_members(effects.admitted));

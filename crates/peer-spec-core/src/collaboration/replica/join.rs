@@ -3,7 +3,8 @@
 //! Nearby browsing runs only while the Join sheet is open ([`Workbench::start_nearby_browse`]
 //! to [`Workbench::stop_nearby_browse`]). A join runs [`guest::join`] on its own thread, never on
 //! an execution lane; after admission it remembers the host key, closes the admission's group and
-//! starts the replica link, whose genesis record registers the replica and completes the join.
+//! starts the replica link. Genesis registers a fresh replica; verified event or checkpoint receipt
+//! reopens a retained replica and completes its explicit rejoin without replaying Genesis.
 use super::binding;
 use super::outbox::Follower;
 use super::runtime::{Live, LiveStatus, PresenceIdentities};
@@ -224,6 +225,12 @@ impl JoinSlot {
 
     pub(super) fn joined(&self, specification_id: String) {
         self.set(JoinStatus::Joined { specification_id });
+    }
+
+    /// Whether authenticated receipt may still complete this join and reopen its replica.
+    pub(super) fn receiving(&self) -> bool {
+        !self.cancel.load(Ordering::SeqCst)
+            && matches!(*recover_lock(&self.status), JoinStatus::WaitingForHost)
     }
 
     pub(super) fn ended(&self, reason: ErrorCategory) {
@@ -732,6 +739,276 @@ mod tests {
     use super::*;
     use crate::collaboration::discovery::{DisplayIdentity, SessionLabel};
     use crate::collaboration::invitation::{EndpointHint, InvitationBook};
+
+    #[test]
+    fn rejoining_a_removed_replica_uses_verified_receipt_and_preserves_its_history() {
+        use crate::collaboration::protocol::events::{
+            Actor, EventKind, EventRecord, KnownEventKind,
+        };
+        use crate::collaboration::protocol::hello::ProtocolVersion;
+        use crate::collaboration::protocol::scalar::{Sequence, Sha256Digest};
+        use crate::collaboration::share::{
+            GenesisBody, LinkState, MemberAdmittedBody, ReplicaFailure, ReplicaSink,
+            SourceRevisionBody,
+        };
+
+        for scenario in [
+            "checkpoint",
+            "new records",
+            "cancelled",
+            "ended",
+            "missing folder",
+        ] {
+            let fixture = Fixture::new();
+            let app = fixture.app();
+            let target = LinkTarget {
+                session: WireUuid(uuid::Uuid::new_v4()),
+                epoch: WireUuid(uuid::Uuid::new_v4()),
+                member: WireUuid(uuid::Uuid::new_v4()),
+                host_pin: KeyPin::from([1; 32]).to_string(),
+                host_name: "Host".into(),
+                data_address: "127.0.0.1:1".parse().unwrap(),
+                role: "viewer".into(),
+            };
+            let status = LiveStatus::new(
+                PresenceIdentities {
+                    host_pin: KeyPin::from([1; 32]),
+                    own_member: target.member,
+                    own_pin: KeyPin::from([2; 32]),
+                    members: Mutex::new(HashMap::new()),
+                },
+                None,
+            );
+            let first = Arc::new(JoinSlot::new(Instant::now()));
+            first.set(JoinStatus::WaitingForHost);
+            let sink = Sink {
+                core: Arc::clone(&app.core),
+                target: target.clone(),
+                status,
+                join: Some(Arc::clone(&first)),
+                materializing: Mutex::new(()),
+            };
+            let record = |seq: u64, prev_hash, kind, body: serde_json::Value| EventRecord {
+                v: ProtocolVersion,
+                session: target.session,
+                epoch: target.epoch,
+                seq: Sequence(seq),
+                event_id: WireUuid(uuid::Uuid::new_v4()),
+                prev_hash,
+                kind: EventKind::Known(kind),
+                actor: Actor::Host,
+                recorded_at_ms: Sequence(1_000 + seq),
+                body: body.as_object().unwrap().clone(),
+            };
+            let genesis = record(
+                0,
+                Sha256Digest::ZERO,
+                KnownEventKind::Genesis,
+                serde_json::to_value(GenesisBody {
+                    specification_title: "Plan".into(),
+                    specification_folder: "shared-plan".into(),
+                    project_label: "Host project".into(),
+                    host_pin: target.host_pin.clone(),
+                    host_label: "Host".into(),
+                    repository_identity: Some("a".repeat(40)),
+                })
+                .unwrap(),
+            );
+            let files = if matches!(scenario, "checkpoint" | "new records") {
+                let bytes = b"# Retained\n";
+                let digest = crate::files::digest(bytes);
+                app.core.objects().install(&digest, bytes).unwrap();
+                vec![crate::collaboration::share::ManifestFile {
+                    relative_path: "README.md".into(),
+                    digest,
+                    size: bytes.len() as u64,
+                }]
+            } else {
+                Vec::new()
+            };
+            let manifest = record(
+                1,
+                genesis.chain_digest().unwrap(),
+                KnownEventKind::SourceRevisionPublished,
+                serde_json::to_value(SourceRevisionBody {
+                    files,
+                    proposal: None,
+                    agent: None,
+                })
+                .unwrap(),
+            );
+            sink.apply(&[genesis.clone()]).unwrap();
+            assert!(matches!(
+                first.read(Instant::now()),
+                JoinStatus::Joined { .. }
+            ));
+            sink.apply(&[genesis.clone()]).unwrap();
+            sink.apply(&[manifest.clone()]).unwrap();
+            let retained = binding::by_session(&app.core.reads().unwrap(), target.session)
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                first.read(Instant::now()),
+                JoinStatus::Joined {
+                    specification_id: retained.specification_id.clone()
+                }
+            );
+            assert!(
+                binding::linked_checkout(&app.core.reads().unwrap(), &retained.specification_id)
+                    .unwrap()
+                    .is_none()
+            );
+
+            let generation = app
+                .core
+                .catalog()
+                .projects
+                .iter()
+                .find(|project| project.id == retained.project_id)
+                .unwrap()
+                .catalog_generation;
+            app.remove_project(&retained.project_id, generation)
+                .unwrap();
+            binding::set_state(
+                &app.core.writer().unwrap().store.connection,
+                target.session,
+                super::super::ReplicaState::Paused,
+            )
+            .unwrap();
+            let retry = Arc::new(JoinSlot::new(Instant::now()));
+            retry.set(JoinStatus::WaitingForHost);
+            let retry_sink = Sink {
+                core: Arc::clone(&app.core),
+                target: target.clone(),
+                status: LiveStatus::new(
+                    PresenceIdentities {
+                        host_pin: KeyPin::from([1; 32]),
+                        own_member: target.member,
+                        own_pin: KeyPin::from([2; 32]),
+                        members: Mutex::new(HashMap::new()),
+                    },
+                    Some(retained.specification_id.clone()),
+                ),
+                join: Some(Arc::clone(&retry)),
+                materializing: Mutex::new(()),
+            };
+            assert_eq!(retry_sink.last_applied().unwrap().0, Sequence(1));
+            retry_sink.link_state(LinkState::Connected);
+            retry_sink.apply(&[]).unwrap();
+            retry_sink.apply(&[genesis]).unwrap();
+            assert_eq!(retry_sink.last_applied().unwrap().0, Sequence(1));
+            assert_eq!(retry.read(Instant::now()), JoinStatus::WaitingForHost);
+            assert!(
+                !app.core
+                    .catalog()
+                    .projects
+                    .iter()
+                    .any(|project| project.id == retained.project_id)
+            );
+            let mut forged = manifest.clone();
+            forged.event_id = WireUuid(uuid::Uuid::new_v4());
+            assert_eq!(retry_sink.apply(&[forged]), Err(ReplicaFailure::Diverged));
+            assert!(
+                !app.core
+                    .catalog()
+                    .projects
+                    .iter()
+                    .any(|project| project.id == retained.project_id)
+            );
+            let admitted = record(
+                2,
+                manifest.chain_digest().unwrap(),
+                KnownEventKind::MemberAdmitted,
+                serde_json::to_value(MemberAdmittedBody {
+                    member: target.member,
+                    pin: KeyPin::from([2; 32]).to_string(),
+                    label: "Guest".into(),
+                    role: "viewer".into(),
+                })
+                .unwrap(),
+            );
+            if scenario == "cancelled" {
+                retry.cancel.store(true, Ordering::SeqCst);
+                retry.fail(JoinFailure::Cancelled);
+            } else if scenario == "ended" {
+                retry.ended(ErrorCategory::Revoked);
+            } else if scenario == "missing folder" {
+                let folder = crate::collaboration::replica::materialize::replica_root(
+                    app.core.directory(),
+                    target.session,
+                );
+                let moved = folder.with_extension("moved");
+                std::fs::rename(&folder, &moved).unwrap();
+                assert!(retry_sink.apply(&[manifest.clone()]).is_err());
+                assert_eq!(retry.read(Instant::now()), JoinStatus::WaitingForHost);
+                assert!(
+                    !app.core
+                        .catalog()
+                        .projects
+                        .iter()
+                        .any(|project| project.id == retained.project_id)
+                );
+                std::fs::rename(&moved, &folder).unwrap();
+            }
+            let received = if scenario == "new records" {
+                admitted
+            } else {
+                manifest
+            };
+            retry_sink.apply(&[received]).unwrap();
+
+            assert_eq!(
+                retry_sink.last_applied().unwrap().0,
+                Sequence(if scenario == "new records" { 2 } else { 1 })
+            );
+            let reopened = app
+                .core
+                .catalog()
+                .projects
+                .iter()
+                .any(|project| project.id == retained.project_id);
+            if matches!(scenario, "cancelled" | "ended") {
+                assert!(!reopened, "{scenario}");
+                assert!(matches!(
+                    retry.read(Instant::now()),
+                    JoinStatus::Failed { .. }
+                ));
+            } else {
+                assert!(reopened, "{scenario}");
+                assert_eq!(
+                    retry.read(Instant::now()),
+                    JoinStatus::Joined {
+                        specification_id: retained.specification_id.clone()
+                    }
+                );
+                let after = binding::by_session(&app.core.reads().unwrap(), target.session)
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(after.specification_id, retained.specification_id);
+                assert_eq!(after.project_id, retained.project_id);
+                if matches!(scenario, "checkpoint" | "new records") {
+                    assert_eq!(after.state, super::super::ReplicaState::Active);
+                    let row = app
+                        .core
+                        .catalog()
+                        .projects
+                        .iter()
+                        .find(|project| project.id == after.project_id)
+                        .unwrap()
+                        .clone();
+                    assert_eq!(row.trust, crate::ProjectTrust::Trusted);
+                    let path = crate::collaboration::replica::materialize::replica_root(
+                        app.core.directory(),
+                        target.session,
+                    )
+                    .join("shared-plan/README.md");
+                    assert_eq!(std::fs::read(path).unwrap(), b"# Retained\n");
+                } else {
+                    assert_eq!(after.state, super::super::ReplicaState::Joining);
+                }
+            }
+        }
+    }
 
     /// A real store with a retained host session; no listener or nearby browse is started.
     struct Fixture {

@@ -2577,14 +2577,21 @@ impl Worker {
                 return Err(WorkerEnd::Protocol);
             }
         };
-        let matches = record
-            .filter(|record| record.seq == seq)
-            .and_then(|record| record.chain_digest().ok())
-            .is_some_and(|digest| digest == hash);
-        if !matches {
+        let record =
+            record.filter(|record| record.seq == seq && record.chain_digest().ok() == Some(hash));
+        let Some(record) = record else {
             send_error(&mut path.connection, ErrorCategory::HistoryMismatch);
             return Err(WorkerEnd::Protocol);
-        }
+        };
+        // Replaying the exact accepted checkpoint confirms Resume even when no newer event
+        // exists. Replicas already verify and ignore an identical last-applied record.
+        let bytes = record.encode().map_err(|_| WorkerEnd::Protocol)?;
+        let limits = &path.connection.negotiated().limits;
+        let frame_limits =
+            FrameLimits::negotiated(ConnectionPath::Control, path.connection.negotiated());
+        let frame =
+            batch_frames(&[bytes], limits, &frame_limits).map_err(|_| WorkerEnd::Protocol)?;
+        path.connection.send_encoded(&frame, deadline())?;
         Ok(Delivery {
             after: Some(seq),
             caught_up: false,

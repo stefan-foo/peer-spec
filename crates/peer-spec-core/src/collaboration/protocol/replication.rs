@@ -26,7 +26,8 @@ pub const MAX_OBJECT_BYTES: u64 = 16 * 1024 * 1024;
 /// The guest's position in the host's event log, sent once as the first control message after
 /// attach. Both fields are absent before the guest applied any record. The host answers a record
 /// at `last_seq` whose digest differs from `last_hash` (or no such record) with
-/// `HistoryMismatch`; otherwise it streams records from `last_seq + 1` (from 0 when absent).
+/// `HistoryMismatch`; otherwise it replays that exact checkpoint record once as confirmation,
+/// then streams records from `last_seq + 1` (from 0 when absent). The replay is idempotent.
 // Provisional until P0 freezes the field tables (SPEC-009 D5): field names and order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

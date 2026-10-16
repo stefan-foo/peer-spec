@@ -226,8 +226,8 @@ pub(super) fn sha256(bytes: &[u8]) -> Sha256Digest {
     Sha256Digest(out)
 }
 
-/// An in-memory replica: applies only the next record of its chain (anything else is
-/// `Diverged`, so a duplicate fails visibly), stores verified objects and keeps an outbox.
+/// An in-memory replica: applies the next record of its chain, accepts an exact checkpoint
+/// replay, stores verified objects and keeps an outbox. A changed replay is `Diverged`.
 #[derive(Default)]
 pub(super) struct FakeSink {
     applied: Mutex<Vec<EventRecord>>,
@@ -239,6 +239,7 @@ pub(super) struct FakeSink {
     states: Mutex<Vec<LinkState>>,
     presence: Mutex<Vec<PresenceEntry>>,
     notes: Mutex<Vec<AgentNote>>,
+    pub(super) checkpoint_replays: AtomicUsize,
 }
 
 impl FakeSink {
@@ -290,7 +291,17 @@ impl ReplicaSink for FakeSink {
     fn apply(&self, records: &[EventRecord]) -> Result<(), ReplicaFailure> {
         let mut last = self.last.lock().unwrap();
         let mut position = *last;
+        let mut applied = Vec::new();
         for record in records {
+            if let Some((seq, hash)) = position
+                && record.seq == seq
+            {
+                if record_digest(record) != hash {
+                    return Err(ReplicaFailure::Diverged);
+                }
+                self.checkpoint_replays.fetch_add(1, Ordering::SeqCst);
+                continue;
+            }
             let (next, prev) = match position {
                 Some((seq, hash)) => (seq.0 + 1, hash),
                 None => (0, Sha256Digest::ZERO),
@@ -299,9 +310,10 @@ impl ReplicaSink for FakeSink {
                 return Err(ReplicaFailure::Diverged);
             }
             position = Some((record.seq, record_digest(record)));
+            applied.push(record.clone());
         }
         *last = position;
-        self.applied.lock().unwrap().extend_from_slice(records);
+        self.applied.lock().unwrap().extend(applied);
         Ok(())
     }
 
