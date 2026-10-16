@@ -107,31 +107,33 @@ applied in part. With **Apply agent edits automatically** off it waits in the ho
 the host reverts an applied suggestion; a joined specification offers no Revert. Both sides need
 this version of Peer Spec.
 
-**Same code for everyone's agents.** The specification files are the host's, so they are the same
-for everyone; the code each person's agents read comes from their own checkout. The host shares
+**Same workspace for everyone's agents.** The specification files are the host's, so they are the same
+for everyone; each person's agents read their own workspace. The host shares
 its repository's identity (its root commit, never a remote URL or path). Everyone's branch, commit
-and whether they have uncommitted code changes travel with their presence and are never stored.
-Avatar tooltips add `‹branch› @‹commit›` and `uncommitted code changes`. In the people rows a
+and whether they have uncommitted workspace changes travel with their presence and are never stored.
+Avatar tooltips add `‹branch› @‹commit›` and `uncommitted workspace changes`. In the people rows a
 checkout on another commit than the host's says how far it is, for example `feature/x · 2 commits
 ahead`, `main · 1 commit behind` or `main · 2 ahead, 1 behind`, counted by Git in your own
 repository (the host's project, or your linked checkout); when your repository does not have one
 of the commits, the histories are unrelated or you have no linked checkout it says `different
-commit`, and `same as host` when the commits are equal. When people's code
-differs, a warning under the title bar names who is on what, for example `Different code: Ana is
-on feature/x @abc1234 · you are on main @def5678`, with an info icon explaining why; nothing is
-blocked. Code matches when the commits are equal, whatever the branch names (a new branch from
+commit`, and `same as host` when the commits are equal. When people's workspaces
+differ, a warning icon appears beside the people in the top bar and discussion header, including
+expanded and detached chats. Hover or activate it for the complete status, for example
+`Different workspaces: Ana is on feature/x @abc1234 · you are on main @def5678`, and why it
+matters. The warning takes no document space, and nothing is blocked. Workspaces match when the
+commits are equal, whatever the branch names (a new branch from
 `dev` with no commits of its own matches `dev`); uncommitted changes count only outside the
 project's specification roots, so editing specification files never warns.
 
 **Your checkout of a joined specification.** A guest's checkout is found by repository identity:
 when exactly one trusted local project has the host's repository, the app links it by itself and
-your agents read it as their read-only code. The navigator footer shows its branch (or `Detached ·
+your agents read it as their read-only workspace. The navigator footer shows its branch (or `Detached ·
 abc1234`), and its menu shows the folder, **Use ‹project›** for your other checkouts of the same
 repository, and **Add your checkout…**. Without one the footer says why and offers the fix: **No
 checkout** (**Add your checkout…** opens Add project), **Checkout not trusted** (**Trust
 ‹project›**), or **Choose checkout** when several trusted projects qualify. A folder of another
 repository, or one that is not a trusted local project, is never linked. Without a checkout your
-agents read no code. They stop when that project is no longer trusted or is closed, as for the
+agents have no workspace. They stop when that project is no longer trusted or is closed, as for the
 project itself. The state is read off the agent lanes, at most every 10 seconds and after file
 changes; nothing runs Git when a menu opens.
 
@@ -143,7 +145,7 @@ applying a suggestion there is refused: suggest the change in the shared specifi
 operations and edits outside Peer Spec are not blocked.
 
 **Match another person's version.** On a guest whose commit differs from the host's, the
-Different code warning has a **Match ‹host›'s version** split button; its arrow lists every way.
+workspace icon’s popover in the main window has a **Match ‹host›'s version** split button; its arrow lists every way.
 Each other person's row whose branch or commit is known also has a **…** menu at its end (shown on
 hover and keyboard focus; a right-click on the row opens it too), and their avatar's popover has the
 same menu beside the name. The ways, in order:
@@ -160,7 +162,7 @@ same menu beside the name. The ways, in order:
 - **Copy branch name** and **Copy commit hash** (the full hash).
 
 The default is the first available of: an existing worktree; on a guest, Switch or Update when your
-checkout has no uncommitted code changes and no agent is working in it; a new worktree. On the host
+checkout has no uncommitted workspace changes and no agent is working in it; a new worktree. On the host
 a new worktree is always the default, because the host's branch is what everyone in the shared
 specification reads (Switch says so in its tooltip). Uncommitted changes inside the specification
 folders never decide it: before Git runs, the flow asks which of them would come along. Those whose
@@ -214,7 +216,12 @@ window is not focused, a new request requests taskbar attention. A specification
 viewing gets a dot on its navigator row, and Home lists the request under **Needs you**.
 
 **Joining.** The Join dialog lists nearby shares first, then the invite link, then **Your name**;
-it searches for nearby shares only while it is open. Closing the dialog during a join keeps the
+it searches for nearby shares only while it is open. Nearby lists on Home, in the Share menu and in
+the Join dialog exclude sessions hosted by this installation, including paused or ended sessions
+still advertised nearby. A pasted own invitation is refused before any join starts: open the local
+specification instead. Ownership uses the stored session or the invitation's host key, never a
+display name. A failed automatic nearby join stays failed until dismissed or taken **Back**; Back
+returns to the choices without starting it again. Retrying requires an explicit Join. Closing the dialog during a join keeps the
 join running: the title bar shows a short status that reads `Connecting to ‹Host›…`, then
 `Waiting for ‹Host›` and the code to compare (the tooltip says it in full), with **Cancel**. A failed join stays in the chip until
 **Dismiss**.
@@ -263,3 +270,15 @@ the choice and stays idle. Share/Join UI remains unavailable in the native app.
 
 Focused native check: `scripts/test-native-storage.sh --collaboration-only` after
 `scripts/build-app.sh`.
+
+Workspace indicator validation: from `desktop/`, `npx vitest run src/components/InfoButton.test.ts
+src/features/collaboration/CollaborationControls.test.ts src/features/collaboration/codeContextModel.test.ts
+src/features/collaboration/matchVersionModel.test.ts src/features/collaboration/MatchVersionFlow.test.ts`.
+After rebuilding, verify the icon and full hover popover beside the people in the title bar and
+in narrow, expanded and detached discussions; matching remains available in the main window.
+
+Self-join and failed-join recovery validation: `./scripts/test-core.sh -p peer-spec-core --lib
+collaboration::replica::join`; from `desktop/`, `npx vitest run
+src/features/collaboration/JoinDialog.test.ts src/features/collaboration/collaborationModel.test.ts`.
+After rebuilding, verify your shared specification is absent from nearby lists and its own invite
+link reports the refusal without a waiting chip or join request.

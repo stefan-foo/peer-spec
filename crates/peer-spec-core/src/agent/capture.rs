@@ -47,7 +47,9 @@ struct CapturedMessage {
     actor: String,
     body: String,
     /// The version's person: its author, or for an agent message the person whose agent wrote it.
-    author: CapturedPerson,
+    /// Captures before SPEC-020 did not record this identity; absence never implies the owner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    author: Option<CapturedPerson>,
 }
 
 impl CapturedMessage {
@@ -99,16 +101,23 @@ fn agent_name(owner: &CapturedPerson) -> String {
 
 /// Who wrote `message` as the agent reads it.
 fn author_name(owner_name: Option<&str>, message: &CapturedMessage) -> String {
+    let Some(author) = &message.author else {
+        return if message.is_human() {
+            "a person (identity not recorded)".into()
+        } else {
+            "an agent (owner not recorded)".into()
+        };
+    };
     if message.is_human() {
-        person_name(owner_name, &message.author)
+        person_name(owner_name, author)
     } else {
-        agent_name(&message.author)
+        agent_name(author)
     }
 }
 
 /// The turn context's people line (SPEC-020 REQ-132.2): who `trigger` is from, whose agent it
 /// addressed (`addressed_to`; `None`: the discussion) and who wrote in `messages`, in the order of
-/// their first message.
+/// their first message. Older captures without identities do not identify any present person.
 fn turn_people(
     owner_name: Option<&str>,
     addressed_to: Option<&CapturedPerson>,
@@ -119,7 +128,7 @@ fn turn_people(
     for author in messages
         .iter()
         .filter(|message| message.is_human())
-        .map(|message| &message.author)
+        .filter_map(|message| message.author.as_ref())
     {
         if !present.contains(&author) {
             present.push(author);
@@ -691,7 +700,7 @@ fn capture_messages(
             version: row.get(1)?,
             actor: row.get(2)?,
             body: row.get(3)?,
-            author: CapturedPerson::from_row(row, 4)?,
+            author: Some(CapturedPerson::from_row(row, 4)?),
         })
     })? {
         let item = item?;
@@ -2547,6 +2556,30 @@ Later.
         assert_eq!(legacy.turn_prompt().unwrap(), selected.body);
     }
 
+    #[test]
+    fn legacy_message_authorship_stays_unrecorded() {
+        for (actor, label) in [
+            ("local-human", "a person (identity not recorded)"),
+            ("codex:model", "an agent (owner not recorded)"),
+        ] {
+            let recorded = serde_json::json!({
+                "id": "historical-message", "version": 1, "actor": actor, "body": "retained text"
+            });
+            let message: CapturedMessage = serde_json::from_value(recorded.clone()).unwrap();
+            assert!(message.author.is_none());
+            assert_eq!(author_name(Some("Alex"), &message), label);
+            assert_eq!(serde_json::to_value(&message).unwrap(), recorded);
+            let people = turn_people(Some("Alex"), None, &message, &[message.clone()]);
+            assert!(
+                people.present.is_empty(),
+                "unknown identity is never counted as the owner"
+            );
+            let mut malformed = recorded;
+            malformed["author"] = serde_json::json!({"kind": "invalid"});
+            assert!(serde_json::from_value::<CapturedMessage>(malformed).is_err());
+        }
+    }
+
     /// SPEC-020 REQ-132.2: the agent reads who wrote the message and to whom, and who wrote in the
     /// discussion; its own user is named as such, and its own earlier replies are its own.
     #[test]
@@ -2556,7 +2589,7 @@ Later.
             version: 1,
             actor: actor.into(),
             body: String::new(),
-            author,
+            author: Some(author),
         };
         let anna = CapturedPerson::Other {
             name: "Anna".into(),

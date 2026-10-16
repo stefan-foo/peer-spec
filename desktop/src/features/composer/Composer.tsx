@@ -458,7 +458,7 @@ export function Composer({
             to={snapshot.to}
             name={toName}
             choices={choices}
-            tint={tint}
+            tint={audience === "Shared" ? tint : null}
             answerOnly={snapshot.answerOnly}
             disabled={modeLocked}
             onChoose={(to) => {

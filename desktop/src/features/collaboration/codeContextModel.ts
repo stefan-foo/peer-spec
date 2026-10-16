@@ -8,7 +8,7 @@ import type { CodeContextStatus, CommitDistance, LocalCode, PersonContext } from
 
 /** Why a different checkout matters, behind the warning's info icon. */
 export const codeContextExplanation =
-  "Each person's agents read the code in their own checkout. When the commits differ, or someone has uncommitted code changes, the agents answer from different code. Nothing is blocked: check out the same commit to align. Changes to the specification files never count.";
+  "Each person's agents read their own workspace. When the commits differ, or someone has uncommitted workspace changes, the agents answer from different workspaces. Nothing is blocked: check out the same commit to align. Changes to the specification files never count.";
 
 /** Where a person's checkout is: "feature/x @abc1234", or "a detached HEAD @abc1234". */
 export function codeLocation(person: PersonContext): string | null {
@@ -21,22 +21,22 @@ function diverges(person: PersonContext): boolean {
   return person.state === "DifferentCommit" || person.state === "UncommittedCode";
 }
 
-/** "Ana is on feature/x @abc1234", "you are on main @def5678 with uncommitted code changes". */
+/** "Ana is on feature/x @abc1234", "you are on main @def5678 with uncommitted workspace changes". */
 function describe(person: PersonContext): string {
   const subject = person.is_self ? "you" : person.person;
   const location = codeLocation(person);
-  const changes = person.outside_spec_changes ? " with uncommitted code changes" : "";
+  const changes = person.outside_spec_changes ? " with uncommitted workspace changes" : "";
   if (location === null) {
     return person.outside_spec_changes
-      ? `${subject} ${person.is_self ? "have" : "has"} uncommitted code changes`
-      : `${subject} ${person.is_self ? "have" : "has"} no code context`;
+      ? `${subject} ${person.is_self ? "have" : "has"} uncommitted workspace changes`
+      : `${subject} ${person.is_self ? "have" : "has"} no workspace context`;
   }
   return `${subject} ${person.is_self ? "are" : "is"} on ${location}${changes}`;
 }
 
 /**
  * The warning shown when people's code differs, for example
- * "Different code: Ana is on feature/x @abc1234 · you are on main @def5678"; `null` when aligned.
+ * "Different workspaces: Ana is on feature/x @abc1234 · you are on main @def5678"; `null` when aligned.
  * It names everyone who differs, then the host they differ from, and the person themselves last.
  */
 export function divergenceText(context: CodeContextStatus): string | null {
@@ -46,12 +46,12 @@ export function divergenceText(context: CodeContextStatus): string | null {
   const host = others.find((person) => person.is_host);
   if (diverges(context.you) && host !== undefined && !named.includes(host)) named.push(host);
   const parts = [...named.map(describe), describe(context.you)];
-  return `Different code: ${parts.join(" · ")}`;
+  return `Different workspaces: ${parts.join(" · ")}`;
 }
 
-/** The code part of a person's avatar tooltip: "feature/x @abc1234 · uncommitted code changes". */
+/** The code part of a person's avatar tooltip: "feature/x @abc1234 · uncommitted workspace changes". */
 export function codeNote(person: PersonContext): string | null {
-  const parts = [codeLocation(person), person.outside_spec_changes ? "uncommitted code changes" : null];
+  const parts = [codeLocation(person), person.outside_spec_changes ? "uncommitted workspace changes" : null];
   const shown = parts.filter((part): part is string => part !== null);
   return shown.length === 0 ? null : shown.join(" · ");
 }
@@ -69,8 +69,8 @@ function differentCommit(distance: CommitDistance | null): string {
 
 /**
  * The code part of a person's row, without the commit hash (the tooltip has it): the branch, how the
- * commit compares with the host's, and uncommitted code changes. "feature/x · 2 commits ahead",
- * "feature/x · different commit" (not counted), "main · same as host", "main · uncommitted code
+ * commit compares with the host's, and uncommitted workspace changes. "feature/x · 2 commits ahead",
+ * "feature/x · different commit" (not counted), "main · same as host", "main · uncommitted workspace
  * changes"; the host's own row has no comparison.
  */
 export function codeSummary(person: PersonContext): string | null {
@@ -85,7 +85,7 @@ export function codeSummary(person: PersonContext): string | null {
   const parts = [
     person.head_short === null ? null : (person.branch ?? "a detached HEAD"),
     comparison,
-    person.outside_spec_changes ? "uncommitted code changes" : null,
+    person.outside_spec_changes ? "uncommitted workspace changes" : null,
   ];
   return parts.filter((part): part is string => part !== null).join(" · ");
 }

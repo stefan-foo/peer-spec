@@ -676,8 +676,8 @@
     root.querySelectorAll(":scope > .discussion-transcript > article.discussion-message").forEach(message => {
       const work = message.querySelector(":scope > .discussion-bubble > .discussion-message-body > .discussion-work");
       if (!work) return;
-      // A turn that has reported no step yet has nothing to open.
-      if (!work.querySelector(":scope > .discussion-work-steps > li")) return;
+      // Before either a reported step or an interim response arrives, there is nothing to open.
+      if (!work.querySelector(":scope > .discussion-work-steps > li, :scope > .discussion-work-interim")) return;
       const toggle = work.querySelector(":scope > .discussion-work-summary > .discussion-work-toggle")
         ?? message.querySelector(":scope > .discussion-bubble > header > .discussion-work-toggle");
       if (!toggle) return;
@@ -756,6 +756,8 @@
 
   function revealMessageTime(message) {
     if (message.parentElement?.parentElement !== documentRoot) return;
+    // A running own/peer turn has no posted message identity or recorded message time yet.
+    if (message.id === "") return;
     revealedMessageID = message.id;
     refreshMessageTime(message);
   }

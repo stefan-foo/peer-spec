@@ -236,4 +236,5 @@ pub const COMMANDS: &[&str] = &[
     "recovery_blockers",
     "resolve_source_operation",
     "discard_creation",
+    "write_clipboard_text",
 ];

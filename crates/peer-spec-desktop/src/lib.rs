@@ -108,6 +108,7 @@ pub fn run() {
         .manage(exit_deadline::ExitDeadline::default())
         .manage(commands::changes::ChangeFeeds::default())
         .invoke_handler(tauri::generate_handler![
+            commands::clipboard::write_clipboard_text,
             commands::app::app_info,
             commands::collaboration::collaboration_state,
             commands::collaboration::set_collaboration_enabled,

@@ -9,7 +9,7 @@ use super::outbox::Follower;
 use super::runtime::{Live, LiveStatus, PresenceIdentities};
 use super::sink::Sink;
 use crate::collaboration::activity;
-use crate::collaboration::discovery::{Browser, InterfacePolicy, JoinModeHint};
+use crate::collaboration::discovery::{Browser, DiscoveredSession, InterfacePolicy, JoinModeHint};
 use crate::collaboration::enrollment::{DenyReason, DisplayName};
 use crate::collaboration::guest::{self, JoinError, JoinRequest, JoinTimings, ReplicaLink};
 use crate::collaboration::identity::{DeviceIdentity, KeyPin};
@@ -515,6 +515,53 @@ fn stop_unregistered(workbench: &Workbench, session: WireUuid) -> Result<(), Wor
     Ok(())
 }
 
+/// Retained host sessions belong to this installation even while paused or ended. The session's
+/// unique index makes this check independent of display names and network endpoint hints.
+fn is_owned_share(
+    connection: &rusqlite::Connection,
+    session: WireUuid,
+) -> Result<bool, WorkbenchError> {
+    connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM shares WHERE session=?1)",
+            [session.to_string()],
+            |row| row.get(0),
+        )
+        .map_err(Into::into)
+}
+
+/// Lists only other installations' shares for every nearby entry point, including Home and menus.
+fn joinable_nearby_shares(
+    connection: &rusqlite::Connection,
+    sessions: Vec<DiscoveredSession>,
+) -> Result<Vec<NearbyShare>, WorkbenchError> {
+    let mut shares = Vec::new();
+    for listing in sessions {
+        if is_owned_share(connection, listing.session_id)? {
+            continue;
+        }
+        let known_host = connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM known_hosts WHERE last_session_id=?1)",
+            [listing.session_id.to_string()],
+            |row| row.get(0),
+        )?;
+        shares.push(NearbyShare {
+            session: listing.session_id.to_string(),
+            title: listing.label.as_str().to_owned(),
+            host_name: listing.host.as_str().to_owned(),
+            join_mode: match listing.join_mode_hint {
+                JoinModeHint::Secured => NearbyJoinMode::Secured,
+                JoinModeHint::Open => NearbyJoinMode::Open,
+            },
+            known_host,
+        });
+    }
+    Ok(shares)
+}
+
+const OWN_SHARE_MESSAGE: &str =
+    "You already host this specification. Open your local specification instead of joining it.";
+
 impl Workbench {
     /// Starts looking for nearby shared specifications while the Join sheet is open. Requires
     /// Collaboration; starting again while it runs does nothing.
@@ -530,7 +577,7 @@ impl Workbench {
         Ok(())
     }
 
-    /// The listings found so far; empty when the nearby search is not running.
+    /// Other installations' listings found so far; empty when the nearby search is not running.
     pub fn nearby_shares(&self) -> Result<Vec<NearbyShare>, WorkbenchError> {
         let sessions = {
             let mut nearby = recover_lock(&self.core.replicas().nearby);
@@ -543,26 +590,7 @@ impl Workbench {
                 .map_err(|error| WorkbenchError::Unavailable(error.to_string()))?
         };
         let reads = self.core.reads()?;
-        sessions
-            .into_iter()
-            .map(|listing| {
-                let known_host: bool = reads.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM known_hosts WHERE last_session_id=?1)",
-                    [listing.session_id.to_string()],
-                    |row| row.get(0),
-                )?;
-                Ok(NearbyShare {
-                    session: listing.session_id.to_string(),
-                    title: listing.label.as_str().to_owned(),
-                    host_name: listing.host.as_str().to_owned(),
-                    join_mode: match listing.join_mode_hint {
-                        JoinModeHint::Secured => NearbyJoinMode::Secured,
-                        JoinModeHint::Open => NearbyJoinMode::Open,
-                    },
-                    known_host,
-                })
-            })
-            .collect()
+        joinable_nearby_shares(&reads, sessions)
     }
 
     /// Ends the nearby search (the Join sheet closed).
@@ -578,7 +606,8 @@ impl Workbench {
 
     /// Starts joining a shared specification on its own thread and returns at once; follow it
     /// with [`Self::join_status`]. `display_name` is the name the host sees. A nearby target must
-    /// be a current listing; an invitation must decode and be unexpired.
+    /// be a current listing; an invitation must decode and be unexpired. This installation's
+    /// own session or host key is refused before a join thread or network connection starts.
     pub fn begin_join(
         &self,
         target: JoinTarget,
@@ -601,11 +630,21 @@ impl Workbench {
                 invitation.check_unexpired(now).map_err(|_| {
                     WorkbenchError::Conflict("This invitation link has expired.".into())
                 })?;
+                if is_owned_share(&*self.core.reads()?, invitation.session)?
+                    || self
+                        .own_key_pin()?
+                        .is_some_and(|pin| pin == invitation.host.to_string())
+                {
+                    return Err(WorkbenchError::Conflict(OWN_SHARE_MESSAGE.into()));
+                }
                 guest::JoinTarget::Invitation(invitation)
             }
             JoinTarget::Nearby { session } => {
                 let session = WireUuid::parse(&session)
                     .map_err(|_| WorkbenchError::InvalidInput("Unknown nearby share.".into()))?;
+                if is_owned_share(&*self.core.reads()?, session)? {
+                    return Err(WorkbenchError::Conflict(OWN_SHARE_MESSAGE.into()));
+                }
                 let listing = {
                     let nearby = recover_lock(&self.core.replicas().nearby);
                     let browser = nearby.as_ref().ok_or_else(|| {
@@ -691,6 +730,165 @@ pub(super) fn reconnect(workbench: &Workbench, target: LinkTarget) -> Result<(),
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::collaboration::discovery::{DisplayIdentity, SessionLabel};
+    use crate::collaboration::invitation::{EndpointHint, InvitationBook};
+
+    /// A real store with a retained host session; no listener or nearby browse is started.
+    struct Fixture {
+        root: std::path::PathBuf,
+        app: Option<Workbench>,
+        session: WireUuid,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            let root = crate::test_support::non_repository_temp_dir()
+                .join(format!("peer-self-join-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(root.join("spec")).unwrap();
+            std::fs::write(root.join("spec/README.md"), "# Plan\n").unwrap();
+            let app = Workbench::new(root.join("state").to_str().unwrap()).unwrap();
+            let specification = app
+                .open_specification(root.join("spec").to_str().unwrap())
+                .unwrap();
+            app.set_collaboration_enabled(true).unwrap();
+            let session = WireUuid(uuid::Uuid::new_v4());
+            app.core.writer().unwrap().store.connection.execute(
+                "INSERT INTO shares(specification_id,session,epoch,general_access,auto_apply,join_mode,enrollment_port,data_port,started_at_ms,state,disclosed_after_ordinal)
+                 VALUES(?1,?2,?3,'nearby',0,'secured',47000,47001,0,'paused',0)",
+                rusqlite::params![specification.id, session.to_string(), uuid::Uuid::new_v4().to_string()],
+            ).unwrap();
+            Self {
+                root,
+                app: Some(app),
+                session,
+            }
+        }
+
+        fn app(&self) -> &Workbench {
+            self.app.as_ref().unwrap()
+        }
+
+        fn invitation(&self, session: WireUuid, host: KeyPin) -> Invitation {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis() as u64;
+            InvitationBook::new()
+                .unwrap()
+                .issue(
+                    session,
+                    WireUuid(uuid::Uuid::new_v4()),
+                    JoinMode::Secured,
+                    host,
+                    vec![EndpointHint::new("127.0.0.1:47000".parse().unwrap()).unwrap()],
+                    now,
+                )
+                .unwrap()
+        }
+
+        fn assert_no_join_side_effects(&self) {
+            assert!(recover_lock(&self.app().core.replicas().joins).is_empty());
+            let reads = self.app().core.reads().unwrap();
+            for table in ["known_hosts", "share_members", "replica_bindings"] {
+                let count: i64 = reads
+                    .query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
+                        row.get(0)
+                    })
+                    .unwrap();
+                assert_eq!(count, 0, "self-joining changed {table}");
+            }
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            if let Some(app) = self.app.take() {
+                let _ = app.close();
+            }
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    fn listing(session_id: WireUuid) -> DiscoveredSession {
+        DiscoveredSession {
+            instance: format!("{session_id}"),
+            label: SessionLabel::sanitize("Plan").unwrap(),
+            session_id,
+            host: DisplayIdentity::sanitize("Alex").unwrap(),
+            protocol_major: crate::collaboration::protocol::hello::PROTOCOL_MAJOR,
+            join_mode_hint: JoinModeHint::Secured,
+            endpoints: vec!["127.0.0.1:47000".parse().unwrap()],
+        }
+    }
+
+    #[test]
+    fn nearby_choices_exclude_own_active_paused_and_ended_sessions_but_keep_namesakes() {
+        let fixture = Fixture::new();
+        let foreign = WireUuid(uuid::Uuid::new_v4());
+        for state in ["active", "paused", "ended"] {
+            fixture
+                .app()
+                .core
+                .writer()
+                .unwrap()
+                .store
+                .connection
+                .execute("UPDATE shares SET state=?1", [state])
+                .unwrap();
+            let reads = fixture.app().core.reads().unwrap();
+            let choices =
+                joinable_nearby_shares(&reads, vec![listing(fixture.session), listing(foreign)])
+                    .unwrap();
+            assert_eq!(choices.len(), 1);
+            assert_eq!(choices[0].session, foreign.to_string());
+            assert_eq!(choices[0].title, "Plan");
+            assert_eq!(choices[0].host_name, "Alex");
+            assert!(!choices[0].known_host);
+        }
+    }
+
+    #[test]
+    fn own_nearby_and_invitation_targets_are_refused_before_starting_a_join() {
+        let fixture = Fixture::new();
+        let invitation = fixture.invitation(fixture.session, DeviceIdentity::ephemeral().pin());
+        for target in [
+            JoinTarget::Nearby {
+                session: fixture.session.to_string(),
+            },
+            JoinTarget::Invitation {
+                link: invitation.encode(),
+            },
+        ] {
+            let error = fixture
+                .app()
+                .begin_join(target, "Alex".into())
+                .unwrap_err();
+            assert!(
+                matches!(error, WorkbenchError::Conflict(ref message) if message == OWN_SHARE_MESSAGE)
+            );
+            fixture.assert_no_join_side_effects();
+        }
+    }
+
+    #[test]
+    fn own_host_key_is_refused_even_when_the_invitation_names_another_session() {
+        let fixture = Fixture::new();
+        let identity = DeviceIdentity::load_or_create(fixture.app().data_directory()).unwrap();
+        let invitation = fixture.invitation(WireUuid(uuid::Uuid::new_v4()), identity.pin());
+        let error = fixture
+            .app()
+            .begin_join(
+                JoinTarget::Invitation {
+                    link: invitation.encode(),
+                },
+                "Alex".into(),
+            )
+            .unwrap_err();
+        assert!(
+            matches!(error, WorkbenchError::Conflict(ref message) if message == OWN_SHARE_MESSAGE)
+        );
+        fixture.assert_no_join_side_effects();
+    }
 
     fn slot(
         joins: &mut HashMap<String, Arc<JoinSlot>>,

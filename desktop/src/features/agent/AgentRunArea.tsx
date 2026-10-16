@@ -102,7 +102,7 @@ export function AgentRunArea({
             }
           </RunInput>
           <WorkspaceResult run={shown} />
-          {shown.provisional_text !== "" && shown.status !== "Completed" && (
+          {!active && shown.provisional_text !== "" && shown.status !== "Completed" && (
             <ProvisionalText text={shown.provisional_text} />
           )}
           <RunFailure run={shown} />

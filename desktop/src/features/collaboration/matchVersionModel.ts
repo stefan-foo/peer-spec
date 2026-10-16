@@ -135,8 +135,8 @@ const commitUnchecked = "Checking their commit…";
 const detachedMissing = "Their commit isn't on a branch in your repository. Ask them to push it to a branch";
 const noRemote = "Their commit isn't in your repository, which has no remote";
 const notPushed = "Their branch may not be pushed yet";
-const codeChanges =
-  "You have uncommitted code changes. Commit or stash them, or open their version in a new worktree";
+const workspaceChanges =
+  "You have uncommitted workspace changes. Commit or stash them, or open their version in a new worktree";
 const agentWorking = "An agent is working in your checkout";
 const hostSwitch = "Everyone in the shared specification will see it on the new branch";
 
@@ -179,7 +179,7 @@ function worktreeFor(
 /**
  * The ways onto `person`'s version with this device's own code as `you` and `local` describe it,
  * and the default one. A worktree already on their version comes first. On a guest, a checkout with
- * no uncommitted code changes and no agent at work switches (or moves its branch forward) by
+ * no uncommitted workspace changes and no agent at work switches (or moves its branch forward) by
  * default; uncommitted changes inside the specification folders never prevent it, since the flow
  * checks what they would do first. Otherwise, and always on the host (whose branch is everyone's
  * shared specification), a new worktree is the default, which never touches the current checkout.
@@ -206,7 +206,7 @@ export function matchPlan(person: PersonContext, you: PersonContext, local: Loca
       title: existing.moveForward ? (reach ?? caution) : null,
     });
   }
-  const inPlace = you.outside_spec_changes ? codeChanges : ready.agent_running ? agentWorking : null;
+  const inPlace = you.outside_spec_changes ? workspaceChanges : ready.agent_running ? agentWorking : null;
   const inPlaceCaution = you.is_host ? hostSwitch : caution;
   if (person.branch !== null && you.branch === person.branch) {
     if (you.head !== person.head) {
@@ -378,7 +378,7 @@ export function switchStep(source: CommitSource, snapshot: RepositorySnapshot, b
  */
 export function carryStop(carry: SwitchCarry): string | null {
   if (carry.outside_changes) {
-    return "You have uncommitted code changes. Commit or stash them first, or open their version in a new worktree.";
+    return "You have uncommitted workspace changes. Commit or stash them first, or open their version in a new worktree.";
   }
   const [first, ...rest] = carry.conflicting;
   if (first === undefined) return null;

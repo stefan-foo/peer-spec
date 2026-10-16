@@ -50,8 +50,8 @@ const article = (inner: string) =>
   `<article class="discussion-message is-agent"><div class="discussion-bubble">${inner}</div></article>`;
 const running = (clock: string) =>
   article(
-    `<header><strong>Agent</strong></header><div class="discussion-message-body"><div class="discussion-work is-running" id="work-r1">` +
-      `<p class="discussion-work-summary"><span class="discussion-work-toggle">Cooking… ${clock}</span></p>${steps}</div></div>`,
+    `<header><strong>Agent</strong><span class="discussion-message-meta discussion-work-toggle">Cooking… ${clock}</span></header>` +
+      `<div class="discussion-message-body"><div class="discussion-work is-running" id="work-r1">${steps}</div></div>`,
   );
 const settled = article(
   `<header><strong>Agent</strong><span class="discussion-message-meta discussion-work-toggle">gpt · 1m 12s</span></header>` +
@@ -83,6 +83,50 @@ describe("an agent's work toggle", () => {
     toggle()?.click();
     await rendererWindow.peerSpecRender(transcript(settled), "discussion-2", {}, false);
     expect(toggle()?.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("folds a streamed interim response with the header disclosure even before steps arrive", async () => {
+    const markup = running("").replace(
+      steps,
+      '<ol class="discussion-work-steps"></ol><p class="discussion-work-interim">Inspecting the workspace.</p>',
+    );
+    await rendererWindow.peerSpecRender(transcript(markup), "interim-1", {});
+    expect(toggle()?.closest("header")).not.toBeNull();
+    expect(toggle()?.getAttribute("aria-expanded")).toBe("false");
+    expect(work()?.querySelector(".discussion-work-interim")?.textContent).toBe("Inspecting the workspace.");
+    toggle()?.click();
+    expect(work()?.classList.contains("is-expanded")).toBe(true);
+    await rendererWindow.peerSpecRender(
+      transcript(markup.replace("workspace.", "workspace. Reading files.")),
+      "interim-2",
+      {},
+      true,
+    );
+    expect(toggle()?.getAttribute("aria-expanded")).toBe("true");
+    toggle()?.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+    expect(work()?.classList.contains("is-expanded")).toBe(false);
+  });
+
+  it("does not treat hovering or focusing an unposted own or peer turn as a posted message", async () => {
+    const root = document.getElementById("document");
+    if (root === null) throw new Error("Missing document root");
+    // WebKit refuses a trailing #; happy-dom can accept it, so check that none is constructed.
+    const selectors = vi.spyOn(root, "querySelector");
+    try {
+      for (const name of ["Agent", "Ana's agent"]) {
+        const markup = transcript(running("").replace("<strong>Agent</strong>", `<strong>${name}</strong>`));
+        await rendererWindow.peerSpecRender(markup, "hover-1", {});
+        const message = root.querySelector("article");
+        message?.dispatchEvent(new Event("pointerenter"));
+        message
+          ?.querySelector(".discussion-work-toggle")
+          ?.dispatchEvent(new Event("focusin", { bubbles: true }));
+        await expect(rendererWindow.peerSpecRender(markup, "hover-2", {}, true)).resolves.toBeDefined();
+      }
+      expect(selectors.mock.calls.some(([selector]) => selector.endsWith("#"))).toBe(false);
+    } finally {
+      selectors.mockRestore();
+    }
   });
 
   it("ticks the running clock from its start without another render", async () => {
