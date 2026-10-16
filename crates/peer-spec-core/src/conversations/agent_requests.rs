@@ -229,6 +229,24 @@ pub enum AgentRequestState {
     Unfinished,
 }
 
+/// The card a request shows under it for the reader on this device (SPEC-020 D6, REQ-130.1). The
+/// owner of the agent decides; everyone else sees where the request stands. The answer itself
+/// follows in the transcript.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum AgentRequestCard {
+    /// The reader owns the agent: Decline and Approve.
+    Decide,
+    /// It waits for the owner's approval.
+    Waiting,
+    /// The owner approved it and their agent cooks on it; no answer yet.
+    Cooking,
+    Declined,
+    /// The owner approved it, but the run ended without an answer.
+    Unfinished,
+}
+
 /// A message's request to, or steer of, another person's agent (REQ-115.3, .7).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(Deserialize))]
@@ -237,34 +255,73 @@ pub struct MessageAgentRequest {
     /// Whose agent: `is_self` when it is this device's agent.
     pub agent_owner: PersonRef,
     pub state: AgentRequestState,
+    /// The card this reader sees under the request; `None` when it shows none: a steer, an
+    /// answered request, the owner's own approved or unfinished request (their agent shows its
+    /// own line) or a request the owner wrote to their own agent.
+    pub card: Option<AgentRequestCard>,
+}
+
+impl MessageAgentRequest {
+    /// The request of a human message by `person` in `state`; `answered` says whether an agent
+    /// answer replies to it.
+    fn new(
+        agent_owner: PersonRef,
+        state: AgentRequestState,
+        person: &PersonRef,
+        answered: bool,
+    ) -> Self {
+        let owns = agent_owner.is_self;
+        let card = match state {
+            AgentRequestState::Waiting if !owns => Some(AgentRequestCard::Waiting),
+            AgentRequestState::Waiting => (!person.is_self).then_some(AgentRequestCard::Decide),
+            AgentRequestState::Approved => {
+                (!owns && !answered).then_some(AgentRequestCard::Cooking)
+            }
+            AgentRequestState::Declined => Some(AgentRequestCard::Declined),
+            AgentRequestState::Unfinished => (!owns).then_some(AgentRequestCard::Unfinished),
+            AgentRequestState::Steered => None,
+        };
+        Self {
+            agent_owner,
+            state,
+            card,
+        }
+    }
 }
 
 /// Maps the request of a message row: `addressed_owner` and `person` are the message's addressed
 /// owner and author (as read), followed by `o.outcome` and the outcome owner's `people` columns
-/// `id, label, is_self, pin` at `first`.
+/// `id, label, is_self, pin` at `first`. `written` says whether a person wrote the message (an
+/// agent's message has no card) and `answered` whether an agent answer replies to it.
 pub(super) fn request(
     row: &rusqlite::Row<'_>,
     first: usize,
     addressed_owner: Option<&PersonRef>,
     person: &PersonRef,
+    written: bool,
+    answered: bool,
 ) -> rusqlite::Result<Option<MessageAgentRequest>> {
+    let request = |owner, state| {
+        let mut request = MessageAgentRequest::new(owner, state, person, answered);
+        if !written {
+            request.card = None;
+        }
+        request
+    };
     if let Some(outcome) = row.get::<_, Option<AgentRequestOutcome>>(first)? {
-        return Ok(Some(MessageAgentRequest {
-            agent_owner: crate::people::person_ref(row, first + 1)?,
-            state: match outcome {
+        return Ok(Some(request(
+            crate::people::person_ref(row, first + 1)?,
+            match outcome {
                 AgentRequestOutcome::Approved => AgentRequestState::Approved,
                 AgentRequestOutcome::Declined => AgentRequestState::Declined,
                 AgentRequestOutcome::Steered => AgentRequestState::Steered,
                 AgentRequestOutcome::Unfinished => AgentRequestState::Unfinished,
             },
-        }));
+        )));
     }
     Ok(addressed_owner
         .filter(|owner| owner.id != person.id)
-        .map(|owner| MessageAgentRequest {
-            agent_owner: owner.clone(),
-            state: AgentRequestState::Waiting,
-        }))
+        .map(|owner| request(owner.clone(), AgentRequestState::Waiting)))
 }
 
 /// SQL predicate on a discussion `c`: a request for this device's agent waits for its owner (a
@@ -374,18 +431,6 @@ pub(crate) fn record_unfinished(
     Ok(changed == 1)
 }
 
-/// Whether the request `message_id` is recorded as unfinished.
-pub(crate) fn is_unfinished(
-    connection: &Connection,
-    message_id: &str,
-) -> Result<bool, WorkbenchError> {
-    Ok(connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM message_agent_outcomes WHERE message_id=?1 AND outcome='unfinished')",
-        [message_id],
-        |row| row.get(0),
-    )?)
-}
-
 /// Whether `owner` may record `outcome` of `message_id` (a host checking a member's report): the
 /// message is a human message by someone else without another owner's outcome, and an approval,
 /// decline or unfinished run answers a request for `owner`'s own agent. A steer may carry any such message.
@@ -422,9 +467,7 @@ pub(crate) fn may_record_outcome(
         && match outcome {
             AgentRequestOutcome::Approved
             | AgentRequestOutcome::Declined
-            | AgentRequestOutcome::Unfinished => {
-                addressed.as_deref() == Some(owner)
-            }
+            | AgentRequestOutcome::Unfinished => addressed.as_deref() == Some(owner),
             AgentRequestOutcome::Steered => true,
         })
 }

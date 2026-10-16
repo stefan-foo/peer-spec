@@ -10,6 +10,15 @@ fn id() -> String {
     uuid::Uuid::new_v4().to_string()
 }
 
+/// Whether the request `message_id` is recorded as unfinished.
+fn is_unfinished(connection: &Connection, message_id: &str) -> Result<bool, WorkbenchError> {
+    Ok(connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM message_agent_outcomes WHERE message_id=?1 AND outcome='unfinished')",
+        [message_id],
+        |row| row.get(0),
+    )?)
+}
+
 fn person(app: &Workbench, pin: u8, label: &str) -> PersonId {
     let state = app.writer().unwrap();
     crate::people::upsert_remote(&state.store.connection, &KeyPin::from([pin; 32]), label).unwrap()
@@ -201,4 +210,54 @@ fn the_policy_defaults_to_ask_each_time_and_a_person_override_applies_everywhere
         app.set_agent_talk_override(&KeyPin::from([9; 32]).to_string(), None),
         Err(WorkbenchError::NotFound(_))
     ));
+}
+
+/// SPEC-020 D6, REQ-130.1: the owner decides a request; everyone else sees that it waits, that the
+/// owner's agent cooks until the answer arrives, that it was declined or did not finish. The owner
+/// sees their own agent's line instead of a card once approved, and a steer or an agent's message
+/// has no card.
+#[test]
+fn each_reader_sees_the_card_of_a_request() {
+    let person = |id: &str, is_self: bool| PersonRef {
+        id: id.into(),
+        label: if is_self { String::new() } else { id.into() },
+        is_self,
+        pin: (!is_self).then(|| "b".repeat(64)),
+    };
+    let (me, jana, mina) = (
+        person("self", true),
+        person("jana", false),
+        person("mina", false),
+    );
+    let card = |owner: &PersonRef, state, author: &PersonRef, answered| {
+        MessageAgentRequest::new(owner.clone(), state, author, answered).card
+    };
+    use AgentRequestCard as Card;
+    use AgentRequestState as State;
+    assert_eq!(card(&me, State::Waiting, &mina, false), Some(Card::Decide));
+    assert_eq!(card(&jana, State::Waiting, &me, false), Some(Card::Waiting));
+    assert_eq!(
+        card(&mina, State::Waiting, &jana, false),
+        Some(Card::Waiting)
+    );
+    assert_eq!(
+        card(&jana, State::Approved, &me, false),
+        Some(Card::Cooking)
+    );
+    assert_eq!(card(&jana, State::Approved, &me, true), None, "answered");
+    assert_eq!(
+        card(&me, State::Approved, &mina, false),
+        None,
+        "own agent's line"
+    );
+    assert_eq!(
+        card(&jana, State::Unfinished, &mina, false),
+        Some(Card::Unfinished)
+    );
+    assert_eq!(card(&me, State::Unfinished, &mina, false), None);
+    assert_eq!(
+        card(&me, State::Declined, &mina, false),
+        Some(Card::Declined)
+    );
+    assert_eq!(card(&me, State::Steered, &jana, false), None);
 }

@@ -27,6 +27,9 @@ pub(super) struct Capture {
     /// the private specification copy the provider works in and may write. `None` for a run
     /// without a workspace (a project discussion).
     pub workspace: Option<PathBuf>,
+    /// The digest of the repository instructions this turn gave, set once
+    /// [`Self::write_turn_context`] recorded them (`None` inside: it gave none).
+    sent_instructions: std::sync::OnceLock<Option<String>>,
 }
 /// Digest and filesystem identity describe inspected bytes, not the truth of an agent answer.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -76,87 +79,59 @@ impl CapturedPerson {
     }
 }
 
-/// Who a turn is from and to and who wrote in its discussion, frozen with the capture (SPEC-020
-/// REQ-132.2). The agent reads them as the turn context's first line.
-#[derive(Clone, Serialize, Deserialize)]
-struct TurnPeople {
-    /// The owner's collaboration name, absent until they choose one.
-    owner_name: Option<String>,
-    /// Whose agent the triggering message addressed; `None` when it addressed no agent.
-    addressed_to: Option<CapturedPerson>,
-    /// The people who wrote in the discussion, in the order of their first message.
-    present: Vec<CapturedPerson>,
+/// A person as the agent reads them: the owner as "your user", by name when they chose one
+/// (`owner_name`).
+fn person_name(owner_name: Option<&str>, person: &CapturedPerson) -> String {
+    match (person, owner_name) {
+        (CapturedPerson::Owner, Some(name)) => format!("{name} (your user)"),
+        (CapturedPerson::Owner, None) => "your user".into(),
+        (CapturedPerson::Other { name }, _) => name.clone(),
+    }
 }
 
-impl TurnPeople {
-    fn new(
-        owner_name: Option<String>,
-        addressed_to: Option<CapturedPerson>,
-        messages: &[CapturedMessage],
-    ) -> Self {
-        let mut people = Self {
-            owner_name,
-            addressed_to,
-            present: Vec::new(),
-        };
-        people.refresh(messages);
-        people
+/// An agent as the agent reads it: the owner's is "you".
+fn agent_name(owner: &CapturedPerson) -> String {
+    match owner {
+        CapturedPerson::Owner => "you".into(),
+        CapturedPerson::Other { name } => format!("{name}'s agent"),
     }
+}
 
-    /// Recomputes who wrote in the discussion from its captured `messages`.
-    fn refresh(&mut self, messages: &[CapturedMessage]) {
-        self.present.clear();
-        for author in messages
-            .iter()
-            .filter(|message| message.is_human())
-            .map(|message| &message.author)
-        {
-            if !self.present.contains(author) {
-                self.present.push(author.clone());
-            }
+/// Who wrote `message` as the agent reads it.
+fn author_name(owner_name: Option<&str>, message: &CapturedMessage) -> String {
+    if message.is_human() {
+        person_name(owner_name, &message.author)
+    } else {
+        agent_name(&message.author)
+    }
+}
+
+/// The turn context's people line (SPEC-020 REQ-132.2): who `trigger` is from, whose agent it
+/// addressed (`addressed_to`; `None`: the discussion) and who wrote in `messages`, in the order of
+/// their first message.
+fn turn_people(
+    owner_name: Option<&str>,
+    addressed_to: Option<&CapturedPerson>,
+    trigger: &CapturedMessage,
+    messages: &[CapturedMessage],
+) -> super::instructions::TurnPeople {
+    let mut present: Vec<&CapturedPerson> = Vec::new();
+    for author in messages
+        .iter()
+        .filter(|message| message.is_human())
+        .map(|message| &message.author)
+    {
+        if !present.contains(&author) {
+            present.push(author);
         }
     }
-
-    /// A person as the agent reads them: the owner as "your user", by name when they chose one.
-    fn name(&self, person: &CapturedPerson) -> String {
-        match (person, &self.owner_name) {
-            (CapturedPerson::Owner, Some(name)) => format!("{name} (your user)"),
-            (CapturedPerson::Owner, None) => "your user".into(),
-            (CapturedPerson::Other { name }, _) => name.clone(),
-        }
-    }
-
-    /// An agent as the agent reads it: the owner's is "you".
-    fn agent(&self, owner: &CapturedPerson) -> String {
-        match owner {
-            CapturedPerson::Owner => "you".into(),
-            CapturedPerson::Other { name } => format!("{name}'s agent"),
-        }
-    }
-
-    /// Who wrote `message` as the agent reads it.
-    fn author(&self, message: &CapturedMessage) -> String {
-        if message.is_human() {
-            self.name(&message.author)
-        } else {
-            self.agent(&message.author)
-        }
-    }
-
-    /// The turn context's people line for the triggering message `trigger`.
-    fn line(&self, trigger: &CapturedMessage) -> super::instructions::TurnPeople {
-        super::instructions::TurnPeople {
-            from: self.author(trigger),
-            to: self
-                .addressed_to
-                .as_ref()
-                .map_or_else(|| "the discussion".into(), |owner| self.agent(owner)),
-            present: self
-                .present
-                .iter()
-                .map(|person| self.name(person))
-                .collect(),
-        }
+    super::instructions::TurnPeople {
+        from: author_name(owner_name, trigger),
+        to: addressed_to.map_or_else(|| "the discussion".into(), agent_name),
+        present: present
+            .into_iter()
+            .map(|person| person_name(owner_name, person))
+            .collect(),
     }
 }
 
@@ -164,12 +139,10 @@ impl TurnPeople {
 const REPOSITORY_INSTRUCTIONS_FILE: &str = "repository-instructions.md";
 
 /// The repository instructions one turn gave its agent (SPEC-020 decision 3), recorded in that
-/// turn's `turn-context.json`. The next turn of the context compares `digest` with the current
-/// instructions to send them in full only when they changed.
+/// turn's `turn-context.json`. The context's continuity record keeps their digest, which the next
+/// turn compares to send them in full only when they changed.
 #[derive(Clone, Serialize, Deserialize)]
 struct SentRepositoryInstructions {
-    /// [`files::digest`] of the instruction text the context holds after this turn.
-    digest: String,
     /// The repository-relative files whose text the instructions hold.
     files: Vec<String>,
     delivery: InstructionDelivery,
@@ -257,8 +230,15 @@ pub(super) struct Manifest {
     /// (SPEC-016 DD-07, A7); `turn-context.json` carries it to the agent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     workspace: Option<WorkspaceContext>,
-    /// Who the triggering message is from and to and who wrote in the discussion.
-    people: TurnPeople,
+    /// The owner's collaboration name, frozen at admission; absent until they choose one.
+    owner_name: Option<String>,
+    /// Whose agent the triggering message addressed, frozen at admission; `None` when it
+    /// addressed no agent.
+    addressed_to: Option<CapturedPerson>,
+    /// Only in a turn's `turn-context.json`: who the triggering message is from and to and who
+    /// wrote in the discussion, worded from the whole capture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    people: Option<super::instructions::TurnPeople>,
     /// Only in a turn's `turn-context.json`: the repository instructions that turn gave its
     /// agent. `None` for a turn without a workspace or without instruction files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -506,7 +486,6 @@ impl FrozenInput {
             }
             messages.push(trigger);
         }
-        self.manifest.people.refresh(&messages);
         self.manifest.message_version = conversation.message_version;
         self.manifest.messages = messages;
         Ok(())
@@ -978,7 +957,6 @@ pub(super) fn freeze_prepared(
             |row| CapturedPerson::from_row(row, 0),
         )
         .optional()?;
-    let people = TurnPeople::new(owner_name, addressed_to, &messages);
     let template = match action.intent {
         AgentActionIntent::Answer | AgentActionIntent::PrepareWorkerRequest => &templates.ask,
         AgentActionIntent::RequestEdit => &templates.request_edit,
@@ -1078,7 +1056,9 @@ pub(super) fn freeze_prepared(
             skill_inputs: Vec::new(),
             references: Vec::new(),
             workspace: None,
-            people,
+            owner_name,
+            addressed_to,
+            people: None,
             repository_instructions: None,
         },
     })
@@ -1401,6 +1381,7 @@ pub(super) fn build(
         configuration: input.configuration,
         repository,
         workspace: working_directory,
+        sent_instructions: std::sync::OnceLock::new(),
     })
 }
 
@@ -1452,9 +1433,7 @@ impl Capture {
         &self,
         means: EditingMeans,
     ) -> Result<serde_json::Value, WorkbenchError> {
-        let captured: Manifest = serde_json::from_str(&self.manifest)?;
-        let manifest: Manifest =
-            serde_json::from_slice(&fs::read(self.directory.join("turn-context.json"))?)?;
+        let manifest = turn_context(&self.directory)?;
         let intent = manifest.action.intent;
         if intent == AgentActionIntent::RequestEdit
             && manifest.project.is_none()
@@ -1464,23 +1443,12 @@ impl Capture {
                 "This Request edit turn holds no agent workspace. Ask the agent again.".into(),
             ));
         }
-        // The triggering message is in the full capture; the turn context may leave it out as
-        // already sent.
-        let trigger = captured
-            .messages
-            .iter()
-            .find(|message| {
-                message.id == captured.action.trigger_message_id
-                    && message.version == captured.action.trigger_message_version
-            })
-            .ok_or_else(|| {
-                WorkbenchError::RecoveryRequired(
-                    "The capture lost its triggering message version.".into(),
-                )
-            })?;
+        let people = manifest.people.clone().ok_or_else(|| {
+            WorkbenchError::RecoveryRequired("The turn context names no people.".into())
+        })?;
         let mut context = serde_json::Map::new();
         let action = super::instructions::turn_context(&super::instructions::TurnFacts {
-            people: manifest.people.line(trigger),
+            people,
             intent,
             auto_accept: (manifest.specification_id.is_some()
                 && intent == AgentActionIntent::RequestEdit)
@@ -1556,37 +1524,10 @@ impl Capture {
                 serde_json::json!({"kind":"application", "value": lookup.instructions(&self.directory)}),
             );
         }
-        let background: Vec<_> = manifest
-            .messages
-            .iter()
-            .filter(|message| {
-                message.id != manifest.action.trigger_message_id
-                    || message.version != manifest.action.trigger_message_version
-            })
-            .map(|message| {
-                serde_json::json!({"from":manifest.people.author(message),"body":message.body})
-            })
-            .collect();
-        if !background.is_empty() {
+        for (name, value) in untrusted_entries(&manifest)? {
             context.insert(
-                "peerspec_discussion".into(),
-                serde_json::json!({
-                    "kind":"untrusted", "value":serde_json::to_string(&background)?
-                }),
-            );
-        }
-        if !manifest.references.is_empty() {
-            context.insert(
-                "peerspec_references".into(),
-                serde_json::json!({
-                    "kind":"untrusted", "value":serde_json::to_string(&manifest.references)?
-                }),
-            );
-        }
-        if let Some(evidence) = manifest.inline_evidence {
-            context.insert(
-                "peerspec_inline_source".into(),
-                serde_json::json!({"kind":"untrusted","value":evidence}),
+                name.into(),
+                serde_json::json!({"kind":"untrusted","value":value}),
             );
         }
         Ok(serde_json::Value::Object(context))
@@ -1603,44 +1544,79 @@ impl Capture {
         ))
     }
 
-    /// Writes the turn's own `turn-context.json`; the audit manifest stays intact. Provider input
-    /// contains only unseen posted versions on continuation. In a workspace the repository's
-    /// instruction files (read outside `denied_reads`) are recorded for the turn: in full on a
-    /// context's first turn and whenever they differ from `held_instructions`, the digest of the
-    /// instructions the context already holds; otherwise as a reference (SPEC-020 decision 3).
+    /// Writes the turn's own `turn-context.json` once; the audit manifest stays intact. Provider
+    /// input contains only unseen posted versions on continuation (`continuing`, against the
+    /// receipts of `continuation`); the people line is worded from the whole capture. In a
+    /// workspace the repository's instruction files (read outside `denied_reads`) are recorded for
+    /// the turn: in full on a context's first turn and whenever they differ from the instructions
+    /// `continuation` holds; otherwise as a reference (SPEC-020 decision 3). Their digest is kept
+    /// for [`super::continuity::acknowledged`].
     pub fn write_turn_context(
         &self,
-        sent: &serde_json::Value,
+        continuation: &super::continuity::Continuation,
         continuing: bool,
-        held_instructions: Option<&str>,
         denied_reads: &[PathBuf],
     ) -> Result<(), WorkbenchError> {
         let mut manifest: Manifest = serde_json::from_str(&self.manifest)?;
-        let receipts: Vec<(String, i64)> = serde_json::from_value(sent.clone())?;
+        let trigger = manifest
+            .messages
+            .iter()
+            .find(|message| {
+                message.id == manifest.action.trigger_message_id
+                    && message.version == manifest.action.trigger_message_version
+            })
+            .ok_or_else(|| {
+                WorkbenchError::RecoveryRequired(
+                    "The capture lost its triggering message version.".into(),
+                )
+            })?;
+        manifest.people = Some(turn_people(
+            manifest.owner_name.as_deref(),
+            manifest.addressed_to.as_ref(),
+            trigger,
+            &manifest.messages,
+        ));
+        let receipts: Vec<(String, i64)> =
+            serde_json::from_value(continuation.sent_messages.clone())?;
         manifest.messages.retain(|message| {
             !continuing
                 || ((manifest.queued_session_context || message.actor == "local-human")
                     && !receipts.contains(&(message.id.clone(), message.version)))
         });
-        manifest.repository_instructions = self.repository_instructions(
-            continuing.then_some(held_instructions).flatten(),
-            denied_reads,
-        )?;
+        let (sent, digest) = self
+            .repository_instructions(
+                continuing
+                    .then_some(continuation.instructions_digest.as_deref())
+                    .flatten(),
+                denied_reads,
+            )?
+            .unzip();
+        manifest.repository_instructions = sent;
         write_captured(
             &self.directory.join("turn-context.json"),
             &serde_json::to_vec_pretty(&manifest)?,
-        )
+        )?;
+        self.sent_instructions.set(digest).map_err(|_| {
+            WorkbenchError::RecoveryRequired("The turn context was already written.".into())
+        })
+    }
+
+    /// The digest of the repository instructions this turn gave; `None` when it gave none or
+    /// its turn context is not written yet.
+    pub(super) fn sent_instructions_digest(&self) -> Option<&str> {
+        self.sent_instructions.get().and_then(Option::as_deref)
     }
 
     /// The repository instructions of this turn. The working directory is outside the
     /// repository only in a workspace, so only then are its instruction files supplied (SPEC-016
     /// REQ-105.5). They are referenced when the context holds them unchanged (`held`) and some
     /// file is named; otherwise their text is written to [`REPOSITORY_INSTRUCTIONS_FILE`].
+    /// Returns them with their digest.
     fn repository_instructions(
         &self,
         held: Option<&str>,
         denied_reads: &[PathBuf],
-    ) -> Result<Option<SentRepositoryInstructions>, WorkbenchError> {
+    ) -> Result<Option<(SentRepositoryInstructions, String)>, WorkbenchError> {
         if self.workspace.is_none() {
             return Ok(None);
         }
@@ -1658,56 +1634,65 @@ impl Capture {
             )?;
             InstructionDelivery::Full
         };
-        Ok(Some(SentRepositoryInstructions {
+        Ok(Some((
+            SentRepositoryInstructions {
+                files: instructions.files,
+                delivery,
+            },
             digest,
-            files: instructions.files,
-            delivery,
-        }))
+        )))
     }
 }
 
-/// The digest of the repository instructions the context of `run` holds: the record of the
-/// context's latest earlier turn that completed, which certainly reached its agent (SPEC-020
-/// decision 3). `None` when no such turn recorded any, so this turn sends them in full; a run
-/// folder removed since counts as no record.
-pub(super) fn held_repository_instructions(
-    connection: &rusqlite::Connection,
-    storage_directory: &Path,
-    run: &super::AgentRun,
-) -> Result<Option<String>, WorkbenchError> {
-    let previous: Option<String> = connection
-        .query_row(
-            "SELECT id FROM agent_runs
-             WHERE json_extract(snapshot,'$.context_id')=?1
-               AND json_extract(snapshot,'$.status')='Completed'
-               AND ordinal<(SELECT ordinal FROM agent_runs WHERE id=?2)
-             ORDER BY ordinal DESC LIMIT 1",
-            params![run.context_id, run.run_id],
-            |row| row.get(0),
-        )
-        .optional()?;
-    let Some(previous) = previous else {
-        return Ok(None);
-    };
-    let path = storage_directory
-        .join("agent-runs")
-        .join(previous)
-        .join("capture")
-        .join("turn-context.json");
-    let bytes = match fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error.into()),
-    };
-    /// The part of an earlier turn's context this reads.
-    #[derive(Deserialize)]
-    struct Recorded {
-        #[serde(default)]
-        repository_instructions: Option<SentRepositoryInstructions>,
+/// The `turn-context.json` written in the capture `directory`.
+fn turn_context(directory: &Path) -> Result<Manifest, WorkbenchError> {
+    Ok(serde_json::from_slice(&fs::read(
+        directory.join("turn-context.json"),
+    )?)?)
+}
+
+/// The untrusted context entries of a turn by name with their text, in the order sent: the
+/// discussion's other messages, the references' text and the inline source fragment.
+fn untrusted_entries(manifest: &Manifest) -> Result<Vec<(&'static str, String)>, WorkbenchError> {
+    let mut entries = Vec::new();
+    let background: Vec<_> = manifest
+        .messages
+        .iter()
+        .filter(|message| {
+            message.id != manifest.action.trigger_message_id
+                || message.version != manifest.action.trigger_message_version
+        })
+        .map(|message| {
+            serde_json::json!({
+                "from": author_name(manifest.owner_name.as_deref(), message),
+                "body": message.body,
+            })
+        })
+        .collect();
+    if !background.is_empty() {
+        entries.push(("peerspec_discussion", serde_json::to_string(&background)?));
     }
-    Ok(serde_json::from_slice::<Recorded>(&bytes)?
-        .repository_instructions
-        .map(|sent| sent.digest))
+    if !manifest.references.is_empty() {
+        entries.push((
+            "peerspec_references",
+            serde_json::to_string(&manifest.references)?,
+        ));
+    }
+    if let Some(evidence) = &manifest.inline_evidence {
+        entries.push(("peerspec_inline_source", evidence.clone()));
+    }
+    Ok(entries)
+}
+
+/// The text of the untrusted context entry `name` that the turn of the capture `directory` sent,
+/// read again from its `turn-context.json`; `None` for a name it did not send.
+pub(super) fn untrusted_entry(
+    directory: &Path,
+    name: &str,
+) -> Result<Option<String>, WorkbenchError> {
+    Ok(untrusted_entries(&turn_context(directory)?)?
+        .into_iter()
+        .find_map(|(sent, text)| (sent == name).then_some(text)))
 }
 
 fn sync_directories(
@@ -1799,6 +1784,7 @@ thread_local! {
 #[cfg(test)]
 mod prompt_tests {
     use super::*;
+    use crate::agent::continuity::Continuation;
     use crate::agent::prompts::AgentPromptTemplates;
     use crate::review::test_support::ProposalFixture;
 
@@ -1854,7 +1840,7 @@ mod prompt_tests {
         )
         .unwrap();
         capture
-            .write_turn_context(&serde_json::json!([]), false, None, &[])
+            .write_turn_context(&Continuation::new_context(), false, &[])
             .unwrap();
         let context = capture
             .additional_context(EditingMeans::ConfinedCommands)
@@ -2201,7 +2187,7 @@ mod prompt_tests {
         )
         .unwrap();
         capture
-            .write_turn_context(&serde_json::json!([]), false, None, &[])
+            .write_turn_context(&Continuation::new_context(), false, &[])
             .unwrap();
         assert!(
             capture
@@ -2288,7 +2274,7 @@ mod prompt_tests {
             )
             .unwrap();
             capture
-                .write_turn_context(&serde_json::json!([]), false, None, &[])
+                .write_turn_context(&Continuation::new_context(), false, &[])
                 .unwrap();
             capture
         };
@@ -2408,7 +2394,7 @@ Later.
         )
         .unwrap();
         capture
-            .write_turn_context(&serde_json::json!([]), false, None, &[])
+            .write_turn_context(&Continuation::new_context(), false, &[])
             .unwrap();
         let context = capture
             .additional_context(EditingMeans::ConfinedCommands)
@@ -2491,14 +2477,14 @@ Later.
         let capture = build(
             &fixture.root.join("state"),
             &uuid::Uuid::new_v4().to_string(),
-            frozen,
+            frozen.clone(),
             None,
             &cancellation,
             &|| Ok(()),
         )
         .unwrap();
         capture
-            .write_turn_context(&serde_json::json!([]), false, None, &[])
+            .write_turn_context(&Continuation::new_context(), false, &[])
             .unwrap();
         assert_eq!(
             capture.turn_prompt().unwrap(),
@@ -2517,18 +2503,28 @@ Later.
         assert!(context.get("peerspec_inline_source").is_none());
         assert!(!context.to_string().contains(&selected.body));
         let original = std::fs::read(capture.directory.join("context.json")).unwrap();
-        // Each provider turn gets its own immutable context file; remove only this test copy.
-        std::fs::remove_file(capture.directory.join("turn-context.json")).unwrap();
-        capture
+        // Each provider turn gets its own immutable context file: the continuing turn is another.
+        let continued = build(
+            &fixture.root.join("state"),
+            &uuid::Uuid::new_v4().to_string(),
+            frozen,
+            None,
+            &cancellation,
+            &|| Ok(()),
+        )
+        .unwrap();
+        continued
             .write_turn_context(
-                &serde_json::json!([[background.message_id, 1]]),
+                &Continuation {
+                    sent_messages: serde_json::json!([[background.message_id, 1]]),
+                    ..Continuation::new_context()
+                },
                 true,
-                None,
                 &[],
             )
             .unwrap();
         assert!(
-            capture
+            continued
                 .additional_context(crate::agent::providers::EditingMeans::ConfinedCommands)
                 .unwrap()
                 .get("peerspec_discussion")
@@ -2572,17 +2568,17 @@ Later.
             message("4", "codex:model", anna.clone()),
             message("5", "local-human", CapturedPerson::Owner),
         ];
-        let people = TurnPeople::new(
-            Some("Alex".into()),
-            Some(CapturedPerson::Owner),
+        let line = turn_people(
+            Some("Alex"),
+            Some(&CapturedPerson::Owner),
+            &messages[2],
             &messages,
         );
-        let line = people.line(&messages[2]);
         assert_eq!((line.from.as_str(), line.to.as_str()), ("Anna", "you"));
         assert_eq!(line.present, ["Alex (your user)", "Anna"]);
-        assert_eq!(people.author(&messages[1]), "you");
-        assert_eq!(people.author(&messages[3]), "Anna's agent");
-        let unaddressed = TurnPeople::new(None, None, &messages).line(&messages[0]);
+        assert_eq!(author_name(Some("Alex"), &messages[1]), "you");
+        assert_eq!(author_name(Some("Alex"), &messages[3]), "Anna's agent");
+        let unaddressed = turn_people(None, None, &messages[0], &messages);
         assert_eq!(
             (unaddressed.from.as_str(), unaddressed.to.as_str()),
             ("your user", "the discussion")
@@ -2631,26 +2627,20 @@ Later.
                 &|| Ok(()),
             )
             .unwrap();
+            let continuation = Continuation {
+                instructions_digest: held.map(str::to_owned),
+                ..Continuation::new_context()
+            };
             capture
-                .write_turn_context(&serde_json::json!([]), continuing, held, &[])
+                .write_turn_context(&continuation, continuing, &[])
                 .unwrap();
-            let recorded: serde_json::Value = serde_json::from_slice(
-                &std::fs::read(capture.directory.join("turn-context.json")).unwrap(),
-            )
-            .unwrap();
             let text = capture
                 .additional_context(EditingMeans::ConfinedCommands)
                 .unwrap()["peerspec_repository_instructions"]["value"]
                 .as_str()
                 .unwrap()
                 .to_owned();
-            (
-                recorded["repository_instructions"]["digest"]
-                    .as_str()
-                    .unwrap()
-                    .to_owned(),
-                text,
-            )
+            (capture.sent_instructions_digest().unwrap().to_owned(), text)
         };
         let root = frozen.manifest.repository.as_ref().unwrap().root.clone();
         std::fs::write(root.join("AGENTS.md"), "Root rules.").unwrap();

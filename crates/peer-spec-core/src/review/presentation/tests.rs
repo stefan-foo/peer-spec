@@ -131,12 +131,12 @@ fn a_settled_operation_does_not_block_a_decision_the_native_review_allowed() {
 
 #[test]
 fn the_transcript_places_a_suggestion_after_its_answer_or_its_run() {
-    let placed = transcript_placement(&summary(ProposalStatus::Pending, None), false);
+    let placed = transcript_placement(&summary(ProposalStatus::Pending, None), false, true);
     assert_eq!(placed.after_message_id, "answer");
     let mut unanswered = summary(ProposalStatus::Pending, None);
     unanswered.after_message_id = None;
     assert_eq!(
-        transcript_placement(&unanswered, false).after_message_id,
+        transcript_placement(&unanswered, false, true).after_message_id,
         "run"
     );
     // The list rows carry the same key without a presentation read.
@@ -147,22 +147,31 @@ fn the_transcript_places_a_suggestion_after_its_answer_or_its_run() {
     );
 }
 
+/// SPEC-020 D8: a suggestion that waits for a decision is an open card even after a person wrote;
+/// an accepted change folds to one line once a person wrote after it; a rejected one, or one
+/// without files, is a one-line record.
 #[test]
-fn a_later_person_message_or_a_decision_collapses_the_inline_suggestion() {
-    let open = transcript_placement(&summary(ProposalStatus::Pending, None), false);
-    assert!(!open.starts_collapsed);
+fn only_an_accepted_change_folds_once_the_discussion_moved_on() {
+    let open = transcript_placement(&summary(ProposalStatus::Pending, None), false, true);
+    assert!(open.shows_card && !open.starts_collapsed);
     assert!(open.offers_inline_decisions);
 
-    let continued = transcript_placement(&summary(ProposalStatus::Pending, None), true);
-    assert!(continued.starts_collapsed);
+    let continued = transcript_placement(&summary(ProposalStatus::Pending, None), true, true);
+    assert!(continued.shows_card && !continued.starts_collapsed);
     assert!(!continued.offers_inline_decisions);
     assert!(continued.has_following_person_message);
 
-    for status in [ProposalStatus::Accepted, ProposalStatus::Rejected] {
-        let decided = transcript_placement(&summary(status, None), false);
-        assert!(decided.starts_collapsed, "{status:?}");
-        assert!(!decided.offers_inline_decisions, "{status:?}");
-    }
+    let applied = transcript_placement(&summary(ProposalStatus::Accepted, None), false, true);
+    assert!(applied.shows_card && !applied.starts_collapsed);
+    assert!(!applied.offers_inline_decisions);
+    let folded = transcript_placement(&summary(ProposalStatus::Accepted, None), true, true);
+    assert!(folded.shows_card && folded.starts_collapsed);
+
+    let rejected = transcript_placement(&summary(ProposalStatus::Rejected, None), false, true);
+    assert!(!rejected.shows_card && !rejected.offers_inline_decisions);
+    assert!(
+        !transcript_placement(&summary(ProposalStatus::Pending, None), false, false).shows_card
+    );
 }
 
 #[test]
@@ -172,10 +181,16 @@ fn inline_transcript_decisions_are_withheld_while_any_operation_is_recorded() {
         SourceOperationStatus::RecoveryRequired,
         SourceOperationStatus::Failed,
     ] {
-        let placed =
-            transcript_placement(&summary(ProposalStatus::Conflicted, Some(operation)), false);
+        let placed = transcript_placement(
+            &summary(ProposalStatus::Conflicted, Some(operation)),
+            false,
+            true,
+        );
         assert!(!placed.offers_inline_decisions, "{operation:?}");
-        assert!(!placed.starts_collapsed, "{operation:?}");
+        assert!(
+            placed.shows_card && !placed.starts_collapsed,
+            "{operation:?}"
+        );
     }
 }
 
@@ -624,7 +639,8 @@ fn a_person_message_after_the_suggestion_collapses_it_in_the_presentation() {
         .proposal_presentation(&proposal.summary.proposal_id)
         .unwrap();
     assert!(presentation.transcript.has_following_person_message);
-    assert!(presentation.transcript.starts_collapsed);
+    // A card that waits for a decision stays open.
+    assert!(presentation.transcript.shows_card && !presentation.transcript.starts_collapsed);
     assert!(!presentation.transcript.offers_inline_decisions);
     // Posting keeps the suggestion pending (SPEC-016 D11): it can still be rejected.
     assert_eq!(presentation.decisions.reject, available());
@@ -658,7 +674,7 @@ fn a_decided_proposal_is_retained_evidence_without_placement() {
             InlineUnplacedReason::NotOutstanding
         );
     }
-    assert!(presentation.transcript.starts_collapsed);
+    assert!(!presentation.transcript.shows_card);
 }
 
 #[test]
@@ -848,6 +864,7 @@ fn the_overview_lists_every_file_with_its_counts() {
         .map(|file| {
             (
                 file.relative_path.as_str(),
+                file.file_index,
                 file.kind.clone(),
                 file.added,
                 file.removed,
@@ -857,9 +874,9 @@ fn the_overview_lists_every_file_with_its_counts() {
     assert_eq!(
         listed,
         [
-            ("review.md", ProposalOverviewKind::Modified, 4, 4),
-            ("notes.md", ProposalOverviewKind::Added, 8, 0),
-            ("old.md", ProposalOverviewKind::Deleted, 0, 2),
+            ("review.md", 0, ProposalOverviewKind::Modified, 4, 4),
+            ("notes.md", 1, ProposalOverviewKind::Added, 8, 0),
+            ("old.md", 2, ProposalOverviewKind::Deleted, 0, 2),
         ]
     );
     assert_eq!((overview.added, overview.removed), (12, 6));
@@ -875,6 +892,10 @@ fn a_rename_is_one_file_without_changed_lines() {
     let overview = overview(&[whole_file("old.md", EntryKind::Deleted, source), new_name]).unwrap();
     assert_eq!(overview.files.len(), 1);
     assert_eq!(overview.files[0].relative_path, "renamed.md");
+    assert_eq!(
+        overview.files[0].file_index, 1,
+        "the added half carries the lines"
+    );
     assert_eq!(
         overview.files[0].kind,
         ProposalOverviewKind::Renamed {

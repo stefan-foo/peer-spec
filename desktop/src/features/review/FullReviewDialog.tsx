@@ -24,12 +24,6 @@ import { SuggestionFailure, SuggestionUnavailable } from "./SuggestionStatus";
 /** What the content area shows; the source a decision sends never depends on it. */
 type Display = "changes" | "before" | "after" | "current";
 
-/**
- * The segment that leaves the dialog for the document, where the pending change is marked while it
- * is reviewed (SPEC-020 D8). It is not a view of the dialog, so it is never the selection.
- */
-const inDocumentSegment = "document" as const;
-
 const statusIcons: Readonly<Record<ProposalStatus, IconName>> = {
   Pending: "unavailable",
   Accepted: "selected",
@@ -172,9 +166,8 @@ function ReviewContent({
           onClose();
         }
       : null;
-  const segments: { value: Display | typeof inDocumentSegment; label: string }[] = [
+  const segments: { value: Display; label: string }[] = [
     { value: "changes", label: "Changes" },
-    ...(showInDocument === null ? [] : [{ value: inDocumentSegment, label: "In document" }]),
     ...(file?.before_source == null ? [] : [{ value: "before" as const, label: "Before" }]),
     ...(file?.after_source == null ? [] : [{ value: "after" as const, label: "After" }]),
     ...(currentFile === undefined ? [] : [{ value: "current" as const, label: "Current" }]),
@@ -214,10 +207,16 @@ function ReviewContent({
           segments={segments}
           value={display}
           onChange={(value) => {
-            if (value === inDocumentSegment) showInDocument?.();
-            else setSelection({ ...current, display: value });
+            setSelection({ ...current, display: value });
           }}
         />
+        {/* Leaves the dialog for the document, where the pending change is marked while it is
+            reviewed (SPEC-020 D8); it is not a view of the dialog. */}
+        {showInDocument !== null && (
+          <Button size="small" onClick={showInDocument}>
+            In document
+          </Button>
+        )}
         <IconButton
           label="Zoom out"
           icon={<Icon name="zoomOut" size={14} />}

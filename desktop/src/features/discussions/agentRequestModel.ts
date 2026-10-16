@@ -1,13 +1,13 @@
-import protocol from "../../../../renderer/protocol.json";
 import type { CodeContextStatus, Message, PersonRef } from "../../generated/bindings";
-import { codeLocation } from "../collaboration/codeContextModel";
+import { describeFailure } from "../../ipc/host";
+import { codeLocation, personFor } from "../collaboration/codeContextModel";
 
 /**
  * Requests to another person's agent and steering with another person's message, as the transcript
  * presents them (SPEC-018 REQ-115.3, .7; SPEC-020 D6, REQ-130.1). The core decides the outcome of a
- * request, whom an answer replies to and who may steer (`Message.agent_request`, `Message.replies_to`,
- * `ConversationSnapshot.steerable_after_ordinal`); this only words what each reader sees and picks
- * the messages that offer an action.
+ * request, the card each reader sees under it, whom an answer replies to and who may steer
+ * (`Message.agent_request`, `Message.replies_to`, `ConversationSnapshot.steerable_after_ordinal`);
+ * this only words what each reader sees and picks the messages that offer an action.
  */
 
 /** Whether `message` was written by a person (not by an agent). */
@@ -15,55 +15,32 @@ function written(message: Message): boolean {
   return message.author === "LocalHuman";
 }
 
-/**
- * The request card under a request to another person's agent, as this reader sees it: the owner
- * decides (`decide`: Decline and Approve); everyone else sees that it waits for the owner
- * (`waiting`), that the owner's agent is cooking on it (`cooking`), that the owner declined it, or
- * that the approved run ended without an answer (`unfinished`).
- */
-export type RequestCard =
-  | { kind: "decide" }
-  | { kind: "waiting"; owner: PersonRef }
-  | { kind: "cooking"; owner: PersonRef }
-  | { kind: "declined" }
-  | { kind: "unfinished" };
-
-/** A request in the transcript and the card shown directly under it. */
-export interface PlacedRequestCard {
-  message: Message;
-  card: RequestCard;
+/** What the thread shows about an action's outcome: a failure, or a notice that nothing went wrong. */
+export interface AgentRequestOutcome {
+  failure: string | null;
+  notice: string | null;
 }
 
 /**
- * The card of each request in `messages` that has one now, in transcript order. A request has no card
- * once its answer is in the transcript (the answer replies to it), nor on the owner's own screen once
- * approved or unfinished: the owner's agent shows its own "Cooking…" line or its failure. A steer has
- * a status line instead.
+ * Runs an action on a request or a steer: clears the outcome shown, then reports what the core
+ * answered and reads the discussion again (`onChanged`), or reports why it failed after `failed`.
+ * Resolves once it has settled.
  */
-export function requestCards(messages: ReadonlyArray<Message>): PlacedRequestCard[] {
-  const answered = new Set(
-    messages.flatMap((message) => (message.replies_to === null ? [] : [message.replies_to])),
+export function runRequestAction(
+  failed: string,
+  action: () => Promise<AgentRequestOutcome>,
+  report: { onOutcome: (outcome: AgentRequestOutcome) => void; onChanged: () => void },
+): Promise<void> {
+  report.onOutcome({ failure: null, notice: null });
+  return action().then(
+    (outcome) => {
+      report.onOutcome(outcome);
+      report.onChanged();
+    },
+    (error: unknown) => {
+      report.onOutcome({ failure: `${failed} ${describeFailure(error)}`, notice: null });
+    },
   );
-  return messages.flatMap((message): PlacedRequestCard[] => {
-    const request = message.agent_request;
-    if (request === null || !written(message)) return [];
-    const owner = request.agent_owner;
-    switch (request.state) {
-      case "Waiting":
-        if (!owner.is_self) return [{ message, card: { kind: "waiting", owner } }];
-        return message.person.is_self ? [] : [{ message, card: { kind: "decide" } }];
-      case "Approved":
-        return owner.is_self || answered.has(message.id)
-          ? []
-          : [{ message, card: { kind: "cooking", owner } }];
-      case "Declined":
-        return [{ message, card: { kind: "declined" } }];
-      case "Unfinished":
-        return owner.is_self ? [] : [{ message, card: { kind: "unfinished" } }];
-      case "Steered":
-        return [];
-    }
-  });
 }
 
 /**
@@ -116,53 +93,14 @@ export function alwaysAllowLabel(person: PersonRef): { label: string; descriptio
 }
 
 /**
- * Where the request cards go in the transcript: each directly after its request (a host slot after the
- * message's span). A message that already has a span (`taken`, the suggestions' placement) keeps it;
- * others get the next free span from `firstSpan`. `usedSlots` slots are already placed; a card beyond
- * the renderer's bounds is `unplaced` and shown under the transcript instead.
- */
-export function placeRequestCards(
-  cards: ReadonlyArray<PlacedRequestCard>,
-  taken: ReadonlyMap<string, number>,
-  firstSpan: number,
-  usedSlots: number,
-): {
-  spans: Map<string, number>;
-  placed: Array<PlacedRequestCard & { spanIndex: number }>;
-  unplaced: PlacedRequestCard[];
-} {
-  const spans = new Map(taken);
-  let nextSpan = Math.max(firstSpan, ...Array.from(taken.values(), (span) => span + 1));
-  const placed: Array<PlacedRequestCard & { spanIndex: number }> = [];
-  const unplaced: PlacedRequestCard[] = [];
-  for (const entry of cards) {
-    const span = spans.get(entry.message.id) ?? nextSpan;
-    // Each card uses a markup slot and a host-control slot, as a suggestion does.
-    if (
-      span > protocol.limits.maximumSpanIndex ||
-      (usedSlots + placed.length + 1) * 2 > protocol.limits.maximumInlineSlots
-    ) {
-      unplaced.push(entry);
-      continue;
-    }
-    if (!spans.has(entry.message.id)) {
-      spans.set(entry.message.id, span);
-      nextSpan += 1;
-    }
-    placed.push({ ...entry, spanIndex: span });
-  }
-  return { spans, placed, unplaced };
-}
-
-/**
  * Where the owner's agent cooks, for the requester's "Cooking…" line, when it differs from the reader's
  * own checkout: "on feature/x @abc1234". `null` when the same, or when either checkout is not known.
  */
 export function ownerCheckout(owner: PersonRef, context: CodeContextStatus | null): string | null {
-  if (context === null || owner.pin === null) return null;
-  const theirs = context.people.find((person) => person.pin === owner.pin);
-  const location = theirs === undefined ? null : codeLocation(theirs);
-  if (theirs === undefined || location === null || context.you.head_short === null) return null;
+  if (context === null) return null;
+  const theirs = personFor(context, { isSelf: owner.is_self, pin: owner.pin });
+  const location = theirs === null ? null : codeLocation(theirs);
+  if (theirs === null || location === null || context.you.head_short === null) return null;
   if (theirs.head_short === context.you.head_short && theirs.branch === context.you.branch) return null;
   return `on ${location}`;
 }

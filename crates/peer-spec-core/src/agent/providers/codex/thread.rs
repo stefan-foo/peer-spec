@@ -12,11 +12,7 @@ use super::{
 };
 use crate::agent::policy::{ContainmentPolicy, RunContainment};
 use crate::agent::{
-    capture::{self, Capture},
-    instructions,
-    runner::Command,
-    stop::StopCheckpoint,
-    unavailable, *,
+    capture::Capture, instructions, runner::Command, stop::StopCheckpoint, unavailable, *,
 };
 use crate::{CoreState, WorkbenchError};
 use serde_json::{Value, json};
@@ -33,10 +29,10 @@ pub(in crate::agent) fn turn(
     commands: &mpsc::Receiver<Command>,
 ) -> Result<output::FinalOutput, WorkbenchError> {
     let policy = {
-        let guard = state
-            .writer()
+        let reads = state
+            .reads()
             .map_err(|_| unavailable("Workbench storage is unavailable."))?;
-        let version = continuity::policy_version(&guard.store.connection, &run.context_id)?;
+        let version = continuity::policy_version(&reads, &run.context_id)?;
         ContainmentPolicy::for_version(version, state.directory())?
     };
     if configuration.debug_diagnostics {
@@ -183,30 +179,27 @@ fn open_thread(
     policy: &ContainmentPolicy,
     transport: &mut Transport,
 ) -> Result<Value, WorkbenchError> {
-    let (continuation, held_instructions) = {
-        let guard = state
-            .writer()
-            .map_err(|_| unavailable("Workbench storage is unavailable."))?;
-        (
-            continuity::load(&guard.store.connection, run)?,
-            capture::held_repository_instructions(&guard.store.connection, state.directory(), run)?,
-        )
-    };
+    let continuation = continuity::load(
+        &*state
+            .reads()
+            .map_err(|_| unavailable("Workbench storage is unavailable."))?,
+        run,
+    )?;
     let mut requested = boundary::requested(configuration, capture, overrides, policy)?;
     requested["effectiveSettingsDigest"] = json!(crate::files::digest(&serde_json::to_vec(
         integration_settings
     )?));
     let previous: Option<Boundary> = continuation
         .boundary
+        .clone()
         .map(serde_json::from_value)
         .transpose()?;
     if let Some(boundary) = &previous {
         boundary.verify_requested(&requested)?;
     }
     capture.write_turn_context(
-        &continuation.sent_messages,
+        &continuation,
         continuation.thread_id.is_some() && previous.as_ref().is_some_and(|b| b.input_version == 1),
-        held_instructions.as_deref(),
         &policy.denied_reads,
     )?;
     let runtime_workspace_roots = policy::runtime_workspace_roots(

@@ -54,19 +54,23 @@ pub enum SteerWithMessage {
     },
 }
 
-/// The message that started `run_id`, from its capture or, before that, its admission; `None`
-/// when the run recorded none.
+/// The message that started the run `?1`, from its capture or, before that, its admission; NULL
+/// when the run recorded none. Reading it parses the run's frozen input, so a query evaluates it
+/// only where it needs it.
+const TRIGGER_OF_RUN: &str = "COALESCE(
+     (SELECT json_extract(c.manifest,'$.action.trigger_message_id') FROM agent_captures c WHERE c.run_id=?1),
+     (SELECT json_extract(a.input,'$.manifest.action.trigger_message_id') FROM agent_admissions a WHERE a.run_id=?1))";
+
+/// The message that started `run_id` ([`TRIGGER_OF_RUN`]); `None` when the run recorded none.
 fn trigger_message_id(
     connection: &Connection,
     run_id: &str,
 ) -> Result<Option<String>, WorkbenchError> {
-    Ok(connection.query_row(
-        "SELECT COALESCE(
-             (SELECT json_extract(c.manifest,'$.action.trigger_message_id') FROM agent_captures c WHERE c.run_id=?1),
-             (SELECT json_extract(a.input,'$.manifest.action.trigger_message_id') FROM agent_admissions a WHERE a.run_id=?1))",
-        [run_id],
-        |row| row.get(0),
-    )?)
+    Ok(
+        connection.query_row(&format!("SELECT {TRIGGER_OF_RUN}"), [run_id], |row| {
+            row.get(0)
+        })?,
+    )
 }
 
 /// While the discussion's own turn runs, the ordinal of the message that started it: later
@@ -104,15 +108,24 @@ pub(super) fn record_unfinished(
 }
 
 /// The request that `run_id` left unfinished, once recorded: the one the owner's devices relay to
-/// the other people after the run's commit.
+/// the other people after the run's commit. The run's trigger is resolved only when its
+/// discussion has an unfinished request, so publishing a run rarely reads its frozen input.
 pub(super) fn unfinished_request(
     connection: &Connection,
     run_id: &str,
 ) -> Result<Option<String>, WorkbenchError> {
-    let Some(message_id) = trigger_message_id(connection, run_id)? else {
-        return Ok(None);
-    };
-    Ok(agent_requests::is_unfinished(connection, &message_id)?.then_some(message_id))
+    Ok(connection
+        .query_row(
+            &format!(
+                "SELECT o.message_id FROM message_agent_outcomes o JOIN messages m ON m.id=o.message_id
+                 WHERE o.outcome='unfinished'
+                   AND m.conversation_id=(SELECT conversation_id FROM agent_runs WHERE id=?1)
+                   AND o.message_id={TRIGGER_OF_RUN}"
+            ),
+            [run_id],
+            |row| row.get(0),
+        )
+        .optional()?)
 }
 
 /// Marks the just posted own message `message_id` as a request for `request`'s agent, inside

@@ -7,15 +7,11 @@
 //! never one whose run did not choose auto-accept or whose reconciliation withdrew it.
 use super::{
     persistence,
-    types::{EntryKind, Proposal},
+    types::{EntryKind, LineChanges, Proposal, line_count},
 };
-use crate::{
-    WorkbenchError,
-    source_diff::{self, ProposalDiffRowKind},
-    storage::ObjectStore,
-};
+use crate::{WorkbenchError, source_diff, storage::ObjectStore};
 use rusqlite::{Connection, OptionalExtension};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// A document is "largely changed" when this share of its lines (one in `LARGE_CHANGE_DIVISOR`)
 /// was removed from the before text or added to the after text, and at least
@@ -25,8 +21,8 @@ const LARGE_CHANGE_DIVISOR: u64 = 4;
 const LARGE_CHANGE_MINIMUM_LINES: u64 = 10;
 
 /// Why a change is held for review although auto-accept is on. The first rule that applies wins,
-/// in the order of the variants.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+/// in the order of the variants. Stored by its serialized name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum HeldReason {
     /// A file is deleted or renamed.
@@ -39,29 +35,8 @@ pub enum HeldReason {
     LargeChange,
 }
 
-impl HeldReason {
-    /// The stored spelling, the variant's name.
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::DeletesFile => "DeletesFile",
-            Self::DesignDocument => "DesignDocument",
-            Self::LargeChange => "LargeChange",
-        }
-    }
-
-    fn parse(stored: &str) -> Result<Self, WorkbenchError> {
-        match stored {
-            "DeletesFile" => Ok(Self::DeletesFile),
-            "DesignDocument" => Ok(Self::DesignDocument),
-            "LargeChange" => Ok(Self::LargeChange),
-            other => Err(WorkbenchError::RecoveryRequired(format!(
-                "A held change records an unknown reason: {other}."
-            ))),
-        }
-    }
-}
-
-/// One file of a change as the held rule reads it.
+/// One file of a change as the held rule reads it. `before` and `after` name a modified file's
+/// two texts for the rule's reader; they are absent for an added or deleted file.
 struct ChangedFile<'a> {
     pub relative_path: &'a str,
     pub kind: EntryKind,
@@ -75,11 +50,6 @@ fn is_design_document(relative_path: &str) -> bool {
     path == "design.md" || path.starts_with("design/")
 }
 
-/// The lines of `source`, a final line without a newline counted.
-fn line_count(source: &str) -> u64 {
-    source.split_inclusive('\n').count() as u64
-}
-
 /// Whether a quarter of the lines of a modified document, and at least
 /// [`LARGE_CHANGE_MINIMUM_LINES`], changed. A comparison the core cannot
 /// compute (a file beyond the diff limit) cannot show the change is small, so it counts as large.
@@ -87,75 +57,61 @@ fn changes_large_share(before: &str, after: &str) -> bool {
     let Some(rows) = source_diff::proposal_diff(before, after).rows else {
         return true;
     };
-    let count = |kind| rows.iter().filter(|row| row.kind == kind).count() as u64;
-    let (removed, added) = (
-        count(ProposalDiffRowKind::Removed),
-        count(ProposalDiffRowKind::Added),
-    );
+    let changes = LineChanges::of_rows(&rows);
     let share = |changed: u64, lines: u64| {
         changed >= LARGE_CHANGE_MINIMUM_LINES && changed * LARGE_CHANGE_DIVISOR >= lines
     };
-    share(removed, line_count(before)) || share(added, line_count(after))
+    share(changes.removed, line_count(before)) || share(changes.added, line_count(after))
 }
 
 /// The reason a change of `files` is held for review, or `None` when auto-accept may apply it.
-fn held_reason(files: &[ChangedFile<'_>]) -> Option<HeldReason> {
+/// The rules that need no text come first; only then are modified files' texts read through
+/// `read`, one file at a time, until one is largely changed.
+fn held_reason(
+    files: &[ChangedFile<'_>],
+    mut read: impl FnMut(&str) -> Result<String, WorkbenchError>,
+) -> Result<Option<HeldReason>, WorkbenchError> {
     if files.iter().any(|file| file.kind == EntryKind::Deleted) {
-        return Some(HeldReason::DeletesFile);
+        return Ok(Some(HeldReason::DeletesFile));
     }
     if files
         .iter()
         .any(|file| is_design_document(file.relative_path))
     {
-        return Some(HeldReason::DesignDocument);
+        return Ok(Some(HeldReason::DesignDocument));
     }
-    files
-        .iter()
-        .any(|file| match (file.kind, file.before, file.after) {
-            (EntryKind::Modified, Some(before), Some(after)) => changes_large_share(before, after),
-            _ => false,
-        })
-        .then_some(HeldReason::LargeChange)
+    for file in files {
+        if let (EntryKind::Modified, Some(before), Some(after)) =
+            (file.kind, file.before, file.after)
+            && changes_large_share(&read(before)?, &read(after)?)
+        {
+            return Ok(Some(HeldReason::LargeChange));
+        }
+    }
+    Ok(None)
 }
 
-/// The reason the stored `proposal` is held, reading the retained text of its modified files.
+/// The reason the stored `proposal` is held, reading the retained text of its modified files only
+/// as far as the rule needs.
 pub(super) fn for_proposal(
     objects: &ObjectStore,
     proposal: &Proposal,
 ) -> Result<Option<HeldReason>, WorkbenchError> {
-    let text = |digest: Option<&str>| -> Result<Option<String>, WorkbenchError> {
-        digest
-            .map(|digest| {
-                String::from_utf8(persistence::object(objects.directory(), digest)?).map_err(|_| {
-                    WorkbenchError::RecoveryRequired(
-                        "Retained proposal source is not UTF-8.".into(),
-                    )
-                })
-            })
-            .transpose()
-    };
-    let mut sources = Vec::with_capacity(proposal.entries.len());
-    for entry in &proposal.entries {
-        // Only a modified file's text is compared; added and deleted files are judged by kind.
-        let (before, after) = match entry.kind {
-            EntryKind::Modified => (
-                text(entry.before_digest.as_deref())?,
-                text(entry.after_digest.as_deref())?,
-            ),
-            EntryKind::Added | EntryKind::Deleted => (None, None),
-        };
-        sources.push((entry, before, after));
-    }
-    let files: Vec<ChangedFile<'_>> = sources
+    let files: Vec<ChangedFile<'_>> = proposal
+        .entries
         .iter()
-        .map(|(entry, before, after)| ChangedFile {
+        .map(|entry| ChangedFile {
             relative_path: &entry.relative_path,
             kind: entry.kind,
-            before: before.as_deref(),
-            after: after.as_deref(),
+            before: entry.before_digest.as_deref(),
+            after: entry.after_digest.as_deref(),
         })
         .collect();
-    Ok(held_reason(&files))
+    held_reason(&files, |digest| {
+        String::from_utf8(persistence::object(objects.directory(), digest)?).map_err(|_| {
+            WorkbenchError::RecoveryRequired("Retained proposal source is not UTF-8.".into())
+        })
+    })
 }
 
 /// Schema 32 → 33 (SPEC-020 D9): the proposals auto-accept held for review, with the reason. A
@@ -176,9 +132,14 @@ pub(super) fn record(
     proposal_id: &str,
     reason: HeldReason,
 ) -> Result<(), WorkbenchError> {
+    let serde_json::Value::String(stored) = serde_json::to_value(reason)? else {
+        return Err(WorkbenchError::RecoveryRequired(
+            "A held reason is stored by its name.".into(),
+        ));
+    };
     connection.execute(
         "INSERT INTO held_proposals(proposal_id,reason) VALUES(?1,?2)",
-        [proposal_id, reason.as_str()],
+        [proposal_id, stored.as_str()],
     )?;
     Ok(())
 }
@@ -196,7 +157,7 @@ pub(super) fn recorded(
             |row| row.get::<_, String>(0),
         )
         .optional()?
-        .map(|reason| HeldReason::parse(&reason))
+        .map(|reason| Ok(serde_json::from_value(serde_json::Value::String(reason))?))
         .transpose()
 }
 

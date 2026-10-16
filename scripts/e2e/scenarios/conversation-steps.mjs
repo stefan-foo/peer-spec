@@ -81,7 +81,8 @@ export async function enableAutoAccept(window, specificationId) {
 
 /**
  * The thread's change cards in order: the text of each header (title, state, counts), whether it is
- * folded to one line, how many file rows it shows and the labels of its buttons.
+ * folded to one line, how many files it shows (its file rows, or one for a single file whose lines
+ * show directly under the title) and the labels of its buttons.
  */
 export const changeCards = (window) =>
   window.evaluate(`[...document.querySelectorAll(${JSON.stringify(`${PANEL_THREAD} .proposal-card`)})].map((card) => {
@@ -89,7 +90,8 @@ export const changeCards = (window) =>
     return {
       header: header?.innerText.replace(/\\s+/g, " ").trim() ?? "",
       folded: card.querySelector(".change-card-folded") !== null,
-      files: card.querySelectorAll(".change-card-file-row").length,
+      files: card.querySelectorAll(".change-card-file-row").length ||
+        card.querySelectorAll(".change-card > .proposal-diff, .change-card > .change-card-lines").length,
       buttons: [...card.querySelectorAll("button")].map((button) => button.getAttribute("aria-label") ?? button.textContent.trim()),
     };
   })`);

@@ -68,7 +68,10 @@ function presentationWith(options: {
             accept_all: { Blocked: { reason: options.staleBlocker } },
             accept_block: { Blocked: { reason: options.staleBlocker } },
           },
-    overview: { files: [{ relative_path: "requirements.md", kind: "Modified", ...counts }], ...counts },
+    overview: {
+      files: [{ relative_path: "requirements.md", file_index: 0, kind: "Modified", ...counts }],
+      ...counts,
+    },
   };
 }
 
@@ -105,7 +108,7 @@ function applied(presentation: ProposalPresentation, chatMovedOn: boolean): Prop
     transcript: {
       ...presentation.transcript,
       has_following_person_message: chatMovedOn,
-      starts_collapsed: true,
+      starts_collapsed: chatMovedOn,
       offers_inline_decisions: false,
     },
   };
@@ -154,9 +157,10 @@ describe("the change card of an agent change", () => {
     mounted.unmount();
   });
 
-  it("starts with a single file's lines open and expands each file below its own row", () => {
+  it("shows a single file's lines under the title without a row, and each of several files below its own row", () => {
     const single = card(presentationWith({ rows }));
     expect(single.mounted.container.querySelectorAll(".proposal-diff-row")).toHaveLength(2);
+    expect(single.mounted.container.querySelector(".change-card-files")).toBeNull();
     single.mounted.unmount();
 
     const base = reviewPresentation("p1", "c1", [
@@ -171,8 +175,9 @@ describe("the change card of an agent change", () => {
       ...base,
       detail: { ...base.detail, files },
       overview: {
-        files: files.map((file) => ({
+        files: files.map((file, index) => ({
           relative_path: file.relative_path,
+          file_index: index,
           kind: "Modified" as const,
           added: 1,
           removed: 1,
@@ -194,11 +199,11 @@ describe("the change card of an agent change", () => {
     mounted.unmount();
   });
 
-  it("shows an added file's whole text, open from the start when it is the only file", () => {
+  it("shows the only file's whole text under the title, which names the file and its kind once", () => {
     const { mounted } = card(wholeFilePresentation([wholeFile("Added", "notes.md", { text: "one\ntwo\n" })]));
     expect(query(mounted.container, ".change-card-lines").textContent).toBe("one\ntwo\n");
-    click(buttonNamed(mounted.container, "notes.md"));
-    expect(mounted.container.querySelector(".change-card-lines")).toBeNull();
+    expect(query(mounted.container, ".change-card-header").textContent).toContain("Changed notes.mdNew file");
+    expect(mounted.container.querySelector(".change-card-file-row")).toBeNull();
     mounted.unmount();
   });
 
@@ -224,9 +229,9 @@ describe("an applied change", () => {
     const line = query(mounted.container, ".change-card-folded");
     expect(line.textContent).toContain("Changed requirements.md");
     expect(line.getAttribute("aria-expanded")).toBe("false");
-    expect(mounted.container.querySelector(".change-card-files")).toBeNull();
+    expect(mounted.container.querySelector(".proposal-diff-row")).toBeNull();
     click(line);
-    expect(mounted.container.querySelector(".change-card-files")).not.toBeNull();
+    expect(mounted.container.querySelectorAll(".proposal-diff-row")).toHaveLength(2);
     click(query(mounted.container, ".change-card-header"));
     expect(mounted.container.querySelector(".change-card-folded")).not.toBeNull();
     mounted.unmount();
@@ -250,6 +255,8 @@ describe("an applied change", () => {
       ...base,
       detail: { ...base.detail, summary: { ...base.detail.summary, status: "Rejected" } },
       decisions: { accept_all: blocked, accept_block: blocked, reject: blocked, refresh: blocked },
+      // The core shows a card only for an outstanding or accepted change.
+      transcript: { ...base.transcript, shows_card: false },
     });
     expect(mounted.container.querySelector(".change-card")).toBeNull();
     expect(query(mounted.container, ".proposal-record").textContent).toContain("Rejected");

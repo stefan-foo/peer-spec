@@ -1,4 +1,4 @@
-import type { ReactElement, ReactNode } from "react";
+import type { ReactElement } from "react";
 
 import { Icon, InlineNotice } from "../../components";
 
@@ -17,8 +17,6 @@ export interface TurnInputPartProps {
   failure?: string | null;
   /** Called each time the part is opened, so a part whose `text` is `null` can load it. */
   onOpen?: () => void;
-  /** Controls below the text, such as Copy. */
-  children?: ReactNode;
 }
 
 /**
@@ -32,7 +30,6 @@ export function TurnInputPart({
   text,
   failure = null,
   onOpen,
-  children,
 }: TurnInputPartProps): ReactElement {
   return (
     <details
@@ -59,7 +56,6 @@ export function TurnInputPart({
           {text}
         </pre>
       )}
-      {children}
     </details>
   );
 }

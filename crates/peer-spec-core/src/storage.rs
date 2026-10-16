@@ -498,12 +498,14 @@ fn apply_upgrades(
 }
 
 /// Schema 32 → 33 (SPEC-020): the held-for-review record (`review`), the replied-to message of
-/// agent answers and the unfinished request outcome (`conversations`), one step because no
-/// released store has schema 33.
+/// agent answers and the unfinished request outcome (`conversations`) and the repository
+/// instructions each agent context holds (`agent`), one step because no released store has
+/// schema 33.
 fn upgrade_to_33(connection: &Connection) -> Result<(), WorkbenchError> {
     crate::review::upgrade_to_33(connection)?;
     crate::conversations::upgrade_to_33(connection)?;
-    crate::conversations::agent_requests::upgrade_to_33(connection)
+    crate::conversations::agent_requests::upgrade_to_33(connection)?;
+    crate::agent::upgrade_to_33(connection)
 }
 
 /// Schema 11 → 12 (SPEC-008 D18). Project trust (D39): existing projects are trusted, so their

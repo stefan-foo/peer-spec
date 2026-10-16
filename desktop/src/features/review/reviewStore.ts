@@ -124,6 +124,8 @@ export class DiscussionReview extends ChangeFollowingStore<ReviewView> {
   private readonly readSequence = new Map<string, number>();
   /** The core's revertibility answer per suggestion, for the state it was asked in. */
   private readonly revertibilities = new Map<string, { state: string; answer: Promise<Revertibility> }>();
+  /** The discussion changed since the presentations were last read again (its messages may have). */
+  private discussionChanged = false;
 
   constructor(
     readonly conversationId: string,
@@ -137,6 +139,7 @@ export class DiscussionReview extends ChangeFollowingStore<ReviewView> {
   protected follow(refresh: () => void): () => void {
     const stopReview = this.followNotices((notice) => this.concerns(notice), refresh);
     const stopFiles = this.cache.observeNotices((notices) => {
+      if (notices.some((notice) => this.changesDiscussion(notice))) this.discussionChanged = true;
       if (notices.some((notice) => this.changesFiles(notice)))
         this.set({ fileGeneration: this.view.fileGeneration + 1 });
     });
@@ -144,6 +147,14 @@ export class DiscussionReview extends ChangeFollowingStore<ReviewView> {
       stopReview();
       stopFiles();
     };
+  }
+
+  /** Whether a notice changes this discussion, whose messages may then have changed. */
+  private changesDiscussion({ kind }: ChangeNotice): boolean {
+    return (
+      kind === "Resync" ||
+      ("ConversationChanged" in kind && kind.ConversationChanged.conversation_id === this.conversationId)
+    );
   }
 
   /** Whether a notice changes a file of a specification some loaded suggestion edits. */
@@ -244,11 +255,13 @@ export class DiscussionReview extends ChangeFollowingStore<ReviewView> {
   /**
    * Reads again the presentations views hold: an outstanding suggestion's preview depends on the
    * current files, and a decided one changes only when its recorded state does, except that an
-   * accepted one is read again until a person has written after it, because its card then folds
-   * (SPEC-020 D8). A suggestion whose read failed is tried again. A shown unavailable acceptance is cleared, so the core is
-   * asked again against what the files are now.
+   * accepted one whose card is open is read again when the discussion changed, because a person's
+   * new message folds it (SPEC-020 D8). A suggestion whose read failed is tried again. A shown
+   * unavailable acceptance is cleared, so the core is asked again against what the files are now.
    */
   private async rereadPresentations(): Promise<void> {
+    const discussionChanged = this.discussionChanged;
+    this.discussionChanged = false;
     const ids = new Set([...this.view.presentations.keys(), ...this.view.readFailures.keys()]);
     const stale = [...ids].filter((proposalId) => {
       const held = this.view.presentations.get(proposalId);
@@ -262,7 +275,7 @@ export class DiscussionReview extends ChangeFollowingStore<ReviewView> {
         row.status !== summary.status ||
         row.operation_status !== summary.operation_status ||
         (row.reverted_by ?? null) !== (summary.reverted_by ?? null) ||
-        (summary.status === "Accepted" && !held.transcript.has_following_person_message);
+        (discussionChanged && summary.status === "Accepted" && !held.transcript.starts_collapsed);
       return changed && this.view.deciding !== proposalId;
     });
     for (const proposalId of stale) {

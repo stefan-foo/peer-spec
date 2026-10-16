@@ -3,10 +3,16 @@ import { act, createElement as h, Fragment } from "react";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { click, mount, query } from "../../components/mountForTest";
-import type { AgentRequestState, Message, PersonRef } from "../../generated/bindings";
+import type {
+  AgentRequestCard as RequestCardKind,
+  AgentRequestState,
+  Message,
+  PersonRef,
+} from "../../generated/bindings";
 import { setAgentTalkOverride } from "../../ipc/agentSettings";
 import { approveAgentRequest, declineAgentRequest } from "../../ipc/composer";
-import { type AgentRequestOutcome, useRequestCardSlots } from "./AgentRequestCard";
+import { useRequestCardSlots } from "./AgentRequestCard";
+import type { AgentRequestOutcome } from "./agentRequestModel";
 
 vi.mock("../../ipc/composer", () => ({
   approveAgentRequest: vi.fn(),
@@ -20,7 +26,22 @@ const self: PersonRef = { id: "self", label: "", is_self: true, pin: null };
 const alex: PersonRef = { id: "p-alex", label: "Alex", is_self: false, pin: "b".repeat(64) };
 const anna: PersonRef = { id: "p-anna", label: "Anna", is_self: false, pin: "c".repeat(64) };
 
-function request(person: PersonRef, owner: PersonRef, state: AgentRequestState): Message {
+/** The state behind each card the core shows. */
+const stateOf: Record<RequestCardKind, AgentRequestState> = {
+  Decide: "Waiting",
+  Waiting: "Waiting",
+  Cooking: "Approved",
+  Declined: "Declined",
+  Unfinished: "Unfinished",
+};
+
+/** A request by `person` to `owner`'s agent, with the card the core gives this reader (`null`: none). */
+function request(
+  person: PersonRef,
+  owner: PersonRef,
+  card: RequestCardKind | null,
+  state?: AgentRequestState,
+): Message {
   return {
     id: "m1",
     conversation_id: "c1",
@@ -33,7 +54,7 @@ function request(person: PersonRef, owner: PersonRef, state: AgentRequestState):
     person,
     sync: "Committed",
     addressed: { action: "ask", agent_owner: owner },
-    agent_request: { agent_owner: owner, state },
+    agent_request: { agent_owner: owner, state: state ?? (card === null ? "Steered" : stateOf[card]), card },
     replies_to: null,
     recorded_at: "2026-10-16T10:00:00Z",
   };
@@ -92,14 +113,18 @@ describe("the request card (SPEC-020 D6, SCN-394)", () => {
     expect(show([request(self, anna, "Waiting")]).view.container.textContent).toBe(
       "Requires Anna’s approval",
     );
-    expect(show([request(self, anna, "Approved")]).view.container.textContent).toBe("Cooking…");
+    expect(show([request(self, anna, "Cooking")]).view.container.textContent).toBe("Cooking…");
     expect(show([request(self, anna, "Declined")]).view.container.textContent).toBe("Declined");
     expect(show([request(self, anna, "Unfinished")]).view.container.textContent).toBe("Didn’t finish");
     expect(buttons(show([request(self, anna, "Waiting")]).view.container)).toEqual([]);
   });
 
+  it("shows only the cards the core gives this reader", () => {
+    expect(show([request(self, anna, null, "Approved")]).view.container.textContent).toBe("");
+  });
+
   it("offers the owner Decline and a split Approve", () => {
-    const { view } = show([request(alex, self, "Waiting")]);
+    const { view } = show([request(alex, self, "Decide")]);
     expect(view.container.textContent).toContain("Alex asks your agent");
     expect(buttons(view.container)).toEqual(["Decline", "Approve", "More approval choices"]);
   });
@@ -108,7 +133,7 @@ describe("the request card (SPEC-020 D6, SCN-394)", () => {
     vi.mocked(approveAgentRequest).mockResolvedValue({
       Acted: { action: { TurnStarted: { run_id: "r1" } } },
     });
-    const { view, outcomes, changed } = show([request(alex, self, "Waiting")]);
+    const { view, outcomes, changed } = show([request(alex, self, "Decide")]);
     click(query(view.container, ".agent-request-approve > button"));
     await settle();
     expect(approveAgentRequest).toHaveBeenCalledExactlyOnceWith("m1");
@@ -120,7 +145,7 @@ describe("the request card (SPEC-020 D6, SCN-394)", () => {
   it("always allows the person from the Approve menu: approves, then lets them ask without approval", async () => {
     vi.mocked(approveAgentRequest).mockResolvedValue({ AddedToFollowUps: { follow_up_id: "f1" } });
     vi.mocked(setAgentTalkOverride).mockResolvedValue({ policy: "ask_each_time", overrides: [] });
-    const { view, outcomes } = show([request(alex, self, "Waiting")]);
+    const { view, outcomes } = show([request(alex, self, "Decide")]);
     click(query(view.container, "button[aria-haspopup='menu']"));
     const item = query(document.body, '[role="menuitem"]');
     expect(item.textContent).toContain("Always allow Alex");
@@ -135,7 +160,7 @@ describe("the request card (SPEC-020 D6, SCN-394)", () => {
 
   it("declines, and shows a refusal the way every failed action is shown", async () => {
     vi.mocked(declineAgentRequest).mockRejectedValue(new Error("The request was already answered."));
-    const { view, outcomes, changed } = show([request(alex, self, "Waiting")]);
+    const { view, outcomes, changed } = show([request(alex, self, "Decide")]);
     click(query(view.container, "button"));
     await settle();
     expect(declineAgentRequest).toHaveBeenCalledExactlyOnceWith("m1");

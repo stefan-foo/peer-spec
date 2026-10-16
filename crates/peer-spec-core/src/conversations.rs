@@ -20,8 +20,8 @@ pub use actor::Actor;
 pub use addressed::{AddressedAction, MessageAddressed};
 pub(crate) use addressed::{mark_sent_to_own_agent, upgrade_to_29};
 pub use agent_requests::{
-    AgentRequestOutcome, AgentRequestState, AgentTalkOverride, AgentTalkPolicy, AgentTalkSettings,
-    MessageAgentRequest,
+    AgentRequestCard, AgentRequestOutcome, AgentRequestState, AgentTalkOverride, AgentTalkPolicy,
+    AgentTalkSettings, MessageAgentRequest,
 };
 pub(crate) use agent_requests::{upgrade_to_31, upgrade_to_32};
 pub use deletion::{DiscussionDeletionPreview, DraftDeletionPreview};
@@ -1574,7 +1574,8 @@ fn conversation_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Conversation> {
 }
 /// The columns [`message_row`] maps, over `messages m`, one of its versions `v`, that version's
 /// person `p` and the owner `a` of the agent the message addressed ([`PERSON_JOIN`]).
-pub(super) const MESSAGE_COLUMNS: &str = "m.id,m.conversation_id,m.ordinal,v.version,v.body,v.actor,v.recorded_at,p.id,p.label,p.is_self,p.pin,m.sync,m.addressed_action,a.id,a.label,a.is_self,a.pin,o.outcome,op.id,op.label,op.is_self,op.pin,m.replies_to";
+pub(super) const MESSAGE_COLUMNS: &str = "m.id,m.conversation_id,m.ordinal,v.version,v.body,v.actor,v.recorded_at,p.id,p.label,p.is_self,p.pin,m.sync,m.addressed_action,a.id,a.label,a.is_self,a.pin,o.outcome,op.id,op.label,op.is_self,op.pin,m.replies_to,
+     EXISTS(SELECT 1 FROM messages answer WHERE answer.replies_to=m.id)";
 /// Joins the person of message version `v` as `p`, the addressed agent's owner as `a` and the
 /// owner's outcome `o` with its owner `op`.
 pub(super) const PERSON_JOIN: &str = "JOIN people p ON p.id=v.person_id LEFT JOIN people a ON a.id=m.addressed_agent_owner
@@ -1595,12 +1596,15 @@ fn message_row(
     move |r| {
         let body: String = r.get(4)?;
         let person = crate::people::person_ref(r, 7)?;
+        let author: Actor = r.get(5)?;
         let addressed = addressed::addressed(r, 12)?;
         let agent_request = agent_requests::request(
             r,
             17,
             addressed.as_ref().map(|addressed| &addressed.agent_owner),
             &person,
+            author.is_local_human(),
+            r.get(23)?,
         )?;
         Ok(Message {
             id: r.get(0)?,
@@ -1614,7 +1618,7 @@ fn message_row(
             ),
             body,
             actor: r.get(5)?,
-            author: r.get(5)?,
+            author,
             recorded_at: r.get(6)?,
             person,
             sync: r.get(11)?,
@@ -1696,12 +1700,14 @@ fn conflict(message: &str) -> WorkbenchError {
 }
 
 /// Schema 32 → 33 (SPEC-020 D11): the message an agent answer replies to (`messages.replies_to`),
-/// nullable and never set on a person's message. Existing answers are not backfilled (D13). Part
+/// nullable, indexed and never set on a person's message. Existing answers are not backfilled (D13). Part
 /// of the same schema step as `review::upgrade_to_33`.
 pub(crate) fn upgrade_to_33(connection: &Connection) -> Result<(), WorkbenchError> {
     connection.execute_batch(
         "ALTER TABLE messages ADD COLUMN replies_to TEXT
-             CHECK(replies_to IS NULL OR actor<>'local-human');",
+             CHECK(replies_to IS NULL OR actor<>'local-human');
+         -- Whether a request has its answer is read with every message.
+         CREATE INDEX messages_replies_to ON messages(replies_to) WHERE replies_to IS NOT NULL;",
     )?;
     Ok(())
 }

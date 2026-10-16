@@ -35,7 +35,7 @@ function message(ordinal: number, waiting: boolean): Message {
     person: jana,
     sync: "Committed",
     addressed: waiting ? { action: "edit", agent_owner: self } : null,
-    agent_request: waiting ? { agent_owner: self, state: "Waiting" } : null,
+    agent_request: waiting ? { agent_owner: self, state: "Waiting", card: "Decide" } : null,
     replies_to: null,
     recorded_at: "2026-10-15T10:00:00Z",
   };

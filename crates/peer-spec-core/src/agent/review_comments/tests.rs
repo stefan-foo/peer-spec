@@ -230,7 +230,11 @@ fn global_capture_advertises_lookup_without_injecting_comments_and_old_admission
     )
     .unwrap();
     capture
-        .write_turn_context(&json!([]), false, None, &[])
+        .write_turn_context(
+            &crate::agent::continuity::Continuation::new_context(),
+            false,
+            &[],
+        )
         .unwrap();
     let context = capture
         .additional_context(crate::agent::providers::EditingMeans::ConfinedCommands)
@@ -282,7 +286,14 @@ fn global_capture_advertises_lookup_without_injecting_comments_and_old_admission
     )
     .unwrap();
     resumed
-        .write_turn_context(&json!([[trigger.id, 1]]), true, None, &[])
+        .write_turn_context(
+            &crate::agent::continuity::Continuation {
+                sent_messages: json!([[trigger.id, 1]]),
+                ..crate::agent::continuity::Continuation::new_context()
+            },
+            true,
+            &[],
+        )
         .unwrap();
     let instructions = resumed
         .additional_context(crate::agent::providers::EditingMeans::ConfinedCommands)
@@ -310,7 +321,11 @@ fn global_capture_advertises_lookup_without_injecting_comments_and_old_admission
     )
     .unwrap();
     legacy
-        .write_turn_context(&json!([]), true, None, &[])
+        .write_turn_context(
+            &crate::agent::continuity::Continuation::new_context(),
+            true,
+            &[],
+        )
         .unwrap();
     assert!(
         legacy
