@@ -1,6 +1,6 @@
 # ADR-005 — Licence and supply-chain gate for dependencies
 
-Status: **Proposed, 2026-10-04; revised the same day after the [independent review](../../REVIEW-SPEC-004-SPEC-006.md) (REV-13). The user approved the system-runtime class, subject to legal review.** **Approved by the user on 2026-10-05** with the design. Amendments: the Linux AppImage is dropped, so no artifact bundles a system runtime (D23, DR-10); WebView2 install modes that ship the runtime fail the gate (DR-33); dependencies licensed MIT, Apache-2.0, BSD-2/3-Clause, ISC or Zlib that pass the gate and are actively maintained have standing approval and are listed in the approval record, and other licences ask the user (D27).
+Status: **Approved 2026-10-05 and implemented (`scripts/dependency-gate.py`, `supply-chain/`) (2026-10-16 review).** The user approved the system-runtime class, subject to legal review. Amendments: the Linux AppImage is dropped, so no artifact bundles a system runtime (D23, DR-10); WebView2 install modes that ship the runtime fail the gate (DR-33); dependencies licensed MIT, Apache-2.0, BSD-2/3-Clause, ISC or Zlib that pass the gate are pre-approved (D27, D30).
 
 ## Context
 

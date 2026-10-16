@@ -91,6 +91,13 @@ suspended; the failure message lists the ended PIDs. The app's own job (see
 | `composer-play` | SPEC-020 SCN-396 (single app): after a note, Alt+1 to Your agent with an empty field shows an enabled Play ("Continue conversation") and no Send; typing brings Send back and clearing it Play; pressing Play makes the scripted agent answer, and the core holds one message of yours and one answer (Play posts none); another person's message needs a second app and is not covered (needs the fake-codex binary) |
 | `change-card-folding` | SPEC-020 SCN-397 (applied): with auto-accept on, an applied change's card reads Accepted with its file row open; after a later message it folds to one line (state and +n −m remain, no file rows) and a click opens it again; screenshots (needs the fake-codex binary) |
 | `change-card-held` | SPEC-020 SCN-397 (held) and D9: with auto-accept on, a change to design.md is held: the card reads "Held: design document", offers Accept and Reject, and stays open after a later message; screenshots (needs the fake-codex binary) |
+| `agent-providers` | Turns providers on and off in Settings, restarts, and checks the icon toggles and composer buttons |
+| `one-session` | Queues Ask behind a running Edit, shows the One session destination and returns the answer to its asking discussion |
+| `failed-run` | A failed turn becomes the failed state of the transcript's work line (reason, Retry, Open settings, Dismiss); Dismiss clears the need-you state and the composer stays usable; screenshots at the default size and at 700 px |
+| `run-details` | After a scripted turn, hovering Run details shows them on top and a click keeps them open until Escape |
+| `copy-actions` | Hovering a transcript message shows its time and Copy row; copying a message and a code block (clipboard read back), the check and its reset, and Copy on a document's code block |
+| `share` | Enables Collaboration, opens the Share menu and dialog, shares the specification, copies the invite link and checks the title bar's avatar row at four widths |
+| `share-join` | Shares the specification, joins it from a second app by the invite link, admits the guest as Commenter, follows the guest's open file and exchanges attributed comments (two apps on one computer) |
 
 `review`, `review-added-deleted`, `creation-review`, `change-card-refresh`, `change-card-folding`, `change-card-held`, `composer-recipient`, `composer-play`, `agent-instructions`, `steer-now`, the `people-*` scenarios and `quit` additionally require the existing `fake-codex.exe` binary target of `peer-spec-core`,
 built with the Windows MSVC/reviewed SQLite environment. Set `PEER_SPEC_E2E_FAKE_CODEX` if it is

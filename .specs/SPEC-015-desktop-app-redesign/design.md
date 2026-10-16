@@ -1,6 +1,6 @@
 # Design — SPEC-015 Desktop app redesign (V1)
 
-Status: **Draft, 2026-10-11. Not reviewed by the user.** The visual and interaction source of truth is the
+Status: **Implemented (checked against the code 2026-10-16); kept as the record of the delivered design.** The visual and interaction source of truth is the
 [proposal](../../desktop/design/v1-redesign/proposal.md) and its [interactive prototype](../../desktop/design/v1-redesign/index.html)
 (published artifact version 23). This file records the architecture decisions an implementation needs; it does not
 repeat the proposal's tables.
@@ -34,7 +34,7 @@ not restored when the shown model disappears from discovery; the Models table ex
 recovery. Prompt refiner and Diagram repair use an explicit `ModelDefault` (`Inherit` or `Explicit`);
 inheritance resolves from app Discussions defaults at action admission, never from an individual
 discussion's selection. Typed readers upgrade the old preference files; older builds reject the
-new shape. Details and validation: [model-contract evidence](evidence/settings-model-contracts.md).
+new shape. The Models table (REQ-094.4) replaced the collapsed Advanced block: it is always visible with a search field, a Show toggle and reasoning chips per model.
 
 ## DD-04 Discussions state
 
@@ -74,16 +74,8 @@ title bar. Page components are reused; per-specification controls move to the pa
 
 ## DD-10 One session mode
 
-The core already has `EditingMode::SingleWorker` with a worker context, a queue and deferred Compact / Fresh context
-(SPEC-001, SPEC-002, SPEC-012 Requirement 4). One session extends it: Ask submissions in that mode become queued jobs
-of the same worker context instead of personal runs, carrying their origin discussion so results route back
-(`EditingJob.conversation_id` already exists). The mode is exposed as a third value in the interface (it was hidden from
-the Tauri UI by the queue simplification, desktop/design/queue-proposal.md and SPEC-008 T4.5); whether it stays `SingleWorker` or becomes a new
-`OneSession` value is a core decision recorded in the tasks. Context and compaction use SPEC-012's worker context
-reads.
-
-## Risks
-
-- Renderer protocol changes touch the frame's security boundary (SPEC-008 D37); review them like any envelope change.
-- Retiring the inline card (Q1) changes existing end-to-end scenarios.
-- The overview track replaces the scroll bar; keyboard and screen-reader scrolling must stay intact.
+One session reuses `EditingMode::SingleWorker` (no new enum value or schema change). Ask submissions in that mode become
+queued jobs of the same worker context instead of personal runs, carrying their origin discussion
+(`EditingJob.conversation_id`) so results route back; `session_position` includes the active request. The mode is the
+third value of the shared mode picker and the app default in Settings. Context and compaction use SPEC-012's worker
+context reads.

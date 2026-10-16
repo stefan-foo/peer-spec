@@ -1,6 +1,6 @@
 # ADR-006 — One internal platform module in the core
 
-Status: **Approved by the user on 2026-10-05** with the design. Recorded at the user's request during SPEC-007 implementation. Amended (DR-23): the function set below also covers neutral open-error classes (link, not found, not a directory), file metadata for stable reads (timestamps, hard-link count), process exit status, OS facts (home or profile directory, temporary-directory variables, OS metadata file names, executable search locations, the credential catalog) and the file-event source (D25).
+Status: **Approved 2026-10-05 and implemented (`crates/peer-spec-core/src/platform/`, enforced by `scripts/check-platform-boundary.py`) (2026-10-16 review).** Amended (DR-23): the function set also covers neutral open-error classes, file metadata for stable reads, process exit status, OS facts (home or profile directory, temporary-directory variables, OS metadata file names, executable search locations, the credential catalog) and the file-event source (D25).
 
 ## Context
 

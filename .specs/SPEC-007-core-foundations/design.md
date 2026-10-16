@@ -1,6 +1,6 @@
 # Design — SPEC-007 Core foundations
 
-Status: **Approved, 2026-10-05.** Proposed for review 2026-10-04. Inputs: [requirements](requirements.md), the [SPEC-004 analysis](../SPEC-004-tauri-desktop/analysis.md) findings register, the [independent review](../REVIEW-SPEC-004-SPEC-006.md) and the project [engineering rules](../../AGENTS.md). Architecture decisions: [ADR-001](adrs/001-core-execution-lanes-and-change-feed.md) (formerly SPEC-004 ADR-002) and [ADR-002](adrs/002-fresh-baseline-store.md). Sections 3–7 were SPEC-004 design §3, §4.5–4.7, §5 and §6.4–6.6; they are revised here. Implementation follows [tasks](tasks.md).
+Status (2026-10-16): **Implemented in the core; see [requirements.md](requirements.md) for open items.** Approved 2026-10-05. Proposed for review 2026-10-04. Inputs: [requirements](requirements.md), the findings of the 2026-10-04 independent review (since folded into this and the Tauri specification) and the project [engineering rules](../../AGENTS.md). Architecture decisions: [ADR-001](adrs/001-core-execution-lanes-and-change-feed.md) (formerly SPEC-004 ADR-002) and [ADR-002](adrs/002-fresh-baseline-store.md). Sections 3–7 were SPEC-004 design §3, §4.5–4.7, §5 and §6.4–6.6; they are revised here. Implementation follows [tasks](tasks.md).
 
 **Revised 2026-10-05** for the upstream editing-coordination commits (`ec906b1`–`a8f2823`): the baseline schema is renumbered 11 and carries the schema 10 editing tables; the service layer, change feed, submission command, shutdown, startup isolation and parity ledger cover editing queues. Code references marked *upstream* are to `origin/codex/v1` at `a8f2823`; other references are to `8f4b50b`.
 
@@ -271,7 +271,7 @@ The core watcher has no new dependency in this specification: event sources are 
 
 | Aspect | Rule |
 |---|---|
-| Location | [`.specs/PARITY-LEDGER.md`](../PARITY-LEDGER.md). It is a cross-specification record, not part of any one specification, so it stays editable after SPEC-007 is implemented. |
+| Location | Not recorded. The ledger file was removed with the native-app cleanup (2026-10-16); T6.3 is open. |
 | Rows | One per user-visible behavior: `PL-###` ID, one-line behavior, source (SPEC-001 REQ/SCN or README section), SPEC-001 status (implemented or unfinished). |
 | Baseline columns (SPEC-007) | Native evidence: an automated check (`scripts/test-native-<area>.sh` mode or core test name) or a manual check record (date, build commit, observer, steps), plus a link to an evidence report under `.specs/<ID>/evidence/` where one exists. |
 | Later columns | SPEC-004 adds Tauri evidence per target (macOS, Windows, Linux). SPEC-006 adds Claude Code evidence per agent workflow. |
@@ -285,41 +285,6 @@ The core watcher has no new dependency in this specification: event sources are 
 - **CI.** A GitHub Actions job on `macos-14` runs `./scripts/test-core.sh -p peer-spec-core`, then `./scripts/build-app.sh`, for every change (SCN-184). SPEC-004 extends CI to all targets.
 - **Failure-path tests** (REQ-072.3): process-global fault hooks that assert they fired (T-03), injected at every journaled step of §4.1; bad source, creation and agent records at startup; a panicking lane job; cancellation of scan and cleanup; stop during `thread/start`; `OutcomeUnknown` followed by retry; concurrent catalog commits; subscriber overflow; a crash during queue dispatch and during `Applying`; restart with queued jobs (paused, nothing replayed); a submission while a mode change is pending; dispatcher wake-up after released capacity. The upstream `agent::scheduling::tests` suite stays and runs against the baseline store.
 - **Measurements** (REQ-072.4): lock-hold and queue-wait histograms in test builds, recorded under the SCN-162 load before and after the lock split. The REQ-050.9 budgets are confirmed or revised with the user from these numbers before tasks are approved.
-
-## 10. Delivery increments
-
-Tasks are written after this design is approved. Each increment's exit includes: the focused core tests, `build-app.sh`, the native suites for the touched areas, and the native app opening the baseline store (REV-15).
-
-| Increment | Outcome | Native adoption | Closes |
-|---|---|---|---|
-| 1. Baseline store and ownership | Schema 11 baseline (including the schema 10 editing tables), version gate and Start fresh, object layout 1, data-directory lock and holder, owner-only permissions, override and network/cloud refusal (macOS), SQLite assertion, macOS CI job | Lock-held screen, Start fresh confirmation, newer-store message | C-14, C-15, D-02, D-03, D-05, D-06, D-08, D-11 (macOS), B-02, B-08 (macOS), REV-11, REV-15, REV-25 |
-| 2. Service layer | Lanes, read pool, operations and cancellation, change feed, typed errors, panic containment, prepare→commit for catalog, reads, assets and maintenance, `document_revision`, side-effect-free reads, garbage collection, WAL limits | `wait_for_changes` replaces polling, including Activity polling; dispatcher wake-ups; error presenter on `InlineNotice`; cancel controls | C-01, C-02, C-03, C-04, C-05, A-02, A-04, A-05, A-08, P-01–P-05, P-09, P-12, D-01, D-07, F-04, F-13, REV-9, REV-10, REV-32 |
-| 3. Recoverable operations | Journaled steps, recovery classification and actions, creation journals, startup isolation including agents, digest v2, evidence retention | Recovery blockers with Complete, Revert, Abandon and Discard | R-01, R-02, R-04, R-05, A-07, F-01, F-08, F-09, F-10, REV-12 (macOS) |
-| 4. Turn reliability | Per-turn choices, live run state, cancellation and steering commands, deadlines, continuity fence, shared session opening with discovery cache, `submit_and_act`, shutdown preparation | Composer and quit flow use the core commands, including queued receipts and `ModeChangePending` | A-03, C-06, C-07, C-09, C-10, C-11, P-06, P-07, P-08, R-07, F-03, F-05, F-11, REV-24 |
-| 5. Domain rules | §6 operations and core watch set | Duplicate Swift rules removed | A-01, R-08, F-12, F-14, F-15 |
-| 6. Shared renderer and parity baseline | §7 and §8 | Native renderer loads from `renderer/` | S-04 (references), S-10, T-06 (WebKit), REV-8 |
-
-Increments 2 and 3 can overlap once the writer and journal tables of increment 1 exist. Increment 6 must finish before SPEC-004 interface work starts.
-
-## 11. Compatibility and rollout
-
-- **Local state:** no compatibility with stores from before the baseline (F2). Start fresh keeps the old directory as an archive. Builds before the upstream editing-coordination commits refuse a baseline store with a message that advises deletion. Upstream builds from `a8f2823` refuse it with "unsupported database version… Open it with a compatible app build or choose a separate data directory" (`storage.rs:63-73` *upstream*). Neither text can be changed in shipped builds, so release notes tell users not to run older builds after updating. Editing queues, worker contexts and integration receipts in a schema 10 store are archived with it by Start fresh (Q2).
-- **Source identities and canonical files:** unchanged. `macos-v1` identities keep their format; specification files are never touched by the store change.
-- **FFI:** records and functions change with each increment; the native app is regenerated and adapted in the same increment. The FFI crate keeps no behavior.
-- **AGENTS.md:** the repository map gains `renderer/`, and the schema invariant gains a note that the baseline replaced earlier development schemas without migration (ADR-002). Both edits are part of the implementing change, not of this document.
-
-## 12. Risks
-
-| Risk | Mitigation |
-|---|---|
-| Lock split introduces races | Prepare→commit with revalidation; fixed lock order; concurrency tests (§9) |
-| Budgets prove unrealistic | Measured before tasks; revised with the user, not silently relaxed |
-| Users lose discussion history at the baseline | Explicit decision F2; Start fresh archives instead of deleting; release note |
-| Native app churn during six increments | Each increment ends with the native app green; CI on every change |
-| Journaled steps add fsync cost | Measured in §9; steps are per operation, not per byte |
-| Renderer move breaks native rendering | Native suites gate the move (REQ-071.5) |
-| Native features keep landing upstream while SPEC-007 is in review (editing coordination, then the proposed SPEC-005-macos-interface-alignment and SPEC-006-session-context-provider-usage) | The baseline schema number and the parity baseline are fixed at implementation time against the then-current commit (§2.3, §8); each increment rebases its "moved from Swift" list on that commit |
-| Dispatcher threads hold the shared state mutex for each dispatch transaction | Measured with the other writers under SCN-162 load (§9); dispatch work stays prepare → commit |
 
 ## Native integration decisions — 2026-10-06
 

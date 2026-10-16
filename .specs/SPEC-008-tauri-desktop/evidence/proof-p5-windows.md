@@ -16,7 +16,7 @@
 3. `pwsh scripts/run-desktop.ps1 -BuildOnly`, then the executable with `--data-directory %LOCALAPPDATA%\peerspec-p5-data`.
 4. A Node script (DevTools protocol over `ws://127.0.0.1:9333`) added the fixture project through the main window's own `invoke("add_project", …)`, selected the specification, and in the content frame's target evaluated the checks below (with `allowUnsafeEvalBlockedByCSP: false`). A listener for `securitypolicyviolation` recorded violations in the frame.
 5. Renderer processes' command lines were read with `Get-CimInstance Win32_Process`.
-6. After the sidebar change (documents as tree rows, next commit), the app was rebuilt without the patch, the specification and then `requirements.md` were selected with the mouse, and the window was captured: `proof-p5-windows-reader.png`.
+6. After the sidebar change (documents as tree rows, next commit), the app was rebuilt without the patch, the specification and then `requirements.md` were selected with the mouse, and the window was captured (the screenshot was removed on 2026-10-16).
 
 ## Results
 
@@ -33,7 +33,7 @@
 | Reported to the host | Each violation becomes a diagnostic | The frame posted `violation` envelopes; the core accepted them and the reader showed warnings such as "The document view blocked https://www.google.com/favicon.ico (img-src)." |
 | Mermaid | Renders under `style-src <renderer> 'unsafe-inline'` | One diagram rendered as SVG with its `<style>` element applied (node fill `rgb(31, 32, 32)` from the diagram theme) |
 | Renderer inline styles | Work | 29 elements with `style` attributes; a probe `style="color: rgb(1, 2, 3)"` applied |
-| Local image | Served by `read_asset` with the revision check | `http://peerspec-asset.localhost/<spec id>/images/probe.png?revision=<sha-256>` loaded (160 px wide); visible in the screenshot |
+| Local image | Served by `read_asset` with the revision check | `http://peerspec-asset.localhost/<spec id>/images/probe.png?revision=<sha-256>` loaded (160 px wide) |
 | postMessage, frame to host | Works | `ready` arrived and was accepted by the core (`check_frame_message`) |
 | postMessage, host to frame | Works | `setOverviewScrolling` and `render` calls ran and were answered with `result` envelopes; the document rendered |
 | D37 bridge in the content frame | `__TAURI__`, `__TAURI_INTERNALS__`, `__TAURI_IPC__` absent; `ipc:` unusable | `__TAURI__`, `__TAURI_INTERNALS__`, `__TAURI_IPC__`, `__TAURI_POST_MESSAGE__`, `__TAURI_INVOKE_KEY__`, `isTauri`: all `undefined`; `chrome.webview`, `cefQuery`: `undefined`. **`window.ipc.postMessage` is a function** (see below). The frame's own `ready` report listed no bridge globals, so the host accepted it |

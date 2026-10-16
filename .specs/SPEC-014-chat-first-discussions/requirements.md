@@ -1,6 +1,6 @@
 # SPEC-014 — Chat-first discussions and specification drafting
 
-Status: **Requirements drafted 2026-10-08 for the user's review. Not approved, not authorized; design and tasks not started.** Built from the research and user decisions in [discussions-direction.md](../../desktop/design/discussions-direction.md) (2026-10-06), the current code (see the [analysis](analysis.md)) and the UI options in [mockups/](mockups/index.html). The design starts after the user approves these requirements, answers the open questions and picks the UI options.
+Status: **Implemented in the Tauri desktop app and the core (T1–T8, merged to main by 2026-10-09; verified 2026-10-16 against the code).** Not built: macOS/Swift adoption (the Swift app is unmaintained) and REQ-082 (new files in a specification), which SPEC-016 delivers differently. The discussions layout is SPEC-015's Discussions panel. Built from [discussions-direction.md](../../desktop/design/discussions-direction.md) (2026-10-06).
 
 ## Outcome and scope
 
@@ -24,7 +24,6 @@ In scope:
 | [SPEC-002](../SPEC-002-agent-editing-coordination/requirements.md) (implemented) | Editing queues are per specification. Creation proposals have no specification yet and run outside them (REQ-080.9). |
 | [SPEC-010](../SPEC-010-claude-code-provider/requirements.md) (proposed) | Claude Code must support project discussions and the creation output contract. Its REQ-067.5 already lists `$` skills "for the project and personal scope", which fits REQ-079.4. Skill invocation stays `$`; SPEC-010 does not define `/`. |
 | [SPEC-012](../SPEC-012-session-context-provider-usage/requirements.md) (proposed) | Session context inspection must cover project discussions when both are delivered. |
-| [SPEC-011](../SPEC-011-macos-interface-alignment/requirements.md) (proposed) | Its toolbar keeps "discussion access"; Home adds a destination it does not describe. Recorded for the native adoption increment. |
 | [SPEC-009](../SPEC-009-lan-collaboration/requirements.md) (proposed) | Sessions share one specification. Project discussions and creation proposals are shared in a session (SPEC-009 D4, REQ-085); private agent discussions stay local (REQ-079.7). |
 
 ## Decisions
@@ -36,32 +35,28 @@ In scope:
 | D1 | Home shows only when no specification is selected; otherwise the app reopens the last specification. |
 | D2 | A chat that creates a specification moves into that specification, where the user may keep refining it. |
 | D3 | A skill-drafted specification reaches the repository as one creation proposal (folder and files), reviewed and accepted or rejected as a set, through the existing review-before-write path. |
-| D4 | This work is planned in SPEC-014, Tauri first; the Swift app follows later. |
+| D4 | This work is planned in SPEC-014, Tauri first. (The Swift app was to follow later; it is no longer maintained.) |
 | D5 | Small additive list improvements (last activity, preview, needs-attention filter) may land under SPEC-008. *Done in SPEC-008 T3.1, 2026-10-06 to 2026-10-08.* |
 
 ### Recorded with the user — 2026-10-08
 
 | ID | Decision |
 |---|---|
-| D6 | Home is option **C, the start page** of the [mockups](mockups/01-home.html): a calm start with the destination, the composer, skill suggestions for the destination and a short "Waiting for you" strip. This answers Q4 for Home. The other mockup options (specification discussions, review of a new specification, navigation) are **not chosen**: the user asked for a rethink of the in-app experience across the board instead. |
-| D8 | Home has **no destination pop-ups and no start composer** for now (supersedes the composer part of D6). A specification ("global") discussion exists only within a specification; its start field shows only once a specification is selected. Home is the "Waiting for you" strip, New specification… and the Home row with its count; REQ-076.2 (reopen the last specification) stands. REQ-076.3–076.5 and the Home entry point of project discussions (REQ-079) are deferred until the user decides where project discussions start. |
-| D9 | The current Discussions pane (a list of all discussions beside the reader) takes so much space that the specification becomes unusable; the user does not want it. The specification discussions layout is **to be redesigned**: a full-content-area discussions view is one option; the native app's side rail (chats of the shown file beside the text) and its scroll-bar markers showing where discussions are (useful later with several people) are to be kept in mind. Block discussions keep their inline card. Direction A of `desktop/design/experience-direction-2026-10-08.md` is not adopted as is. |
-| D11 | (2026-10-08, afternoon; answers G2, supersedes the composer part of D8) Home **shows the start composer** again, Claude Code/Codex style: a project selector below or beside the field lists **every loaded project** (no "Recent" section) and ends with **Open project…** (the existing Add project flow). Send stays disabled until a project is chosen. Choosing a project row in the sidebar (not one of its specifications) selects that project in the composer and shows its **project page** — Home scoped to the project (REQ-076.5) with the composer and New specification…. Posting creates a project discussion (REQ-076.3 with a project destination only; specification discussions keep starting inside their specification). REQ-076.3–076.5 are back in scope; T5 and T8 are unblocked. Agents create specifications through creation proposals (T6, T7). |
+| D11 | (2026-10-08, afternoon; answers G2, ) Home **shows the start composer** again, Claude Code/Codex style: a project selector below or beside the field lists **every loaded project** (no "Recent" section) and ends with **Open project…** (the existing Add project flow). Send stays disabled until a project is chosen. Choosing a project row in the sidebar (not one of its specifications) selects that project in the composer and shows its **project page** — Home scoped to the project (REQ-076.5) with the composer and New specification…. Posting creates a project discussion (REQ-076.3 with a project destination only; specification discussions keep starting inside their specification). REQ-076.3–076.5 are back in scope; T5 and T8 are unblocked. Agents create specifications through creation proposals (T6, T7). |
 | D12 | (2026-10-08) The Codex provider's model discovery **starts asynchronously when the app launches**, so the first composer never asks to load models. This overrides SPEC-008 REQ-057.5 for the desktop app; rendering a view still starts nothing. |
 | D13 | (2026-10-08) LAN collaboration (SPEC-009) is the most central feature: designs here should leave room for several people (owners, attention, rail marks) without showing peer UI before invitations exist. |
-| D10 | (2026-10-08, later) The native app's **discussion rail** is ported to the Document view: it takes little space, shows clearly where discussions are and gives easy access to them. The Document/Discussions views of `desktop/design/discussions-layout-2026-10-08.md` stay: the rail is the in-document overview, the Discussions view the full list of every discussion. |
 | D7 | The user authorized starting SPEC-014 implementation while asleep, without answering the open questions. Work proceeds on the proposed defaults P1–P4 below as the safest reading; each stays revisable. Compatibility with older Tauri builds is not a concern (pre-release); schema upgrades stay transactional (AGENTS.md). |
 
-### Proposed defaults awaiting confirmation
+### Proposed defaults (applied under D7; never contradicted by the user)
 
-These follow the safest reading of the direction. Each becomes a decision when the user confirms it, or changes the requirements below.
+These follow the safest reading of the direction and are what the code does. Each stays revisable.
 
-| ID | Proposed default | Question |
-|---|---|---|
-| P1 | Project discussions are first-class: they may stay project discussions indefinitely (ideas, cross-specification questions) and are not only a step toward a new specification. | Q1 |
-| P2 | The skill proposes the folder name, following the project's own convention; Peer Spec enforces only that it is a new depth-1 folder under a configured root; the user can edit the name in review. Peer Spec has no numbering rule. | Q2 |
-| P3 | Creation proposals are never applied automatically, even with auto-approve on. | Q3 |
-| P4 | The bell lists the same durable state as the inbox (attention items and unread agent replies) instead of session-only completions, so it survives restart without a new notification store. | Q6 |
+| ID | Default |
+|---|---|
+| P1 | Project discussions are first-class: they may stay project discussions indefinitely (ideas, cross-specification questions) and are not only a step toward a new specification. |
+| P2 | The skill proposes the folder name, following the project's own convention; Peer Spec enforces only that it is a new depth-1 folder under a configured root; the user can edit the name in review. Peer Spec has no numbering rule. |
+| P3 | Creation proposals are never applied automatically, even with auto-approve on. |
+| P4 | The bell lists the same durable state as the inbox (attention items and unread agent replies) instead of session-only completions, so it survives restart without a new notification store. |
 
 ## Terms
 
@@ -136,15 +131,10 @@ These follow the safest reading of the direction. Each becomes a decision when t
 3. After creation the interface SHALL select the new specification, open its `requirements.md` (or its first Markdown file) and show the moved discussion first in its list.
 4. Later turns in the moved discussion SHALL run with the specification's context, as any specification discussion does.
 
-### REQ-082: Add files to an existing specification *(proposed scope, Q5)*
-
-1. An Agent turn in a specification discussion MAY propose new files inside the specification folder together with edits to existing files, so later skills can add `design.md` or `tasks.md`.
-2. New files SHALL be reviewed, accepted and recovered with the same rules as edits, and SHALL NOT replace an existing file.
-
-### REQ-083: Keep the store and both apps consistent
+### REQ-083: Keep the store consistent
 
 1. The schema change SHALL be one transactional upgrade from schema 13 that preserves existing data; older builds SHALL refuse the upgraded store (AGENTS.md invariant).
-2. The rules of REQ-077 to REQ-082 SHALL live in the core and reach the Tauri app through its commands and the Swift app through mirrored FFI types. The Swift app SHALL keep working on an upgraded store, showing specification and block discussions as today, until it adopts Home and project discussions (D4).
+2. The rules of REQ-077 to REQ-081 SHALL live in the core and reach the Tauri app through its commands.
 3. The creation output contract SHALL be part of the provider seam, delivered for Codex first; SPEC-010 adds it for Claude Code.
 
 ## Acceptance scenarios
@@ -168,26 +158,16 @@ These follow the safest reading of the direction. Each becomes a decision when t
 | SCN-279 | 080.3 | The user asks for changes to a pending creation proposal in its discussion | The agent answers with a revised proposal | The revision names its predecessor, the old one is superseded, and only the revision can be created. |
 | SCN-280 | 080.4 | Auto-approve is on | A run ends with a creation proposal | The proposal waits for review; nothing is written. |
 | SCN-281 | 083.1 | A schema 13 store with discussions, drafts and proposals | The upgraded app opens it | All data is preserved and older builds refuse the store. |
-| SCN-282 | 083.2 | The store holds project discussions | The Swift app opens it | It works as before and lists specification and block discussions without errors. |
 
 ## Out of scope
 
 - Accepting a creation proposal per file or per section (D3; a later refinement).
-- Renaming or deleting files through proposals.
 - Numbering rules for specification IDs in Peer Spec (P2).
 - Discussions without a project, and discussions spanning projects.
 - Sharing project discussions or creation proposals over the LAN (SPEC-009).
-- Native macOS adoption of Home and project discussions (D4; a later increment or a follow-up specification).
 - Tracking decisions to ADRs and handing a specification to an implementation agent (direction jobs 5 and 6).
-- Full-text search across messages (Q7).
+- Full-text search across messages.
 
-## Open questions for the user
+## Later
 
-1. **Q1 Project discussions as a lasting place.** May a project discussion stay a project discussion indefinitely (P1), or must every project discussion lead to a specification?
-2. **Q2 Specification ID.** Is P2 right: the skill proposes the folder name by the project's convention, you may edit it in review, and Peer Spec checks only that the folder is new?
-3. **Q3 Auto-approve.** Is it right that creation proposals never apply automatically (P3)?
-4. **Q4 UI options.** Which options do you choose in the [mockups](mockups/index.html): Home (A composer over inbox, recommended), specification discussions (A one column, recommended), review of a new specification (C read it in the reader, recommended), navigation (A Home row and project-scoped Home, recommended)?
-5. **Q5 New files in existing specifications.** Should REQ-082 be part of SPEC-014 so later skills can add `design.md` and `tasks.md` through proposals, or a later specification? Without it, the skill flow stops after the first creation.
-6. **Q6 Bell.** Is P4 acceptable: the bell shows attention items and unread replies from durable state, replacing today's session-only completion list?
-7. **Q7 Search.** Should text search across titles and messages be part of SPEC-014 or later?
-8. **Q8 Swift timing.** Should the native adoption be an increment of SPEC-014 or a separate specification after it?
+Full-text search across titles and messages (formerly Q7) is not planned here. New files in an existing specification (formerly REQ-082) were delivered by SPEC-016.

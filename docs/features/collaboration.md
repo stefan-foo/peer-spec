@@ -19,13 +19,11 @@ stored state is a typed failure, never treated as a fresh default.
 The Retry button repeats the original choice, including a failed turn-off whose switch now
 shows Off.
 
-Schema 17 upgrades schema 16 transactionally and preserves local data. Older builds cannot open
-the upgraded store. Copying/restoring an installation is not a supported authority resume.
+Copying/restoring an installation is not a supported authority resume.
 
 Others recognise you by your collaboration key, not by your name. The first Share or Join
 creates it as the owner-only file `user-key` in the data directory (`~/.peerspec` by default),
-on Windows and macOS alike; agents are denied reading it. Both apps on a Mac that use the same
-data directory are the same person. Copying the file to another computer makes that computer
+on Windows and macOS alike; agents are denied reading it. Copying the file to another computer makes that computer
 you as well, but only one of them can be connected to a session at a time: a new connection
 replaces the other. Removing the file makes you a new person whom hosts admit again. Builds
 before 2026-10-13 kept the key in Windows Credential Manager; that key is not carried over, so
@@ -201,8 +199,7 @@ the host's listener allowed by the firewall).
 
 Validation of the settings switch: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- storage collaboration change_feed
 wire`; `pwsh scripts/test-core.ps1 -p peer-spec-core --test baseline_store`; in `desktop/`,
-`npx vitest run src/features/settings`, `npm run typecheck`, `npm run lint`. Native Swift Settings
-adoption and real app visual checks are tracked in SPEC-008's mac-session record, section 35.
+`npx vitest run src/features/settings`, `npm run typecheck`, `npm run lint`.
 
 ## Join requests, joining and presence (desktop)
 
@@ -272,16 +269,6 @@ Validation: from `desktop/`, `npx vitest run src/features/collaboration src/feat
 `npx vitest run src/features/discussions/peerActivityModel.test.ts src/features/composer/typingReport.test.ts`;
 `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- collaboration:: agent::requests`; on screen, after
 `pwsh scripts/run-desktop.ps1 -BuildOnly`, `node scripts/e2e/run.mjs share share-join`.
-
-## Native macOS settings
-
-Native Settings → Collaboration exposes the existing core capability independently of provider
-configuration. The switch, typed status, visible failures and info popover work without Codex;
-enabling only saves the capability and starts no listener, discovery or session. Restart retains
-the choice and stays idle. Share/Join UI remains unavailable in the native app.
-
-Focused native check: `scripts/test-native-storage.sh --collaboration-only` after
-`scripts/build-app.sh`.
 
 Workspace indicator validation: from `desktop/`, `npx vitest run src/components/InfoButton.test.ts
 src/features/collaboration/CollaborationControls.test.ts src/features/collaboration/codeContextModel.test.ts

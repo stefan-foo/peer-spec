@@ -1,16 +1,14 @@
 # SPEC-018 — Design
 
-Status: **Approved with the design proposal by the user on 2026-10-15.** It implements
-[requirements.md](requirements.md); background is in [analysis.md](analysis.md). The visual reference is the
-interactive proposal at [private design reference removed] (private), with an offline copy at
-[desktop/design/people-and-agents/index.html](../../desktop/design/people-and-agents/index.html). Where this text
-and the mockups differ, this text wins. In particular, the model picker is unchanged (D9), even where a mockup hides
-it.
+Status: **Implemented (2026-10-16 check against the code).** It implements [requirements.md](requirements.md). The
+visual reference is the proposal at
+[desktop/design/people-and-agents/index.html](../../desktop/design/people-and-agents/index.html); where this text and
+the mockups differ, this text wins. The message box's tag, Ask/Edit control and bubble labels described in the original
+design were replaced by SPEC-020's To chip and are not part of this design any more.
 
 Ownership follows AGENTS.md:
 - **Rust core:** rules, presence, protocol, read models.
 - **Tauri:** presentation.
-- **FFI:** maps types and forwards calls.
 
 No event bus, no new framework, and no new dependency (Q6–Q8 defaults).
 
@@ -50,9 +48,8 @@ No event bus, no new framework, and no new dependency (Q6–Q8 defaults).
 - Agent labels: `discussionModel.ts` `authorLabel` returns "Agent" for your own agent everywhere and "‹Name›'s agent"
   for another person's.
 - Reasoning level: `Actor::Provider` stores provider and model only. Own answers take the level from the run that
-  produced them if its snapshot records `reasoning_effort` (verify in T5); otherwise add an optional `reasoning_effort`
-  beside `addressed` (§4.4), with the same nullable-column upgrade and the same capability-gated wire field for
-  peers' answers. Missing level → model alone.
+  produced them if its snapshot records `reasoning_effort`; a peer's answer carries an optional `reasoning_effort` beside
+  `addressed` (§4.4) behind the capability. Missing level → model alone.
 
 **Rendering**
 - `transcriptMarkup.ts` emits role classes (`is-own`, `is-person`, `is-agent`), a person-colour custom property, an
@@ -74,56 +71,24 @@ No event bus, no new framework, and no new dependency (Q6–Q8 defaults).
 
 ## 4. Message box (REQ-114, REQ-116.2/5)
 
-### 4.1 Tag state
+### 4.1 Mentions
 
-- `desktop/src/features/composer/` keeps one `AgentTag` state per draft: `{ tagged: boolean, action: "ask" | "edit"
-  }`. It replaces the Comment / Ask / Edit segmented control in `Composer.tsx`.
-- Rendering:
-  - The tag is a chip with ✕ in the bar (D7, Q2). It is the single tag state.
-  - Choosing an agent or a person from `@` inserts an inline, non-editable token at the caret, mid-sentence too. At
-    most one agent token per draft.
-  - Ask / Edit is a segmented control, greyed with a tooltip when untagged (Q1 default).
-  - The model picker (`AgentModels.tsx`) is untouched.
-- `agentAddressing.ts` already turns an `@agent` mention into Ask. It becomes the single place that maps typed
-  shortcuts to the tag and keeps token and chip in sync:
-  - `@agent` or choosing "Agent" → agent token at that position, tagged, Ask unless Edit is already selected.
-  - `/ask` at the start → tagged Ask, command removed, no token.
-  - `/edit` at the start → tagged Edit, command removed, agent token at the start unless one is already in the text.
-  - Chip on (click, Alt+1–3) → no token. Chip ✕ → tag off and the agent token removed.
-  - Agent token deleted → tag off.
-  - First entry (REQ-114.3c, Q9): at submission in a shared, non-private discussion, if the tag is on, no agent
-    token is in the text, and the loaded transcript has no earlier message addressed to your agent, the composer
-    prepends the agent token. Computed from the transcript already loaded; no extra read.
-- Send button label (REQ-114.7a): derived from the tag state ("Ask agent", "Edit with agent", "Start with agent",
-  otherwise "Send" / "Start"); the dimmed state does not change it.
-- Token look (REQ-114.3b): link-coloured inline text on the text baseline, no icon or pill. Activating a token opens
-  the existing person card from the People popover (§1); an agent token opens its owner's card with the agent's
-  model, reasoning level and cooking state from presence.
-- Token storage: like skill mentions (`skill_mentions.rs`), a token is a Markdown link in the message text that
+- Who a message goes to is the To chip (SPEC-020); this design owns only the mention tokens.
+- Token storage: like skill mentions (`skill_mentions.rs`), a mention is a Markdown link in the message text that
   carries an identity, not display words: `[@agent](peer-agent:<person id>)`, `[@Jana](peer-person:<person id>)`.
   The renderer and the composer draw the label per reader ("@agent" for your own, "@Alex's agent", "@Jana" for
-  everyone including Jana, highlighted for her). The codec lives
-  in a core module beside `skill_mentions.rs` (shared with §10 if that keeps one owner of link formats). No fallback
-  for older app versions (D7).
-- Token identity (decided 2026-10-15 during T6): the `<person id>` in a token is the person's key pin, the identity
-  that is the same on every device. Device-local person ids (`self`, local UUIDs) never appear in message text,
-  because message text replicates byte for byte and is never rewritten. The core codec maps pin ↔ local person when
-  encoding and decoding. In a specification that was never shared, the device's own pin is used.
-- Transcript tokens need a renderer element: `render_message` today turns non-citation links into plain spans, so the
-  core renders a token as an element carrying the pin and kind through a renderer-protocol attribute
-  (`renderer_protocol.rs`, regenerated `renderer/protocol.json`), and the renderer draws the per-reader label.
-- The agent token is presentation only: whether the agent runs comes from the tag state at submission, never from
-  parsing the text. A person token notifies that person and runs nothing.
-- Defaults:
-  - Untagged in a shared, non-private discussion.
-  - Tagged with Ask otherwise.
-  - The persisted `DiscussionComposerMode` keeps working as the stored draft value: plain ↔ `comment`, tagged Ask ↔
-    `ask`, tagged Edit ↔ `agent`.
-  - After a tagged send the tag stays on. The chip is dimmed (`AgentTag.stale`, derived, not persisted) when the
-    discussion has a message from another person newer than your last tagged message; it is computed from the
-    transcript already loaded, so it needs no extra read. Sending, ✕ or Alt+1 clears it. The tag never switches off by
-    itself (REQ-114.4).
-- Submission maps to the existing `SubmitMode` (Post / Ask / Agent). No core or schema change.
+  everyone including Jana, highlighted for her). The codec lives in a core module beside `skill_mentions.rs`.
+- Token identity: the `<person id>` in a token is the person's key pin, the identity that is the same on every
+  device. Device-local person ids never appear in message text, because message text replicates byte for byte and is
+  never rewritten. The core codec maps pin and local person when encoding and decoding. In a specification that was
+  never shared, the device's own pin is used.
+- Transcript tokens need a renderer element: the core renders a token as an element carrying the pin and kind through a
+  renderer-protocol attribute (`renderer_protocol.rs`, regenerated `renderer/protocol.json`), and the renderer draws
+  the per-reader label. Look: link-coloured inline text on the text baseline, no icon or pill; activating a token
+  opens the person card from the People popover (§1); an agent token opens its owner's card with the agent's model,
+  reasoning level and cooking state from presence.
+- A mention is presentation only: whether an agent runs comes from the message's recipient at submission, never from
+  parsing the text. A person mention notifies that person and runs nothing.
 
 ### 4.2 Autocomplete
 
@@ -131,49 +96,35 @@ No event bus, no new framework, and no new dependency (Q6–Q8 defaults).
   which already serve `$` skills. Generalise the popup into one completion list with three sources and add no second
   popup implementation:
   - `@`: "Agent" (yours), people, and other people's agents as requests.
-  - `/` at the start: `/ask`, `/edit`.
+  - `/` at the start: the actions of SPEC-020 (`/ask`, `/chat`, `/agent`).
   - `#` (§10): requirements, headings, files.
 - Keyboard: Up/Down, Enter/Tab, Escape. IME composition stays guarded (`imeGuard.ts`).
 
 ### 4.3 Private discussions
 
 - New discussion offers "Visible to: Everyone / Only me" in shared specifications only.
-- Core: the discussion is created owner-only, per SPEC-009 REQ-044.1–2.
-- **Verify** whether the core already models owner-only conversations in a shared specification, and how
-  `disclosed_conversation` (`hosting/authority.rs` ~479) excludes them.
-  - If it does, this is UI plus a create parameter.
-  - If it does not, add a `visibility` on conversation creation with a transactional schema upgrade (REQ-122.3).
-    This decision is recorded in tasks T7.
+- Core: the discussion is created owner-only (SPEC-009 REQ-044.1–2); `disclosed_conversation` (`hosting/authority.rs`)
+  excludes it from everything shared. The visibility column came with a transactional schema upgrade (REQ-122.3).
 - A guest's private discussion offers Ask only. The core refuses an Edit submission into a private discussion on a
   replica with a typed error, so the rule is enforced in the core, not only in the UI.
 
-### 4.4 Markers (D8, REQ-114.7)
+### 4.4 Addressed agent
 
-- Messages do not store their submission mode (analysis §2).
-- **Own messages:** derive the marker from the run that the message started, if the run snapshot records its
-  triggering message and intent. Verify in T6.
-- **Other people's messages:** the marker needs the intent on the wire. Add an optional `addressed: ask | edit` to
-  the shared message record behind the activity capability (§8), stored locally with the received message.
-- If own runs do not record the trigger, store the same optional attribute for local messages: a nullable column
-  with a transactional upgrade.
-- An older peer shows no marker.
-- Rendering (D8): a small muted label as the first line inside the bubble ("Asked agent", "Edit by agent",
-  "Asked Alex's agent", "Edit by Jana's agent"), plain text, read by screen readers with the message. No glyph on
-  the bubble; the ›_ glyph stays only in the square agent avatar on answers.
-- Waiting line (REQ-114.7): while the run started by an own message is active and has produced no answer, the
+- A message stores which agent it was addressed to: `addressed: { action, agent_owner }` on the local message and, behind
+  the `agent-requests` capability, on the shared message record (§8). Reader-relative labels ("to your agent", "to
+  Anna's agent") are derived from it at render time (SPEC-020 D5). A peer without the capability shows no label.
+- Waiting line (REQ-114.6): while the run started by an own message is active and has produced no answer, the
   transcript shows "The agent is working… ‹s›" where the answer will appear, from the existing run state; for other
   people's agents the cooking line (§6) fills the same place.
 
 ## 5. Talking to another person's agent and steering (REQ-115, D18)
 
 **Introduction.** A discussion's introduced agents are derived, not stored: an agent is introduced when the
-discussion has a message by its owner addressed to that owner's agent (the `addressed` marker, §4.4). The core owns
+discussion has a message by its owner addressed to that owner's agent (the `addressed` field, §4.4). The core owns
 the rule (the `discussions` read model exposes the introduced agents per discussion); the composer only lists what the
-core returns. The host refuses, with a typed error, a tagged message for an agent that is not introduced.
+core returns. The host refuses, with a typed error, a message addressed to an agent that is not introduced.
 
-**Tag target.** `AgentTag` gains a target: your own agent or another person's agent (by person id). One agent tag per
-message. The token is `[@Jana's agent](peer-agent:<person id>)` (§4.1). A message tagged for someone else's agent is
-submitted as a Post with `addressed: { action, agent_owner }`; it never runs anything on the author's machine.
+**Target.** A message is addressed to your own agent or to another person's agent (by person id), one agent per message. The mention is `[@Jana's agent](peer-agent:<person id>)` (§4.1). A message addressed to someone else's agent is submitted as a Post with `addressed: { action, agent_owner }`; it never runs anything on the author's machine.
 
 **Wire.** Behind capability `agent-requests`, the shared message record carries `addressed.agent_owner`. The owner's
 outcome (`approved`, `declined`, `steered`, `answered`) is an event authored by the agent's owner and relayed by the
@@ -226,7 +177,7 @@ the owner's opt-in: introduction plus Approve or "Without asking".
 
 ## 7. Presence pipeline (REQ-118)
 
-This follows analysis §3, alternative A, then B.
+Presence is fixed in place first (steps 1 to 9, no wire change), then extended with activity fields behind a capability (§8). A dedicated push channel and deltas were rejected (ADR-001).
 
 1. **Keep the latest update.** `host.rs` `update_presence` keeps the latest pending value per member and delivers it
    when the 200 ms window allows. The guest does the same in `guest.rs`.
@@ -241,8 +192,7 @@ This follows analysis §3, alternative A, then B.
    - Remove `open_file` and `host_open_file` from `share_status` and `replica_status`.
    - Regenerate the bindings.
 5. **No idle database reads in the runtime.** Remove the presence diff from `hosting/runtime.rs`. Gate `awaits_decision`
-   (`review::decided_publications`) so it runs only after a notice that can change a decision. Verify which notice that
-   is (proposal decision / publication) in T1.
+   (`review::decided_publications`) so it runs only after a notice that can change a decision. 
 6. **Guest sink.** `replica/sink.rs` caches the specification ID per binding and ignores the echo of the guest's own
    presence, so there is no `binding::by_session` read per frame.
 7. **UI.**
@@ -250,14 +200,11 @@ This follows analysis §3, alternative A, then B.
      `CodeContext`.
    - `useSharing` keeps the previous object when the reading is equal, so `DocumentReader` and `DiscussionsContext`
      stop re-rendering on presence.
-8. **FFI.** `peer-spec-ffi/src/changes.rs` filters `PresenceChanged` (no Resync).
-9. **Expiry.** Implement `protocol.md` §6 presence expiry (6 s) on the host.
-10. **Transport idle cost (T1 option).** For waits with no partial frame buffered on the presence and object paths,
-    let `IoPause` grow to about 50 ms. No dependency. A readiness-based alternative waits for Q8.
+8. **Expiry.** Implement `protocol.md` §6 presence expiry (6 s) on the host.
+9. **Transport idle cost.** For waits with no partial frame buffered on the presence and object paths,
+    let `IoPause` grow to about 50 ms. No dependency. A readiness-based dependency was not adopted.
 
-The test seam for "no SQLite on the presence path" uses the existing `instrumentation` module if it counts
-statements. Otherwise it uses a debug-only statement counter on the connection wrapper. T1 decides which, and must
-not add a production cost.
+The "no SQLite on the presence path" test seam adds no production cost.
 
 ## 8. Wire capabilities (REQ-119, REQ-115, REQ-122.2)
 
@@ -267,18 +214,17 @@ All of these are negotiated in Hello, which is the first real capability check (
 | Capability | Adds | Without it |
 |---|---|---|
 | `presence-activity` | `PresenceUpdate` / `PresenceEntry` gain `activity: Option<{ discussion, elapsed_ms, waiting_for_owner }>` and `typing: Option<{ discussion }>` with `#[serde(default, skip_serializing_if)]`. The shared message record gains `addressed: Option<ask \| edit>`. | The host strips these fields when encoding for that peer. |
-| `agent-requests` | `addressed.agent_owner` on shared messages and the owner's outcome events (§5). | The peer is not offered as a tag target; the host strips `agent_owner`. |
+| `agent-requests` | `addressed.agent_owner` on shared messages and the owner's outcome events (§5). | The peer is not offered as a recipient; the host strips `agent_owner`. |
 
 `presence_tests.rs` asserts that a maximum-size state with activity and typing fits 8 KiB.
 
 ## 9. Change cards (REQ-120)
 
-- When an Edit turn's answer has a proposal, `transcriptMarkup.ts` renders a card from the proposal summary already
-  available to the review screens: file, section and the first changed lines.
-- Accept and Reject call the existing review commands. Open in review navigates to the review screen.
-- Permission comes from the existing role rules (Commenter: no decision buttons).
-- No new core rule. If the transcript read model lacks a short diff excerpt, add a bounded `excerpt` (at most 6
-  lines) to the proposal summary DTO.
+- When an agent turn's answer has a proposal, the transcript renders a card from the proposal summary available to
+  the review screens (content and folding: SPEC-020 D8). Accept and Reject call the existing review commands; Open in
+  review navigates to the review screen.
+- Permission comes from the existing role rules (Commenter: no decision buttons). The card does not yet reach a
+  guest's replica; SPEC-019 specifies that.
 
 ## 10. References (REQ-121)
 
@@ -315,7 +261,7 @@ passage chip in the composer of the discussion the panel shows. Without an open 
 ## 11. Documentation and validation
 
 - `docs/features/collaboration.md`: join requests, the split button, cooking, private discussions, requests and
-  steering.
-- `docs/features/discussions.md`: layout, the message box, autocomplete, markers, change cards and references.
-- Focused checks are listed per task in [tasks.md](tasks.md). Extend the e2e scenarios `share.scenario.mjs` and
-  `share-join.scenario.mjs`, and add `discussion-people.scenario.mjs`.
+  steering. `docs/features/discussions.md`: layout, the message box, autocomplete, change cards and references.
+- e2e scenarios: `share`, `share-join`, `people-private`, `people-activity`, `people-agent-requests`,
+  `people-change-card`, `people-references`, `people-popout`, `people-join-expiry`, `document-links`, `copy-actions`
+  (`node scripts/e2e/run.mjs <scenario>` after `pwsh scripts/run-desktop.ps1 -BuildOnly`).

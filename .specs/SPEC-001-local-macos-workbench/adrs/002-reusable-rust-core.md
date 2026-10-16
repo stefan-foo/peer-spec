@@ -1,6 +1,6 @@
 # ADR-002 — Shared Rust core, native platform UI
 
-Status: **Proposed, 2026-09-13.** The user selected this architecture for v1. Implementation confirmation remains pending.
+Status: **Accepted and implemented, 2026-09-13.** The shared Rust core is the basis of every interface, including the Tauri desktop app (SPEC-008). The UniFFI crate named below is no longer maintained.
 
 Implement domain rules, source identity/capture/changes/recovery, conversations/history, persistence and agent orchestration once in Rust. Keep the macOS application native in SwiftUI/AppKit with contained WebKit document/message presentation. Rust produces portable parsed content/source spans; no application authority moves into JavaScript.
 

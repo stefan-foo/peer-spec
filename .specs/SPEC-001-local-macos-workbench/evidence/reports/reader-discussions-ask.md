@@ -2,7 +2,7 @@
 
 Date: 2026-09-14. V1 remains incomplete. This report describes the current worktree, not a release acceptance claim.
 
-The user subsequently rejected the floating-dialog composition as the target UX. The [in-document review study](inline-review-ux-study.md) supersedes that presentation direction; the functional/source checks below remain scoped evidence, not acceptance of the dialog design.
+The user subsequently rejected the floating-dialog composition as the target UX. The in-document review study (removed) supersedes that presentation direction; the functional/source checks below remain scoped evidence, not acceptance of the dialog design.
 
 ## Model menus beside agent actions — latest UI checkpoint
 
