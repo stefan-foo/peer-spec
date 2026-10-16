@@ -61,11 +61,11 @@ function settled<T>(result: OperationResult<T>): T | "cancelled" {
 
 /**
  * Takes this device onto another person's version (SPEC-009 D16, "Match another person's
- * version"), or back to the branch a match switched from, after a choice in the "Different code"
- * notice or a person's code menu. Each way reads the repository first without the network and
+ * version"), or back to the branch a match switched from, after a choice in the workspace
+ * indicator or a person's code menu. Each way reads the repository first without the network and
  * fetches only when their commit, or a branch at it, is not here yet (Git's progress and Cancel,
  * as in the Git dialog). A switch or an update first asks the core what it would do with
- * uncommitted work and stops, before Git runs, when code changes or specification changes their
+ * uncommitted work and stops, before Git runs, when workspace changes or specification changes their
  * version differs on are in the way; changes their version leaves alone come along. A new worktree
  * is created directly, on the branch at their commit or on the commit itself, and never touches the
  * current checkout. On a guest the worktree then becomes the checkout the joined specification's

@@ -721,7 +721,21 @@ button.avatar:focus-visible {
   margin-right: auto;
 }
 
-/* Different code (D16): a warning under the title bar, the explanation behind its info icon. */
+/* Workspace differences stay beside the people; only an explicit match has a notice. */
+.workspace-context-indicator {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+}
+
+.workspace-context-indicator .ps-info-button {
+  color: var(--color-warning);
+}
+
+.workspace-context-popover {
+  width: 360px;
+}
+
 .code-context-notice {
   flex: 0 0 auto;
   padding: var(--space-2) var(--space-3) 0;

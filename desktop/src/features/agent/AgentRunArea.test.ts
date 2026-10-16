@@ -104,6 +104,29 @@ describe("AgentRunArea details", () => {
     view.unmount();
   });
 
+  it("leaves the active streamed response to the transcript instead of the composer", () => {
+    const view = mount(
+      h(AgentRunArea, {
+        session: {} as ComposerSession,
+        snapshot,
+        run: { ...run, status: "Running", provisional_text: "I’ll inspect the workspace." },
+        readFailure: null,
+      }),
+    );
+    expect(view.container.querySelector(".agent-run-provisional")).toBeNull();
+    expect(view.container.textContent).not.toContain("I’ll inspect the workspace.");
+    view.rerender(
+      h(AgentRunArea, {
+        session: {} as ComposerSession,
+        snapshot,
+        run: { ...run, status: "Stopped", provisional_text: "Partial response retained." },
+        readFailure: null,
+      }),
+    );
+    expect(query(view.container, ".agent-run-provisional").textContent).toBe("Partial response retained.");
+    view.unmount();
+  });
+
   it("keeps the provider’s reason and offers settings without retrying the failed run", () => {
     const failure = "Codex could not authenticate. Sign in to Codex again, then retry.";
     const view = mount(

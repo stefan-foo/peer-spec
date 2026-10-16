@@ -5,6 +5,7 @@
  * copying failed. This module only writes the text; where it comes from (a code block's text from the
  * frame, a message's from its discussion, a discussion's export from the core) is the caller's.
  */
+import { writeClipboardText } from "../../ipc/clipboard";
 import { describeFailure } from "../../ipc/host";
 
 /** What the person copied: a code block, a message of a discussion transcript, or a whole discussion. */
@@ -17,7 +18,7 @@ export type FrameCopyKind = "code" | "message" | "discussion";
 export function copyFrameText(
   kind: FrameCopyKind,
   source: Promise<string>,
-  write: (text: string) => Promise<void> = (text) => navigator.clipboard.writeText(text),
+  write: (text: string) => Promise<void> = writeClipboardText,
 ): Promise<string | null> {
   return source
     .then(write)

@@ -2,7 +2,7 @@
 import { act, createElement as h } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { click, mount, pressKey, query } from "../../components/mountForTest";
+import { click, fire, mount, pressKey, query } from "../../components/mountForTest";
 import type {
   CheckoutMissing,
   CodeContextStatus,
@@ -20,7 +20,7 @@ import {
   setHostOpenFile,
   showShareCode,
 } from "../../ipc/collaboration";
-import { runCheckoutFix } from "./CodeContext";
+import { runCheckoutFix, WorkspaceContextIndicator } from "./CodeContext";
 import { CollaborationControls } from "./CollaborationControls";
 import { matchVersion } from "./matchVersionStore";
 
@@ -48,9 +48,15 @@ vi.mock("../../ipc/collaboration", () => ({
 vi.mock("../../app/workbenchData", () => ({
   useWorkbenchData: () => ({ cache: { refresh: vi.fn() }, ready: true }),
 }));
-vi.mock("../../ipc/host", () => ({ describeFailure: (error: unknown) => String(error) }));
+vi.mock("../../ipc/host", () => ({
+  hasHost: () => false,
+  describeFailure: (error: unknown) => String(error),
+}));
 vi.mock("./ShareDialog", () => ({ ShareDialog: () => null }));
-vi.mock("./CodeContext", () => ({ runCheckoutFix: vi.fn() }));
+vi.mock("./CodeContext", async (original) => ({
+  ...(await original<typeof import("./CodeContext")>()),
+  runCheckoutFix: vi.fn(),
+}));
 vi.mock("./matchVersionStore", () => ({ matchVersion: { start: vi.fn() } }));
 vi.mock("./JoinDialog", () => ({ JoinDialog: () => null }));
 vi.mock("./useNearbyShares", () => ({ useNearbyShares: () => ({ shares: [], failure: null }) }));
@@ -258,6 +264,69 @@ describe("another person's code menu (host)", () => {
     return found;
   }
 
+  it("shows only an icon beside the people and reveals the full workspace status on hover", async () => {
+    sharedWithAna(ana);
+    const view = controls();
+    await settle();
+    const button = query(view.container, "button[aria-label='Different workspaces']");
+    expect(button.textContent).toBe("");
+    expect(button.closest(".toolbar-group-sharing")).not.toBeNull();
+    expect(view.container.querySelector(".ps-info-popover")).toBeNull();
+    const description = document.getElementById(button.getAttribute("aria-describedby") ?? "");
+    expect(description?.textContent).toContain(
+      "Different workspaces: Ana Petrović is on feature/x @c0ffee0 · you are on main @c0ffee0",
+    );
+    fire(button, "pointerover");
+    expect(query(view.container, ".ps-info-popover").textContent).toContain(description?.textContent);
+    expect(query(view.container, ".ps-info-popover").textContent).toContain(
+      "Each person's agents read their own workspace.",
+    );
+    hooks.codeContext.mockReturnValue({ ...hooks.codeContext(), aligned: true });
+    view.rerender(
+      h(CollaborationControls, {
+        specification: { id: "s1", title: "Checkout flow" },
+        shownPath: "design.md",
+      }),
+    );
+    expect(view.container.querySelector(".workspace-context-indicator")).toBeNull();
+    view.unmount();
+  });
+
+  it("keeps the guest's match actions in the workspace popover and starts only on selection", () => {
+    const host = { ...ana, is_host: true };
+    const self = { ...you, is_host: false, state: "DifferentCommit" as const };
+    const context: CodeContextStatus = { you: self, people: [host, self], aligned: false, local: ready };
+    const view = mount(h(WorkspaceContextIndicator, { specificationId: "s1", context }));
+    click(query(view.container, "button[aria-label='Different workspaces']"));
+    expect(matchVersion.start).not.toHaveBeenCalled();
+    const popover = query(view.container, ".ps-info-popover");
+    expect(popover.hasAttribute("aria-hidden")).toBe(false);
+    const match = buttonNamed(popover, "Match Ana Petrović's version");
+    click(query(popover, "button[aria-label='Ways to match']"));
+    expect(query(popover, "[role='menu']")).not.toBeNull();
+    click(match);
+    expect(matchVersion.start).toHaveBeenCalledOnce();
+    expect(vi.mocked(matchVersion.start).mock.calls[0]?.[0]).toMatchObject({
+      specificationId: "s1",
+      person: host,
+      you: self,
+      local: ready,
+    });
+    view.unmount();
+  });
+
+  it("shows status without match controls in a detached chat, and nothing without context", () => {
+    const host = { ...ana, is_host: true };
+    const self = { ...you, is_host: false, state: "DifferentCommit" as const };
+    const context: CodeContextStatus = { you: self, people: [host, self], aligned: false, local: ready };
+    const view = mount(h(WorkspaceContextIndicator, { specificationId: "s1", context, allowMatch: false }));
+    click(query(view.container, "button[aria-label='Different workspaces']"));
+    expect(view.container.querySelector(".match-split")).toBeNull();
+    view.rerender(h(WorkspaceContextIndicator, { specificationId: "s1", context: null }));
+    expect(view.container.querySelector(".workspace-context-indicator")).toBeNull();
+    view.unmount();
+  });
+
   it("builds the menu from the code context in memory and copies the full commit hash", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
@@ -295,7 +364,7 @@ describe("another person's code menu (host)", () => {
     view.unmount();
   });
 
-  it("disables Switch while your checkout has uncommitted code changes and keeps the new worktree", async () => {
+  it("disables Switch while your checkout has uncommitted workspace changes and keeps the new worktree", async () => {
     sharedWithAna(ana, { ...you, outside_spec_changes: true });
     const view = controls();
     await settle();
@@ -304,7 +373,7 @@ describe("another person's code menu (host)", () => {
     const switching = item(menu, "Switch to feature/x");
     expect(switching.disabled).toBe(true);
     expect(switching.title).toBe(
-      "You have uncommitted code changes. Commit or stash them, or open their version in a new worktree",
+      "You have uncommitted workspace changes. Commit or stash them, or open their version in a new worktree",
     );
     expect(item(menu, "Open feature/x in new worktree").disabled).toBe(false);
     view.unmount();

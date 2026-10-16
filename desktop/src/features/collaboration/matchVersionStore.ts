@@ -57,9 +57,8 @@ function subscribe(listener: () => void): () => void {
 
 /**
  * The window's one match flow (SPEC-009 D16). A person's code menu in the title bar and the
- * "Different code" notice both start it here; the notice, which sits under the title bar of the
- * shown specification, runs it and shows its confirmation, so one flow runs at a time and its
- * confirmation stays where the warning was.
+ * workspace indicator both start it here. The main window runs one flow at a time and shows its
+ * confirmation beneath the document bar, independently of the people controls that started it.
  */
 export const matchVersion = {
   start: (request: MatchRequest): void => {

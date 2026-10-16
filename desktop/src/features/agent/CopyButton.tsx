@@ -1,6 +1,7 @@
 import { type ReactElement, useEffect, useRef, useState } from "react";
 
 import { Button } from "../../components";
+import { writeClipboardText } from "../../ipc/clipboard";
 import { describeFailure } from "../../ipc/host";
 
 /** How long the outcome of copying stays beside the button. */
@@ -26,7 +27,7 @@ export function CopyButton({ read }: { read: () => string | Promise<string> }): 
     setBusy(true);
     let outcome = "Copied";
     try {
-      await navigator.clipboard.writeText(await read());
+      await writeClipboardText(await read());
     } catch (error: unknown) {
       outcome = `Could not copy: ${describeFailure(error)}`;
     }

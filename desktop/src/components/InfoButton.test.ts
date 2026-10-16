@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
-import { act, createElement as h } from "react";
+import { act, createElement as h, useState } from "react";
 import { type MockInstance, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { InfoButton } from "./InfoButton";
+import { MenuButton } from "./MenuButton";
 import { click, fire, mount, pressKey, query } from "./mountForTest";
 
 let showPopover: MockInstance<HTMLElement["showPopover"]>;
@@ -12,6 +13,17 @@ const details = "A single worker runs submitted requests one at a time.";
 /** The explanation enters the browser top layer while retaining its interaction ancestry. */
 function popover(): Element | null {
   return document.querySelector(".ps-info-popover");
+}
+
+function MatchActions() {
+  const [open, setOpen] = useState(false);
+  return h(MenuButton, {
+    label: "Ways to match",
+    icon: h("span"),
+    actions: [{ label: "Open worktree", onSelect: () => undefined }],
+    open,
+    onOpenChange: setOpen,
+  });
 }
 
 describe("InfoButton", () => {
@@ -113,6 +125,33 @@ describe("InfoButton", () => {
     view.unmount();
   });
 
+  it("keeps related actions accessible and usable when focus moves into the popover", () => {
+    const action = vi.fn();
+    const view = mount(
+      h(InfoButton, {
+        title: "Different workspaces",
+        details,
+        icon: "warning",
+        action: h("button", { onClick: action }, "Match version"),
+      }),
+    );
+    const trigger = query(view.container, ".ps-info-button");
+    trigger.focus();
+    click(trigger);
+    const match = query(view.container, ".ps-info-actions button");
+    act(() => {
+      match.focus();
+    });
+    expect(popover()?.getAttribute("aria-hidden")).toBeNull();
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    click(match);
+    expect(action).toHaveBeenCalledOnce();
+    pressKey(match, "Escape");
+    expect(popover()).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+    view.unmount();
+  });
+
   it("opens on hover and closes shortly after the pointer leaves", () => {
     const view = mount(h(InfoButton, { title: "About editing mode", details }));
     const button = query(view.container, "button");
@@ -124,6 +163,25 @@ describe("InfoButton", () => {
       vi.advanceTimersByTime(200);
     });
     expect(popover()).toBeNull();
+    view.unmount();
+  });
+
+  it("lets an action menu handle Escape before closing the explanation", () => {
+    const view = mount(h(InfoButton, { title: "Different workspaces", details, action: h(MatchActions) }));
+    const trigger = query(view.container, ".ps-info-button");
+    trigger.focus();
+    click(trigger);
+    const ways = query(view.container, "button[aria-label='Ways to match']");
+    click(ways);
+    const entry = query(view.container, "[role='menuitem']");
+    expect(document.activeElement).toBe(entry);
+    pressKey(entry, "Escape");
+    expect(view.container.querySelector("[role='menu']")).toBeNull();
+    expect(popover()).not.toBeNull();
+    expect(document.activeElement).toBe(ways);
+    pressKey(ways, "Escape");
+    expect(popover()).toBeNull();
+    expect(document.activeElement).toBe(trigger);
     view.unmount();
   });
 });

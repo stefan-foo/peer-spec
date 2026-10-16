@@ -43,7 +43,7 @@ describe("code context wording", () => {
       state: "DifferentCommit",
     });
     expect(divergenceText(status([host, you], false))).toBe(
-      "Different code: Ana is on feature/x @abc1234 · you are on main @def5678",
+      "Different workspaces: Ana is on feature/x @abc1234 · you are on main @def5678",
     );
   });
 
@@ -52,7 +52,7 @@ describe("code context wording", () => {
     const bo = person({ person: "Bo", outside_spec_changes: true, state: "UncommittedCode" });
     const cy = person({ person: "Cy", branch: null, head_short: "0123456", state: "DifferentCommit" });
     expect(divergenceText(status([host, bo, cy], false))).toBe(
-      "Different code: Bo is on main @abc1234 with uncommitted code changes · Cy is on a detached HEAD @0123456 · you are on main @abc1234",
+      "Different workspaces: Bo is on main @abc1234 with uncommitted workspace changes · Cy is on a detached HEAD @0123456 · you are on main @abc1234",
     );
   });
 
@@ -64,7 +64,7 @@ describe("code context wording", () => {
 
   it("adds the checkout to the avatar tooltip", () => {
     const ana = person({ outside_spec_changes: true });
-    expect(codeNote(ana)).toBe("main @abc1234 · uncommitted code changes");
+    expect(codeNote(ana)).toBe("main @abc1234 · uncommitted workspace changes");
     expect(codeNote(person({ head_short: null, branch: null }))).toBeNull();
     const context = status([ana, person({ person: "", pin: null, is_self: true })], true);
     const avatar = {
@@ -79,7 +79,7 @@ describe("code context wording", () => {
     const found = personFor(context, avatar);
     expect(found).toBe(ana);
     expect(avatarTooltip({ ...avatar, code: codeNote(ana) })).toBe(
-      "Ana · viewing design.md · main @abc1234 · uncommitted code changes",
+      "Ana · viewing design.md · main @abc1234 · uncommitted workspace changes",
     );
     expect(personFor(context, { pin: null, isSelf: true })?.is_self).toBe(true);
     expect(personFor(null, avatar)).toBeNull();
@@ -92,7 +92,7 @@ describe("code context wording", () => {
       "a detached HEAD · different commit",
     );
     expect(codeSummary(person({ state: "UncommittedCode", outside_spec_changes: true }))).toBe(
-      "main · uncommitted code changes",
+      "main · uncommitted workspace changes",
     );
     expect(codeSummary(person({ head_short: null, branch: null, state: "NoCodeContext" }))).toBeNull();
   });

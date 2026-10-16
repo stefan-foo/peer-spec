@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { entityKeys } from "../../app/entityCache";
 import { useCoalescedRead } from "../../app/useCoalescedRead";
 import { useWorkbenchData } from "../../app/workbenchData";
@@ -7,6 +7,7 @@ import { conversationWorkSteps } from "../../ipc/agentRuns";
 import { describeFailure } from "../../ipc/host";
 import { type WorkLineModel, workLineModel } from "../agent/workLineModel";
 import { isActiveStatus } from "../agent/runPresentation";
+import { useAgentRun } from "../agent/useRunData";
 
 /**
  * The work lines of a transcript's agent answers. Local answers use their run identity as message
@@ -82,5 +83,24 @@ export function useTranscriptWork(conversationId: string | null, messages: reado
       }),
     [conversationId, cache, refresh],
   );
-  return state?.id === conversationId ? state : null;
+  const current = state?.id === conversationId ? state : null;
+  const { run, failure } = useAgentRun(current?.working?.runId ?? null);
+  return useMemo(() => {
+    if (current === null) return null;
+    const working = current.working;
+    if (working === null || run === null || run.run_id !== working.runId)
+      return failure === null ? current : { ...current, failure: current.failure ?? failure };
+    return {
+      ...current,
+      failure: current.failure ?? failure,
+      working: {
+        ...working,
+        work: {
+          ...working.work,
+          interim:
+            isActiveStatus(run.status) && run.provisional_text.trim() !== "" ? run.provisional_text : null,
+        },
+      },
+    };
+  }, [current, run, failure]);
 }

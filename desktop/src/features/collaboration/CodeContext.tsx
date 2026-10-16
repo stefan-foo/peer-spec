@@ -55,7 +55,7 @@ export async function runCheckoutFix(specificationId: string, fix: CheckoutFix):
 }
 
 /**
- * The "Different code" warning's action on a guest (SPEC-009 D16): Match ‹host›'s version runs the
+ * The workspace warning's action on a guest (SPEC-009 D16): Match ‹host›'s version runs the
  * default way onto the host's version, and the arrow lists every way with its reason when it is
  * unavailable. Without a checkout to act on, the button makes one available instead (Add your
  * checkout…, Trust ‹project›, or a choice between several checkouts). Everything shown comes from
@@ -188,18 +188,43 @@ function MatchConfirmationNotice({
 }
 
 /**
- * The non-blocking warning under the title bar of a shared or joined specification whose people
- * work from different code (SPEC-009 D16): who is on which commit, with an info icon saying why
- * it matters, and on a guest whose commit differs from the host's the Match ‹host›'s version split
- * button. Nothing is drawn while everyone's code matches or nothing is shared. Dismissing it hides
- * that one wording; a new divergence shows again. It follows presence, which carries everyone's
- * checkout, so a checkout change re-renders this notice and not the reader.
- *
- * It also runs the window's match flow ({@link MatchVersionFlow}), which this warning and every
- * person's code menu start, and shows its confirmation in the warning's place: "You're on
- * feature/x, same as Ana." with Switch back, and Show worktree when it is in another worktree.
+ * A shared specification's workspace differences beside its people, in the title bar and thread
+ * header. Hover or activation reveals the complete status and explanation. Matching is available
+ * only when this window runs the match flow; detached discussions show the same status as help.
  */
-export function CodeContextNotice({
+export function WorkspaceContextIndicator({
+  specificationId,
+  context,
+  allowMatch = true,
+}: {
+  specificationId: string | null;
+  context: CodeContextStatus | null;
+  allowMatch?: boolean;
+}): ReactElement | null {
+  const text = context === null ? null : divergenceText(context);
+  if (specificationId === null || context === null || text === null) return null;
+  const host = context.people.find((person) => person.is_host && !person.is_self);
+  const offer = allowMatch && host !== undefined && !context.you.is_host && offersMatch(host, context.you);
+  return (
+    <span className="workspace-context-indicator">
+      <InfoButton
+        title="Different workspaces"
+        icon="warning"
+        details={`${text}\n\n${codeContextExplanation}`}
+        popoverClassName="workspace-context-popover"
+        action={
+          offer ? <MatchAction specificationId={specificationId} host={host} context={context} /> : undefined
+        }
+      />
+    </span>
+  );
+}
+
+/**
+ * Owns the main window's version-matching operation and its confirmation. Its stable position
+ * keeps a running Git operation mounted as workspace status and the selected discussion change.
+ */
+export function WorkspaceMatchFlow({
   specificationId,
   onShowProject,
 }: {
@@ -207,58 +232,28 @@ export function CodeContextNotice({
   /** Shows a project's page (the worktree a match ended in). */
   onShowProject: (projectId: string) => void;
 }): ReactElement | null {
-  const context = useCodeContext(specificationId, usePresence(specificationId));
   const flow = useMatchVersion();
   const { cache } = useWorkbenchData();
-  const [dismissed, setDismissed] = useState<string | null>(null);
-
   const { job } = flow;
-  const running = job !== null && (
-    <MatchVersionFlow
-      key={flow.serial}
-      job={job}
-      onCatalogChanged={() => {
-        cache.refresh(entityKeys.catalog);
-      }}
-      onAlternative={() => {
-        if (job.kind === "match") matchVersion.start({ ...job.request, route: { kind: "worktree" } });
-      }}
-      onDone={matchVersion.finish}
-    />
-  );
-
   const confirmation = flow.confirmation?.specificationId === specificationId ? flow.confirmation : null;
-  const text = context === null ? null : divergenceText(context);
-  const host = context?.people.find((person) => person.is_host && !person.is_self);
-  const warned = specificationId !== null && context !== null && text !== null && text !== dismissed;
-  const offer = warned && host !== undefined && !context.you.is_host && offersMatch(host, context.you);
-  // The running flow keeps one position, so it is not remounted (and run again) when the warning
-  // appears or goes away while it works: its own switch makes the code match.
   return (
     <>
-      {confirmation !== null ? (
+      {confirmation !== null && (
         <MatchConfirmationNotice confirmation={confirmation} onShowProject={onShowProject} />
-      ) : (
-        warned && (
-          <div className="code-context-notice">
-            <InlineNotice
-              severity="warning"
-              onDismiss={() => {
-                setDismissed(text);
-              }}
-              action={
-                offer ? (
-                  <MatchAction specificationId={specificationId} host={host} context={context} />
-                ) : undefined
-              }
-            >
-              <span className="code-context-text">{text}</span>
-              <InfoButton title="About different code" details={codeContextExplanation} />
-            </InlineNotice>
-          </div>
-        )
       )}
-      {running}
+      {job !== null && (
+        <MatchVersionFlow
+          key={flow.serial}
+          job={job}
+          onCatalogChanged={() => {
+            cache.refresh(entityKeys.catalog);
+          }}
+          onAlternative={() => {
+            if (job.kind === "match") matchVersion.start({ ...job.request, route: { kind: "worktree" } });
+          }}
+          onDone={matchVersion.finish}
+        />
+      )}
     </>
   );
 }
@@ -341,7 +336,7 @@ export function LinkedCheckoutFooter({
         {failure === null ? label : "Could not use checkout"}
       </span>
       {context?.you.outside_spec_changes === true && (
-        <span className="repository-changes-dot" role="img" aria-label="Uncommitted code changes" />
+        <span className="repository-changes-dot" role="img" aria-label="Uncommitted workspace changes" />
       )}
       <MenuButton
         label="Your checkout"

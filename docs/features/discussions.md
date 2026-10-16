@@ -140,20 +140,30 @@ message or a card below it. Every code block, in messages and documents, shows *
 right while it is hovered or focused; once the clipboard holds the text, the copy glyph turns into a
 check for a moment, without words.
 
-While your agent's turn runs, the agent's name is followed by one quiet line, **Cooking… 0:42 ›**: "Cooking…"
-shimmers slowly (still with Reduce Motion) and the clock counts up. Clicking the line (or Enter or Space when it
-has focus) opens the work steps below it on a thin hairline, the newest in the text colour; they start folded and
-stay as you left them while the discussion is open. When the turn ends the line goes and its duration joins the
+On macOS, Copy writes plain Unicode text through the native pasteboard, so code blocks and messages
+can still be copied after their text is loaded asynchronously. It preserves whitespace and does not
+interpret code as rich text. Clipboard failures remain visible. This also applies to discussion
+exports, run instructions, invite links and code-version menu entries. Validate with
+`./scripts/test-core.sh -p peer-spec-desktop --lib clipboard` and, from `desktop/`,
+`npx vitest run src/ipc/clipboard.test.ts src/features/reader/ContentSurface.test.ts src/features/agent/RunInput.test.ts src/features/collaboration/CollaborationControls.test.ts`.
+
+While your agent's turn runs, **Cooking… 0:42 ›** sits beside **Agent** on the same name line:
+"Cooking…" shimmers slowly (still with Reduce Motion) and the clock counts up from the first
+reported work step. Click the disclosure (or use Enter or Space) to reveal the reported reasoning,
+tool activity and streamed interim text below it. They start folded and keep your choice as updates
+arrive; active interim text takes no space above the composer. A turn with interim text but no steps
+yet can still be opened, without inventing a start time. When the turn ends its duration joins the
 name line's metadata, **Sonnet 5.5 · Low · 1m 12s ›**; clicking that opens the same steps above the answer.
+Hovering or focusing an unposted own or peer turn does not treat it as a posted message with a timestamp.
 Another person's answer has no steps. The thread bar lists
 everyone who has written: people connected now first (with a dot), then the others (greyed), then you. A specification that is not shared shows
 no avatars, participants or colours.
 
-Validation: from `desktop/`, `npx vitest run src/features/discussions src/features/reader/ContentSurface.test.ts src/features/reader/sharedRenderer.test.ts src/features/reader/workToggle.test.ts`; the copy messages: `./scripts/test-core.sh -p peer-spec-core renderer_protocol`.
+Validation: from `desktop/`, `npx vitest run src/features/discussions src/features/reader/ContentSurface.test.ts src/features/reader/sharedRenderer.test.ts src/features/reader/workToggle.test.ts src/features/discussions/useTranscriptWork.test.ts src/features/agent/AgentRunArea.test.ts`; the copy messages: `./scripts/test-core.sh -p peer-spec-core renderer_protocol`.
 
 ## Desktop message box
 
-One **To** chip decides who the next message goes to. There is no Comment, Ask or Edit control, no agent tag and no "@ Agent" button, and nothing else decides whether an agent runs. The chip is a compact text button with a menu headed **Send to**: **Chat** (named **Note** while only you read the discussion), **Your agent** and, in a shared discussion, every other person's agent ("Anna's agent"). Another person's agent is always listed; while it cannot be reached it is greyed out with the reason ("Anna is offline", "Anna has not brought an agent here yet"), and a message to it is refused with that reason. A chip for another person's agent is tinted with its owner's colour; Chat is neutral, and agents are named in text, never with an avatar. While To is an agent, **Answer only** (the menu form of `/ask`) is a checkbox under the list, and the chip then reads "· answer only". A project discussion always goes to your agent, so its chip offers nothing else; the start composers of Home and project pages have no chip.
+One **To** chip decides who the next message goes to. There is no Comment, Ask or Edit control, no agent tag and no "@ Agent" button, and nothing else decides whether an agent runs. The chip is a compact text button with a menu headed **Send to**: **Chat** (named **Note** while only you read the discussion), **Your agent** and, in a shared discussion, every other person's agent ("Anna's agent"). Another person's agent is always listed; while it cannot be reached it is greyed out with the reason ("Anna is offline", "Anna has not brought an agent here yet"), and a message to it is refused with that reason. Agent chips use their owner's colour only in shared discussions. In a discussion only you read, Your agent is neutral like the agent's messages; Chat/Note is always neutral. Agents are named in text, never with an avatar. While To is an agent, **Answer only** (the menu form of `/ask`) is a checkbox under the list, and the chip then reads "· answer only". A project discussion always goes to your agent, so its chip offers nothing else; the start composers of Home and project pages have no chip.
 
 The agent decides whether a message asks or instructs. A clear instruction goes straight to a change card; a question gets an answer, which may end by asking whether to make the change. No tag or mode decides this: `/ask` is the one way to say "answer only, never change".
 

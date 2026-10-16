@@ -213,6 +213,8 @@ body {
   border-left: 1px solid color-mix(in srgb, CanvasText 15%, Canvas); color: color-mix(in srgb, CanvasText 60%, Canvas);
 }
 .discussion-work.is-expanded .discussion-work-steps { display: grid; }
+.discussion-work-interim { white-space: pre-wrap; overflow-wrap: anywhere; }
+.discussion-work:not(.is-expanded) .discussion-work-interim { display: none; }
 /* Spacing: these outweigh the transcript's block rules for message text above. */
 .discussion-transcript .discussion-message-body .discussion-work-summary { margin: 0; }
 .discussion-transcript .discussion-message-body .discussion-work-steps { margin: 4px 0 6px 4px; padding: 0 0 0 12px; }
@@ -228,6 +230,7 @@ body {
 .discussion-work-steps .work-response pre { padding: 8px; margin-block: 2px; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* "Cooking…" shimmers slowly while the turn runs; Reduce Motion keeps it still, and forced colours keep it readable. */
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .discussion-message header .discussion-work-label,
   .discussion-work.is-running .discussion-work-label {
     color: transparent; background: linear-gradient(90deg, color-mix(in srgb, CanvasText 55%, Canvas) 0%, CanvasText 50%, color-mix(in srgb, CanvasText 55%, Canvas) 100%);
     background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; animation: work-shimmer 2.4s linear infinite;
