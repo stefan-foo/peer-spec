@@ -116,6 +116,8 @@ export interface ContentSuggestions {
 interface ContentSurfaceProps {
   title: string;
   content: SurfaceContent | null;
+  /** Active transcript work bodies, refreshed within the current document generation. */
+  workUpdates?: readonly { runId: string; markup: string }[];
   /** The surface stays mounted, keeping its scroll position, while another view covers it. */
   hidden: boolean;
   zoom: number;
@@ -248,6 +250,7 @@ function sequenceField(result: unknown, name: string): number {
 export function ContentSurface({
   title,
   content,
+  workUpdates,
   hidden,
   zoom,
   positions,
@@ -807,6 +810,34 @@ export function ContentSurface({
         pendingRenders.current -= 1;
       });
   }, [ready, content, positions, startAt, report, syncViewport]);
+
+  // Work updates leave the transcript's document generation, reading position and native slots alone.
+  useEffect(() => {
+    const channel = channelRef.current;
+    if (
+      !ready ||
+      channel === null ||
+      renderedGeneration === null ||
+      channel.generation !== renderedGeneration
+    )
+      return;
+    for (const update of workUpdates ?? []) {
+      channel
+        .call("setDiscussionWork", {
+          runID: update.runId,
+          markup: update.markup,
+          generationID: renderedGeneration,
+        })
+        .then((updated) => {
+          if (updated === false && channel.generation === renderedGeneration)
+            report({ kind: "failed", message: "The agent activity update was rejected by the renderer." });
+        })
+        .catch((error: unknown) => {
+          if (channel.generation === renderedGeneration)
+            report({ kind: "failed", message: `The agent activity could not be rendered: ${String(error)}` });
+        });
+    }
+  }, [ready, renderedGeneration, workUpdates, report]);
 
   // Changing slots retains the renderer's refresh anchor. A native row reserves 30 CSS pixels
   // at actual size; dividing by zoom leaves the React controls at their 22 px host size.

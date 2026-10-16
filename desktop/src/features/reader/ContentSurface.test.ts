@@ -11,6 +11,85 @@ const mocks = vi.hoisted(() => ({
   call: vi.fn(),
   events: null as { ready: () => void; rendererMessage: (name: string, payload: unknown) => void } | null,
 }));
+
+describe("live discussion work", () => {
+  it("updates work within its rendered generation without replacing the transcript or its slots", async () => {
+    mocks.call.mockReset().mockResolvedValue({});
+    const props = {
+      title: "Discussion",
+      content: {
+        document: { specificationId: "spec", path: "discussion" },
+        markup: "<section>Agent</section>",
+      },
+      workUpdates: [{ runId: "r1", markup: "<div>Preparing</div>" }],
+      hidden: false,
+      zoom: 1,
+      positions: new ReadingPositions(),
+      reveal: null,
+      onRevealed: vi.fn(),
+      onOpenDocument: vi.fn(),
+      onFindTarget: vi.fn(),
+      suggestions: { slots: [], reveal: null, onRevealed: vi.fn() },
+    };
+    const view = mount(h(ContentSurface, props));
+    expect(mocks.call.mock.calls.filter(([name]) => name === "setDiscussionWork")).toHaveLength(0);
+    await act(async () => {
+      mocks.events?.ready();
+      await Promise.resolve();
+    });
+    expect(mocks.call).toHaveBeenCalledWith("setDiscussionWork", {
+      runID: "r1",
+      markup: "<div>Preparing</div>",
+      generationID: "1",
+    });
+    const rendering = mocks.call.mock.calls.filter(([name]) => name === "render").length;
+    const slots = mocks.call.mock.calls.filter(([name]) => name === "setInlineSlots").length;
+    const scroller = query(view.container, ".content-surface-scroller");
+    scroller.scrollTop = 40;
+    await act(async () => {
+      view.rerender(
+        h(ContentSurface, { ...props, workUpdates: [{ runId: "r1", markup: "<div>Latest work</div>" }] }),
+      );
+      await Promise.resolve();
+    });
+    expect(mocks.call).toHaveBeenLastCalledWith("setDiscussionWork", {
+      runID: "r1",
+      markup: "<div>Latest work</div>",
+      generationID: "1",
+    });
+    expect(mocks.call.mock.calls.filter(([name]) => name === "render")).toHaveLength(rendering);
+    expect(mocks.call.mock.calls.filter(([name]) => name === "setInlineSlots")).toHaveLength(slots);
+    expect(query(view.container, ".content-surface-scroller")).toBe(scroller);
+    expect(scroller.scrollTop).toBe(40);
+    // A structural message update starts a generation and replays the newest work after it renders.
+    await act(async () => {
+      view.rerender(
+        h(ContentSurface, {
+          ...props,
+          content: { ...props.content, markup: "<section>A new message and Agent</section>" },
+          workUpdates: [{ runId: "r1", markup: "<div>Current work</div>" }],
+        }),
+      );
+      await Promise.resolve();
+    });
+    expect(mocks.call).toHaveBeenCalledWith("setDiscussionWork", {
+      runID: "r1",
+      markup: "<div>Current work</div>",
+      generationID: "2",
+    });
+    mocks.call.mockImplementation((name: string) =>
+      Promise.resolve(name === "setDiscussionWork" ? false : {}),
+    );
+    await act(async () => {
+      view.rerender(
+        h(ContentSurface, { ...props, workUpdates: [{ runId: "r1", markup: "Rejected update" }] }),
+      );
+      await Promise.resolve();
+    });
+    expect(view.container.textContent).toContain("The agent activity update was rejected by the renderer.");
+    view.unmount();
+  });
+});
 vi.mock("../../ipc/content", () => ({
   checkFrameMessage: vi.fn(),
   rendererDocumentUrl: () => "about:blank",

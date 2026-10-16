@@ -23,7 +23,7 @@ export interface WorkLineModel {
     live: boolean;
   }[];
   /**
-   * The agent's interim message of a running turn, shown below the steps; `null` once
+   * The agent's interim message of a running turn, shown in chat outside the folded steps; `null` once
    * the turn settles (the transcript then owns the answer) or while none is streamed.
    */
   interim: string | null;

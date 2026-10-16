@@ -214,7 +214,6 @@ body {
 }
 .discussion-work.is-expanded .discussion-work-steps { display: grid; }
 .discussion-work-interim { white-space: pre-wrap; overflow-wrap: anywhere; }
-.discussion-work:not(.is-expanded) .discussion-work-interim { display: none; }
 /* Spacing: these outweigh the transcript's block rules for message text above. */
 .discussion-transcript .discussion-message-body .discussion-work-summary { margin: 0; }
 .discussion-transcript .discussion-message-body .discussion-work-steps { margin: 4px 0 6px 4px; padding: 0 0 0 12px; }
