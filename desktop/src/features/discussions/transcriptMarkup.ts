@@ -2,7 +2,7 @@ import type { Message, MessageSync, PersonRef } from "../../generated/bindings";
 import { reasoningLabel } from "../settings/agentChoice";
 import { initials } from "../collaboration/collaborationModel";
 import { personColorOf } from "../collaboration/personColor";
-import { steerStatusText } from "./agentRequestModel";
+import { requestStatusText } from "./agentRequestModel";
 import { agentLabel, authorLabel, personAgentLabel } from "./discussionModel";
 import { type WorkLineModel, workLineModel } from "../agent/workLineModel";
 
@@ -143,6 +143,11 @@ export interface TranscriptMarkers {
   reasoning?: ReadonlyMap<string, string> | undefined;
   /** This device's own key pin (`own_key_pin`), which colours your own messages in a shared specification. */
   ownPin?: string | null;
+  /**
+   * Where each other person's agent cooks when it differs from the reader's checkout ("on feature/x
+   * @abc1234", `ownerCheckout`), by the owner's person id; shown on their approved requests.
+   */
+  checkouts?: ReadonlyMap<string, string> | undefined;
 }
 
 const noMarkers: TranscriptMarkers = { working: null };
@@ -183,6 +188,7 @@ function messageMarkup(
   spanIndex: number | undefined,
   effort: string | undefined,
   byId: ReadonlyMap<string, Message>,
+  checkouts: ReadonlyMap<string, string> | undefined,
 ): string {
   const agent = message.author !== "LocalHuman";
   const own = message.person.is_self;
@@ -225,12 +231,15 @@ function messageMarkup(
     `<header title="${escapeText(authorTitle)}"><strong>${escapeText(author)}</strong>${replyingMarkup}` +
     (model === null ? "" : workMeta(model, agentWork)) +
     `${syncMarkup}${label}</header>`;
-  // A steer says where it stands (REQ-115.7); a request has its card under the message instead.
-  const steerStatus = steerStatusText(message);
+  // A request or steer says where it stands in its own bubble (REQ-115.7, SPEC-020 D6); only the owner's
+  // decision is a card under the message.
+  const owner = message.agent_request?.agent_owner;
+  const checkout = owner === undefined ? undefined : checkouts?.get(owner.id);
+  const requestStatus = requestStatusText(message, checkout ?? null);
   const status =
-    steerStatus === null
+    requestStatus === null
       ? ""
-      : `<p class="discussion-addressed discussion-request-status">${escapeText(steerStatus)}</p>`;
+      : `<p class="discussion-addressed discussion-request-status">${escapeText(requestStatus)}</p>`;
   const time =
     instant === null
       ? ""
@@ -278,6 +287,7 @@ export function transcriptMarkup(
         messageSpans.get(message.id),
         markers.reasoning?.get(message.id),
         byId,
+        markers.checkouts,
       ),
     )
     .join("");
