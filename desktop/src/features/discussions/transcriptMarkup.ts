@@ -3,7 +3,7 @@ import { reasoningLabel } from "../settings/agentChoice";
 import { initials } from "../collaboration/collaborationModel";
 import { personColorOf } from "../collaboration/personColor";
 import { steerStatusText } from "./agentRequestModel";
-import { agentLabel, authorLabel } from "./discussionModel";
+import { agentLabel, authorLabel, personAgentLabel } from "./discussionModel";
 import { type WorkLineModel, workLineModel } from "../agent/workLineModel";
 
 /**
@@ -157,7 +157,7 @@ export function modelMeta(model: string, effort: string | undefined): string {
  * REQ-129.4): "to your agent" when the reader owns the agent, "to ‹Name›'s agent" otherwise.
  */
 export function addressedLabel(owner: PersonRef): string {
-  return owner.is_self ? "to your agent" : `to ${owner.label}'s agent`;
+  return owner.is_self ? "to your agent" : `to ${personAgentLabel(owner)}`;
 }
 
 /**

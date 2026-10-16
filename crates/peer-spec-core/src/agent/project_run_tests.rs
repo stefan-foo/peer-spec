@@ -4,7 +4,7 @@
 //! turn and follow-ups work as in a specification discussion. Project skill discovery (SCN-272
 //! core part) runs at the repository root with the scripted `fake-codex`.
 use super::*;
-use crate::conversations::DiscussionOwner;
+use crate::conversations::{ComposerRecipient, DiscussionOwner};
 use std::path::PathBuf;
 
 /// A project folder below a Git repository root, with a disposable data directory. The project
@@ -90,16 +90,20 @@ impl Drop for ProjectRepository {
     }
 }
 
-fn submit(draft: &crate::conversations::Draft, mode: SubmitMode) -> SubmitRequest {
+fn submit(
+    draft: &crate::conversations::Draft,
+    to: ComposerRecipient,
+    answer_only: bool,
+) -> SubmitRequest {
     SubmitRequest {
         draft_id: draft.id.clone(),
         draft_revision: draft.revision,
         submission_id: uuid::Uuid::new_v4().to_string(),
         content_digest: "fixture-digest".into(),
-        mode,
+        to,
+        answer_only,
         choice: None,
         refinement_id: None,
-        request_for: None,
     }
 }
 
@@ -153,7 +157,9 @@ fn a_project_ask_runs_from_the_repository_root_with_no_captured_source() {
     let app = fixture.app();
 
     let draft = fixture.draft("What should we specify first?");
-    let receipt = app.submit_and_act(submit(&draft, SubmitMode::Ask)).unwrap();
+    let receipt = app
+        .submit_and_act(submit(&draft, ComposerRecipient::OwnAgent, true))
+        .unwrap();
     let conversation_id = receipt.conversation_id.clone();
     let first = started_run(&receipt.action);
     let waiting = await_run(app, &first, |run| {
@@ -236,7 +242,7 @@ fn a_project_ask_runs_from_the_repository_root_with_no_captured_source() {
         draft_revision: reply.revision,
         submission_id: uuid::Uuid::new_v4().to_string(),
         content_digest: "follow-up-digest".into(),
-        mode,
+        answer_only: mode == FollowUpMode::Ask,
         choice: None,
         steer: false,
     };
@@ -298,7 +304,7 @@ fn a_project_ask_runs_from_the_repository_root_with_no_captured_source() {
             draft_revision: steer.revision,
             submission_id: uuid::Uuid::new_v4().to_string(),
             content_digest: "fixture-digest".into(),
-            mode: crate::agent::FollowUpMode::Ask,
+            answer_only: true,
             choice: None,
             steer: true,
         })
@@ -366,7 +372,9 @@ fn a_project_question_reaches_the_inbox_and_the_bell_through_an_owner_notice() {
     let app = fixture.app();
     let before = app.latest_change_sequence();
     let draft = fixture.draft("Which exports should we specify?");
-    let receipt = app.submit_and_act(submit(&draft, SubmitMode::Ask)).unwrap();
+    let receipt = app
+        .submit_and_act(submit(&draft, ComposerRecipient::OwnAgent, true))
+        .unwrap();
     let conversation_id = receipt.conversation_id.clone();
     let run_id = started_run(&receipt.action);
     let waiting = await_run(app, &run_id, |run| {
@@ -573,7 +581,7 @@ fn project_skills_are_discovered_at_the_repository_root_and_mentions_validate() 
 
 #[test]
 fn a_project_composer_offers_every_mode_and_judges_the_provider_at_the_repository_root() {
-    use crate::conversations::{ComposerPreferences, ComposerRecipient};
+    use crate::conversations::ComposerPreferences;
     let fixture = ProjectRepository::new(crate::ProjectTrust::Trusted);
     let app = fixture.app();
     let draft = fixture.draft("What should we specify first?");
@@ -611,7 +619,7 @@ fn a_project_composer_offers_every_mode_and_judges_the_provider_at_the_repositor
     // Once posted, the discussion's composer answers the same way.
     let comment = fixture.draft("A first note");
     let receipt = app
-        .submit_and_act(submit(&comment, SubmitMode::Post))
+        .submit_and_act(submit(&comment, ComposerRecipient::Chat, false))
         .unwrap();
     let state = app.composer_state(&receipt.conversation_id).unwrap();
     assert_eq!(state.agent_mode_unavailable, None);

@@ -19,7 +19,7 @@ import type {
   ReferenceCandidate,
   SpecReferenceKind,
 } from "../../generated/bindings";
-import { type PeerToken, isOwnAgentToken, mayHoldPeerToken, peerTokenTitle } from "./peerTokens";
+import { type PeerToken, mayHoldPeerToken, peerTokenTitle } from "./peerTokens";
 
 /**
  * One mention in the displayed text: where `$name` (or an agent or person token, SPEC-018 §4.1, or
@@ -109,8 +109,8 @@ export function projectBody(
       start: token.start_utf16,
       end: token.end_utf16,
       shown: token.label,
-      path: peerTokenTitle(token.label, isOwnAgentToken(token)),
-      peer: { kind: token.kind, pin: token.pin, person: token.person },
+      path: peerTokenTitle(token.label),
+      peer: { pin: token.pin, person: token.person },
     })),
     ...references.map((reference) => ({
       start: reference.start_utf16,
@@ -325,10 +325,9 @@ export function insertionForSkill(skill: Pick<AgentSkill, "name" | "path" | "men
 
 /**
  * A token the core encoded (`encode_peer_token`) as it is inserted: its label and a space, standing
- * for its canonical link. `ownAgent` is whether it names your own agent, for its tooltip; `person`
- * is the person it names, when known.
+ * for its canonical link. `person` is the person it names, when known.
  */
-export function insertionForPeer(token: EncodedPeerToken, ownAgent: boolean, person?: PersonRef): Insertion {
+export function insertionForPeer(token: EncodedPeerToken, person?: PersonRef): Insertion {
   return {
     text: `${token.label} `,
     mentions: [
@@ -336,8 +335,8 @@ export function insertionForPeer(token: EncodedPeerToken, ownAgent: boolean, per
         start: 0,
         end: token.label.length,
         source: token.source,
-        path: peerTokenTitle(token.label, ownAgent),
-        peer: { kind: token.kind, pin: token.pin, ...(person === undefined ? {} : { person }) },
+        path: peerTokenTitle(token.label),
+        peer: { pin: token.pin, ...(person === undefined ? {} : { person }) },
       },
     ],
   };

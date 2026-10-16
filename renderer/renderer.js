@@ -79,7 +79,7 @@
     [references.citation.lineAttribute, { tag: "a", valid: value => /^[1-9][0-9]{0,9}$/.test(value) }],
     [references.external.attribute, { tag: "a", valid: validExternalLink }],
     // An agent or person token: what it names and by which key pin. The label is the element's text.
-    [references.peerToken.attribute, { tag: "span", valid: value => value === "agent" || value === "person" }],
+    [references.peerToken.attribute, { tag: "span", valid: value => value === "person" }],
     [references.peerToken.pinAttribute, { tag: "span", valid: value => /^[a-f0-9]{64}$/.test(value) }]
   ]);
   const contentDataAttributes = ["data-ps-source", ...referenceRules.keys()];
@@ -1419,18 +1419,18 @@
   };
 
   // --- Pointer mode (SPEC-015 REQ-090, DD-05) ------------------------------------------------------------------
-  // The host enters the Chat (`comment`) or your agent (`ask`) pointer mode (peerSpecSetPointerMode) and owns that
+  // The host enters the Chat (`chat`) or your agent (`own_agent`) pointer mode (peerSpecSetPointerMode) and owns that
   // choice: C, A and Escape pressed here only ask it to (pointerModeRequest). In pointer mode one box follows the target under the
   // pointer: the word under it, or, over the empty part of an element, the smallest source-mapped element; code
   // blocks and diagrams are whole objects. A click, the end of a drag or Enter posts commentTarget with the same
   // span and offset selection as any rendered selection, which the core resolves; nothing is anchored here.
   // Arrow keys move the target between elements, so the keyboard reaches every element the pointer does.
-  const pointerModes = new Set(["comment", "ask"]);
+  const pointerModes = new Set(["chat", "own_agent"]);
   const pointerElementSelector = "li, p, h1, h2, h3, h4, h5, h6, td, th, blockquote, pre, .diagram-source";
   const pointerObjectSelector = "pre, .diagram-source";
   const pointerExcludedSelector = `${ownedInlineSlotSelector}, .discussion-marker, .discussion-start-control, .diagram-repair-control, .copy-control, .pointer-target-box, .discussion-pin-layer, .discussion-pin-space, .discussion-chooser`;
   const wordSegmenter = new Intl.Segmenter(undefined, { granularity: "word" });
-  const pointerModeKeys = new Map([["c", "comment"], ["a", "ask"]]);
+  const pointerModeKeys = new Map([["c", "chat"], ["a", "own_agent"]]);
   const pointerSteppingKeys = new Set(["Escape", "Enter", "ArrowDown", "ArrowUp"]);
   // A host that never sets a pointer mode (the native macOS app, for now) offers none: C and A stay inert.
   let pointerModeOffered = false;
@@ -1721,7 +1721,7 @@
     }
   }, true);
 
-  /// The host's pointer mode: `comment`, `ask`, or null to leave it. It outlives renders.
+  /// The host's pointer mode: `chat`, `own_agent`, or null to leave it. It outlives renders.
   window.peerSpecSetPointerMode = function (mode) {
     if (mode !== null && !pointerModes.has(mode)) return false;
     pointerModeOffered = true;

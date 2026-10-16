@@ -3,7 +3,7 @@ import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useStat
 import { entityKeys } from "../../app/entityCache";
 import { useWorkbenchData } from "../../app/workbenchData";
 import { Button, Icon, IconButton, InlineNotice, useFocusAfterBusy } from "../../components";
-import type { Draft, FollowUp, Message, PersonRef, SubmitReceipt } from "../../generated/bindings";
+import type { Draft, FollowUp, SubmitReceipt } from "../../generated/bindings";
 import { discoverSkills, rankReferences, referenceCandidates } from "../../ipc/composer";
 import { AgentRunArea } from "../agent/AgentRunArea";
 import { useActivityPresenter } from "../editing/ActivityPresenter";
@@ -22,16 +22,13 @@ import {
   canSteerNow,
   hasDiscussionTurn,
   isModeChangePending,
-  keyHints,
   needsAgentSettings,
   placeholderFor,
   sendAdvice,
   steersTurn,
 } from "./composerAdvice";
-import { personColorOf } from "../collaboration/personColor";
-import { presentPerson } from "../collaboration/presenceModel";
-import { usePresenceReading } from "../collaboration/usePresence";
-import { type Sharing, useOwnKeyPin, useSharing } from "../collaboration/useSharing";
+import { personColor, personColorOf } from "../collaboration/personColor";
+import { useOwnKeyPin } from "../collaboration/useSharing";
 import {
   type Addressed,
   chooseAgent,
@@ -41,18 +38,16 @@ import {
   toggleChat,
 } from "./agentAddressing";
 import {
-  type AgentOwner,
   chat,
   ownAgent,
   ownerOf,
   recipientChoices,
   recipientName,
-  recipientUnavailable,
-  switchToChatOffer,
+  recipientUnavailableText,
 } from "./recipient";
 import { ToChip } from "./ToChip";
 import { type CompletionItem, addressingSource, commandSource } from "./completion";
-import { addressablePeople, useAddressablePeople } from "./addressablePeople";
+import { useAddressablePeople } from "./addressablePeople";
 import { draftOwner } from "./composerSession";
 import { ComposerOptions } from "./ComposerOptions";
 import { useComposerSession, useComposerSnapshot } from "./ComposerSessions";
@@ -78,14 +73,11 @@ import "./composer.css";
  */
 export type ComposerPresentation = "pane" | "inline" | "page" | "start";
 
-const noMessages: ReadonlyArray<Message> = [];
-const self: PersonRef = { id: "self", label: "", is_self: true, pin: null };
-
 /**
  * The composer of one discussion or of a new one (`conversations-review.md` §6): the notices, the
- * text input with its key hints, and the control row (the To chip, the model, its reasoning effort
- * and Send; SPEC-020 D1). `transcript` is the posted discussion's loaded messages, from which the
- * people the To chip offers are read without another read. The
+ * text input, whose placeholder says what the next message does, and the control row (the To
+ * chip, the model, its reasoning effort and Send; SPEC-020 D1). The other people's agents To
+ * offers, and why one cannot take a message, are the core's answer (`composer_state`). The
  * session behind it (`ComposerSession`) owns the text, the choices, the saving and the sending;
  * the core's `composer_state` decides whether Send is available. `onPosted` is called once the core
  * recorded a message, with its receipt, so the discussion shown can refresh; an unposted composer
@@ -98,8 +90,6 @@ export function Composer({
   focusRequest = 0,
   placeholder,
   leading,
-  transcript,
-  sharing,
 }: {
   draft: Draft;
   presentation: ComposerPresentation;
@@ -110,10 +100,6 @@ export function Composer({
   placeholder?: string;
   /** A control at the start of the control row (Home: the project the discussion starts in). */
   leading?: ReactNode;
-  /** The posted discussion's messages as loaded, in order; none for a new discussion. */
-  transcript?: ReadonlyArray<Message> | undefined;
-  /** The specification's sharing as the view showing the composer already reads it; read here when absent. */
-  sharing?: Sharing | null;
 }) {
   const owner = draftOwner(draft);
   // A project discussion has no specification and so no editing state (SPEC-014 project discussions).
@@ -141,53 +127,19 @@ export function Composer({
   }, [specificationId, snapshot.loaded, toKind, session]);
   // Who reads the discussion besides you, from the core (REQ-114.4); only you until it is read.
   const audience = snapshot.state?.audience ?? "Solo";
-  // A joined specification's replica names the people a message can address.
-  const ownSharing = useSharing(sharing === undefined ? specificationId : null).sharing;
-  const shown = sharing === undefined ? ownSharing : sharing;
-  const sharingRead = shown?.specificationId === specificationId ? shown : null;
-  const messages = transcript ?? noMessages;
-  const replica = sharingRead?.replica ?? null;
-  const introduced = snapshot.introducedAgents;
-  const peopleShown = useMemo(
-    () =>
-      audience === "Shared"
-        ? addressablePeople([...messages, ...introduced.map((person) => ({ person }))], replica)
-        : [],
-    [audience, messages, introduced, replica],
-  );
+  // Every other person's agent the core offers, with why it cannot take a message (REQ-128.5).
+  const agents = snapshot.agents;
+  const peopleShown = useMemo(() => agents.map((agent) => agent.person), [agents]);
   const { people, failure: peopleFailure } = useAddressablePeople(peopleShown);
-  const presenceReading = usePresenceReading(audience === "Shared" ? specificationId : null);
-  const presence = presenceReading?.presence ?? null;
-  // Every other person's agent, with what keeps it out of reach now (REQ-128.5).
-  const owners = useMemo<AgentOwner[]>(
-    () =>
-      peopleShown.map((person) => ({
-        person,
-        introduced: introduced.some((agent) => agent.id === person.id),
-        offline: presentPerson(presence, { isSelf: false, pin: person.pin }) === null,
-      })),
-    [peopleShown, introduced, presence],
-  );
-  const toName = recipientName(snapshot.to, owners, audience);
-  const unreachable = recipientUnavailable(snapshot.to, owners, audience);
+  const toName = recipientName(snapshot.to, agents, audience);
   const ownPin = useOwnKeyPin();
-  const toOwner = ownerOf(snapshot.to, owners)?.person ?? null;
+  const toOwner = ownerOf(snapshot.to, agents);
   const tint =
     snapshot.to.kind === "own_agent"
-      ? personColorOf(self, ownPin)
+      ? personColor(ownPin ?? "self")
       : toOwner === null
         ? null
         : personColorOf(toOwner, ownPin);
-  // D10: a discussion that opens with To on another person's agent out of reach moves to your
-  // agent and says why, once the discussion, its agents and presence have been read.
-  const judgedOpening = useRef(false);
-  const opened =
-    snapshot.loaded && snapshot.state !== null && (audience !== "Shared" || presenceReading !== null);
-  useEffect(() => {
-    if (!opened || judgedOpening.current) return;
-    judgedOpening.current = true;
-    if (unreachable !== null) session.fallBackToOwnAgent(`${unreachable} · switched to your agent`);
-  }, [opened, unreachable, session]);
   const activeRunId = snapshot.activeRunId;
   useTypingReport(specificationId, conversationId, snapshot.projection.text, audience === "Shared");
 
@@ -207,13 +159,16 @@ export function Composer({
             cache.subscribe(entityKeys.editing(specificationId), refresh),
             cache.subscribe(entityKeys.sharing(specificationId), refresh),
           ]),
+      ...(specificationId === null || audience !== "Shared"
+        ? []
+        : [cache.subscribe(entityKeys.presence(specificationId), refresh)]),
       ...(conversationId === null ? [] : [cache.subscribe(entityKeys.conversation(conversationId), refresh)]),
       ...(activeRunId === null ? [] : [cache.subscribe(entityKeys.run(activeRunId), refresh)]),
     ];
     return () => {
       for (const stop of unsubscribe) stop();
     };
-  }, [session, cache, specificationId, conversationId, activeRunId, models.revision]);
+  }, [session, cache, specificationId, conversationId, activeRunId, models.revision, audience]);
 
   // Leaving the composer saves what the pause had not.
   useEffect(
@@ -225,11 +180,7 @@ export function Composer({
 
   // The discussion’s own newest run, for the run area.
   const { run, failure: runReadFailure } = useAgentRun(snapshot.latestRunId);
-  const advice = sendAdvice({
-    snapshot,
-    discoveringModels: models.discovering,
-    recipientUnavailable: unreachable,
-  });
+  const advice = sendAdvice({ snapshot, discoveringModels: models.discovering });
   const hasText = snapshot.projection.text.trim() !== "";
   const admitting = snapshot.pendingAction?.admitting === true;
   const busy = snapshot.posting || admitting;
@@ -257,8 +208,8 @@ export function Composer({
   const showsAgentControls = starting || snapshot.to.kind === "own_agent" || activeRunId !== null;
   // `@` and `/` set To; the start composer always goes to the agent and has no To chip.
   const sources = useMemo(
-    () => (starting ? [] : [addressingSource(people, owners, snapshot.to), commandSource]),
-    [starting, people, owners, snapshot.to],
+    () => (starting ? [] : [addressingSource(people, agents, snapshot.to), commandSource]),
+    [starting, people, agents, snapshot.to],
   );
 
   // `#` lists the specification's requirements, headings and files (SPEC-018 §10); a project has none.
@@ -313,10 +264,10 @@ export function Composer({
   const modeLocked = busy || snapshot.submissionPending;
   // A project discussion always goes to your agent (REQ-091.6).
   const inProject = specificationId === null;
-  const choices = recipientChoices(audience, owners, inProject);
+  const choices = recipientChoices(audience, agents, inProject);
   // SCN-393: another person wrote after your last message to your agent; To stays, with one quiet
   // way back to Chat until it is used, dismissed or you send again.
-  const switchOffer = starting ? null : switchToChatOffer(snapshot.to, audience, messages);
+  const switchOffer = starting ? null : (snapshot.state?.switch_to_chat_offer ?? null);
   const [dismissedOffer, setDismissedOffer] = useState<string | null>(null);
   const offersChat = switchOffer !== null && switchOffer !== dismissedOffer;
   // Alt+1 switches between Chat and your agent in any composer (SPEC-020 D2).
@@ -327,14 +278,6 @@ export function Composer({
     event.preventDefault();
     if (!modeLocked) session.address(toggleChat);
   };
-  // The key hints show while the empty field has the focus (D1).
-  const [fieldFocused, setFieldFocused] = useState(false);
-  const isField = (target: EventTarget) =>
-    target instanceof HTMLElement && target.classList.contains("composer-input");
-  const hints =
-    !starting && fieldFocused && !hasText
-      ? keyHints(snapshot, advice, { steer: steerShortcut, toggle: toggleShortcut }, inProject)
-      : [];
   /** A `@` or `/` suggestion chosen for the typed `start..end`; the caret goes after what replaced it. */
   const chooseItem = (item: CompletionItem, start: number, end: number): number | null => {
     const change = (state: Addressed): Addressed => {
@@ -363,17 +306,7 @@ export function Composer({
   };
 
   return (
-    <div
-      className="composer"
-      data-presentation={presentation}
-      onKeyDown={switchToByKey}
-      onFocus={(event) => {
-        if (isField(event.target)) setFieldFocused(true);
-      }}
-      onBlur={(event) => {
-        if (isField(event.target)) setFieldFocused(false);
-      }}
-    >
+    <div className="composer" data-presentation={presentation} onKeyDown={switchToByKey}>
       {models.failure !== null && <InlineNotice>{models.failure}</InlineNotice>}
       <RecoveryBlockerList
         placement={conversationId === null ? null : { kind: "discussion", id: conversationId }}
@@ -477,7 +410,10 @@ export function Composer({
         disabled={!snapshot.loaded}
         readOnly={busy}
         label="Message"
-        placeholder={placeholder ?? placeholderFor(snapshot, toName)}
+        placeholder={
+          placeholder ??
+          placeholderFor(snapshot, toName, advice.resume, { steer: steerShortcut, toggle: toggleShortcut })
+        }
         catalog={(operationId) => discoverSkills(operationId, owner)}
         focusRequest={focusRequest + returnedFocus}
         onSend={send}
@@ -500,18 +436,9 @@ export function Composer({
         catalogs={catalogs}
         onChooseItem={chooseItem}
       />
-      {hints.length > 0 && (
-        <p className="composer-key-hints" aria-hidden="true">
-          {hints.map((hint) => (
-            <span key={hint.keys}>
-              <kbd>{hint.keys}</kbd> {hint.action}
-            </span>
-          ))}
-        </p>
-      )}
       {snapshot.toNotice !== null && (
         <p className="composer-to-notice" role="status">
-          {snapshot.toNotice}
+          {`${recipientUnavailableText(snapshot.toNotice)} · switched to your agent`}
         </p>
       )}
       <div className="composer-controls">

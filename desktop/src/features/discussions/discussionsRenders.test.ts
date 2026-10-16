@@ -144,6 +144,10 @@ const composerState: ComposerState = {
   offers_visibility_choice: false,
   audience: "Solo",
   turn_run_id: null,
+  to_notice: null,
+  to_unavailable: null,
+  agents: [],
+  switch_to_chat_offer: null,
 };
 
 /** A composer session whose host answers only what loading and typing ask. */
@@ -158,8 +162,7 @@ function typingSession(): ComposerSession {
     readDraft: never,
     saveComposerPreferences: never,
     setDraftVisibility: never,
-    composerState: () => Promise.resolve(composerState),
-    composerStateForDraft: never,
+    composerStateForDraft: () => Promise.resolve(composerState),
     conversationSnapshot: never,
     latestHumanMessage: never,
     beginAgentAction: never,

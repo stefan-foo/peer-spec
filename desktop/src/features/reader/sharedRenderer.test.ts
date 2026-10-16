@@ -301,7 +301,7 @@ describe("Source blocks after a new render", () => {
 
 // Uses the real capture-phase handlers; Mermaid's failure is local and makes no provider call.
 describe("diagram repair actions", () => {
-  it.each(["comment", "ask"])("keeps repair click and Enter out of %s targeting", async (mode) => {
+  it.each(["chat", "own_agent"])("keeps repair click and Enter out of %s targeting", async (mode) => {
     const post = vi.fn();
     rendererWindow.peerSpecHost = { post };
     const stub = mermaidStub();

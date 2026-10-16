@@ -59,6 +59,10 @@ fn facts(to: ComposerRecipient, effective: EditingMode) -> ComposerFacts {
         agent_mode_unavailable: None,
         offers_visibility_choice: false,
         audience: crate::conversations::DiscussionAudience::Solo,
+        draft_empty: false,
+        agents: Vec::new(),
+        to_unavailable: None,
+        switch_to_chat_offer: None,
     }
 }
 
@@ -77,6 +81,39 @@ fn anna() -> ComposerRecipient {
     }
 }
 use EditingMode::{ParallelSessions, SequentialSessions, SingleWorker};
+
+/// D10 and REQ-128.5: an empty composer whose To is an agent out of reach answers with your
+/// agent and says why; a written message keeps To and is refused with the reason.
+#[test]
+fn an_agent_out_of_reach_moves_an_empty_composer_to_your_agent() {
+    let offline = RecipientUnavailable::Offline {
+        person: crate::people::PersonRef {
+            id: "anna".into(),
+            label: "Anna".into(),
+            is_self: false,
+            pin: Some("a".repeat(64)),
+        },
+    };
+    let mut facts = facts(anna(), ParallelSessions);
+    facts.to_unavailable = Some(offline.clone());
+    facts.switch_to_chat_offer = Some("m3".into());
+    let written = compose(&facts);
+    assert_eq!(
+        (written.to, written.to_notice, written.to_unavailable),
+        (anna(), None, Some(offline.clone()))
+    );
+    assert_eq!(
+        written.switch_to_chat_offer, None,
+        "the offer is for your agent only"
+    );
+    facts.draft_empty = true;
+    let empty = compose(&facts);
+    assert_eq!(
+        (empty.to, empty.to_notice, empty.to_unavailable),
+        (OwnAgent, Some(offline), None)
+    );
+    assert_eq!(empty.switch_to_chat_offer.as_deref(), Some("m3"));
+}
 
 /// Chat and another person's agent run nothing here (REQ-128.2), so no provider matters.
 #[test]

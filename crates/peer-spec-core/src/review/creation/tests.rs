@@ -2,8 +2,9 @@
 use super::*;
 use crate::agent::{
     AgentAnswer, AgentConfiguration, AgentRun, AgentRunStatus, ModelRef, ProviderKind,
-    SubmitAction, SubmitMode, SubmitRequest,
+    SubmitAction, SubmitRequest,
 };
+use crate::conversations::ComposerRecipient;
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -50,7 +51,12 @@ impl Fixture {
     pub fn app(&self) -> &Workbench {
         self.app.as_ref().unwrap()
     }
-    pub fn start(&self, conversation: Option<&str>, mode: SubmitMode) -> AgentRun {
+    pub fn start(
+        &self,
+        conversation: Option<&str>,
+        to: ComposerRecipient,
+        answer_only: bool,
+    ) -> AgentRun {
         let app = self.app();
         let draft = match conversation {
             Some(id) => app
@@ -85,10 +91,10 @@ impl Fixture {
                 draft_revision: draft.revision,
                 submission_id: uuid::Uuid::new_v4().to_string(),
                 content_digest: "fixture-digest".into(),
-                mode,
+                to,
+                answer_only,
                 choice: None,
                 refinement_id: None,
-                request_for: None,
             })
             .unwrap();
         let id = match receipt.action {
@@ -134,7 +140,7 @@ impl Fixture {
         self.await_run(&run.run_id, |r| !r.status.is_active())
     }
     pub fn propose(&self) -> CreationProposalDetail {
-        let run = self.start(None, SubmitMode::Agent);
+        let run = self.start(None, ComposerRecipient::OwnAgent, false);
         let run = self.finish(&run, None);
         assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
         let summary = self
@@ -173,7 +179,7 @@ fn three_files_are_verified_pending_and_never_automatic_with_review_attention() 
         automatically_apply: true,
     })
     .unwrap();
-    let run = fixture.start(None, SubmitMode::Agent);
+    let run = fixture.start(None, ComposerRecipient::OwnAgent, false);
     let run = fixture.finish(&run, None);
     assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
     let summary = app
@@ -308,7 +314,7 @@ fn invalid_creation_checks_fail_the_run_without_partial_answer() {
     ];
     let fixture = Fixture::new();
     for (check, change) in cases {
-        let run = fixture.start(None, SubmitMode::Agent);
+        let run = fixture.start(None, ComposerRecipient::OwnAgent, false);
         let mut output = suggestion();
         change(&mut output);
         let ended = fixture.finish(&run, Some(output));
@@ -339,7 +345,7 @@ fn invalid_creation_checks_fail_the_run_without_partial_answer() {
 #[test]
 fn limits_and_existing_destination_refuse_publication() {
     let fixture = Fixture::new();
-    let run = fixture.start(None, SubmitMode::Agent);
+    let run = fixture.start(None, ComposerRecipient::OwnAgent, false);
     for (sources, check) in [
         (
             vec![("requirements.md".into(), "x".repeat(2 * 1024 * 1024 + 1))],
@@ -389,7 +395,11 @@ fn limits_and_existing_destination_refuse_publication() {
 fn revision_captures_predecessor_supersedes_atomically_and_rechecks_folder() {
     let fixture = Fixture::new();
     let first = fixture.propose();
-    let run = fixture.start(Some(&first.summary.conversation_id), SubmitMode::Agent);
+    let run = fixture.start(
+        Some(&first.summary.conversation_id),
+        ComposerRecipient::OwnAgent,
+        false,
+    );
     let capture = fixture
         .root
         .join("state/agent-runs")
@@ -404,7 +414,11 @@ fn revision_captures_predecessor_supersedes_atomically_and_rechecks_folder() {
     let ended = fixture.finish(&run, Some(suggestion()));
     assert_eq!(ended.status, AgentRunStatus::Failed);
     assert!(ended.error.unwrap().contains("7 (predecessor)"));
-    let run = fixture.start(Some(&first.summary.conversation_id), SubmitMode::Agent);
+    let run = fixture.start(
+        Some(&first.summary.conversation_id),
+        ComposerRecipient::OwnAgent,
+        false,
+    );
     let ended = fixture.finish(&run, None);
     assert_eq!(ended.status, AgentRunStatus::Completed, "{:?}", ended.error);
     let history = fixture
@@ -449,7 +463,7 @@ fn revision_captures_predecessor_supersedes_atomically_and_rechecks_folder() {
 #[test]
 fn exact_creation_receipt_replay_reconciles_and_different_result_is_refused() {
     let fixture = Fixture::new();
-    let run = fixture.start(None, SubmitMode::Agent);
+    let run = fixture.start(None, ComposerRecipient::OwnAgent, false);
     let output = suggestion();
     let ended = fixture.finish(&run, Some(output.clone()));
     assert_eq!(ended.status, AgentRunStatus::Completed, "{:?}", ended.error);

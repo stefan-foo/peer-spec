@@ -41,6 +41,10 @@ const state: ComposerState = {
   offers_visibility_choice: false,
   audience: "Solo",
   turn_run_id: null,
+  to_notice: null,
+  to_unavailable: null,
+  agents: [],
+  switch_to_chat_offer: null,
 };
 
 const comment = {
@@ -86,8 +90,7 @@ function fakeApi() {
     readDraft: never,
     saveComposerPreferences: never,
     setDraftVisibility: never,
-    composerState: () => Promise.resolve(state),
-    composerStateForDraft: never,
+    composerStateForDraft: () => Promise.resolve(state),
     conversationSnapshot: () =>
       Promise.resolve({
         conversation: { message_version: 7 },
@@ -256,7 +259,7 @@ describe("Sending while the discussion's turn runs", () => {
         action: { Steered: { run_id: "r1" } },
       });
     };
-    host.api.composerState = () => Promise.resolve({ ...state, turn_run_id: "r1" });
+    host.api.composerStateForDraft = () => Promise.resolve({ ...state, turn_run_id: "r1" });
     const session = await readySession(host);
     expect(session.getSnapshot().activeRunId).toBe("r1");
     return { session, queued, submitted };
@@ -270,7 +273,7 @@ describe("Sending while the discussion's turn runs", () => {
     expect(submitted).toEqual([]);
     expect(queued).toHaveLength(1);
     // A message to your agent is a Request edit follow-up (SPEC-020 D2).
-    expect(queued[0]).toMatchObject({ mode: "Agent", draft_revision: 2, choice: null, steer: false });
+    expect(queued[0]).toMatchObject({ answer_only: false, draft_revision: 2, choice: null, steer: false });
     expect(session.getSnapshot().projection.text).toBe("");
     expect(session.getSnapshot().submissionPending).toBe(false);
   });
@@ -282,7 +285,7 @@ describe("Sending while the discussion's turn runs", () => {
 
     expect(submitted).toEqual([]);
     expect(queued).toHaveLength(1);
-    expect(queued[0]).toMatchObject({ mode: "Agent", steer: true });
+    expect(queued[0]).toMatchObject({ answer_only: false, steer: true });
   });
 });
 
@@ -327,7 +330,8 @@ describe("diagram repair composer", () => {
     );
     expect(submit).toHaveBeenCalledWith(
       expect.objectContaining({
-        mode: "Agent",
+        to: ownAgent,
+        answer_only: false,
         choice: { ...model, integrations: null },
       }),
     );
@@ -396,7 +400,7 @@ describe("the To chip", () => {
     );
     await session.load();
     await new Promise((resolve) => setTimeout(resolve, 0));
-    return { session, submitted, preferences };
+    return { session, host, submitted, preferences };
   }
 
   it("stays where it was put: every message goes to your agent as a Request edit until Chat is chosen (SCN-392)", async () => {
@@ -409,9 +413,9 @@ describe("the To chip", () => {
     session.address(toggleChat);
     session.setProjection({ text: "Jana, agreed.", mentions: [] });
     await session.submit();
-    expect(submitted.map((request) => request.mode)).toEqual(["Agent", "Agent", "Post"]);
+    expect(submitted.map((request) => request.to)).toEqual([ownAgent, ownAgent, chat]);
     // Chat runs no agent (REQ-128.2).
-    expect(submitted[2]).toMatchObject({ choice: null, request_for: null });
+    expect(submitted[2]).toMatchObject({ choice: null, answer_only: false });
   });
 
   it("sends a message under /ask as an Answer turn, once, and /ask leaves the text", async () => {
@@ -428,7 +432,10 @@ describe("the To chip", () => {
     await session.submit();
     session.setProjection({ text: "Then change it", mentions: [] });
     await session.submit();
-    expect(submitted.map((request) => request.mode)).toEqual(["Ask", "Agent"]);
+    expect(submitted.map((request) => [request.to, request.answer_only])).toEqual([
+      [ownAgent, true],
+      [ownAgent, false],
+    ]);
     expect(session.getSnapshot().answerOnly).toBe(false);
   });
 
@@ -448,24 +455,20 @@ describe("the To chip", () => {
     expect(preferences.at(-1)).toEqual({ to: chat, model: null, automatically_apply_edits: null });
   });
 
-  it("moves an unreachable person's agent to your agent with a quiet notice that goes with the next action (D10)", async () => {
-    const { session, preferences } = await postingSession({
+  it("takes your agent when the core moved To from an unreachable person's agent, with a notice until the next action (D10)", async () => {
+    const { session, host, preferences } = await postingSession({
       ...draft,
       composer_preferences: { to: personAgent(jana), model: null },
     });
-    session.fallBackToOwnAgent("Jana is offline · switched to your agent");
-    expect(session.getSnapshot()).toMatchObject({
-      to: ownAgent,
-      toNotice: "Jana is offline · switched to your agent",
-    });
+    const notice = { Offline: { person: jana } };
+    host.api.composerStateForDraft = () => Promise.resolve({ ...state, to: ownAgent, to_notice: notice });
+    session.requestState();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(session.getSnapshot()).toMatchObject({ to: ownAgent, toNotice: notice });
     await session.save();
     expect(preferences.at(-1)).toMatchObject({ to: ownAgent });
-    session.setProjection({ text: "h", mentions: [] });
     session.setTo(chat);
     expect(session.getSnapshot().toNotice).toBeNull();
-    // Only another person's agent falls back.
-    session.fallBackToOwnAgent("ignored");
-    expect(session.getSnapshot()).toMatchObject({ to: chat, toNotice: null });
   });
 });
 
@@ -505,14 +508,10 @@ describe("a request for another person's agent (REQ-115.2)", () => {
     expect(session.getSnapshot().to).toEqual(personAgent(jana));
     session.setProjection(editProjection(session.getProjection(), "check REQ-012"));
     await session.submit();
-    expect(submitted[0]).toMatchObject({
-      mode: "Post",
-      choice: null,
-      request_for: { person_id: "p-jana", action: "edit" },
-    });
+    expect(submitted[0]).toMatchObject({ to: personAgent(jana), answer_only: false, choice: null });
     session.setProjection({ text: "/ask why?", mentions: [] });
     await session.submit();
-    expect(submitted[1]).toMatchObject({ mode: "Post", request_for: { person_id: "p-jana", action: "ask" } });
+    expect(submitted[1]).toMatchObject({ to: personAgent(jana), answer_only: true });
     expect(session.getSnapshot().to).toEqual(personAgent(jana));
   });
 });

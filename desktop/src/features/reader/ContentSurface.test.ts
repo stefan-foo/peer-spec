@@ -237,7 +237,7 @@ describe("diagram repair host wiring", () => {
         reveal: null,
         onRevealed: vi.fn(),
         onMarker: vi.fn(),
-        pointerMode: "comment" as const,
+        pointerMode: "chat" as const,
         onPointerModeRequest: vi.fn(),
         onTarget: target,
         onRepairDiagram: repair,
