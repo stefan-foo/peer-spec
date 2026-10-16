@@ -96,6 +96,26 @@ export type AgentEditPreferences = {
 	automatically_apply: boolean,
 };
 
+/**  One context entry of a turn. */
+export type AgentInputEntry = {
+	/**  The entry's name as the provider receives it, such as `peerspec_action`. */
+	name: string,
+	kind: AgentInputEntryKind,
+	/**  The entry's size in UTF-8 bytes. */
+	bytes: number,
+	/**
+	 *  The entry's text. `None` for an untrusted entry of a run, which
+	 *  [`Workbench::agent_run_input_entry`] returns on demand.
+	 */
+	text: string | null,
+};
+
+/**
+ *  Who supplied a context entry: Peer Spec, or user data the agent must treat as untrusted
+ *  (discussion messages, references and source fragments).
+ */
+export type AgentInputEntryKind = "Application" | "Untrusted";
+
 /**  Integration switches chosen for one turn. */
 export type AgentIntegrations = {
 	mcp_servers_enabled: boolean,
@@ -131,7 +151,12 @@ export type AgentPromptSettings = {
 	file_path: string,
 };
 
-/**  Personal wording for explicit comment actions. Each template contains exactly one comment token. */
+/**
+ *  Personal wording around a message to the agent. Each template contains exactly one comment
+ *  token. `ask` wraps `/ask` messages (an answer only), `request_edit` every other message to the
+ *  agent, which may answer, change the copy or both (SPEC-020 decision 2), and `steer` a message
+ *  that steers a running turn. The field names are the saved file's format.
+ */
 export type AgentPromptTemplates = {
 	ask: string,
 	request_edit: string,
@@ -241,6 +266,18 @@ export type AgentRun = {
 	 *  `MayContainRejected` note of this turn's own proposal (REQ-102.6).
 	 */
 	workspace_notes?: WorkspaceNote[],
+};
+
+/**  What a run's agent received for its turn (SPEC-020 REQ-132.3), read-only. */
+export type AgentRunInput = {
+	/**  The stable instructions the turn ran under. */
+	instructions: string,
+	/**  The rendered prompt: the user's template around the message. */
+	prompt: string,
+	/**  The context entries in the order sent. */
+	entries: AgentInputEntry[],
+	/**  The output contract, as pretty-printed JSON Schema. */
+	output_schema: string,
 };
 
 /**  Durable execution state. Terminal states cannot accept clarification answers. */

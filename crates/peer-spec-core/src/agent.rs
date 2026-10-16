@@ -10,6 +10,7 @@ mod choice;
 mod composer;
 mod continuity;
 mod follow_ups;
+pub mod instructions;
 mod launch_discovery;
 mod limits;
 pub(crate) mod output;

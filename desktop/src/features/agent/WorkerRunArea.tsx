@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Button, InlineNotice } from "../../components";
 import { stopAgent } from "../../ipc/agentRuns";
 import { describeFailure } from "../../ipc/host";
+import { RunInput } from "./RunInput";
 import { RunQuestions } from "./RunQuestions";
 import { isActiveStatus, statusLabel } from "./runPresentation";
 import { useAgentRun } from "./useRunData";
@@ -38,6 +39,7 @@ export function WorkerRunArea({ runId }: { runId: string }) {
           )}
           <WorkLine run={run} />
           <WorkspaceResult run={run} />
+          <RunInput run={run} />
           {/* While the turn runs the work line carries the interim text as its newest row. */}
           {!isActiveStatus(run.status) && run.provisional_text !== "" && run.status !== "Completed" && (
             <p className="agent-provisional-text">{run.provisional_text}</p>

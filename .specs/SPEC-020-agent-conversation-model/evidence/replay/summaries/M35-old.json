@@ -1,0 +1,34 @@
+{
+  "id": "M35",
+  "arm": "old",
+  "baseline": false,
+  "attempts": 1,
+  "exitCode": 0,
+  "ms": 44616,
+  "failed": null,
+  "outputValid": true,
+  "changedFiles": [
+    "design.md"
+  ],
+  "offer": false,
+  "proposal": {
+    "rationale": "Moved the sequence to section 2 and the component table to section 3, then updated subsequent section numbers to keep the document ordered."
+  },
+  "commands": 7,
+  "usage": {
+    "input_tokens": 149122,
+    "cached_input_tokens": 135168,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 1715,
+    "reasoning_output_tokens": 290
+  },
+  "firstRequestInput": 17136,
+  "firstRequestCached": 11008,
+  "requests": 8,
+  "model": "gpt-6-luna",
+  "effort": null,
+  "answer": "Reordered the design document so the sequence precedes the component table, and renumbered the following sections. This is in response to the selected comment.",
+  "answerChars": 159,
+  "runDir": "C:\\Users\\example-user\\AppData\\Local\\peerspec-replay\\runs\\M35-old",
+  "threadId": "01a14204-0cc3-7143-95d6-d76eb87a560d"
+}

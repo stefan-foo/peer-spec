@@ -1,0 +1,32 @@
+{
+  "id": "M07",
+  "arm": "oldask",
+  "baseline": false,
+  "attempts": 1,
+  "exitCode": 0,
+  "ms": 35078,
+  "failed": null,
+  "outputValid": true,
+  "changedFiles": [],
+  "offer": false,
+  "proposal": null,
+  "commands": 6,
+  "startFailures": 2,
+  "tainted": false,
+  "usage": {
+    "input_tokens": 222669,
+    "cached_input_tokens": 197376,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 955,
+    "reasoning_output_tokens": 132
+  },
+  "firstRequestInput": 16861,
+  "firstRequestCached": 11008,
+  "requests": 9,
+  "model": "gpt-6-luna",
+  "effort": null,
+  "answer": "Not fully. REQ-3.3 says only that the wait is randomized; the design adds that jitter can make it somewhat shorter or longer than the nominal wait. The requirement also doesn’t say whether jitter applies before or after the `Retry-After` maximum is computed. Since REQ-3.2 caps the wait at 5 seconds, allowing jitter to make it longer could exceed that cap. Clarify the jitter range and ordering—or say explicitly that the final wait remains within the cap and respects `Retry-After`.",
+  "answerChars": 484,
+  "runDir": "C:\\Users\\example-user\\AppData\\Local\\peerspec-replay\\runs\\M07-oldask",
+  "threadId": "01a14210-9da3-71c2-a1ee-465da63e099a"
+}

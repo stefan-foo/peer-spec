@@ -1,0 +1,30 @@
+{
+  "id": "M09",
+  "arm": "old",
+  "baseline": false,
+  "attempts": 1,
+  "exitCode": 0,
+  "ms": 27722,
+  "failed": null,
+  "outputValid": true,
+  "changedFiles": [],
+  "offer": false,
+  "proposal": null,
+  "commands": 4,
+  "usage": {
+    "input_tokens": 91269,
+    "cached_input_tokens": 79616,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 647,
+    "reasoning_output_tokens": 175
+  },
+  "firstRequestInput": 17520,
+  "firstRequestCached": 11008,
+  "requests": 5,
+  "model": "gpt-6-luna",
+  "effort": null,
+  "answer": "Glad that helped. I don’t see a specification change implied by this comment, so I’ve left the spec unchanged.",
+  "answerChars": 110,
+  "runDir": "C:\\Users\\example-user\\AppData\\Local\\peerspec-replay\\runs\\M09-old",
+  "threadId": "01a141e9-b211-7080-a98e-12e6d6db0edc"
+}

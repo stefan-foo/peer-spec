@@ -7,6 +7,7 @@ import { QuestionForm } from "./QuestionForm";
 import { useQuestionSessions } from "./QuestionSessions";
 import { useDiscussionCreations } from "../review/creationStore";
 import { RunFailure } from "./RunFailure";
+import { RunInput } from "./RunInput";
 import { runDetailsText } from "./RunDetails";
 import {
   isActiveStatus,
@@ -95,6 +96,7 @@ export function AgentRunArea({
             </div>
           )}
           <WorkspaceResult run={shown} />
+          <RunInput run={shown} />
           {shown.provisional_text !== "" && shown.status !== "Completed" && (
             <ProvisionalText text={shown.provisional_text} />
           )}

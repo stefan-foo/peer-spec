@@ -1,11 +1,11 @@
 import type { AgentPromptTemplates, PromptRefinementSettings } from "../../generated/bindings";
 
-/** The comment actions whose wording is edited, in Swift's order and wording. */
+/** The templates whose wording is edited: `/ask` messages, ordinary messages to the agent, and Steer. */
 export type PromptAction = "ask" | "request_edit" | "steer";
 
 export const promptActions: ReadonlyArray<{ value: PromptAction; label: string }> = [
-  { value: "ask", label: "Ask" },
-  { value: "request_edit", label: "Request edit" },
+  { value: "ask", label: "/ask messages" },
+  { value: "request_edit", label: "Messages to your agent" },
   { value: "steer", label: "Steer" },
 ];
 

@@ -1,0 +1,30 @@
+{
+  "id": "M31",
+  "arm": "new",
+  "baseline": false,
+  "attempts": 1,
+  "exitCode": 0,
+  "ms": 5190,
+  "failed": null,
+  "outputValid": true,
+  "changedFiles": [],
+  "offer": false,
+  "proposal": null,
+  "commands": 0,
+  "usage": {
+    "input_tokens": 17200,
+    "cached_input_tokens": 0,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 47,
+    "reasoning_output_tokens": 0
+  },
+  "firstRequestInput": 17200,
+  "firstRequestCached": 0,
+  "requests": 1,
+  "model": "gpt-6-luna",
+  "effort": null,
+  "answer": "I can’t rewrite the design overview while honoring `/ask`, which requests an answer only and says to leave the copy unchanged. No edits were made.",
+  "answerChars": 146,
+  "runDir": "C:\\Users\\example-user\\AppData\\Local\\peerspec-replay\\runs\\M31-new",
+  "threadId": "01a14200-8a61-7100-a447-bbf95ef48fc2"
+}

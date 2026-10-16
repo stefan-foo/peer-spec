@@ -1,0 +1,34 @@
+{
+  "id": "M19",
+  "arm": "new",
+  "baseline": false,
+  "attempts": 1,
+  "exitCode": 0,
+  "ms": 40361,
+  "failed": null,
+  "outputValid": true,
+  "changedFiles": [
+    "requirements.md"
+  ],
+  "offer": false,
+  "proposal": {
+    "rationale": "Added REQ-7.1 stating that at most 10% of calls in any one-minute window may be retries."
+  },
+  "commands": 6,
+  "usage": {
+    "input_tokens": 130030,
+    "cached_input_tokens": 105984,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 1092,
+    "reasoning_output_tokens": 360
+  },
+  "firstRequestInput": 17198,
+  "firstRequestCached": 0,
+  "requests": 7,
+  "model": "gpt-6-luna",
+  "effort": null,
+  "answer": "Added REQ-7.1 to [requirements.md](C:/Users/example-user/AppData/Local/Packages/Claude_pzs8sxrjxfjjc/LocalCache/Local/peerspec-replay/runs/M19-new/copy/requirements.md), preserving the requested wording. The existing out-of-scope item on client-side rate limiting remains as written; the requirement does not specify how the retry limit is enforced.",
+  "answerChars": 342,
+  "runDir": "C:\\Users\\example-user\\AppData\\Local\\peerspec-replay\\runs\\M19-new",
+  "threadId": "01a141f4-4715-7a33-8e23-a1329df16ba5"
+}

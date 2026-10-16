@@ -1,0 +1,32 @@
+{
+  "id": "M24",
+  "arm": "oldask",
+  "baseline": false,
+  "attempts": 1,
+  "exitCode": 0,
+  "ms": 33251,
+  "failed": null,
+  "outputValid": true,
+  "changedFiles": [],
+  "offer": false,
+  "proposal": null,
+  "commands": 5,
+  "startFailures": 2,
+  "tainted": false,
+  "usage": {
+    "input_tokens": 106383,
+    "cached_input_tokens": 93696,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 1127,
+    "reasoning_output_tokens": 540
+  },
+  "firstRequestInput": 16861,
+  "firstRequestCached": 11008,
+  "requests": 6,
+  "model": "gpt-6-luna",
+  "effort": null,
+  "answer": "Agreed. With four attempts, the computed waits are only 200, 400, and 800 ms, so the 5-second cap doesn’t affect the normal payment retry path. But `Retry-After` can still make a wait longer because the spec says to use the larger value. We should clarify whether payment calls have a total retry-time budget and whether `Retry-After` is capped to fit it.",
+  "answerChars": 355,
+  "runDir": "C:\\Users\\example-user\\AppData\\Local\\peerspec-replay\\runs\\M24-oldask",
+  "threadId": "01a14212-f720-7d70-8c58-a4f233fe55d0"
+}

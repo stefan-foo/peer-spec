@@ -1,0 +1,35 @@
+{
+  "id": "M22",
+  "arm": "old",
+  "baseline": false,
+  "attempts": 1,
+  "exitCode": 0,
+  "ms": 29483,
+  "failed": null,
+  "outputValid": true,
+  "changedFiles": [
+    "design.md",
+    "requirements.md"
+  ],
+  "offer": false,
+  "proposal": {
+    "rationale": "Clarified that the jitter bounds, distribution, and interaction with the maximum wait are unspecified, and recorded them as an open question."
+  },
+  "commands": 2,
+  "usage": {
+    "input_tokens": 92852,
+    "cached_input_tokens": 81664,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 1237,
+    "reasoning_output_tokens": 399
+  },
+  "firstRequestInput": 17189,
+  "firstRequestCached": 11008,
+  "requests": 5,
+  "model": "gpt-6-luna",
+  "effort": null,
+  "answer": "The passage should specify the jitter range and distribution, and whether the 5-second maximum applies before or after jitter. I’ve marked those details as unresolved in the design and requirements so they can be decided during review.",
+  "answerChars": 235,
+  "runDir": "C:\\Users\\example-user\\AppData\\Local\\peerspec-replay\\runs\\M22-old",
+  "threadId": "01a141f6-d5bf-7eb1-9a5d-0dce73cad97e"
+}

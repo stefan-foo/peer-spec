@@ -1,0 +1,34 @@
+{
+  "id": "M22",
+  "arm": "new",
+  "baseline": false,
+  "attempts": 1,
+  "exitCode": 0,
+  "ms": 30911,
+  "failed": null,
+  "outputValid": true,
+  "changedFiles": [
+    "design.md"
+  ],
+  "offer": false,
+  "proposal": {
+    "rationale": "Clarified the jitter description while making explicit that its range and probability distribution are unspecified."
+  },
+  "commands": 3,
+  "usage": {
+    "input_tokens": 109467,
+    "cached_input_tokens": 97792,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 1115,
+    "reasoning_output_tokens": 391
+  },
+  "firstRequestInput": 17245,
+  "firstRequestCached": 11008,
+  "requests": 6,
+  "model": "gpt-6-luna",
+  "effort": null,
+  "answer": "Clarified that jitter is a random adjustment to the nominal wait, that it may increase or decrease the wait, and that this spec does not define its range or distribution. The Retry-After interaction remains as stated in the following paragraph.",
+  "answerChars": 244,
+  "runDir": "C:\\Users\\example-user\\AppData\\Local\\peerspec-replay\\runs\\M22-new",
+  "threadId": "01a141f7-494b-7f70-8873-cf7f1b8fe2fb"
+}

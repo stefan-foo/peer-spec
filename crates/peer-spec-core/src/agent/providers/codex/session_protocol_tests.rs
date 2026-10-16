@@ -54,7 +54,9 @@ fn streamed_answer_case(stop: bool) {
     run.capture = AgentCaptureState::Ready {
         digest: capture.digest.clone(),
     };
-    capture.write_turn_context(&json!([]), false).unwrap();
+    capture
+        .write_turn_context(&json!([]), false, None, &[])
+        .unwrap();
     let events_sent = fixture.root.join("pre-ack-events-sent");
     let release_final = fixture.root.join("release-final");
     let release_ack = fixture.root.join("release-start-ack");
@@ -229,7 +231,9 @@ fn steering_terminal_case(acknowledge: bool, async_terminal: bool) {
     run.capture = AgentCaptureState::Ready {
         digest: capture.digest.clone(),
     };
-    capture.write_turn_context(&json!([]), false).unwrap();
+    capture
+        .write_turn_context(&json!([]), false, None, &[])
+        .unwrap();
     let requests = fixture.root.join("protocol-requests");
     let executable = crate::test_support::fake_provider::install(
         &fixture.root,
@@ -253,7 +257,7 @@ fn steering_terminal_case(acknowledge: bool, async_terminal: bool) {
     let rpc = transport
         .begin_request(
             "turn/start",
-            json!({"input":[{"type":"text","text":capture.turn_prompt().unwrap()}],"additionalContext":capture.additional_context(crate::agent::providers::EditingMeans::ConfinedCommands, &[]).unwrap()}),
+            json!({"input":[{"type":"text","text":capture.turn_prompt().unwrap()}],"additionalContext":capture.additional_context(crate::agent::providers::EditingMeans::ConfinedCommands).unwrap()}),
         )
         .unwrap();
     let (sender, receiver) = mpsc::sync_channel(4);
@@ -548,17 +552,14 @@ fn assert_steering_requests(requests: &Path) {
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
     let start = frames.iter().find(|f| f["method"] == "turn/start").unwrap();
-    assert_eq!(
-        start["params"]["input"][0]["text"],
-        "Answer the following comment.\n\nSuggest exact changes"
-    );
+    assert_eq!(start["params"]["input"][0]["text"], "Suggest exact changes");
     let context = &start["params"]["additionalContext"];
     assert_eq!(context["peerspec_action"]["kind"], "application");
     assert!(
         context["peerspec_action"]["value"]
             .as_str()
             .unwrap()
-            .contains("Action: Answer")
+            .contains("/ask: answer only")
     );
     assert!(context.get("peerspec_discussion").is_none());
     assert!(context.get("peerspec_inline_source").is_none());

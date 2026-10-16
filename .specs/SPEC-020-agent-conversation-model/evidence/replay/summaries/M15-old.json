@@ -1,0 +1,34 @@
+{
+  "id": "M15",
+  "arm": "old",
+  "baseline": false,
+  "attempts": 1,
+  "exitCode": 0,
+  "ms": 36814,
+  "failed": null,
+  "outputValid": true,
+  "changedFiles": [
+    "tasks.md"
+  ],
+  "offer": false,
+  "proposal": {
+    "rationale": "Added a pre-rollout load-test task and made rollout depend on its completion."
+  },
+  "commands": 4,
+  "usage": {
+    "input_tokens": 92001,
+    "cached_input_tokens": 80640,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 1273,
+    "reasoning_output_tokens": 251
+  },
+  "firstRequestInput": 17133,
+  "firstRequestCached": 11008,
+  "requests": 5,
+  "model": "gpt-6-luna",
+  "effort": null,
+  "answer": "Added the retry policy load test before rollout, with a representative workload profile and pass thresholds to be defined, results covering retry traffic, latency, and resource use, and rollout gated on a passing review.",
+  "answerChars": 220,
+  "runDir": "C:\\Users\\example-user\\AppData\\Local\\peerspec-replay\\runs\\M15-old",
+  "threadId": "01a141ee-70d6-7222-8790-e212301a84b0"
+}
