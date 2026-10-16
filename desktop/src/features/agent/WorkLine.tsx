@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Icon, InlineNotice } from "../../components";
+import { runAppCommand } from "../../app/appCommands";
+import { Button, Icon, InlineNotice } from "../../components";
 import type { AgentRun, AgentRunStatus, RunWorkStep } from "../../generated/bindings";
 import { isActiveStatus } from "./runPresentation";
 import { useRunWork } from "./useRunWork";
@@ -10,22 +11,30 @@ import "./workLine.css";
  * Live work evidence, expanded during work and folded when the provider turn settles. The agent's
  * interim message of a running turn stays visible below the steps, folded or not, and before the
  * steps are read. Only the summary's clock re-renders every second.
+ *
+ * A run that ended with an error is the line's failed state: it opens on its own, with the provider's
+ * reason as its last row and Open settings under it. (A discussion's own turn shows its failed state,
+ * with Retry and Dismiss, in the transcript.)
  */
 export function WorkLine({ run }: { run: AgentRun }) {
   const evidence = useRunWork(run.run_id);
-  const active = isActiveStatus(run.status);
-  const [disclosure, setDisclosure] = useState({ runId: run.run_id, active, open: active });
   // The step list never reads the clock; the summary keeps its own (`WorkSummary`).
   const [readAt] = useState(Date.now);
-  if (disclosure.runId !== run.run_id || disclosure.active !== active) {
-    setDisclosure({ runId: run.run_id, active, open: active });
-  }
   const steps = evidence?.steps ?? null;
-  const model = workLineModel(run.status, steps, readAt, run.provisional_text);
+  const model = workLineModel(run.status, steps, readAt, run.provisional_text, run.error);
+  const { active, open } = model;
+  const [disclosure, setDisclosure] = useState({ runId: run.run_id, active, initial: open, open });
+  if (disclosure.runId !== run.run_id || disclosure.active !== active || disclosure.initial !== open) {
+    setDisclosure({ runId: run.run_id, active, initial: open, open });
+  }
   const failure = evidence?.failure ?? null;
   if (!model.visible && failure === null) return null;
   return (
-    <div className="agent-work-line" data-active={model.active || undefined}>
+    <div
+      className="agent-work-line"
+      data-active={model.active || undefined}
+      data-failed={model.failure !== null || undefined}
+    >
       {model.visible && (
         <details
           open={disclosure.open}
@@ -37,9 +46,9 @@ export function WorkLine({ run }: { run: AgentRun }) {
             <span className="agent-work-chevron" aria-hidden="true">
               <Icon name="disclosure" size={11} />
             </span>
-            <WorkSummary status={run.status} steps={steps} />
+            <WorkSummary status={run.status} steps={steps} error={run.error} />
           </summary>
-          {evidence === null ? (
+          {evidence === null && model.failure === null ? (
             <p>Loading work steps…</p>
           ) : (
             <ol>
@@ -65,6 +74,24 @@ export function WorkLine({ run }: { run: AgentRun }) {
                   </li>
                 );
               })}
+              {model.failure !== null && (
+                <li className="agent-work-failure">
+                  <p className="agent-work-text" role="alert">
+                    {model.failure}
+                  </p>
+                  <div className="agent-work-actions">
+                    <Button
+                      size="mini"
+                      variant="borderless"
+                      onClick={() => {
+                        runAppCommand("open_settings");
+                      }}
+                    >
+                      Open settings
+                    </Button>
+                  </div>
+                </li>
+              )}
             </ol>
           )}
         </details>
@@ -109,7 +136,15 @@ function InterimText({ text }: { text: string }) {
 }
 
 /** The work line's summary ("Working · 0:42"), ticking once a second while the run is active. */
-function WorkSummary({ status, steps }: { status: AgentRunStatus; steps: readonly RunWorkStep[] | null }) {
+function WorkSummary({
+  status,
+  steps,
+  error,
+}: {
+  status: AgentRunStatus;
+  steps: readonly RunWorkStep[] | null;
+  error: string | null;
+}) {
   const active = isActiveStatus(status);
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -121,5 +156,5 @@ function WorkSummary({ status, steps }: { status: AgentRunStatus; steps: readonl
       window.clearInterval(timer);
     };
   }, [active]);
-  return <>{workLineModel(status, steps, now).summary}</>;
+  return <>{workLineModel(status, steps, now, "", error).summary}</>;
 }

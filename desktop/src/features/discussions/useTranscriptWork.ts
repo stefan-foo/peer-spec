@@ -28,11 +28,17 @@ const noRuns: ReadonlyMap<string, ConversationRunWorkSteps> = new Map();
  * comes from the conversation snapshot, so its run is followed before any work step is reported.
  * Batch evidence is retained on failure. A completed turn remains until its answer arrives, with
  * its actual settled state and no duplicate provisional answer. No start time is inferred.
+ *
+ * A turn that ended with an error stays as the failed state of its work line (`working.work.failure`,
+ * with the run's `status`) until a later turn or an answer replaces it. `latestRunId` (the snapshot's
+ * newest personal run) is followed when no admitted turn is, so the failure is still shown after a
+ * restart; through it only a failure is shown, never a settled turn.
  */
 export function useTranscriptWork(
   conversationId: string | null,
   messages: readonly Message[] | undefined,
   activeRunId: string | null = null,
+  latestRunId: string | null = null,
 ) {
   const { cache } = useWorkbenchData();
   const knownRuns = useRef<{ id: string; ids: ReadonlySet<string> } | null>(null);
@@ -101,7 +107,8 @@ export function useTranscriptWork(
     refresh();
   }, [messages, activeRunId, refresh]);
   const current = state?.id === conversationId ? state : null;
-  const followedRunId = activeRunId ?? current?.runId ?? null;
+  const admittedRunId = activeRunId ?? current?.runId ?? null;
+  const followedRunId = admittedRunId ?? latestRunId;
   useEffect(
     () =>
       cache.observeNotices((notices) => {
@@ -126,14 +133,16 @@ export function useTranscriptWork(
     const evidence = followedRunId === null ? undefined : current?.runs.get(followedRunId);
     const status = ownRun?.status ?? evidence?.status ?? null;
     const answered = messages?.some((message) => message.id === followedRunId) === true;
+    const error = ownRun === null || isActiveStatus(ownRun.status) ? null : ownRun.error;
     const working =
       followedRunId !== null &&
       !answered &&
       status !== null &&
-      (isActiveStatus(status) || status === "Completed")
+      (error !== null || (admittedRunId !== null && (isActiveStatus(status) || status === "Completed")))
         ? {
             runId: followedRunId,
-            work: workLineModel(status, evidence?.steps ?? null, Date.now(), ownRun?.provisional_text),
+            status,
+            work: workLineModel(status, evidence?.steps ?? null, Date.now(), ownRun?.provisional_text, error),
           }
         : null;
     if (current === null && working === null && failure === null) return null;
@@ -144,5 +153,5 @@ export function useTranscriptWork(
       working,
       failure: current?.failure ?? failure,
     };
-  }, [conversationId, current, followedRunId, messages, run, failure]);
+  }, [conversationId, current, admittedRunId, followedRunId, messages, run, failure]);
 }

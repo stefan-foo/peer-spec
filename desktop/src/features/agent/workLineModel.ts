@@ -10,7 +10,15 @@ export interface WorkLineModel {
   /** When the first reported step began (epoch milliseconds), from which a running clock counts; `null` before one did. */
   startedAt: number | null;
   active: boolean;
-  /** Whether there is anything to show: a settled run without reported steps has none. */
+  /**
+   * The failed state: the run's error once its provider turn ended with one (failed, or interrupted or
+   * stopped with a reason), which the line states as its last row with what the person can do about
+   * it; `null` while the run works and for a run that ended without an error.
+   */
+  failure: string | null;
+  /** Whether the line starts expanded: while the agent works, and on a failure, which needs the person. */
+  open: boolean;
+  /** Whether there is anything to show: a settled run without reported steps or a failure has none. */
   visible: boolean;
   steps: readonly {
     kind: RunWorkStepKind;
@@ -86,14 +94,18 @@ function instant(value: string | null): number | null {
  *
  * `interimText` is the run's streamed provisional answer. It carries no observation time, so while
  * the run is active it is shown after every reported step; a settled run has none.
+ *
+ * `error` is the run's error (`AgentRun.error`); a run that ended with one is the failed state.
  */
 export function workLineModel(
   status: AgentRunStatus | null,
   steps: readonly RunWorkStep[] | null,
   now: number,
   interimText = "",
+  error: string | null = null,
 ): WorkLineModel {
   const active = status !== null && isActiveStatus(status);
+  const failure = active || status === null ? null : error;
   const reported = steps ?? [];
   const starts = reported.flatMap((step) => {
     const time = instant(step.started_at);
@@ -119,22 +131,26 @@ export function workLineModel(
     return count === 0 ? [] : [pluralize(count, one, many)];
   });
   const heading = active ? "Working" : status === "Completed" ? "Worked" : status === null ? "Work" : status;
-  // Missing timing is not stated while the run works; a settled run says what was not reported, so a
-  // run without a reported end never reads as a clean success.
+  // Missing timing is not stated while the run works or once it failed (the failure is its end); a
+  // settled run says what was not reported, so a run without a reported end never reads as a clean success.
   const timing = active
     ? duration === null
       ? heading
       : `${heading} · ${duration}`
     : duration !== null
       ? `${heading} for ${duration}`
-      : ends.length === 0
-        ? `${heading} · completion not reported`
-        : `${heading} · duration not reported`;
+      : failure !== null
+        ? heading
+        : ends.length === 0
+          ? `${heading} · completion not reported`
+          : `${heading} · duration not reported`;
   return {
     active,
     elapsed: duration,
     startedAt: start,
-    visible: active || reported.length > 0,
+    failure,
+    open: active || failure !== null,
+    visible: active || reported.length > 0 || failure !== null,
     // While the agent works the line reads "Working · 0:05"; the counts follow once it settles.
     summary: active ? timing : [timing, ...activities].join(" · "),
     interim: active && interimText.trim() !== "" ? interimText : null,

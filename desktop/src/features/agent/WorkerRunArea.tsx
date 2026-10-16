@@ -4,11 +4,10 @@ import { stopAgent } from "../../ipc/agentRuns";
 import { describeFailure } from "../../ipc/host";
 import { RunInput } from "./RunInput";
 import { RunQuestions } from "./RunQuestions";
-import { isActiveStatus, statusLabel } from "./runPresentation";
+import { isActiveStatus, isProvisionalPlaceholder, statusLabel } from "./runPresentation";
 import { useAgentRun } from "./useRunData";
 import { WorkLine } from "./WorkLine";
 import { WorkspaceResult } from "./WorkspaceResult";
-import { RunFailure } from "./RunFailure";
 
 /** One session's origin composer follows its worker run, whose own RunChanged notices carry questions. */
 export function WorkerRunArea({ runId }: { runId: string }) {
@@ -47,10 +46,13 @@ export function WorkerRunArea({ runId }: { runId: string }) {
           <WorkLine run={run} />
           <WorkspaceResult run={run} />
           {/* While the turn runs the work line carries the interim text as its newest row. */}
-          {!isActiveStatus(run.status) && run.provisional_text !== "" && run.status !== "Completed" && (
-            <p className="agent-provisional-text">{run.provisional_text}</p>
-          )}
-          <RunFailure run={run} />
+          {/* A failed run's reason and Open settings are the work line's failed state. */}
+          {!isActiveStatus(run.status) &&
+            run.status !== "Completed" &&
+            run.provisional_text !== "" &&
+            !isProvisionalPlaceholder(run.provisional_text) && (
+              <p className="agent-provisional-text">{run.provisional_text}</p>
+            )}
           {isActiveStatus(run.status) && (
             <Button
               size="small"

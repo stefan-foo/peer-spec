@@ -162,6 +162,11 @@ Active work updates keep the existing transcript, clock, reading position and ch
 in place; a closed disclosure retains the latest steps without rebuilding its hidden list.
 When the turn ends its duration joins the
 name line's metadata on the right, **Sonnet 5.5 · Low · 1m 12s ›**; clicking that opens the same steps above the answer.
+If the turn ends with an error, the same line turns into **Failed** (or **Interrupted**, **Stopped**) in red,
+without an icon, and opens by itself: its last row is the error in red with **Retry**, **Open settings** and
+**Dismiss** under it (Retry is left to a queued request's own receipt; Dismiss only where the core allows it).
+The composer then shows no failure or model caption of its own. Dismiss removes the failed line and the
+discussion no longer needs you; Retry runs the turn's action again, and its new turn replaces the line.
 Hovering or focusing an unposted own or peer turn does not treat it as a posted message with a timestamp.
 Another person's answer has no steps. The thread bar lists
 everyone who has written: people connected now first (with a dot), then the others (greyed), then you. A specification that is not shared shows

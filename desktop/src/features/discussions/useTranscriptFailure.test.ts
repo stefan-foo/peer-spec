@@ -1,0 +1,81 @@
+// @vitest-environment happy-dom
+import { act, createElement as h, useEffect } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { mount } from "../../components/mountForTest";
+import type { AgentRunStatus, ConversationSnapshot } from "../../generated/bindings";
+import { workLineModel } from "../agent/workLineModel";
+import { useTranscriptFailure } from "./useTranscriptFailure";
+
+const mocks = vi.hoisted(() => ({
+  runAppCommand: vi.fn(),
+  jobs: [] as { job_id: string }[],
+  session: { retryFailedRun: vi.fn(), dismissRunFailure: vi.fn() },
+}));
+vi.mock("../../app/appCommands", () => ({ runAppCommand: mocks.runAppCommand }));
+vi.mock("../editing/useEditing", () => ({
+  useSpecificationEditing: () => ({ activity: { jobs: mocks.jobs } }),
+}));
+vi.mock("../composer/ComposerSessions", () => ({
+  useComposerRegistry: () => ({ session: () => mocks.session }),
+}));
+vi.mock("./DiscussionsContext", () => ({
+  useOwnerDrafts: () => ({ replyDraft: () => Promise.resolve({ id: "draft" }) }),
+}));
+
+type Result = ReturnType<typeof useTranscriptFailure>;
+const seen: { result: Result | null } = { result: null };
+const report = (result: Result) => {
+  seen.result = result;
+};
+
+function Probe({ status, dismissed = false }: { status: AgentRunStatus; dismissed?: boolean }) {
+  const working = { runId: "r1", status, work: workLineModel(status, null, 0, "", "The provider stopped") };
+  const snapshot = { latest_run_id: "r1", latest_run_failure_dismissed: dismissed } as ConversationSnapshot;
+  const result = useTranscriptFailure("spec", "c1", working, snapshot, vi.fn());
+  useEffect(() => {
+    report(result);
+  });
+  return null;
+}
+
+const result = () => seen.result;
+const actions = () => (result()?.working as { actions?: readonly string[] } | null)?.actions;
+
+beforeEach(() => {
+  mocks.jobs = [];
+  mocks.session.retryFailedRun.mockReset();
+  mocks.session.dismissRunFailure.mockReset();
+  mocks.runAppCommand.mockReset();
+});
+
+describe("the transcript's failed agent turn", () => {
+  it("offers Retry, Open settings and Dismiss, each acting on the discussion's own run", async () => {
+    const view = mount(h(Probe, { status: "Failed" }));
+    expect(actions()).toEqual(["retry", "openSettings", "dismiss"]);
+    await act(async () => {
+      result()?.act("r1", "retry");
+      result()?.act("r1", "dismiss");
+      result()?.act("r1", "openSettings");
+      result()?.act("other", "dismiss");
+      await Promise.resolve();
+    });
+    expect(mocks.session.retryFailedRun).toHaveBeenCalledExactlyOnceWith("r1");
+    expect(mocks.session.dismissRunFailure).toHaveBeenCalledExactlyOnceWith("r1");
+    expect(mocks.runAppCommand).toHaveBeenCalledExactlyOnceWith("open_settings");
+    view.unmount();
+  });
+
+  it("leaves Retry to a queued request's receipt and Dismiss to the states the core dismisses", () => {
+    mocks.jobs = [{ job_id: "r1" }];
+    const view = mount(h(Probe, { status: "Stopped" }));
+    expect(actions()).toEqual(["openSettings"]);
+    view.unmount();
+  });
+
+  it("leaves the transcript once the person dismissed it", () => {
+    const view = mount(h(Probe, { status: "Failed", dismissed: true }));
+    expect(result()?.working).toBeNull();
+    view.unmount();
+  });
+});

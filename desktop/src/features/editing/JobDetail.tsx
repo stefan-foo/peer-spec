@@ -5,7 +5,7 @@ import type { EditingJob } from "../../generated/bindings";
 import { ProvisionalText } from "../agent/AgentRunArea";
 import { QuestionForm } from "../agent/QuestionForm";
 import { useQuestionSessions } from "../agent/QuestionSessions";
-import { isActiveStatus } from "../agent/runPresentation";
+import { isActiveStatus, isProvisionalPlaceholder } from "../agent/runPresentation";
 import {
   diagnosticSeverity,
   instructionExcerpt,
@@ -105,7 +105,9 @@ export function JobDetail({
         </p>
       )}
       {failure !== null && <InlineNotice severity={diagnosticSeverity(job.state)}>{failure}</InlineNotice>}
-      {job.run.provisional_text !== "" && <ProvisionalText text={job.run.provisional_text} />}
+      {job.run.provisional_text !== "" && (active || !isProvisionalPlaceholder(job.run.provisional_text)) && (
+        <ProvisionalText text={job.run.provisional_text} />
+      )}
       {job.proposal_id !== null && (
         <JobChanges proposalId={job.proposal_id} conversationId={job.conversation_id} />
       )}

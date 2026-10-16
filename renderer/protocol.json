@@ -901,6 +901,21 @@
       },
       "purpose": "The user asked the agent to fix a diagram that failed to render."
     },
+    "runFailureAction": {
+      "fields": {
+        "action": {
+          "type": "string"
+        },
+        "generation": {
+          "type": "string"
+        },
+        "runID": {
+          "limit": "maximumIdentifierBytes",
+          "type": "string"
+        }
+      },
+      "purpose": "The person chose Retry, Open settings or Dismiss in the failed state of their own agent's turn in a discussion transcript (the work element `work-<run id>`, which the host emitted with those actions). The host acts on that run: Retry runs its action again, Dismiss acknowledges the failure, Open settings opens Settings."
+    },
     "scrollOverview": {
       "fields": {
         "generation": {

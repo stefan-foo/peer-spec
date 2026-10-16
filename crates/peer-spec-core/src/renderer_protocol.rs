@@ -563,6 +563,15 @@ const MESSAGES: &[Message] = &[
         ],
     },
     Message {
+        name: "runFailureAction",
+        purpose: "The person chose Retry, Open settings or Dismiss in the failed state of their own agent's turn in a discussion transcript (the work element `work-<run id>`, which the host emitted with those actions). The host acts on that run: Retry runs its action again, Dismiss acknowledges the failure, Open settings opens Settings.",
+        fields: &[
+            GENERATION,
+            Field::new("runID", Kind::String).limited("maximumIdentifierBytes"),
+            Field::new("action", Kind::String),
+        ],
+    },
+    Message {
         name: "scrollOverview",
         purpose: "Scroll position, viewport and document height, with the discussion marker extents as fractions.",
         fields: &[
@@ -1191,6 +1200,12 @@ fn check_meaning(name: &str, payload: &Map<String, Value>) -> Result<(), String>
             one_of("mode", &payload["mode"], POINTER_MODES)?;
             one_of("kind", &payload["kind"], COMMENT_TARGET_KINDS)
         }
+        "runFailureAction" => {
+            if payload["runID"].as_str().unwrap_or_default().is_empty() {
+                return Err("runID is empty".into());
+            }
+            one_of("action", &payload["action"], RUN_FAILURE_ACTIONS)
+        }
         "pointerModeRequest" if !payload["mode"].is_null() => {
             one_of("mode", &payload["mode"], POINTER_MODES)
         }
@@ -1203,6 +1218,8 @@ const POINTER_MODES: &[&str] = &["chat", "own_agent"];
 /// What a `commentTarget` names: a word, a dragged selection, the smallest source-mapped element,
 /// or a whole diagram.
 const COMMENT_TARGET_KINDS: &[&str] = &["word", "selection", "element", "diagram"];
+/// What a `runFailureAction` asks for.
+const RUN_FAILURE_ACTIONS: &[&str] = &["retry", "openSettings", "dismiss"];
 
 fn one_of(field: &str, value: &Value, allowed: &[&str]) -> Result<(), String> {
     match value.as_str() {
@@ -1880,7 +1897,7 @@ mod tests {
     }
 
     #[test]
-    fn the_message_names_are_the_twenty_one_the_renderer_and_the_tauri_shim_send() {
+    fn the_message_names_are_the_twenty_two_the_renderer_and_the_tauri_shim_send() {
         let names: Vec<_> = MESSAGES.iter().map(|message| message.name).collect();
         assert_eq!(
             names,
@@ -1902,6 +1919,7 @@ mod tests {
                 "openFileCitation",
                 "pointerModeRequest",
                 "repairDiagram",
+                "runFailureAction",
                 "scrollOverview",
                 "shortcut",
                 "sourceSelection",
@@ -1962,6 +1980,37 @@ mod tests {
                 "copyMessage",
                 json!({ "generation": "2", "copyID": 1, "messageID": "m-1" })
             ),
+            FrameMessage::Superseded { .. }
+        ));
+    }
+
+    #[test]
+    fn a_run_failure_action_names_its_run_and_a_known_action() {
+        let check = |payload: Value| {
+            check_frame_message(
+                &json!({ "peerSpecProtocol": 1, "kind": "message", "name": "runFailureAction", "payload": payload }),
+                "3",
+            )
+        };
+        for action in RUN_FAILURE_ACTIONS {
+            assert!(matches!(
+                check(json!({ "generation": "3", "runID": "r-1", "action": action })),
+                FrameMessage::RendererMessage { .. }
+            ));
+        }
+        for payload in [
+            json!({ "generation": "3", "runID": "", "action": "retry" }),
+            json!({ "generation": "3", "runID": "r-1", "action": "delete" }),
+            json!({ "generation": "3", "runID": "r-1" }),
+            json!({ "generation": "3", "action": "dismiss" }),
+        ] {
+            assert!(
+                matches!(check(payload.clone()), FrameMessage::Rejected { .. }),
+                "{payload}"
+            );
+        }
+        assert!(matches!(
+            check(json!({ "generation": "2", "runID": "r-1", "action": "retry" })),
             FrameMessage::Superseded { .. }
         ));
     }

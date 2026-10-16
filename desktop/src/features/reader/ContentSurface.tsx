@@ -5,6 +5,7 @@ import { runForwardedShortcut } from "../../app/appCommands";
 import { focusNextRegion } from "../../app/regionCycle";
 import { checkFrameMessage, rendererDocumentUrl } from "../../ipc/content";
 import { useResolvedTheme } from "../../theme/useResolvedTheme";
+import { type RunFailureAction, isRunFailureAction } from "../agent/runPresentation";
 import { discussionTether, useTetherActive } from "../discussions/tetherEnds";
 import {
   type CommentTarget,
@@ -140,6 +141,11 @@ interface ContentSurfaceProps {
    * surface writes it to the clipboard. Without it, copying a message fails visibly.
    */
   onCopyMessage?: (messageId: string) => Promise<string>;
+  /**
+   * Retry, Open settings or Dismiss chosen in the failed state of the person's own agent turn in a
+   * transcript (`runFailureAction`), for the run that work line names. Without it the choice does nothing.
+   */
+  onRunFailureAction?: (runId: string, action: RunFailureAction) => void;
   /** Escape in the frame returns an open discussion to its list; documents have no Back action. */
   onEscape?: (() => void) | undefined;
   /** Gives the find bar this surface's find; `null` when the surface goes away. */
@@ -261,6 +267,7 @@ export function ContentSurface({
   onOpenExternalLink,
   onOpenLinkExternally,
   onCopyMessage,
+  onRunFailureAction,
   onEscape,
   onFindTarget,
   startAt = "top",
@@ -319,6 +326,7 @@ export function ContentSurface({
     onOpenExternalLink,
     onOpenLinkExternally,
     onCopyMessage,
+    onRunFailureAction,
     onEscape,
     discussions,
     onEndInView,
@@ -335,6 +343,7 @@ export function ContentSurface({
       onOpenExternalLink,
       onOpenLinkExternally,
       onCopyMessage,
+      onRunFailureAction,
       onEscape,
       discussions,
       onEndInView,
@@ -633,6 +642,16 @@ export function ContentSurface({
                 ?.call("copyFinished", { copyID, copied: failure === null })
                 .catch(failureOf(report, "The copy button could not be updated"));
             });
+          } else if (name === "runFailureAction") {
+            const runId = payloadField(payload, "runID");
+            const action = payloadField(payload, "action");
+            if (
+              payloadField(payload, "generation") === channelRef.current?.generation &&
+              typeof runId === "string" &&
+              isRunFailureAction(action)
+            ) {
+              latest.current.onRunFailureAction?.(runId, action);
+            }
           } else if (name === "discussionMarker") {
             const ids = payloadField(payload, "markerIDs");
             if (Array.isArray(ids) && ids.every((id): id is string => typeof id === "string")) {

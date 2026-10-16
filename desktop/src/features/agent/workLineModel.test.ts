@@ -83,6 +83,35 @@ describe("provider work line", () => {
   });
 });
 
+describe("failed state", () => {
+  const reason = "Codex could not authenticate.";
+  it("opens on the run's error, even without reported steps, and reads Failed", () => {
+    expect(workLineModel("Failed", null, Date.parse(end), "", reason)).toMatchObject({
+      summary: "Failed",
+      failure: reason,
+      open: true,
+      visible: true,
+      active: false,
+    });
+    const worked = workLineModel("Failed", [step("FileRead")], Date.parse(end), "", reason);
+    expect(worked.summary).toBe("Failed for 1m 12s · 1 file");
+    expect(worked.failure).toBe(reason);
+  });
+  it("is the state of every run that ended with an error, worded by its status", () => {
+    expect(workLineModel("Interrupted", null, Date.parse(end), "", reason)).toMatchObject({
+      summary: "Interrupted",
+      failure: reason,
+      open: true,
+    });
+  });
+  it("is not entered while the run works or for a run that ended without an error", () => {
+    expect(workLineModel("Running", null, Date.parse(end), "", reason).failure).toBeNull();
+    const stopped = workLineModel("Stopped", [step("FileEdit")], Date.parse(end));
+    expect(stopped).toMatchObject({ failure: null, open: false });
+    expect(workLineModel("Failed", null, Date.parse(end)).visible).toBe(false);
+  });
+});
+
 describe("interim message of a running turn", () => {
   it("is the newest row of the stream while the run is active, after every reported step", () => {
     const model = workLineModel(
