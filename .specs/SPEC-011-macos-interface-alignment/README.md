@@ -1,23 +1,16 @@
 # macOS interface alignment
 
-Status: **Requirements and design proposals awaiting review. Planning only.**
+Status (2026-10-16): **Proposed, not authorized, not started.** No toolbar, menu-bar, Settings or announcement change from this specification exists in the code. The Swift macOS app is no longer the delivery focus (the Tauri desktop app, SPEC-008, is), so the requirements are scoped to an app that is only maintained. Before any work starts they need re-scoping for the Tauri desktop app (macOS conventions map to each OS's conventions there) and the user's explicit go-ahead.
 
-The user confirmed all four areas on 2026-10-04: toolbar, menu bar, Settings navigation and VoiceOver error announcements. Originally numbered SPEC-005; renumbered SPEC-011 on 2026-10-05 by the user so that it is delivered after SPEC-008 (Tauri desktop). When implemented, it lands in both the native app and the Tauri app (macOS conventions map to each OS's conventions in Tauri).
+The user confirmed the four areas on 2026-10-04 (toolbar, menu bar, Settings navigation, VoiceOver error announcements). Originally numbered SPEC-005; renumbered SPEC-011 on 2026-10-05 so it is delivered after SPEC-008.
 
 - [Requirements](requirements.md): observable outcomes and acceptance criteria.
-- [Design proposals](design-proposals.md): repository evidence, recommended approaches, alternatives and verification scope.
-- [Toolbar proposal](proposals/toolbar.svg): normal and narrow schematic layouts.
-- [Settings proposal](proposals/settings.svg): native-sidebar schematic layout.
 
-The drawings are planning illustrations, not screenshots or native validation evidence. Existing [error presentation evidence](../SPEC-001-local-macos-workbench/evidence/reports/error-presentation.md) describes the implemented baseline.
+`design.md` and `tasks.md` are absent on purpose: no approach was approved. Direction recommended in the removed 2026-10-04 design proposals, for reference when the specification is revived:
 
-## Review sequence
+- Toolbar: group workspace actions (discussions, notifications, activity) apart from reader controls (Read/Source, zoom, outline); fold the three zoom buttons into one percentage menu; keep discussions and Read/Source reachable at the minimum window width, and let secondary controls overflow.
+- Menu bar: expose every toolbar action through menu items that call the same operation; do not add shortcuts.
+- Settings: a native single-selection sidebar list, keeping section order, drafts and save behavior.
+- Announcements: announce a newly visible failure once per occurrence with medium priority, never replay retained or hidden failures, keep the visual notice unchanged.
 
-1. Review and approve requirements.
-2. Record the selected approaches in `design.md` and obtain design approval.
-3. Create `tasks.md` from the approved requirements and design; preserve implementation and verification dependencies.
-4. Start implementation only when separately authorized.
-
-`design.md` and `tasks.md` are deliberately absent while those approval gates remain pending. The requested proposals are available now; they do not represent approved decisions. No new architecture ADR is proposed because these are presentation changes within existing native ownership.
-
-This change extends SPEC-001's native interaction requirements. It does not alter the parallel Electron delivery plan, Rust domain behavior, persistence, provider permissions or source-authority contracts.
+The existing error-presentation baseline is described in [docs/features](../../docs/features/README.md). This change would not alter Rust domain behavior, persistence, provider permissions or source-authority contracts.

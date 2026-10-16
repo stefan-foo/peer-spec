@@ -1,6 +1,6 @@
 # Requirements Document: macOS interface alignment
 
-Status: **Proposed for requirements review, 2026-10-04.** Scope confirmed; detailed acceptance criteria are not yet approved. Product implementation is not authorized by this document.
+Status: **Proposed, not authorized, not started (2026-10-16).** Scope was confirmed on 2026-10-04; acceptance criteria were never approved and nothing is implemented. The scope below names the maintained Swift macOS app, which is no longer the delivery focus; re-scope for the Tauri desktop app (SPEC-008) before any work. See [README](README.md).
 
 ## Introduction
 

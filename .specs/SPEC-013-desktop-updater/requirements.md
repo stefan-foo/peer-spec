@@ -1,6 +1,6 @@
 # SPEC-013 — Desktop app updater
 
-Status: **Planned, 2026-10-06. Not implementation-ready and not authorized.** Split from [SPEC-008](../SPEC-008-tauri-desktop/requirements.md) by the user's decision [SPEC-008 D40](../SPEC-008-tauri-desktop/requirements.md#decisions-recorded-with-the-user--2026-10-06). It is delivered after [SPEC-009](../SPEC-009-lan-collaboration/requirements.md) (LAN collaboration) and [SPEC-010](../SPEC-010-claude-code-provider/requirements.md) (Claude Code provider), and after any API work the user adds between them. Prerequisite: the user's hosting decision for the update manifest and artifacts (Q1). Read the [design](design.md) and [tasks](tasks.md).
+Status: **Draft, not authorized (2026-10-16 review): nothing is implemented.** No updater plugin, update check or update-hosting code exists in the repository; the app makes no update requests and a newer release is installed over the existing installation ([installation and upgrade](../../docs/features/installation-and-upgrade.md)). Split from [SPEC-008](../SPEC-008-tauri-desktop/requirements.md) by the user's decision [SPEC-008 D40](../SPEC-008-tauri-desktop/requirements.md#decisions-recorded-with-the-user--2026-10-06). It is delivered after [SPEC-009](../SPEC-009-lan-collaboration/requirements.md) (LAN collaboration) and [SPEC-010](../SPEC-010-claude-code-provider/requirements.md) (Claude Code provider), and after any API work the user adds between them. Prerequisite: the user's hosting decision for the update manifest and artifacts (Q1). Read the [design](design.md) and [tasks](tasks.md).
 
 ## Origin and numbering, 2026-10-06
 
@@ -71,7 +71,7 @@ The content below was approved with SPEC-008 on 2026-10-05 and moved here unchan
 
 - Hosting itself: choosing, paying for or operating the release origin is the user's decision (Q1).
 - Self-updating Linux formats (AppImage, Flatpak, Snap); SPEC-008 D23 keeps `.deb` only.
-- Updating the native macOS app, which is released separately (SPEC-008 D3).
+- Updating the native macOS app, which is no longer maintained.
 - Updating the agent provider (Codex, Claude Code); providers are installed and updated by the user.
 - Telemetry, crash reporting and licence or seat checks.
 
@@ -82,4 +82,4 @@ The content below was approved with SPEC-008 on 2026-10-05 and moved here unchan
 | Q1 | **Hosting.** Where are the manifest and artifacts hosted: GitHub Releases (SPEC-008's earlier assumption), another static host, or a private origin per pilot team? Is the repository or release channel public? | The origin is pinned into the app; changing it later needs an update through the old origin. |
 | Q2 | **Updater key custody.** Who generates and holds the updater private key, where it is stored (outside the repository; hardware token, password manager or CI secret), how it is backed up, and how it is rotated. | The public key is embedded in shipped apps. A lost key strands every installation on manual reinstalls; a leaked key lets anyone sign an update. |
 | Q3 | **Chromium/CEF security cadence.** Once updates exist, does SPEC-008 D31's 14-day rule for high- and critical-severity Chromium fixes apply again, and may such an update be marked so that postponing is limited? | REQ-058.3 lets users postpone any update; a security cadence may need an exception. |
-| Q4 | **macOS store sharing.** On macOS both apps share one data directory (SPEC-008 D4) but are released through different channels. Should the updater refuse, warn or proceed when an update would move the store to a schema the installed native app cannot open (SPEC-008 D18)? | An update could leave the native app unable to open the shared store. |
+| Q4 | *Closed 2026-10-16:* the native macOS app is no longer maintained, so an update cannot strand it on a shared store. | |

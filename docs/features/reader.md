@@ -1,10 +1,10 @@
 # Reader
 
-Document reading, the title and document bars, the overview track, review keys, find, external opening and (macOS) the inline-discussion rail.
+Document reading, the title and document bars, the overview track, review keys, find and external opening.
 
 ## Desktop reader
 
-The Tauri reader (macOS, Windows and Linux) refreshes saved documents on the core's change feed, retaining the reading position when the same document changes. Documents are watched independently in each window; navigation and closing release them. macOS elastic scrolling reports a bounded reading position and a nonnegative renderer viewport. Focused regression: in `desktop/`, `npm test -- src/features/reader/ContentSurface.test.ts`. The native macOS app keeps the sections below that name Command, Finder or WebKit.
+The Tauri reader (macOS, Windows and Linux) refreshes saved documents on the core's change feed, retaining the reading position when the same document changes. Documents are watched independently in each window; navigation and closing release them. macOS elastic scrolling reports a bounded reading position and a nonnegative renderer viewport. Focused regression: in `desktop/`, `npm test -- src/features/reader/ContentSurface.test.ts`.
 
 **Window and bars.** The reader sits between the navigator and the Discussions panel (see [Projects and catalog](projects-and-catalog.md#navigator-desktop) and [Discussions](discussions.md#discussions-in-the-desktop-app)). Two bars sit above it, and neither wraps.
 
@@ -17,7 +17,7 @@ The **View** button (`…`, shown with Read | Source while a document is open) h
 
 **Links.** Links in a document are followed with a click (or Return on a focused link). A link to a heading of the same document scrolls to it. A link to another document of the specification, with or without a `#heading`, opens that document and scrolls to the heading once it is shown; the core resolves the link against the current document (`./`, `../`, percent-encoded names, and the heading in the reader's slug grammar) and confirms the document is in the specification's inventory. A link to a file that is not Markdown opens it in the external application. A web or mail link (`http`, `https`, `mailto`; a web link must name a host and carry no user name) opens in the system's default browser or mail application, outside the application's kill-on-close job on Windows, so quitting Peer Spec does not close it; hovering shows the address. A relative link to a file outside the specification (for example `../../src/App.java`, or the repository's `README.md`) is resolved by the core against the specification's repository, which refuses paths outside it, excluded folders, links and binary files; the file then opens in the external application (the saved editor on macOS, otherwise the system's default application, and launcher or script types are only revealed), or in the reader when it is a document of another specification. A file the core refuses shows the reason in a notice above the document. A file name without an extension and any other scheme (`javascript:`, `file:`, `data:` and the like) stay plain text with a notice under the document.
 
-**Link menu.** Right-clicking a link (or the context-menu key or **Shift+F10** on a focused link) opens a menu at the link. A document or file link offers **Open** (what a click does), and **Open in external app** (the document in the saved editor, for example IntelliJ IDEA, on macOS, otherwise in the system's default application; the core checks the document and its type first). A web or mail link offers **Open in browser** or **Open in mail app**. Escape, choosing an entry, scrolling, a press elsewhere or switching document closes the menu and returns the focus to the document. Discussion transcripts keep their own link handling and have no link menu. Focused checks from `desktop/`: `npx vitest run src/features/reader/frameLinks.test.ts src/features/reader/tauriLinks.test.ts src/features/reader/ContentSurface.test.ts src/features/reader/DocumentReader.test.ts src/ipc/references.test.ts`; in the core, `pwsh scripts/test-core.ps1 -p peer-spec-core --lib renderer_protocol` and `pwsh scripts/test-core.ps1 -p peer-spec-core --test workbench_flows renders_external_links`. The native macOS reader still opens only links to documents of the specification and says so for any other link.
+**Link menu.** Right-clicking a link (or the context-menu key or **Shift+F10** on a focused link) opens a menu at the link. A document or file link offers **Open** (what a click does), and **Open in external app** (the document in the saved editor, for example IntelliJ IDEA, on macOS, otherwise in the system's default application; the core checks the document and its type first). A web or mail link offers **Open in browser** or **Open in mail app**. Escape, choosing an entry, scrolling, a press elsewhere or switching document closes the menu and returns the focus to the document. Discussion transcripts keep their own link handling and have no link menu. Focused checks from `desktop/`: `npx vitest run src/features/reader/frameLinks.test.ts src/features/reader/tauriLinks.test.ts src/features/reader/ContentSurface.test.ts src/features/reader/DocumentReader.test.ts src/ipc/references.test.ts`; in the core, `pwsh scripts/test-core.ps1 -p peer-spec-core --lib renderer_protocol` and `pwsh scripts/test-core.ps1 -p peer-spec-core --test workbench_flows renders_external_links`.
 
 **Reading style and positions.** Font, size (12 to 22 px, default 15), line width (narrow, medium, wide or **Full width**, which sets no maximum and lets the column fill the window) and line spacing are user settings (Settings › General › Reading, see [Settings and storage](settings-and-storage.md#desktop-settings-page)) and apply to documents and discussion messages. Where you stopped reading is saved: the core keeps the last 200 documents read and where each was left (as a fraction of the scrollable height, so it survives another text size or window width) in `reading-history.json`. Restarting the app, or coming back to a document, reopens it at that position, and Home's **Continue** and the switcher's recent specifications come from the same history.
 
@@ -31,35 +31,13 @@ A file with outstanding suggested changes has a small change dot on its tab, on 
 
 Focused checks from `desktop/`: `npx vitest run src/app/TitleBar.test.ts src/app/openDocuments.test.ts src/app/fileStripModel.test.ts src/app/FileStrip.test.ts src/app/SpecificationSwitcher.test.ts src/app/ViewMenu.test.ts src/app/appCommands.test.ts src/features/reader`. On screen (`node scripts/e2e/run.mjs toolbar reader` after `pwsh scripts/run-desktop.ps1 -BuildOnly`): the title bar and the document tabs at 1200 x 800 and maximized without an ellipsis, the specification switcher, the open document switcher with and without a filter, the open View menu, Home's bare title bar; then edit an open file externally, navigate away and back, close a detached discussion window, and switch appearance with a zoomed diagram.
 
-## Files without a preview
-
-Files that Peer Spec cannot preview offer **Open in browser** for HTML or **Open in native app** for other formats. HTML uses your default browser; other files use their macOS application association. The Open menu lets you choose another application or reveal the file in Finder. These choices preserve your saved reader editor, and failed document previews also offer external opening. Selecting a file does not launch an application. Run `scripts/test-native-external-files.sh` for the focused navigation and destination checks.
-
-## Open in external applications
-
-The native View popover’s Open split button opens the selected file in the last chosen external application, or its macOS default initially. Its menu offers installed editors (including IntelliJ IDEA and VS Code), other registered applications, an application chooser and Finder. Selecting a destination saves it immediately across sessions without opening the file. Only the main Open button launches the selected application (or reveals the file in Finder); external launch errors remain visible.
-
-## Find, selection scrolling and copy
-
-Command-F follows focus: the project tree opens catalog search; the reader opens document search. Command-G and Shift-Command-G find the next and previous matches, Escape closes the find bar, and Option-Command-F always opens catalog search. Dragging a text selection near the reader's top or bottom scrolls and extends it with bounded acceleration. Inline cards and project expansion use short native transitions that respect Reduce Motion. Agent messages and discussions have Copy actions; discussion exports include the original inline passage and all posted messages as Markdown.
-
-## Scroll overview and inline-discussion rail (macOS)
-
-A narrow overview unifies the reader's vertical scrollbar and inline chats. Its native thumb shows the visible document range and supports dragging and page clicks; equal-width marks beside it show the proportional extent of verified, unresolved passages in the displayed layout. The list's compact header filter offers All, Unresolved and Resolved, defaulting to All and remembering the choice within the window. Its count follows the filtered rows; changing the filter retains an open chat and draft. Resolving or reopening updates the overview without moving the document. Click a tick or the chat button to expand the current document's thread list. Single-clicking a mark or thread opens the floating conversation without moving the document; double-click or Shift-click also reveals its passage. Clicking the open conversation again closes it while preserving its draft. The conversation slides out with the existing composer and live agent progress. Floating lists and conversations keep the document width and text wrapping. Use the pin in the list header to dock it into a separate column beside the document; the filled pin floats it again. Docking uses a short transition, preserves the mounted reader and draft, and is remembered across list collapse and document navigation in the current window. Escape/Close dismisses the conversation, retaining its shared draft; compact windows temporarily hide the floating list while a conversation is open, while docked lists keep their column. Stale or unattached discussions remain available in the discussion browser. Run `scripts/test-native-reader-rail.sh` for the focused mounted regression checks. Use `--status-filter-only` for status filtering, repeated-click dismissal and retained draft/reading-position checks.
-
-The desktop app has no rail, filter or floating conversation: its discussions are in the Discussions panel, and its overview track and anchored pins are described under **Desktop reader** above and in [Discussions](discussions.md#discussions-in-the-desktop-app).
-
-## Resize the floating discussion (macOS)
-
-The floating discussion opened from the inline-chat sidebar can be resized using its left edge, bottom edge or bottom-left corner. Arrow keys work when a grip has focus. The chosen size stays available while switching discussions and documents in that window and fits within the current reader space. Run `scripts/test-native-reader-rail.sh --resize-only` for the focused mounted resize checks.
-
 ## Suggestions in an out-of-date document
 
 The reader places an outstanding suggestion's changed passages over the document revision it displays. If the document changed after the suggestion was placed, the reader shows "The displayed document is out of date. Reload it to place this suggestion inline." instead of marking passages, and reloading places it again. A suggestion that cannot be placed for another reason names that reason beside a **Full review** button. Run `./scripts/test-core.sh -p peer-spec-core presentation` for the placement rules.
 
 ## Images and changed files
 
-Images in a rendered document load from the saved file on disk, each bound to the revision the document was rendered against. If an image changed on disk after rendering, it shows as unavailable instead of silently differing from the text, and the reader offers the usual reload of the changed document. Checking whether the open document changed on disk compares only the saved file's revision; it does not render the document again. Run `scripts/test-native-reader.sh` for the image URL parsing checks.
+Images in a rendered document load from the saved file on disk, each bound to the revision the document was rendered against. If an image changed on disk after rendering, it shows as unavailable instead of silently differing from the text, and the reader offers the usual reload of the changed document. Checking whether the open document changed on disk compares only the saved file's revision; it does not render the document again.
 
 ## Files in OneDrive and other synced folders
 
@@ -69,46 +47,13 @@ Files in a folder that OneDrive or another sync service keeps are ordinary files
 
 In the Tauri reader, **Fix diagram with agent** starts a source-anchored Agent request with the effective Settings → Diagram repair model and the renderer's error. It validates the saved whole diagram before submitting through the normal composer; a repeated click reopens the same retained draft or discussion. A missing model shows setup guidance, and a failed submission keeps its draft for retry. Comment, Ask and Edit pointer modes still target the diagram itself; the repair button keeps its own action in those modes. Focused checks from `desktop/`: `npx vitest run src/features/reader/sharedRenderer.test.ts src/features/reader/ContentSurface.test.ts src/features/reader/DocumentReader.test.ts src/features/composer/composerSession.test.ts` (local provider stubs, no real model calls).
 
-Mermaid diagrams render in the document. A diagram that carries its own Mermaid configuration (an `%%{init}%%`, `%%{initialize}%%` or `%%{config}%%` directive, or front matter with anything but a one-line `title` or `displayMode`) is not rendered; it shows as unavailable with its source, so a document cannot change the renderer's security settings or restyle the page. Run `npm test` in `desktop/` (`sharedRenderer.test.ts`) for the configuration and loading checks, and `scripts/test-native-reader.sh` and `scripts/test-diagram-zoom.sh` for the native app.
+Mermaid diagrams render in the document. A diagram that carries its own Mermaid configuration (an `%%{init}%%`, `%%{initialize}%%` or `%%{config}%%` directive, or front matter with anything but a one-line `title` or `displayMode`) is not rendered; it shows as unavailable with its source, so a document cannot change the renderer's security settings or restyle the page. Run `npm test` in `desktop/` (`sharedRenderer.test.ts`) for the configuration and loading checks.
 
 Zoom a diagram with its zoom controls, a touchpad pinch or Ctrl+wheel with the pointer on it; the diagram is drawn again at each size, so it stays sharp. A plain scroll over a diagram at its fitted size scrolls the document. Once zoomed, a scroll that starts on the diagram pans it up to its edge, and a scroll that started on the document keeps scrolling the document when the diagram passes under the pointer. On screen: `node scripts/e2e/run.mjs reader` after `pwsh scripts/run-desktop.ps1 -BuildOnly`.
 
 ## Large documents
 
 Long specifications (up to the 2 MB text limit, with many tables, code blocks and diagrams) open, refresh and resize without stalling: the reader positions its discussion markers and block controls in a few passes, sizes all diagrams together, and copies diagrams it rendered before when a document is refreshed or opened again instead of drawing them anew. Every block stays in the page, so find, selection, heading links and reading positions work as in a short document. A document still waits for its diagrams to finish before it replaces the one shown (about 0.1 s a diagram, at most 20). Run `npx vitest run src/features/reader/sharedRenderer.test.ts` in `desktop/` for the focused checks, and `node .specs/SPEC-008-tauri-desktop/evidence/reader-performance/drive.mjs renderer vendor/renderer/vendor large 3` (an installed Chrome, Windows path by default, `CHROME` to override) for the timings.
-
-## Native macOS adaptation
-
-The native title bar names the selected specification. Existing Requirements, Design and Tasks
-files get quick buttons; All documents lists the real inventory in conventional/top-level,
-folder and other-file groups, with a filter above eight files. Control–Tab and Control–Shift–Tab
-wrap in that order. Choosing a file returns from Discussions. Home has no document tools.
-
-The View popover holds Read/Source, zoom controls, external editor selection and Reveal in Finder.
-Read/Source also remain in the native Reader menu. Bounded title/file labels and separate toolbar
-items keep All documents and View usable at the 900-point minimum window width. Nonconventional
-document names collapse to the All documents icon in compact windows; the selected path remains
-in its tooltip and accessibility value. External opening uses the core's click-time identity and
-inventory checks; executable/launcher files only
-reveal. The current core refuses unsupported binary formats such as PDF/ZIP through this API, so
-those files report a visible refusal from the checked Open/Reveal actions.
-
-Skipped inventory entries have a warning popover. Outstanding-change dots and inline suggestions
-come from the core's specification-wide outstanding proposal read, including resolved discussions.
-Native per-file discussion rails and exact-source/full review remain available; the Tauri unified
-scope list, specification-wide bulk review bar and suggestion overview marks are separate native
-UI follow-ups.
-
-Core-owned filesystem events update reader/catalog state. Detached inline editors register their
-source documents independently of the main reader and release only their own registration when
-closed. Focused checks after building: `scripts/test-native-reader.sh`,
-`scripts/test-native-reader-rail.sh`, `scripts/test-diagram-zoom.sh`,
-`scripts/test-native-external-files.sh`, and
-`scripts/test-native-conversations.sh --open-document-views-only`. `scripts/test-native-adaptation.sh`
-checks Home, palette, inventory and compact-window document controls.
-The default mode requires foreground keyboard focus. Hosted CI uses
-`scripts/test-native-adaptation.sh --without-palette-focus`, which explicitly skips
-the palette check and runs the remaining checks.
 
 ## Tauri reader on macOS
 

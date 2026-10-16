@@ -1,8 +1,7 @@
 # Design — SPEC-016 Agent workspace
 
-Status: **Fifth draft, 2026-10-12; the requirements it serves were approved by the user that day. The design itself
-awaits the user's approval before a task is authorized.** Records the architecture an implementation needs for the
-[requirements](requirements.md); background in [analysis.md](analysis.md). Decision record:
+Status: **Implemented (checked against the code 2026-10-16).** Where [tasks.md](tasks.md) "Scope trim" differs from this text, it wins. Records the architecture for the
+[requirements](requirements.md). Decision record:
 [ADR-001](adrs/001-agent-workspace-replaces-structured-edits.md). File references are to `crates/peer-spec-core/src/`.
 
 ## DD-01 Workspace: ownership, layout, record
@@ -161,7 +160,7 @@ proposal from the context names no predecessor, so both stay in review until dec
    (two transactions; a failure between them leaves a visible Pending inverse, which the user can accept or reject).
 4. History shows "Reverted by <person> at <time>" from the inverse's provenance; the reverted proposal keeps its status.
 
-Host-only: the desktop and FFI commands are host-local like acceptance; a replica reports `NotAvailableHere`.
+Host-only: the desktop commands are host-local like acceptance; a replica reports `NotAvailableHere`.
 
 ## DD-06 Preview and installation per kind
 
@@ -184,15 +183,12 @@ pair is one block (`blocks.rs` pairs by digest); `select()` refuses a half pair.
 
 ## DD-07 Instructions and notes
 
-`turn-context.json` gains `workspace: {path, editing_means: EditTools | ConfinedCommands, notes: [...]}` where
-`notes` is the record's list since the previous turn, moved into the frozen context in the capture-publication
-transaction (DD-02 step 5). The Request edit instruction
-(`capture.rs` `additional_context`) is replaced by one short text for both providers (REQ-105.6): private copy,
-collected after the turn, editing means, helper files in scratch, what happened since last time. Ask turns get the
-same workspace sentence plus "this request asks for an answer; do not edit". The repository instruction files found
-from the repository root to the specification are appended as instruction text under a heading with their paths
-(REQ-105.5), bounded by the existing prompt-input limit, never written into the workspace; T6/T7 verify first whether
-a provider already loads them from `--add-dir`/read grants and skip the duplicate when it does.
+`turn-context.json` carries `workspace: {path, editing_means, notes}` where `notes` is the record's list since the
+previous turn, moved into the frozen context in the capture-publication transaction (DD-02 step 5). The instruction
+text the agent receives (private copy, collected after the turn, editing means, helper files in scratch, what happened
+since last time) was rewritten by SPEC-020 T2 and lives in `agent/continuity.rs` and `agent/capture.rs`. The
+repository instruction files from the repository root to the specification's parent are supplied as the context entry
+`peerspec_repository_instructions` (REQ-105.5), never written into the workspace.
 
 ## DD-08 Provider grants
 
@@ -202,7 +198,7 @@ a provider already loads them from `--add-dir`/read grants and skip the duplicat
 | Writable | the working directory (`peer-ask` filesystem `write`), scratch, temp | allow rules `Edit(<ws>/**)`, `Write(<ws>/**)` under `--permission-mode dontAsk`; if runtime proof shows `dontAsk` denies before allow rules, `acceptEdits` with deny rules for the repository root and each other readable root (never an ancestor of the workspace, R1) |
 | Read-only | repository root, skills roots, data directory as today | same via `--add-dir` |
 | Denied | credential catalogue entries | `permissions.deny` Read rules, as today |
-| Commands | Codex sandbox (required; elevated on Windows), network off | default: `--restricted`, no Bash; setting on (macOS/Linux only, `platform::command_sandbox()`): Bash with Claude's sandbox settings confining writes to the workspace and temp, `--restricted` dropped, matrix rows for settings/hooks/MCP marked "user's Claude Code configuration applies" (D13). The form is chosen when a context starts and recorded in its boundary; a toggle applies to new contexts and the composer shows "commands: off/on for this session" when it differs (D19) |
+| Commands | Codex sandbox (required; elevated on Windows), network off | `--restricted` in every grant. Setting on (default, every platform; D13): Bash is allowed; on macOS `platform::command_sandbox()` adds Claude's sandbox settings confining writes to the workspace and temp, on Windows Bash is unconfined and the matrix labels it `NotSandboxed`. The setting applies from the next turn (D19). |
 | Probe (`agent/probe.rs`) | workspace write succeeds; live specification, repository and data-directory writes refused | `verify_init` pins mode and the tool list for both forms |
 | `.git` inside the workspace | not copied; a `.git` created by the agent is excluded by the walk | same |
 | Boundary | `permissions` override and `cwd` recorded; `CONTAINMENT_POLICY_VERSION` 3 with a new `ContainmentPolicy` variant whose developer instructions describe the workspace (instructions are chosen by variant, `continuity.rs`); the matrix gains `WorkspaceOnlyWrites` beside `ScratchOnlyWrites` so old run records keep their label | `invocation::CONTRACT_VERSION` 2; the process now starts in the workspace instead of scratch; `working_directory` recorded |
@@ -272,12 +268,7 @@ hashing to changed files.
 
 `platform::rename_no_replace` exists on both platforms (`platform/macos/fs.rs`, `platform/windows/fs.rs`) and is
 reused; no new primitive. `platform::command_sandbox() -> Option<CommandSandbox>` reports whether Claude Code's
-sandbox can confine commands on this host (macOS: yes; Windows: none; Linux: none until the core gains a Linux
-platform module — `HOST_OS` is defined only for macOS and Windows today, `platform/mod.rs:121-132` — so REQ-105.4's
-"macOS, Linux" means macOS in this increment and Linux follows that module). Runtime checks of `HOST_OS` stay where
-they are today; no `cfg(target_os)` is added outside `platform/` (`scripts/check-platform-boundary.py`). FFI: additive
-types `ProposalEntryKind`, `Revertibility`, `WorkspaceNote`, calls `revert_proposal`, `proposal_revertibility`; the
-Swift app handles the new enum cases minimally (REQ-109.4).
+sandbox can confine commands on this host (macOS: yes; Windows and Linux: none). No `cfg(target_os)` is added outside `platform/` (`scripts/check-platform-boundary.py`).
 
 ## DD-13a Steering a queued message and Claude Code in-turn delivery (REQ-110)
 
@@ -323,7 +314,7 @@ purpose, and the steering target is looked up through the job's discussion). Sec
   is recorded `Uncertain` and never re-sent. The session's `system/init` capabilities must list `msg_lifecycle_v1`;
   otherwise Steer now is disabled with the reason as its tooltip and the row waits for the next turn.
   `providers.rs::steer_turn` becomes a per-session capability instead of a per-provider refusal. Verified on 2.1.293
-  (analysis §7); the T14 proof repeats it under contract 2's flags. No `--replay-user-messages` is needed; the turn is
+  ([queued-messages-probe.md](evidence/queued-messages-probe.md)); the T14 proof repeats it under contract 2's flags. No `--replay-user-messages` is needed; the turn is
   never interrupted (SPEC-010 E7 retired).
 - **Composer and list.** The composer's keys and the row's actions are today's; the only interface change is that
   Steer now is available for Claude Code sessions and disabled with the reason as tooltip where the core reports the
@@ -335,290 +326,13 @@ Editing modes and queues (SPEC-002), conflict policies and reconciliation (the t
 the Single worker's context rotation (its workspace is removed with the context), creation proposals (SPEC-014), block
 acceptance, the recovery blocker UI, the object store and its unreferenced-object cleanup, host-only acceptance.
 
-## DD-15 Later: repository worktree workspace
-
-Not built here. The `Workspace` type carries a `kind` (`SpecificationCopy` now). A later specification adds
-`RepositoryWorktree { branch, base_commit }` whose synchronization is `git worktree add`, whose derived change is the
-worktree's diff against `base_commit`, and whose promotion is a commit on the branch rather than a source operation.
-Review surfaces that read `entries` and `kind` apply unchanged.
-
 ## Appendix A — Implementation contracts
 
-Added 2026-10-12 from a read of the code at `7b0a16f` (branch `feature/SPEC-015-desktop-redesign`, schema 27).
-Paths are relative to `crates/peer-spec-core/src/` unless they start with `crates/`, `desktop/`, `tools/` or
-`scripts/`. These contracts refine the DD sections; they do not change a decision. Where the code differs from a DD
-statement, the item is marked **code differs** and listed in A0. **unverified:** marks what must be checked before
-or during the named task.
-
-### A0 Points where the code differed from the first DD text (reconciled into DD-02, DD-06, DD-08, DD-09, DD-13 and DD-13a on 2026-10-12; kept as the record)
-
-Each item below was folded into the named DD section the same day; item 7 is superseded (see its note). The DD text and the appendix now agree; where they ever differ again, the DD
-text wins and the appendix is corrected.
-
-1. DD-02 says preparation runs "on the mutation lane". `prepare_run` (`agent.rs:1507`) runs on the run's own
-   thread `peer-codex-turn` spawned by `Workbench::launch` (`agent.rs:1116-1132`), outside every `execution::Lane`
-   (`execution.rs:51-60`); only admission is on `Lane::Mutation` (`agent/submission.rs:211`). Reconciliation calls
-   `prepare_run` synchronously (`agent/reconciliation.rs:107`). The contract below uses the run thread.
-2. DD-02 says admission (`capture::freeze_prepared`) sets `running_run_id`. `freeze_prepared` is read-only
-   (`agent/capture.rs:622-790`); the admission rows are written by its caller (`agent.rs:1061-1073`:
-   `agent_runs`, `agent_admissions`, `agent_reservations`). A1 puts the reservation there.
-3. DD-02 step 5 says notes move into `turn-context.json` in the capture-publication transaction. That transaction
-   writes `agent_captures(manifest)` (`agent.rs:1541-1544`); `turn-context.json` is written later from the manifest
-   by `Capture::write_turn_context` (`agent/capture.rs:1280-1296`). A1 moves the notes into the manifest, from which
-   `turn-context.json` inherits them.
-4. DD-09 says the job status CHECK gains `Superseded`. `editing_jobs.state` has no CHECK
-   (`agent/scheduling/state.rs:16-24`); only the Rust enum (`agent/scheduling/types.rs:77-91`) and the SQL state
-   lists change (A3).
-5. DD-09 sets `agent_contexts.closed_reason` on every row, but `agent_contexts.conversation_id` is the primary key
-   (`agent/persistence.rs:17`) and admission reuses an existing row (`agent.rs:1031`, `INSERT OR IGNORE` at
-   `agent.rs:1040`). A closed row must be replaced at the next admission (A3); today's reset deletes the row
-   (`agent.rs:1423`).
-6. DD-09/D14 rely on "the existing Start new agent context notice"; the desktop app does not show it yet
-   (`docs/features/agent-and-proposals.md:165`, "Not in the desktop app yet: … the Start new agent context entry
-   and the newer-protection notice"). T11 adds the notice (A12).
-7. DD-13a says claimed `ThisTurn` rows "become `Sending`". `discussion_follow_ups` has no status column; waiting is
-   `hold_reason IS NULL` (`agent/follow_ups.rs:42-53`, `:83`). `agent_steering` needs a posted `message_id`, a
-   `thread_id` and a `turn_id` (`agent/steering.rs:12-28`) and admission reads the posted message
-   (`agent/steering.rs:217-218`); Claude Code registers no live turn (`steering::register` is called only from
-   `providers/codex/session.rs:819`). **Superseded 2026-10-13:** the `ThisTurn` rows, `Sending` claim state and
-   `delivery_id` columns this item reconciled were removed with the row kinds (D20 as amended); see DD-13a and A8.
-8. DD-13 lists Linux for `platform::command_sandbox()`. The core has no Linux platform module (`platform/mod.rs:121-132`,
-   "Linux has no platform module yet (T1.6)"); the capability reports macOS only until one exists (the user adds a
-   note to DD-13).
-9. DD-08 "continuity.rs v3 developer instructions": there is no instructions version constant; the text is chosen
-   by `ContainmentPolicy` variant (`agent/continuity.rs:40-53`). Version 3 means a new variant (A6).
-10. DD-06 `Added` with a missing parent: `Exchange.parent_identity` is read before admission
-    (`review/source_changes.rs:136-140`), when the folder does not exist. A4 makes it optional for `Added`.
-11. DD-08 Claude Code: today the process cwd is the run's scratch (`agent/providers/claude/turn.rs:119-124`), not
-    the working directory; contract 2 changes it to the workspace (A6).
-
-### A1 `agent::workspace` module API
-
-New file `agent/workspace.rs` (tests in `agent/workspace_tests.rs`), declared in `agent.rs`. Types are
-`pub(crate)`; the record is persisted in `agent_workspaces` (A3).
-
-```rust
-/// What the workspace is a copy of (DD-15). Not persisted until a second kind exists.
-pub(crate) enum WorkspaceKind { SpecificationCopy }
-
-/// Who owns the workspace; removal follows the owner's lifetime (REQ-102.11). Encoded as
-/// `conversation:<id>`, `worker:<specification_id>`, `reconciliation:<run_id>`.
-pub(crate) enum WorkspaceOwner { Conversation(String), Worker(String), Reconciliation(String) }
-
-pub(crate) enum SettledState { Synced, Collected, NeedsSync, Unverifiable }
-
-/// One base file; same fields and JSON as `review::SourceEntry` (review/types.rs:216-221, today
-/// `pub(super)`: make it `pub(crate)` and reuse it rather than a copy).
-pub(crate) type BaseEntry = crate::review::SourceEntry;
-
-pub(crate) struct WorkspaceRecord {
-    pub context_id: String,
-    pub owner: WorkspaceOwner,
-    pub specification_id: String,
-    pub kind: WorkspaceKind,
-    pub settled: SettledState,
-    pub running_run_id: Option<String>,
-    pub carried: bool,
-    pub root_identity: String,
-    pub base: Vec<BaseEntry>,
-    pub base_revision: String,        // review::base_revision (review.rs:982-986)
-    pub proposal_id: Option<String>,  // the pending proposal this workspace carries
-    pub notes: Vec<Note>,
-    pub synced_at: String,
-}
-
-pub(crate) enum EntryKind { Modified, Added, Deleted }
-/// One derived file (A2 JSON). `before_digest` is None for Added, `after_digest` None for Deleted.
-pub(crate) struct Entry { pub relative_path: String, pub kind: EntryKind,
-                          pub before_digest: Option<String>, pub after_digest: Option<String> }
-
-pub(crate) enum ExcludedReason { Link, NotText, TooLarge, SkippedFolder, InvalidPath }
-pub(crate) struct Excluded { pub relative_path: String, pub reason: ExcludedReason }
-
-/// Since the context's previous turn (REQ-102.7, DD-07). JSON: {"kind": "<Variant>", ...fields}.
-pub(crate) enum Note {
-    Accepted { proposal_id: String, paths: Vec<String> },
-    PartlyAccepted { proposal_id: String, kept: Vec<String>, remaining: Vec<String> },
-    Rejected { proposal_id: String },
-    AlreadySatisfied { proposal_id: String },
-    Conflicted { proposal_id: String, paths: Vec<String> },
-    Reverted { proposal_id: String, inverse_id: String },
-    RecoveryResolved { proposal_id: String, action: crate::review::SourceRecoveryAction },
-    HostDecided { proposal_id: String, accepted: bool },
-    Excluded { files: Vec<Excluded> },
-    Discarded { paths: Vec<String> },
-    Reapplied { proposal_id: String, paths: Vec<String> },
-    NotReapplied { proposal_id: String, blocking: Vec<String>, skipped: Vec<String> },
-    Recreated,
-    MayContainRejected { proposal_id: String },
-}
-```
-
-Functions, in the order a turn uses them:
-
-| Function | Signature | Lane / writer |
-|---|---|---|
-| `reserve` | `fn reserve(tx: &Connection, context_id: &str, owner: &WorkspaceOwner, specification_id: &str, run_id: &str) -> Result<(), WorkbenchError>` | In the admission transaction beside `INSERT INTO agent_reservations` (`agent.rs:1061-1073`; queued jobs: where the dispatcher creates their reservation, **unverified:** locate in `agent/scheduling/dispatch.rs` around `:766`). Refuses `Conflict` when `running_run_id` names a non-terminal run. No file access. |
-| `prepare` | `fn prepare(data_directory: &Path, record: Option<WorkspaceRecord>, specification: &SpecificationRoot, pending: Option<&PendingEntries>, refine: Option<&PendingEntries>, objects: &ObjectStore, cancellation: &Cancellation) -> Result<Preparation, WorkbenchError>` | Run thread, in `prepare_run` between `capture::discard_pending` and `capture::build` (`agent.rs:1522-1523`). No writer (SPEC-007 REQ-050.1, `.specs/SPEC-007-core-foundations/requirements.md:81-82`). The record and pending entries are read in one short writer section before it. |
-| `record_preparation` | `fn record_preparation(tx: &Connection, run_id: &str, preparation: &Preparation) -> Result<(), WorkbenchError>` | Inside the capture-publication transaction (`agent.rs:1525-1552`) after `require_reservation` (`:1532`) and the `Preparing`/`Pending` check (`:1535-1540`): re-checks `running_run_id == run_id`, upserts the record, sets `notes = '[]'`. The preparation's notes go into the manifest written at `:1541-1544` (A7). |
-| `finish_preparation` | `fn finish_preparation(preparation: Preparation) -> Result<(), WorkbenchError>` | After commit: removes `trash-<sync id>/`. A failure leaves the trash for maintenance. |
-| `derive` | `fn derive(record: &WorkspaceRecord, run_base_revision: &str, run_root_identity: &str, objects: &ObjectStore, cancellation: &Cancellation) -> Result<Derivation, WorkbenchError>` | Run thread, at output commit before the commit transaction (`agent/output.rs`, today's `prepare_publication` call at `:515`). No writer. Installs after objects. |
-| `record_derivation` | `fn record_derivation(tx: &Connection, context_id: &str, run_id: &str, outcome: &DerivationOutcome) -> Result<(), WorkbenchError>` | In the output commit transaction (`agent/output.rs:610-682`): sets the settled state per DD-03 step 6. |
-| `release` | `fn release(tx: &Connection, run_id: &str) -> Result<(), WorkbenchError>` | From `persistence::save` when the run leaves the active set (`agent/persistence.rs:657-689`, beside `DELETE FROM agent_reservations` at `:679-684`), so recovery (`recover_run`, `:840-863`) and owner loss clear it too. Never changes the settled state. |
-| `note_decision` | `fn note_decision(tx: &Connection, proposal_id: &str, note: Note) -> Result<(), WorkbenchError>` | Inside each decision transaction (A5, DD-04). Finds the producing context through the proposal's run (`proposals.run_id` → `agent_runs.snapshot.context_id`); revert inverses mark the reverted proposal's context. Appends the note, sets `NeedsSync`. No file access. |
-| `forget` / `remove_files` | `fn forget(tx: &Connection, context_id: &str) -> Result<(), WorkbenchError>`; `fn remove_files(data_directory: &Path, context_id: &str) -> Result<(), WorkbenchError>` | `forget` in the transaction that closes the context (`reset_agent_context`, `agent.rs:1406-1428`; `conversations/deletion.rs:157`; worker rotation `agent/scheduling/context.rs:56`); `remove_files` after commit, outside the writer. |
-
-```rust
-pub(crate) struct PendingEntries { pub proposal_id: String, pub conversation_id: String, pub entries: Vec<Entry> }
-pub(crate) struct Preparation {
-    pub record: WorkspaceRecord,        // settled Synced (new base) or Collected kept; carried set
-    pub notes: Vec<Note>,               // record.notes + Discarded/Recreated/Reapplied/NotReapplied from this sync
-    pub working_directory: PathBuf,     // <data dir>/agent-workspaces/<context_id>/specification
-    trash: Option<PathBuf>,
-}
-pub(crate) struct Derivation { pub entries: Vec<Entry>, pub excluded: Vec<Excluded>, pub after_text_bytes: u64 }
-pub(crate) enum DerivationOutcome { Published { proposal_id: String }, Unchanged, Nothing }
-```
-
-Derivation walk, beside `files::inventory_with_cancellation` (`files.rs:333-354`):
-
-```rust
-/// Visits every entry under `root`; never fails for one entry (REQ-101.2). Resource limits still
-/// fail: depth 20, 10,000 entries (files.rs:386-412), as the inventory walk does.
-pub(crate) fn derivation_walk(root: &File, cancellation: &Cancellation) -> Result<DerivationWalk, WorkbenchError>;
-pub(crate) struct DerivationWalk { pub files: Vec<InventoryFile>, pub excluded: Vec<(SpecPath, ExcludedReason)> }
-```
-
-It differs from the inventory walk (`walk`, `files.rs:377-471`) in reporting instead of skipping: names
-`skipped()` matches (`files.rs:267-274`: `.git`, `.build`, `.peer-spec`, `node_modules`, `DerivedData`, OS metadata
-`platform/facts.rs:5`, `.peer-spec-create-*`, `.peer-spec-apply-*`) → `SkippedFolder`; `OpenRefusal::Link`
-(silently skipped at `files.rs:426-435`) or `platform::link_count != 1` (`platform/windows/metadata.rs:98`,
-`platform/unix/metadata.rs:27`) → `Link`; a name that is not a `SpecPath` or not Unicode (`files.rs:410-424`) →
-`InvalidPath`. Text and size checks (`NotText`, `TooLarge` at `files::TEXT_LIMIT`, `files.rs:18`) are applied by
-`derive` while reading. The walk runs on `files::open_root` (`files.rs:95-107`), descriptor-relative and no-follow.
-The workspace root `trash-*` folder sits beside `specification/`, so it is never walked.
-
-Assumption (minor): resource limits beyond one entry (depth, entry count) still fail the walk; REQ-101.2 is read as
-"one bad entry".
-
-### A2 Evidence shapes and digest domains
-
-Today `proposals.evidence` is the whole serialized `Proposal` (`review/types.rs:224-230`, written at
-`review/persistence.rs:111`); none of `Proposal`, `SourceEntry`, `Replacement` carries serde attributes
-(`review/types.rs:214-238`):
-
-```json
-{"summary": {"proposal_id": "…", "run_id": "…", "…": "…"},
- "root_identity": "windows-v1:…",
- "inventory": [{"relative_path": "design.md", "digest": "<64 hex>", "identity": "windows-v1:…", "size": 1834}],
- "replacements": [{"relative_path": "design.md", "before_digest": "<a>", "after_digest": "<b>"}]}
-```
-
-New rows carry `entries` instead of `replacements`; `inventory` lists only `Modified` and `Deleted` targets:
-
-```json
-{"summary": {…}, "root_identity": "…", "inventory": [ … ],
- "entries": [
-  {"relative_path": "design.md", "kind": "Modified", "before_digest": "<a>", "after_digest": "<b>"},
-  {"relative_path": "adrs/004-x.md", "kind": "Added", "after_digest": "<c>"},
-  {"relative_path": "adrs/001.md", "kind": "Deleted", "before_digest": "<d>"}]}
-```
-
-Reader rule: `Proposal` deserializes through a private `StoredEvidence { replacements: Option<Vec<Replacement>>,
-entries: Option<Vec<Entry>> }`; exactly one must be present, else `RecoveryRequired` ("Proposal evidence failed its
-immutable digest check.", as `review/persistence.rs:189-193`). `replacements` map to `Modified` entries with both
-digests. Rows are never rewritten. The same rule applies to `SourceApplication` (`review/types.rs:280-284`) and
-`SourceOperation.remaining` (`:272-274`) inside `source_operations.journal`.
-
-Digest domains (`digest-v2`, `digest.rs:1-22`; encoder API `DigestEncoder::new/text/optional_text/number/list`,
-`digest.rs:44-109`). Existing group encoder (`review.rs:946-979`): proposal_id, optional predecessor_id, origin fields
-(`proposal-group`: run_id; `peer-proposal-group`: person_id, person_label, agent_provider, agent_model, session,
-operation), conversation_id, specification_id, rationale, root_identity, `encode_inventory` (`review.rs:989-998`:
-path, digest, identity, size), `encode_replacements` (`review.rs:1000-1007`: path, before, after).
-
-| Domain | Chosen when | Fields |
-|---|---|---|
-| `proposal-group`, `peer-proposal-group` | evidence has `replacements` | unchanged |
-| `proposal-entries-group` | evidence has `entries`, origin `local_run` or `revert` | proposal_id, optional predecessor_id, text(origin name), then `local_run`: run_id; `revert`: reverted_proposal_id, actor person_id; then conversation_id, specification_id, rationale, root_identity, `encode_inventory`, `encode_entries` |
-| `peer-proposal-entries-group` | evidence has `entries`, origin `peer_publication` | as `peer-proposal-group` with `encode_entries` in place of `encode_replacements` |
-| `acceptance-preview` (kept) | every preview (not persisted) | group digest, optional previous operation id, `encode_inventory`, `encode_entries`, then a list of the `Added` paths with text(path) (their absence) — replaces `encode_replacements` at `review/preview.rs:135-141` |
-| `agent-result-v2` | run policy version ≥ 3 | answer, optional proposal rationale, optional reconciliation decision (today `agent-result`, `agent/output.rs:347-370`) |
-
-`encode_entries`: list of (text relative_path, text kind name, optional_text before_digest, optional_text
-after_digest). `base-revision` (`review.rs:982-986`) stays: it covers the inventory only.
-
-### A3 Schema upgrade (one step)
-
-`SCHEMA_VERSION` is `BASELINE_VERSION + UPGRADES.len()` = 27 (`storage.rs:120`; `UPGRADES` at `storage.rs:45-118`).
-No SPEC-012 increment exists yet (its addendum is pending, `.specs/SPEC-012-session-context-provider-usage/tasks.md:76`);
-take 28, or 29 if SPEC-012 lands first (G3). Append one entry with `rebuilds_tables: true` (the proposals rebuild),
-calling `crate::agent::workspace::upgrade_to_28`, which calls the per-module steps below in this order inside the one
-transaction of `apply_upgrades` (`storage.rs:409-442`; foreign keys off and checked, as `storage.rs:383-405`). The
-upgrade runs in `Store::open` (`storage.rs:595`) before run recovery (`lib.rs:216`, `agent::recover`).
-
-```sql
--- review::persistence::upgrade_to_28 (pattern: upgrade_to_23, review/persistence.rs:48-88)
-CREATE TABLE proposals_v28 (
-  ordinal INTEGER PRIMARY KEY AUTOINCREMENT,
-  id TEXT NOT NULL UNIQUE,
-  conversation_id TEXT NOT NULL REFERENCES conversations(id),
-  specification_id TEXT NOT NULL REFERENCES specifications(id),
-  origin TEXT NOT NULL CHECK(origin IN ('local_run','peer_publication','revert')),
-  run_id TEXT REFERENCES agent_runs(id),
-  person_id TEXT REFERENCES people(id),
-  agent_provider TEXT, agent_model TEXT, share_session TEXT, share_operation TEXT,
-  predecessor_id TEXT REFERENCES proposals(id),
-  reverted_proposal_id TEXT REFERENCES proposals(id),
-  evidence TEXT NOT NULL, status TEXT NOT NULL,
-  digest_version INTEGER NOT NULL CHECK(digest_version=2),
-  CHECK(CASE origin
-    WHEN 'local_run' THEN run_id IS NOT NULL AND person_id IS NULL AND agent_provider IS NULL
-      AND agent_model IS NULL AND share_session IS NULL AND share_operation IS NULL
-      AND reverted_proposal_id IS NULL
-    WHEN 'revert' THEN run_id IS NULL AND person_id IS NOT NULL AND agent_provider IS NULL
-      AND agent_model IS NULL AND share_session IS NULL AND share_operation IS NULL
-      AND reverted_proposal_id IS NOT NULL
-    ELSE run_id IS NULL AND person_id IS NOT NULL AND person_id<>'self'
-      AND length(agent_provider)>0 AND agent_model IS NOT NULL
-      AND length(share_session)=36 AND length(share_operation)=36 AND reverted_proposal_id IS NULL
-  END));
-INSERT INTO proposals_v28(ordinal,id,conversation_id,specification_id,origin,run_id,person_id,agent_provider,
-  agent_model,share_session,share_operation,predecessor_id,reverted_proposal_id,evidence,status,digest_version)
-SELECT ordinal,id,conversation_id,specification_id,origin,run_id,person_id,agent_provider,
-  agent_model,share_session,share_operation,predecessor_id,NULL,evidence,status,digest_version FROM proposals;
--- then crate::storage::rebuild_table(connection, "proposals", "proposals_v28") (storage.rs:505-532), and:
-CREATE INDEX proposals_conversation ON proposals(conversation_id,ordinal);
-CREATE INDEX proposals_share_session ON proposals(share_session,ordinal) WHERE share_session IS NOT NULL;
-CREATE INDEX proposals_reverted ON proposals(reverted_proposal_id) WHERE reverted_proposal_id IS NOT NULL;
-```
-
-The revert actor is `person_id` (`'self'` for the local person, which exists: `people.rs:43-48`). `ProposalOrigin`
-(`review/types.rs:107-116`, `#[serde(untagged)]`, flattened into `ProposalSummary`) gains
-`Revert { reverted_proposal_id: String, actor_person_id: String }`; untagged decoding is by field names, so the
-variant names must not overlap `run_id`/`publication`.
-
-```sql
--- agent::workspace (DD-01, verbatim)
-CREATE TABLE agent_workspaces ( … as DD-01 … );
-CREATE INDEX agent_workspaces_specification ON agent_workspaces(specification_id);
--- agent::persistence (agent/persistence.rs:17)
-ALTER TABLE agent_contexts ADD COLUMN closed_reason TEXT CHECK(closed_reason IS NULL OR closed_reason IN
-  ('PolicyUpgrade','StartedFresh','IdleRotation','Compacted','DiscussionDeleted','SpecificationArchived'));
-UPDATE agent_contexts SET closed_reason='PolicyUpgrade';
-UPDATE editing_specs SET worker_context_id=NULL, worker_provider_thread_id=NULL;
--- agent::follow_ups and agent::steering: no schema change (D20 as amended 2026-10-13; DD-13a, A8)
-```
-
-Admission (`agent.rs:1031-1040`) then reads `context_id` only `WHERE closed_reason IS NULL`; a closed row is replaced
-with `INSERT … ON CONFLICT(conversation_id) DO UPDATE SET context_id=excluded.context_id, provider_thread_id=NULL,
-closed_reason=NULL`, after the run records the previous `closed_reason` for the notice (A12). `agent_continuity`
-rows (`agent/continuity.rs:16-37`) stay as evidence. `Superseded` needs no DDL (A0.4): add it to `EditingJobState`
-(`agent/scheduling/types.rs:77-91`, after `Skipped`), not to `UNSETTLED_STATES` (`types.rs:95`, settled), and to the
-settled lists `state NOT IN('Applied','AlreadySatisfied','NoChanges','Skipped')` at `agent/scheduling/state.rs:401`
-and `storage_maintenance.rs:167-168`. `storage_maintenance::REFERENCE_QUERIES` (`storage_maintenance.rs:157-169`)
-gains `"SELECT base FROM agent_workspaces"`. Upgrade test pattern: `populated_schema_26` (`storage/tests.rs:1683`) and
-`specification_auto_accept_schema_26_upgrade_preserves_options_and_follows_default` (`storage/tests.rs:1695-1750`);
-the literal `27` there (`:1746`) moves.
+Contracts that refine the DD sections without changing a decision. Paths are relative to `crates/peer-spec-core/src/`
+unless they start with `crates/`, `desktop/`, `tools/` or `scripts/`. The module API (`agent/workspace.rs`), the
+evidence shapes, the schema upgrade, the desktop and wire shapes and the fake providers are defined by the code and its
+tests, not here; the sections kept below are the recovery, revert, provider and steering contracts. Sections A1 to A3,
+A7 and A9 to A11 were removed in 2026-10 and their IDs are not reused.
 
 ### A4 Journal payloads, end states and preview per kind
 
@@ -735,74 +449,14 @@ workspace is the cwd), env `DISABLE_TELEMETRY=1`, `DISABLE_ERROR_REPORTING=1` (`
 | B (edit tools, `acceptEdits` + deny) | `--permission-mode acceptEdits --restricted --tools Read,Grep,Glob,Edit,Write` | `{"permissions":{"deny":[<Read rules>, "Edit(//<repo>/**)","Write(//<repo>/**)","Edit(//<capture>/**)","Write(//<capture>/**)"]}}` (never an ancestor of the workspace) |
 | Commands (setting on, macOS) | form A or B as chosen, without `--restricted`, `--tools` adds `Bash` | adds `"sandbox":{"enabled":true,"autoAllowBashIfSandboxed":true,"allowUnsandboxedCommands":false}` — **unverified:** key names, how sandbox writes are confined to cwd + temp, and network denial, against the installed version's sandbox documentation |
 
-**T7 chooses A or B** by the runtime proof (`dontAsk` may deny before allow rules apply, analysis §8); the other
+**T7 chooses A or B** by the runtime proof (`dontAsk` may deny before allow rules apply; T7 proved form A, see evidence/README.md); the other
 form is deleted. **unverified:** whether a `Write(...)` rule is distinct from `Edit(...)` in the installed version.
 `verify_init` (`agent/providers/claude/stream.rs:372-445`): `permissionMode` equals the chosen mode; `tools` ⊆
 {Read, Grep, Glob, Edit, Write} (+ Bash for commands) + `STRUCTURED_OUTPUT`; in the commands form `mcp_servers`
 and non-builtin `plugins` are recorded, not refused (D13); `capabilities` (`:434-443`) is stored on the run for A8.
 Boundary (`turn.rs:166-175`) gains `"commands": "EditTools"|"ConfinedCommands"` and `"workspace"`; `working_directory`
 becomes the workspace. `platform::command_sandbox() -> Option<CommandSandbox>` in `platform/mod.rs` returns
-`Some` on macOS only until a Linux platform module exists (A0.8); its value, not `HOST_OS`, gates the setting.
-
-### A7 Agent instructions
-
-Replaces the `RequestEdit` arms at `agent/capture.rs:1170-1179` and the `Answer` arm at `:1168`; `{approval}` keeps
-its two texts (`:1162-1166`) with "validated edits" → "the changes". Placeholders: `{ws}` workspace, `{scratch}`,
-`{spec}` live specification, `{repo}` repository root.
-
-Request edit:
-
-> Action: Request edit. Your working directory, {ws}, is a private copy of the specification that Peer Spec keeps for
-> this discussion. Make the changes there directly, {means} When this turn ends, Peer Spec compares the copy with the
-> specification and shows the changed, added and deleted files to the user for review; nothing reaches the
-> specification before that. {approval} Only text files (Markdown and configuration text, at most 2 MiB each) are
-> collected; other files you leave in the copy are reported and left out. Put helper scripts and temporary files in
-> {scratch}, never in the copy. Do not return diffs, patches, digests or lists of edits. The real specification is at
-> {spec} and the repository at {repo}; both are read-only. What happened since your previous turn is under
-> workspace.notes in {capture}/turn-context.json. Return proposal: {rationale} with one sentence on what you changed,
-> or proposal: null if you changed nothing.
-
-`{means}`, `EditTools`: "with your edit tools (Edit and Write). You cannot run commands, so you cannot delete or
-rename files: create the new file and say in your answer which files should be deleted." `ConfinedCommands`: "with
-your edit tools or with commands and scripts. Commands can write only inside the copy and {scratch} and have no
-network access."
-
-Ask (Answer):
-
-> Action: Answer. Your working directory, {ws}, is a private copy of the specification. This request asks for an
-> answer; do not edit files. Edits made during this turn are discarded. Return proposal: null.
-
-Instruction files (REQ-105.5), appended after the action, per file from the repository root down to the
-specification, within the prompt-input limit: `Repository instructions from {repo-relative path} (read-only):\n{text}`.
-
-`turn-context.json` (`Manifest`, `agent/capture.rs:48-102`) gains
-`#[serde(default, skip_serializing_if = "Option::is_none")] workspace: Option<WorkspaceContext>`:
-
-```json
-"workspace": {
-  "path": "C:\\Users\\me\\AppData\\Local\\peerspec\\agent-workspaces\\6f1c…\\specification",
-  "editing_means": "EditTools",
-  "notes": [
-    {"kind": "Accepted", "proposal_id": "p1", "paths": ["design.md"]},
-    {"kind": "PartlyAccepted", "proposal_id": "p2", "kept": ["design.md"], "remaining": ["adrs/004-x.md"]},
-    {"kind": "Rejected", "proposal_id": "p3"},
-    {"kind": "AlreadySatisfied", "proposal_id": "p4"},
-    {"kind": "Conflicted", "proposal_id": "p5", "paths": ["tasks.md"]},
-    {"kind": "Reverted", "proposal_id": "p6", "inverse_id": "p7"},
-    {"kind": "RecoveryResolved", "proposal_id": "p8", "action": "Revert"},
-    {"kind": "HostDecided", "proposal_id": "p9", "accepted": false},
-    {"kind": "Excluded", "files": [{"relative_path": "diagram.png", "reason": "NotText"},
-                                   {"relative_path": "fix.py", "reason": "NotText"}]},
-    {"kind": "Discarded", "paths": ["requirements.md"]},
-    {"kind": "Reapplied", "proposal_id": "p10", "paths": ["design.md", "adrs/004-x.md"]},
-    {"kind": "NotReapplied", "proposal_id": "p10", "blocking": ["design.md"], "skipped": ["adrs/004-x.md"]},
-    {"kind": "Recreated"},
-    {"kind": "MayContainRejected", "proposal_id": "p3"}
-  ]}
-```
-
-**unverified:** `fix.py` is a "configuration text kind"? Today's text kinds are decided by the capture's Markdown and
-configuration check (`review.rs:378-589`); T1 reuses that predicate, and SCN-310 expects `fix.py` excluded.
+`Some` on macOS only until a Linux platform module exists; its value, not `HOST_OS`, gates the setting.
 
 ### A8 Queued messages (simplified 2026-10-13)
 
@@ -841,7 +495,7 @@ row's `request_id`, so a re-steer after a cancel uses a new uuid):
  "parent_tool_use_id":null,"session_id":""}
 ```
 
-Events (analysis §7): `command_lifecycle` with state `queued`, `started`, `completed`, keyed by the uuid;
+Events ([queued-messages-probe.md](evidence/queued-messages-probe.md)): `command_lifecycle` with state `queued`, `started`, `completed`, keyed by the uuid;
 `result.user_message_uuids`. Raw sample observed on 2.1.293 (one line per event; `uuid` is the event's own id,
 `command_uuid` is the uuid Peer Spec sent):
 `{"type":"command_lifecycle","command_uuid":"11111111-1111-4111-8111-000000000002","state":"queued","uuid":"391b8202-…"}`,
@@ -870,102 +524,6 @@ and the in-memory check (`:727-734`) drops `!run.editing_worker` for that job. M
 `:326-339`) is unchanged. `ProviderKind::steer_turn` (`agent/providers.rs:156`) becomes a per-session capability
 (Codex: always; Claude Code: `msg_lifecycle_v1` in `system/init`), and the follow-up list read model reports it per
 row so the interface can disable Steer now with the reason.
-
-### A9 Desktop contracts
-
-Bindings are generated by specta in `crates/peer-spec-desktop/src/bindings.rs` (`types()` at `:77`, `typescript()` at
-`:205`, test `checked_in_bindings_match_the_rust_definitions` at `:292`) into `desktop/src/generated/bindings.ts`;
-regenerate with `PEER_SPEC_UPDATE_DESKTOP_BINDINGS=1 pwsh scripts/test-core.ps1 -p peer-spec-desktop bindings`. New core
-types are registered in `types()` and imported at `:14-71`. Commands are registered in
-`crates/peer-spec-desktop/src/lib.rs:110` (`generate_handler!`, review block `:303-313`) and listed in
-`commands/names.rs`; wrappers in `desktop/src/ipc/` are hand-written `call("<snake>", {…})` (pattern
-`desktop/src/ipc/review.ts:41-61`).
-
-```ts
-// generated (bindings.ts)
-export type ProposalEntryKind = "Modified" | "Added" | "Deleted";
-export type ProposalFile = {                       // today :2146-2154
-  relative_path: string, kind: ProposalEntryKind,
-  before_source: string | null, after_source: string | null,   // null for Added / Deleted
-  after_html: string | null, before_revision: string | null, after_revision: string | null,
-  renamed_from: string | null,                     // set on the Added half of a rename pair
-  blocks: ProposalBlock[] };
-export type Revertibility = "Revertible" | { Changed: { files: string[] } } | "MissingEvidence" | "NotApplied" | "NotAvailableHere";
-export type ExcludedReason = "Link" | "NotText" | "TooLarge" | "SkippedFolder" | "InvalidPath";
-export type ExcludedFile = { relative_path: string, reason: ExcludedReason };
-export type WorkspaceNote = { kind: "Accepted", proposal_id: string, paths: string[] } | …;  // A1 Note, tagged by "kind"
-export type AgentRun = { …today :170-186…, excluded_files: ExcludedFile[], discarded_files: string[], workspace_notes: WorkspaceNote[] };
-export type EditingJobState = …today :1262… | "Superseded";
-export type FollowUpDelivery = …; export type FollowUp = { …today :1297-1309…, sending: boolean, steer_unavailable: string | null };   // reason Steer now is disabled; null when it can steer
-export type StorageCategory = …today :3026… | "AgentWorkspaces";
-export type ProposalSummary = …today :2213-2228… & ProposalOrigin;   // ProposalOrigin gains the revert variant
-export type ClaudeCodeCommands = { available: boolean, enabled: boolean };
-```
-
-`FollowUpRequest` is unchanged. Host commands (`crates/peer-spec-desktop/src/commands/review.rs`, pattern
-`accept_reviewed_proposal` `:157-175`, `Lane::Mutation`): `revert_proposal(proposal_id: String) -> ProposalDetail`
-and `proposal_revertibility(proposal_id: String) -> Revertibility` (`Lane::Interactive`); `commands/agent_settings.rs`:
-`claude_code_commands() -> ClaudeCodeCommands`, `save_claude_code_commands(enabled: bool) -> null`. Hand-written:
-`desktop/src/ipc/review.ts` (`revertProposal`, `proposalRevertibility`), `agentSettings.ts`. `followUps.ts` is unchanged. Storage needs no new command (`storageUsage`, `desktop/src/ipc/storage.ts:5`). FFI: additive records in
-`crates/peer-spec-ffi/src/review.rs` (`ProposalFile` `:126-148` gains `kind`), new `Revertibility`, calls in the same
-file.
-
-### A10 Guest wire
-
-```rust
-// collaboration/share.rs (today :377-386)
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum RemoteEditKind { #[default] Modified, Added, Deleted }
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RemoteEdit {
-    pub relative_path: String,
-    #[serde(default, skip_serializing_if = "RemoteEditKind::is_modified")]
-    pub kind: RemoteEditKind,
-    /// Present for Modified and Deleted.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub base_digest: Option<String>,
-    /// Present for Modified and Added.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub after_source: Option<String>,
-}
-```
-
-A `Modified` edit serializes exactly as today, so an older host (`deny_unknown_fields`, required `base_digest` and
-`after_source`) decodes it. The host validates the per-kind field presence and refuses an edit that lacks one.
-Capability: `pub const PROPOSAL_ENTRY_KINDS: &str = "proposal-entry-kinds";` beside `PRESENCE`
-(`collaboration/protocol/hello.rs:57`) and in `Hello::local()`'s optional list (`:187`). `negotiate` (`:301`) already
-drops what the peer lacks. The negotiated set lives in the connection, `FramedConnection.negotiated`
-(`collaboration/transport.rs:396`, accessor `:443`), not in `replica/runtime.rs`. The drain is
-`control_loop` (`collaboration/guest.rs:1267`; `self.sink.outgoing()` at `:1286`): before `connection.send`, a
-`PublishProposal` command whose input has an `Added`/`Deleted` edit while
-`!connection.negotiated().has(PROPOSAL_ENTRY_KINDS)` is refused through a new `ReplicaSink` method
-(`share.rs:147`) `fn refuse_unsupported(&self, op: WireUuid, reason: &str)`, implemented in `replica/sink.rs` with
-its own writer transaction (proposal Conflicted, reason `PeerLacksEntryKinds`, outbox row settled, guest notified).
-
-### A11 Fake providers
-
-In-process fake (`agent/providers/fake.rs:45-89`) has one fixed script: it asks "scope", then for `RequestEdit` returns
-an edit replacing `sources[0]` with "Fake revision\n" (`:79`). New behaviour: for `RequestEdit` it writes into the
-workspace instead; the answer to its question, when it parses as JSON (precedent: creation replies, `:62-78`), is a
-script `{"write": [{"path", "text"}], "delete": [path], "rename": [[from, to]], "write_outside": path,
-"write_after_end": path, "wait_for_message": true}`; without one it writes "Fake revision\n" to the first source.
-`write_outside` must fail (provider-independent check of the core's paths, not sandbox proof);
-`write_after_end` simulates a lingering process (SCN-324); `wait_for_message` waits for a steered message on the
-command channel and reports evidence (A8) before completing.
-
-fake-codex (`tools/fake-codex/main.rs`, language in its header `:1-47`; `scripts/e2e/README.md:75-81` only points
-at it; scripts built by `scripts/e2e/scenarios/fake-provider.mjs:16`): existing steps `write {"path","contents"}`
-and `${/params/cwd}` templates (`main.rs` `run_step`, `:268-345`) already write into the thread cwd. New steps:
-`{"delete": "<path>"}`, `{"rename": {"from", "to"}}`. Mid-turn messages need no new step: a rule on method
-`turn/steer` answers `{"respond": {"turnId": "${/params/expectedTurnId}"}}`.
-
-fake-claude (`tools/fake-claude/main.rs`, header `:1-37`; keys `log`, `requests`, `init`, `output`, `malformed`,
-`wait_for_interrupt`, `result`, `usage`, …): new keys `edits` (write/delete/rename in its cwd before `result`),
-`read_messages` (keep reading stdin after the first message), `lifecycle` (emit `queued`/`started`/`completed` per
-received uuid, or `queued` only), `cancel_queued` (`"confirm"` | `"ignore"`), and `init.capabilities` (already
-settable through `init`).
 
 ### A12 User-visible strings
 

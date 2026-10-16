@@ -5,7 +5,7 @@
 - Requirements: [requirements.md](requirements.md).
 - Design: [design.md](design.md), consolidating the previously authorized SPEC-001 extension.
 - Preconditions: the user authorized all four implementation increments on 2026-10-03; preserve default Parallel sessions, independent approval, the existing Rust/native ownership and no new dependencies.
-- This is a retrospective task record of completed implementation, not a request to execute the change again. The extracted documents and Proposed ADR await review. Evidence is [recorded separately](evidence/reports/implementation.md); live-model effectiveness is not claimed.
+- This is a retrospective task record of completed implementation, not a request to execute the change again. Evidence is summarized in [evidence/README.md](evidence/README.md); live-model effectiveness is not claimed.
 
 ## Task 1: Durable per-specification ordering and source settlement
 
@@ -89,14 +89,14 @@ Direct Single worker Send replaces preparation/review/send controls. Selected-mo
 - [x] Show queue positions in native session navigation and observe one cheap read-only revision per mounted specification; prevent queued jobs from starving active Ask observation.
 - [x] Run focused/core/FFI/native checks, regenerate the matched release app and inspect actual affected UI.
 
-Traceability: Requirements 1–5 and 9 plus the session queue acceptance; Design Waiting session context and observation. Evidence and compatibility details are recorded in [revisions.md](revisions.md) and the [session queue and Send report](evidence/reports/session-queue-send.md), including unverified visual states and optional provider/performance checks.
+Traceability: Requirements 1–5 and 9 plus the session queue acceptance; Design Waiting session context and observation. Unverified visual states and optional provider/performance checks are listed in [evidence/README.md](evidence/README.md).
 
 ## Authorized originating-session controls — 2026-10-05
 
 - [x] Guard Sequential same-chat Ask admission; selection retains the job, Ask shows a pre-send notice and Agent hides it. Confirm dequeue on Ask Send, retain drafts on Cancel and reject dispatch races.
 - [x] Route the originating composer Stop to its queue-owned run and persist a five-second Continue window; skip only confirmed cancellation and preserve prerequisites, source settlement and error holds.
 - [x] Continue through a new immutable admission at the retained queue position; expose matched native controls and regenerate FFI.
-- [x] Complete focused queue/native checks and inspect the rebuilt app; record actual evidence and limitations in [session controls evidence](evidence/reports/session-controls.md).
+- [x] Complete focused queue/native checks and inspect the rebuilt app; limitations are in [evidence/README.md](evidence/README.md).
 
 Traceability: Session mode exclusion and Stop acceptance; Design Originating session controls.
 
@@ -105,11 +105,11 @@ Traceability: Session mode exclusion and Stop acceptance; Design Originating ses
 - [x] Wake later work on waiting cancellation and release confirmed ordinary cancellation without a failure pause; retain history and unmet prerequisites.
 - [x] Repair cancellation-only legacy automatic pauses after ownership/source checks; preserve error holds and other blockers.
 - [x] Remove cancellation from native blocking warnings; retain failure/rejection decisions.
-- [x] Run 44 scheduling checks, focused native Activity checks, rebuild/sign and inspect actual affected UI. Evidence: [session controls report](evidence/reports/session-controls.md).
+- [x] Run 44 scheduling checks, focused native Activity checks, rebuild/sign and inspect actual affected UI.
 
 ## Authorized active Activity startup — 2026-10-05
 
 - [x] Clear legacy manual/startup/shutdown pause state on launch and activate eligible retained submissions after application setup; preserve error holds, ownership, review, source recovery and uncertain-delivery fences.
 - [x] Remove manual Pause from the native/core/FFI contract; retain explicit error recovery and regenerate matched bindings. Keep native observation alive through queue/provider admission.
 - [x] Cover both ordered startup modes, legacy compatibility, errors, interrupted work, expired Stop intent and shutdown; adapt native fixtures to explicit intervention holds.
-- [x] Complete scheduling/FFI and focused native startup/composer checks, build/sign and inspect rendered Activity. Evidence: [startup activity report](evidence/reports/startup-activity.md).
+- [x] Complete scheduling/FFI and focused native startup/composer checks, build/sign and inspect rendered Activity.

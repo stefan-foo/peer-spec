@@ -18,12 +18,6 @@ Launches use `~/.peerspec` by default, or `PEERSPEC_HOME` when set. `--data-dire
 
 Focused validation: `./scripts/run-desktop.sh --build-only`; `./scripts/test-core.sh -p peer-spec-desktop --features tauri/custom-protocol app_windows::tests`; `./scripts/test-core.sh -p peer-spec-desktop --features tauri/custom-protocol content::`. In the real bundle, open the untrusted project under `scripts/e2e/fixtures/reading-project`, inspect the Design document and Mermaid diagram, switch Read/Source, search with Cmd+F, open settings with Cmd+, and quit/reopen with the same disposable data.
 
-### Migrating existing native data
-
-The native and Tauri interfaces use the same core database format. Tauri opens `~/.peerspec` and applies the existing transactional upgrade while preserving registered projects, discussions, drafts and settings. Close the native app first: the two interfaces cannot open the same data directory together. A newer core can upgrade the database beyond what an older native build accepts; keep a verified backup before switching. To try Tauri separately, use a verified snapshot with an explicit `--data-directory`. A safe snapshot requires the source application's exclusive data-directory lock, a SQLite backup that includes committed WAL data, the durable companion files, and integrity checks; copying a live database file alone is insufficient. Runtime locks, holder metadata and agent leases must not be copied. Opening the snapshot lets the core apply its existing transactional schema upgrade.
-
-This separates application history, drafts and settings. Registered projects still point to the same source folders: accepted edits in either interface change those shared files. Missing project folders remain missing until explicitly relocated. Queued work starts paused and requires Resume.
-
 ## Windows installer
 
 `scripts/package-windows.ps1` builds one NSIS installer, `Peer Spec_<version>_x64-unsigned-internal-setup.exe`, under `%LOCALAPPDATA%\peerspec-target\release\bundle\nsis\` and prints its path. Builds made before signing exists (T5.3) carry `unsigned-internal` in the file name and are not for customers.

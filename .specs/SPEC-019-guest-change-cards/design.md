@@ -1,9 +1,9 @@
 # SPEC-019 — Design
 
-Status: **Draft, 2026-10-15. Not approved;** reflects the user's answers to Q1–Q4 of 2026-10-15. It implements
+Status: **Draft, 2026-10-15; not implemented; not approved.** **Revision needed before implementation:** the card content in D2, REQ-123.2 and REQ-125.4 (one file and section, at most 6 changed lines) predates SPEC-020 D8/REQ-131, which made the host's card a row per changed file with "+n −m", expandable diffs, collapse of applied cards and a held tier. The guest card must follow the host card as it is now, so D2 and the bounds are to be re-specified (the summary then carries file rows instead of an excerpt) when the user authorizes this specification. It reflects the user's answers to Q1–Q4 of 2026-10-15. It implements
 [requirements.md](requirements.md). Decision record: [ADR-001](adrs/001-change-cards-travel-as-host-notes.md).
 Ownership follows AGENTS.md: the Rust core owns the rules (what is disclosed and served), the wire, the guest's store
-and the diff; Tauri presents; the FFI maps types. No new dependency.
+and the diff; Tauri presents. No new dependency.
 
 ## 1. Current state (verified 2026-10-15; paths under `crates/peer-spec-core/src/` unless noted)
 
@@ -48,8 +48,7 @@ and the diff; Tauri presents; the FFI maps types. No new dependency.
   footer with `DecisionButtons` (`FullReviewDialog.tsx:48-110`). Transcript slots come from `list_proposals` rows
   (`crates/peer-spec-desktop/src/commands/review.rs:93-135`) placed by `placement_message_id`
   (`desktop/src/features/review/transcriptSuggestions.ts:15`).
-- **Schema.** `SCHEMA_VERSION` = 11 + 21 upgrades = **32** (`storage.rs`, last `upgrade_to_32`, which records
-  requests that could not start without asking). Schema 32 is taken by that record, so this change uses **33**.
+- **Schema.** Numbers below are placeholders: this change takes the version after the current `SCHEMA_VERSION` in `storage.rs` (34 at the 2026-10-16 check; 32 to 34 were taken by SPEC-018/020 records).
 - **e2e.** `scripts/e2e/scenarios/people-change-card.scenario.mjs:58` records "unverified: the Commenter's thread
   shows no change card at all".
 
@@ -169,10 +168,9 @@ ChangeContent { v: 1, proposal: WireUuid,
 
 - `guest.rs` decodes `FrameKind::ChangeCards` like `AgentNotes` (`guest.rs:1467`) and calls
   `ReplicaSink::change_cards`.
-- New module `replica/change_cards.rs` owns the table and its rules (`upgrade_to_33`, `apply`, `for_conversation`,
+- New module `replica/change_cards.rs` owns the table and its rules (its `upgrade_to_N`, `apply`, `for_conversation`,
   fetch bookkeeping).
-- **Schema 33** (transactional, new table only, no rebuild; a schema-32 build refuses the store; 32 is taken by
-  the record of requests that could not start without asking):
+- **Schema upgrade** (the next version; transactional, new table only, no rebuild; the previous build refuses the store):
 
 ```sql
 CREATE TABLE replica_change_cards (
@@ -214,7 +212,7 @@ Nothing new. Acceptance and revert stay host-local (SPEC-009 authority matrix). 
   row) used by the existing `ChangeCard` (unchanged behaviour) and a new `SharedChangeCard`. `changeCardModel` takes
   a `ProposalOverview` instead of a whole presentation.
 - `SharedChangeCard`: header, excerpt and state label in every state; action row: grey "Waiting for ‹Host›" while
-  pending (Q5) and Open in review (disabled with the tooltip when `content_available` is `Offline`).
+  pending (D6) and Open in review (disabled with the tooltip when `content_available` is `Offline`).
 - Split `FullReviewDialog`'s body (`ReviewContent`, file list and diffs) from its footer. A new
   `SharedReviewDialog` uses the same body over `SharedChangeReview.files`, shows "Fetching the change…" while
   `fetchSharedChange` runs (Cancel closes and cancels), lists `too_large` files with "Too large to show here" and
@@ -225,12 +223,7 @@ Nothing new. Acceptance and revert stay host-local (SPEC-009 authority matrix). 
   `ConversationChanged` like today's suggestion rows.
 - Sentence case, existing tokens and styles (`review.css`); light and dark; side panel and popped-out window.
 
-## 9. FFI and macOS
-
-`peer-spec-ffi` maps `SharedChangeCard`, `SharedChangeReview` and the three calls best-effort (compiles; unvalidated
-on macOS). No Swift screen.
-
-## 10. Validation
+## 9. Validation
 
 Per task in [tasks.md](tasks.md). The e2e scenario `people-change-card` turns its "unverified" note
 (`people-change-card.scenario.mjs:58`) into assertions: the Commenter's card exists, matches the host's header and

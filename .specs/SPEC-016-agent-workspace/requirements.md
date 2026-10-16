@@ -1,13 +1,6 @@
 # SPEC-016 — Agent workspace
 
-Status: **Implemented on 2026-10-14 (T1–T15) with the user's amendments recorded under "Scope trim" in [tasks.md](tasks.md); evidence in [evidence/README.md](evidence/README.md).** Original status: **Approved by the user on 2026-10-12 (fifth draft). Amended by the user on 2026-10-13: D20 and REQ-110 are
-simplified to one kind of queued message and the existing "Steer now" action working for every provider (the "this
-turn" / "after this turn" row kinds, their keys and menu are removed). Implementation not yet authorized; each task
-needs its own authorization.** Q2–Q4 take their proposed defaults unless the user says otherwise. Four
-adversarial reviews against the code were made the same day; this draft resolves their findings and the user's
-answers (D11–D22). The mid-turn message behaviour (REQ-110) was verified on the installed Claude Code 2.1.293 and
-its documentation (see [analysis.md](analysis.md) §7). Design and tasks are drafts beside this file; implementation starts only
-after the user approves the requirements and authorizes a task. Background: [analysis.md](analysis.md).
+Status: **Implemented and merged to main (2026-10-14 to 2026-10-15; checked against the code on 2026-10-16).** Tasks T1–T15 are done with the user's amendments recorded under "Scope trim" in [tasks.md](tasks.md); what ran and what did not (provider probes, macOS items) is in [evidence/README.md](evidence/README.md). Amended by the user on 2026-10-13: D20 and REQ-110 are simplified to one kind of queued message and the existing "Steer now" action working for every provider. Mid-turn message behaviour (REQ-110) was verified on Claude Code 2.1.293 and 2.1.296 ([queued-messages-probe.md](evidence/queued-messages-probe.md)). Not done by the scope trim: the composer notice after the upgrade, a separate `revert-applied` scenario, `gwt.yaml`, capability negotiation for guest edits (REQ-106.2 was dropped: the wire format simply changed). SPEC-020 builds on this specification and proposes replacing the staleness refusal by a merge (its D7, awaiting approval).
 
 ## Outcome and scope
 
@@ -21,12 +14,9 @@ extended to added and deleted files, and every applied change gains a **Revert**
 In scope: the core (`crates/peer-spec-core`: agent capture, continuity and prompts, the Codex and Claude Code
 policies and probes, proposal derivation and persistence, preview and installation, recovery, LAN edit publication,
 storage maintenance), the Tauri interface (`desktop/`: review of added, deleted and renamed files, Revert, the storage
-category), the generated desktop bindings, the FFI types the Swift app needs, and the feature documentation.
+category), the generated desktop bindings, and the feature documentation.
 
-macOS is not ignored: the core's macOS paths (atomic exchange, Seatbelt, Claude Code's Bash sandbox) and the FFI
-types the Swift app needs are written alongside the Windows work, best-effort, so that running Peer Spec on macOS
-afterwards needs small fixes rather than new design (REQ-109). Their validation waits for an Apple Silicon host; the
-Swift app's new review screens are a later increment.
+The core's macOS paths (atomic exchange, Seatbelt, Claude Code's Bash sandbox) are written best-effort and unvalidated; the Swift app and FFI crate are not maintained.
 
 Out of scope: three-way merge; handing a specification to an implementation agent in a repository worktree (a later
 specification; D9 keeps the door open); changes to creation proposals (SPEC-014) beyond what D10 states; binary or
@@ -39,8 +29,8 @@ image files written by the agent (Q2); new providers; keeping pre-upgrade agent 
 | [SPEC-001](../SPEC-001-local-macos-workbench/requirements.md) ADR-003 | Its rejection stands: Peer Spec never replaces the agent's own tools with app-owned file tools, and shell and scripts stay available where a sandbox confines them. This specification widens where those tools may write, from a scratch folder to the workspace. |
 | [SPEC-002](../SPEC-002-agent-editing-coordination/requirements.md) | Background. Editing modes, queues, the Single worker, conflict policies and reconciliation turns keep their meaning. "Captured source" becomes the workspace base (REQ-100). The implicit rejection of outstanding proposals when a person posts (`docs/features/agent-and-proposals.md`, "Posting another message rejects outstanding suggestions") is replaced by REQ-102.3 (D11). |
 | [SPEC-007](../SPEC-007-core-foundations/requirements.md) | Background. The object store, journalled source operations (REQ-049, including 049.7 intent rows) and the no-writer-while-walking rule (REQ-050.1) bind every file step here (REQ-104, REQ-100.7). |
-| [SPEC-008](../SPEC-008-tauri-desktop/requirements.md) | Background. The containment policy (D5, ADR-004) gains the workspace as its one non-temporary writable grant and a new policy version (REQ-105). The portable source application (ADR-003, design §4.5) is extended to added and deleted files (REQ-104). The platform boundary (ADR-006) is kept (REQ-109.2). |
-| [SPEC-009](../SPEC-009-lan-collaboration/requirements.md) | A guest's agent proposes through the same derived proposal; the wire edit gains added and deleted files behind an optional capability (REQ-106). Host-only acceptance (REQ-019.2) and the host's undo of a guest's applied edit (D12, revision 2026-10-10) are fulfilled by REQ-103. |
+| [SPEC-008](../SPEC-008-tauri-desktop/requirements.md) | Background. The containment policy (D5, ADR-004) gains the workspace as its one non-temporary writable grant and a new policy version (REQ-105). The portable source application (ADR-003, design §4.5) is extended to added and deleted files (REQ-104). The platform boundary (ADR-006) is kept. |
+| [SPEC-009](../SPEC-009-lan-collaboration/requirements.md) | A guest's agent proposes through the same derived proposal; the wire edit gains added and deleted files (REQ-106; the capability was dropped by the scope trim). Host-only acceptance (REQ-019.2) and the host's undo of a guest's applied edit (D12, revision 2026-10-10) are fulfilled by REQ-103. |
 | [SPEC-010](../SPEC-010-claude-code-provider/requirements.md) | REQ-066.1 ("writes only to the run's scratch"), REQ-066.2's enforcement matrix and REQ-067.1 ("edit permission only inside scratch", "collected from scratch through the same checked proposal path") are superseded by REQ-105; "Claude Code SHALL not write canonical specification files" stands. REQ-066.3 (`--restricted`) stays the default and may be relaxed only by the user's setting of REQ-105.4 (D13). The structured output keeps the answer and the reconciliation decision and loses the edit list (REQ-101.6). E13's "no write tool" is superseded. E7 / REQ-067.3 and REQ-067.11 (steering as interrupt-then-queue) are retired by REQ-110: "Steer now" delivers a queued message into the running turn for every provider, Claude Code included, and never interrupts it. |
 | [SPEC-008](../SPEC-008-tauri-desktop/requirements.md) D42 and `docs/features/agent-and-proposals.md` "Follow-ups" | The follow-up list, its merge rules, its keys and its Held rules stay unchanged. Only "Steer now" changes: it works for every provider and posts the message when delivery is evidenced (D20, REQ-110). |
 | [SPEC-014](../SPEC-014-chat-first-discussions/requirements.md) | Background. Creation proposals keep their own table, staged-file reading and journal (D10). DD-06's "edit proposals keep their digest encoding and every reader" is changed by REQ-108.1 (a new digest domain for entry evidence; old rows unchanged). Its out-of-scope line on renames and deletions is superseded by REQ-101. |
@@ -64,22 +54,21 @@ image files written by the agent (Q2); new providers; keeping pre-upgrade agent 
 | D10 | **Creation proposals are unchanged.** A new specification still arrives through SPEC-014's creation proposal, staged files and journal. Unifying it with the workspace is a later change. |
 | D11 | **Posting a follow-up keeps the pending proposal, in every mode.** A person's message no longer rejects outstanding proposals; the next turn in that context continues on its workspace and its proposal revises the pending one. In ordered modes (sequential sessions, One session) a follow-up in the discussion whose proposal is pending runs as that job's revision and is not held by the review wait; edits from other discussions keep waiting. Reject stays an explicit action. (Replaces the SPEC-002-era rule.) |
 | D12 | **The agent's working directory is the workspace copy.** Agents edit the folder they are in. Peer Spec supplies what the move out of the repository would otherwise lose: the repository's instruction files and the real repository path (REQ-105.5). |
-| D13 | **Claude Code commands are a setting**, off by default, available only where Claude Code's sandbox exists (macOS, Linux). Turning it on drops `--restricted` for Claude Code turns, which lets the user's own Claude Code settings, hooks and MCP servers apply; the containment matrix shows this. The user owns that trade-off on their own machine. *Amended 2026-10-14: on by default and offered on every platform; on Windows Bash runs unconfined (see tasks.md "Scope trim").* |
+| D13 | **Claude Code commands are a setting** (Settings › Agent › Safety, "Allow Claude Code to run commands"), **on by default and offered on every platform** (user, 2026-10-14). On macOS Bash runs in Claude Code's sandbox confined to the workspace and temporary folders; on Windows no sandbox exists, so Bash runs unconfined and the setting says so. `--restricted` stays in every grant, so the user's own Claude Code settings, hooks and MCP servers never apply. With it off, Claude Code has the confined edit tools only and is told it cannot delete or rename. |
 | D14 | **No compatibility for pre-upgrade agent sessions.** The upgrade ends every existing agent context; the next message in a discussion starts a new one under the new policy. Pre-upgrade proposals, runs and history stay readable. |
 | D15 | **Synchronization is lazy and outside the writer.** A decision only marks the workspace; the copy happens at the next turn's preparation, never under the serialized writer and never while that context's turn runs. |
 | D16 | **Ask turns never publish.** Only Request edit turns (and the worker's edit jobs) derive a proposal. Edits an Ask turn made to the workspace are discarded at the next synchronization with a visible notice to the user and the agent. |
 | D17 | **One pending proposal per context, and pending edits never leave review without a decision.** When a context publishes while it already has a pending proposal, the new one names it as predecessor (and so removes it from review) only if the turn's workspace carried the pending proposal's entries; a workspace reset for a context with a pending proposal is a reset to base plus those entries, never to the bare specification. Where the entries could not be carried (a moved target), the old proposal stays reviewable beside the new one and the result says so. |
-| D18 | **Guest edits are all-or-nothing.** An edit that contains entries the receiving peer cannot accept is refused whole with a notice; withholding is decided when the edit is sent, from the connection's negotiated capabilities. |
-| D19 | **The Claude Code commands setting applies to new contexts.** Open contexts keep the form they started with until they are started fresh; the composer says so when the setting differs from the context's form. |
+| D18 | **Guest edits are all-or-nothing.** An edit that contains entries the receiving peer cannot accept is refused whole with a notice; withholding is decided when the edit is sent, from the connection's negotiated capabilities. *(Amended 2026-10-14, scope trim: no capability negotiation or drain-time refusal; the wire format simply changed, T12.)* |
+| D19 | **The Claude Code commands setting applies from the next turn** when continuity allows (it is not part of the context boundary); no composer notice. |
 | D21 | **After block acceptance the rest stays in review.** The next turn in that context starts from the specification, names no predecessor, and the proposal with its remaining blocks stays reviewable beside the new one (D17 applied to partial decisions; resolves Q1). |
 | D22 | **In One session mode the worker's run is the discussion's turn** for queued messages: a message queued during the run of the job that came from this discussion waits as a follow-up for that run, and its Steer now reaches that run (REQ-110), the same as in the other modes. |
 | D20 | **"Steer now" works for every provider; the follow-up list is otherwise unchanged.** *(Simplified by the user on 2026-10-13; this replaces the 2026-10-12 text, which added "this turn" and "after this turn" row kinds, Ctrl+Enter, a row-kind menu and batches. Those are removed.)* While a turn runs, Enter adds one kind of row to the follow-up list, as today: editable, removable, with the mode and model chosen when it was queued, merged and held by today's rules (SPEC-008 D42). A waiting row's existing **Steer now** action (**Send now** for a held row) sends that one message into the running turn at the agent's next opportunity (between tool calls) without interrupting the turn. A row that is never steered starts the next turn when this one ends, as today. The core defines one behaviour; provider adapters only deliver and report evidence. An installed provider session that cannot take a message mid-turn has "Steer now" disabled with the reason as its tooltip, and the row waits for the next turn. There is no interrupt-then-queue behaviour. |
 
-### Open questions for the user
+### Questions answered by taking the proposed default
 
-| ID | Question | Proposed default |
+| ID | Question | Default taken |
 |---|---|---|
-| Q1 | *Resolved as D21.* | |
 | Q2 | Allow the agent to add or replace non-text files (images, diagrams exported as SVG/PNG) within the asset limit? | Not in this increment; refuse with a visible notice (D8). |
 | Q3 | Disk budget for workspaces: maintenance may delete Synced workspaces (reproducible cache) beyond what? | Keep at most 2 GiB or 20 Synced workspaces, oldest first; a workspace with a running turn, or in `Collected` or `NeedsSync`, is never deleted while its context exists. |
 | Q4 | Should Revert be offered for changes applied by another person's acceptance in a shared session? | Host only, like acceptance (SPEC-009 REQ-019.2); on a guest's replica Revert is not available. |
@@ -155,7 +144,7 @@ image files written by the agent (Q2); new providers; keeping pre-upgrade agent 
 1. Every turn of an editing-capable context SHALL run with the same grant and working directory for the context's whole life (the workspace's specification folder), so continuity boundaries stay stable across Ask and Request edit turns.
 2. Codex turns SHALL have the workspace specification folder as the only non-temporary `write` entry of the `peer-ask` profile; network off; the sandbox required as today (elevated on Windows). The per-session enforcement probe SHALL assert that a workspace write succeeds and that writes to the live specification, the repository and the data directory outside the workspace are refused.
 3. Claude Code turns SHALL have Edit and Write enabled and confined to the working directory by explicit permission rules (deny rules for the repository root and the other readable roots, never for the workspace's ancestors), `--restricted` kept by default, telemetry and error reporting off, `--bare` and `--dangerously-skip-permissions` never passed. Claude Code without commands cannot delete or rename files; the agent is told.
-4. A setting **Allow Claude Code to run commands** (Settings › Agent › Safety, off by default) SHALL be offered only where Claude Code's sandbox exists (macOS, Linux). WHILE it is on, new Claude Code contexts run with Bash and the sandbox confined to the workspace and temporary folders, without `--restricted`; open contexts keep their form (D19); the containment matrix SHALL show that the user's Claude Code settings, hooks and MCP servers then apply (D13). *Amended 2026-10-14: on by default, every platform, unconfined on Windows; see tasks.md "Scope trim".*
+4. A setting **Allow Claude Code to run commands** (Settings › Agent › Safety, on by default, every platform) SHALL give Claude Code Bash. On macOS the command sandbox confines writes to the workspace and temporary folders; on Windows Bash is unconfined and the setting and the containment matrix SHALL say so (D13). The setting applies from the next turn (D19).
 5. Because the working directory lies outside the repository, every turn's instructions SHALL include the repository's instruction files found on the path from the repository root to the specification (`AGENTS.md`, `CLAUDE.md`, bounded as today's prompt inputs) as instruction text, never as files in the workspace, plus the real repository path and the real specification path; `{{specification_path}}` resolves to the workspace path and `{{repository_path}}` to the repository.
 6. Every turn's instructions SHALL state that the working directory is a private copy, that changes are collected after the turn, which editing means exist (edit tools; confined commands), that helper files belong in scratch, and SHALL NOT ask for diffs, patches, digests or edit lists.
 7. The containment policy version, the Codex boundary and the Claude Code contract version SHALL change; the matrix property "writes only to scratch" becomes "writes only to its workspace".
@@ -164,7 +153,7 @@ image files written by the agent (Q2); new providers; keeping pre-upgrade agent 
 ### REQ-106: Guest edits (SPEC-009)
 
 1. A guest's derived proposal SHALL travel as today's wire edit extended with an optional entry kind: `Modified` (base digest, after text; the kind field is omitted so older peers decode it), `Added` (after text, no base), `Deleted` (base digest, no text).
-2. Added and deleted entries SHALL be negotiated as an optional protocol capability. When the edit is sent over a connection whose peer lacks it (checked when the outbox drains, not when the edit was submitted), an edit containing such entries SHALL be refused whole on the sending side with a notice to the guest (D18); nothing is dropped silently, nothing is applied in part, and no version bump refuses older peers.
+2. Added and deleted entries SHALL be negotiated as an optional protocol capability. When the edit is sent over a connection whose peer lacks it (checked when the outbox drains, not when the edit was submitted), an edit containing such entries SHALL be refused whole on the sending side with a notice to the guest (D18); nothing is dropped silently, nothing is applied in part, and no version bump refuses older peers. *(Amended 2026-10-14, scope trim: no capability negotiation or drain-time refusal; the wire format simply changed, T12.)*
 3. The host SHALL check every entry against its current files (base must match, an `Added` path must not exist) and refuse the whole edit as stale when any check fails, as today.
 
 ### REQ-107: Review, history and storage in the desktop app
@@ -181,18 +170,6 @@ image files written by the agent (Q2); new providers; keeping pre-upgrade agent 
 1. Proposal evidence SHALL gain entries with kinds. Old evidence (`replacements`) SHALL read as `Modified` entries. New evidence SHALL use a new digest domain under the existing `digest-v2` encoding; old rows keep their domain and verify unchanged.
 2. The database schema SHALL be upgraded transactionally from the previous version in one step, before run recovery, preserving every proposal, operation and receipt; older builds cannot open upgraded state. The upgrade SHALL end every existing agent context (D14) with a recorded reason; queued editing jobs stay queued and run under new contexts; jobs waiting for review keep waiting and their proposals stay reviewable; runs still recorded as running are interrupted by the usual recovery under their closed contexts.
 3. Workspaces SHALL live under the data directory, owner-only; their records SHALL store relative paths and the root identity, never absolute paths.
-
-### REQ-109: macOS kept in step (best-effort)
-
-1. The macOS paths of this specification SHALL be written with the Windows ones, not left for later: the
-   `Added`/`Deleted` steps on the atomic-exchange path, the Codex workspace grant under Seatbelt, and Claude Code's
-   Bash sandbox settings (REQ-105.4).
-2. No `cfg(target_os)` outside `platform/` (SPEC-008 ADR-006, `scripts/check-platform-boundary.py`); capability facts
-   such as "a command sandbox exists" come from `platform`.
-3. Tests for the macOS paths SHALL be written with the Windows ones; where they cannot build or run on the
-   implementing host, the tasks evidence SHALL say "written, not run" and give the exact macOS command.
-4. FFI changes SHALL be additive and the Swift app SHALL keep compiling with minimal adaptation (new enum cases
-   handled, new calls exposed), unverified here; the bindings are regenerated by `build-app.sh` on macOS.
 
 ### REQ-110: Steering and follow-ups during a workspace turn
 
@@ -222,7 +199,6 @@ image files written by the agent (Q2); new providers; keeping pre-upgrade agent 
 | SCN-318 | 106 | A shared session, both peers with the capability | The guest's turn adds a file | The host sees a proposal with an `Added` entry and accepts or rejects it |
 | SCN-319 | 100 | A context with a workspace | The app restarts and the workspace folder is gone | The next turn recreates it from the specification and tells the agent |
 | SCN-320 | 108 | A data directory from the previous schema with proposals and open agent sessions | The app opens it | Proposals open and review as before; the next message in a discussion starts a new agent context with a notice |
-| SCN-321 | 109 | A proposal with `Added` and `Deleted` entries on macOS | Accept | The atomic-exchange path installs and removes through the existing journal steps; recovery after a kill between steps classifies as on Windows (written, run on macOS) |
 | SCN-322 | 105 | Claude Code on macOS with the commands setting on | The agent runs a script that writes inside the workspace and one that writes to the repository | The first succeeds and shows in the proposal; the second is refused by Claude Code's sandbox (written, run on macOS) |
 | SCN-323 | 102 | A pending proposal; the user then edited the specification | The user posts again | The old proposal stays pending; the turn starts from the current text; the instructions say so |
 | SCN-324 | 101 | A turn's workspace was derived | A lingering script writes to the workspace afterwards | The next turn's continuation check finds the workspace differs from base plus entries; it is synchronized and the write reported as discarded; no proposal carries it |
@@ -240,5 +216,5 @@ image files written by the agent (Q2); new providers; keeping pre-upgrade agent 
 ## Out of scope
 
 Three-way merge; implementing a specification in a repository worktree; binary assets from the agent (Q2); unifying
-creation proposals with the workspace; the Swift app's new review screens (its FFI inputs are in scope); new
+creation proposals with the workspace; new
 providers; keeping pre-upgrade agent sessions usable (D14).

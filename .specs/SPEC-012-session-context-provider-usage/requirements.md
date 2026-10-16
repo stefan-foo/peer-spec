@@ -1,10 +1,10 @@
 # Requirements Document: Session context and provider usage
 
-Status: **Proposed for requirements review, 2026-10-04. Not approved for implementation.**
+Status: **In progress (2026-10-16 review): Increment 1 is implemented and merged to main; Increment 2 is not authorized.** Increment 1 (approved by the user on 2026-10-12, decisions U1 to U8 in the [design](design.md#user-decisions-2026-10-12)) delivers the read-only context meter (R2), Codex account limits with Refresh limits (R5, R6.1 to R6.3) and Claude Code usage from the user's own runs in the Tauri desktop app, with no schema change; it is tracked in [tasks](tasks.md). Not delivered and not authorized: Compact now (R3, R6.4 and the persistence of R7.2), Single worker context controls and known inputs (R1.2, R1.3, R4), and real-provider verification of the figures (T13, pending the user's runs). The macOS Swift exposure is dropped: the native app and the UniFFI crate are no longer maintained. This document stays the full requirement set; the design says which parts each increment covers.
 
 ## Introduction
 
-Authors cannot currently inspect session token usage or provider account limits in Peer Spec. Personal discussion contexts and specification worker contexts are separate, and worker compaction currently runs before a later explicit job. This increment provides context inspection, explicit immediate compaction and account-limit visibility in the maintained macOS application, starting with the existing Codex integration.
+Authors cannot currently inspect session token usage or provider account limits in Peer Spec. Personal discussion contexts and specification worker contexts are separate, and worker compaction currently runs before a later explicit job. This change provides context inspection, explicit immediate compaction and account-limit visibility in the desktop application, starting with the existing Codex integration and including Claude Code usage from its own runs.
 
 Scope includes global, inline and detached personal discussions and the Single worker context in Activity. It excludes a full model-visible prompt dump, automatic model/provider switching, new provider integrations, autonomous compaction, billing history, credit purchases/reset redemption, login management and Electron presentation. A future provider must advertise each capability independently; unsupported metrics and operations remain explicit.
 

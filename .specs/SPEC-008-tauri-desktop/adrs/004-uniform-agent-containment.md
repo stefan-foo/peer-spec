@@ -1,6 +1,6 @@
 # ADR-004 — One agent containment policy with a per-provider enforcement matrix
 
-Status: **Proposed, 2026-10-04; second revision by the user on 2026-10-04 after the [independent review](../../REVIEW-SPEC-004-SPEC-006.md) (REV-1, REV-2, REV-3, REV-30).** The enforcement mechanism depends on increment-0 proofs P1 and P2. **Approved by the user on 2026-10-05** with amendments D14 and D19–D21 (requirements), which take precedence over the text below where they differ.
+Status: **Approved 2026-10-05 and implemented on Windows and macOS (2026-10-16 review),** with amendments D14 and D19–D21 (requirements), which take precedence over the text below where they differ. The user later decided that Peer Spec does not filter the agent environment. The Linux enforcement proofs (P1) are open.
 
 ## Context
 

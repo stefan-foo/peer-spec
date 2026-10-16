@@ -2,7 +2,7 @@
 
 ## Status, scope and inputs
 
-- Status: **Planned, 2026-10-06. Not authorized.** Delivered after SPEC-009 and SPEC-010 (D1, SPEC-008 D40). The tasks are carried from SPEC-008 T5.4 and T5.5 and are revised after the design is re-reviewed.
+- Status: **Draft, not authorized; no task started (2026-10-16 review).** Delivered after SPEC-009 and SPEC-010 (D1, SPEC-008 D40). The tasks are carried from SPEC-008 T5.4 and T5.5 and are revised after the design is re-reviewed.
 - Inputs: [requirements](requirements.md), [design](design.md), [SPEC-008 tasks](../SPEC-008-tauri-desktop/tasks.md) (T3.5 quit flow, T5.2 packaging, T5.3 signing, T5.5 network discipline).
 - Boxes follow SPEC-008: **Implemented** means code written and type-checked; each **Verified on <target>** box means that target's listed tests passed.
 
@@ -12,7 +12,7 @@
 - **H2 Updater key.** The updater key pair exists and its custody is decided (Q2). Carried from SPEC-008 G5.
 - **H3 SPEC-008 delivered.** Packaging (T5.2), signing (T5.3) and the quit flow (T3.5) are done on all three targets.
 - **H4 Dependency approval.** The Tauri updater plugin passes the gate and is recorded (ADR-005, D27). Carried from SPEC-008 G4.
-- **H5 Design re-review.** The user reviews the requirements and design again, including Q3 and Q4, and authorizes implementation.
+- **H5 Design re-review.** The user reviews the requirements and design again, including Q3, and authorizes implementation.
 
 ## T0 Updater plugin availability
 

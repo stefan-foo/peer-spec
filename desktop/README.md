@@ -28,7 +28,7 @@ The React and TypeScript interface of the Tauri desktop app (SPEC-008). The Taur
 | Path                   | Contents                                                                                                                                                         |
 | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `src/app/`             | Entry point and the window shell (title-bar toolbar, layout)                                                                                                     |
-| `src/features/<area>/` | One folder per feature area, mirroring the native app (`projects`, `reader`, `conversations`, `agent`, `review`); components, hooks and their tests side by side |
+| `src/features/<area>/` | One folder per feature area (`projects`, `reader`, `discussions`, `composer`, `agent`, `editing`, `review`, `settings`, ...); components, hooks and their tests side by side |
 | `src/theme/`           | Design tokens (`tokens.css`), appearance and the per-OS theme layer                                                                                              |
 | `src/components/`      | Shared controls on native elements and the icon set (`icons/`, by meaning) (T2.6, DESIGN.md)                                                                     |
 | `src/ipc/`             | Typed calls to host commands and channels                                                                                                                        |
@@ -40,7 +40,7 @@ From the repository root, in PowerShell 7:
 
 ```powershell
 pwsh scripts/run-desktop.ps1                    # build everything and launch with %LOCALAPPDATA%\peerspec-demo-data
-pwsh scripts/run-desktop.ps1 -DataDirectory C:\path	o\data -SkipFrontend -BuildOnly
+pwsh scripts/run-desktop.ps1 -DataDirectory C:\path\to\data -SkipFrontend -BuildOnly
 ```
 
 The script loads the MSVC x64 environment, prepares or re-verifies CEF and the reviewed SQLite under

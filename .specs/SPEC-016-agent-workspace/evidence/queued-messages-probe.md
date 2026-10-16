@@ -110,3 +110,21 @@ neutral refusal wording. Regression tests: `scn_333_the_workers_run_of_the_discu
 `real_windows_probe_passes_on_fixtures` and `real_workspace_thread_writes_only_its_workspace` run at the same time
 without any process-wide lock: passed 3 of 3 (about 35 s each). The T6 failure ("the scratch write was refused")
 did not reproduce, so no lock was added.
+
+## Earlier probe on Claude Code 2.1.293 (2026-10-12, folded from the removed analysis)
+
+`claude -p --input-format stream-json --output-format stream-json --verbose --model haiku --allowedTools Read,Glob` in a
+scratch folder with six files; the first message asked for six separate `Read` calls and two more user messages were
+written to stdin after the first `tool_use`.
+
+- Both extra messages were read inside the running turn at the next tool boundary; one `result` with `num_turns: 4`
+  and `user_message_uuids: [msg1, msg2]`.
+- With `priority: "next"` on one message and `"later"` on the other, the first merged into the running turn and the
+  second started a turn of its own after the first `result`.
+- Each stdin message produced `command_lifecycle` events (`queued`, `started`, `completed`) keyed by its uuid;
+  `system/init` listed `msg_lifecycle_v1`, `interrupt_receipt_v1`, `interrupt_cancel_queued_v1` and
+  `interrupt_send_now_v1`. Without `--replay-user-messages` the user message itself is not echoed; the lifecycle events
+  and `user_message_uuids` are the delivery evidence.
+- Documentation (code.claude.com: interactive mode, agent SDK streaming and `SDKUserMessage.priority`): Enter while
+  working queues and injects at the next tool boundary; queued messages go out in order and leftovers start the next
+  turn; `priority` is `next`, `later` or `now`.

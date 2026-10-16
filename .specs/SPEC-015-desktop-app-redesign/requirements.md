@@ -1,11 +1,7 @@
 # SPEC-015 — Desktop app redesign (V1)
 
-Status: **Requirements drafted 2026-10-11 for the user's review. Not approved, not authorized.** Built from the
-redesign proposal and prototype in [desktop/design/v1-redesign](../../desktop/design/v1-redesign/proposal.md) and the
-user's decisions recorded below, made while reviewing the prototype on 2026-10-11. Live prototype (private to its owner, comments
-go to Claude): [private design reference removed]; the same page is
-[desktop/design/v1-redesign/index.html](../../desktop/design/v1-redesign/index.html) in the repository. Design and tasks are drafts beside
-this file; implementation starts only after the user approves the requirements and authorizes a task.
+Status: **Implemented in the Tauri desktop app (branch `feature/SPEC-015-desktop-redesign` and its design-alignment passes, merged to main by 2026-10-16; checked against the code on 2026-10-16).** Not built: contributor auto-accept (Q3, needs a SPEC-009 amendment), element-level comment target names, prose-level change diffs, "Done today" in Agent work and pin author initials; the rebuilt-window verification of the Settings model contract was not repeated (see [evidence/README.md](evidence/README.md)). Later changes by newer specifications: SPEC-020 removed the **E** pointer key and the Ask/Edit composer control (D9 and D2 here), and SPEC-014 D9/D10 were superseded by D1 here.
+Built from the redesign proposal and prototype in [desktop/design/v1-redesign](../../desktop/design/v1-redesign/proposal.md) ([prototype](../../desktop/design/v1-redesign/index.html)) and the user's decisions below, made while reviewing the prototype on 2026-10-11.
 
 ## Outcome and scope
 
@@ -41,33 +37,31 @@ providers (SPEC-010), the updater (SPEC-013), the native macOS app (it adopts th
 | D6 | Home and the project page have **no Comment / Ask / Edit control**: everything typed there goes to the agent, which may answer or draft a new specification. |
 | D7 | Project actions live in the navigator's **per-project ⋯ menu**; the project page header stays minimal. |
 | D8 | The interface says **"agent"**; the provider is named only in Settings › Agent. |
-| D9 | Comment targeting uses a **pointer mode chosen with C, A or E**, shown as a minimal control (comment icon plus three key caps, blue when active), with native cursors (text cursor over words, a small "+" over blocks) and no mode names. |
+| D9 | Comment targeting uses a **pointer mode chosen with C (Chat) or A (Your agent)** (SPEC-020 D3 removed E), shown as a minimal control (comment icon plus key caps, blue when active), with native cursors (text cursor over words, a small "+" over blocks) and no mode names. |
 | D10 | The wording is **"auto-accept"** (not "apply without review"). The host wants to auto-accept a contributor's changes (see Q3). |
 | D11 | Reading font, size, line width and line spacing are **user settings**. |
-| D12 | Which models and reasoning levels appear in pickers is an **advanced setting**, collapsed by default. |
+| D12 | Which models and reasoning levels appear in pickers is a setting. Revised 2026-10-12 with the user: an always-visible **Models** table (Settings › Agent) instead of a collapsed Advanced block. |
 | D13 | Agent questions keep the **vertical option list** of today's form. |
 | D14 | Status uses **coloured text and at most one dot per row**, never filled pills; unread is a bolder title. |
 | D15 | The navigator has a **collapse-all / expand-all** button. |
 | D16 | Add a third per-specification agent mode, **One session**: every question and edit in the specification goes, in order, to one long-lived session on the side that keeps its context. The user wants to test whether it saves context and tokens for simple specifications. It complements D2; it does not replace the default. |
 
-### Open questions for the user
+### Open questions: answers taken (status 2026-10-16)
 
-| ID | Question | Proposed default |
+| ID | Question | Default taken |
 |---|---|---|
 | Q1 | Retire the inline discussion card so each thread has one home (the panel)? | Yes. |
 | Q2 | Persist reading positions and recent specifications across restarts (SPEC-008 DR-20)? | Yes, last 200 documents, in `presentation.json`. |
 | Q3 | Allow the host to auto-accept a contributor's changes, per person and per session? SPEC-009 REQ-019.2 allows only host acceptance. | Yes, off by default, with provenance and revert; needs a SPEC-009 amendment. |
 | Q4 | Replace Alt shortcuts (Ctrl+Alt+S, Ctrl+Alt+F) with Ctrl+B and Ctrl+Shift+F? | Yes. |
 | Q5 | Add a read-only code peek for repository citations? | Yes, bounded core read with agent-read containment. |
-| Q6 | Evaluate the Agent Client Protocol as the provider layer before SPEC-010 builds a Claude Code adapter? | Yes, as a short core investigation outside this specification. |
-| Q7 | Add named agents (for example `@spec-refiner`, `@reviewer`): project or personal files with instructions, model, allowed actions and skills, each keeping its own session per discussion (or per specification in One session mode)? | Yes, as a later increment after REQ-091 and REQ-099: two built-ins (`@agent`, read-only `@reviewer`), files in `.peerspec/agents/` in a Claude Code subagent-compatible format, a short @ list with descriptions. |
 
 ## Terms
 
 - **Navigator**: the left column of projects and specifications.
 - **Discussions panel**: the right column holding the discussion list and one open thread.
 - **Pinned / unpinned**: a pinned side column takes layout width; an unpinned one slides over the content on demand.
-- **Pointer mode**: the state entered with C, A or E in which the pointer targets a word, an element or a selection for a new comment, question or edit request.
+- **Pointer mode**: the state entered with C or A in which the pointer targets a word, an element or a selection for a new message to the discussion or to your agent.
 - **Target**: what a new discussion is anchored to: a word, a selection, or an element (paragraph, list item, heading, table cell, code block, diagram).
 - **Work steps**: the provider-reported steps of an agent turn: reasoning summary, reads, searches, commands, edits.
 
@@ -108,9 +102,9 @@ providers (SPEC-010), the updater (SPEC-013), the native macOS app (it adopts th
 
 ### REQ-090: Comment anywhere
 
-1. The gutter "+" control SHALL be replaced by pointer mode: C, A or E with nothing selected SHALL enter comment, ask or edit pointer mode; the active key again or Escape SHALL leave it (D9).
+1. The gutter "+" control SHALL be replaced by pointer mode: C or A with nothing selected SHALL enter chat or agent pointer mode; the active key again or Escape SHALL leave it (D9).
 2. In pointer mode, hovering a word SHALL target the word, hovering empty space inside an element SHALL target the smallest element, and dragging SHALL target the selection. One highlight box SHALL glide between targets (110 ms) and only fade under reduced motion. The pointer SHALL be the text cursor over words, a small "+" over blocks and the normal pointer over diagrams and code.
-3. With text selected outside pointer mode, a small bar SHALL offer Comment (C), Ask (A) and Edit (E).
+3. With text selected outside pointer mode, a small bar SHALL offer Chat (C) and Your agent (A).
 4. Choosing a target SHALL open a floating composer at it in the chosen mode, with the standard send button; Alt+1/2/3 SHALL switch mode inside any composer.
 5. Every target SHALL be anchored through the existing rendered-selection resolution as a passage range (or a whole diagram), with no change to anchor storage.
 6. Anchored discussions SHALL appear in the text as the starter's avatar pin at the end of the range, with a quiet tint and underline on the range, and a stronger tint for the open thread.
@@ -122,7 +116,7 @@ providers (SPEC-010), the updater (SPEC-013), the native macOS app (it adopts th
 3. Agent questions SHALL show options stacked vertically with number keys, a free-text option and question navigation (D13), answerable from the thread, Home and Agent work.
 4. A request SHALL run on the sender's own agent; its answers and questions SHALL go to the sender in that thread (D4).
 5. Addressing the agent SHALL use one mention, `@agent`, which always means the sender's own agent; there SHALL be no way to address another person's agent. Where it runs SHALL follow the specification's agent mode: in separate sessions it continues that discussion's session; in One session it joins the sender's one session (REQ-099). WHILE the mode is One session, the composer SHALL show the destination and place in line next to send.
-6. Pointer modes A and E and the Ask / Edit mode SHALL address the agent without a mention; on Home and the project page every message addresses the agent (D6).
+6. Pointer mode A and the To chip (SPEC-020) SHALL address the agent without a mention; on Home and the project page every message addresses the agent (D6).
 7. Agent replies in a thread SHALL carry their owner's mark (initials and colour) and "for <name>", so several people's agents in one thread stay distinguishable.
 
 ### REQ-099: One session mode

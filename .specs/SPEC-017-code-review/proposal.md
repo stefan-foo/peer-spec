@@ -1,9 +1,7 @@
 # SPEC-017 — Pull and merge request review through code host plugins: design proposal
 
-Status: **Design proposal, 2026-10-13. Not reviewed by the user, not authorized.** No requirements, design or tasks
-exist yet; they follow once the user has answered the decisions in section 9. Clickable prototype:
-[desktop/design/gitlab-review/index.html](../../desktop/design/gitlab-review/index.html), published at
-[private design reference removed] (private to its owner).
+Status: **Draft design proposal, 2026-10-13; unchanged and not implemented as of 2026-10-16.** Not reviewed by the user, not authorized, no code exists. No requirements, design or tasks
+exist yet; they follow once the user has answered the decisions in section 9.
 
 ## 1. Goal
 
@@ -22,8 +20,8 @@ host.
 
 Out of scope for SPEC-017: building plugins other than GitLab (the protocol and screens are host-neutral and are
 checked against GitHub and Bitbucket on paper), creating or merging MRs, pipelines beyond a
-status glyph, non-Markdown files (listed and linked to GitLab only), webhooks, and the native macOS UI (core and FFI
-exposure only, unvalidated, per the Tauri-first rule).
+status glyph, non-Markdown files (listed and linked to GitLab only), webhooks, and the native macOS UI (the Swift app and FFI
+crate are unmaintained).
 
 ## 2. Research summary
 
@@ -160,8 +158,7 @@ projects map to which GitLab project (from each repository's remotes) and the li
 
 New core module `code_review` (provider-neutral types, plugin host and protocol client), a separate crate
 `crates/peer-spec-gitlab` (the plugin binary: GitLab knowledge and the glab runner), a desktop
-`commands/code_review.rs` plus `ipc/codeReview.ts`, and feature area `desktop/src/features/merge-requests/`. FFI
-exposure for macOS best effort.
+`commands/code_review.rs` plus `ipc/codeReview.ts`, and feature area `desktop/src/features/merge-requests/`.
 
 - **glab runner (in the plugin).** `glab api` with an explicit `--hostname`, argument vector (no shell), JSON bodies (`-F` with JSON
   values; nested `position` objects to be confirmed in the spike), bounded timeout and output size, its own execution lane (not the interactive lane), cancellable

@@ -1,13 +1,13 @@
 # ADR-002 — The agent tag replaces the Comment mode in the message box
 
-Status: **Proposed, 2026-10-15.** Part of SPEC-018. The user approved the design.
+Status: **Superseded by SPEC-020 (2026-10-16): D1 and D2 replace the agent tag, Ask/Edit control, dimmed state and bubble labels by one To chip.** What this ADR still established: the Comment mode is gone from the interface, and mentions store identities and are drawn per reader. Kept as the record of the first design (implemented 2026-10-15).
 
 ## Context
 
 The message box offers Comment, Ask and Edit, and it remembers the choice per discussion. In a shared discussion this
 mixes two questions: who the message is for, and what the agent should do.
 
-A reply meant for a person can still go to the agent, because the box stayed on Ask (analysis §2). Nothing in a sent
+A reply meant for a person can still go to the agent, because the box stayed on Ask. Nothing in a sent
 message says who it was for.
 
 ## Decision
@@ -41,7 +41,7 @@ message says who it was for.
 - Submission keeps `SubmitMode {Post, Ask, Agent}`; no core rule changes for the tag itself.
 - Markers on sent messages need the intent on each message. For other people's messages this is a capability-gated
   wire field, and it may need a nullable local column (design §4.4).
-- Rejected alternatives (analysis §4):
+- Rejected alternatives:
   - an automatic switch back to Comment, or untagging when someone replies (a re-tag after every reply);
   - `@ask` / `@edit`;
   - the agent guessing the action from the wording;

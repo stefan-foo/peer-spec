@@ -13,7 +13,7 @@ codex app-server generate-json-schema --experimental --out <temporary directory>
 
 The actual output directory was `/private/tmp/peer-spec-context-schema-20261004`. Both commands returned exit code 0. Codex emitted a warning that it could not create PATH aliases in the restricted environment; schema generation succeeded. No installation or alias change was made.
 
-The [generated contract summary](codex-0.152.0-contract-summary.json) extracts properties, relevant definitions and original schema SHA-256 hashes. It was generated from these files rather than inferred from online examples. It excludes account data and credential contents. Temporary full schemas are not required to consume this planning set; regenerate them for later verification.
+The extracted properties, definitions and original schema SHA-256 hashes were generated from these files rather than inferred from online examples (the raw summary JSON was removed on 2026-10-16; the hashes that matter are listed below). Temporary full schemas are not required; regenerate them for later verification.
 
 ## Observed surface
 

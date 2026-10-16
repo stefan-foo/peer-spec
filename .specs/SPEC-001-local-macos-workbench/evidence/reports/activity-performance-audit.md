@@ -96,7 +96,7 @@ Source paths above are relative to `crates/peer-spec-core/src/` for Rust and
 
 Mode changes settle through existing core lifecycle boundaries without an Activity mutation or a transition timer. A pending switch scans only the relevant specification via existing conversation/run/proposal indexes. Read-only EXPLAIN verified indexed scoping, including source reservations and queued jobs. Quit checks `EXISTS(agent_reservations)` instead of loading every discussion/run snapshot. Inline changes load only for the selected proposal identity/state and use lazy native block presentation.
 
-Core library validation passed 218 tests (nine ignored), followed by 22 focused scheduler checks after the final query/claimed-job refinements. Native verification is recorded in [Activity dropdown evidence](activity-dropdown.md).
+Core library validation passed 218 tests (nine ignored), followed by 22 focused scheduler checks after the final query/claimed-job refinements.
 
 ## Schema repair follow-up
 
