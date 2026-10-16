@@ -738,6 +738,7 @@ enum PreparedOwner {
         project_id: String,
         path: String,
         identity: String,
+        replica: bool,
     },
 }
 
@@ -782,16 +783,21 @@ impl AdmissionContext {
                 })
             }
             DiscussionOwner::Project { project_id } => {
-                let (path, identity) =
+                let (path, identity, replica) =
                     super::repository::project_locator(&*core.reads()?, project_id)?;
                 Ok(Self {
-                    repository: RepositoryContext::resolve_project(Path::new(&path), &identity)?,
+                    repository: RepositoryContext::resolve_project(
+                        Path::new(&path),
+                        &identity,
+                        replica,
+                    )?,
                     templates,
                     owner_name,
                     owner: PreparedOwner::Project {
                         project_id: project_id.clone(),
                         path,
                         identity,
+                        replica,
                     },
                 })
             }
@@ -823,12 +829,14 @@ impl AdmissionContext {
                 )
             }
             DiscussionOwner::Project { project_id } => {
-                let (path, identity) = super::repository::project_locator(connection, project_id)?;
+                let (path, identity, replica) =
+                    super::repository::project_locator(connection, project_id)?;
                 (
                     PreparedOwner::Project {
                         project_id: project_id.clone(),
                         path,
                         identity,
+                        replica,
                     },
                     "The project location changed while the request was prepared. Submit again.",
                 )

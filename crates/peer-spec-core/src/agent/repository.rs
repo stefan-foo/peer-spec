@@ -36,6 +36,9 @@ pub(crate) struct RepositoryContext {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ProjectLocator {
     project: Option<(String, String)>,
+    /// Whether the project is the folder of a joined shared specification (`replica_bindings`).
+    /// Such a folder lies in Peer Spec's data directory and is its own root.
+    replica_project: bool,
     linked_checkout: Option<(String, String)>,
 }
 
@@ -48,7 +51,9 @@ impl RepositoryContext {
         specification_id: &str,
     ) -> Result<ProjectLocator, WorkbenchError> {
         Ok(connection.query_row(
-            "SELECT p.path,p.identity,c.path,c.identity FROM specifications s
+            "SELECT p.path,p.identity,c.path,c.identity,
+                    EXISTS(SELECT 1 FROM replica_bindings b WHERE b.project_id=p.id)
+             FROM specifications s
              LEFT JOIN projects p ON p.id=s.project_id
              LEFT JOIN replica_checkouts c ON c.specification_id=s.id WHERE s.id=?1",
             [specification_id],
@@ -57,6 +62,7 @@ impl RepositoryContext {
                     project: row
                         .get::<_, Option<String>>(0)?
                         .zip(row.get::<_, Option<String>>(1)?),
+                    replica_project: row.get(4)?,
                     linked_checkout: row
                         .get::<_, Option<String>>(2)?
                         .zip(row.get::<_, Option<String>>(3)?),
@@ -79,7 +85,9 @@ impl RepositoryContext {
     }
 
     /// Canonicalizes the specification folder and walks its ancestors for the enclosing Git root.
-    /// A joined shared specification with a linked checkout reads that checkout instead, opened by
+    /// A joined shared specification without a linked checkout uses its replica project folder as
+    /// the root and never searches above it: the folder lies in Peer Spec's data directory, so a
+    /// `.git` above it (a home folder, for example) is not its repository. A joined shared specification with a linked checkout reads that checkout instead, opened by
     /// its recorded identity, as its root and working directory (D16); its specification files
     /// still come from the replica folder through the capture.
     /// File-system work only: callers hold no lock or connection while it runs.
@@ -94,15 +102,15 @@ impl RepositoryContext {
             }
         }
         if let Some((checkout, identity)) = &locator.linked_checkout {
-            return Self::resolve_project(Path::new(checkout), identity);
+            return Self::resolve_project(Path::new(checkout), identity, false);
         }
         // Non-Git projects use their configured root; an independent folder uses itself.
-        let root = git_root(&working_directory)?.unwrap_or_else(|| {
-            locator
-                .project
-                .map(|(path, _)| PathBuf::from(path))
-                .unwrap_or_else(|| working_directory.clone())
-        });
+        let configured = locator.project.map(|(path, _)| PathBuf::from(path));
+        let root = match configured {
+            Some(project) if locator.replica_project => project,
+            configured => git_root(&working_directory)?
+                .unwrap_or_else(|| configured.unwrap_or_else(|| working_directory.clone())),
+        };
         let (root, identity) = files::canonical_directory(&root)?;
         Ok(Self {
             root,
@@ -114,12 +122,21 @@ impl RepositoryContext {
 
     /// The context of a project discussion's run (SPEC-014 DD-04): opens the project folder by
     /// its registered identity, and uses the Git root above it (the same `.git` rule as
-    /// [`Self::resolve`]) or else the project folder as both root and working directory.
+    /// [`Self::resolve`]) or else the project folder as both root and working directory. A
+    /// `replica` project (a joined shared specification's folder) never searches above itself.
     /// File-system work only: callers hold no lock or connection while it runs.
-    pub fn resolve_project(path: &Path, identity: &str) -> Result<Self, WorkbenchError> {
+    pub fn resolve_project(
+        path: &Path,
+        identity: &str,
+        replica: bool,
+    ) -> Result<Self, WorkbenchError> {
         files::open_root(path, Some(identity))?;
         let (project, _) = files::canonical_directory(path)?;
-        let root = git_root(&project)?.unwrap_or(project);
+        let root = if replica {
+            project
+        } else {
+            git_root(&project)?.unwrap_or(project)
+        };
         let (root, identity) = files::canonical_directory(&root)?;
         Ok(Self {
             working_directory: root.clone(),
@@ -150,8 +167,8 @@ impl RepositoryContext {
                 Self::resolve(project, Path::new(&path))
             }
             crate::conversations::DiscussionOwner::Project { project_id } => {
-                let (path, identity) = project_locator(&*core.reads()?, project_id)?;
-                Self::resolve_project(Path::new(&path), &identity)
+                let (path, identity, replica) = project_locator(&*core.reads()?, project_id)?;
+                Self::resolve_project(Path::new(&path), &identity, replica)
             }
         }
     }
@@ -249,27 +266,39 @@ impl RepositoryContext {
     }
 }
 
-/// The registered path and identity of an opened project, read through `connection`; a removed
-/// or unknown project is refused as its discussions are.
+/// The registered path and identity of an opened project and whether it is a joined shared
+/// specification's replica folder, read through `connection`; a removed or unknown project is
+/// refused as its discussions are.
 pub(crate) fn project_locator(
     connection: &rusqlite::Connection,
     project_id: &str,
-) -> Result<(String, String), WorkbenchError> {
+) -> Result<(String, String, bool), WorkbenchError> {
     crate::conversations::DiscussionOwner::project(project_id).require_available(connection)?;
     Ok(connection.query_row(
-        "SELECT path,identity FROM projects WHERE id=?1",
+        "SELECT path,identity,EXISTS(SELECT 1 FROM replica_bindings WHERE project_id=projects.id)
+         FROM projects WHERE id=?1",
         [project_id],
-        |row| Ok((row.get(0)?, row.get(1)?)),
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     )?)
 }
 
-/// The nearest ancestor of `directory` (itself included) holding a `.git` directory or file; an
-/// irregular `.git` entry is refused.
+/// The nearest ancestor of `directory` (itself included) holding a Git repository marker: a
+/// `.git` directory with a `HEAD` file, or a `.git` file naming its `gitdir:` (a worktree or
+/// submodule). Any other regular `.git` entry (an empty folder, a stray file) is no marker and
+/// the search continues above it; an irregular entry (a link, for example) is refused.
 fn git_root(directory: &Path) -> Result<Option<PathBuf>, WorkbenchError> {
     for ancestor in directory.ancestors() {
-        match std::fs::symlink_metadata(ancestor.join(".git")) {
-            Ok(metadata) if metadata.is_dir() || metadata.is_file() => {
-                return Ok(Some(ancestor.to_path_buf()));
+        let marker = ancestor.join(".git");
+        match std::fs::symlink_metadata(&marker) {
+            Ok(metadata) if metadata.is_dir() => {
+                if marker.join("HEAD").is_file() {
+                    return Ok(Some(ancestor.to_path_buf()));
+                }
+            }
+            Ok(metadata) if metadata.is_file() => {
+                if std::fs::read(&marker)?.starts_with(b"gitdir:") {
+                    return Ok(Some(ancestor.to_path_buf()));
+                }
             }
             Ok(_) => {
                 return Err(WorkbenchError::InvalidInput(
@@ -336,6 +365,7 @@ mod tests {
         let context = RepositoryContext::resolve(
             ProjectLocator {
                 project: None,
+                replica_project: false,
                 linked_checkout: None,
             },
             &spec,
@@ -379,6 +409,7 @@ mod tests {
         let context = RepositoryContext::resolve(
             ProjectLocator {
                 project: None,
+                replica_project: false,
                 linked_checkout: None,
             },
             &spec,
@@ -391,6 +422,24 @@ mod tests {
         assert!(!text.contains("Outside the repository."), "{text}");
         assert!(text.contains("from AGENTS.md were left out"), "{text}");
         assert!(!text.contains("CLAUDE.md"), "{text}");
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    /// A `.git` that is not a repository (an empty folder, a stray file) is no marker: the search
+    /// continues above it and finds the real repository, else none.
+    #[test]
+    fn only_a_real_git_marker_makes_a_repository_root() {
+        let base = crate::test_support::non_repository_temp_dir()
+            .join(format!("peer-git-marker-{}", uuid::Uuid::new_v4()));
+        let nested = base.join("repo/a/b");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::create_dir(base.join("repo/a/.git")).unwrap();
+        std::fs::write(base.join("repo/a/b/.git"), "not a gitdir file\n").unwrap();
+        assert_eq!(git_root(&nested).unwrap(), None);
+        std::fs::write(base.join("repo/.git"), "gitdir: /unused-test-metadata\n").unwrap();
+        assert_eq!(git_root(&nested).unwrap(), Some(base.join("repo")));
+        std::fs::write(base.join("repo/a/.git/HEAD"), "ref: refs/heads/main\n").unwrap();
+        assert_eq!(git_root(&nested).unwrap(), Some(base.join("repo/a")));
         std::fs::remove_dir_all(base).unwrap();
     }
 
@@ -407,7 +456,7 @@ mod tests {
         std::fs::write(base.join("repo/.git"), "gitdir: /unused-test-metadata\n").unwrap();
         for (project, expected) in [(&nested, base.join("repo")), (&plain, plain.clone())] {
             let (path, identity) = files::canonical_directory(project).unwrap();
-            let context = RepositoryContext::resolve_project(&path, &identity).unwrap();
+            let context = RepositoryContext::resolve_project(&path, &identity, false).unwrap();
             let expected = crate::platform::canonicalize(&expected).unwrap();
             assert_eq!(context.root, expected);
             assert_eq!(context.working_directory, expected);
@@ -416,7 +465,7 @@ mod tests {
         let (path, identity) = files::canonical_directory(&plain).unwrap();
         std::fs::rename(&plain, base.join("old-plain")).unwrap();
         std::fs::create_dir(&plain).unwrap();
-        assert!(RepositoryContext::resolve_project(&path, &identity).is_err());
+        assert!(RepositoryContext::resolve_project(&path, &identity, false).is_err());
         std::fs::remove_dir_all(base).unwrap();
     }
 
