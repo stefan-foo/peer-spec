@@ -722,6 +722,7 @@ fn schema_14_store_upgrades_owner_columns_preserving_rows_ordinals_and_triggers(
             "message_agent_outcome_message_deleted",
             "sqlite_autoindex_agent_request_auto_start_failures_1",
             "agent_request_auto_start_failure_message_deleted",
+            "sqlite_autoindex_held_proposals_1",
         ]
         .map(str::to_owned),
     );
@@ -2459,18 +2460,35 @@ fn schema_31_upgrade_keeps_rows_and_records_no_failed_start() {
     assert_eq!(inspect_for(&scratch.0, 31).unwrap(), StoreGeneration::Newer);
 }
 
-/// Schema 33 adds the record of changes auto-accept held for review (SPEC-020 D9): a new, empty
-/// table, and a schema 32 build refuses the upgraded store.
+/// Schema 33 adds the record of changes auto-accept held for review (SPEC-020 D9), a new, empty
+/// table, and the message an agent answer replies to (D11), a nullable column that existing
+/// messages leave empty and a person's message never sets; a schema 32 build refuses the
+/// upgraded store.
 #[test]
-fn schema_33_upgrade_records_no_held_change() {
+fn schema_33_upgrade_records_no_held_change_and_no_reply() {
     let scratch = Scratch::new("held-proposals-upgrade");
     populated_schema_31(&scratch);
+    let owned = owned_rows(&database(&scratch.0));
     let store = scratch.open().unwrap();
     let db = &store.connection;
+    assert_eq!(owned_rows(db), owned);
     let held: i64 = db
         .query_row("SELECT COUNT(*) FROM held_proposals", [], |r| r.get(0))
         .unwrap();
     assert_eq!(held, 0);
+    let replies: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM messages WHERE replies_to IS NOT NULL",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(replies, 0);
+    assert!(
+        db.execute("UPDATE messages SET replies_to='m1' WHERE id='m3'", [])
+            .is_err(),
+        "a person's message never replies"
+    );
     drop(store);
     assert_eq!(inspect_for(&scratch.0, 32).unwrap(), StoreGeneration::Newer);
 }

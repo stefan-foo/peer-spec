@@ -221,7 +221,8 @@ fn discussion_deletion_removes_live_data_without_source_or_provenance_loss_and_n
                 &fixture.conversation_id,
                 &id(),
                 "Late provider callback",
-                "codex:fixture"
+                "codex:fixture",
+                &reply.id,
             )
             .is_err()
         );

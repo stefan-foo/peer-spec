@@ -559,6 +559,7 @@ impl Applying<'_> {
                 person,
                 recorded_at_ms: at,
                 sync: MessageSync::Committed,
+                replies_to: posted.replies_to.map(|replied| replied.to_string()),
             },
         )
         .map_err(failure)?;

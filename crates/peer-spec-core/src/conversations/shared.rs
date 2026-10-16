@@ -74,6 +74,8 @@ pub(crate) struct PostedMessage {
     /// Host commit time in milliseconds since the Unix epoch.
     pub recorded_at_ms: u64,
     pub sync: MessageSync,
+    /// The message an agent's answer replies to (SPEC-020 D11); `None` for a person's message.
+    pub replies_to: Option<String>,
 }
 
 /// Records a shared discussion with its anchor, idempotently by `id`. A discussion already
@@ -194,6 +196,11 @@ pub(crate) fn post_shared_message(
     valid_id(&posted.message_id)?;
     if posted.author.is_local_human() {
         valid_text("", &posted.body, true)?;
+        if posted.replies_to.is_some() {
+            return Err(WorkbenchError::InvalidInput(
+                "Only an agent answer replies to a message.".into(),
+            ));
+        }
     } else {
         // Stored authors must decode again: a provider this build does not register is refused.
         if Actor::from_stored(&posted.author.to_stored()).as_ref() != Ok(&posted.author) {
@@ -206,7 +213,7 @@ pub(crate) fn post_shared_message(
     crate::people::person(connection, &posted.person)?;
     let recorded = connection
         .query_row(
-            "SELECT m.conversation_id,v.body,v.actor,v.person_id FROM messages m
+            "SELECT m.conversation_id,v.body,v.actor,v.person_id,m.replies_to FROM messages m
              JOIN message_versions v ON v.message_id=m.id AND v.version=1 WHERE m.id=?1",
             [&posted.message_id],
             |r| {
@@ -215,15 +222,17 @@ pub(crate) fn post_shared_message(
                     r.get::<_, String>(1)?,
                     r.get::<_, Actor>(2)?,
                     r.get::<_, PersonId>(3)?,
+                    r.get::<_, Option<String>>(4)?,
                 ))
             },
         )
         .optional()?;
-    if let Some((conversation_id, body, author, person)) = recorded {
+    if let Some((conversation_id, body, author, person, replies_to)) = recorded {
         if conversation_id != posted.conversation_id
             || body != posted.body
             || author != posted.author
             || person != posted.person
+            || replies_to != posted.replies_to
         {
             return Err(conflict(
                 "This message identity already has different content.",
@@ -232,6 +241,9 @@ pub(crate) fn post_shared_message(
         return Ok(Replication::Unchanged);
     }
     let conversation = required_conversation(connection, &posted.conversation_id)?;
+    if let Some(replies_to) = &posted.replies_to {
+        require_reply_target(connection, &conversation.id, replies_to)?;
+    }
     record_posted_message(
         connection,
         &conversation,
@@ -242,6 +254,7 @@ pub(crate) fn post_shared_message(
             person: &posted.person,
             recorded_at: RecordedAt::UnixMillis(posted.recorded_at_ms),
             sync: posted.sync,
+            replies_to: posted.replies_to.as_deref(),
         },
     )?;
     Ok(Replication::applied(&conversation.id))

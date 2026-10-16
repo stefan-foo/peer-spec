@@ -1,8 +1,8 @@
-import type { AddressedAction, Message, MessageSync, PersonRef } from "../../generated/bindings";
+import type { Message, MessageSync, PersonRef } from "../../generated/bindings";
 import { reasoningLabel } from "../settings/agentChoice";
 import { initials } from "../collaboration/collaborationModel";
 import { personColorOf } from "../collaboration/personColor";
-import { requestStatusText } from "./agentRequestModel";
+import { steerStatusText } from "./agentRequestModel";
 import { agentLabel, authorLabel } from "./discussionModel";
 import { type WorkLineModel, workLineModel } from "../agent/workLineModel";
 
@@ -130,7 +130,7 @@ function continuesRun(message: Message, previous: Message | undefined): boolean 
 
 /**
  * What the transcript marks about messages to an agent besides their labels, which come with each
- * message (`Message.addressed`, SPEC-018 design §4.4, REQ-114.7): `working` is your agent's turn in
+ * message (`Message.addressed`, `Message.replies_to`): `working` is your agent's turn in
  * progress that has not answered yet, which the transcript shows as the agent's message in the making.
  */
 export interface TranscriptMarkers {
@@ -153,12 +153,22 @@ export function modelMeta(model: string, effort: string | undefined): string {
 }
 
 /**
- * The label on the name line of a message to an agent (D8, REQ-114.7): "Asked agent" or "Asked agent for edit"
- * for your own agent, "Asked ‹Name›'s agent" or "Asked ‹Name›'s agent for edit" for another person's.
+ * The label on the name line of a message to an agent, worded for the reader (SPEC-020 D5,
+ * REQ-129.4): "to your agent" when the reader owns the agent, "to ‹Name›'s agent" otherwise.
  */
-export function addressedLabel(action: AddressedAction, owner: PersonRef): string {
-  const agent = owner.is_self ? "agent" : `${owner.label}'s agent`;
-  return action === "ask" ? `Asked ${agent}` : `Asked ${agent} for edit`;
+export function addressedLabel(owner: PersonRef): string {
+  return owner.is_self ? "to your agent" : `to ${owner.label}'s agent`;
+}
+
+/**
+ * "Replying to ‹name›" on an agent answer's name line (SPEC-020 D5, D11): the author of the message
+ * the answer replies to, "you" for the reader. `null` when the answer replies to no message in
+ * `byId`.
+ */
+export function replyingLabel(message: Message, byId: ReadonlyMap<string, Message>): string | null {
+  const replied = message.replies_to === null ? undefined : byId.get(message.replies_to);
+  if (replied === undefined) return null;
+  return `Replying to ${replied.person.is_self ? "you" : replied.person.label}`;
 }
 
 /** The work of an answer whose run is not known: nothing to show. */
@@ -172,6 +182,7 @@ function messageMarkup(
   work: ReadonlyMap<string, WorkLineModel>,
   spanIndex: number | undefined,
   effort: string | undefined,
+  byId: ReadonlyMap<string, Message>,
 ): string {
   const agent = message.author !== "LocalHuman";
   const own = message.person.is_self;
@@ -199,23 +210,27 @@ function messageMarkup(
     sync === null
       ? ""
       : `<span class="discussion-message-sync" title="${escapeText(sync.title)}">${escapeText(sync.text)}</span>`;
-  // Every person's message to an agent, named by the agent's owner, at the end of the name line.
+  // Every person's message to an agent, named for the reader by the agent's owner, at the end of the name line.
   const addressed = message.addressed;
   const label =
     agent || addressed === null
       ? ""
-      : `<span class="discussion-addressed">${escapeText(addressedLabel(addressed.action, addressed.agent_owner))}</span>`;
+      : `<span class="discussion-addressed">${escapeText(addressedLabel(addressed.agent_owner))}</span>`;
+  // Whom an agent answer replies to, where there are other people to tell apart.
+  const replying = agent && shared ? replyingLabel(message, byId) : null;
+  const replyingMarkup =
+    replying === null ? "" : `<span class="discussion-replying">${escapeText(replying)}</span>`;
   const agentWork = work.get(message.id) ?? unknownWork;
   const header =
-    `<header title="${escapeText(authorTitle)}"><strong>${escapeText(author)}</strong>` +
+    `<header title="${escapeText(authorTitle)}"><strong>${escapeText(author)}</strong>${replyingMarkup}` +
     (model === null ? "" : workMeta(model, agentWork)) +
     `${syncMarkup}${label}</header>`;
-  // A request to another person's agent, or a steer, says where it stands (REQ-115.3, .7).
-  const requestStatus = requestStatusText(message);
+  // A steer says where it stands (REQ-115.7); a request has its card under the message instead.
+  const steerStatus = steerStatusText(message);
   const status =
-    requestStatus === null
+    steerStatus === null
       ? ""
-      : `<p class="discussion-addressed discussion-request-status">${escapeText(requestStatus)}</p>`;
+      : `<p class="discussion-addressed discussion-request-status">${escapeText(steerStatus)}</p>`;
   const time =
     instant === null
       ? ""
@@ -251,6 +266,7 @@ export function transcriptMarkup(
   shared = false,
   markers: TranscriptMarkers = noMarkers,
 ): string {
+  const byId = new Map(messages.map((message) => [message.id, message]));
   const articles = messages
     .map((message, index) =>
       messageMarkup(
@@ -261,6 +277,7 @@ export function transcriptMarkup(
         work,
         messageSpans.get(message.id),
         markers.reasoning?.get(message.id),
+        byId,
       ),
     )
     .join("");

@@ -386,6 +386,9 @@ pub struct MessagePostedBody {
     pub body: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<AgentAuthor>,
+    /// The message an agent's answer replies to (SPEC-020 D11); only with `agent`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replies_to: Option<WireUuid>,
 }
 
 /// `MessageCorrected`.
@@ -491,6 +494,9 @@ pub struct PostMessageInput {
     /// for a host without the capability).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub addressed: Option<WireAddressed>,
+    /// The message the author's agent's answer replies to (SPEC-020 D11); only with `agent`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replies_to: Option<WireUuid>,
 }
 
 /// `CorrectOwnMessage` (Commenter, own human messages only).
