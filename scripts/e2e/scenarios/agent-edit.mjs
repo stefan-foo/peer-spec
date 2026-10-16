@@ -2,7 +2,9 @@
 // proposal, shared by the review scenarios (the fake provider changes files in the turn's workspace).
 import { createHash, randomUUID } from "node:crypto";
 
+import { choose } from "./collaboration-steps.mjs";
 import { invoke } from "./fake-provider.mjs";
+import { PANEL, PANEL_THREAD, showPanelList } from "./fixture-project.mjs";
 
 /** Same length-prefixed opaque retry digest as the desktop's Post submission. */
 export function postDigest(body) {
@@ -66,9 +68,9 @@ export async function requestEdit(
       draft_revision: saved.revision,
       submission_id: randomUUID(),
       content_digest: postDigest(body),
-      mode: "Post",
+      to: { kind: "chat" }, answer_only: false,
       choice: null,
-      refinement_id: null, request_for: null,
+      refinement_id: null,
     },
   });
   const runId = randomUUID();
@@ -91,4 +93,28 @@ export async function requestEdit(
     { timeout: 30_000 },
   );
   return { conversationId: receipt.conversation_id, runId };
+}
+
+/**
+ * Opens the thread of the edit request titled `title` in the Discussions panel, where its change card
+ * is (SPEC-020 D8: the document shows nothing of a pending change).
+ */
+export async function openRequestThread(window, title) {
+  await showPanelList(window);
+  await window.waitUntil("the edit request's row", () => window.evaluate(`(() => {
+    const row = [...document.querySelectorAll(${JSON.stringify(`${PANEL} [role=option]`)})].find((candidate) => candidate.textContent.includes(${JSON.stringify(title)}));
+    if (row === undefined) return false;
+    row.click();
+    return true;
+  })()`), { timeout: 30_000 });
+  await window.waitForSelector(`${PANEL_THREAD} .change-card`, { timeout: 30_000 });
+}
+
+/** Starts reviewing in the document from the thread's change card: Open in review, a file, In document. */
+export async function reviewInDocument(window, file) {
+  await window.clickByName("Open in review", { role: "button" });
+  await window.waitForSelector('dialog[open] select[aria-label="File"]');
+  await choose(window, "dialog[open]", "File", file);
+  await window.clickByName("In document", { role: "button" });
+  await window.waitForName("Review suggestions", { role: "toolbar" });
 }

@@ -96,6 +96,33 @@ export type AgentEditPreferences = {
 	automatically_apply: boolean,
 };
 
+/**  One context entry of a turn. */
+export type AgentInputEntry = {
+	/**  The entry's name as the provider receives it, such as `peerspec_action`. */
+	name: string,
+	kind: AgentInputEntryKind,
+	/**  The entry's size in UTF-8 bytes. */
+	bytes: number,
+	/**
+	 *  The entry's text. `None` for an untrusted entry, whose text the run's `turn-context.json`
+	 *  already holds; [`Workbench::agent_run_input_entry`] returns it on demand.
+	 */
+	text: string | null,
+};
+
+/**
+ *  Who supplied a context entry: Peer Spec, or user data the agent must treat as untrusted
+ *  (discussion messages, references and source fragments).
+ */
+export type AgentInputEntryKind = "Application" | "Untrusted";
+
+/**  One part of a turn's input with its size, so a view only formats it. */
+export type AgentInputText = {
+	text: string,
+	/**  The text's size in UTF-8 bytes. */
+	bytes: number,
+};
+
 /**  Integration switches chosen for one turn. */
 export type AgentIntegrations = {
 	mcp_servers_enabled: boolean,
@@ -136,7 +163,12 @@ export type AgentPromptSettings = {
 	file_path: string,
 };
 
-/**  Personal wording for explicit comment actions. Each template contains exactly one comment token. */
+/**
+ *  Personal wording around a message to the agent. Each template contains exactly one comment
+ *  token. `ask` wraps `/ask` messages (an answer only), `request_edit` every other message to the
+ *  agent, which may answer, change the copy or both (SPEC-020 decision 2), and `steer` a message
+ *  that steers a running turn. The field names are the saved file's format.
+ */
 export type AgentPromptTemplates = {
 	ask: string,
 	request_edit: string,
@@ -180,12 +212,20 @@ export type AgentQuestionRequest = {
 	is_async_message?: boolean,
 };
 
-/**  Whose agent a posted message asks, and how. */
-export type AgentRequestFor = {
-	/**  The agent's owner (`PersonRef::id`), another person. */
-	person_id: string,
-	action: AddressedAction,
-};
+/**
+ *  The card a request shows under it for the reader on this device (SPEC-020 D6, REQ-130.1). The
+ *  owner of the agent decides; everyone else sees where the request stands. The answer itself
+ *  follows in the transcript.
+ */
+export type AgentRequestCard = 
+/**  The reader owns the agent: Decline and Approve. */
+"Decide" | 
+/**  It waits for the owner's approval. */
+"Waiting" | 
+/**  The owner approved it and their agent cooks on it; no answer yet. */
+"Cooking" | "Declined" | 
+/**  The owner approved it, but the run ended without an answer. */
+"Unfinished";
 
 /**  What approving a request did. */
 export type AgentRequestReceipt = 
@@ -206,7 +246,9 @@ export type AgentRequestState =
  */
 "Waiting" | "Approved" | "Declined" | 
 /**  The owner steered their running turn with this message. */
-"Steered";
+"Steered" | 
+/**  The owner approved it, but the run failed or was stopped without an answer. */
+"Unfinished";
 
 /**
  *  Native snapshot retains its originating identities through navigation and provider loss.
@@ -246,6 +288,24 @@ export type AgentRun = {
 	 *  `MayContainRejected` note of this turn's own proposal (REQ-102.6).
 	 */
 	workspace_notes?: WorkspaceNote[],
+};
+
+/**
+ *  What a run's agent received for its turn (SPEC-020 REQ-132.3), read-only. Recorded as is in
+ *  [`EFFECTIVE_INPUT_FILE`].
+ */
+export type AgentRunInput = {
+	/**
+	 *  The stable instructions the turn ran under, kept with the run because a later build may
+	 *  word them differently.
+	 */
+	instructions: AgentInputText,
+	/**  The rendered prompt: the user's template around the message. */
+	prompt: AgentInputText,
+	/**  The context entries in the order sent. */
+	entries: AgentInputEntry[],
+	/**  The output contract, as pretty-printed JSON Schema. */
+	output_schema: AgentInputText,
 };
 
 /**  Durable execution state. Terminal states cannot accept clarification answers. */
@@ -777,20 +837,39 @@ export type CommitSource = {
 	commit_present: boolean,
 };
 
-/**  Durable discussion choices. An absent model uses the saved provider defaults until selected. */
+/**
+ *  Durable discussion choices. An absent model uses the saved provider defaults until selected.
+ *  `to` is required in the stored JSON: a missing or unknown recipient makes the stored value
+ *  unreadable (a typed error), never a silent default.
+ */
 export type ComposerPreferences = {
-	mode: DiscussionComposerMode,
+	to: ComposerRecipient,
 	model: InlineChatDefaults | null,
 	/**  None follows app settings; an explicit choice survives changes to those defaults. */
 	automatically_apply_edits?: boolean | null,
-	/**
-	 *  The action of a request for another person's agent that the draft holds (SPEC-018
-	 *  REQ-115.2). Such a draft is stored as a plain message (`mode` `Comment`), so the choice
-	 *  has no other place to survive a restart. `None` is Ask, the default action; only an
-	 *  explicit Edit is stored. Stored JSON without the field reads as `None`.
-	 */
-	request_action?: AddressedAction | null,
 };
+
+/**
+ *  Who the next message of a discussion goes to (SPEC-020 D1, the composer's To chip). Restoring
+ *  it never starts an agent; it is kept per discussion until the person changes it (REQ-128.3).
+ * 
+ *  Stored and sent as `{"kind": ...}` (`chat`, `own_agent`, or `person_agent` with its
+ *  `person_id`). A value naming no known person is refused when saved; the interface judges
+ *  whether another person's agent can be reached now (owner present, agent brought in).
+ */
+export type ComposerRecipient = 
+/**
+ *  The people in the discussion ("Note" while only you read it): no agent runs (REQ-128.2).
+ *  The default of a constructed value, so nothing runs unless chosen.
+ */
+{ kind: "chat" } | 
+/**  Your own agent: the message is sent as a Request edit turn, `/ask` as an Answer turn. */
+{ kind: "own_agent" } | 
+/**
+ *  Another person's agent (SPEC-018 REQ-115.2): the message is posted for that agent and
+ *  runs nothing on this device.
+ */
+{ kind: "person_agent"; person_id: string };
 
 /**
  *  The model and reasoning effort the composer's next submission would use: the discussion's saved
@@ -803,16 +882,35 @@ export type ComposerSelection = {
 
 /**  The composer of one discussion: its next submission and whether it can be sent. */
 export type ComposerState = {
-	/**  The persisted composer mode, which the question below assumes. */
-	mode: DiscussionComposerMode,
+	/**
+	 *  Who the next message goes to, which the answers below assume: the persisted To choice,
+	 *  or your agent when an empty composer's To cannot take a message (`to_notice`). Only your
+	 *  own agent runs here: Chat and another person's agent post without a run.
+	 */
+	to: ComposerRecipient,
+	/**  Why the persisted To (another person's agent) was answered with your agent (D10). */
+	to_notice: RecipientUnavailable | null,
+	/**  Why To cannot take the written message now; Send is refused with it (REQ-128.5). */
+	to_unavailable: RecipientUnavailable | null,
+	/**
+	 *  Every other person's agent the To menu and `@` offer in a shared discussion: the people
+	 *  who wrote in it and a joined specification's members, each once.
+	 */
+	agents: PersonAgent[],
+	/**
+	 *  With To on your agent in a shared discussion, the newest message another person wrote
+	 *  after your last message to your agent (SCN-393): the composer offers "Switch to Chat"
+	 *  until you send to your agent again.
+	 */
+	switch_to_chat_offer: string | null,
 	/**
 	 *  What the editing mode is called and does: "Agent" in Parallel and Sequential specifications,
 	 *  "Submit work" when the selected mode is Single worker.
 	 */
 	editing_action: EditingAction,
 	/**
-	 *  An Agent submission is queued rather than started: the composer is in Agent mode and the
-	 *  specification's effective mode is Sequential or Single worker.
+	 *  A message to your agent is queued rather than started: the specification's effective mode
+	 *  is Sequential or Single worker.
 	 */
 	next_submission_queued: boolean,
 	/**
@@ -837,12 +935,12 @@ export type ComposerState = {
 	 */
 	offers_visibility_choice: boolean,
 	/**
-	 *  Who reads the discussion besides you ([`Workbench::audience`]): decides the tag a new
-	 *  message starts with, whether a stale tag is flagged and whether typing is reported.
+	 *  Who reads the discussion besides you ([`Workbench::audience`]): decides the recipient a new
+	 *  discussion starts with, whether Chat is called "Note" and whether typing is reported.
 	 */
 	audience: DiscussionAudience,
 	/**
-	 *  The discussion's turn in progress that a sent Ask or Agent message waits for as a
+	 *  The discussion's turn in progress that a message to your agent waits for as a
 	 *  follow-up and Steer now reaches (SPEC-016 D22): its own run, or the Single worker's run of
 	 *  the job it queued; `None` when none runs.
 	 */
@@ -1173,9 +1271,6 @@ export type DiscussionAudience =
  *  or joined.
  */
 "Shared";
-
-/**  Behavior for the next explicit submission; restoring this value never starts an agent. */
-export type DiscussionComposerMode = "comment" | "ask" | "agent";
 
 /**
  *  Opaque continuation of a [`DiscussionPage`]. Interfaces store and return it unchanged; it is
@@ -1570,7 +1665,6 @@ export type EditingOptions = {
 export type EncodedPeerToken = {
 	source: string,
 	label: string,
-	kind: PeerTokenKind,
 	/**  The key pin the token carries (lowercase hex). */
 	pin: string,
 };
@@ -1711,7 +1805,11 @@ export type FollowUpRequest = {
 	draft_revision: number,
 	submission_id: string,
 	content_digest: string,
-	mode: FollowUpMode,
+	/**
+	 *  `/ask`: the message asks for an answer, never a change. Where the discussion offers no
+	 *  edits it asks for an answer too (the core decides the follow-up's [`FollowUpMode`]).
+	 */
+	answer_only: boolean,
 	choice: AgentChoice | null,
 	/**
 	 *  Steer now: hand the text to the discussion's running turn at once (SPEC-016 DD-13a)
@@ -1780,6 +1878,24 @@ export type GeneralAccess =
 "PeopleWithAccess" | 
 /**  The share is also announced nearby, and anyone nearby can ask to join. */
 "AnyoneNearby";
+
+/**
+ *  Why a change is held for review although auto-accept is on. The first rule that applies wins,
+ *  in the order of the variants. Stored by its serialized name.
+ */
+export type HeldReason = 
+/**  A file is deleted or renamed. */
+"DeletesFile" | 
+/**
+ *  A design document is touched: `design.md`, or a file under the specification's `design/`
+ *  folder.
+ */
+"DesignDocument" | 
+/**
+ *  At least a quarter of a document's lines, and at least ten lines, changed, or the
+ *  comparison is too large to tell.
+ */
+"LargeChange";
 
 /**
  *  A specification image shown as a document of its own: the digest of its bytes, which names the
@@ -2147,7 +2263,6 @@ export type LocalWorktree = {
  *  complete Markdown link.
  */
 export type LocatedPeerToken = {
-	kind: PeerTokenKind,
 	/**  The key pin the token carries (lowercase hex). */
 	pin: string,
 	label: string,
@@ -2232,6 +2347,11 @@ export type Message = {
 	 *  stands (SPEC-018 REQ-115.3, .7); `None` otherwise.
 	 */
 	agent_request: MessageAgentRequest | null,
+	/**
+	 *  The message an agent answer replies to: the message that started its turn (SPEC-020
+	 *  D11). `None` for a person's message.
+	 */
+	replies_to: string | null,
 	recorded_at: string,
 };
 
@@ -2247,6 +2367,12 @@ export type MessageAgentRequest = {
 	/**  Whose agent: `is_self` when it is this device's agent. */
 	agent_owner: PersonRef,
 	state: AgentRequestState,
+	/**
+	 *  The card this reader sees under the request; `None` when it shows none: a steer, an
+	 *  answered request, the owner's own approved or unfinished request (their agent shows its
+	 *  own line) or a request the owner wrote to their own agent.
+	 */
+	card: AgentRequestCard | null,
 };
 
 /**
@@ -2390,6 +2516,22 @@ export type OutstandingProposals = {
 	affected_paths: string[],
 };
 
+/**  One affected file of a change card. */
+export type OverviewFile = {
+	/**  A rename by its new path. */
+	relative_path: string,
+	/**  The position in `ProposalDetail::files` of the file whose lines this one shows. */
+	file_index: number,
+	kind: ProposalOverviewKind,
+	/**
+	 *  A modified file's changed lines, every line of an added file; none for a deleted or renamed
+	 *  file's added side.
+	 */
+	added: number,
+	/**  A modified file's changed lines, every line of a deleted file. */
+	removed: number,
+};
+
 /**
  *  The evidence of a peer publication: the authenticated submitter as recorded when the host
  *  received it, the agent the submitter claims wrote the edit, and the shared session operation
@@ -2409,13 +2551,6 @@ export type PeerPublication = {
 	session: string,
 	operation: string,
 };
-
-/**  What a token names. */
-export type PeerTokenKind = 
-/**  The agent of the person whose pin the token carries. */
-"agent" | 
-/**  The person whose pin the token carries; it notifies them and runs nothing. */
-"person";
 
 /**  How many people are asking to join one hosted specification ([`Workbench::pending_join_counts`]). */
 export type PendingJoinCount = {
@@ -2438,6 +2573,13 @@ export type PersonActivity = {
 	elapsed_ms: number,
 	/**  The agent waits for its owner's answer (Q4). */
 	waiting_for_owner: boolean,
+};
+
+/**  Another person's agent the composer can offer, with why it cannot take a message now. */
+export type PersonAgent = {
+	/**  The agent's owner. */
+	person: PersonRef,
+	unavailable: RecipientUnavailable | null,
 };
 
 /**  One person's code context in a shared specification. */
@@ -2776,36 +2918,19 @@ export type ProposalOrigin =
 ({ reverted_proposal_id: string; actor_person_id: string }) & { publication?: never; run_id?: never };
 
 /**
- *  What a change card shows of a proposal (SPEC-018 REQ-120): where its first change is, its
- *  size and its first lines. The old name of a rename is not a file of its own here.
+ *  What a change card shows of a proposal (SPEC-018 REQ-120, SPEC-020 D8): every affected file with
+ *  its counts, and the totals. The old name of a rename is not a file of its own here. The lines
+ *  themselves are `ProposalDetail::files`, which each file names by position.
  */
 export type ProposalOverview = {
-	/**  The first affected file; a rename by its new path. */
-	relative_path: string,
-	/**  How the first affected file changes. */
-	kind: ProposalOverviewKind,
-	/**  The affected files, a rename counted once. */
-	file_count: number,
-	/**
-	 *  The headings above the first change of a modified Markdown file, outermost first. Empty
-	 *  for a change before the first heading, a whole-file change and source text.
-	 */
-	section: string[],
-	/**
-	 *  Lines added and removed over every file: a modified file's changed lines, every line of an
-	 *  added or deleted file; a rename changes none.
-	 */
+	/**  The affected files in proposal order, a rename counted once under its new path. */
+	files: OverviewFile[],
+	/**  Lines added and removed over every file. */
 	added: number,
 	removed: number,
-	/**
-	 *  The first file's first rows, at most [`MAXIMUM_EXCERPT_ROWS`]: a modified file's removed
-	 *  and added rows, the first lines of an added (`Added`), deleted (`Removed`) or renamed
-	 *  (`Context`) file.
-	 */
-	excerpt: ProposalDiffRow[],
 };
 
-/**  How the first file of a change card changes. */
+/**  How an affected file of a change card changes. */
 export type ProposalOverviewKind = "Modified" | "Added" | "Deleted" | 
 /**  Renamed from `from`. */
 { Renamed: {
@@ -2831,8 +2956,14 @@ export type ProposalPresentation = {
 	 *  proposal's changes, which were rejected while the turn ran (SPEC-016 REQ-102.6).
 	 */
 	may_contain_rejected: string | null,
-	/**  The change card's file, section, counts and first lines; `None` without files. */
+	/**  The change card's files and counts; `None` without files. */
 	overview: ProposalOverview | null,
+	/**
+	 *  Why auto-accept left this change for review (SPEC-020 D9): the proposal is pending and
+	 *  auto-accept recorded that it held it. `None` for every other proposal, including one
+	 *  waiting because its run did not choose auto-accept or its reconciliation withdrew it.
+	 */
+	held: HeldReason | null,
 	/**
 	 *  Whether this person may accept or reject it at all (SPEC-018 REQ-120.3): on a joined
 	 *  specification only an Editor. `decisions` says which decisions the evidence permits.
@@ -2895,7 +3026,15 @@ export type ProposalTranscriptPlacement = {
 	 *  `false` also when no such message exists in the conversation.
 	 */
 	has_following_person_message: boolean,
-	/**  The inline suggestion starts collapsed: it is decided, or the discussion has moved on. */
+	/**
+	 *  The transcript shows the suggestion as a change card: it has files and is outstanding or
+	 *  accepted. Otherwise it is a one-line record.
+	 */
+	shows_card: boolean,
+	/**
+	 *  The change card starts folded to one line: an accepted change after a person wrote. A
+	 *  card that waits for a decision never folds.
+	 */
 	starts_collapsed: boolean,
 	/**
 	 *  The inline transcript controls offer decisions: outstanding, not followed by a person's
@@ -3052,6 +3191,23 @@ export type ReasoningVisibilityToggle = {
 	shown: boolean,
 	can_toggle: boolean,
 };
+
+/**
+ *  Why another person's agent cannot take a message now (SPEC-020 REQ-128.5): the composer's
+ *  To is refused or moved with it, and the To menu lists the agent disabled with it. Interfaces
+ *  word each reason; the person is named where the reason is about them.
+ */
+export type RecipientUnavailable = 
+/**  The person is not one of this discussion's people, or only you read it. */
+"NotInDiscussion" | 
+/**  The owner is not present now. */
+({ Offline: {
+	person: PersonRef,
+} }) & { NotIntroduced?: never } | 
+/**  The owner has not brought their agent into this discussion (SPEC-018 REQ-115.1). */
+({ NotIntroduced: {
+	person: PersonRef,
+} }) & { Offline?: never };
 
 /**
  *  A confirmed action that resolves a blocker. Source operations take
@@ -3871,15 +4027,6 @@ export type SubmitAction = "None" | ({ TurnStarted: {
 	position: number,
 } }) & { Queued?: never; StartedNewTurn?: never; Steered?: never; TurnStarted?: never };
 
-/**  What a submission does after posting. */
-export type SubmitMode = 
-/**  Post the message only. */
-"Post" | 
-/**  Ask the agent (answer only); never queued. */
-"Ask" | 
-/**  Request edits under the specification's effective editing mode. */
-"Agent";
-
 /**  The durable outcome of one submission, returned again for an identical retry. */
 export type SubmitReceipt = {
 	submission_id: string,
@@ -3891,7 +4038,12 @@ export type SubmitReceipt = {
 };
 
 /**
- *  One submission of a saved draft revision; see the module documentation.
+ *  One submission of a saved draft revision; see the module documentation. The message goes to
+ *  `to` (the composer's To) and the core derives what it does: Chat posts only; your own agent
+ *  takes an Answer turn when `answer_only` or where the discussion offers no edits
+ *  (`agent_mode_unavailable`), else a Request edit turn under the specification's editing mode;
+ *  another person's agent gets a post marked as a request for it (SPEC-018 REQ-115.2), with
+ *  the same action, and nothing runs on this device.
  * 
  *  On the interface wire every field is required and unknown fields are refused; `null` is how an
  *  interface says none (see `crate::wire`).
@@ -3901,17 +4053,13 @@ export type SubmitRequest = {
 	draft_revision: number,
 	submission_id: string,
 	content_digest: string,
-	mode: SubmitMode,
-	/**  The provider choice of a started or queued turn; refused for `Post`. */
+	to: ComposerRecipient,
+	/**  `/ask`: the message asks for an answer, never a change (SPEC-020 D2). */
+	answer_only: boolean,
+	/**  The provider choice of a started or queued turn; refused unless `to` is your own agent. */
 	choice: AgentChoice | null,
-	/**  The proposal an `Agent` submission refines; refused for other modes. */
+	/**  The proposal an editing request refines; refused for any other submission. */
 	refinement_id: string | null,
-	/**
-	 *  A `Post` sent to another person's agent (SPEC-018 REQ-115.2): the message is posted and
-	 *  marked for that agent, and nothing runs on this device. Refused for other modes, for
-	 *  your own person and where that agent is not introduced (REQ-115.1).
-	 */
-	request_for: AgentRequestFor | null,
 };
 
 /**

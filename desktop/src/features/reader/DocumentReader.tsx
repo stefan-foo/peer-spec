@@ -28,6 +28,7 @@ import { isCollaborating } from "../collaboration/collaborationModel";
 import { useSavedDisplayName, useSharing } from "../collaboration/useSharing";
 import { useComposerRegistry } from "../composer/ComposerSessions";
 import { insertionForReference } from "../composer/mentionProjection";
+import { sameRecipient } from "../composer/recipient";
 import { waitsForPerson } from "../discussions/discussionModel";
 import { useReaderReview } from "../review/useReaderReview";
 import { anchoredSpans, SourceSpanMap } from "./anchoredSpans";
@@ -38,7 +39,6 @@ import {
   type PointerMode,
   type SelectedPassage,
   type TargetRect,
-  composerModeOf,
   pointerModeOfKey,
 } from "./commentTarget";
 import {
@@ -458,8 +458,8 @@ export function DocumentReader({
           shownRevision,
           range,
         );
-        const preferences = { ...draft.composer_preferences, mode: composerModeOf(target.mode) };
-        if (preferences.mode !== draft.composer_preferences.mode) {
+        const preferences = { ...draft.composer_preferences, to: { kind: target.mode } as const };
+        if (!sameRecipient(preferences.to, draft.composer_preferences.to)) {
           await saveComposerPreferences(draft.id, preferences);
         }
         const anchor = await readDraftAnchor(draft.id);
@@ -564,7 +564,7 @@ export function DocumentReader({
         const prepared = session.prepareDiagramRepair(error, model);
         const {
           projection: preparedProjection,
-          mode: preparedMode,
+          to: preparedTo,
           model: preparedModel,
         } = session.getSnapshot();
         let anchor: DiscussionAnchor | null = null;
@@ -595,7 +595,7 @@ export function DocumentReader({
         if (current.draft.conversation_id !== null) return;
         if (
           current.projection !== preparedProjection ||
-          current.mode !== preparedMode ||
+          current.to !== preparedTo ||
           current.model !== preparedModel ||
           current.posting ||
           current.submissionPending
@@ -664,7 +664,7 @@ export function DocumentReader({
     pointedCard !== undefined || interaction === "none"
       ? null
       : interaction === "reattach"
-        ? "comment"
+        ? "chat"
         : pointerMode;
   const onTarget = useMemo(() => {
     switch (interaction) {

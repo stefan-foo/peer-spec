@@ -10,6 +10,7 @@ mod choice;
 mod composer;
 mod continuity;
 mod follow_ups;
+pub mod instructions;
 mod launch_discovery;
 mod limits;
 pub(crate) mod output;
@@ -78,7 +79,7 @@ pub use providers::{
 };
 pub(crate) use questions::AWAITING_ANSWER;
 pub(crate) use requests::steerable_after_ordinal;
-pub use requests::{AgentRequestReceipt, SteerWithMessage};
+pub use requests::{AgentRequestReceipt, PersonAgent, RecipientUnavailable, SteerWithMessage};
 pub use run_summaries::AgentRunSummary;
 pub(crate) use run_summaries::{
     ACTIVE_RUN, DISCUSSION_TURN, ENDED_WITHOUT_RESULT, WORKER_RUN, discussion_turn_id,
@@ -95,9 +96,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
-pub use submission::{
-    AgentRequestFor, SubmitAction, SubmitMode, SubmitReceipt, SubmitRequest, TurnStartReason,
-};
+pub use submission::{SubmitAction, SubmitReceipt, SubmitRequest, TurnStartReason};
 pub use types::*;
 pub use usage::{
     ContextObservation, ContextScope, ContextState, ContextUsage, TokenCounts, UsageGap,
@@ -163,6 +162,12 @@ pub(crate) fn upgrade_to_12(connection: &rusqlite::Connection) -> Result<(), Wor
     continuity::upgrade_to_12(connection)?;
     persistence::upgrade_to_12(connection)?;
     providers::upgrade_to_12(connection)
+}
+
+/// The agent tables' part of the schema 32 → 33 upgrade, inside the caller's transaction: the
+/// repository instructions each context holds (`continuity`).
+pub(crate) fn upgrade_to_33(connection: &rusqlite::Connection) -> Result<(), WorkbenchError> {
+    continuity::upgrade_to_33(connection)
 }
 
 /// The agent tables' part of the schema 14 → 15 upgrade, inside the caller's transaction: run

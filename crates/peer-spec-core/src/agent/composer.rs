@@ -10,7 +10,7 @@
 //!
 //! **Two targets.** A posted discussion is read with [`Workbench::composer_state`]; an unposted
 //! chat is read with [`Workbench::composer_state_for_draft`], which applies the same rules to the
-//! draft's specification and saved composer mode (an unposted chat has no waiting request and no
+//! draft's specification and saved recipient (an unposted chat has no waiting request and no
 //! turn in progress). A reply draft of a posted discussion answers as its discussion.
 //!
 //! **Project discussions** (SPEC-014 T5). A project discussion has no specification editing
@@ -23,6 +23,13 @@
 //! offers "Visible to: Everyone / Only me" (`offers_visibility_choice`); a guest's owner-only
 //! discussion does not offer agent edits (`agent_mode_unavailable`), which its admission also
 //! refuses.
+//!
+//! **To** (SPEC-020 D1, D10, REQ-128.5). The state names every other person's agent the composer
+//! can offer, with why it cannot take a message now ([`RecipientUnavailable`]: not one of the
+//! discussion's people, its owner offline in presence, or not brought in). An empty composer
+//! whose saved To is such an agent answers with your agent and the reason (`to_notice`), so
+//! opening a discussion never points at an agent out of reach; a written message keeps To and is
+//! refused with the reason (`to_unavailable`).
 //!
 //! **No process starts.** Provider readiness comes from the discovery cache
 //! ([`ProviderCache::advertised_models`](super::provider_cache::ProviderCache::advertised_models)
@@ -43,13 +50,14 @@ use super::{
     choice, persistence,
     providers::codex::executable,
     repository::RepositoryContext,
+    requests::{PersonAgent, RecipientUnavailable, agent_unavailable},
     scheduling::{EditingMode, options_at},
 };
 use crate::{
     Workbench, WorkbenchError,
     conversations::{
-        AgentModeUnavailableReason, ComposerPreferences, DiscussionAudience,
-        DiscussionComposerMode, DiscussionOwner, DiscussionVisibility,
+        AgentModeUnavailableReason, ComposerPreferences, ComposerRecipient, DiscussionAudience,
+        DiscussionOwner, DiscussionVisibility,
     },
 };
 use rusqlite::{Connection, OptionalExtension};
@@ -101,13 +109,26 @@ pub enum SendUnavailableReason {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ComposerState {
-    /// The persisted composer mode, which the question below assumes.
-    pub mode: DiscussionComposerMode,
+    /// Who the next message goes to, which the answers below assume: the persisted To choice,
+    /// or your agent when an empty composer's To cannot take a message (`to_notice`). Only your
+    /// own agent runs here: Chat and another person's agent post without a run.
+    pub to: ComposerRecipient,
+    /// Why the persisted To (another person's agent) was answered with your agent (D10).
+    pub to_notice: Option<RecipientUnavailable>,
+    /// Why To cannot take the written message now; Send is refused with it (REQ-128.5).
+    pub to_unavailable: Option<RecipientUnavailable>,
+    /// Every other person's agent the To menu and `@` offer in a shared discussion: the people
+    /// who wrote in it and a joined specification's members, each once.
+    pub agents: Vec<PersonAgent>,
+    /// With To on your agent in a shared discussion, the newest message another person wrote
+    /// after your last message to your agent (SCN-393): the composer offers "Switch to Chat"
+    /// until you send to your agent again.
+    pub switch_to_chat_offer: Option<String>,
     /// What the editing mode is called and does: "Agent" in Parallel and Sequential specifications,
     /// "Submit work" when the selected mode is Single worker.
     pub editing_action: EditingAction,
-    /// An Agent submission is queued rather than started: the composer is in Agent mode and the
-    /// specification's effective mode is Sequential or Single worker.
+    /// A message to your agent is queued rather than started: the specification's effective mode
+    /// is Sequential or Single worker.
     pub next_submission_queued: bool,
     /// This discussion's waiting request in the ordered queue, which the next queued submission
     /// updates in place without changing its position.
@@ -124,10 +145,10 @@ pub struct ComposerState {
     /// of a specification that is shared now or joined (SPEC-018 REQ-116.1, .6). The draft holds
     /// the choice ([`Workbench::set_draft_visibility`]).
     pub offers_visibility_choice: bool,
-    /// Who reads the discussion besides you ([`Workbench::audience`]): decides the tag a new
-    /// message starts with, whether a stale tag is flagged and whether typing is reported.
+    /// Who reads the discussion besides you ([`Workbench::audience`]): decides the recipient a new
+    /// discussion starts with, whether Chat is called "Note" and whether typing is reported.
     pub audience: DiscussionAudience,
-    /// The discussion's turn in progress that a sent Ask or Agent message waits for as a
+    /// The discussion's turn in progress that a message to your agent waits for as a
     /// follow-up and Steer now reaches (SPEC-016 D22): its own run, or the Single worker's run of
     /// the job it queued; `None` when none runs.
     pub turn_run_id: Option<String>,
@@ -171,19 +192,29 @@ pub(super) struct ComposerFacts {
     pub agent_mode_unavailable: Option<AgentModeUnavailableReason>,
     pub offers_visibility_choice: bool,
     pub audience: DiscussionAudience,
+    /// The draft holds no text.
+    pub draft_empty: bool,
+    pub agents: Vec<PersonAgent>,
+    /// Why the persisted To cannot take a message now.
+    pub to_unavailable: Option<RecipientUnavailable>,
+    pub switch_to_chat_offer: Option<String>,
 }
 
 /// Applies the composer rules. A pure function of the gathered facts.
 pub(super) fn compose(facts: &ComposerFacts) -> ComposerState {
-    let mode = facts.preferences.mode;
-    let agent = mode == DiscussionComposerMode::Agent;
-    let queues = (agent && facts.effective_mode != EditingMode::ParallelSessions)
-        || (mode == DiscussionComposerMode::Ask
-            && facts.effective_mode == EditingMode::SingleWorker);
+    // D10: an empty composer never points at an agent out of reach; a written message keeps To.
+    let (to, to_notice, to_unavailable) = match &facts.to_unavailable {
+        Some(reason) if facts.draft_empty => {
+            (ComposerRecipient::OwnAgent, Some(reason.clone()), None)
+        }
+        reason => (facts.preferences.to.clone(), None, reason.clone()),
+    };
+    // Only your own agent runs on this device; Chat and another person's agent only post.
+    let agent = to == ComposerRecipient::OwnAgent;
+    let queues = agent && facts.effective_mode != EditingMode::ParallelSessions;
     let submits_work = facts.selected_mode == EditingMode::SingleWorker;
     let mode_change_pending = facts.selected_mode != facts.effective_mode;
-    let is_worker_submission = (agent || mode == DiscussionComposerMode::Ask)
-        && facts.effective_mode == EditingMode::SingleWorker;
+    let is_worker_submission = agent && facts.effective_mode == EditingMode::SingleWorker;
     let selection = match &facts.provider {
         Provider::NoneEnabled | Provider::NotConfigured => None,
         Provider::Configured { configuration, .. } => {
@@ -203,11 +234,11 @@ pub(super) fn compose(facts: &ComposerFacts) -> ComposerState {
             })
         }
     };
-    // An Ask or Agent message for the discussion's turn in progress is its follow-up in every
+    // A message to your agent during the discussion's turn in progress is its follow-up in every
     // editing mode (SPEC-016 D22, DD-13a): it waits for the turn or steers it, so it needs no new
     // admission now; its delivery is admitted, and refused with the reason, when the turn ends.
     let follows_turn = facts.turn_run_id.is_some();
-    let send_unavailable = if mode == DiscussionComposerMode::Comment || follows_turn {
+    let send_unavailable = if !agent || follows_turn {
         None
     } else if agent
         && mode_change_pending
@@ -221,7 +252,11 @@ pub(super) fn compose(facts: &ComposerFacts) -> ComposerState {
         provider_reason(&facts.provider, selection.as_ref())
     };
     ComposerState {
-        mode,
+        switch_to_chat_offer: facts.switch_to_chat_offer.clone().filter(|_| agent),
+        to,
+        to_notice,
+        to_unavailable,
+        agents: facts.agents.clone(),
         editing_action: if submits_work {
             EditingAction::SubmitWork
         } else {
@@ -290,6 +325,10 @@ fn provider_reason(
 /// The rows the composer rules read, in one consistent read.
 struct Rows {
     owner: DiscussionOwner,
+    /// The posted discussion; `None` for an unposted one.
+    conversation_id: Option<String>,
+    draft_empty: bool,
+    switch_to_chat_offer: Option<String>,
     preferences: ComposerPreferences,
     selected_mode: EditingMode,
     effective_mode: EditingMode,
@@ -303,6 +342,9 @@ struct Rows {
 
 /// The discussion-specific facts both targets read around their owner's editing state.
 struct DiscussionFacts {
+    conversation_id: Option<String>,
+    draft_empty: bool,
+    switch_to_chat_offer: Option<String>,
     preferences: ComposerPreferences,
     visibility: DiscussionVisibility,
     waiting_job_id: Option<String>,
@@ -317,6 +359,7 @@ fn read_conversation_rows(
     workbench: &Workbench,
     connection: &Connection,
     conversation_id: &str,
+    draft_empty: bool,
 ) -> Result<Rows, WorkbenchError> {
     let conversation = crate::conversations::required_conversation(connection, conversation_id)?;
     let waiting_job_id = connection
@@ -331,6 +374,12 @@ fn read_conversation_rows(
         connection,
         conversation.owner()?,
         DiscussionFacts {
+            conversation_id: Some(conversation_id.to_owned()),
+            draft_empty,
+            switch_to_chat_offer: crate::conversations::person_message_after_own_agent_message(
+                connection,
+                conversation_id,
+            )?,
             preferences: crate::conversations::preferences::for_conversation(
                 connection,
                 conversation_id,
@@ -357,6 +406,9 @@ fn read_rows(
     discussion: DiscussionFacts,
 ) -> Result<Rows, WorkbenchError> {
     let DiscussionFacts {
+        conversation_id,
+        draft_empty,
+        switch_to_chat_offer,
         preferences,
         visibility,
         waiting_job_id,
@@ -369,6 +421,9 @@ fn read_rows(
         DiscussionOwner::Project { .. } => {
             return Ok(Rows {
                 owner,
+                conversation_id,
+                draft_empty,
+                switch_to_chat_offer,
                 preferences,
                 selected_mode: EditingMode::ParallelSessions,
                 effective_mode: EditingMode::ParallelSessions,
@@ -393,6 +448,9 @@ fn read_rows(
     let options = options_at(connection, Some(specification_id))?.0;
     Ok(Rows {
         owner,
+        conversation_id,
+        draft_empty,
+        switch_to_chat_offer,
         preferences,
         selected_mode: decode(selected)?,
         effective_mode: decode(effective)?,
@@ -410,7 +468,7 @@ fn read_rows(
 }
 
 impl Workbench {
-    /// Reads the composer of one discussion: its persisted mode, whether an Agent submission would
+    /// Reads the composer of one discussion: its persisted recipient, whether a message to your agent would
     /// be queued, what the editing action is called, the choice a send would use and, when a send
     /// is not possible, why.
     ///
@@ -422,16 +480,24 @@ impl Workbench {
     /// [`WorkbenchError::InvalidInput`] for an unknown conversation, and the errors of reading
     /// the saved provider settings or resolving the specification's working directory.
     pub fn composer_state(&self, conversation_id: &str) -> Result<ComposerState, WorkbenchError> {
+        self.conversation_composer_state(conversation_id, true)
+    }
+
+    fn conversation_composer_state(
+        &self,
+        conversation_id: &str,
+        draft_empty: bool,
+    ) -> Result<ComposerState, WorkbenchError> {
         let rows = {
             let reads = self.core.reads()?;
             let transaction = reads.unchecked_transaction()?;
-            read_conversation_rows(self, &transaction, conversation_id)?
+            read_conversation_rows(self, &transaction, conversation_id, draft_empty)?
         };
         self.compose_rows(rows)
     }
 
     /// Reads the composer of an unposted chat draft, with the same rules as
-    /// [`Self::composer_state`]: the draft's saved composer mode and choice, and its
+    /// [`Self::composer_state`]: the draft's saved recipient and choice, and its
     /// specification's editing state and provider readiness. An unposted chat has no waiting
     /// request and no turn in progress. A reply draft of a posted discussion answers as that
     /// discussion.
@@ -449,14 +515,18 @@ impl Workbench {
         draft_id: &str,
     ) -> Result<ComposerState, WorkbenchError> {
         let draft = self.read_draft(draft_id)?;
+        let draft_empty = draft.body.trim().is_empty();
         if let Some(conversation_id) = &draft.conversation_id {
-            return self.composer_state(conversation_id);
+            return self.conversation_composer_state(conversation_id, draft_empty);
         }
         let owner = draft.owner()?;
         let rows = {
             let reads = self.core.reads()?;
             let transaction = reads.unchecked_transaction()?;
             let facts = DiscussionFacts {
+                conversation_id: None,
+                draft_empty,
+                switch_to_chat_offer: None,
                 offers_visibility_choice: self.offers_visibility_choice(&transaction, &draft)?,
                 audience: self.audience(
                     &transaction,
@@ -475,7 +545,24 @@ impl Workbench {
 
     fn compose_rows(&self, rows: Rows) -> Result<ComposerState, WorkbenchError> {
         let provider = self.provider_facts(&rows.owner)?;
+        let agents = self.person_agents(&rows)?;
+        let to_unavailable = match &rows.preferences.to {
+            ComposerRecipient::PersonAgent { person_id } => Some(
+                agents
+                    .iter()
+                    .find(|agent| agent.person.id == *person_id)
+                    .map_or(Some(RecipientUnavailable::NotInDiscussion), |agent| {
+                        agent.unavailable.clone()
+                    }),
+            )
+            .flatten(),
+            _ => None,
+        };
         Ok(compose(&ComposerFacts {
+            draft_empty: rows.draft_empty,
+            agents,
+            to_unavailable,
+            switch_to_chat_offer: rows.switch_to_chat_offer,
             preferences: rows.preferences,
             selected_mode: rows.selected_mode,
             effective_mode: rows.effective_mode,
@@ -487,6 +574,57 @@ impl Workbench {
             offers_visibility_choice: rows.offers_visibility_choice,
             audience: rows.audience,
         }))
+    }
+
+    /// Every other person's agent a shared discussion offers, with why it cannot take a message
+    /// now: the people who wrote in it, then a joined specification's members. Presence comes
+    /// from memory; only you read any other discussion, so it offers none.
+    fn person_agents(&self, rows: &Rows) -> Result<Vec<PersonAgent>, WorkbenchError> {
+        let DiscussionOwner::Specification { specification_id } = &rows.owner else {
+            return Ok(Vec::new());
+        };
+        if rows.audience != DiscussionAudience::Shared {
+            return Ok(Vec::new());
+        }
+        let members = self
+            .replica_status(specification_id)?
+            .map(|replica| replica.people)
+            .unwrap_or_default();
+        let presence = self.presence_status(specification_id);
+        let reads = self.core.reads()?;
+        let mut people = match &rows.conversation_id {
+            Some(conversation_id) => {
+                crate::conversations::discussion_people(&reads, conversation_id)?
+            }
+            None => Vec::new(),
+        };
+        for member in members {
+            if !member.person.is_self && !people.iter().any(|known| known.id == member.person.id) {
+                people.push(member.person);
+            }
+        }
+        people
+            .into_iter()
+            .map(|person| {
+                let present = presence.as_ref().is_some_and(|presence| {
+                    presence.people.iter().any(|present| {
+                        !present.is_self
+                            && person.pin.as_deref() == Some(present.pin.to_string().as_str())
+                    })
+                });
+                let unavailable = agent_unavailable(
+                    &reads,
+                    rows.conversation_id.as_deref(),
+                    true,
+                    &person,
+                    present,
+                )?;
+                Ok(PersonAgent {
+                    person,
+                    unavailable,
+                })
+            })
+            .collect()
     }
 
     /// The saved provider settings and what is known of every registered provider.

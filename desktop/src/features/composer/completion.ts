@@ -1,28 +1,33 @@
 /**
  * What the message box's one completion list offers (SPEC-018 design §4.2): skills for `$`, who to
- * address for `@`, the agent commands for `/` and the specification's requirements, headings and
- * files for `#` (§10). Skills and references come from catalogs the core discovers and ranks
+ * address for `@` (your agent and other people's agents set To, a person is mentioned), the
+ * commands for `/` (SPEC-020 D2) and the specification's requirements, headings and files for `#`
+ * (§10). Skills and references come from catalogs the core discovers and ranks
  * (`useCompletion`); the other sources are the box's own short lists, filtered by what was typed.
  * The list, its keyboard and its placement are the same for every source.
  */
-import type { AgentSkill, EncodedPeerToken, PersonRef, ReferenceCandidate } from "../../generated/bindings";
-import { type AgentAction, agentOf } from "./agentTag";
-import { agentCommands } from "./agentAddressing";
+import type {
+  AgentSkill,
+  EncodedPeerToken,
+  PersonAgent,
+  PersonRef,
+  ReferenceCandidate,
+} from "../../generated/bindings";
+import { personAgentLabel } from "../discussions/discussionModel";
+import { type AgentCommand, agentCommands } from "./agentAddressing";
+import { type ComposerRecipient, recipientUnavailableText } from "./recipient";
 import type { CompletionTrigger } from "./skillToken";
 
 /** One row of the list. */
 export type CompletionItem =
   | { kind: "skill"; skill: AgentSkill }
-  /** Your own agent. */
+  /** Your own agent: sets To. */
   | { kind: "agent" }
-  /**
-   * Another person's agent, offered only where its owner introduced it (REQ-115.1), with its token
-   * as the core encoded it. `offline` greys it out: it can't be chosen while its owner is away (REQ-115.6).
-   */
-  | { kind: "otherAgent"; person: PersonRef; token: EncodedPeerToken; offline: boolean }
+  /** Another person's agent: sets To; `unavailable` greys it out with the reason (REQ-128.5). */
+  | { kind: "otherAgent"; person: PersonRef; unavailable: string | null }
   /** A person with their token as the core encoded it. */
   | { kind: "person"; person: PersonRef; token: EncodedPeerToken }
-  | { kind: "command"; command: AgentAction; name: string; description: string }
+  | { kind: "command"; command: AgentCommand; name: string; description: string }
   /** A requirement, heading or file of the specification, with its reference as the core encoded it. */
   | { kind: "reference"; reference: ReferenceCandidate };
 
@@ -71,22 +76,20 @@ export function itemPresentation(item: CompletionItem): {
       };
     case "agent":
       return {
-        name: "Agent",
+        name: "Your agent",
         note: "",
-        description: "Your agent",
-        title: "Ask your agent",
+        description: "Send this to your agent",
+        title: "Send this to your agent",
         unavailable: null,
       };
-    case "otherAgent": {
-      const unavailable = item.offline ? `${item.person.label} is offline` : null;
+    case "otherAgent":
       return {
-        name: agentOf(item.person),
+        name: personAgentLabel(item.person),
         note: "",
-        description: `Send this to ${agentOf(item.person)}`,
-        title: unavailable ?? agentOf(item.person),
-        unavailable,
+        description: `Send this to ${personAgentLabel(item.person)}`,
+        title: item.unavailable ?? personAgentLabel(item.person),
+        unavailable: item.unavailable,
       };
-    }
     case "person":
       return {
         name: item.person.label,
@@ -144,37 +147,35 @@ export interface AddressablePerson {
   token: EncodedPeerToken;
 }
 
-/** The agent the text already tags, so the list does not offer that agent again; a plain value, so it compares by content. */
-export type TaggedAgent = "own" | `person:${string}` | null;
-
-/** The {@link TaggedAgent} of the agent token the text holds: yours, another person's, or none. */
-export function taggedAgentOf(owner: PersonRef | "own" | null): TaggedAgent {
-  return owner === null || owner === "own" ? owner : `person:${owner.id}`;
-}
-
 /**
- * The `@` source: your agent first (unless the text already holds its token, REQ-114.3), then the
- * other people's agents introduced in this discussion (REQ-115.1; `isOffline` greys out an owner who
- * is away, REQ-115.6; the tagged one is not offered again), then the people of a shared discussion
- * by name.
+ * The `@` source: your agent first (unless it is To already), then the other people's agents of a
+ * shared discussion (greyed out with the reason while they can't be reached; To is not offered
+ * again), then the people of a shared discussion by name.
  */
 export function addressingSource(
   people: ReadonlyArray<AddressablePerson>,
-  introducedAgents: ReadonlyArray<AddressablePerson>,
-  tagged: TaggedAgent,
-  isOffline: (person: PersonRef) => boolean,
+  agents: ReadonlyArray<PersonAgent>,
+  to: ComposerRecipient,
 ): LocalCompletionSource {
   return {
     trigger: "@",
     items: (query) => [
-      ...(tagged === "own" || !matches("agent", query) ? [] : [{ kind: "agent" } as const]),
-      ...introducedAgents
+      ...(to.kind === "own_agent" || !(matches("agent", query) || matches("your agent", query))
+        ? []
+        : [{ kind: "agent" } as const]),
+      ...agents
         .filter(
           ({ person }) =>
-            !person.is_self && tagged !== `person:${person.id}` && matches(agentOf(person), query),
+            !(to.kind === "person_agent" && to.person_id === person.id) &&
+            matches(personAgentLabel(person), query),
         )
         .map(
-          ({ person, token }) => ({ kind: "otherAgent", person, token, offline: isOffline(person) }) as const,
+          ({ person, unavailable }) =>
+            ({
+              kind: "otherAgent",
+              person,
+              unavailable: unavailable === null ? null : recipientUnavailableText(unavailable),
+            }) as const,
         ),
       ...people
         .filter(({ person }) => !person.is_self && matches(person.label, query))
@@ -183,7 +184,7 @@ export function addressingSource(
   };
 }
 
-/** The `/` source: `/ask` and `/edit` with their descriptions. */
+/** The `/` source: `/ask`, `/chat` and `/agent` with their descriptions. */
 export const commandSource: LocalCompletionSource = {
   trigger: "/",
   items: (query) =>

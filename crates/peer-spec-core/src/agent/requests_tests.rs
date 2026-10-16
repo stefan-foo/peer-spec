@@ -4,9 +4,10 @@
 //! capture without a model, which these checks do not depend on.
 use super::*;
 use crate::agent::output::action_tests::{await_terminal, configure};
-use crate::agent::submission::{SubmitMode, SubmitRequest};
+use crate::agent::submission::SubmitRequest;
 use crate::agent::{AgentRunStatus, RunLease};
 use crate::collaboration::identity::KeyPin;
+use crate::conversations::ComposerRecipient;
 use crate::conversations::shared::{PostedMessage, post_shared_message};
 use crate::conversations::{
     Actor, AgentRequestState, DiscussionAttention, DiscussionFilter, DiscussionScope,
@@ -64,6 +65,7 @@ fn received(
             person: author.clone(),
             recorded_at_ms: 1_700_000_000_000,
             sync: MessageSync::Committed,
+            replies_to: None,
         },
     )
     .unwrap();
@@ -79,7 +81,7 @@ fn reply(
     app: &Workbench,
     conversation_id: &str,
     text: &str,
-    request_for: Option<AgentRequestFor>,
+    to: ComposerRecipient,
 ) -> Result<crate::agent::SubmitReceipt, WorkbenchError> {
     let draft = app.start_reply_draft(conversation_id, &id()).unwrap();
     let draft = app
@@ -90,10 +92,10 @@ fn reply(
         draft_revision: draft.revision,
         submission_id: id(),
         content_digest: crate::files::digest(draft.body.as_bytes()),
-        mode: SubmitMode::Post,
+        to,
+        answer_only: true,
         choice: None,
         refinement_id: None,
-        request_for,
     })
 }
 
@@ -148,26 +150,19 @@ fn a_request_needs_the_owners_introduction_and_runs_nothing_for_its_author() {
     let app = fixture.app();
     let ana = ana(&app);
     let conversation = discussion(&app, &fixture.specification_id);
-    let for_ana = AgentRequestFor {
+    let for_ana = ComposerRecipient::PersonAgent {
         person_id: ana.as_str().to_owned(),
-        action: AddressedAction::Ask,
     };
-    let refused = reply(
-        &app,
-        &conversation,
-        "@Ana's agent, why?",
-        Some(for_ana.clone()),
-    );
+    let refused = reply(&app, &conversation, "@Ana's agent, why?", for_ana.clone());
     assert!(
         matches!(refused, Err(WorkbenchError::InvalidInput(_))),
         "{refused:?}"
     );
-    let own = AgentRequestFor {
+    let own = ComposerRecipient::PersonAgent {
         person_id: crate::people::SELF_PERSON_ID.into(),
-        action: AddressedAction::Ask,
     };
     assert!(matches!(
-        reply(&app, &conversation, "Me", Some(own)),
+        reply(&app, &conversation, "Me", own),
         Err(WorkbenchError::InvalidInput(_))
     ));
 
@@ -189,7 +184,7 @@ fn a_request_needs_the_owners_introduction_and_runs_nothing_for_its_author() {
         ["Ana"]
     );
     let before = runs(&app);
-    let receipt = reply(&app, &conversation, "Why this name?", Some(for_ana)).unwrap();
+    let receipt = reply(&app, &conversation, "Why this name?", for_ana).unwrap();
     assert_eq!(receipt.action, crate::agent::SubmitAction::None);
     assert_eq!(
         runs(&app),
@@ -267,6 +262,41 @@ fn a_request_waits_for_approval_and_approve_starts_the_owners_agent() {
     assert!(
         app.wait_for_agents_to_stop(Duration::from_secs(10))
             .unwrap()
+    );
+}
+
+/// SPEC-020 D6: the run of an approved request ends without an answer (here the configured
+/// executable is missing), so the request reads "unfinished" for everyone instead of cooking on.
+#[test]
+fn an_approved_request_whose_run_failed_becomes_unfinished() {
+    let fixture = ProposalFixture::new();
+    configure(&fixture);
+    let app = fixture.app();
+    let ana = ana(&app);
+    let conversation = discussion(&app, &fixture.specification_id);
+    let own = PersonId::own();
+    let message = received(
+        &app,
+        &conversation,
+        &ana,
+        "Explain the rule",
+        Some((AddressedAction::Ask, &own)),
+    );
+    let AgentRequestReceipt::Acted {
+        action: SubmitAction::TurnStarted { run_id },
+    } = app.approve_agent_request(&message).unwrap()
+    else {
+        panic!("approving starts a turn");
+    };
+    let run = await_terminal(&app, &run_id);
+    assert!(run.status.ended_without_answer(), "{:?}", run.status);
+    assert!(
+        app.wait_for_agents_to_stop(Duration::from_secs(10))
+            .unwrap()
+    );
+    assert_eq!(
+        request_state(&app, &conversation, &message),
+        Some(AgentRequestState::Unfinished)
     );
 }
 
@@ -384,7 +414,7 @@ fn steering_is_refused_without_a_running_turn_and_for_own_messages() {
         app.steer_agent_with_message(&message),
         Err(WorkbenchError::Conflict(_))
     ));
-    let own = reply(&app, &conversation, "My note", None).unwrap();
+    let own = reply(&app, &conversation, "My note", ComposerRecipient::Chat).unwrap();
     assert!(matches!(
         app.steer_agent_with_message(&own.message_id),
         Err(WorkbenchError::Conflict(_))
@@ -579,4 +609,43 @@ fn a_request_that_could_not_start_without_asking_is_not_started_again() {
         app.wait_for_agents_to_stop(Duration::from_secs(10))
             .unwrap()
     );
+}
+
+/// SCN-393: the composer offers "Switch to Chat" for the newest message another person wrote
+/// after your last message to your agent, and no longer once you write to your agent again.
+#[test]
+fn another_persons_message_after_yours_to_your_agent_is_the_switch_offer() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let ana = ana(&app);
+    let own = PersonId::own();
+    let conversation = discussion(&app, &fixture.specification_id);
+    let offer = || {
+        crate::conversations::person_message_after_own_agent_message(
+            &app.core.reads().unwrap(),
+            &conversation,
+        )
+        .unwrap()
+    };
+    received(&app, &conversation, &ana, "Before you asked", None);
+    assert_eq!(offer(), None, "you never wrote to your agent");
+    received(
+        &app,
+        &conversation,
+        &own,
+        "Agent, check it",
+        Some((AddressedAction::Ask, &own)),
+    );
+    assert_eq!(offer(), None);
+    received(&app, &conversation, &ana, "I think so too", None);
+    let newest = received(&app, &conversation, &ana, "And the tests", None);
+    assert_eq!(offer(), Some(newest));
+    received(
+        &app,
+        &conversation,
+        &own,
+        "Agent, again",
+        Some((AddressedAction::Ask, &own)),
+    );
+    assert_eq!(offer(), None);
 }

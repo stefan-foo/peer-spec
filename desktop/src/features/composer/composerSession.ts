@@ -1,20 +1,15 @@
-import { type Addressed, addressEdit, agentTokenOwner, leadWithAgentToken } from "./agentAddressing";
-import { type AgentAction, type AgentTag, modeOfTag, tagOfDraft } from "./agentTag";
+import { type Addressed, addressEdit } from "./agentAddressing";
 import type {
   AgentActionIntent,
   AgentChoice,
-  AgentRequestFor,
   AgentRun,
   ComposerPreferences,
   ComposerState,
   ConversationSnapshot,
-  DiscussionComposerMode,
   DiscussionOwner,
   DiscussionVisibility,
   Draft,
-  EncodedPeerToken,
   FollowUp,
-  FollowUpMode,
   FollowUpReceipt,
   FollowUpRequest,
   InlineChatDefaults,
@@ -22,14 +17,14 @@ import type {
   LocatedSpecReference,
   LocatedSkillMention,
   Message,
-  PeerTokenKind,
-  PersonRef,
-  SubmitMode,
+  PersonAgent,
+  RecipientUnavailable,
   SubmitReceipt,
   SubmitRequest,
 } from "../../generated/bindings";
 import { describeFailure, failureCode } from "../../ipc/host";
 import { canResumeConversation, resumeIntent, steersTurn } from "./composerAdvice";
+import { type ComposerRecipient, ownAgent, sameRecipient } from "./recipient";
 import {
   type Projection,
   joinProjections,
@@ -71,7 +66,6 @@ export interface ComposerApi extends SubmissionApi {
   saveComposerPreferences: (draftId: string, preferences: ComposerPreferences) => Promise<unknown>;
   /** `set_draft_visibility`: who can read the discussion an unposted draft starts. */
   setDraftVisibility: (draftId: string, visibility: DiscussionVisibility) => Promise<Draft>;
-  composerState: (conversationId: string) => Promise<ComposerState>;
   composerStateForDraft: (draftId: string) => Promise<ComposerState>;
   /** The discussion with its turn in progress and newest personal run (`active_run_id`, `latest_run_id`). */
   conversationSnapshot: (conversationId: string) => Promise<ConversationSnapshot>;
@@ -90,7 +84,6 @@ export interface ComposerApi extends SubmissionApi {
   locateSkillMentions: (body: string) => Promise<LocatedSkillMention[]>;
   locatePeerTokens: (body: string) => Promise<LocatedPeerToken[]>;
   locateReferences: (body: string) => Promise<LocatedSpecReference[]>;
-  encodePeerToken: (kind: PeerTokenKind, personId: string) => Promise<EncodedPeerToken>;
   validateSkillMentions: (operationId: string, owner: DiscussionOwner, body: string) => Promise<unknown>;
   refinePrompt: (operationId: string, owner: DiscussionOwner, draft: string) => Promise<string>;
   cancelOperation: (operationId: string) => Promise<unknown>;
@@ -157,25 +150,23 @@ export interface ComposerSnapshot {
   /** The draft as the core last confirmed it; its revision is the save's compare-and-set token. */
   draft: Draft;
   projection: Projection;
-  mode: DiscussionComposerMode;
+  /** Who the next message goes to (the To chip), saved with the discussion's choices (REQ-128.3). */
+  to: ComposerRecipient;
   /**
-   * The Ask / Edit choice a plain draft shows greyed and tagging restores (the tag of `mode` otherwise);
-   * the action of a request for another person's agent.
+   * `/ask`: the next message is answered, never turned into a change (D2). It belongs to that one
+   * message, so it is not saved and a send clears it.
    */
-  untaggedAction: AgentAction;
+  answerOnly: boolean;
   /**
-   * Whose agent the next message is a request for (REQ-115.2); `null` when it is for your own agent or
-   * plain. Such a message is stored and posted as a plain one (`mode` `comment`), so the tag outlives the
-   * stored mode: it stays after sending and leaves with ✕, a deleted token or tagging another agent.
+   * Why the core moved To from another person's agent to your agent (D10, `to_notice`), shown
+   * quietly by the composer until the next action.
    */
-  requestOwner: PersonRef | null;
-  /** Other people whose agents are introduced in the discussion, the only ones that can be tagged (REQ-115.1). */
-  introducedAgents: ReadonlyArray<PersonRef>;
+  toNotice: RecipientUnavailable | null;
   /**
-   * The newest transcript ordinal when the person last sent, removed or toggled the tag; a newer
-   * message of another person dims the tag (`isTagStale`). Not saved.
+   * The other people's agents the core last offered (`agents`), with why one cannot take a
+   * message. They do not depend on the choices, so they stay shown while a changed choice is read.
    */
-  tagAcknowledged: number | null;
+  agents: ReadonlyArray<PersonAgent>;
   /** The discussion’s own model choice; `null` follows the Settings defaults. */
   model: InlineChatDefaults | null;
   /** The core's answer for the choices shown now; `null` while unknown (not yet read, or a choice just changed). */
@@ -210,50 +201,27 @@ export interface ComposerSnapshot {
 
 /** The behavior of one submission, captured at the click so a later change cannot alter what may have reached the core. */
 interface FrozenSubmission {
-  mode: SubmitMode;
-  /** The message waits for the running turn to end as a follow-up of this mode (`queue_follow_up`). */
-  followUp: FollowUpMode | null;
+  to: ComposerRecipient;
+  /** `/ask`: the message asks for an answer; what that means for To is the core's rule. */
+  answerOnly: boolean;
+  /** The message waits for the running turn to end as its follow-up (`queue_follow_up`). */
+  followUp: boolean;
   /** Steer now: the follow-up is handed to the running turn at once. */
   steer: boolean;
   choice: AgentChoice | null;
-  /** The message is a `Post` marked for another person's agent (REQ-115.2). */
-  requestFor: AgentRequestFor | null;
   /** What the core keys a retry on; absent until the first call to the core. */
   identity: { id: string; revision: number; digest: string } | null;
 }
 
-/** What the core submits for a stored mode: a plain message is a Post, Ask an Ask, Edit an Agent request. */
-function submitModeOf(mode: DiscussionComposerMode): SubmitMode {
-  switch (mode) {
-    case "comment":
-      return "Post";
-    case "ask":
-      return "Ask";
-    case "agent":
-      return "Agent";
-  }
-}
-
-/** The follow-up mode of an agent mode; a comment is never a follow-up. */
-function followUpModeOf(mode: DiscussionComposerMode): FollowUpMode | null {
-  switch (mode) {
-    case "comment":
-      return null;
-    case "ask":
-      return "Ask";
-    case "agent":
-      return "Agent";
-  }
-}
-
 function preferencesKey(preferences: ComposerPreferences): string {
+  const { to } = preferences;
   return JSON.stringify([
-    preferences.mode,
+    to.kind,
+    to.kind === "person_agent" ? to.person_id : null,
     preferences.model?.model.provider ?? null,
     preferences.model?.model.model_id ?? null,
     preferences.model?.reasoning_effort ?? null,
     preferences.automatically_apply_edits,
-    preferences.request_action ?? null,
   ]);
 }
 
@@ -286,14 +254,6 @@ export class ComposerSession {
   private refinementOperation: string | null = null;
   /** Counts edits, so a refinement of older text is never applied over newer text. */
   private edits = 0;
-
-  /**
-   * Your agent's token as the core encoded it; `null` until first needed (encoding it creates your
-   * device key, so it is read only once the person starts addressing by `@` or `/`, or a send
-   * leads with it).
-   */
-  private agentToken: EncodedPeerToken | null = null;
-  private agentTokenRead: Promise<void> | null = null;
   private posted: ((receipt: SubmitReceipt) => void) | null = null;
   private repairTitle: string | null = null;
 
@@ -318,11 +278,10 @@ export class ComposerSession {
       loaded: false,
       draft,
       projection: { text: draft.body, mentions: [] },
-      mode: draft.composer_preferences.mode,
-      untaggedAction: "ask",
-      requestOwner: null,
-      introducedAgents: [],
-      tagAcknowledged: null,
+      to: draft.composer_preferences.to,
+      answerOnly: false,
+      toNotice: null,
+      agents: [],
       model: draft.composer_preferences.model,
       state: null,
       stateFailure: null,
@@ -361,8 +320,8 @@ export class ComposerSession {
   readonly getProjection = (): Projection => this.current.projection;
 
   /**
-   * Shows the saved text with its skill mentions, agent and person tokens and `#` references,
-   * which only the core's codecs can find.
+   * Shows the saved text with its skill mentions, person tokens and `#` references, which only the
+   * core's codecs can find.
    */
   async load(): Promise<void> {
     const body = this.current.draft.body;
@@ -381,23 +340,11 @@ export class ComposerSession {
     }
     if (this.current.loaded) return;
     const typed = this.current.projection.text !== body;
-    const projection = typed ? this.current.projection : projectBody(body, located, peers, references);
-    const taggedAgent = agentTokenOwner(projection);
-    const restoresRequest =
-      taggedAgent !== null && taggedAgent !== "own" && this.current.requestOwner === null;
     this.patch({
       loaded: true,
       failure,
       // Text typed before the mentions were located stays as it is.
-      ...(typed ? {} : { projection }),
-      // A saved draft that tags another person's agent keeps the tag (the text holds its token).
-      // and the Edit or Ask it was saved with.
-      ...(restoresRequest
-        ? {
-            requestOwner: taggedAgent,
-            untaggedAction: this.savedPreferences.request_action === "edit" ? "edit" : "ask",
-          }
-        : {}),
+      ...(typed ? {} : { projection: projectBody(body, located, peers, references) }),
     });
     this.requestState();
   }
@@ -419,57 +366,34 @@ export class ComposerSession {
       ...(this.current.saveFailure === null ? {} : { saveFailure: null }),
     });
     this.scheduleSave();
-    // Typed `@agent`, `/ask` and `/edit` and a deleted agent token change the tag (SPEC-018 §4.1).
+    // Typed `/ask`, `/chat`, `/agent` and `@agent` set To and leave the text (SPEC-020 D2).
     const addressed = addressEdit(previous, projection);
     if (addressed.projection !== this.current.projection) this.patch({ projection: addressed.projection });
-    this.applyTag(addressed.tag);
-    if (this.agentToken === null && (projection.text.includes("@") || projection.text.startsWith("/"))) {
-      void this.readAgentToken().then(() => {
-        // What was typed while the token was read (a whole `@agent` or `/edit `) becomes it now.
-        const current = this.current.projection;
-        if (this.agentToken !== null && !this.current.posting) {
-          this.address(() => addressEdit(this.addressed(current), current));
-        }
-      });
-    }
+    this.applyAddressed(addressed);
     return true;
   }
 
-  /** Reads your agent's token from the core once; a failure is shown and the next need tries again. */
-  private readAgentToken(): Promise<void> {
-    this.agentTokenRead ??= this.deps.api.encodePeerToken("agent", "self").then(
-      (token) => {
-        this.agentToken = token;
-      },
-      (error: unknown) => {
-        this.agentTokenRead = null;
-        this.patch({ failure: `Your agent can’t be tagged in the text: ${describeFailure(error)}` });
-      },
-    );
-    return this.agentTokenRead;
-  }
-
-  /** The draft's agent tag: its mode's, or another person's agent held beside it. */
-  get tag(): AgentTag {
-    return tagOfDraft(this.current.mode, this.current.untaggedAction, this.current.requestOwner);
-  }
-
   /**
-   * Applies a change of the text and the tag together (a suggestion chosen, the chip, ✕, Alt+1–3;
-   * see `agentAddressing.ts`). Returns whether it was applied: nothing changes while a message is
-   * being sent or a send is retained.
+   * Applies a change of the text and To together (a suggestion chosen, Alt+1; see
+   * `agentAddressing.ts`). Returns whether it was applied: nothing changes while a message is being
+   * sent or a send is retained.
    */
   address(change: (state: Addressed) => Addressed): boolean {
     if (this.current.posting || this.current.submissionPending) return false;
     const before = this.current.projection;
     const next = change(this.addressed(before));
     if (next.projection !== before) this.replaceProjection(next.projection);
-    this.applyTag(next.tag);
+    this.applyAddressed(next);
     return true;
   }
 
   private addressed(projection: Projection): Addressed {
-    return { projection, tag: this.tag, agentToken: this.agentToken };
+    return { projection, to: this.current.to, answerOnly: this.current.answerOnly };
+  }
+
+  private applyAddressed(addressed: Addressed): void {
+    if (addressed.answerOnly !== this.current.answerOnly) this.patch({ answerOnly: addressed.answerOnly });
+    this.setTo(addressed.to);
   }
 
   /** Shows `projection` in place of the text: an edit that cancels a refinement of older text and is saved. */
@@ -478,20 +402,6 @@ export class ComposerSession {
     this.cancelRunningRefinement();
     this.patch({ projection, refinement: { kind: "idle" } });
     this.scheduleSave();
-  }
-
-  /** Remembers that the tag was confirmed with the transcript at `ordinal`, which clears its dimming. */
-  acknowledgeTag(ordinal: number | null): void {
-    if (ordinal !== this.current.tagAcknowledged) this.patch({ tagAcknowledged: ordinal });
-  }
-
-  private applyTag(tag: AgentTag): void {
-    if (tag.action !== this.current.untaggedAction) this.patch({ untaggedAction: tag.action });
-    const requestOwner = tag.tagged ? (tag.owner ?? null) : null;
-    if (requestOwner?.id !== this.current.requestOwner?.id) this.patch({ requestOwner });
-    // The action of a request for another person's agent is a saved choice.
-    this.scheduleSave();
-    this.setMode(modeOfTag(tag));
   }
 
   /**
@@ -505,14 +415,24 @@ export class ComposerSession {
     this.setProjection(current.text.trim() === "" ? restored : joinProjections(restored, "\n\n", current));
   }
 
-  setMode(mode: DiscussionComposerMode): void {
+  /** Chooses who the next message goes to; the choice is saved with the discussion and stays until changed. */
+  setTo(to: ComposerRecipient): void {
     if (this.current.posting || this.current.submissionPending) return;
-    // Your own agent chosen directly replaces another person's.
-    if (mode !== "comment" && this.current.requestOwner !== null) this.patch({ requestOwner: null });
-    if (mode === this.current.mode) return;
-    this.patch({ mode });
+    if (this.current.toNotice !== null) this.patch({ toNotice: null });
+    if (sameRecipient(to, this.current.to)) return;
+    this.patch({ to, ...(to.kind === "chat" ? { answerOnly: false } : {}) });
     this.scheduleSave();
     this.requestState();
+  }
+
+  /** Turns `/ask` (answer only) on or off for the next message. */
+  setAnswerOnly(answerOnly: boolean): void {
+    if (this.current.posting || this.current.submissionPending) return;
+    this.address((state) => ({
+      ...state,
+      answerOnly,
+      to: answerOnly && state.to.kind === "chat" ? ownAgent : state.to,
+    }));
   }
 
   /**
@@ -530,7 +450,7 @@ export class ComposerSession {
       this.savedPreferences = changed.composer_preferences;
       this.patch({
         draft: changed,
-        mode: changed.composer_preferences.mode,
+        to: changed.composer_preferences.to,
         model: changed.composer_preferences.model,
         failure: null,
       });
@@ -569,7 +489,7 @@ export class ComposerSession {
         error,
       mentions: [],
     });
-    this.setMode("agent");
+    this.setTo(ownAgent);
     this.setModel(model);
     return true;
   }
@@ -580,12 +500,9 @@ export class ComposerSession {
     // The edit approval is not chosen here; the saved value is kept as it is.
     const approval = this.savedPreferences.automatically_apply_edits;
     return {
-      mode: this.current.mode,
+      to: this.current.to,
       model: this.current.model,
       ...(approval === undefined ? {} : { automatically_apply_edits: approval }),
-      // A request for another person's agent is stored as a plain message, so Edit is kept beside the mode.
-      request_action:
-        this.current.requestOwner !== null && this.current.untaggedAction === "edit" ? "edit" : null,
     };
   }
 
@@ -688,7 +605,7 @@ export class ComposerSession {
     const conversationId = this.current.draft.conversation_id;
     try {
       const [state, discussion] = await Promise.all([
-        conversationId === null ? api.composerStateForDraft(this.draftId) : api.composerState(conversationId),
+        api.composerStateForDraft(this.draftId),
         conversationId === null ? Promise.resolve(null) : api.conversationSnapshot(conversationId),
       ]);
       // The newest comment of a person changes only with the discussion's messages.
@@ -708,12 +625,13 @@ export class ComposerSession {
       this.stateChoices = choices;
       this.patch({
         stateFailure: null,
+        agents: state.agents,
         activeRunId: discussion?.active_run_id ?? null,
         latestRunId: discussion?.latest_run_id ?? null,
-        introducedAgents: discussion?.introduced_agents ?? [],
         messageVersion: discussion?.conversation.message_version ?? null,
         latestHuman,
       });
+      this.adoptMovedRecipient(state);
     } catch (error: unknown) {
       this.state = null;
       this.stateChoices = null;
@@ -721,38 +639,35 @@ export class ComposerSession {
     }
   }
 
+  /**
+   * The core answered an empty composer whose saved To is out of reach with your agent (D10): To
+   * moves there, saved like any choice, and the reason shows until the next action. Only an answer
+   * for the saved choices and text counts, so text typed meanwhile keeps To.
+   */
+  private adoptMovedRecipient(state: ComposerState): void {
+    const notice = state.to_notice;
+    if (notice === null || this.current.state !== state || this.hasUnsaved()) return;
+    if (sameRecipient(state.to, this.current.to)) return;
+    this.setTo(state.to);
+    this.patch({ toNotice: notice });
+  }
+
   // --- sending ------------------------------------------------------------------------------
 
   /**
-   * Posts the draft and acts on it as the mode says. The behavior is frozen at the call, the text
-   * is saved first, pinned skill selections are checked, and the submission goes to the core once
-   * under its own identity; a draft that moved on is submitted once more with its current text.
-   * While the discussion's own turn runs, the draft becomes a follow-up of the next turn, which
-   * `steer` hands to the running turn at once ({@link SendKind}). A retained submission is
-   * replayed as it was frozen, whichever kind is asked. `leadWithAgent` first puts your agent's
-   * token at the start of the text unless it holds one. Resolves when the attempt has settled; the
-   * outcome is in the snapshot.
+   * Posts the draft and acts on it as To says (SPEC-020 D2). The behavior is frozen at the call, the
+   * text is saved first, pinned skill selections are checked, and the submission goes to the core
+   * once under its own identity; a draft that moved on is submitted once more with its current
+   * text. While the discussion's own turn runs, a message to your agent becomes a follow-up of the
+   * next turn, which `steer` hands to the running turn at once ({@link SendKind}). A retained
+   * submission is replayed as it was frozen, whichever kind is asked. Resolves when the attempt has
+   * settled; the outcome is in the snapshot.
    */
-  async submit(kind: SendKind = "default", leadWithAgent = false): Promise<void> {
+  async submit(kind: SendKind = "default"): Promise<void> {
     if (this.submitting) return;
     this.submitting = true;
-    // The message that brings your agent into a shared discussion starts with its token (REQ-114.3c);
-    // a retained submission is replayed as it was.
-    if (leadWithAgent && this.frozen === null && !this.current.posting) {
-      if (this.agentToken === null) await this.readAgentToken();
-      if (this.agentToken === null) {
-        // Not sent without the token; the failure to read it is shown.
-        this.submitting = false;
-        return;
-      }
-      const led = leadWithAgentToken(this.current.projection, this.agentToken);
-      if (led !== this.current.projection) {
-        this.edits += 1;
-        this.patch({ projection: led });
-      }
-    }
     this.cancelRunningRefinement();
-    this.patch({ posting: true, failure: null, refinement: { kind: "idle" } });
+    this.patch({ posting: true, failure: null, toNotice: null, refinement: { kind: "idle" } });
     try {
       this.frozen ??= this.freeze(kind);
       await this.save();
@@ -772,18 +687,17 @@ export class ComposerSession {
   }
 
   private freeze(kind: SendKind): FrozenSubmission {
-    const { mode, model } = this.current;
+    const { to, model } = this.current;
     // While the discussion's own turn is in progress the message is its follow-up, handed to it at
     // once when asked to steer; the core submits it now if the turn has just ended.
     const duringTurn = steersTurn(this.current);
-    const { requestOwner, untaggedAction } = this.current;
     return {
-      mode: submitModeOf(mode),
-      requestFor: requestOwner === null ? null : { person_id: requestOwner.id, action: untaggedAction },
-      followUp: duringTurn ? followUpModeOf(mode) : null,
+      to,
+      answerOnly: this.current.answerOnly,
+      followUp: duringTurn,
       steer: duringTurn && kind === "steer",
       choice:
-        mode === "comment" || model === null
+        to.kind !== "own_agent" || model === null
           ? null
           : { model: model.model, reasoning_effort: model.reasoning_effort, integrations: null },
       identity: null,
@@ -815,7 +729,7 @@ export class ComposerSession {
       const identity = frozen.identity ?? {
         id: this.deps.newId(),
         revision: draft.revision,
-        digest: await submissionDigest(draft.body, frozen.mode),
+        digest: await submissionDigest(draft.body, frozen.to, frozen.answerOnly),
       };
       frozen.identity = identity;
       const request: SubmitRequest = {
@@ -823,15 +737,14 @@ export class ComposerSession {
         draft_revision: identity.revision,
         submission_id: identity.id,
         content_digest: identity.digest,
-        mode: frozen.mode,
+        to: frozen.to,
+        answer_only: frozen.answerOnly,
         choice: frozen.choice,
         refinement_id: null,
-        request_for: frozen.requestFor,
       };
-      const outcome =
-        frozen.followUp === null
-          ? await submitOnce(this.deps.api, request)
-          : await this.queueOnce(request, frozen.followUp, frozen.steer);
+      const outcome = frozen.followUp
+        ? await this.queueOnce(request, frozen.steer)
+        : await submitOnce(this.deps.api, request);
       if (outcome.kind === "queued") {
         await this.adoptQueued();
         return;
@@ -881,7 +794,6 @@ export class ComposerSession {
    */
   private async queueOnce(
     request: SubmitRequest,
-    mode: FollowUpMode,
     steer: boolean,
   ): Promise<SubmissionOutcome | { kind: "queued" }> {
     try {
@@ -890,7 +802,7 @@ export class ComposerSession {
         draft_revision: request.draft_revision,
         submission_id: request.submission_id,
         content_digest: request.content_digest,
-        mode,
+        answer_only: request.answer_only,
         choice: request.choice,
         steer,
       });
@@ -919,7 +831,8 @@ export class ComposerSession {
       return;
     }
     this.frozen = null;
-    this.patch({ failure: null });
+    // `/ask` belonged to the message just sent.
+    this.patch({ failure: null, answerOnly: false });
     this.requestState();
   }
 
@@ -972,7 +885,8 @@ export class ComposerSession {
       return;
     }
     this.frozen = null;
-    this.patch({ failure: null });
+    // `/ask` belonged to the message just sent.
+    this.patch({ failure: null, answerOnly: false });
     this.requestState();
     this.deps.posted?.(this.draftId, receipt);
     this.posted?.(receipt);
@@ -1003,9 +917,11 @@ export class ComposerSession {
   // --- Continue conversation: an explicit action on a posted comment ----------------------------------
 
   /**
-   * Asks Codex about the newest posted comment with an empty draft: there is no draft to submit,
-   * so the explicit action goes to the core under its own retained run identity. The comment and
-   * the discussion revision are those displayed now; the core refuses a stale revision.
+   * Play (SPEC-020 D4): your agent responds to what was written since its last turn, with an empty
+   * draft. There is no draft to submit, so the explicit action on the newest posted comment goes to
+   * the core under its own retained run identity; the core sends the agent the messages it has not
+   * seen. The comment and the discussion revision are those displayed now; the core refuses a stale
+   * revision.
    */
   continueConversation(): void {
     const snapshot = this.current;
@@ -1026,7 +942,7 @@ export class ComposerSession {
         conversationId,
         expectedMessageVersion: messageVersion,
         triggerMessageId: latestHuman.id,
-        intent: resumeIntent(snapshot.mode),
+        intent: resumeIntent(snapshot),
         admitting: false,
         mayRetire: false,
         notice: null,

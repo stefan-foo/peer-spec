@@ -5,8 +5,8 @@ import { type PointerMode, type TargetRect, pointerModeChoices } from "./comment
 const barOffset = 32;
 
 /**
- * The small bar over a text selection outside pointer mode (SPEC-015 REQ-090.3): Comment (C),
- * Ask (A) and Edit (E) open the composer on the selection in that mode. The keys work in the
+ * The small bar over a text selection outside pointer mode (SPEC-015 REQ-090.3, SPEC-020 D3): Chat
+ * (C) and Your agent (A) open the composer on the selection to that recipient. The keys work in the
  * document without the bar (the renderer frame posts them as a target). Reference in message puts
  * a `#` reference to the selection in the open discussion's composer (SPEC-018 D19); without an
  * open discussion it is unavailable and its tooltip says why.
@@ -29,8 +29,8 @@ export function SelectionCommentBar({
       aria-label="Discuss the selection"
       style={{ left: Math.max(0, rect.left), top: Math.max(0, rect.top - barOffset) }}
     >
-      {pointerModeChoices.map(({ mode, key, label }) => (
-        <Tooltip key={mode} label={`${label} on the selection`} shortcut={key}>
+      {pointerModeChoices.map(({ mode, key, label, action }) => (
+        <Tooltip key={mode} label={`${action} about the selection`} shortcut={key}>
           {({ ref, describedBy }) => (
             <button
               ref={ref}

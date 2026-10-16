@@ -31,7 +31,7 @@ import { SettingsSection } from "./SettingsSection";
 import "./PromptsSettings.css";
 
 const commentPromptsInfo =
-  "Customize the wording sent with a selected comment. Include {{comment}} exactly once. Optional variables are {{repository_path}} and {{specification_path}}. Unknown or incomplete variables are rejected. Permissions, supporting context and response rules remain application-owned.";
+  "Customize the wording sent with a message to your agent. Include {{comment}} exactly once. Optional variables are {{repository_path}} and {{specification_path}}. Unknown or incomplete variables are rejected. Permissions, supporting context and response rules remain application-owned.";
 
 const refinerInfo =
   "Type $ to select skills. Use {{comment}} to place the draft, or leave it out to append the draft once at the end. Project skills must be available in the discussion being refined. These settings apply to every discussion.";
@@ -187,7 +187,7 @@ export function PromptsSettings(): ReactElement {
     >
       <SettingsSection
         title="Comment prompts"
-        description="The wording behind Ask, Request edit and Steer."
+        description="The wording behind /ask messages, messages to your agent and Steer."
         info={{
           title: "About comment prompts",
           details:

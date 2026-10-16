@@ -6,10 +6,10 @@ import { useReaderControls } from "./ReaderControls";
 import "./reader.css";
 
 /**
- * The pointer mode control (SPEC-015 REQ-090.1, proposal §6.7): the comment icon and three key caps,
- * C, A and E. The active key and the icon turn blue; no mode names show. A key cap enters its mode or,
- * when it is the active one, leaves it; the icon enters Comment or leaves any mode. The state is the
- * reader's (`ReaderControls`); C, A, E and Escape in the document reach the same state.
+ * The pointer mode control (SPEC-015 REQ-090.1, SPEC-020 D3): the comment icon and two key caps, C
+ * (Chat) and A (your agent). The active key and the icon turn blue; no mode names show. A key cap
+ * enters its mode or, when it is the active one, leaves it; the icon enters Chat or leaves any mode.
+ * The state is the reader's (`ReaderControls`); C, A and Escape in the document reach the same state.
  */
 export function PointerModeControl() {
   const { pointerMode, canPoint, setPointerMode } = useReaderControls();
@@ -23,11 +23,11 @@ export function PointerModeControl() {
     <div
       className="pointer-mode-control"
       role="group"
-      aria-label="Point at the text to comment, ask or edit"
+      aria-label="Point at the text to discuss it"
       data-active={active || undefined}
     >
       <Tooltip
-        label={available ? (active ? "Leave pointer mode" : "Comment") : unavailable}
+        label={available ? (active ? "Leave pointer mode" : "Chat") : unavailable}
         shortcut={available ? (active ? "Esc" : "C") : undefined}
       >
         {({ ref, describedBy }) => (
@@ -35,12 +35,12 @@ export function PointerModeControl() {
             ref={ref}
             type="button"
             className="pointer-mode-icon"
-            aria-label={active ? "Leave pointer mode" : "Comment"}
+            aria-label={active ? "Leave pointer mode" : "Chat"}
             aria-describedby={describedBy}
             aria-pressed={active}
             disabled={!available}
             onClick={() => {
-              setPointerMode(active ? null : "comment");
+              setPointerMode(active ? null : "chat");
             }}
           >
             <Icon name="discussion" size={14} />

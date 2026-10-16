@@ -1,0 +1,30 @@
+{
+  "id": "M20",
+  "arm": "new",
+  "baseline": false,
+  "attempts": 1,
+  "exitCode": 0,
+  "ms": 22567,
+  "failed": null,
+  "outputValid": true,
+  "changedFiles": [],
+  "offer": true,
+  "proposal": null,
+  "commands": 3,
+  "usage": {
+    "input_tokens": 123397,
+    "cached_input_tokens": 104960,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 707,
+    "reasoning_output_tokens": 266
+  },
+  "firstRequestInput": 17181,
+  "firstRequestCached": 11008,
+  "requests": 6,
+  "model": "gpt-6-luna",
+  "effort": null,
+  "answer": "Timeouts should count as retryable failures only when the operation is safe to repeat. A timeout can leave the outcome unknown—the server may have completed the request even though the client did not receive a response—so retries for operations with side effects need an idempotency guarantee. The spec should also clarify whether the timeout budget covers each attempt or the whole retry sequence. I couldn’t inspect the current spec copy because the workspace command failed to start, so I haven’t changed it.\n\nI suggest specifying that retries share a total deadline, stop when it expires, and retry timed-out operations only when repeating them is safe. Make this change?",
+  "answerChars": 675,
+  "runDir": "C:\\Users\\example-user\\AppData\\Local\\peerspec-replay\\runs\\M20-new",
+  "threadId": "01a141f5-6a6e-71f1-b9ae-39f6efb44020"
+}

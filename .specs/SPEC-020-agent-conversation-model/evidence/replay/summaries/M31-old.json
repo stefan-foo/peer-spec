@@ -1,0 +1,30 @@
+{
+  "id": "M31",
+  "arm": "old",
+  "baseline": false,
+  "attempts": 1,
+  "exitCode": 0,
+  "ms": 24712,
+  "failed": null,
+  "outputValid": true,
+  "changedFiles": [],
+  "offer": false,
+  "proposal": null,
+  "commands": 3,
+  "usage": {
+    "input_tokens": 70320,
+    "cached_input_tokens": 60416,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 531,
+    "reasoning_output_tokens": 34
+  },
+  "firstRequestInput": 16840,
+  "firstRequestCached": 11008,
+  "requests": 4,
+  "model": "gpt-6-luna",
+  "effort": null,
+  "answer": "The open questions are resolved as follows:\n\n- The tax service will use the shared retry limits defined in `retry.toml`; service-specific limits are out of scope.\n- Retries run before the circuit breaker evaluates the final call result. Each outbound call goes through the retry policy, and only its final success or failure is reported to the circuit breaker.\n\nPlease remove the Open questions section and revise the design overview to state these decisions and summarize the retry flow: `OutboundClient.send` preserves one idempotency key across attempts; `RetryPolicy` classifies failures, applies bounded randomized backoff (respecting `Retry-After`), and stops after four total attempts; the cir",
+  "answerChars": 842,
+  "runDir": "C:\\Users\\example-user\\AppData\\Local\\peerspec-replay\\runs\\M31-old",
+  "threadId": "01a14200-29e0-7d62-8626-65ce66972255"
+}

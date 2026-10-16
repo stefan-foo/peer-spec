@@ -6,6 +6,7 @@ import { ProposalDiffBlock } from "./ProposalDiff";
 import { entryKindLabel, type ReviewEntry, wholeFileBlockId } from "./reviewEntries";
 import { decisionHelp } from "./reviewModel";
 import type { DiscussionReview } from "./reviewStore";
+import { WholeFileText } from "./WholeFileText";
 
 /**
  * One affected file of a suggestion (`InlineProposalFile`): its path and each changed passage as a
@@ -59,12 +60,6 @@ export function SuggestionFile({
   // The core sends a rename's added half with the old file's bytes unchanged (REQ-104.7).
   const text =
     entry.kind === "Deleted" ? file.before_source : entry.kind === "Modified" ? null : file.after_source;
-  const textLabel =
-    entry.kind === "Added"
-      ? `New text of ${entry.path}`
-      : entry.kind === "Deleted"
-        ? `Removed text of ${entry.path}`
-        : `Unchanged text of ${entry.path}`;
   return (
     <div className="proposal-file">
       <p className="proposal-file-path">
@@ -84,16 +79,8 @@ export function SuggestionFile({
           </div>
         ))}
       {entry.kind === "Renamed" && <p className="proposal-caption">Content unchanged</p>}
-      {text !== null && (
-        <pre
-          className="proposal-source proposal-whole-file"
-          data-change={entry.kind}
-          tabIndex={0}
-          aria-label={textLabel}
-          style={fontSize === undefined ? undefined : { fontSize }}
-        >
-          {text}
-        </pre>
+      {entry.kind !== "Modified" && text !== null && (
+        <WholeFileText change={entry.kind} path={entry.path} source={text} fontSize={fontSize} />
       )}
       {wholeFileId !== null && accept(wholeFileId)}
     </div>

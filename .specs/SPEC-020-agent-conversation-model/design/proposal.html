@@ -1,0 +1,552 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body>
+<title>Agent interaction packages</title>
+<style>
+/* Layout: summary, option verdicts, then one section per package, each with prose beside live-looking Peer Spec panels. */
+/* Tokens mirror desktop/src/theme/tokens.css so the mockups read as the real app. */
+:root{
+  --paper:#ffffff; --chrome:#f5f6f8; --raised:#ffffff; --hover:rgba(20,30,50,.05); --selected:rgba(20,30,50,.12);
+  --line:#e2e4e9; --text:#1c1e22; --text-2:#565b64; --text-3:#656a74;
+  --accent:#0b62d6; --accent-on:#ffffff; --accent-soft:#e6effc; --attention:#a55a00; --attention-soft:#fbf0dc;
+  --alex:#0b62d6; --anna:#0b7a6b; --person-on:#ffffff; --anna-soft:#e1f2ef; --good:#17663a; --good-soft:#e4f3ea;
+  --bad:#9e403d; --bad-soft:#f8e8e7; --code:#eef0f3; --shadow:0 8px 24px rgba(20,30,50,.14);
+  --font:"Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,sans-serif;
+  --mono:ui-monospace,"Cascadia Mono",Consolas,monospace;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --paper:#1b1c1f; --chrome:#222327; --raised:#2b2d32; --hover:rgba(255,255,255,.06); --selected:rgba(255,255,255,.09);
+  --line:#33353b; --text:#e7e8eb; --text-2:#a9adb5; --text-3:#979ca5; --accent:#4a9bff; --accent-on:#08162b;
+  --accent-soft:#1f3350; --attention:#f0a845; --attention-soft:#3a2f1a; --alex:#4a9bff; --anna:#4cc7a2; --person-on:#101114;
+  --anna-soft:#1c3a33; --good:#86dca8; --good-soft:#1b3326; --bad:#e0918c; --bad-soft:#3b2524; --code:#2a2c31; --shadow:0 8px 24px rgba(0,0,0,.5); color-scheme:dark}}
+:root[data-theme="dark"]{
+  --paper:#1b1c1f; --chrome:#222327; --raised:#2b2d32; --hover:rgba(255,255,255,.06); --selected:rgba(255,255,255,.09);
+  --line:#33353b; --text:#e7e8eb; --text-2:#a9adb5; --text-3:#979ca5; --accent:#4a9bff; --accent-on:#08162b;
+  --accent-soft:#1f3350; --attention:#f0a845; --attention-soft:#3a2f1a; --alex:#4a9bff; --anna:#4cc7a2; --person-on:#101114;
+  --anna-soft:#1c3a33; --good:#86dca8; --good-soft:#1b3326; --bad:#e0918c; --bad-soft:#3b2524; --code:#2a2c31; --shadow:0 8px 24px rgba(0,0,0,.5); color-scheme:dark}
+
+*{box-sizing:border-box}
+body{background:var(--chrome);color:var(--text);font-family:var(--font);font-size:15px;line-height:1.55;padding-inline:16px;padding-block:0 90px}
+.wrap{max-width:1120px;margin:0 auto}
+header.top{padding-block:40px 8px}
+h1{font-size:30px;line-height:1.2;margin:0 0 10px;letter-spacing:-.01em;text-wrap:balance}
+h2{font-size:22px;line-height:1.3;margin:0 0 6px;text-wrap:balance}
+h3{font-size:15px;margin:22px 0 6px}
+p{margin:0 0 12px;max-width:70ch}
+.lede{font-size:17px;color:var(--text-2);max-width:66ch}
+nav.toc{position:sticky;top:0;z-index:5;background:var(--chrome);border-bottom:1px solid var(--line);margin-inline:-16px;padding:8px 16px;display:flex;gap:4px;flex-wrap:wrap}
+nav.toc a{color:var(--text-2);text-decoration:none;padding:4px 10px;border-radius:6px;font-size:13px}
+nav.toc a:hover{background:var(--hover);color:var(--text)}
+section{padding-block:36px 8px;border-top:1px solid var(--line);margin-top:28px}
+.eyebrow{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--text-3);margin-bottom:6px;font-weight:600}
+.cols{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);gap:28px;align-items:start}
+@media(max-width:860px){.cols{grid-template-columns:minmax(0,1fr)}}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(310px,1fr));gap:20px;align-items:start}
+.cell .label{font-size:12.5px;font-weight:600;color:var(--text-2);margin:0 0 6px}
+.cell .cap{font-size:12px;color:var(--text-3);margin:6px 2px 0}
+code,.k{font-family:var(--mono);font-size:.88em;background:var(--code);padding:1px 5px;border-radius:4px}
+.k{border:1px solid var(--line);border-bottom-width:2px}
+a{color:var(--accent)}
+ul.plain{margin:0 0 12px;padding-left:18px;max-width:70ch}
+ul.plain li{margin-bottom:5px}
+.tablewrap{overflow-x:auto;border:1px solid var(--line);border-radius:8px;background:var(--paper)}
+table{border-collapse:collapse;width:100%;min-width:760px;font-size:13.5px}
+th,td{text-align:left;vertical-align:top;padding:9px 12px;border-bottom:1px solid var(--line)}
+th{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--text-3);background:var(--chrome)}
+tr:last-child td{border-bottom:0}
+td:first-child{font-weight:600;white-space:nowrap}
+.v{display:inline-block;font-size:11.5px;font-weight:600;padding:1px 8px;border-radius:99px;border:1px solid var(--line);white-space:nowrap}
+.v.adopt{color:var(--good);background:var(--good-soft);border-color:transparent}
+.v.keep{color:var(--accent);background:var(--accent-soft);border-color:transparent}
+.v.later{color:var(--attention);background:var(--attention-soft);border-color:transparent}
+.v.drop{color:var(--bad);background:var(--bad-soft);border-color:transparent}
+.sum{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px;margin:18px 0}
+.sum a{display:block;text-decoration:none;color:inherit;background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:12px 14px}
+.sum a:hover{border-color:var(--accent)}
+.sum b{display:block;font-size:14.5px}
+.sum span{font-size:13px;color:var(--text-2)}
+.sum .rank{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--text-3);margin-bottom:2px}
+.rule{background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:11px 14px;margin:8px 0;max-width:72ch}
+.rule b{display:block;margin-bottom:1px}
+.facts{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:13.5px;margin:10px 0 16px}
+.facts dt{font-weight:600;color:var(--text-2)}
+.facts dd{margin:0}
+.q{background:var(--attention-soft);border:1px solid color-mix(in srgb,var(--attention) 35%,var(--line));border-radius:8px;padding:11px 14px;margin:8px 0;max-width:76ch}
+.q b{display:block}
+.note{border:1px solid var(--line);border-left:3px solid var(--attention);background:var(--paper);border-radius:6px;padding:10px 14px;max-width:76ch;font-size:13.5px;margin:12px 0}
+:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+
+/* ---------- Mock app panel ---------- */
+.pn{width:100%;max-width:410px;background:var(--paper);border:1px solid var(--line);border-radius:8px;overflow:hidden;font-size:13px;line-height:1.45;display:flex;flex-direction:column;box-shadow:0 1px 2px rgba(20,30,50,.05);position:relative}
+.pn-head{display:flex;align-items:center;gap:8px;padding:8px 10px;border-bottom:1px solid var(--line);min-height:40px}
+.pn-head .t{font-weight:600;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pn-head .btn{font-size:12px;padding:2px 8px;border:1px solid var(--line);border-radius:6px;background:var(--raised)}
+.badge{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:600;padding:1px 7px;border-radius:99px;border:1px solid var(--line);color:var(--text-2);white-space:nowrap}
+.badge.s{color:var(--alex);background:var(--accent-soft);border-color:transparent}
+.badge svg{width:10px;height:10px;fill:currentColor}
+.who{display:flex;align-items:center}
+.who>*{margin-left:-5px;border:2px solid var(--paper)}
+.who>*:first-child{margin-left:0}
+.av{width:22px;height:22px;border-radius:50%;display:inline-grid;place-items:center;font-size:10.5px;font-weight:700;color:var(--person-on);flex:none;position:relative}
+.av.s{background:var(--alex)} .av.a{background:var(--anna)}
+.ag{width:22px;height:22px;border-radius:6px;display:inline-grid;place-items:center;flex:none;color:var(--person-on);position:relative;font-size:10.5px;font-weight:700}
+.ag svg{width:12px;height:12px;fill:currentColor}
+.ag.s{background:var(--alex)} .ag.a{background:var(--anna)}
+.ag.sm{width:16px;height:16px;border-radius:4px;font-size:9px}
+.dot{position:absolute;right:-3px;bottom:-3px;width:8px;height:8px;border-radius:50%;background:var(--good);border:2px solid var(--paper)}
+.scroll{padding:10px 10px 8px;display:flex;flex-direction:column;gap:10px;min-height:0}
+.row{display:flex;gap:7px;align-items:flex-end;max-width:100%}
+.row.me{justify-content:flex-end}
+.col{display:flex;flex-direction:column;gap:2px;min-width:0;max-width:86%}
+.row.me .col{align-items:flex-end}
+.name{font-size:11.5px;font-weight:600;color:var(--text-2);display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.bub{padding:7px 10px;border-radius:9px;background:var(--chrome);overflow-wrap:anywhere}
+.row.me .bub{background:var(--accent-soft)}
+.route{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:500;color:var(--text-3);line-height:1.2;white-space:nowrap}
+.route svg{width:10px;height:10px;fill:currentColor}
+.route.mine{color:var(--alex)} .route.hers{color:var(--anna)}
+.agmsg{display:flex;gap:8px;padding-inline:2px}
+.agmsg .body{min-width:0;flex:1;display:flex;flex-direction:column;gap:3px}
+.agmsg .name b{color:var(--text)} .agmsg .meta{color:var(--text-3);font-weight:400;margin-left:auto}
+.reply{font-size:11.5px;color:var(--text-3);display:flex;gap:4px;align-items:center}
+.reply:before{content:"";width:9px;height:9px;border-left:1.5px solid var(--line);border-bottom:1.5px solid var(--line);border-radius:0 0 0 4px;margin-right:1px;transform:translateY(-3px)}
+.files{border:1px solid var(--line);border-radius:6px;overflow:hidden;font-size:12px}
+.files .f{display:flex;gap:6px;align-items:center;padding:4px 8px;border-bottom:1px solid var(--line)}
+.files .f:last-child{border-bottom:0}
+.files .f .ch{width:10px;color:var(--text-3)}
+.files .f code{background:none;padding:0}
+.files .st{margin-left:auto;font-family:var(--mono);font-size:11px;white-space:nowrap}
+.files .st .p{color:var(--good)} .files .st .m{color:var(--bad)}
+.diff.scr{max-height:92px;overflow:auto;border:0;border-bottom:1px solid var(--line);border-radius:0}
+.diff .h{color:var(--text-3);background:var(--chrome)}
+.rvgrid{display:grid;grid-template-columns:minmax(130px,200px) minmax(0,1fr);min-height:210px}
+.rvgrid .files{border:0;border-right:1px solid var(--line);border-radius:0}
+.rvgrid .files .f{padding:7px 10px}
+.rvgrid .files .f.sel{background:var(--hover)}
+.rvgrid .diff{border:0;border-radius:0;max-height:210px;overflow:auto}
+.files.rvlist{border:0;border-radius:0}
+.rvlist .f{padding:8px 10px}
+.rvlist .diff{max-height:220px;overflow:auto;border:0;border-bottom:1px solid var(--line);border-radius:0}
+.cook{font-size:12px;color:var(--text-3)}
+.steps{border-left:1px solid var(--line);padding-left:8px;margin:2px 0 4px 1px;font-size:11.5px;color:var(--text-3);display:flex;flex-direction:column;gap:2px}
+.steps b{display:inline-block;width:58px;font-weight:400}
+.steps .new{color:var(--text)}
+.card{border:1px solid var(--line);border-radius:8px;background:var(--paper);overflow:hidden}
+.card .h{display:flex;gap:6px;align-items:center;padding:6px 9px;background:var(--chrome);border-bottom:1px solid var(--line);font-size:11.5px;font-weight:600;color:var(--text-2)}
+.card .b{padding:8px 9px;display:flex;flex-direction:column;gap:6px}
+.card.good .h{background:var(--good-soft);color:var(--good)}
+.card.warn{border-color:var(--attention)} .card.warn .h{background:var(--attention-soft);color:var(--attention)}
+.card.bad .h{background:var(--bad-soft);color:var(--bad)}
+.card .acts{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.state{font-size:12px;color:var(--text-2);display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.pill{font-size:11px;padding:1px 7px;border-radius:99px;border:1px solid var(--line);color:var(--text-2);margin-left:auto;white-space:nowrap}
+.pill.in{margin-left:0}
+.btn2{font:inherit;font-size:12px;padding:3px 10px;border-radius:6px;border:1px solid var(--line);background:var(--raised);color:var(--text);cursor:default;white-space:nowrap}
+.btn2.pri{background:var(--accent);border-color:var(--accent);color:var(--accent-on)}
+.btn2.quiet{border-color:transparent;background:transparent;color:var(--text-2)}
+.diff{font-family:var(--mono);font-size:11.5px;line-height:1.5;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.diff div{padding:0 8px;white-space:pre-wrap;overflow-wrap:anywhere}
+.diff .a{background:var(--good-soft);color:var(--good)} .diff .d{background:var(--bad-soft);color:var(--bad)}
+.ba{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.ba figure{margin:0}
+.ba figcaption{font-size:11px;font-weight:600;color:var(--text-3);margin-bottom:3px}
+.wf{height:92px;border:1px solid var(--line);border-radius:6px;background:var(--paper);padding:6px;display:flex;flex-direction:column;gap:5px;overflow:hidden}
+.wf i{display:block;border-radius:3px;background:var(--selected)}
+.wf .nav{height:10px;background:var(--text-3);opacity:.55}
+.wf .hero{height:28px;background:var(--selected)}
+.wf .cta{height:12px;width:44px;background:var(--text-3);opacity:.55}
+.wf .line{height:5px;width:80%}
+.wf.after .nav{background:var(--accent);opacity:1}
+.wf.after .hero{height:34px;background:var(--accent-soft)}
+.wf.after .cta{background:var(--accent);opacity:1;width:60px;height:14px}
+.spin{width:12px;height:12px;border-radius:50%;border:2px solid var(--line);border-top-color:var(--attention);animation:spin 1s linear infinite;flex:none}
+@keyframes spin{to{transform:rotate(360deg)}}
+.hintchip{font-size:11.5px;color:var(--text-2);display:flex;align-items:center;gap:6px;background:var(--chrome);border:1px solid var(--line);border-radius:6px;padding:3px 4px 3px 8px}
+.hintchip u{color:var(--accent);text-decoration:none;padding:1px 4px}
+.sep{font-size:11px;color:var(--text-3);align-self:center}
+/* composer */
+.cmp{border-top:1px solid var(--line);padding:8px 10px 10px;display:flex;flex-direction:column;gap:6px;background:var(--paper)}
+.cmp .box{border:1px solid var(--line);border-radius:8px;padding:7px 9px;min-height:46px;background:var(--paper)}
+.cmp .box .ph{color:var(--text-3)}
+.keys{display:flex;gap:4px 12px;flex-wrap:wrap;margin-top:7px;font-size:11px;color:var(--text-3)}
+.keys kbd{font-family:var(--mono);font-size:10.5px;border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;padding:0 4px;color:var(--text-2);background:var(--chrome)}
+.cmp.to-s .box{border-color:color-mix(in srgb,var(--alex) 55%,var(--line))}
+.cmp.to-a .box{border-color:color-mix(in srgb,var(--anna) 60%,var(--line))}
+.bar{display:flex;align-items:center;gap:6px;min-height:26px;flex-wrap:wrap}
+.to{display:inline-flex;align-items:center;gap:5px;font:inherit;font-size:12px;padding:2px 8px 2px 6px;border:1px solid var(--line);border-radius:6px;background:var(--raised);color:var(--text);height:24px;white-space:nowrap}
+.to .ag,.to .av{width:16px;height:16px;border-radius:4px;font-size:9px}.to .av{border-radius:50%}
+.to .chev{width:8px;height:8px;fill:none;stroke:var(--text-3);stroke-width:1.6}
+.to .sub{color:var(--text-3)}
+.to.s{background:var(--accent-soft);border-color:color-mix(in srgb,var(--alex) 40%,var(--line))}
+.to.a{background:var(--anna-soft);border-color:color-mix(in srgb,var(--anna) 45%,var(--line))}
+.to.dim{border-style:dashed;opacity:.8}
+.model{font-size:12px;color:var(--text-3);padding:2px 4px}
+.sp{flex:1}
+.send{width:26px;height:26px;border-radius:6px;background:var(--accent);color:var(--accent-on);display:grid;place-items:center;flex:none}
+.send svg{width:13px;height:13px;fill:currentColor}
+.send.s{background:var(--alex)} .send.a{background:var(--anna)}
+.menu{background:var(--raised);border:1px solid var(--line);border-radius:8px;box-shadow:var(--shadow);padding:4px;width:290px;max-width:100%;font-size:12.5px}
+.menu .grp{font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--text-3);padding:6px 8px 3px}
+.mi{display:flex;gap:8px;align-items:flex-start;padding:5px 8px;border-radius:6px}
+.mi.sel{background:var(--hover)}
+.mi .tick{width:12px;flex:none;font-weight:700;color:var(--accent);visibility:hidden}.mi.sel .tick{visibility:visible}
+.mi .tx b{font-weight:600;display:block}.mi .tx span{color:var(--text-3);font-size:11.5px;display:block}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:7px;overflow:hidden;font-size:12.5px;background:var(--paper)}
+.seg span{padding:5px 12px}.seg .on{background:var(--accent-soft);color:var(--accent);font-weight:600}
+.pop{background:var(--raised);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow);padding:12px;width:290px;max-width:100%;font-size:12.5px;display:flex;flex-direction:column;gap:9px}
+.pop h4{margin:0;font-size:13px}
+.pop .opt{border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+.pop .opt.on{border-color:var(--accent);background:var(--accent-soft)}
+.pop .opt b{display:block}.pop .opt span{color:var(--text-2);font-size:12px}
+.list .li{padding:7px 10px;border-bottom:1px solid var(--line);display:flex;gap:8px;align-items:flex-start;font-size:12.5px}
+.list .li:last-child{border-bottom:0}
+.list .li .tx{flex:1;min-width:0}.list .li .tx span{display:block;color:var(--text-3);font-size:11.5px}
+</style>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="spark" viewBox="0 0 16 16"><path d="M8 0c.5 3.9 1.1 4.5 5 5-3.9.5-4.5 1.1-5 5-.5-3.9-1.1-4.5-5-5 3.9-.5 4.5-1.1 5-5zM13 9.5c.3 2 .6 2.3 2.5 2.5-1.9.3-2.2.6-2.5 2.5-.3-1.9-.6-2.2-2.5-2.5 1.9-.2 2.2-.5 2.5-2.5z"/></symbol>
+  <symbol id="send" viewBox="0 0 16 16"><path d="M8 13V3M3.5 7.5L8 3l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="play" viewBox="0 0 16 16"><path d="M5 3l8 5-8 5z"/></symbol>
+  <symbol id="chev" viewBox="0 0 8 8"><path d="M1 2.5l3 3 3-3"/></symbol>
+</svg>
+
+<div class="wrap">
+<header class="top">
+  <div class="eyebrow">Peer Spec · agent interaction</div>
+  <h1>Three ways to consolidate how people and agents work together</h1>
+  <p class="lede">I gave Fable the product, the current behaviour, your reasoning and every option we discussed. It judged each option, challenged some of your assumptions and picked three complete packages. Below: all verdicts, then each package rendered for one person alone and for a shared specification.</p>
+  <div class="sum">
+    <a href="#p1"><div class="rank">Ship first</div><b>1 · One composer</b><span>A To chip, no Ask or Edit, edits merge at apply time, review only when risky.</span></a>
+    <a href="#p2"><div class="rank">Second</div><b>2 · Agent threads</b><span>A discussion is either with your agent or with people. No chip.</span></a>
+    <a href="#p3"><div class="rank">Later, for design documents</div><b>3 · Chat plus change requests</b><span>Agents answer in chat. Edits are separate request cards in a queue.</span></a>
+  </div>
+</header>
+<nav class="toc" aria-label="Sections"><a href="#verdicts">Option verdicts</a><a href="#wrong">Where I'd push back</a><a href="#p1">Package 1</a><a href="#p2">Package 2</a><a href="#p3">Package 3</a><a href="#decide">Decide</a></nav>
+
+<!-- VERDICTS -->
+<section id="verdicts">
+  <div class="eyebrow">Every option, judged</div>
+  <h2>What Fable adopts, keeps, postpones and drops</h2>
+  <div class="tablewrap" role="region" aria-label="Option verdicts" tabindex="0">
+  <table>
+    <thead><tr><th>Option</th><th>Verdict</th><th>Reason and hidden cost</th></tr></thead>
+    <tbody>
+      <tr><td>A1 Status quo: tag, Ask/Edit, slash, @agent</td><td><span class="v drop">Drop</span></td><td>Six ways to say one thing. Labels are ambiguous for readers.</td></tr>
+      <tr><td>A2 One To selector, sticky, reader-relative labels</td><td><span class="v adopt">Adopt</span></td><td>Covers alone and shared. Makes cost explicit: only a message to an agent runs a model. Risk: a stale sticky choice sends a chat remark to the agent, so keep a cue.</td></tr>
+      <tr><td>A3 Agent decides when a message is for it</td><td><span class="v later">Later, opt-in</span></td><td>Every shared message needs a model pass to decide, so cost per reply, surprise edits, and misses you cannot see. Wrong for a tool that spends your Codex window.</td></tr>
+      <tr><td>A4 Discussion is "people" or "agent"</td><td><span class="v keep">Fold in</span></td><td>Already the solo model. As a hard wall it creates thread sprawl when people and agents mix on one passage. Use it only as the default for To. Package 2 tests it as the main model.</td></tr>
+      <tr><td>A5 Assignment / change request cards</td><td><span class="v later">Later</span></td><td>Right for long edits, design documents and accountability among five people. Wrong as the main loop: two surfaces, slower solo.</td></tr>
+      <tr><td>A6 Private side channel to your agent</td><td><span class="v later">Later</span></td><td>Adds a visibility choice to every message. Wait until people ask.</td></tr>
+      <tr><td>M1 Explicit Ask and Edit</td><td><span class="v drop">Drop as a mode</span></td><td>Keep <code>/ask</code> as an "answer only" override. Proposal plus Revert protects better than a mode switch.</td></tr>
+      <tr><td>M2 Agent deduces; imperatives go straight to a proposal</td><td><span class="v adopt">Adopt</span></td><td>Hidden cost: you only know a run is an edit when it ends, so it cannot be queued beforehand. Concurrency must be handled when the change is applied.</td></tr>
+      <tr><td>M3 Agent only answers, then "Apply"</td><td><span class="v drop">Drop</span></td><td>Two round trips per edit, and you auto-approve anyway.</td></tr>
+      <tr><td>M4 Always-agent with permission gates</td><td><span class="v adopt">In spirit</span></td><td>It is M2 plus risk-based review.</td></tr>
+      <tr><td>E1 Isolated copies, all-or-nothing staleness refusal</td><td><span class="v keep">Keep copies, drop refusal</span></td><td>The refusal punishes the slowest agent and burns reruns on your Codex window.</td></tr>
+      <tr><td>E2 One sequential edit queue</td><td><span class="v drop">Drop as default</span></td><td>Incompatible with M2. Long edits starve others. "3rd in line" is the wrong feeling for a two-file spec. Still used by Package 3.</td></tr>
+      <tr><td>E3 One shared session</td><td><span class="v drop">Drop</span></td><td>Couples credentials and models. One turn blocks everyone. Breaks "my own agent".</td></tr>
+      <tr><td>E4 Agents patch the real file live</td><td><span class="v drop">Drop</span></td><td>Breaks the rule that canonical files change only through an accepted proposal, loses evidence, agents read each other's half-finished work.</td></tr>
+      <tr><td>E5 Private copies, 3-way merge, conflicts shown to people</td><td><span class="v adopt">Adopt</span></td><td>Markdown merges well by hunk. Risk: two agents "fix the intro" in different places and both merge. The card must say "also changed by Anna's agent".</td></tr>
+      <tr><td>R1 Review every change</td><td><span class="v drop">Drop as default</span></td><td>Keep the card, remove the click.</td></tr>
+      <tr><td>R2 Auto-accept with history and Revert</td><td><span class="v keep">Keep</span></td><td>The safety net the rest depends on.</td></tr>
+      <tr><td>R3 Remove review completely</td><td><span class="v drop">Drop</span></td><td>You lose the "what did it do" moment, not just the gate.</td></tr>
+      <tr><td>R4 Review by risk</td><td><span class="v adopt">Adopt</span></td><td>Named thresholds, not a score: removes more than N lines, deletes or renames a file, touches a design document.</td></tr>
+      <tr><td>R5 Someone else's edits need the owner or host</td><td><span class="v keep">Keep</span></td><td>Already how guest edits reach the host. Invisible when auto-accept is on.</td></tr>
+      <tr><td>P1 Ask the owner each time</td><td><span class="v keep">Default</span></td><td>Deny by default for someone else's credits.</td></tr>
+      <tr><td>P2 Allow without asking</td><td><span class="v keep">Per person</span></td><td>Already exists.</td></tr>
+      <tr><td>P3 "Always allow Anna" on the card</td><td><span class="v adopt">Adopt</span></td><td>Removes the trip to settings.</td></tr>
+      <tr><td>P4 Request card inline at the question</td><td><span class="v adopt">Adopt</span></td><td>Fixes the strip above the composer.</td></tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section id="wrong">
+  <div class="eyebrow">Where Fable pushes back on your assumptions</div>
+  <h2>Five claims to test before you rely on them</h2>
+  <div class="rule"><b>"I'll always approve, so review can go."</b>The card is a gate and a receipt. Remove the gate, keep the receipt. Test: two weeks on auto-accept, count reverts and "Show in document" clicks within a minute of a change. Late reverts mean the receipt needs to be louder.</div>
+  <div class="rule"><b>"Concurrent edits are probably fine."</b>Not with today's all-or-nothing refusal: on a two-file spec the slowest agent is refused repeatedly and reruns on your Codex window. Test: count refusals and reruns in run evidence during one three-person session.</div>
+  <div class="rule"><b>"A conflict between agents signals something is wrong."</b>Only overlapping conflicts do. Two agents rewriting different parts of one section merge cleanly into a worse document than either alone. The card must name "also changed by" even when the merge succeeds.</div>
+  <div class="rule"><b>"Let the agent deduce Ask versus Edit."</b>Mostly right. A wrongly answered question costs nothing, a wrong edit on an auto-accepted shared spec costs a revert someone may have built on. Safe only together with the held tier and Revert. Test: take 50 past messages, strip the tag, have a model classify them, and ship if disagreement is under 10%.</div>
+  <div class="rule"><b>"Agents patch only what they need."</b>True for small asks. "Restructure this spec" rewrites the file. Merge is necessary but not sufficient. You expect many changes to be close to half-document rewrites, and that changes the design: overlaps will be common, not rare, so the conflict path matters (rerun on the latest version is probably the main one); a line-count threshold would hold almost everything, so the held tier should use the share of the document that changed; and a card cannot show the first few lines, it must list the files with their counts, expand to a scrollable diff, and offer to show the change in the document. Panel 1c is drawn that way.</div>
+  <div class="note"><b>My own caveat.</b> This is one model's analysis, not user testing. Dropping the all-or-nothing refusal and merging at apply time changes documented collaboration behaviour (<code>docs/features/collaboration.md</code>, "Agent edits") and a core contract. I would not start it without your explicit approval of that change.</div>
+</section>
+
+<!-- PACKAGE 1 -->
+<section id="p1">
+  <div class="eyebrow">Package 1 · ship first</div>
+  <h2>One composer</h2>
+  <div class="cols">
+    <div>
+      <p>The composer has one To chip and a text field. There is no Ask or Edit control, no tag with a cross and no Alt+1/2/3. The agent works out whether a message is a question or an instruction.</p>
+      <dl class="facts">
+        <dt>Talk to people</dt><dd>To is Chat. A plain message to the other people, no agent runs. When you are alone, Chat reads "Note".</dd>
+        <dt>Ask your agent</dt><dd>Pick Your agent once, or type <code>@agent</code>. It sticks per person per discussion until you change it.</dd>
+        <dt>Get an edit</dt><dd>Say it: "Add a rule that retries stop." An instruction goes straight to a change. A question whose answer implies a change ends with a "Make this change?" button.</dd>
+        <dt>Call without a message</dt><dd>With your agent as To and an empty field, Send turns into Play (the app's "Continue conversation"). Your agent reads what was written since and responds. Panel 1b shows it, with Anna's new message waiting.</dd>
+        <dt>Answer only</dt><dd><code>/ask</code> means answer only, never propose. <code>/chat</code> and <code>/agent</code> set the To chip and disappear from the text, as <code>/ask</code> and <code>/edit</code> do today. <code>/edit</code> goes away.</dd>
+        <dt>Another person's agent</dt><dd>Always listed in To once that person is present. The first message shows an inline card under it. Their side shows Approve, Decline and Always allow.</dd>
+        <dt>Defaults</dt><dd>Private discussion starts on Your agent. Shared starts on Chat. Home and project composers always go to your agent and show no chip.</dd>
+        <dt>Edits at once</dt><dd>Every run works on a private copy. Asks stay parallel. When a run ends with changes, they are merged with the current version. Touching different places: applied as one change. Overlapping: nothing applied and a conflict card for both people. Never partial.</dd>
+        <dt>Review</dt><dd>With auto-accept on you get a receipt card with Revert. Some changes are held for review even then: a large share of a document changed (for example a quarter of its lines), a file deleted or renamed, any design document. Because many changes are near rewrites, cards list each changed file with its counts and expand to a scrollable diff. The document does not show a pending change; it shows it only while you review. Once an applied change has been followed by more chat, its card collapses to one line (panel 1a) and expands on click. Design documents show before and after.</dd>
+        <dt>Main risk</dt><dd>A wrong guess about intent on an auto-accepted shared spec. Reduced by the held tier and Revert.</dd>
+        <dt>Effort</dt><dd>Medium. Composer rewrite, labels, merge in the core replacing the refusal rule, held tier, before and after renderer. The "Agent mode" setting disappears.</dd>
+      </dl>
+    </div>
+    <div>
+      <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(300px,1fr))">
+        <div class="cell"><div class="label">1a · Alone on the spec</div><div class="pn" id="p1a"></div><div class="cap">No avatars, no people. The chip offers Your agent and Note. The second message needs no tag.</div></div>
+        <div class="cell"><div class="label">1b · Shared, Alex's screen</div><div class="pn" id="p1b"></div><div class="cap">Alex asked once. Anna wrote since, so the chip is dashed and offers a one-click switch. Replies say who they answer.</div></div>
+      </div>
+    </div>
+  </div>
+  <h3>Two people edit at once, and how a change is held</h3>
+  <div class="grid">
+    <div class="cell"><div class="label">1c · Merged cleanly</div><div class="pn" id="p1c"></div></div>
+    <div class="cell"><div class="label">1d · Overlap, nothing applied</div><div class="pn" id="p1d"></div></div>
+    <div class="cell"><div class="label">1e · Held for review (design document)</div><div class="pn" id="p1e"></div></div>
+    <div class="cell" style="grid-column:1/-1"><div class="label">1i · The review page</div><div class="pn" id="p1n"></div><div class="cap">Opened from the card. Each file expands below its own row, as on the card, and its diff scrolls on its own. The "In document" view shows the change marked in the reader. Outside review the document shows nothing of a pending change.</div></div>
+  </div>
+  <h3>Another person's agent and the To menu</h3>
+  <div class="grid">
+    <div class="cell"><div class="label">1f · Alex asks Anna's agent</div><div class="pn" id="p1f"></div></div>
+    <div class="cell"><div class="label">1g · Anna's screen, same moment</div><div class="pn" id="p1g"></div></div>
+    <div class="cell"><div class="label">1h · The To menu</div><div class="menu" id="p1h"></div><div class="cap">Anna's agent is there as soon as Anna is present, not after its first use.</div></div>
+  </div>
+  <h3>What the empty field says, by state</h3>
+  <p>The placeholder says what the next message will do. Below it, a row of key hints shows the shortcuts that matter in that state. The row shows while the field is empty and goes away when you type. Keys are the ones the desktop app already has (Enter, Shift+Enter, Ctrl+Enter to steer, <code>@</code>, <code>$</code>, <code>#</code>), plus Alt+1 for the To chip. On macOS they read Cmd.</p>
+  <div class="grid">
+    <div class="cell"><div class="label">Idle, your agent</div><div class="pn" id="p1i"></div></div>
+    <div class="cell"><div class="label">Your agent is working</div><div class="pn" id="p1j"></div></div>
+    <div class="cell"><div class="label">To chat</div><div class="pn" id="p1k"></div></div>
+    <div class="cell"><div class="label">Anna's agent</div><div class="pn" id="p1l"></div></div>
+    <div class="cell"><div class="label">Anna's agent is busy</div><div class="pn" id="p1m"></div></div>
+  </div>
+  <div class="note">Today's app already queues: while a turn runs, <b>Enter</b> keeps your message for the next turn and <b>Ctrl+Enter</b> sends it into the running turn now ("Steer now"). I found no Ctrl+Alt shortcut. The mockups reuse these two and only make them visible, so nobody has to find them in the Send button's tooltip.</div>
+</section>
+
+<!-- PACKAGE 2 -->
+<section id="p2">
+  <div class="eyebrow">Package 2 · second</div>
+  <h2>Agent threads</h2>
+  <div class="cols">
+    <div>
+      <p>The kind of conversation is decided when it is created, not on each message. A discussion is either <b>with my agent</b> or <b>with people</b>. There is no To chip.</p>
+      <dl class="facts">
+        <dt>Talk to people</dt><dd>Open or create a "With people" discussion. Messages never run an agent.</dd>
+        <dt>Ask your agent</dt><dd>In a "With my agent" discussion, every message from its owner goes to the agent. No tag. Other people's messages there are comments unless they <code>@</code> the agent.</dd>
+        <dt>Get an edit</dt><dd>Same deduction as Package 1, same merge, same receipt card.</dd>
+        <dt>Another person's agent</dt><dd><code>@Anna's agent</code> in any thread shows the inline approval card.</dd>
+        <dt>Alone vs shared</dt><dd>Alone, every discussion is an agent thread and nothing is chosen. Shared adds the choice at creation and a badge in the header.</dd>
+        <dt>Review</dt><dd>Plain auto-accept with Revert. No held tier.</dd>
+        <dt>Main risk</dt><dd>Thread sprawl: a passage discussed by three people and two agents splits into several threads, and nobody knows which thread the agent is reading. Changing a thread's type later is an open question.</dd>
+        <dt>Effort</dt><dd>Lower than Package 1 on the composer, but the discussion model gains a type.</dd>
+      </dl>
+    </div>
+    <div>
+      <div class="grid">
+        <div class="cell"><div class="label">2a · Creating a shared discussion</div><div class="pop" id="p2a"></div></div>
+        <div class="cell"><div class="label">2b · Alone: just an agent thread</div><div class="pn" id="p2b"></div><div class="cap">No badge, no chip. The composer is a plain message box.</div></div>
+      </div>
+    </div>
+  </div>
+  <div class="grid" style="margin-top:20px">
+    <div class="cell"><div class="label">2c · Shared: an agent thread</div><div class="pn" id="p2c"></div><div class="cap">Alex's messages go to his agent. Anna's are comments. Her <code>@</code> to Alex's agent raises a card.</div></div>
+    <div class="cell"><div class="label">2d · Shared: a people thread</div><div class="pn" id="p2d"></div><div class="cap">Nothing runs unless someone mentions an agent. Same passage, different thread.</div></div>
+  </div>
+</section>
+
+<!-- PACKAGE 3 -->
+<section id="p3">
+  <div class="eyebrow">Package 3 · later, as the design-document layer</div>
+  <h2>Chat plus change requests</h2>
+  <div class="cols">
+    <div>
+      <p>Chat is for talking and asking. Agents only answer there. Anything that changes a document becomes a <b>change request</b>: a card with an owner, a status, a queue position, before and after, and Accept or Reject.</p>
+      <dl class="facts">
+        <dt>Talk and ask</dt><dd>The To chip from Package 1, with only answers behind it.</dd>
+        <dt>Get an edit</dt><dd>Press "Turn into change request" under an answer, or choose "Request a change" next to Send. The request is assigned to an agent: yours, or Anna's with her approval.</dd>
+        <dt>Edits at once</dt><dd>Requests run one at a time per spec. No merging, no conflict. The queue is visible.</dd>
+        <dt>Review</dt><dd>Every request shows its result with Accept or Reject. Auto-accept can be set per request type.</dd>
+        <dt>Alone vs shared</dt><dd>Same cards. Alone you are the only assignee and requester.</dd>
+        <dt>Best for</dt><dd>Design documents with before and after, long edits, five people who want to see who asked for what.</dd>
+        <dt>Main risk</dt><dd>Two steps per edit in your fast loop, and people keep asking for changes in chat instead of making requests.</dd>
+        <dt>Effort</dt><dd>Highest: a new card type, a queue, a status surface.</dd>
+      </dl>
+    </div>
+    <div>
+      <div class="grid">
+        <div class="cell"><div class="label">3a · An answer offers the next step</div><div class="pn" id="p3a"></div></div>
+        <div class="cell"><div class="label">3b · The request queue</div><div class="pn" id="p3b"></div></div>
+      </div>
+    </div>
+  </div>
+  <div class="grid" style="margin-top:20px">
+    <div class="cell"><div class="label">3c · A design request, before and after</div><div class="pn" id="p3c"></div></div>
+    <div class="cell"><div class="label">3d · Alone: the same cards</div><div class="pn" id="p3d"></div></div>
+  </div>
+</section>
+
+<section id="decide">
+  <div class="eyebrow">Decide</div>
+  <h2>Three questions to settle, with tests</h2>
+  <div class="q"><b>1. Should Anna's messages reach your agent's context on your next turn?</b>The thread as context (Slack and Cursor do this), or only messages addressed to your agent. Test with two people on one passage and ask both what they expected.<br><b style="display:inline">Your answer:</b> yes, if you allow Anna to ask your agent questions. So the permission that lets Anna ask your agent also lets your agent read her messages as context.</div>
+  <div class="q"><b>2. What exactly holds a change for review when auto-accept is on?</b>Share of the document changed, file delete or rename, design documents, more than one file. Because many changes are near rewrites, prefer a share over an absolute line count. Run the rule over your last 50 applied changes. If more than a handful would be held, it is too strict.</div>
+  <div class="q"><b>3. On an overlap, hand the conflict to people or rerun automatically?</b>A card with nothing applied, or an automatic rerun on the latest version, which costs a run and can loop. Test: three people ask their agents to change the same section at once and count merges, conflicts and wrong but clean merges.</div>
+  <p><b>My read:</b> Package 1 is the one that fixes what you described (tagging every message, whose agent, who answers whom) and keeps your fast solo loop. Package 3's cards are a good fit later for the HTML design work. Package 2 is simpler in the composer but pushes the complexity into threads.</p>
+</section>
+</div>
+
+<script>
+(function(){
+  var PLAY='<svg viewBox="0 0 16 16"><use href="#play"/></svg>';
+  var SP='', SEND='<svg viewBox="0 0 16 16"><use href="#send"/></svg>';
+  var CH='<svg class="chev" viewBox="0 0 8 8"><use href="#chev"/></svg>';
+  function $(id){return document.getElementById(id);}
+  var AV={s:'<span class="av s">S</span>',a:'<span class="av a">A</span>'};
+  /* The app shows no agent avatar: an agent is named in text ("Agent", "Anna's agent"). */
+  function ag(){return '';}
+  function head(title,o){o=o||{};
+    return '<div class="pn-head"><span class="t">'+title+'</span>'+(o.badge||'')+(o.who?'<span class="who">'+o.who+'</span>':'')+'<span class="btn">Resolve</span></div>';}
+  var WHO_SHARED='<span class="av s">S<i class="dot"></i></span><span class="av a">A<i class="dot"></i></span>';
+  function me(text,route,k){return '<div class="row me"><div class="col"><div class="bub">'+text+'</div>'+(route?'<span class="route '+(k||'mine')+'">→ '+SP+' '+route+'</span>':'')+'</div></div>';}
+  function other(k,name,text,route){return '<div class="row">'+AV[k]+'<div class="col"><div class="name">'+name+'</div><div class="bub">'+text+'</div>'+(route?'<span class="route hers">→ '+SP+' '+route+'</span>':'')+'</div></div>';}
+  function answer(k,name,replying,body){
+    return '<div class="agmsg">'+ag(k)+'<div class="body"><div class="name"><b>'+name+'</b> <span class="meta">gpt-5.5 · High · 12 s ›</span></div>'+(replying?'<div class="reply">Replying to '+replying+'</div>':'')+body+'</div></div>';}
+  function diff(lines){return '<div class="diff">'+lines.map(function(l){return '<div class="'+l[0]+'">'+l[1]+'</div>';}).join('')+'</div>';}
+  var D_BASIC=diff([['d','- Retries continue until the limit.'],['a','+ Retries stop on a hard failure.'],['a','+ A hard failure is any 4xx except 429.']]);
+  function frow(n,p,m,open){return '<div class="f"><span class="ch">'+(open?'⌄':'›')+'</span><code>'+n+'</code><span class="st"><span class="p">+'+p+'</span> <span class="m">−'+m+'</span></span></div>';}
+  var BIG='<div class="files">'+frow('requirements.md',512,41,true)+
+    '<div class="diff scr"><div class="d">- Retries continue until the limit.</div><div class="a">+ Retries use exponential backoff, starting at 200 ms and doubling.</div><div class="a">+ A hard failure is any 4xx except 429. It stops retries at once.</div><div class="d">- Timeouts are not retried.</div><div class="a">+ A timeout counts as one attempt and is retried.</div><div class="a">+ The limit is three attempts for every failure kind.</div><div class="a">+ …</div></div>'+
+    frow('design.md',176,12)+frow('tasks.md',35,6)+'</div>';
+  function receipt(opts){
+    opts=opts||{};
+    if(opts.collapsed)return '<div class="card good"><div class="h">'+(opts.title||'Changed REQ-012')+' <span style="font-weight:400">'+(opts.stat||'+6 −2')+'</span><span class="pill" style="border-color:transparent;color:var(--good)">Applied · show changes ›</span></div></div>';
+    return '<div class="card good"><div class="h">'+ag('s','sm')+(opts.title||'Changed REQ-012')+' <span style="font-weight:400">'+(opts.stat||'+6 −2')+'</span><span class="pill" style="border-color:transparent;color:var(--good)">Applied automatically</span></div><div class="b">'+(opts.extra||'')+(opts.body||D_BASIC)+'<div class="acts"><span class="btn2">Show in document</span><span class="btn2">Open review</span><span class="btn2 quiet">Revert</span></div></div></div>';}
+  function toChip(k,label,sub,dim){
+    var icon=k==='n'?'':ag(k);
+    var cls=k==='n'?'':k;
+    return '<span class="to '+cls+(dim?' dim':'')+'">'+icon+'<span>'+label+(sub?' <span class="sub">· '+sub+'</span>':'')+'</span>'+CH+'</span>';}
+  function cmp(o){
+    return '<div class="cmp '+(o.cls||'')+'"><div class="box"><span class="ph">'+o.ph+'</span>'+(o.keys?'<div class="keys">'+o.keys+'</div>':'')+'</div>'+(o.hint?'<div>'+o.hint+'</div>':'')+'<div class="bar">'+(o.to||'')+'<span class="sp"></span>'+(o.extra||'')+'<span class="model">gpt-5.5 · High</span><span class="send '+(o.send||'')+'">'+(o.play?PLAY:SEND)+'</span></div></div>';}
+  function panel(id,html){$(id).innerHTML=html;}
+  function scroll(h){return '<div class="scroll">'+h+'</div>';}
+  var hintSwitch='<div class="hintchip"><span>Anna wrote since your last message.</span><u>Switch to Chat</u></div>';
+
+  /* ===== Package 1 ===== */
+  panel('p1a',
+    head('Retry policy',{})+scroll(
+      me('Add a rule: retries stop on a hard failure.','your agent')+
+      answer('s','Agent','',receipt({title:'Changed REQ-012',collapsed:true}))+
+      me('What about timeouts?','your agent')+
+      answer('s','Agent','',  '<div>Timeouts are not a hard failure in REQ-012. They retry up to the limit.</div>'))+
+    cmp({cls:'to-s',ph:'Ask your agent, or tell it what to change',to:toChip('s','Your agent'),send:'s'}));
+
+  panel('p1b',
+    head('Should retries stop on a hard failure?',{who:WHO_SHARED+ag('s')+ag('a')})+scroll(
+      other('a','Anna','I think yes, but let’s check the requirement.')+
+      me('What does REQ-012 say about hard failures?','your agent')+
+      answer('s','Agent','Alex','<div>REQ-012 allows three attempts and does not distinguish hard failures.</div>')+
+      other('a','Anna','Then we need a rule. Who owns it?'))+
+    cmp({cls:'to-s',ph:'Ask your agent, or tell it what to change',to:toChip('s','Your agent','',true),hint:hintSwitch,send:'s',play:true,keys:keys([['Enter','empty field: your agent responds to the latest messages']])}));
+
+  panel('p1c',
+    head('Retry policy',{who:WHO_SHARED+ag('s')+ag('a')})+scroll(
+      me('Add a rule: retries stop on a hard failure.','your agent')+
+      other('a','Anna','Rename the Scope heading to Goals.','your agent')+
+      answer('s','Agent','Alex',receipt({title:'Changed 3 files',stat:'+723 −59',body:BIG,extra:'<div class="state"><span class="badge">Merged</span> with Anna’s change in Scope</div>'}))));
+
+  panel('p1d',
+    head('Retry policy',{who:WHO_SHARED+ag('s')+ag('a')})+scroll(
+      me('Rewrite REQ-012 to use exponential backoff.','your agent')+
+      other('a','Anna','Rewrite REQ-012 to a fixed delay.','your agent')+
+      '<div class="card bad"><div class="h">'+ag('s','sm')+'Not applied · overlaps<span class="pill" style="border-color:transparent;color:var(--bad)">Needs you and Anna</span></div><div class="b"><div class="state">Both changes rewrite REQ-012. Anna’s was applied 2 min ago, yours would replace it.</div><div class="acts"><span class="btn2 pri">Rerun on latest</span><span class="btn2">Open review</span><span class="btn2 quiet">Discard</span></div></div></div>'));
+
+  panel('p1e',
+    head('Landing page design',{who:WHO_SHARED+ag('s')+ag('a')})+scroll(
+      me('Make the call to action stronger.','your agent')+
+      '<div class="card warn"><div class="h">'+ag('s','sm')+'Held for review<span class="pill" style="border-color:transparent;color:var(--attention)">Design document</span></div><div class="b"><div class="ba"><figure><figcaption>Before</figcaption><div class="wf"><i class="nav"></i><i class="hero"></i><i class="line"></i><i class="cta"></i></div></figure><figure><figcaption>After</figcaption><div class="wf after"><i class="nav"></i><i class="hero"></i><i class="line"></i><i class="cta"></i></div></figure></div><div class="acts"><span class="btn2 pri">Accept</span><span class="btn2">Reject</span><span class="btn2 quiet">Open side by side</span></div></div></div>'));
+
+  panel('p1f',
+    head('Should retries stop?',{who:WHO_SHARED+ag('s')+ag('a')})+scroll(
+      me('What does REQ-012 say about hard failures?','Anna’s agent','hers')+
+      '<div class="card"><div class="h">'+ag('a','sm')+'Anna’s agent<span class="pill">Waiting for Anna</span></div><div class="b"><div class="state">Anna was asked. Nothing runs until she approves.</div></div></div>')+
+    cmp({cls:'to-a',ph:'Ask Anna’s agent. It needs her approval.',to:toChip('a','Anna’s agent'),send:'a'}));
+
+  panel('p1g',
+    head('Should retries stop?',{who:WHO_SHARED+ag('s')+ag('a')})+scroll(
+      other('s','Alex','What does REQ-012 say about hard failures?','your agent')+
+      '<div class="card warn"><div class="h">'+ag('a','sm')+'Your agent<span class="pill" style="border-color:transparent;color:var(--attention)">Alex is asking</span></div><div class="b"><div class="state">Runs on your computer with your model. It may propose a change.</div><div class="acts"><span class="btn2">Decline</span><span style="display:inline-flex"><span class="btn2 pri" style="border-radius:6px 0 0 6px">Approve</span><span class="btn2 pri" style="border-radius:0 6px 6px 0;border-left:1px solid color-mix(in srgb,var(--accent-on) 35%,transparent);padding:3px 6px" title="Always allow Alex">▾</span></span></div></div></div>')+
+    cmp({ph:'Message Alex',to:toChip('n','Chat')}));
+
+  function mi(sel,icon,b,s){return '<div class="mi'+(sel?' sel':'')+'"><span class="tick">✓</span>'+icon+'<span class="tx"><b>'+b+'</b><span>'+s+'</span></span></div>';}
+  $('p1h').innerHTML='<div class="grp">Send this message to</div>'+
+    mi(false,'','Chat','Message the people here, no agent runs')+
+    mi(true,ag('s','sm'),'Your agent','Answers, or changes if you tell it to')+
+    '<div class="grp">Others</div>'+
+    mi(false,ag('a','sm'),'Anna’s agent','Requires Anna’s approval')+
+    '<div style="border-top:1px solid var(--line);margin:4px 6px"></div><div class="mi"><span class="tick"></span><span class="tx"><span><code>/ask</code> answer only, never change</span></span></div>';
+
+  var RUNNING='<div class="agmsg"><div class="body"><div class="name"><b>Agent</b></div><div class="cook">Cooking… 0:42 ›</div><div class="steps"><div><b>Thought</b>Checking how REQ-012 treats failures</div><div><b>Read</b>REQ-012.md</div><div class="new"><b>Ran</b>rg "hard failure" docs/</div></div></div></div>';
+  function keys(a){return a.map(function(x){return '<span><kbd>'+x[0]+'</kbd> '+x[1]+'</span>';}).join('');}
+  function cmpOnly(o){return cmp(o).replace('class="cmp ','style="border-top:0" class="cmp ');}
+  panel('p1i',cmpOnly({cls:'to-s',ph:'Ask your agent, or tell it what to change',to:toChip('s','Your agent'),send:'s',
+    keys:keys([['Enter','send'],['Shift+Enter','new line'],['@','mention'],['$','skill'],['#','reference'],['/','chat, agent, ask'],['Alt+1','to chat']])}));
+  panel('p1j',head('Retry policy',{})+scroll(me('Add a rule: retries stop on a hard failure.','your agent')+RUNNING)+cmp({cls:'to-s',ph:'Add to the conversation. It waits for the current turn.',to:toChip('s','Your agent'),extra:'<span class="btn2">Stop</span><span class="btn2">Steer now</span>',send:'s',
+    keys:keys([['Enter','queue for the next turn'],['Ctrl+Enter','send into this turn now']])}));
+  panel('p1k',cmpOnly({ph:'Message Anna',to:toChip('n','Chat'),
+    keys:keys([['Enter','send'],['@','mention'],['Alt+1','to your agent']])}));
+  panel('p1l',cmpOnly({cls:'to-a',ph:'Ask Anna’s agent. It needs her approval.',to:toChip('a','Anna’s agent'),send:'a',
+    keys:keys([['Enter','send'],['Alt+1','to chat']])}));
+  panel('p1m',cmpOnly({cls:'to-a',ph:'Anna’s agent is busy. Your message runs after its current turn.',to:toChip('a','Anna’s agent'),send:'a',
+    keys:keys([['Enter','send and wait'],['Alt+1','to chat']])}));
+
+  panel('p1n','<div class="pn-head"><span class="t">Review · Changed 3 files <span style="font-weight:400;color:var(--text-3)">+723 −59</span></span><span class="seg"><span class="on">Changes</span><span>In document</span></span><span class="btn2">Reject</span><span class="btn2 pri">Accept</span></div>'+
+    '<div class="files rvlist">'+frow('requirements.md',512,41,true)+
+    diff([['h','@@ REQ-012: Retries @@'],['d','- Retries continue until the limit.'],['a','+ Retries use exponential backoff, starting at 200 ms and doubling.'],['a','+ A hard failure is any 4xx except 429. It stops retries at once.'],['h','@@ REQ-013: Timeouts @@'],['d','- Timeouts are not retried.'],['a','+ A timeout counts as one attempt and is retried.'],['a','+ The limit is three attempts for every failure kind.'],['h','@@ REQ-014: Open questions @@'],['d','- Which failures are hard?'],['a','+ Resolved: see REQ-012.']])+frow('design.md',176,12)+frow('tasks.md',35,6)+'</div>');
+  $('p1n').style.maxWidth='none';
+
+  /* ===== Package 2 ===== */
+  $('p2a').innerHTML='<h4>New discussion</h4><div class="opt on"><b>With my agent</b><span>Everything you write goes to your agent. Others can comment or mention it.</span></div><div class="opt"><b>With people</b><span>Only people. Mention an agent to bring it in.</span></div><div class="acts" style="display:flex;gap:6px;justify-content:flex-end"><span class="btn2">Cancel</span><span class="btn2 pri">Start</span></div>';
+  panel('p2b',
+    head('Retry policy',{})+scroll(
+      me('Add a rule: retries stop on a hard failure.')+
+      answer('s','Agent','',receipt({title:'Changed REQ-012'})))+
+    cmp({cls:'to-s',ph:'Message your agent',send:'s'}));
+  panel('p2c',
+    head('Why REQ-012 keeps retrying',{badge:'<span class="badge s">'+SP+'With my agent</span>',who:WHO_SHARED})+scroll(
+      me('What does REQ-012 say about hard failures?')+
+      answer('s','Agent','Alex','<div>It allows three attempts and has no hard-failure rule.</div>')+
+      other('a','Anna','Agreed. <b style="color:var(--anna)">@Alex’s agent</b> can you list every place that retries?')+
+      '<div class="card warn"><div class="h">'+ag('s','sm')+'Your agent<span class="pill" style="border-color:transparent;color:var(--attention)">Anna is asking</span></div><div class="b"><div class="acts"><span class="btn2 pri">Approve</span><span class="btn2">Decline</span></div></div></div>')+
+    cmp({cls:'to-s',ph:'Message your agent',send:'s'}));
+  panel('p2d',
+    head('Who owns the retry rule?',{badge:'<span class="badge">With people</span>',who:WHO_SHARED})+scroll(
+      other('a','Anna','Who owns the retry rule?')+
+      me('I think it is the platform team.')+
+      other('a','Anna','Let me check with <b style="color:var(--anna)">@Anna’s agent</b> what it says in the design.'))+
+    cmp({ph:'Message Anna',to:'',send:''}));
+
+  /* ===== Package 3 ===== */
+  panel('p3a',
+    head('Retry policy',{who:WHO_SHARED+ag('s')+ag('a')})+scroll(
+      me('Should retries stop on a hard failure?','your agent')+
+      answer('s','Agent','Alex','<div>Yes. REQ-012 has no hard-failure rule, so it retries until the limit.</div><div class="acts" style="display:flex;gap:6px"><span class="btn2 pri">Turn into change request</span></div>'))+
+    cmp({cls:'to-s',ph:'Ask your agent',to:toChip('s','Your agent'),extra:'<span class="btn2">Request a change</span>',send:'s'}));
+  panel('p3b',
+    head('Change requests',{})+'<div class="list">'+
+      '<div class="li">'+ag('s','sm')+'<div class="tx"><b>Retries stop on a hard failure</b><span>You · assigned to your agent</span></div><span class="pill in" style="color:var(--attention);border-color:var(--attention)">Running</span></div>'+
+      '<div class="li">'+ag('a','sm')+'<div class="tx"><b>Rename Scope to Goals</b><span>Anna · assigned to Anna’s agent</span></div><span class="pill in">Queued · next</span></div>'+
+      '<div class="li">'+ag('s','sm')+'<div class="tx"><b>Add timeout rule</b><span>You · assigned to your agent</span></div><span class="pill in">Queued · 2nd</span></div>'+
+      '<div class="li" style="background:var(--good-soft)">'+ag('a','sm')+'<div class="tx"><b>Fix typo in REQ-004</b><span>Anna · done · ready to review</span></div><span class="btn2 pri">Accept</span></div></div>');
+  panel('p3c',
+    head('Landing page design',{who:WHO_SHARED})+scroll(
+      '<div class="card"><div class="h">'+ag('s','sm')+'Change request · Stronger call to action<span class="pill">Ready to review</span></div><div class="b"><div class="ba"><figure><figcaption>Before</figcaption><div class="wf"><i class="nav"></i><i class="hero"></i><i class="line"></i><i class="cta"></i></div></figure><figure><figcaption>After</figcaption><div class="wf after"><i class="nav"></i><i class="hero"></i><i class="line"></i><i class="cta"></i></div></figure></div><div class="acts"><span class="btn2 pri">Accept</span><span class="btn2">Reject</span><span class="btn2 quiet">Open side by side</span></div></div></div>'));
+  panel('p3d',
+    head('Retry policy',{})+scroll(
+      me('Add a rule: retries stop on a hard failure.','your agent')+
+      answer('s','Agent','','<div>Done as a change request.</div>')+
+      '<div class="card"><div class="h">'+ag('s','sm')+'Change request · Retries stop on a hard failure<span class="pill">Ready to review</span></div><div class="b">'+D_BASIC+'<div class="acts"><span class="btn2 pri">Accept</span><span class="btn2">Reject</span></div></div></div>')+
+    cmp({cls:'to-s',ph:'Ask your agent',to:toChip('s','Your agent'),extra:'<span class="btn2">Request a change</span>',send:'s'}));
+})();
+</script>
+
+</body></html>

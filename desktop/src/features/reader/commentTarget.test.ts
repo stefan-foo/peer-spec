@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { composerPlacement } from "./CommentComposer";
-import { composerModeOf, parseCommentTarget, pointerModeOfKey } from "./commentTarget";
+import { parseCommentTarget, parsePointerMode, pointerModeOfKey } from "./commentTarget";
 
 const frame = { width: 800, height: 4000 };
 
@@ -10,7 +10,7 @@ describe("comment targets", () => {
     const target = parseCommentTarget(
       {
         generation: "3",
-        mode: "ask",
+        mode: "own_agent",
         kind: "word",
         selection: { startSpan: 4, startOffset: 2, endSpan: 4, endOffset: 7 },
         geometry: { x: 0.25, y: 0.5, width: 0.05, height: 0.005 },
@@ -18,7 +18,7 @@ describe("comment targets", () => {
       frame,
     );
     expect(target).toEqual({
-      mode: "ask",
+      mode: "own_agent",
       kind: "word",
       selection: { start_span: 4, start_offset: 2, end_span: 4, end_offset: 7 },
       rect: { left: 200, top: 2000, width: 40, height: 20, frameWidth: 800 },
@@ -27,7 +27,7 @@ describe("comment targets", () => {
 
   it("refuses a target of an unknown mode or kind, and keeps an unmeasured one without a rectangle", () => {
     const payload = {
-      mode: "comment",
+      mode: "chat",
       kind: "element",
       selection: { startSpan: 1, startOffset: 0, endSpan: 3, endOffset: 12 },
       geometry: null,
@@ -37,16 +37,15 @@ describe("comment targets", () => {
     expect(parseCommentTarget({ ...payload, kind: "block" }, frame)).toBeNull();
   });
 
-  it("maps keys and modes: C, A and E, with Edit as the composer's Agent mode", () => {
+  it("maps keys and modes: C to Chat and A to your agent; E is no mode (SPEC-020 D3)", () => {
     expect(["c", "A", "e", "x", "Escape"].map(pointerModeOfKey)).toEqual([
-      "comment",
-      "ask",
-      "edit",
+      "chat",
+      "own_agent",
+      null,
       null,
       null,
     ]);
-    expect(composerModeOf("edit")).toBe("agent");
-    expect(composerModeOf("ask")).toBe("ask");
+    expect(parsePointerMode("edit")).toBeUndefined();
   });
 
   it("places the composer under its target and keeps it inside the frame", () => {

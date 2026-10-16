@@ -1,0 +1,35 @@
+{
+  "id": "M20",
+  "arm": "old",
+  "baseline": false,
+  "attempts": 1,
+  "exitCode": 0,
+  "ms": 34117,
+  "failed": null,
+  "outputValid": true,
+  "changedFiles": [
+    "design.md",
+    "requirements.md"
+  ],
+  "offer": false,
+  "proposal": {
+    "rationale": "The spec did not define timeout behavior, so I made the missing decisions explicit without assuming retry or deadline semantics."
+  },
+  "commands": 3,
+  "usage": {
+    "input_tokens": 114548,
+    "cached_input_tokens": 100864,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 1592,
+    "reasoning_output_tokens": 460
+  },
+  "firstRequestInput": 17125,
+  "firstRequestCached": 11008,
+  "requests": 6,
+  "model": "gpt-6-luna",
+  "effort": null,
+  "answer": "I added timeout handling as an explicit design gap and listed the decisions the spec needs to settle: which timeout phases apply, whether a timeout can be retried (given possible duplicate effects), and whether an overall deadline caps attempts and `Retry-After` waits. What should callers receive when that deadline expires is also called out for review.",
+  "answerChars": 355,
+  "runDir": "C:\\Users\\example-user\\AppData\\Local\\peerspec-replay\\runs\\M20-old",
+  "threadId": "01a141f4-e4f5-7f40-bc37-b2b42203c655"
+}

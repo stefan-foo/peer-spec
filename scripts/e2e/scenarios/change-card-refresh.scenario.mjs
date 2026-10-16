@@ -38,7 +38,7 @@ export async function run(app) {
   await openDiscussion(window, EDIT_TITLE);
 
   const fresh = await window.waitUntil("the change card", () => changeCard(window), { timeout: 60_000 });
-  must(fresh.actionRows === 1 && fresh.buttons[0] === "Accept" && !fresh.buttons.includes("Refresh"),
+  must(fresh.actionRows === 1 && fresh.actions[0] === "Accept" && !fresh.buttons.includes("Refresh"),
     `The fresh card offers ${JSON.stringify(fresh.buttons)} in ${String(fresh.actionRows)} rows; expected Accept first, no Refresh.`);
 
   // A file now exists where the suggestion adds one: the core cannot prepare a current preview.
@@ -49,12 +49,11 @@ export async function run(app) {
     return card !== null && card.buttons.includes("Refresh") ? card : null;
   }, { timeout: 30_000 });
   must(stale.actionRows === 1 && stale.clipped === 0, `The stale card has ${String(stale.actionRows)} action rows, ${String(stale.clipped)} clipped.`);
-  // At the panel's default width the five controls may wrap; Show in document and Open in review then move
-  // to the next line together, at its end, rather than one at a time.
+  // At the panel's default width the four controls may wrap; Open in review then moves to the next line, at its end.
   console.log(`stale card: its buttons sit on ${String(stale.buttonTops)} line(s)`);
   // The card is drawn again while the preview is re-read, so the facts are taken once it is there.
   const end = await window.waitUntil("the change card's action row", async () => (await onCardDocument(window, endGroupFacts))?.value ?? null);
-  must(end !== null && end.tops === 1 && end.atEnd && end.decisionsAtStart, `The card's decisions do not start the row, or Show in document and Open in review are split or not at its end: ${JSON.stringify(end)}.`);
+  must(end !== null && end.tops === 1 && end.atEnd && end.decisionsAtStart, `The card's decisions do not start the row, or Open in review is not at its end: ${JSON.stringify(end)}.`);
   await window.screenshot("01-stale-card");
   const order = stale.buttons.filter((text) => ["Accept", "Reject", "Refresh", "Open in review"].includes(text));
   must(JSON.stringify(order) === JSON.stringify(["Accept", "Reject", "Refresh", "Open in review"]), `The stale card's actions read ${JSON.stringify(stale.buttons)}.`);
@@ -76,7 +75,7 @@ export async function run(app) {
     const card = await changeCard(window);
     return card !== null && !card.buttons.includes("Refresh") && (await acceptDisabled(window)) === false ? card : null;
   }, { timeout: 30_000 });
-  must(current.buttons[0] === "Accept" && current.actionRows === 1, `After Refresh the card offers ${JSON.stringify(current.buttons)}.`);
+  must(current.actions[0] === "Accept" && current.actionRows === 1, `After Refresh the card offers ${JSON.stringify(current.buttons)}.`);
   await window.screenshot("03-accept-available-again");
 }
 
@@ -88,7 +87,7 @@ async function onCardDocument(window, expression) {
   return inFrame === null ? null : { value: inFrame, frame: true };
 }
 
-/** The card's end group (Show in document, Open in review): on how many lines its controls sit and whether it ends the row. */
+/** The card's end group (Open in review): on how many lines its controls sit and whether it ends the row. */
 const endGroupFacts = `(() => {
   const group = document.querySelector(${JSON.stringify(`${CARD} .proposal-decisions-end`)});
   if (group === null) return { tops: 0, atEnd: false, decisionsAtStart: false };

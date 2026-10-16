@@ -1,0 +1,32 @@
+{
+  "id": "M26",
+  "arm": "oldask",
+  "baseline": false,
+  "attempts": 1,
+  "exitCode": 0,
+  "ms": 28911,
+  "failed": null,
+  "outputValid": true,
+  "changedFiles": [],
+  "offer": false,
+  "proposal": null,
+  "commands": 5,
+  "startFailures": 1,
+  "tainted": false,
+  "usage": {
+    "input_tokens": 105790,
+    "cached_input_tokens": 94720,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 703,
+    "reasoning_output_tokens": 52
+  },
+  "firstRequestInput": 16860,
+  "firstRequestCached": 11008,
+  "requests": 6,
+  "model": "gpt-6-luna",
+  "effort": null,
+  "answer": "No. The spec defines what happens when a *known* key has an out-of-range value: startup stops with an error naming the key. It doesn’t say how an unknown key in `retry.toml` is handled.",
+  "answerChars": 185,
+  "runDir": "C:\\Users\\example-user\\AppData\\Local\\peerspec-replay\\runs\\M26-oldask",
+  "threadId": "01a14213-e59d-7540-865a-f043a518e3d0"
+}

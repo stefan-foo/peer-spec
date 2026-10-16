@@ -1,0 +1,34 @@
+{
+  "id": "M14",
+  "arm": "new",
+  "baseline": false,
+  "attempts": 1,
+  "exitCode": 0,
+  "ms": 17785,
+  "failed": null,
+  "outputValid": true,
+  "changedFiles": [
+    "tasks.md"
+  ],
+  "offer": false,
+  "proposal": {
+    "rationale": "Updated T1’s two checklist entries to completed in the private specification copy."
+  },
+  "commands": 1,
+  "usage": {
+    "input_tokens": 71174,
+    "cached_input_tokens": 50432,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 550,
+    "reasoning_output_tokens": 78
+  },
+  "firstRequestInput": 17185,
+  "firstRequestCached": 0,
+  "requests": 4,
+  "model": "gpt-6-luna",
+  "effort": null,
+  "answer": "Marked both T1 checklist items complete in `tasks.md`.",
+  "answerChars": 54,
+  "runDir": "C:\\Users\\example-user\\AppData\\Local\\peerspec-replay\\runs\\M14-new",
+  "threadId": "01a141ee-2b12-7b71-bde6-362af9441c8c"
+}

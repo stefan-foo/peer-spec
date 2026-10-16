@@ -1,0 +1,32 @@
+{
+  "id": "M20",
+  "arm": "new",
+  "baseline": false,
+  "attempts": 1,
+  "exitCode": 0,
+  "ms": 27582,
+  "failed": null,
+  "outputValid": true,
+  "changedFiles": [],
+  "offer": false,
+  "proposal": null,
+  "commands": 5,
+  "startFailures": 3,
+  "tainted": false,
+  "usage": {
+    "input_tokens": 107143,
+    "cached_input_tokens": 95744,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 940,
+    "reasoning_output_tokens": 344
+  },
+  "firstRequestInput": 17181,
+  "firstRequestCached": 11008,
+  "requests": 6,
+  "model": "gpt-6-luna",
+  "effort": null,
+  "answer": "Timeouts need an explicit rule. I recommend treating a transport timeout before a response like a connection reset: retry only when the call has an idempotency key, since the remote service may have processed the request. Also define a per-attempt timeout and an overall deadline; otherwise retries and `Retry-After` can keep a call waiting longer than callers expect. The current spec sets neither deadline, and its `Retry-After` rule can exceed the configured maximum wait.\n\nThat would affect failure classification, configuration, and the retry sequence. Should I add these timeout rules to the spec?",
+  "answerChars": 603,
+  "runDir": "C:\\Users\\example-user\\AppData\\Local\\peerspec-replay\\runs\\M20-new",
+  "threadId": "01a1420c-7f2e-72a2-a8cd-82e8d1477265"
+}

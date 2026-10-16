@@ -381,7 +381,7 @@ const RECORDS: &[Record] = &[
 const MESSAGES: &[Message] = &[
     Message {
         name: "commentTarget",
-        purpose: "In pointer mode (setPointerMode) the person chose a target, or pressed C, A or E with text selected: a word, a selection, the smallest source-mapped element, or a whole diagram (one span, zero offsets), with the mode to open the composer in (`comment`, `ask` or `edit`).",
+        purpose: "In pointer mode (setPointerMode) the person chose a target, or pressed C or A with text selected: a word, a selection, the smallest source-mapped element, or a whole diagram (one span, zero offsets), with the mode to open the composer in (`chat` for Chat, `own_agent` for your agent: the composer's To).",
         fields: &[
             GENERATION,
             Field::new("mode", Kind::String).limited("maximumIdentifierBytes"),
@@ -533,7 +533,7 @@ const MESSAGES: &[Message] = &[
     },
     Message {
         name: "pointerModeRequest",
-        purpose: "C, A, E or Escape pressed in the frame with nothing selected: the pointer mode the person asked for (`comment`, `ask`, `edit`, or null to leave it). The host owns the mode and answers with setPointerMode.",
+        purpose: "C, A or Escape pressed in the frame with nothing selected: the pointer mode the person asked for (`chat`, `own_agent`, or null to leave it). The host owns the mode and answers with setPointerMode.",
         fields: &[
             GENERATION,
             Field::new("mode", Kind::String)
@@ -794,7 +794,7 @@ const HOST_MESSAGES: &[HostMessage] = &[
     HostMessage {
         name: "setPointerMode",
         function: "peerSpecSetPointerMode",
-        purpose: "Enters comment, ask or edit pointer mode (`comment`, `ask`, `edit`) or leaves it (null). In pointer mode the frame boxes the word, element or diagram under the pointer and posts commentTarget for a click, a drag or Enter; arrow keys move the target between elements. Kept across renders until the host changes it.",
+        purpose: "Enters the Chat or your agent pointer mode (`chat`, `own_agent`) or leaves it (null). In pointer mode the frame boxes the word, element or diagram under the pointer and posts commentTarget for a click, a drag or Enter; arrow keys move the target between elements. Kept across renders until the host changes it.",
         arguments: &[Field::new("mode", Kind::String).nullable()],
     },
     HostMessage {
@@ -1177,7 +1177,7 @@ fn check_meaning(name: &str, payload: &Map<String, Value>) -> Result<(), String>
 }
 
 /// The pointer modes of `setPointerMode`, `pointerModeRequest` and `commentTarget` (REQ-090).
-const POINTER_MODES: &[&str] = &["comment", "ask", "edit"];
+const POINTER_MODES: &[&str] = &["chat", "own_agent"];
 /// What a `commentTarget` names: a word, a dragged selection, the smallest source-mapped element,
 /// or a whole diagram.
 const COMMENT_TARGET_KINDS: &[&str] = &["word", "selection", "element", "diagram"];
@@ -1749,19 +1749,24 @@ mod tests {
             )
         };
         assert!(matches!(
-            target("ask", "word"),
+            target("own_agent", "word"),
             FrameMessage::RendererMessage { .. }
         ));
         assert!(matches!(
-            target("edit", "diagram"),
+            target("own_agent", "diagram"),
             FrameMessage::RendererMessage { .. }
+        ));
+        // Edit is no pointer mode (SPEC-020 D3).
+        assert!(matches!(
+            target("edit", "word"),
+            FrameMessage::Rejected { .. }
         ));
         assert!(matches!(
             target("agent", "word"),
             FrameMessage::Rejected { .. }
         ));
         assert!(matches!(
-            target("comment", "block"),
+            target("chat", "block"),
             FrameMessage::Rejected { .. }
         ));
         let request = |mode: Value| {
@@ -1772,7 +1777,7 @@ mod tests {
             )
         };
         assert!(matches!(
-            request(json!("comment")),
+            request(json!("chat")),
             FrameMessage::RendererMessage { .. }
         ));
         assert!(matches!(

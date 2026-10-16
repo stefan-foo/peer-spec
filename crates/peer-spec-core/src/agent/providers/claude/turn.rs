@@ -39,8 +39,8 @@ use crate::agent::providers::process::ProviderProcess;
 use crate::agent::runner::{Command, persist};
 use crate::agent::{
     AgentConfiguration, AgentRun, AgentRunStatus, AgentSteeringStatus, Capability, ModelRef,
-    ProviderKind, capture::Capture, continuity, output::FinalOutput, persistence, steering,
-    stop::StopCheckpoint, unavailable,
+    ProviderKind, capture::Capture, continuity, instructions, output::FinalOutput, persistence,
+    steering, stop::StopCheckpoint, unavailable,
 };
 use crate::{Cancellation, CoreState, WorkbenchError};
 use serde_json::{Value, json};
@@ -87,19 +87,19 @@ pub(in crate::agent) fn turn(
         [&capture.repository.root, &capture.directory],
     );
     let policy = {
-        let guard = state
-            .writer()
+        let reads = state
+            .reads()
             .map_err(|_| unavailable("Workbench storage is unavailable."))?;
-        let version = continuity::policy_version(&guard.store.connection, &run.context_id)?;
+        let version = continuity::policy_version(&reads, &run.context_id)?;
         ContainmentPolicy::for_version(version, state.directory())?
     };
     let requested = boundary(capture, &policy);
-    let continuation = {
-        let guard = state
-            .writer()
-            .map_err(|_| unavailable("Workbench storage is unavailable."))?;
-        continuity::load(&guard.store.connection, run)?
-    };
+    let continuation = continuity::load(
+        &*state
+            .reads()
+            .map_err(|_| unavailable("Workbench storage is unavailable."))?,
+        run,
+    )?;
     if continuation
         .boundary
         .as_ref()
@@ -108,15 +108,16 @@ pub(in crate::agent) fn turn(
         return Err(continuity::refused());
     }
     capture.write_turn_context(
-        &continuation.sent_messages,
+        &continuation,
         continuation.thread_id.is_some(),
+        &policy.denied_reads,
     )?;
     let session = match continuation.thread_id {
         Some(id) => Session::Resume(id),
         None => Session::New(uuid::Uuid::new_v4().to_string()),
     };
     let schema = capture.output_schema()?;
-    let message = user_message(capture, grant, &policy)?;
+    let message = user_message(capture, grant, &schema)?;
     let invocation = Invocation {
         executable: &executable,
         model: &configuration.model.model_id,
@@ -203,16 +204,18 @@ fn boundary(capture: &Capture, policy: &ContainmentPolicy) -> Value {
 
 /// The one user message of a turn: the turn prompt, then each application or untrusted context
 /// entry in its own marked section (Codex receives the same entries as structured context). The
-/// action states the editing means of `grant`.
+/// turn context states the editing means of `grant`. The prompt, the entries and `schema` are
+/// recorded as the turn's effective input (SPEC-020 REQ-132.3).
 fn user_message(
     capture: &Capture,
     grant: Grant<'_>,
-    policy: &ContainmentPolicy,
+    schema: &Value,
 ) -> Result<Value, WorkbenchError> {
-    let mut text = capture.turn_prompt()?;
-    if let Value::Object(entries) =
-        capture.additional_context(grant.editing_means(), &policy.denied_reads)?
-    {
+    let prompt = capture.turn_prompt()?;
+    let context = capture.additional_context(grant.editing_means())?;
+    instructions::record_effective_input(capture, &prompt, &context, schema)?;
+    let mut text = prompt;
+    if let Value::Object(entries) = context {
         for (name, entry) in entries {
             let kind = entry["kind"].as_str().unwrap_or("untrusted");
             let value = entry["value"].as_str().unwrap_or_default();

@@ -2,8 +2,8 @@
 //! refinement and network Git are refused before any provider or Git process starts.
 use peer_spec_core::{
     Cancellation, OperationId, ProjectTrust, Workbench, WorkbenchError,
-    agent::{AgentActionIntent, AgentConfiguration, AgentRunStatus, SubmitMode, SubmitRequest},
-    conversations::DiscussionOwner,
+    agent::{AgentActionIntent, AgentConfiguration, AgentRunStatus, SubmitRequest},
+    conversations::{ComposerRecipient, DiscussionOwner},
 };
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -193,10 +193,10 @@ fn an_untrusted_project_is_readable_but_refuses_agents_and_fetch_until_trusted()
             draft_revision: project_draft.revision,
             submission_id: id(),
             content_digest: "fixture-digest".into(),
-            mode: SubmitMode::Ask,
+            to: ComposerRecipient::OwnAgent,
+            answer_only: true,
             choice: None,
             refinement_id: None,
-            request_for: None,
         })
         .unwrap_err();
     assert!(

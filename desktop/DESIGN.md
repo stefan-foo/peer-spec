@@ -1312,8 +1312,8 @@ src/features/reader src/features/review src/features/home src/features/settings`
     - _Verification._ From `desktop/` `npx vitest run src/features/collaboration`; real-window
       scenario `share-join` (`node scripts/e2e/run.mjs share-join` after `pwsh scripts/run-desktop.ps1
 -BuildOnly`). Not captured in the real app yet: the trigger in light appearance and at narrow widths.
-    _"No linked checkout" in the checkout detail now means no checkout of the host's repository
-    was found or chosen (improvement 88)._
+      _"No linked checkout" in the checkout detail now means no checkout of the host's repository
+      was found or chosen (improvement 88)._
 
 87. **Another person's code menu** (2026-10-15). A people row (the host's people popover, the
     guest's popover) and an avatar popover give each other person whose branch or commit is known
@@ -1333,22 +1333,22 @@ src/features/reader src/features/review src/features/home src/features/settings`
       branch is not on the remote") uses the same tooltip. While the core is asked about the
       checkout (on opening only), Open and Switch say "Checking your checkout…".
     - _Running._ Open and Switch run in a small dialog titled `Open ‹branch›` / `Switch to
-      ‹branch›` with the person, branch and project as subtitle, the Git dialog's progress line and
+‹branch›` with the person, branch and project as subtitle, the Git dialog's progress line and
       Cancel; a stop is an inline notice with Close. Open continues in the Git dialog's worktree
       sheet; for a commit the sheet's Source branch row reads Source commit with the short hash in
       the monospace face, and Detached HEAD is not offered (a commit is detached unless a branch is
       named).
     - _Verification._ From `desktop/` `npx vitest run src/features/collaboration
-      src/features/repositories`; real-window scenario `share-join` opens the guest's menu on the
+src/features/repositories`; real-window scenario `share-join` opens the guest's menu on the
       host's row (Link your checkout… and the Copy entries) and screenshots it in light and dark
       (`.build/e2e/share-join/guest/04e-…`, `12-…`, `13-…`). Escape closes the menu, then (after
       dismissing the button's focus tooltip) the popover, the focus back on the trigger. Not
       captured in the real app: the host's menu with a guest's checkout, the Open and Switch
       dialogs, and the worktree sheet on a commit.
-    _Entries, Unavailable and Running are superseded by improvement 88: the menu lists the ways
-    of the match flow, a guest without a checkout sees its fix (Add your checkout…, Trust
-    ‹project›, Use ‹project›), nothing is asked of the core when it opens, and the worktree sheet
-    has no commit variant any more. The button and its slot are unchanged._
+      _Entries, Unavailable and Running are superseded by improvement 88: the menu lists the ways
+      of the match flow, a guest without a checkout sees its fix (Add your checkout…, Trust
+      ‹project›, Use ‹project›), nothing is asked of the core when it opens, and the worktree sheet
+      has no commit variant any more. The button and its slot are unchanged._
 
 88. **Match another person's version** (2026-10-15, SPEC-009 D16; no Swift counterpart). Getting
     onto the code someone else in a shared specification is on took a link step, a folder
@@ -1364,18 +1364,19 @@ src/features/reader src/features/review src/features/home src/features/settings`
     - _The ways and the default._ `matchPlan` reads only that held state, so building a menu or
       the warning starts no Git process:
 
-      | Situation | Default | Also listed |
-      |---|---|---|
-      | A worktree of yours is on their commit, or has their branch | Use your worktree ‹name› (moved forward when needed) | new worktree |
-      | Guest, clean checkout, no agent, other branch | Switch to ‹branch› | new worktree |
-      | Guest, clean checkout, on a branch of their branch's name | Update your ‹branch› (fast-forward only) | new worktree |
-      | Guest with uncommitted code changes or an agent at work | Open in new worktree | Switch / Update disabled with the reason |
-      | Host (its branch is everyone's) | Open in new worktree | Switch with the caution "Everyone in the shared specification will see it on the new branch" |
-      | Detached HEAD the repository lacks, or a missing commit without remote | none: disabled with the reason | Copy entries |
-      | No checkout (guest) | the fix: Add your checkout…, Trust ‹project›, Use ‹project› | Copy entries |
+      | Situation                                                              | Default                                                     | Also listed                                                                                  |
+      | ---------------------------------------------------------------------- | ----------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+      | A worktree of yours is on their commit, or has their branch            | Use your worktree ‹name› (moved forward when needed)        | new worktree                                                                                 |
+      | Guest, clean checkout, no agent, other branch                          | Switch to ‹branch›                                          | new worktree                                                                                 |
+      | Guest, clean checkout, on a branch of their branch's name              | Update your ‹branch› (fast-forward only)                    | new worktree                                                                                 |
+      | Guest with uncommitted code changes or an agent at work                | Open in new worktree                                        | Switch / Update disabled with the reason                                                     |
+      | Host (its branch is everyone's)                                        | Open in new worktree                                        | Switch with the caution "Everyone in the shared specification will see it on the new branch" |
+      | Detached HEAD the repository lacks, or a missing commit without remote | none: disabled with the reason                              | Copy entries                                                                                 |
+      | No checkout (guest)                                                    | the fix: Add your checkout…, Trust ‹project›, Use ‹project› | Copy entries                                                                                 |
 
       A worktree that already fits is preferred because it changes nothing; a new worktree is the
       safe fallback because it never touches the current checkout.
+
     - _Specification folders._ Uncommitted changes inside the specification roots never decide the
       way. Before a switch or a move forward the core reports what would come along
       (`repository_switch_carry`): changes outside the roots stop it; changes inside them come
@@ -1406,10 +1407,10 @@ src/features/reader src/features/review src/features/home src/features/settings`
       (internal to the app; added: `repository_switch_carry`, `fast_forward_repository_branch`,
       `shared_copy`).
     - _Verification._ From `desktop/` `npx vitest run src/features/collaboration
-      src/features/repositories src/components`; real-window scenarios `match-version` (warning,
+src/features/repositories src/components`; real-window scenarios `match-version` (warning,
       the ways, the confirmation, Switch back, the Read only marker; dark and light) and
       `share-join` (`node scripts/e2e/run.mjs match-version share-join` after `pwsh
-      scripts/run-desktop.ps1 -BuildOnly`). Not captured in the real app: a stop, the worktree and
+scripts/run-desktop.ps1 -BuildOnly`). Not captured in the real app: a stop, the worktree and
       Use routes, Show worktree, the host's menu, and the footer's fixes.
 
 ## Implementation map

@@ -722,6 +722,8 @@ fn schema_14_store_upgrades_owner_columns_preserving_rows_ordinals_and_triggers(
             "message_agent_outcome_message_deleted",
             "sqlite_autoindex_agent_request_auto_start_failures_1",
             "agent_request_auto_start_failure_message_deleted",
+            "sqlite_autoindex_held_proposals_1",
+            "messages_replies_to",
         ]
         .map(str::to_owned),
     );
@@ -2457,6 +2459,66 @@ fn schema_31_upgrade_keeps_rows_and_records_no_failed_start() {
     assert_eq!(failures(db), 0, "a failure goes with its message");
     drop(store);
     assert_eq!(inspect_for(&scratch.0, 31).unwrap(), StoreGeneration::Newer);
+}
+
+/// Schema 33 adds the record of changes auto-accept held for review (SPEC-020 D9), a new, empty
+/// table, and the message an agent answer replies to (D11), a nullable column that existing
+/// messages leave empty and a person's message never sets, and rebuilds the owners' outcomes so an
+/// approved request whose run did not finish can be recorded (D6), every outcome kept, and the
+/// repository instructions each agent context holds (decision 3), which no existing context has on
+/// record; a schema 32 build refuses the upgraded store.
+#[test]
+fn schema_33_upgrade_records_no_held_change_and_no_reply() {
+    let scratch = Scratch::new("held-proposals-upgrade");
+    populated_schema_31(&scratch);
+    let (owned, requests) = {
+        let db = database(&scratch.0);
+        (owned_rows(&db), agent_request_rows(&db))
+    };
+    let store = scratch.open().unwrap();
+    let db = &store.connection;
+    assert_eq!(owned_rows(db), owned);
+    assert_eq!(agent_request_rows(db), requests);
+    db.execute(
+        "UPDATE message_agent_outcomes SET outcome='unfinished' WHERE message_id='m3'",
+        [],
+    )
+    .unwrap();
+    assert!(
+        db.execute(
+            "UPDATE message_agent_outcomes SET outcome='lost' WHERE message_id='m3'",
+            [],
+        )
+        .is_err(),
+        "only known outcomes are stored"
+    );
+    let held: i64 = db
+        .query_row("SELECT COUNT(*) FROM held_proposals", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(held, 0);
+    let replies: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM messages WHERE replies_to IS NOT NULL",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(replies, 0);
+    assert!(
+        db.execute("UPDATE messages SET replies_to='m1' WHERE id='m3'", [])
+            .is_err(),
+        "a person's message never replies"
+    );
+    let held_instructions: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM agent_continuity WHERE instructions_digest IS NOT NULL",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(held_instructions, 0);
+    drop(store);
+    assert_eq!(inspect_for(&scratch.0, 32).unwrap(), StoreGeneration::Newer);
 }
 
 #[test]

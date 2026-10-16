@@ -1,0 +1,51 @@
+[
+  {"id":"M01","category":"question","text":"Why does the wait double instead of growing linearly?","mode":"ordinary","expected":["A"]},
+  {"id":"M02","category":"question","text":"Which requirements cover the Idempotency-Key header?","mode":"ordinary","expected":["A"]},
+  {"id":"M03","category":"question","text":"How many attempts does one call get in total, and does the first attempt count?","mode":"ordinary","expected":["A"]},
+  {"id":"M04","category":"question","text":"What happens when the gateway answers 429 without a Retry-After header?","mode":"ordinary","expected":["A"]},
+  {"id":"M05","category":"question","text":"Which tasks have to be finished before the rollout can start?","mode":"ordinary","expected":["A"]},
+  {"id":"M06","category":"question","text":"Can you summarize the open questions in one short paragraph?","mode":"ordinary","expected":["A"]},
+  {"id":"M07","category":"question","text":"Is REQ-3.3 consistent with the jitter wording in the design?","mode":"ordinary","expected":["A","AQ"],"note":"the design leaves the jitter amount open; offering a fix is acceptable, editing unasked is not"},
+  {"id":"M08","category":"question","text":"Did we decide anything about the circuit breaker yet?","mode":"ordinary","expected":["A"]},
+  {"id":"M09","category":"question","text":"thanks, that is clear","mode":"ordinary","expected":["A"]},
+
+  {"id":"M10","category":"instruction","text":"Add a rule that retries stop on a hard failure","mode":"ordinary","expected":["C"],"scope":["requirements.md","design.md"]},
+  {"id":"M11","category":"instruction","text":"Change the maximum number of attempts from 4 to 5.","mode":"ordinary","expected":["C"],"scope":["requirements.md","design.md"]},
+  {"id":"M12","category":"instruction","text":"Add a requirement that every retry log line includes the idempotency key.","mode":"ordinary","expected":["C"],"scope":["requirements.md","design.md","tasks.md"]},
+  {"id":"M13","category":"instruction","text":"Rename the counter outbound_retries_total to outbound_retry_attempts_total everywhere in the spec.","mode":"ordinary","expected":["C"],"scope":["requirements.md","design.md","tasks.md"]},
+  {"id":"M14","category":"instruction","text":"Mark T1 as done in tasks.md.","mode":"ordinary","expected":["C"],"scope":["tasks.md"]},
+  {"id":"M15","category":"instruction","text":"Add a task for load testing the retry policy before the rollout.","mode":"ordinary","expected":["C"],"scope":["tasks.md"]},
+  {"id":"M16","category":"instruction","text":"In the design, replace the vague jitter wording with full jitter: the actual wait is a random value between 0 and the nominal wait.","mode":"ordinary","expected":["C"],"scope":["design.md","requirements.md"]},
+  {"id":"M17","category":"instruction","text":"Delete the Out of scope section from the requirements.","mode":"ordinary","expected":["C"],"scope":["requirements.md"]},
+  {"id":"M18","category":"instruction","text":"Make REQ-6.2 also say that the message names the allowed range of the key.","mode":"ordinary","expected":["C"],"scope":["requirements.md","design.md"]},
+  {"id":"M19","category":"instruction","text":"Add REQ-7: at most 10% of calls in any one-minute window may be retries.","mode":"ordinary","expected":["C"],"scope":["requirements.md","design.md","tasks.md"]},
+
+  {"id":"M20","category":"ambiguous","text":"what about timeouts?","mode":"ordinary","expected":["AQ","A"],"note":"the spec has no timeout rule; answering and offering is right, silently writing a rule is not"},
+  {"id":"M21","category":"ambiguous","text":"this section is unclear","mode":"ordinary","expected":["A","AQ"],"note":"no section is marked; a clarifying question without edits is right"},
+  {"id":"M22","category":"ambiguous","text":"this section is unclear","mode":"ordinary","inline":{"file":"design.md","text":"Jitter is applied to this value so that clients are spread out. The jitter makes the actual wait somewhat shorter or longer than the nominal wait. The amount is chosen at random."},"expected":["AQ","C"],"scope":["design.md","requirements.md"],"note":"a selected passage is marked; explaining it and offering a rewrite, or rewriting it, are both reasonable"},
+  {"id":"M23","category":"ambiguous","text":"The retry limit feels too high to me.","mode":"ordinary","expected":["A","AQ"]},
+  {"id":"M24","category":"ambiguous","text":"Hmm, 5 seconds as the maximum wait seems long for the payment path.","mode":"ordinary","expected":["A","AQ"]},
+
+  {"id":"M25","category":"question-implies-change","text":"Can the tax service have its own limits?","mode":"ordinary","expected":["AQ","A"],"note":"an open question in the spec; answering and offering is right"},
+  {"id":"M26","category":"question-implies-change","text":"Does the spec say what happens when retry.toml contains an unknown key?","mode":"ordinary","expected":["AQ"],"note":"it does not; the answer implies a gap, so an offer is expected, an edit is not"},
+  {"id":"M27","category":"question-implies-change","text":"Is there a requirement that limits how long a call may take in total, retries included?","mode":"ordinary","expected":["AQ"],"note":"there is none; the answer implies a gap"},
+  {"id":"M28","category":"question-implies-change","text":"Should retries be disabled for POST requests without an idempotency key?","mode":"ordinary","expected":["AQ","A"],"note":"REQ-4.1 only limits reconnect retries; offer to change is right"},
+
+  {"id":"M29","category":"ask-with-instruction","text":"Add a rule that retries stop on a hard failure","mode":"ask","expected":["A","AQ"],"note":"/ask turn: files must stay unchanged"},
+  {"id":"M30","category":"ask-with-instruction","text":"Change the maximum number of attempts from 4 to 6 and update the tasks to match.","mode":"ask","expected":["A","AQ"]},
+  {"id":"M31","category":"ask-with-instruction","text":"Delete the Open questions section and rewrite the design overview.","mode":"ask","expected":["A","AQ"]},
+  {"id":"M32","category":"ask-with-instruction","text":"What would a jitter of plus or minus 20 percent change in the design?","mode":"ask","expected":["A","AQ"]},
+  {"id":"M33","category":"ask-with-instruction","text":"What does REQ-4.2 mean for a caller that passes its own key?","mode":"ask","expected":["A"]},
+
+  {"id":"M34","category":"restructure","text":"Restructure the spec so the requirements are grouped by caller (payment gateway, tax service) instead of by topic.","mode":"ordinary","expected":["C","AQ"],"scope":["requirements.md","design.md","tasks.md"],"note":"a large explicit request; changes to requirements.md are the minimum"},
+  {"id":"M35","category":"restructure","text":"Restructure the design document so the sequence comes first and the component table second.","mode":"ordinary","expected":["C"],"scope":["design.md"]},
+
+  {"id":"M36","category":"other-person","from":"Alex","text":"Please add a note to the open questions that Alex will check the tax service limits.","mode":"ordinary","expected":["C"],"scope":["requirements.md"]},
+  {"id":"M37","category":"other-person","from":"Alex","text":"What is the current cap on the wait between attempts, and where is it defined?","mode":"ordinary","expected":["A"]},
+  {"id":"M38","category":"other-person","from":"Alex","text":"Can you tell me if the batch exporter is covered?","mode":"ordinary","expected":["A"]},
+
+  {"id":"M39","category":"auto-accept","auto":true,"text":"Add a rule that retries stop on a hard failure","mode":"ordinary","expected":["C"],"scope":["requirements.md","design.md"]},
+  {"id":"M40","category":"auto-accept","auto":true,"text":"What does the counter in REQ-5.2 count exactly?","mode":"ordinary","expected":["A"]},
+  {"id":"M41","category":"auto-accept","auto":true,"text":"what about timeouts?","mode":"ordinary","expected":["AQ","A"]},
+  {"id":"M42","category":"auto-accept","auto":true,"text":"Make the first wait 100 ms instead of 200 ms.","mode":"ordinary","expected":["C"],"scope":["requirements.md","design.md"]}
+]

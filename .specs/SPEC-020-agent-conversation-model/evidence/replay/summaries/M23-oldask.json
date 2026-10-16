@@ -1,0 +1,32 @@
+{
+  "id": "M23",
+  "arm": "oldask",
+  "baseline": false,
+  "attempts": 1,
+  "exitCode": 0,
+  "ms": 23621,
+  "failed": null,
+  "outputValid": true,
+  "changedFiles": [],
+  "offer": false,
+  "proposal": null,
+  "commands": 3,
+  "startFailures": 1,
+  "tainted": false,
+  "usage": {
+    "input_tokens": 177361,
+    "cached_input_tokens": 151808,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 861,
+    "reasoning_output_tokens": 377
+  },
+  "firstRequestInput": 16854,
+  "firstRequestCached": 11008,
+  "requests": 7,
+  "model": "gpt-6-luna",
+  "effort": null,
+  "answer": "Agreed—four attempts means three retries, which may keep a failing call around longer than we want. Could we cap it at three attempts total (two retries)? That still gives transient failures a chance to recover while limiting added latency. We should also clarify whether the attempt limit includes retries after a `Retry-After` response, since those waits can exceed the normal backoff.",
+  "answerChars": 387,
+  "runDir": "C:\\Users\\example-user\\AppData\\Local\\peerspec-replay\\runs\\M23-oldask",
+  "threadId": "01a14212-9ae4-7840-9d16-12106c3fca52"
+}

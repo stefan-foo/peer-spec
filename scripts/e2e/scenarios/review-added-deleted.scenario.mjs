@@ -1,5 +1,6 @@
 // SPEC-016 REQ-107 on the real window: the scripted provider modifies one file, adds one, deletes
-// one and renames one in the turn's workspace; the core derives the proposal. The review bar steps
+// one and renames one in the turn's workspace; the core derives the proposal. The change card lists
+// the four files; the review starts from it (Open in review, In document, SPEC-020 D8). The bar steps
 // over the whole-file blocks, a deleted file's open document shows its pending removal, the full
 // review names each kind, Accept all installs them (an added file offered to open, the deleted
 // document closed), and Revert restores the specification.
@@ -7,7 +8,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { StepFailure } from "../window.mjs";
-import { fixtureSpecification, requestEdit } from "./agent-edit.mjs";
+import { fixtureSpecification, openRequestThread, requestEdit, reviewInDocument } from "./agent-edit.mjs";
 import { installFakeProvider, invoke } from "./fake-provider.mjs";
 import {
   addFixtureProject,
@@ -79,13 +80,24 @@ export async function run(app) {
     "Whole-file review",
   );
 
+  // The change is one card listing all four files with their counts; the document shows nothing of it
+  // until the review starts (D8).
+  await openRequestThread(window, "Whole-file review");
+  const rows = await window.evaluate(`[...document.querySelectorAll(${JSON.stringify(`${PANEL_THREAD} .change-card-file-row`)})].map((row) => row.querySelector(".change-card-path")?.textContent)`);
+  if (rows.toSorted().join() !== "architecture.md,decision.md,requirements.md,tasks.md") {
+    throw new StepFailure(`The change card lists ${JSON.stringify(rows)}; expected the four files.`);
+  }
+  if (await window.evaluate(`document.querySelector('[role=toolbar][aria-label="Review suggestions"]') !== null`)) {
+    throw new StepFailure("The review bar shows before a review was started.");
+  }
+  await shot(window, "00-change-card");
+
   // One passage in the document and three whole-file blocks; a rename is one block.
-  await window.waitForName("Review suggestions", { role: "toolbar" });
+  await reviewInDocument(window, "requirements.md");
   await waitForBar(window, (text) => text.includes("4 left"));
   await shot(window, "01-review-pill");
 
-  // The bar steps over the passage, then the blocks in path order: architecture.md, decision.md, tasks.md.
-  await step(window);
+  // The review opens on the passage; the bar then steps over the blocks in path order: architecture.md, decision.md, tasks.md.
   await expectPosition(window, "Change 1 of 4");
   await step(window);
   await expectPosition(window, "Change 2 of 4");
@@ -195,7 +207,7 @@ export async function run(app) {
   // accepted suggestion of the thread) does, once the core confirms it.
   const cardState = () =>
     window.evaluate(`[...document.querySelectorAll("${PANEL_THREAD} .proposal-card")].map((card) => ({
-    text: card.querySelector(".proposal-record")?.textContent ?? "",
+    text: card.querySelector(".change-card-header, .proposal-record")?.textContent ?? "",
     revert: [...card.querySelectorAll("button")].some((button) => button.textContent.trim() === "Revert"),
   }))`);
   await window.waitUntil(

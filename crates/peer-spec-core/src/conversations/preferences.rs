@@ -1,38 +1,42 @@
 //! Composer choices belong to a discussion independently of its message/draft versions.
-use super::{
-    AddressedAction, conflict, deletion, load_draft, required_conversation, required_draft,
-};
+use super::{conflict, deletion, load_draft, required_conversation, required_draft};
 use crate::{Workbench, WorkbenchError, preferences::InlineChatDefaults};
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 
-/// Behavior for the next explicit submission; restoring this value never starts an agent.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+/// Who the next message of a discussion goes to (SPEC-020 D1, the composer's To chip). Restoring
+/// it never starts an agent; it is kept per discussion until the person changes it (REQ-128.3).
+///
+/// Stored and sent as `{"kind": ...}` (`chat`, `own_agent`, or `person_agent` with its
+/// `person_id`). A value naming no known person is refused when saved; the interface judges
+/// whether another person's agent can be reached now (owner present, agent brought in).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
-pub enum DiscussionComposerMode {
+pub enum ComposerRecipient {
+    /// The people in the discussion ("Note" while only you read it): no agent runs (REQ-128.2).
+    /// The default of a constructed value, so nothing runs unless chosen.
     #[default]
-    Comment,
-    Ask,
-    Agent,
+    Chat,
+    /// Your own agent: the message is sent as a Request edit turn, `/ask` as an Answer turn.
+    OwnAgent,
+    /// Another person's agent (SPEC-018 REQ-115.2): the message is posted for that agent and
+    /// runs nothing on this device.
+    PersonAgent { person_id: String },
 }
 
 /// Durable discussion choices. An absent model uses the saved provider defaults until selected.
+/// `to` is required in the stored JSON: a missing or unknown recipient makes the stored value
+/// unreadable (a typed error), never a silent default.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ComposerPreferences {
-    pub mode: DiscussionComposerMode,
+    pub to: ComposerRecipient,
     pub model: Option<InlineChatDefaults>,
     /// None follows app settings; an explicit choice survives changes to those defaults.
     #[serde(default)]
     pub automatically_apply_edits: Option<bool>,
-    /// The action of a request for another person's agent that the draft holds (SPEC-018
-    /// REQ-115.2). Such a draft is stored as a plain message (`mode` `Comment`), so the choice
-    /// has no other place to survive a restart. `None` is Ask, the default action; only an
-    /// explicit Edit is stored. Stored JSON without the field reads as `None`.
-    #[serde(default)]
-    pub request_action: Option<AddressedAction>,
 }
 
 impl ComposerPreferences {
@@ -40,7 +44,19 @@ impl ComposerPreferences {
         if let Some(model) = &self.model {
             model.validate()?;
         }
+        if let ComposerRecipient::PersonAgent { person_id } = &self.to
+            && (person_id.is_empty() || person_id == crate::people::SELF_PERSON_ID)
+        {
+            return Err(WorkbenchError::InvalidInput(
+                "Another person's agent must name another person.".into(),
+            ));
+        }
         Ok(())
+    }
+
+    /// The stored encoding, for rows the core creates.
+    pub(crate) fn encoded(&self) -> Result<String, WorkbenchError> {
+        Ok(serde_json::to_string(self)?)
     }
 }
 
@@ -67,10 +83,9 @@ pub(crate) fn for_conversation(
 }
 
 impl Workbench {
-    /// The choices the unposted `draft` starts with (SPEC-018 REQ-114.4, REQ-116.2), by its
-    /// audience ([`Workbench::audience`]): your agent tagged with Ask while only you read it, a
-    /// plain message (`Comment`, submitted as a Post) when others do. A posted discussion's reply
-    /// keeps the discussion's stored choices.
+    /// The choices the unposted `draft` starts with (SPEC-020 D3), by its audience
+    /// ([`Workbench::audience`]): your agent while only you read it, Chat when others do. A
+    /// posted discussion's reply keeps the discussion's stored choices.
     pub(crate) fn new_draft_preferences(
         &self,
         connection: &Connection,
@@ -82,9 +97,9 @@ impl Workbench {
             draft.visibility,
         )?;
         Ok(ComposerPreferences {
-            mode: match audience {
-                super::DiscussionAudience::Shared => DiscussionComposerMode::Comment,
-                super::DiscussionAudience::Solo => DiscussionComposerMode::Ask,
+            to: match audience {
+                super::DiscussionAudience::Shared => ComposerRecipient::Chat,
+                super::DiscussionAudience::Solo => ComposerRecipient::OwnAgent,
             },
             ..ComposerPreferences::default()
         })
@@ -102,6 +117,18 @@ impl Workbench {
         preferences.validate()?;
         let mut state = self.writer()?;
         let transaction = state.store.connection.unchecked_transaction()?;
+        if let ComposerRecipient::PersonAgent { person_id } = &preferences.to {
+            let known: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM people WHERE id=?1 AND is_self=0)",
+                [person_id],
+                |row| row.get(0),
+            )?;
+            if !known {
+                return Err(WorkbenchError::InvalidInput(
+                    "That person's agent is not known on this device.".into(),
+                ));
+            }
+        }
         deletion::require_draft_identity(&transaction, draft_id)?;
         let draft = match state.transient_drafts.get(draft_id) {
             Some(transient) => {
@@ -116,7 +143,7 @@ impl Workbench {
             }
             None => required_draft(&transaction, draft_id)?,
         };
-        let encoded = serde_json::to_string(&preferences)?;
+        let encoded = preferences.encoded()?;
         if let Some(conversation_id) = &draft.conversation_id {
             required_conversation(&transaction, conversation_id)?;
             transaction.execute(

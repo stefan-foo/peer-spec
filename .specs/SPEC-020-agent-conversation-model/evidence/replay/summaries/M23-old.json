@@ -1,0 +1,35 @@
+{
+  "id": "M23",
+  "arm": "old",
+  "baseline": false,
+  "attempts": 1,
+  "exitCode": 0,
+  "ms": 58421,
+  "failed": null,
+  "outputValid": true,
+  "changedFiles": [
+    "design.md",
+    "requirements.md"
+  ],
+  "offer": false,
+  "proposal": {
+    "rationale": "Reduced the maximum attempt limit from four to three total attempts, constrained its configuration range to 1–3, and aligned the design’s exhaustion rule with the configured limit."
+  },
+  "commands": 6,
+  "usage": {
+    "input_tokens": 132996,
+    "cached_input_tokens": 120064,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 1230,
+    "reasoning_output_tokens": 285
+  },
+  "firstRequestInput": 17129,
+  "firstRequestCached": 11008,
+  "requests": 7,
+  "model": "gpt-6-luna",
+  "effort": null,
+  "answer": "I propose reducing the maximum to 3 total attempts, including the first, and limiting the configurable range to 1–3. Does that address your concern?",
+  "answerChars": 148,
+  "runDir": "C:\\Users\\example-user\\AppData\\Local\\peerspec-replay\\runs\\M23-old",
+  "threadId": "01a141f7-c285-77f1-845e-547de9db8424"
+}

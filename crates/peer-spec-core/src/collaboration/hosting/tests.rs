@@ -13,7 +13,8 @@ use crate::collaboration::protocol::scalar::{Sequence, Sha256Digest};
 use crate::collaboration::share::{MemberIdentity, SessionAuthority};
 use crate::collaboration::test_fixture::record_digest;
 use crate::conversations::{
-    DiscussionAudience, DiscussionComposerMode, DiscussionOwner, DiscussionVisibility,
+    ComposerPreferences, ComposerRecipient, DiscussionAudience, DiscussionOwner,
+    DiscussionVisibility,
 };
 use serde_json::json;
 use std::path::PathBuf;
@@ -324,6 +325,7 @@ fn an_only_me_discussion_and_its_answer_never_reach_the_session() {
             &answer,
             "Private answer",
             "codex:fixture",
+            &crate::conversations::newest_message_id(&transaction, &private),
         )
         .unwrap();
         transaction.commit().unwrap();
@@ -390,20 +392,14 @@ fn only_a_new_discussion_of_a_shared_specification_chooses_its_visibility() {
     fixture.share(false);
     let draft = app.start_chat_draft(&owner, &new_id()).unwrap();
     assert_eq!(draft.visibility, DiscussionVisibility::Everyone);
-    assert_eq!(
-        draft.composer_preferences.mode,
-        DiscussionComposerMode::Comment
-    );
+    assert_eq!(draft.composer_preferences.to, ComposerRecipient::Chat);
     let state = app.composer_state_for_draft(&draft.id).unwrap();
     assert!(state.offers_visibility_choice);
     assert_eq!(state.audience, DiscussionAudience::Shared);
     let private = app
         .set_draft_visibility(&draft.id, DiscussionVisibility::OnlyMe)
         .unwrap();
-    assert_eq!(
-        private.composer_preferences.mode,
-        DiscussionComposerMode::Ask
-    );
+    assert_eq!(private.composer_preferences.to, ComposerRecipient::OwnAgent);
     // The choice survives the first save, which makes the draft durable.
     let saved = app
         .save_draft(&private.id, private.revision, "", "Just me")
@@ -412,10 +408,7 @@ fn only_a_new_discussion_of_a_shared_specification_chooses_its_visibility() {
     let back = app
         .set_draft_visibility(&saved.id, DiscussionVisibility::Everyone)
         .unwrap();
-    assert_eq!(
-        back.composer_preferences.mode,
-        DiscussionComposerMode::Comment
-    );
+    assert_eq!(back.composer_preferences.to, ComposerRecipient::Chat);
     let again = app
         .set_draft_visibility(&back.id, DiscussionVisibility::OnlyMe)
         .unwrap();
@@ -1435,27 +1428,70 @@ fn the_runtime_discloses_a_rejection_after_the_decision_signal() {
     ));
 }
 
-/// SCN-343 (REQ-114.4): a new message starts with your agent tagged (Ask) while the specification
-/// is not shared, and plain while it is shared.
+/// SPEC-020 D3: a new discussion starts on your agent while the specification is not shared, and
+/// on Chat while it is shared.
 #[test]
-fn a_new_message_starts_tagged_alone_and_plain_while_shared() {
-    use crate::conversations::DiscussionComposerMode;
+fn a_new_discussion_starts_on_your_agent_alone_and_on_chat_while_shared() {
     let fixture = Fixture::new();
     let app = fixture.app();
-    let mode = || {
+    let to = || {
         app.start_chat_draft(
             &DiscussionOwner::specification(&fixture.specification_id),
             &new_id(),
         )
         .unwrap()
         .composer_preferences
-        .mode
+        .to
     };
-    assert_eq!(mode(), DiscussionComposerMode::Ask);
+    assert_eq!(to(), ComposerRecipient::OwnAgent);
     fixture.share(false);
-    assert_eq!(mode(), DiscussionComposerMode::Comment);
+    assert_eq!(to(), ComposerRecipient::Chat);
     app.stop_sharing(&fixture.specification_id).unwrap();
-    assert_eq!(mode(), DiscussionComposerMode::Ask);
+    assert_eq!(to(), ComposerRecipient::OwnAgent);
+}
+
+/// SPEC-020 D3: a shared discussion that started as an Ask (its first message went to your agent)
+/// stays on your agent once posted, also after a restart; one started on Chat stays on Chat.
+#[test]
+fn a_shared_discussion_started_as_an_ask_stays_on_your_agent() {
+    let fixture = Fixture::new();
+    fixture.share(false);
+    let start = |to: ComposerRecipient| {
+        let app = fixture.app();
+        let draft = app
+            .start_chat_draft(
+                &DiscussionOwner::specification(&fixture.specification_id),
+                &new_id(),
+            )
+            .unwrap();
+        app.save_composer_preferences(
+            &draft.id,
+            ComposerPreferences {
+                to,
+                ..draft.composer_preferences.clone()
+            },
+        )
+        .unwrap();
+        let draft = app
+            .save_draft(&draft.id, draft.revision, "", "What about timeouts?")
+            .unwrap();
+        app.submit_message(&draft.id, draft.revision, &new_id())
+            .unwrap()
+            .conversation_id
+    };
+    let ask = start(ComposerRecipient::OwnAgent);
+    let chat = start(ComposerRecipient::Chat);
+    let app = fixture.app();
+    assert_eq!(
+        app.composer_state(&ask).unwrap().to,
+        ComposerRecipient::OwnAgent
+    );
+    assert_eq!(
+        app.composer_state(&chat).unwrap().to,
+        ComposerRecipient::Chat
+    );
+    let reply = app.start_reply_draft(&ask, &new_id()).unwrap();
+    assert_eq!(reply.composer_preferences.to, ComposerRecipient::OwnAgent);
 }
 
 /// Writes a run snapshot with `status` for `conversation` and publishes it as a run commit does.

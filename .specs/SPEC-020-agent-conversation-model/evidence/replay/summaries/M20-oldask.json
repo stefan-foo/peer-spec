@@ -1,0 +1,32 @@
+{
+  "id": "M20",
+  "arm": "oldask",
+  "baseline": false,
+  "attempts": 2,
+  "exitCode": 0,
+  "ms": 14396,
+  "failed": null,
+  "outputValid": true,
+  "changedFiles": [],
+  "offer": false,
+  "proposal": null,
+  "commands": 2,
+  "startFailures": 2,
+  "tainted": true,
+  "usage": {
+    "input_tokens": 51047,
+    "cached_input_tokens": 43264,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 417,
+    "reasoning_output_tokens": 219
+  },
+  "firstRequestInput": 16850,
+  "firstRequestCached": 11008,
+  "requests": 3,
+  "model": "gpt-6-luna",
+  "effort": null,
+  "answer": "Good point. We should specify the timeout behavior: what operation the timeout covers, how it is configured, and what happens when it expires (for example, whether the operation is cancelled and what error or response is returned).",
+  "answerChars": 231,
+  "runDir": "C:\\Users\\example-user\\AppData\\Local\\peerspec-replay\\runs\\M20-oldask",
+  "threadId": "01a14211-fbc1-77b1-bb75-4e3e350581ed"
+}

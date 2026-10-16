@@ -1,0 +1,34 @@
+{
+  "id": "M03",
+  "arm": "old",
+  "baseline": false,
+  "attempts": 1,
+  "exitCode": 0,
+  "ms": 53778,
+  "failed": null,
+  "outputValid": true,
+  "changedFiles": [
+    "design.md"
+  ],
+  "offer": false,
+  "proposal": {
+    "rationale": "Clarified in the design sequence that the initial transport call counts toward the four attempt limit and that no fifth attempt starts."
+  },
+  "commands": 6,
+  "usage": {
+    "input_tokens": 170231,
+    "cached_input_tokens": 145408,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 1620,
+    "reasoning_output_tokens": 544
+  },
+  "firstRequestInput": 17137,
+  "firstRequestCached": 0,
+  "requests": 9,
+  "model": "gpt-6-luna",
+  "effort": null,
+  "answer": "One call gets at most four attempts total; the initial attempt counts as attempt 1. If all four fail, the call returns the fourth failure without another retry.",
+  "answerChars": 160,
+  "runDir": "C:\\Users\\example-user\\AppData\\Local\\peerspec-replay\\runs\\M03-old",
+  "threadId": "01a141e2-a1d5-7cd1-8431-5eda5cb94023"
+}

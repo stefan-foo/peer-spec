@@ -13,7 +13,7 @@ import {
   pointAtWord,
   POINTED_COMPOSER,
   READER_FRAME,
-  setMessageMode,
+  setRecipient,
   showDiscussionsPanel,
   showPanelList,
 } from "./fixture-project.mjs";
@@ -31,7 +31,7 @@ const TOLERANCE = 1.5;
 /** Posts a block comment on `word` of the first paragraph (comment pointer mode) and waits for its thread. */
 async function postBlockComment(window, word, text) {
   await pointAtWord(window, "c", word);
-  await setMessageMode(window, POINTED_COMPOSER, "comment");
+  await setRecipient(window, POINTED_COMPOSER, "chat");
   await window.click(`${POINTED_COMPOSER} .composer textarea`);
   await window.type(text);
   await window.press("Enter");

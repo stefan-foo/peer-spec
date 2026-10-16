@@ -42,7 +42,7 @@ const summary = (id: string, title: string): DiscussionSummary => ({
 });
 
 const replyDraft = (id: string, conversationId: string): Draft => ({
-  composer_preferences: { mode: "ask", model: null, automatically_apply_edits: null },
+  composer_preferences: { to: { kind: "own_agent" }, model: null, automatically_apply_edits: null },
   scope: "Global",
   visibility: "Everyone",
   id,
@@ -134,7 +134,7 @@ vi.mock("../agent/QuestionSessions", () => ({ QuestionSessionsProvider: stubs.pa
 vi.mock("../composer/AgentModels", () => ({ AgentModelsProvider: stubs.passThrough }));
 
 const composerState: ComposerState = {
-  mode: "ask",
+  to: { kind: "own_agent" },
   editing_action: "Agent",
   next_submission_queued: false,
   waiting_job_id: null,
@@ -144,6 +144,10 @@ const composerState: ComposerState = {
   offers_visibility_choice: false,
   audience: "Solo",
   turn_run_id: null,
+  to_notice: null,
+  to_unavailable: null,
+  agents: [],
+  switch_to_chat_offer: null,
 };
 
 /** A composer session whose host answers only what loading and typing ask. */
@@ -158,8 +162,7 @@ function typingSession(): ComposerSession {
     readDraft: never,
     saveComposerPreferences: never,
     setDraftVisibility: never,
-    composerState: () => Promise.resolve(composerState),
-    composerStateForDraft: never,
+    composerStateForDraft: () => Promise.resolve(composerState),
     conversationSnapshot: never,
     latestHumanMessage: never,
     beginAgentAction: never,
@@ -168,13 +171,6 @@ function typingSession(): ComposerSession {
     locateSkillMentions: () => Promise.resolve([]),
     locatePeerTokens: () => Promise.resolve([]),
     locateReferences: () => Promise.resolve([]),
-    encodePeerToken: (kind) =>
-      Promise.resolve({
-        source: `[@agent](peer-agent:${"a".repeat(64)})`,
-        label: "@agent",
-        kind,
-        pin: "a".repeat(64),
-      }),
     validateSkillMentions: never,
     refinePrompt: never,
     cancelOperation: never,

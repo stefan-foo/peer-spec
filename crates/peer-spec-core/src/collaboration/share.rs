@@ -386,6 +386,9 @@ pub struct MessagePostedBody {
     pub body: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<AgentAuthor>,
+    /// The message an agent's answer replies to (SPEC-020 D11); only with `agent`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replies_to: Option<WireUuid>,
 }
 
 /// `MessageCorrected`.
@@ -491,6 +494,9 @@ pub struct PostMessageInput {
     /// for a host without the capability).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub addressed: Option<WireAddressed>,
+    /// The message the author's agent's answer replies to (SPEC-020 D11); only with `agent`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replies_to: Option<WireUuid>,
 }
 
 /// `CorrectOwnMessage` (Commenter, own human messages only).
@@ -578,11 +584,13 @@ wire_names! {
 
 wire_names! {
     /// An agent owner's outcome of a message: a request approved (also without asking) or
-    /// declined, or another person's message steered into the owner's running turn.
+    /// declined, another person's message steered into the owner's running turn, or an approved
+    /// request whose run failed or was stopped.
     pub enum AgentOutcome {
         Approved,
         Declined,
         Steered,
+        Unfinished,
     }
 }
 

@@ -3,8 +3,9 @@
 //! A message posted with the agent tag is stored with its action (`messages.addressed_action`:
 //! `ask` or `edit`) and the person whose agent it addressed (`messages.addressed_agent_owner`).
 //! Plain messages, agent output and messages of older builds carry neither. This is the one
-//! source of the "Asked agent" / "Asked ‹Name›'s agent for edit" labels: own messages are marked where a
-//! posted message is acted on (`agent::submission`, follow-ups and steering), and peers' marks
+//! source of the reader-relative "to your agent" / "to ‹Name›'s agent" labels (SPEC-020 D5):
+//! own messages are marked where a posted message is acted on (`agent::submission`, follow-ups
+//! and steering), and peers' marks
 //! arrive with the host's notes (T9, `agent-requests`; `agent_requests::mark_request`). The owner
 //! is a local person (`self` for your own agent, or another person's for a request to their
 //! agent, D18), which interfaces read as a [`PersonRef`] with its key pin; the message text's

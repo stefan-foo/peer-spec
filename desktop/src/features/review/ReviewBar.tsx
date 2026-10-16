@@ -4,9 +4,10 @@ import { Button, Icon, IconButton, MenuButton, Tooltip } from "../../components"
 import type { OutstandingSuggestion } from "./specificationReview";
 
 /**
- * The review pill floating at the bottom of the document (SPEC-015, prototype `.revbar`): "Change N
- * of M · k left · file", previous and next, Reject and Accept for the focused change (the same
- * held, undoable decision as the R and A keys) and Accept all; Reject all sits in its ⋯ menu.
+ * The review pill floating at the bottom of the document while a review is open (SPEC-015,
+ * SPEC-020 D8; prototype `.revbar`): "Change N of M · k left · file", previous and next, Reject and
+ * Accept for the focused change (the same held, undoable decision as the R and A keys), Accept all
+ * and Done, which ends the review; Reject all sits in its ⋯ menu.
  * Counts and bulk scope describe the exact outstanding core previews shown.
  */
 export function ReviewBar({
@@ -28,6 +29,7 @@ export function ReviewBar({
   onDecideFocused,
   onDecide,
   onExactSource,
+  onDone,
   canAccept,
   canReject,
   announcement,
@@ -54,6 +56,8 @@ export function ReviewBar({
   onDecideFocused: (kind: "accept" | "reject") => void;
   onDecide: (kind: "acceptAll" | "reject") => void;
   onExactSource: (suggestion: OutstandingSuggestion) => void;
+  /** Ends the review: the document stops showing the pending changes. */
+  onDone: () => void;
   canAccept: boolean;
   canReject: boolean;
   announcement: string;
@@ -170,6 +174,9 @@ export function ReviewBar({
             </Button>
           )}
         </Tooltip>
+        <Button variant="borderless" disabled={busy} onClick={onDone}>
+          Done
+        </Button>
         <MenuButton
           label="More review actions"
           icon={<Icon name="more" />}

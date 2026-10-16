@@ -1,0 +1,35 @@
+{
+  "id": "M28",
+  "arm": "old",
+  "baseline": false,
+  "attempts": 1,
+  "exitCode": 0,
+  "ms": 50706,
+  "failed": null,
+  "outputValid": true,
+  "changedFiles": [
+    "design.md",
+    "requirements.md"
+  ],
+  "offer": false,
+  "proposal": {
+    "rationale": "Added a requirement that POST requests without an idempotency key are never retried, and updated the design’s classification rules to match."
+  },
+  "commands": 4,
+  "usage": {
+    "input_tokens": 136297,
+    "cached_input_tokens": 125184,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 2568,
+    "reasoning_output_tokens": 1070
+  },
+  "firstRequestInput": 17528,
+  "firstRequestCached": 14080,
+  "requests": 7,
+  "model": "gpt-6-luna",
+  "effort": null,
+  "answer": "**Suggested reply:** Yes. A POST without an `Idempotency-Key` should fail fast rather than retry, since the server may have processed the request before the failure. I’ve proposed this rule for retryable responses in the requirements and aligned the design’s classification rules. The current design says `OutboundClient.send` generates a key for every call, so this no-key rule would apply only where a POST can reach retry classification without one.",
+  "answerChars": 452,
+  "runDir": "C:\\Users\\example-user\\AppData\\Local\\peerspec-replay\\runs\\M28-old",
+  "threadId": "01a141fe-6d1f-7662-a2f7-2577e0192346"
+}
