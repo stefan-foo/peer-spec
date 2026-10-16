@@ -761,13 +761,7 @@ export function DiscussionThread({
       )}
       <CreationProposals conversationId={selectedId} presentation={presentation} />
       {proposals.footer}
-      <ThreadComposer
-        conversationId={selectedId}
-        presentation={presentation}
-        onPosted={state.reload}
-        transcript={messages}
-        sharing={sharing}
-      />
+      <ThreadComposer conversationId={selectedId} presentation={presentation} onPosted={state.reload} />
       {editing && editable !== undefined && (
         <EditMessageDialog
           message={editable}

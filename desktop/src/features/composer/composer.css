@@ -454,24 +454,7 @@
 }
 
 /* The few shortcuts that matter for the empty, focused field: one quiet line under it (D1). */
-.composer-key-hints {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 var(--space-3);
-  margin: 0;
-  padding-inline: var(--space-1);
-  font-size: var(--font-size-caption);
-  color: var(--color-text-tertiary);
-}
-
-.composer-key-hints kbd {
-  padding: 0 var(--space-1);
-  border: 1px solid var(--color-separator);
-  border-radius: var(--radius-small);
-  font: var(--font-weight-regular) var(--font-size-mini) / 16px var(--font-family-ui);
-}
-
-/* Why To moved to your agent when the discussion opened (D10); it goes with the next action. */
+/* Why the core moved To to your agent (D10); it goes with the next action. */
 .composer-to-notice {
   margin: 0;
   padding-inline: var(--space-1);

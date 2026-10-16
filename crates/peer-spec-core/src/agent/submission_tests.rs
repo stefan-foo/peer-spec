@@ -30,17 +30,18 @@ fn reply_draft(app: &Workbench, conversation_id: &str, text: &str) -> crate::con
 fn request(
     draft: &crate::conversations::Draft,
     submission_id: &str,
-    mode: SubmitMode,
+    to: ComposerRecipient,
+    answer_only: bool,
 ) -> SubmitRequest {
     SubmitRequest {
         draft_id: draft.id.clone(),
         draft_revision: draft.revision,
         submission_id: submission_id.to_owned(),
         content_digest: crate::files::digest(draft.body.as_bytes()),
-        mode,
+        to,
+        answer_only,
         choice: None,
         refinement_id: None,
-        request_for: None,
     }
 }
 
@@ -60,7 +61,7 @@ fn identical_retries_replay_and_reused_identities_with_other_content_are_refused
     let draft = reply_draft(&app, &fixture.conversation_id, "Posted exactly once");
     let id = uuid::Uuid::new_v4().to_string();
     let first = app
-        .submit_and_act(request(&draft, &id, SubmitMode::Post))
+        .submit_and_act(request(&draft, &id, ComposerRecipient::Chat, false))
         .unwrap();
     assert_eq!(first.action, SubmitAction::None);
     let messages = app
@@ -68,7 +69,7 @@ fn identical_retries_replay_and_reused_identities_with_other_content_are_refused
         .unwrap()
         .len();
     assert_eq!(
-        app.submit_and_act(request(&draft, &id, SubmitMode::Post))
+        app.submit_and_act(request(&draft, &id, ComposerRecipient::Chat, false))
             .unwrap(),
         first
     );
@@ -90,7 +91,7 @@ fn identical_retries_replay_and_reused_identities_with_other_content_are_refused
         )
         .unwrap();
     let error = app
-        .submit_and_act(request(&edited, &id, SubmitMode::Post))
+        .submit_and_act(request(&edited, &id, ComposerRecipient::Chat, false))
         .unwrap_err();
     assert!(matches!(error, WorkbenchError::InvalidInput(_)), "{error}");
     assert_eq!(app.submission_receipt(&id).unwrap(), Some(first));
@@ -120,7 +121,8 @@ fn a_stale_draft_revision_is_refused_and_the_current_text_is_posted_once() {
         .submit_and_act(request(
             &old,
             &uuid::Uuid::new_v4().to_string(),
-            SubmitMode::Post,
+            ComposerRecipient::Chat,
+            false,
         ))
         .unwrap_err();
     assert!(matches!(error, WorkbenchError::Conflict(_)), "{error}");
@@ -132,7 +134,8 @@ fn a_stale_draft_revision_is_refused_and_the_current_text_is_posted_once() {
         .submit_and_act(request(
             &current,
             &uuid::Uuid::new_v4().to_string(),
-            SubmitMode::Post,
+            ComposerRecipient::Chat,
+            false,
         ))
         .unwrap();
     let messages = app.list_messages(&fixture.conversation_id, 0).unwrap();
@@ -152,7 +155,7 @@ fn ask_starts_a_turn_whose_identity_is_the_submission() {
     let draft = chat_draft(&app, &fixture.specification_id, "Explain the rules file");
     let id = uuid::Uuid::new_v4().to_string();
     let receipt = app
-        .submit_and_act(request(&draft, &id, SubmitMode::Ask))
+        .submit_and_act(request(&draft, &id, ComposerRecipient::OwnAgent, true))
         .unwrap();
     assert_eq!(
         receipt.action,
@@ -183,7 +186,8 @@ fn sequential_submissions_are_queued_and_a_later_one_replaces_the_waiting_job() 
         .submit_and_act(request(
             &other,
             &uuid::Uuid::new_v4().to_string(),
-            SubmitMode::Agent,
+            ComposerRecipient::OwnAgent,
+            false,
         ))
         .unwrap();
     assert!(matches!(
@@ -194,7 +198,12 @@ fn sequential_submissions_are_queued_and_a_later_one_replaces_the_waiting_job() 
     let first = reply_draft(&app, &fixture.conversation_id, "Edit the heading");
     let first_id = uuid::Uuid::new_v4().to_string();
     let queued = app
-        .submit_and_act(request(&first, &first_id, SubmitMode::Agent))
+        .submit_and_act(request(
+            &first,
+            &first_id,
+            ComposerRecipient::OwnAgent,
+            false,
+        ))
         .unwrap();
     assert_eq!(
         queued.action,
@@ -210,7 +219,12 @@ fn sequential_submissions_are_queued_and_a_later_one_replaces_the_waiting_job() 
     );
     let second_id = uuid::Uuid::new_v4().to_string();
     let replaced = app
-        .submit_and_act(request(&second, &second_id, SubmitMode::Agent))
+        .submit_and_act(request(
+            &second,
+            &second_id,
+            ComposerRecipient::OwnAgent,
+            false,
+        ))
         .unwrap();
     assert_eq!(
         replaced.action,
@@ -232,7 +246,7 @@ fn sequential_submissions_are_queued_and_a_later_one_replaces_the_waiting_job() 
     let ask = reply_draft(&app, &fixture.conversation_id, "Why this order?");
     let ask_id = uuid::Uuid::new_v4().to_string();
     assert!(matches!(
-        app.submit_and_act(request(&ask, &ask_id, SubmitMode::Ask)),
+        app.submit_and_act(request(&ask, &ask_id, ComposerRecipient::OwnAgent, true)),
         Err(WorkbenchError::Conflict(_))
     ));
     assert_eq!(app.read_draft(&ask.id).unwrap().body, ask.body);
@@ -241,7 +255,7 @@ fn sequential_submissions_are_queued_and_a_later_one_replaces_the_waiting_job() 
     app.dequeue_editing_session(&fixture.conversation_id, before.revision)
         .unwrap();
     assert_eq!(
-        app.submit_and_act(request(&ask, &ask_id, SubmitMode::Ask))
+        app.submit_and_act(request(&ask, &ask_id, ComposerRecipient::OwnAgent, true))
             .unwrap()
             .action,
         SubmitAction::TurnStarted {
@@ -284,7 +298,8 @@ fn a_pending_mode_change_refuses_new_editing_admission_and_keeps_the_draft() {
         .submit_and_act(request(
             &draft,
             &uuid::Uuid::new_v4().to_string(),
-            SubmitMode::Agent,
+            ComposerRecipient::OwnAgent,
+            false,
         ))
         .unwrap_err();
     assert!(
@@ -324,7 +339,8 @@ fn ask_and_edit_submissions_record_the_addressed_agent_and_a_post_none() {
         .submit_and_act(request(
             &note,
             &uuid::Uuid::new_v4().to_string(),
-            SubmitMode::Post,
+            ComposerRecipient::Chat,
+            false,
         ))
         .unwrap();
     assert_eq!(addressed(&posted), None);
@@ -333,7 +349,8 @@ fn ask_and_edit_submissions_record_the_addressed_agent_and_a_post_none() {
         .submit_and_act(request(
             &edit,
             &uuid::Uuid::new_v4().to_string(),
-            SubmitMode::Agent,
+            ComposerRecipient::OwnAgent,
+            false,
         ))
         .unwrap();
     assert!(matches!(queued.action, SubmitAction::Queued { .. }));
@@ -341,7 +358,7 @@ fn ask_and_edit_submissions_record_the_addressed_agent_and_a_post_none() {
     let ask = chat_draft(&app, &fixture.specification_id, "Explain the rules file");
     let ask_id = uuid::Uuid::new_v4().to_string();
     let asked = app
-        .submit_and_act(request(&ask, &ask_id, SubmitMode::Ask))
+        .submit_and_act(request(&ask, &ask_id, ComposerRecipient::OwnAgent, true))
         .unwrap();
     assert_eq!(addressed(&asked), Some((AddressedAction::Ask, true)));
     await_terminal(&app, &ask_id);

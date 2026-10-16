@@ -1,13 +1,13 @@
 use crate::agent::{
     AgentChoice, AgentIntegrations, AgentRunStatus, ShutdownDraft, ShutdownOperation,
-    ShutdownPreparation, ShutdownQueue, ShutdownRun, ShutdownSourceOperation, SubmitMode,
-    SubmitRequest,
+    ShutdownPreparation, ShutdownQueue, ShutdownRun, ShutdownSourceOperation, SubmitRequest,
 };
 use crate::conversations::{
-    Actor, BellPage, DiscussionAttention, DiscussionCursor, DiscussionFilter, DiscussionGroup,
-    DiscussionGroupCounts, DiscussionInboxCursor, DiscussionInboxFilter, DiscussionInboxPage,
-    DiscussionInboxRow, DiscussionOwner, DiscussionPage, DiscussionPreview, DiscussionScope,
-    DiscussionSort, DiscussionSummary, DiscussionVisibility, ReadTarget, ResolutionTarget,
+    Actor, BellPage, ComposerRecipient, DiscussionAttention, DiscussionCursor, DiscussionFilter,
+    DiscussionGroup, DiscussionGroupCounts, DiscussionInboxCursor, DiscussionInboxFilter,
+    DiscussionInboxPage, DiscussionInboxRow, DiscussionOwner, DiscussionPage, DiscussionPreview,
+    DiscussionScope, DiscussionSort, DiscussionSummary, DiscussionVisibility, ReadTarget,
+    ResolutionTarget,
 };
 use crate::references::ReferenceTarget;
 use crate::review::SourceRecoveryKind;
@@ -34,14 +34,14 @@ fn submit_json() -> Value {
         "draft_revision": 3,
         "submission_id": "s",
         "content_digest": "c",
-        "mode": "Agent",
+        "to": {"kind": "own_agent"},
+        "answer_only": false,
         "choice": {
             "model": {"provider": "Codex", "model_id": "m"},
             "reasoning_effort": "high",
             "integrations": {"mcp_servers_enabled": false, "plugins_enabled": true, "skills_enabled": true}
         },
-        "refinement_id": null,
-        "request_for": null
+        "refinement_id": null
     })
 }
 
@@ -314,7 +314,8 @@ fn submit_requests_round_trip_and_keep_absent_and_null_distinct() {
             draft_revision: 3,
             submission_id: "s".into(),
             content_digest: "c".into(),
-            mode: SubmitMode::Agent,
+            to: ComposerRecipient::OwnAgent,
+            answer_only: false,
             choice: Some(AgentChoice {
                 model: crate::agent::ModelRef::codex("m"),
                 reasoning_effort: "high".into(),
@@ -325,7 +326,6 @@ fn submit_requests_round_trip_and_keep_absent_and_null_distinct() {
                 }),
             }),
             refinement_id: None,
-            request_for: None,
         }
     );
     pinned(request, submit_json());
@@ -335,7 +335,7 @@ fn submit_requests_round_trip_and_keep_absent_and_null_distinct() {
     assert!(serde_json::from_value::<SubmitRequest>(bare).is_err());
 
     // `null` is none; an absent field is an error, never a silent none.
-    for field in ["choice", "refinement_id", "request_for"] {
+    for field in ["choice", "refinement_id"] {
         let mut value = submit_json();
         value[field] = Value::Null;
         assert!(serde_json::from_value::<SubmitRequest>(value.clone()).is_ok());

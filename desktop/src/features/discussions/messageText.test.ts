@@ -39,7 +39,6 @@ describe("messageText", () => {
     const peers = vi.fn(() =>
       Promise.resolve([
         {
-          kind: "person" as const,
           pin,
           label: "@Jana",
           names_reader: false,

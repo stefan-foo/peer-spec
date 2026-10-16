@@ -40,7 +40,7 @@ export function PointerModeControl() {
             aria-pressed={active}
             disabled={!available}
             onClick={() => {
-              setPointerMode(active ? null : "comment");
+              setPointerMode(active ? null : "chat");
             }}
           >
             <Icon name="discussion" size={14} />

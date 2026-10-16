@@ -94,7 +94,7 @@ export const POINTED_COMPOSER = ".comment-composer";
  * composer is open.
  */
 export async function pointAtWord(window, key, word) {
-  const modes = { c: "comment", a: "ask" };
+  const modes = { c: "chat", a: "own_agent" };
   // A click on the first heading puts keyboard focus in the frame without choosing anything.
   const heading = await window.evaluate(`(() => {
     const rect = document.querySelector(${JSON.stringify(READER_FRAME)}).getBoundingClientRect();

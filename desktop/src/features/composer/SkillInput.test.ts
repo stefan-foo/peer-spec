@@ -35,7 +35,6 @@ function offlineSession(): ComposerSession {
         readDraft: never,
         saveComposerPreferences: never,
         setDraftVisibility: never,
-        composerState: never,
         composerStateForDraft: never,
         conversationSnapshot: never,
         latestHumanMessage: never,

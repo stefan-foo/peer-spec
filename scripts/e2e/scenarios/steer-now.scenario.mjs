@@ -44,9 +44,9 @@ async function ask(window, specificationId, body, choice) {
       draft_revision: draft.revision,
       submission_id: id,
       content_digest: id,
-      mode: "Ask",
+      to: { kind: "own_agent" }, answer_only: true,
       choice: { ...choice, integrations: null },
-      refinement_id: null, request_for: null,
+      refinement_id: null,
     },
   });
 }
@@ -70,7 +70,7 @@ async function queue(window, conversationId, text, mode) {
       draft_revision: draft.revision,
       submission_id: id,
       content_digest: id,
-      mode,
+      answer_only: mode === "Ask",
       choice: null,
       steer: false,
     },

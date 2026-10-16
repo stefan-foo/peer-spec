@@ -14,7 +14,6 @@ import type {
   LocatedPeerToken,
   LocatedSkillMention,
   LocatedSpecReference,
-  PeerTokenKind,
   ReferenceCandidate,
   SkillCatalog,
   SteerWithMessage,
@@ -122,12 +121,7 @@ export function setDraftVisibility(draftId: string, visibility: DiscussionVisibi
   return call("set_draft_visibility", { draft_id: draftId, visibility });
 }
 
-/** `composer_state`: what a posted discussion's composer offers and why a send is unavailable. */
-export function composerState(conversationId: string): Promise<ComposerState> {
-  return call("composer_state", { conversation_id: conversationId });
-}
-
-/** `composer_state_for_draft`: the same answer for an unposted composer. */
+/** `composer_state_for_draft`: what a composer (posted or not) offers and why a send is unavailable. */
 export function composerStateForDraft(draftId: string): Promise<ComposerState> {
   return call("composer_state_for_draft", { draft_id: draftId });
 }
@@ -190,7 +184,7 @@ export function locateSkillMentions(body: string): Promise<LocatedSkillMention[]
 }
 
 /**
- * `locate_peer_tokens`: the agent and person tokens of a body (SPEC-018 §4.1), in UTF-8 and UTF-16
+ * `locate_peer_tokens`: the person tokens of a body (SPEC-018 §4.1), in UTF-8 and UTF-16
  * offsets, each with its label for this reader and the local person its key pin names.
  */
 export function locatePeerTokens(body: string): Promise<LocatedPeerToken[]> {
@@ -236,12 +230,9 @@ export function locateReferences(body: string): Promise<LocatedSpecReference[]> 
   return call("locate_references", { body });
 }
 
-/**
- * `encode_peer_token`: the token of a local person (or of their agent) as the composer inserts it.
- * Your own agent's token creates this device's collaboration key when none exists yet.
- */
-export function encodePeerToken(kind: PeerTokenKind, personId: string): Promise<EncodedPeerToken> {
-  return call("encode_peer_token", { kind, person_id: personId });
+/** `encode_peer_token`: the token of a local person as the composer inserts it. */
+export function encodePeerToken(personId: string): Promise<EncodedPeerToken> {
+  return call("encode_peer_token", { person_id: personId });
 }
 
 /**

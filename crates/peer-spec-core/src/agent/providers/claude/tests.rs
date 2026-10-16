@@ -6,8 +6,8 @@ use super::models::TESTED_VERSION;
 use crate::agent::{
     AgentActionIntent, AgentChoice, AgentConfiguration, AgentRun, AgentRunStatus,
     AgentSteeringStatus, ClaudeCodeSettings, ContextState, Enforcement, FollowUpHoldReason,
-    FollowUpMode, FollowUpReceipt, FollowUpRequest, FollowUpState, InstallState, LimitStatus,
-    LimitsRefresh, LimitsSource, LimitsState, ModelRef, ProviderKind, UsageGap,
+    FollowUpReceipt, FollowUpRequest, FollowUpState, InstallState, LimitStatus, LimitsRefresh,
+    LimitsSource, LimitsState, ModelRef, ProviderKind, UsageGap,
 };
 use crate::review::test_support::ProposalFixture;
 use crate::test_support::fake_provider;
@@ -809,7 +809,7 @@ fn steer_follow_up(claude: &Claude, run: &AgentRun, text: &str) -> (String, Stri
             draft_revision: draft.revision,
             submission_id: uuid::Uuid::new_v4().to_string(),
             content_digest: crate::files::digest(text.as_bytes()),
-            mode: FollowUpMode::Ask,
+            answer_only: true,
             choice: None,
             steer: false,
         })

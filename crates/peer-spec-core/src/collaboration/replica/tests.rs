@@ -738,11 +738,12 @@ fn a_viewer_post_is_rejected_locally_and_never_sent() {
 }
 
 /// SCN-350 and SCN-351 on a guest: an "Only me" discussion of a joined specification is never
-/// sent to the host, its composer offers Ask only, an Edit submission is refused with the typed
-/// error, posting nothing, and the guest may delete it.
+/// sent to the host, its composer offers Ask only, a message to your agent there asks for an
+/// answer instead of edits, and the guest may delete it.
 #[test]
 fn a_guests_only_me_discussion_stays_local_and_refuses_edits() {
-    use crate::agent::{SubmitMode, SubmitRequest};
+    use crate::agent::SubmitRequest;
+    use crate::conversations::ComposerRecipient;
     use crate::conversations::{AgentModeUnavailableReason, DiscussionOwner, DiscussionVisibility};
     let mut replica = Replica::new("editor");
     let specification_id = replica.joined();
@@ -782,26 +783,20 @@ fn a_guests_only_me_discussion_stays_local_and_refuses_edits() {
     let reply = app
         .save_draft(&reply.id, reply.revision, &reply.title, "Change the scope")
         .unwrap();
-    let refused = app.submit_and_act(SubmitRequest {
+    let answered = app.submit_and_act(SubmitRequest {
         draft_id: reply.id.clone(),
         draft_revision: reply.revision,
         submission_id: uuid::Uuid::new_v4().to_string(),
         content_digest: files::digest(reply.body.as_bytes()),
-        mode: SubmitMode::Agent,
+        to: ComposerRecipient::OwnAgent,
+        answer_only: false,
         choice: None,
         refinement_id: None,
-        request_for: None,
     });
     assert!(
-        matches!(refused, Err(WorkbenchError::SharedDiscussionRequired(_))),
-        "{refused:?}"
+        !matches!(answered, Err(WorkbenchError::SharedDiscussionRequired(_))),
+        "{answered:?}"
     );
-    let messages: i64 = replica.query(
-        "SELECT count(*) FROM messages WHERE conversation_id=?1",
-        &posted.conversation_id,
-    );
-    assert_eq!(messages, 1);
-    assert_eq!(app.read_draft(&reply.id).unwrap().body, "Change the scope");
     assert!(!replica.follow());
     assert!(replica.outbox().is_empty());
     assert_eq!(
@@ -1470,13 +1465,12 @@ fn agent_notes_introduce_agents_and_requests_and_outcomes_travel_by_pin() {
             draft_revision: draft.revision,
             submission_id: uuid().to_string(),
             content_digest: files::digest(draft.body.as_bytes()),
-            mode: crate::agent::SubmitMode::Post,
+            to: crate::conversations::ComposerRecipient::PersonAgent {
+                person_id: introduced[0].id.clone(),
+            },
+            answer_only: true,
             choice: None,
             refinement_id: None,
-            request_for: Some(crate::agent::AgentRequestFor {
-                person_id: introduced[0].id.clone(),
-                action: crate::conversations::AddressedAction::Ask,
-            }),
         })
         .unwrap();
     assert!(replica.follow());

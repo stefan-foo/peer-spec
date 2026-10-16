@@ -352,6 +352,23 @@ pub(crate) fn introduced_agents(
     Ok(people)
 }
 
+/// The other people with a message in `conversation_id` (theirs or their agent's), in the order
+/// they first appear: the people whose agents its composer offers.
+pub(crate) fn discussion_people(
+    connection: &Connection,
+    conversation_id: &str,
+) -> Result<Vec<PersonRef>, WorkbenchError> {
+    let mut query = connection.prepare(
+        "SELECT p.id,p.label,p.is_self,p.pin FROM messages m JOIN people p ON p.id=m.person_id
+         WHERE m.conversation_id=?1 AND p.is_self=0
+         GROUP BY p.id ORDER BY MIN(m.ordinal)",
+    )?;
+    let people = query
+        .query_map([conversation_id], |row| crate::people::person_ref(row, 0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(people)
+}
+
 /// Whether `owner`'s agent is introduced in `conversation_id` (REQ-115.1).
 pub(crate) fn is_introduced(
     connection: &Connection,

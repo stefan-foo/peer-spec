@@ -2,7 +2,6 @@ import { type Addressed, addressEdit } from "./agentAddressing";
 import type {
   AgentActionIntent,
   AgentChoice,
-  AgentRequestFor,
   AgentRun,
   ComposerPreferences,
   ComposerState,
@@ -11,7 +10,6 @@ import type {
   DiscussionVisibility,
   Draft,
   FollowUp,
-  FollowUpMode,
   FollowUpReceipt,
   FollowUpRequest,
   InlineChatDefaults,
@@ -19,14 +17,14 @@ import type {
   LocatedSpecReference,
   LocatedSkillMention,
   Message,
-  PersonRef,
-  SubmitMode,
+  PersonAgent,
+  RecipientUnavailable,
   SubmitReceipt,
   SubmitRequest,
 } from "../../generated/bindings";
 import { describeFailure, failureCode } from "../../ipc/host";
-import { answersOnly, canResumeConversation, resumeIntent, steersTurn } from "./composerAdvice";
-import { type ComposerRecipient, ownAgent, sameRecipient, submissionOf } from "./recipient";
+import { canResumeConversation, resumeIntent, steersTurn } from "./composerAdvice";
+import { type ComposerRecipient, ownAgent, sameRecipient } from "./recipient";
 import {
   type Projection,
   joinProjections,
@@ -68,7 +66,6 @@ export interface ComposerApi extends SubmissionApi {
   saveComposerPreferences: (draftId: string, preferences: ComposerPreferences) => Promise<unknown>;
   /** `set_draft_visibility`: who can read the discussion an unposted draft starts. */
   setDraftVisibility: (draftId: string, visibility: DiscussionVisibility) => Promise<Draft>;
-  composerState: (conversationId: string) => Promise<ComposerState>;
   composerStateForDraft: (draftId: string) => Promise<ComposerState>;
   /** The discussion with its turn in progress and newest personal run (`active_run_id`, `latest_run_id`). */
   conversationSnapshot: (conversationId: string) => Promise<ConversationSnapshot>;
@@ -161,12 +158,15 @@ export interface ComposerSnapshot {
    */
   answerOnly: boolean;
   /**
-   * Why To was moved to your agent when the discussion opened (D10), shown quietly by the composer
-   * until the next action.
+   * Why the core moved To from another person's agent to your agent (D10, `to_notice`), shown
+   * quietly by the composer until the next action.
    */
-  toNotice: string | null;
-  /** Other people whose agents are introduced in the discussion, the only ones that can take a message (REQ-115.1). */
-  introducedAgents: ReadonlyArray<PersonRef>;
+  toNotice: RecipientUnavailable | null;
+  /**
+   * The other people's agents the core last offered (`agents`), with why one cannot take a
+   * message. They do not depend on the choices, so they stay shown while a changed choice is read.
+   */
+  agents: ReadonlyArray<PersonAgent>;
   /** The discussion’s own model choice; `null` follows the Settings defaults. */
   model: InlineChatDefaults | null;
   /** The core's answer for the choices shown now; `null` while unknown (not yet read, or a choice just changed). */
@@ -201,14 +201,14 @@ export interface ComposerSnapshot {
 
 /** The behavior of one submission, captured at the click so a later change cannot alter what may have reached the core. */
 interface FrozenSubmission {
-  mode: SubmitMode;
-  /** The message waits for the running turn to end as a follow-up of this mode (`queue_follow_up`). */
-  followUp: FollowUpMode | null;
+  to: ComposerRecipient;
+  /** `/ask`: the message asks for an answer; what that means for To is the core's rule. */
+  answerOnly: boolean;
+  /** The message waits for the running turn to end as its follow-up (`queue_follow_up`). */
+  followUp: boolean;
   /** Steer now: the follow-up is handed to the running turn at once. */
   steer: boolean;
   choice: AgentChoice | null;
-  /** The message is a `Post` marked for another person's agent (REQ-115.2). */
-  requestFor: AgentRequestFor | null;
   /** What the core keys a retry on; absent until the first call to the core. */
   identity: { id: string; revision: number; digest: string } | null;
 }
@@ -281,7 +281,7 @@ export class ComposerSession {
       to: draft.composer_preferences.to,
       answerOnly: false,
       toNotice: null,
-      introducedAgents: [],
+      agents: [],
       model: draft.composer_preferences.model,
       state: null,
       stateFailure: null,
@@ -433,17 +433,6 @@ export class ComposerSession {
       answerOnly,
       to: answerOnly && state.to.kind === "chat" ? ownAgent : state.to,
     }));
-  }
-
-  /**
-   * The discussion opened with To on another person's agent that cannot take a message now (D10):
-   * To moves to your agent, saved like any choice, and `notice` says why until the next action.
-   */
-  fallBackToOwnAgent(notice: string): void {
-    if (this.current.posting || this.current.submissionPending || this.current.to.kind !== "person_agent")
-      return;
-    this.setTo(ownAgent);
-    this.patch({ toNotice: notice });
   }
 
   /**
@@ -616,7 +605,7 @@ export class ComposerSession {
     const conversationId = this.current.draft.conversation_id;
     try {
       const [state, discussion] = await Promise.all([
-        conversationId === null ? api.composerStateForDraft(this.draftId) : api.composerState(conversationId),
+        api.composerStateForDraft(this.draftId),
         conversationId === null ? Promise.resolve(null) : api.conversationSnapshot(conversationId),
       ]);
       // The newest comment of a person changes only with the discussion's messages.
@@ -636,17 +625,31 @@ export class ComposerSession {
       this.stateChoices = choices;
       this.patch({
         stateFailure: null,
+        agents: state.agents,
         activeRunId: discussion?.active_run_id ?? null,
         latestRunId: discussion?.latest_run_id ?? null,
-        introducedAgents: discussion?.introduced_agents ?? [],
         messageVersion: discussion?.conversation.message_version ?? null,
         latestHuman,
       });
+      this.adoptMovedRecipient(state);
     } catch (error: unknown) {
       this.state = null;
       this.stateChoices = null;
       this.patch({ stateFailure: `Send availability could not be read: ${describeFailure(error)}` });
     }
+  }
+
+  /**
+   * The core answered an empty composer whose saved To is out of reach with your agent (D10): To
+   * moves there, saved like any choice, and the reason shows until the next action. Only an answer
+   * for the saved choices and text counts, so text typed meanwhile keeps To.
+   */
+  private adoptMovedRecipient(state: ComposerState): void {
+    const notice = state.to_notice;
+    if (notice === null || this.current.state !== state || this.hasUnsaved()) return;
+    if (sameRecipient(state.to, this.current.to)) return;
+    this.setTo(state.to);
+    this.patch({ toNotice: notice });
   }
 
   // --- sending ------------------------------------------------------------------------------
@@ -688,11 +691,10 @@ export class ComposerSession {
     // While the discussion's own turn is in progress the message is its follow-up, handed to it at
     // once when asked to steer; the core submits it now if the turn has just ended.
     const duringTurn = steersTurn(this.current);
-    const submission = submissionOf(to, answersOnly(this.current));
     return {
-      mode: submission.mode,
-      requestFor: submission.requestFor,
-      followUp: duringTurn ? submission.followUp : null,
+      to,
+      answerOnly: this.current.answerOnly,
+      followUp: duringTurn,
       steer: duringTurn && kind === "steer",
       choice:
         to.kind !== "own_agent" || model === null
@@ -727,7 +729,7 @@ export class ComposerSession {
       const identity = frozen.identity ?? {
         id: this.deps.newId(),
         revision: draft.revision,
-        digest: await submissionDigest(draft.body, frozen.mode),
+        digest: await submissionDigest(draft.body, frozen.to, frozen.answerOnly),
       };
       frozen.identity = identity;
       const request: SubmitRequest = {
@@ -735,15 +737,14 @@ export class ComposerSession {
         draft_revision: identity.revision,
         submission_id: identity.id,
         content_digest: identity.digest,
-        mode: frozen.mode,
+        to: frozen.to,
+        answer_only: frozen.answerOnly,
         choice: frozen.choice,
         refinement_id: null,
-        request_for: frozen.requestFor,
       };
-      const outcome =
-        frozen.followUp === null
-          ? await submitOnce(this.deps.api, request)
-          : await this.queueOnce(request, frozen.followUp, frozen.steer);
+      const outcome = frozen.followUp
+        ? await this.queueOnce(request, frozen.steer)
+        : await submitOnce(this.deps.api, request);
       if (outcome.kind === "queued") {
         await this.adoptQueued();
         return;
@@ -793,7 +794,6 @@ export class ComposerSession {
    */
   private async queueOnce(
     request: SubmitRequest,
-    mode: FollowUpMode,
     steer: boolean,
   ): Promise<SubmissionOutcome | { kind: "queued" }> {
     try {
@@ -802,7 +802,7 @@ export class ComposerSession {
         draft_revision: request.draft_revision,
         submission_id: request.submission_id,
         content_digest: request.content_digest,
-        mode,
+        answer_only: request.answer_only,
         choice: request.choice,
         steer,
       });

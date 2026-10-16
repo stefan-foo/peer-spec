@@ -34,11 +34,11 @@ use super::{
     persistence,
     steering::{self, PreparedSteering, SteeringAdmission},
     submission::{
-        Effect, SubmitAction, SubmitMode, SubmitReceipt, SubmitRequest, TurnStartReason,
-        started_or_queued, stored_receipt,
+        Effect, SubmitAction, SubmitReceipt, SubmitRequest, TurnStartReason, started_or_queued,
+        stored_receipt,
     },
 };
-use crate::conversations::{Draft, valid_id};
+use crate::conversations::{ComposerRecipient, Draft, valid_id};
 use crate::{ChangeKind, Workbench, WorkbenchError, WriterSection, wire::required_option};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -111,13 +111,6 @@ pub enum FollowUpMode {
 }
 
 impl FollowUpMode {
-    fn submit_mode(self) -> SubmitMode {
-        match self {
-            Self::Ask => SubmitMode::Ask,
-            Self::Agent => SubmitMode::Agent,
-        }
-    }
-
     pub(super) fn intent(self) -> AgentActionIntent {
         match self {
             Self::Ask => AgentActionIntent::Answer,
@@ -216,7 +209,9 @@ pub struct FollowUpRequest {
     pub draft_revision: i64,
     pub submission_id: String,
     pub content_digest: String,
-    pub mode: FollowUpMode,
+    /// `/ask`: the message asks for an answer, never a change. Where the discussion offers no
+    /// edits it asks for an answer too (the core decides the follow-up's [`FollowUpMode`]).
+    pub answer_only: bool,
     #[serde(deserialize_with = "required_option")]
     #[cfg_attr(feature = "specta", specta(type = Option<AgentChoice>))]
     pub choice: Option<AgentChoice>,
@@ -234,10 +229,10 @@ impl FollowUpRequest {
             draft_revision: self.draft_revision,
             submission_id: self.submission_id.clone(),
             content_digest: self.content_digest.clone(),
-            mode: self.mode.submit_mode(),
+            to: ComposerRecipient::OwnAgent,
+            answer_only: self.answer_only,
             choice: self.choice.clone(),
             refinement_id: None,
-            request_for: None,
         }
     }
 }
@@ -372,6 +367,20 @@ impl Workbench {
         {
             return Ok(None);
         }
+        let conversation =
+            crate::conversations::required_conversation(&transaction, &conversation_id)?;
+        let mode = if request.answer_only
+            || crate::conversations::agent_mode_unavailable(
+                &transaction,
+                conversation.specification_id.as_deref(),
+                conversation.visibility,
+            )?
+            .is_some()
+        {
+            FollowUpMode::Ask
+        } else {
+            FollowUpMode::Agent
+        };
         let (_, title, body) = crate::conversations::reply_text(
             &transaction,
             &request.draft_id,
@@ -381,7 +390,7 @@ impl Workbench {
             Some(last)
                 if !request.steer
                     && last.state == FollowUpState::Waiting
-                    && last.mode == request.mode
+                    && last.mode == mode
                     && last.choice == request.choice =>
             {
                 let joined = format!("{}\n\n{body}", last.body);
@@ -407,7 +416,7 @@ impl Workbench {
                     .transpose()?;
                 transaction.execute(
                     "INSERT INTO discussion_follow_ups(id,conversation_id,body,mode,choice) VALUES(?1,?2,?3,?4,?5)",
-                    params![id, conversation_id, body, request.mode.stored(), choice],
+                    params![id, conversation_id, body, mode.stored(), choice],
                 )?;
                 (id, false)
             }

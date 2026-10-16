@@ -15,7 +15,7 @@ use peer_spec_core::conversations::{
     ComposerPreferences, DiscussionOwner, DiscussionVisibility, Draft,
 };
 use peer_spec_core::discussions::DiscussionAnchor;
-use peer_spec_core::peer_tokens::{EncodedPeerToken, LocatedPeerToken, PeerTokenKind};
+use peer_spec_core::peer_tokens::{EncodedPeerToken, LocatedPeerToken};
 use peer_spec_core::skill_mentions::{self, LocatedSkillMention};
 use peer_spec_core::spec_references::{self, LocatedSpecReference, ReferenceCandidate};
 use peer_spec_core::{DocumentSelection, Lane, WorkbenchFailure};
@@ -165,20 +165,8 @@ pub async fn set_draft_visibility(
     .await
 }
 
-/// What a posted discussion's composer offers and why a send is unavailable. Starts no provider.
-#[tauri::command(rename_all = "snake_case")]
-pub async fn composer_state(
-    launched: State<'_, LaunchedWorkbench>,
-    conversation_id: String,
-) -> Result<ComposerState, WorkbenchFailure> {
-    let workbench = workbench(&launched)?;
-    submit(Lane::Interactive, move |_| {
-        workbench.composer_state(&conversation_id)
-    })
-    .await
-}
-
-/// The same answer for an unposted composer, from its draft. Starts no provider.
+/// What a composer offers and why a send is unavailable, from its draft (posted or not): the
+/// core's `composer_state`. Starts no provider.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn composer_state_for_draft(
     launched: State<'_, LaunchedWorkbench>,
@@ -467,17 +455,16 @@ pub async fn locate_peer_tokens(
     .await
 }
 
-/// The token of `kind` for the local person `person_id` as the composer inserts it: its canonical
-/// link and label. Your own agent's token creates the device key when none exists yet.
+/// The token for the local person `person_id` as the composer inserts it: its canonical link
+/// and label.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn encode_peer_token(
     launched: State<'_, LaunchedWorkbench>,
-    kind: PeerTokenKind,
     person_id: String,
 ) -> Result<EncodedPeerToken, WorkbenchFailure> {
     let workbench = workbench(&launched)?;
     submit(Lane::Interactive, move |_| {
-        workbench.encode_peer_token(kind, &person_id)
+        workbench.encode_peer_token(&person_id)
     })
     .await
 }
@@ -553,7 +540,7 @@ pub async fn locate_references(
 
 #[cfg(test)]
 mod tests {
-    use peer_spec_core::agent::{SubmitMode, SubmitRequest};
+    use peer_spec_core::agent::SubmitRequest;
     use peer_spec_core::conversations::{ComposerPreferences, ComposerRecipient};
     use serde_json::json;
 
@@ -579,15 +566,15 @@ mod tests {
         );
         let request: SubmitRequest = serde_json::from_value(json!({
             "draft_id": "d", "draft_revision": 2, "submission_id": "s", "content_digest": "c",
-            "mode": "Post", "choice": null, "refinement_id": null, "request_for": null
+            "to": {"kind": "chat"}, "answer_only": false, "choice": null, "refinement_id": null
         }))
         .unwrap();
-        assert_eq!(request.mode, SubmitMode::Post);
+        assert_eq!(request.to, ComposerRecipient::Chat);
         // A dropped field is an error, not a silent default.
         assert!(
             serde_json::from_value::<SubmitRequest>(json!({
                 "draft_id": "d", "draft_revision": 2, "submission_id": "s", "content_digest": "c",
-                "mode": "Post"
+                "to": {"kind": "chat"}, "answer_only": false
             }))
             .is_err()
         );

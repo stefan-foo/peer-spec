@@ -28,6 +28,7 @@ import { isCollaborating } from "../collaboration/collaborationModel";
 import { useSavedDisplayName, useSharing } from "../collaboration/useSharing";
 import { useComposerRegistry } from "../composer/ComposerSessions";
 import { insertionForReference } from "../composer/mentionProjection";
+import { sameRecipient } from "../composer/recipient";
 import { waitsForPerson } from "../discussions/discussionModel";
 import { useReaderReview } from "../review/useReaderReview";
 import { anchoredSpans, SourceSpanMap } from "./anchoredSpans";
@@ -38,7 +39,6 @@ import {
   type PointerMode,
   type SelectedPassage,
   type TargetRect,
-  recipientOf,
   pointerModeOfKey,
 } from "./commentTarget";
 import {
@@ -458,8 +458,8 @@ export function DocumentReader({
           shownRevision,
           range,
         );
-        const preferences = { ...draft.composer_preferences, to: recipientOf(target.mode) };
-        if (preferences.to.kind !== draft.composer_preferences.to.kind) {
+        const preferences = { ...draft.composer_preferences, to: { kind: target.mode } as const };
+        if (!sameRecipient(preferences.to, draft.composer_preferences.to)) {
           await saveComposerPreferences(draft.id, preferences);
         }
         const anchor = await readDraftAnchor(draft.id);
@@ -664,7 +664,7 @@ export function DocumentReader({
     pointedCard !== undefined || interaction === "none"
       ? null
       : interaction === "reattach"
-        ? "comment"
+        ? "chat"
         : pointerMode;
   const onTarget = useMemo(() => {
     switch (interaction) {
