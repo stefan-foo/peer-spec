@@ -17,10 +17,25 @@ import { ReviewStore } from "./reviewStore";
 import { SpecificationReview } from "./specificationReview";
 import { useReaderReview } from "./useReaderReview";
 
-const mocks = vi.hoisted(() => ({ state: vi.fn(), controls: vi.fn() }));
+const mocks = vi.hoisted(() => ({ state: vi.fn(), controls: vi.fn(), navigation: vi.fn() }));
 vi.mock("./useSpecificationReview", () => ({ useSpecificationReview: () => mocks.state() as unknown }));
 vi.mock("../reader/ReaderControls", () => ({ useReaderControls: () => mocks.controls() as unknown }));
-vi.mock("./ReviewNavigation", () => ({ useReviewNavigation: () => null }));
+// A review is open in this specification: only then does the reader mark pending changes (SPEC-020 D8).
+vi.mock("./ReviewNavigation", () => ({ useReviewNavigation: () => mocks.navigation() as unknown }));
+
+/** The review navigation of the window; `reviewing` names the specification whose review is open. */
+function navigation(reviewing: string | null) {
+  return {
+    canOpenDocument: true,
+    reveal: null,
+    reviewing,
+    show: vi.fn(),
+    revealed: vi.fn(),
+    endReview: vi.fn(),
+    discussion: null,
+    inDiscussion: vi.fn(),
+  };
+}
 
 describe("reader decision failure", () => {
   it("retains slots, displays the refusal and never navigates or advances after stale evidence", async () => {
@@ -51,6 +66,7 @@ describe("reader decision failure", () => {
       review: collector,
     }));
     mocks.controls.mockReturnValue({ mode: "read", canSwitchMode: true, setMode: vi.fn() });
+    mocks.navigation.mockReturnValue(navigation("spec"));
     const openDocument = vi.fn();
     function Reader() {
       const review = useReaderReview("spec", "requirements.md", "r1", "Requirements", openDocument);
@@ -113,6 +129,7 @@ describe("held review key decisions", () => {
       review: collector,
     }));
     mocks.controls.mockReturnValue({ mode: "read", canSwitchMode: true, setMode: vi.fn() });
+    mocks.navigation.mockReturnValue(navigation("spec"));
     let current: ReturnType<typeof useReaderReview> | null = null;
     function Reader() {
       current = useReaderReview("spec", "requirements.md", "r1", "Requirements", vi.fn());
@@ -202,6 +219,56 @@ describe("held review key decisions", () => {
     });
     expect(decide).toHaveBeenCalledTimes(1);
     expect(review().undoable).toBe(false);
+    mounted.unmount();
+  });
+});
+
+describe("pending changes outside a review", () => {
+  it("leave the document, its toolbar and its review keys untouched until a review is opened", async () => {
+    const presentation = reviewPresentation("p1", "c1", [{ path: "requirements.md", spans: [2, 4] }]);
+    const cache = new EntityCache();
+    const reviews = new ReviewStore(cache, {
+      list: () => Promise.resolve([reviewRow(presentation)]),
+      latest: () => Promise.resolve(null),
+      presentation: () => Promise.resolve(presentation),
+      ...noRevert,
+      decide: () => Promise.reject(new Error("not reached")),
+    });
+    const collector = new SpecificationReview("spec", cache, reviews, {
+      outstanding: () =>
+        Promise.resolve({ proposals: [presentation.detail.summary], affected_paths: ["requirements.md"] }),
+      documents: () => Promise.resolve(reviewDocuments),
+    });
+    mocks.state.mockImplementation(() => ({
+      ...useSyncExternalStore(collector.subscribe, collector.getSnapshot),
+      review: collector,
+    }));
+    mocks.controls.mockReturnValue({ mode: "read", canSwitchMode: true, setMode: vi.fn() });
+    const closed = navigation(null);
+    mocks.navigation.mockReturnValue(closed);
+    let current: ReturnType<typeof useReaderReview> | null = null;
+    function Reader() {
+      current = useReaderReview("spec", "requirements.md", "r1", "Requirements", vi.fn());
+      return h("section", null, current.toolbar);
+    }
+    const mounted = mount(h(Reader));
+    await act(async () => {
+      collector.attach();
+      await collector.refresh();
+    });
+    const shown = () => current as unknown as ReturnType<typeof useReaderReview>;
+    expect(shown().suggestions.slots).toEqual([]);
+    expect(mounted.container.querySelector(".reader-review-bar")).toBeNull();
+    act(() => {
+      shown().step(1);
+    });
+    expect(shown().decideFocused("accept")).toBe(false);
+    expect(closed.show).not.toHaveBeenCalled();
+
+    mocks.navigation.mockReturnValue(navigation("spec"));
+    mounted.rerender(h(Reader));
+    expect(shown().suggestions.slots).toHaveLength(2);
+    expect(mounted.container.querySelector(".reader-review-bar")).not.toBeNull();
     mounted.unmount();
   });
 });

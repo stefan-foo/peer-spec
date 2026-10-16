@@ -131,9 +131,11 @@ pub(crate) fn insert_shared_conversation(
         None => ("", "fallback"),
     };
     let (specification_id, project_id) = shared.owner.columns();
+    // Another person's discussion reaches you shared, so its composer starts on Chat (SPEC-020 D3).
+    let preferences = super::ComposerPreferences::default().encoded()?;
     connection.execute(
-        "INSERT INTO conversations(id,specification_id,project_id,title,title_origin,scope) VALUES(?1,?2,?3,?4,?5,?6)",
-        params![shared.id, specification_id, project_id, title, title_origin, shared.scope.as_str()],
+        "INSERT INTO conversations(id,specification_id,project_id,title,title_origin,scope,composer_preferences) VALUES(?1,?2,?3,?4,?5,?6,?7)",
+        params![shared.id, specification_id, project_id, title, title_origin, shared.scope.as_str(), preferences],
     )?;
     let draft_id = uuid::Uuid::new_v4().to_string();
     connection.execute(

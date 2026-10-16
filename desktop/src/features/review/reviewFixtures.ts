@@ -84,14 +84,16 @@ export function reviewPresentation(
       files[0] === undefined
         ? null
         : {
-            relative_path: files[0].path,
-            kind: "Modified",
-            file_count: files.length,
-            section: [],
-            added: 1,
-            removed: 1,
-            excerpt: [],
+            files: files.map((file) => ({
+              relative_path: file.path,
+              kind: "Modified" as const,
+              added: 1,
+              removed: 1,
+            })),
+            added: files.length,
+            removed: files.length,
           },
+    held: null,
     may_decide: true,
     files: files.map((file) => ({
       relative_path: file.path,
@@ -155,24 +157,28 @@ export function wholeFilePresentation(
       files[0] === undefined
         ? null
         : {
-            relative_path: files[0].relative_path,
-            kind:
-              files[0].kind === "Modified" || files[0].kind === "Deleted"
-                ? files[0].kind
-                : files[0].renamed_from === null
-                  ? "Added"
-                  : { Renamed: { from: files[0].renamed_from } },
-            // As the core counts them: the old name of a rename is not a file of its own.
-            file_count: files.filter(
-              (file) =>
-                !(
-                  file.kind === "Deleted" && files.some((other) => other.renamed_from === file.relative_path)
-                ),
-            ).length,
-            section: [],
+            // As the core lists them: the old name of a rename is not a file of its own.
+            files: files
+              .filter(
+                (file) =>
+                  !(
+                    file.kind === "Deleted" &&
+                    files.some((other) => other.renamed_from === file.relative_path)
+                  ),
+              )
+              .map((file) => ({
+                relative_path: file.relative_path,
+                kind:
+                  file.kind === "Modified" || file.kind === "Deleted"
+                    ? file.kind
+                    : file.renamed_from === null
+                      ? ("Added" as const)
+                      : { Renamed: { from: file.renamed_from } },
+                added: 0,
+                removed: 0,
+              })),
             added: 0,
             removed: 0,
-            excerpt: [],
           },
     files: files.map((file) => ({
       relative_path: file.relative_path,

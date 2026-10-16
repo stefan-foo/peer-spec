@@ -1929,7 +1929,7 @@ mod prompt_tests {
             .unwrap();
         assert!(!capture().identity().automatically_apply_edits);
         app.writer().unwrap().store.connection.execute(
-            r#"UPDATE conversations SET composer_preferences='{"mode":"agent","model":null,"automatically_apply_edits":"yes"}' WHERE id=?1"#,
+            r#"UPDATE conversations SET composer_preferences='{"to":{"kind":"own_agent"},"model":null,"automatically_apply_edits":"yes"}' WHERE id=?1"#,
             [&fixture.conversation_id],
         ).unwrap();
         assert!(

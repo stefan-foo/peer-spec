@@ -25,44 +25,6 @@ pub(crate) const MESSAGE_MARKDOWN: Options = Options::ENABLE_TABLES
 /// The Markdown extensions of specification documents.
 pub(crate) const DOCUMENT_MARKDOWN: Options = MESSAGE_MARKDOWN.union(Options::ENABLE_FOOTNOTES);
 
-/// The titles of the headings whose sections contain the UTF-8 `offset` of a Markdown document,
-/// outermost first, as the reader's outline names them; empty before the first heading. A heading
-/// that starts at `offset` is included.
-pub(crate) fn heading_path(source: &str, offset: usize) -> Vec<String> {
-    let parsed_source = source.strip_prefix('\u{feff}').unwrap_or(source);
-    let offset = offset.saturating_sub(source.len() - parsed_source.len());
-    let mut path: Vec<(u32, String)> = Vec::new();
-    let mut heading: Option<(u32, String)> = None;
-    for (event, range) in Parser::new_ext(parsed_source, DOCUMENT_MARKDOWN).into_offset_iter() {
-        match event {
-            Event::Start(Tag::Heading { level, .. }) => {
-                if range.start > offset {
-                    break;
-                }
-                heading = Some((level as u32, String::new()));
-            }
-            Event::End(TagEnd::Heading(_)) => {
-                if let Some((level, title)) = heading.take() {
-                    path.retain(|(outer, _)| *outer < level);
-                    path.push((level, title));
-                }
-            }
-            Event::Text(text) | Event::Code(text) => {
-                if let Some((_, title)) = &mut heading {
-                    title.push_str(&text);
-                }
-            }
-            Event::SoftBreak | Event::HardBreak => {
-                if let Some((_, title)) = &mut heading {
-                    title.push(' ');
-                }
-            }
-            _ => {}
-        }
-    }
-    path.into_iter().map(|(_, title)| title).collect()
-}
-
 /// Formats Markdown that is not a discussion message (proposed specification files) with inert
 /// file citations, without reading files or granting asset access. A token link there is plain
 /// text, like any other link that is not a citation.

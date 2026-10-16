@@ -416,7 +416,7 @@
         }
       ],
       "function": "peerSpecSetPointerMode",
-      "purpose": "Enters comment, ask or edit pointer mode (`comment`, `ask`, `edit`) or leaves it (null). In pointer mode the frame boxes the word, element or diagram under the pointer and posts commentTarget for a click, a drag or Enter; arrow keys move the target between elements. Kept across renders until the host changes it."
+      "purpose": "Enters the Chat or your agent pointer mode (`comment`, `ask`) or leaves it (null). In pointer mode the frame boxes the word, element or diagram under the pointer and posts commentTarget for a click, a drag or Enter; arrow keys move the target between elements. Kept across renders until the host changes it."
     },
     "setPresentation": {
       "arguments": [
@@ -582,7 +582,7 @@
           "type": "record"
         }
       },
-      "purpose": "In pointer mode (setPointerMode) the person chose a target, or pressed C, A or E with text selected: a word, a selection, the smallest source-mapped element, or a whole diagram (one span, zero offsets), with the mode to open the composer in (`comment`, `ask` or `edit`)."
+      "purpose": "In pointer mode (setPointerMode) the person chose a target, or pressed C or A with text selected: a word, a selection, the smallest source-mapped element, or a whole diagram (one span, zero offsets), with the mode to open the composer in (`comment` for Chat, `ask` for your agent)."
     },
     "contentHeight": {
       "fields": {
@@ -861,7 +861,7 @@
           "type": "string"
         }
       },
-      "purpose": "C, A, E or Escape pressed in the frame with nothing selected: the pointer mode the person asked for (`comment`, `ask`, `edit`, or null to leave it). The host owns the mode and answers with setPointerMode."
+      "purpose": "C, A or Escape pressed in the frame with nothing selected: the pointer mode the person asked for (`comment`, `ask`, or null to leave it). The host owns the mode and answers with setPointerMode."
     },
     "repairDiagram": {
       "fields": {

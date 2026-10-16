@@ -22,35 +22,36 @@ import {
   canSteerNow,
   hasDiscussionTurn,
   isModeChangePending,
+  keyHints,
   needsAgentSettings,
   placeholderFor,
   sendAdvice,
   steersTurn,
 } from "./composerAdvice";
+import { personColorOf } from "../collaboration/personColor";
 import { presentPerson } from "../collaboration/presenceModel";
-import { usePresence } from "../collaboration/usePresence";
-import { type Sharing, useSharing } from "../collaboration/useSharing";
+import { usePresenceReading } from "../collaboration/usePresence";
+import { type Sharing, useOwnKeyPin, useSharing } from "../collaboration/useSharing";
 import {
   type Addressed,
   chooseAgent,
-  agentTokenOwner,
   chooseCommand,
   chooseOtherAgent,
   choosePerson,
-  hasAgentToken,
-  selectAction,
-  toggleTag,
+  toggleChat,
 } from "./agentAddressing";
 import {
-  type AgentAction,
-  bringsAgentIn,
-  editUnavailableWording,
-  isTagStale,
-  tagOfDraft,
-  transcriptEvidence,
-} from "./agentTag";
-import { AgentTagBar } from "./AgentTagBar";
-import { type CompletionItem, addressingSource, commandSource, taggedAgentOf } from "./completion";
+  type AgentOwner,
+  chat,
+  ownAgent,
+  ownerOf,
+  recipientChoices,
+  recipientName,
+  recipientUnavailable,
+  switchToChatOffer,
+} from "./recipient";
+import { ToChip } from "./ToChip";
+import { type CompletionItem, addressingSource, commandSource } from "./completion";
 import { addressablePeople, useAddressablePeople } from "./addressablePeople";
 import { draftOwner } from "./composerSession";
 import { ComposerOptions } from "./ComposerOptions";
@@ -63,6 +64,8 @@ import { useTypingReport } from "./useTypingReport";
 
 /** The steering shortcut as this platform spells it. */
 const steerShortcut = shortcutLabel({ key: "enter" }, currentPlatform);
+/** The To chip's Chat and your agent switch as this platform spells it. */
+const toggleShortcut = shortcutLabel({ key: "1", alt: true }, currentPlatform);
 
 import "./composer.css";
 
@@ -72,24 +75,14 @@ import "./composer.css";
  */
 export type ComposerPresentation = "pane" | "inline" | "page" | "start";
 
-/**
- * Alt+1 toggles the agent tag, Alt+2 and Alt+3 choose Ask and Edit and tag the agent if needed, in
- * any composer (SPEC-015 REQ-090.4, SPEC-018 REQ-114.3).
- */
-const tagShortcuts: Readonly<Record<string, "toggle" | AgentAction>> = {
-  Digit1: "toggle",
-  Digit2: "ask",
-  Digit3: "edit",
-};
-
 const noMessages: ReadonlyArray<Message> = [];
-const noPeople: ReadonlyArray<PersonRef> = [];
+const self: PersonRef = { id: "self", label: "", is_self: true, pin: null };
 
 /**
  * The composer of one discussion or of a new one (`conversations-review.md` §6): the notices, the
- * text input and the control row (the agent tag with Ask / Edit, Refine, the model, its reasoning
- * effort and Send; SPEC-018 §4.1). `transcript` is the posted discussion's loaded messages, from
- * which the tag's dimming and the first-entry token are derived without another read. The
+ * text input with its key hints, and the control row (the To chip, the model, its reasoning effort
+ * and Send; SPEC-020 D1). `transcript` is the posted discussion's loaded messages, from which the
+ * people the To chip offers are read without another read. The
  * session behind it (`ComposerSession`) owns the text, the choices, the saving and the sending;
  * the core's `composer_state` decides whether Send is available. `onPosted` is called once the core
  * recorded a message, with its receipt, so the discussion shown can refresh; an unposted composer
@@ -131,39 +124,67 @@ export function Composer({
   const conversationId = snapshot.draft.conversation_id;
   const editing = useSpecificationEditing(specificationId);
   const destination =
-    snapshot.mode === "comment"
+    snapshot.to.kind !== "own_agent"
       ? null
       : sessionDestination(editing.activity, conversationId, snapshot.projection.text.trim() !== "");
   const worker = editing.activity?.jobs.find(
     (job) =>
       job.mode === "SingleWorker" && job.conversation_id === conversationId && isActiveStatus(job.run.status),
   );
-  // Project-page messages always address the sender's agent (REQ-091.6).
+  // Project-page messages always go to the sender's agent (REQ-091.6).
+  const toKind = snapshot.to.kind;
   useEffect(() => {
-    if (specificationId === null && snapshot.loaded && snapshot.mode === "comment") session.setMode("ask");
-  }, [specificationId, snapshot.loaded, snapshot.mode, session]);
+    if (specificationId === null && snapshot.loaded && toKind !== "own_agent") session.setTo(ownAgent);
+  }, [specificationId, snapshot.loaded, toKind, session]);
   // Who reads the discussion besides you, from the core (REQ-114.4); only you until it is read.
   const audience = snapshot.state?.audience ?? "Solo";
   // A joined specification's replica names the people a message can address.
   const ownSharing = useSharing(sharing === undefined ? specificationId : null).sharing;
   const shown = sharing === undefined ? ownSharing : sharing;
   const sharingRead = shown?.specificationId === specificationId ? shown : null;
-  const tag = tagOfDraft(snapshot.mode, snapshot.untaggedAction, snapshot.requestOwner);
   const messages = transcript ?? noMessages;
-  const evidence = useMemo(() => transcriptEvidence(messages), [messages]);
-  const stale = isTagStale(tag, audience, evidence, snapshot.tagAcknowledged);
-  const agentTokenPresent = hasAgentToken(snapshot.projection);
   const replica = sharingRead?.replica ?? null;
+  const introduced = snapshot.introducedAgents;
   const peopleShown = useMemo(
-    () => (audience === "Shared" ? addressablePeople(messages, replica) : []),
-    [audience, messages, replica],
+    () =>
+      audience === "Shared"
+        ? addressablePeople([...messages, ...introduced.map((person) => ({ person }))], replica)
+        : [],
+    [audience, messages, introduced, replica],
   );
   const { people, failure: peopleFailure } = useAddressablePeople(peopleShown);
-  // Other people's agents introduced in the discussion (REQ-115.1), greyed out while their owner is away (REQ-115.6).
-  const introducedShown = audience === "Shared" ? snapshot.introducedAgents : noPeople;
-  const { people: introducedAgents, failure: agentsFailure } = useAddressablePeople(introducedShown, "agent");
-  const presence = usePresence(audience === "Shared" ? specificationId : null);
-  const taggedAgent = taggedAgentOf(agentTokenOwner(snapshot.projection));
+  const presenceReading = usePresenceReading(audience === "Shared" ? specificationId : null);
+  const presence = presenceReading?.presence ?? null;
+  // Every other person's agent, with what keeps it out of reach now (REQ-128.5).
+  const owners = useMemo<AgentOwner[]>(
+    () =>
+      peopleShown.map((person) => ({
+        person,
+        introduced: introduced.some((agent) => agent.id === person.id),
+        offline: presentPerson(presence, { isSelf: false, pin: person.pin }) === null,
+      })),
+    [peopleShown, introduced, presence],
+  );
+  const toName = recipientName(snapshot.to, owners, audience);
+  const unreachable = recipientUnavailable(snapshot.to, owners, audience);
+  const ownPin = useOwnKeyPin();
+  const toOwner = ownerOf(snapshot.to, owners)?.person ?? null;
+  const tint =
+    snapshot.to.kind === "own_agent"
+      ? personColorOf(self, ownPin)
+      : toOwner === null
+        ? null
+        : personColorOf(toOwner, ownPin);
+  // D10: a discussion that opens with To on another person's agent out of reach moves to your
+  // agent and says why, once the discussion, its agents and presence have been read.
+  const judgedOpening = useRef(false);
+  const opened =
+    snapshot.loaded && snapshot.state !== null && (audience !== "Shared" || presenceReading !== null);
+  useEffect(() => {
+    if (!opened || judgedOpening.current) return;
+    judgedOpening.current = true;
+    if (unreachable !== null) session.fallBackToOwnAgent(`${unreachable} · switched to your agent`);
+  }, [opened, unreachable, session]);
   const activeRunId = snapshot.activeRunId;
   useTypingReport(specificationId, conversationId, snapshot.projection.text, audience === "Shared");
 
@@ -201,7 +222,11 @@ export function Composer({
 
   // The discussion’s own newest run, for the run area.
   const { run, failure: runReadFailure } = useAgentRun(snapshot.latestRunId);
-  const advice = sendAdvice({ snapshot, discoveringModels: models.discovering });
+  const advice = sendAdvice({
+    snapshot,
+    discoveringModels: models.discovering,
+    recipientUnavailable: unreachable,
+  });
   const hasText = snapshot.projection.text.trim() !== "";
   const admitting = snapshot.pendingAction?.admitting === true;
   const busy = snapshot.posting || admitting;
@@ -224,24 +249,13 @@ export function Composer({
   }, [running]);
   useFocusAfterBusy(snapshot.stopping);
   const refining = snapshot.refinement.kind === "running";
-  // The start composer addresses the agent whatever mode the draft saved (SPEC-015 D6): it has no mode control.
+  // The start composer goes to the agent whatever the draft saved (SPEC-015 D6): it has no To chip.
   const starting = presentation === "start";
-  const showsAgentControls = starting || snapshot.mode !== "comment" || activeRunId !== null;
-  // `@` and `/` change the tag; the start composer always addresses the agent and has no tag.
+  const showsAgentControls = starting || snapshot.to.kind === "own_agent" || activeRunId !== null;
+  // `@` and `/` set To; the start composer always goes to the agent and has no To chip.
   const sources = useMemo(
-    () =>
-      starting
-        ? []
-        : [
-            addressingSource(
-              people,
-              introducedAgents,
-              taggedAgent,
-              (person) => presentPerson(presence, { isSelf: false, pin: person.pin }) === null,
-            ),
-            commandSource,
-          ],
-    [starting, people, introducedAgents, taggedAgent, presence],
+    () => (starting ? [] : [addressingSource(people, owners, snapshot.to), commandSource]),
+    [starting, people, owners, snapshot.to],
   );
 
   // `#` lists the specification's requirements, headings and files (SPEC-018 §10); a project has none.
@@ -288,36 +302,36 @@ export function Composer({
       session.continueConversation();
       return;
     }
-    session.acknowledgeTag(evidence.newest);
-    void session.submit("default", bringsAgentIn(tag, audience, evidence, agentTokenPresent));
+    void session.submit("default");
   };
   const steer = () => {
     if (steerable) void session.submit("steer");
   };
   const modeLocked = busy || snapshot.submissionPending;
-  // Edit is left out where the core does not offer it; a saved Edit choice stays as it is.
-  const editUnavailable = editUnavailableWording(snapshot.state?.agent_mode_unavailable ?? null);
-  // A project discussion always addresses your agent (REQ-091.6).
-  const removable = specificationId !== null;
-  const toggle = () => {
-    if (tag.tagged && !removable) return;
-    session.address(toggleTag);
-    session.acknowledgeTag(evidence.newest);
-  };
-  const chooseAction = (action: AgentAction) => {
-    if (action === "edit" && editUnavailable !== null && tag.action !== "edit") return;
-    session.address((state) => selectAction(state, action));
-  };
-  const switchTagByKey = (event: KeyboardEvent<HTMLElement>) => {
-    if (starting || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  // A project discussion always goes to your agent (REQ-091.6).
+  const inProject = specificationId === null;
+  const choices = recipientChoices(audience, owners, inProject);
+  // SCN-393: another person wrote after your last message to your agent; To stays, with one quiet
+  // way back to Chat until it is used, dismissed or you send again.
+  const switchOffer = starting ? null : switchToChatOffer(snapshot.to, audience, messages);
+  const [dismissedOffer, setDismissedOffer] = useState<string | null>(null);
+  const offersChat = switchOffer !== null && switchOffer !== dismissedOffer;
+  // Alt+1 switches between Chat and your agent in any composer (SPEC-020 D2).
+  const switchToByKey = (event: KeyboardEvent<HTMLElement>) => {
+    if (starting || inProject || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     // The physical digit key: Alt changes the character some layouts produce.
-    const shortcut = tagShortcuts[event.code];
-    if (shortcut === undefined) return;
+    if (event.code !== "Digit1") return;
     event.preventDefault();
-    if (modeLocked) return;
-    if (shortcut === "toggle") toggle();
-    else chooseAction(shortcut);
+    if (!modeLocked) session.address(toggleChat);
   };
+  // The key hints show while the empty field has the focus (D1).
+  const [fieldFocused, setFieldFocused] = useState(false);
+  const isField = (target: EventTarget) =>
+    target instanceof HTMLElement && target.classList.contains("composer-input");
+  const hints =
+    !starting && fieldFocused && !hasText
+      ? keyHints(snapshot, advice, { steer: steerShortcut, toggle: toggleShortcut }, inProject)
+      : [];
   /** A `@` or `/` suggestion chosen for the typed `start..end`; the caret goes after what replaced it. */
   const chooseItem = (item: CompletionItem, start: number, end: number): number | null => {
     const change = (state: Addressed): Addressed => {
@@ -325,7 +339,7 @@ export function Composer({
         case "agent":
           return chooseAgent(state, start, end);
         case "otherAgent":
-          return chooseOtherAgent(state, start, end, item.token, item.person);
+          return chooseOtherAgent(state, start, end, item.person);
         case "person":
           return choosePerson(state, start, end, item.token);
         case "command":
@@ -346,7 +360,17 @@ export function Composer({
   };
 
   return (
-    <div className="composer" data-presentation={presentation} onKeyDown={switchTagByKey}>
+    <div
+      className="composer"
+      data-presentation={presentation}
+      onKeyDown={switchToByKey}
+      onFocus={(event) => {
+        if (isField(event.target)) setFieldFocused(true);
+      }}
+      onBlur={(event) => {
+        if (isField(event.target)) setFieldFocused(false);
+      }}
+    >
       {models.failure !== null && <InlineNotice>{models.failure}</InlineNotice>}
       <RecoveryBlockerList
         placement={conversationId === null ? null : { kind: "discussion", id: conversationId }}
@@ -422,7 +446,6 @@ export function Composer({
         </InlineNotice>
       )}
       {peopleFailure !== null && <InlineNotice>{peopleFailure}</InlineNotice>}
-      {agentsFailure !== null && <InlineNotice>{agentsFailure}</InlineNotice>}
       {(snapshot.failure !== null || pasteFailure !== null) && (
         <InlineNotice
           onDismiss={() => {
@@ -451,7 +474,7 @@ export function Composer({
         disabled={!snapshot.loaded}
         readOnly={busy}
         label="Message"
-        placeholder={placeholder ?? placeholderFor(snapshot.mode, snapshot.state, specificationId === null)}
+        placeholder={placeholder ?? placeholderFor(snapshot, toName)}
         catalog={(operationId) => discoverSkills(operationId, owner)}
         focusRequest={focusRequest + returnedFocus}
         onSend={send}
@@ -474,6 +497,20 @@ export function Composer({
         catalogs={catalogs}
         onChooseItem={chooseItem}
       />
+      {hints.length > 0 && (
+        <p className="composer-key-hints" aria-hidden="true">
+          {hints.map((hint) => (
+            <span key={hint.keys}>
+              <kbd>{hint.keys}</kbd> {hint.action}
+            </span>
+          ))}
+        </p>
+      )}
+      {snapshot.toNotice !== null && (
+        <p className="composer-to-notice" role="status">
+          {snapshot.toNotice}
+        </p>
+      )}
       <div className="composer-controls">
         {leading}
         {/* A new discussion of a shared specification chooses who can read it (REQ-116.1). */}
@@ -487,15 +524,44 @@ export function Composer({
           />
         )}
         {!starting && (
-          <AgentTagBar
-            tag={tag}
-            stale={stale}
+          <ToChip
+            to={snapshot.to}
+            name={toName}
+            choices={choices}
+            tint={tint}
+            answerOnly={snapshot.answerOnly}
             disabled={modeLocked}
-            editUnavailable={editUnavailable}
-            removable={removable}
-            onToggle={toggle}
-            onAction={chooseAction}
+            onChoose={(to) => {
+              session.setTo(to);
+            }}
+            onAnswerOnly={(answerOnly) => {
+              session.setAnswerOnly(answerOnly);
+            }}
           />
+        )}
+        {offersChat && (
+          <span className="composer-switch-offer">
+            <Button
+              size="small"
+              variant="borderless"
+              disabled={modeLocked}
+              onClick={() => {
+                session.setTo(chat);
+              }}
+            >
+              Switch to Chat
+            </Button>
+            <IconButton
+              size="small"
+              variant="borderless"
+              label="Dismiss"
+              title="Keep sending to your agent"
+              icon={<Icon name="close" size={10} />}
+              onClick={() => {
+                setDismissedOffer(switchOffer);
+              }}
+            />
+          </span>
         )}
         {/* The controls at the end wrap below the others as one group when the panel is narrow. */}
         <span className="composer-controls-end">
@@ -570,6 +636,7 @@ export function Composer({
             </Button>
           )}
           {advice.resume ? (
+            // Play (D4): your agent responds to what was written since its last turn.
             <IconButton
               variant="prominent"
               size="small"
@@ -580,7 +647,7 @@ export function Composer({
               onClick={send}
             />
           ) : (
-            // An icon-only Send; what it does for the tag, and queueing behind a turn, is in the tooltip.
+            // An icon-only Send; what it does for To, and queueing behind a turn, is in the tooltip.
             <IconButton
               variant="prominent"
               size="small"

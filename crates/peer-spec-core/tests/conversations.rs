@@ -1455,7 +1455,7 @@ fn whole_diagram_requires_exact_closed_mermaid_fence() {
 
 #[test]
 fn composer_choices_follow_drafts_and_posted_discussions_across_restart() {
-    use peer_spec_core::conversations::{ComposerPreferences, DiscussionComposerMode};
+    use peer_spec_core::conversations::{ComposerPreferences, ComposerRecipient};
     use peer_spec_core::preferences::InlineChatDefaults;
     let fixture = Fixture::new();
     let app = fixture.app();
@@ -1472,9 +1472,8 @@ fn composer_choices_follow_drafts_and_posted_discussions_across_restart() {
         )
         .unwrap();
     let choices = ComposerPreferences {
-        mode: DiscussionComposerMode::Agent,
+        to: ComposerRecipient::OwnAgent,
         automatically_apply_edits: Some(true),
-        request_action: Some(peer_spec_core::conversations::AddressedAction::Edit),
         model: Some(InlineChatDefaults {
             model: peer_spec_core::agent::ModelRef::codex("retained-model"),
             reasoning_effort: "high".into(),
@@ -1493,9 +1492,9 @@ fn composer_choices_follow_drafts_and_posted_discussions_across_restart() {
     assert_eq!(app.read_draft(&first.id).unwrap().revision, first.revision);
     assert_eq!(
         app.read_draft(&second.id).unwrap().composer_preferences,
-        // An unshared specification's new message starts with the agent tagged (SPEC-018 REQ-114.4).
+        // An unshared specification's new discussion starts on your agent (SPEC-020 D3).
         ComposerPreferences {
-            mode: DiscussionComposerMode::Ask,
+            to: ComposerRecipient::OwnAgent,
             ..ComposerPreferences::default()
         }
     );
@@ -1517,7 +1516,7 @@ fn composer_choices_follow_drafts_and_posted_discussions_across_restart() {
     assert_eq!(reply.composer_preferences, choices);
     let sibling = app.start_reply_draft(&before.id, &id()).unwrap();
     let changed = ComposerPreferences {
-        mode: DiscussionComposerMode::Ask,
+        to: ComposerRecipient::Chat,
         automatically_apply_edits: Some(false),
         ..choices
     };
@@ -1572,6 +1571,14 @@ fn composer_choices_follow_drafts_and_posted_discussions_across_restart() {
         ..changed.clone()
     };
     assert!(app.save_composer_preferences(&first.id, invalid).is_err());
+    // Another person's agent must name a person this device knows (REQ-128.3).
+    let stranger = ComposerPreferences {
+        to: ComposerRecipient::PersonAgent {
+            person_id: "nobody".into(),
+        },
+        ..changed.clone()
+    };
+    assert!(app.save_composer_preferences(&first.id, stranger).is_err());
     assert_eq!(
         app.read_draft(&first.id).unwrap().composer_preferences,
         changed

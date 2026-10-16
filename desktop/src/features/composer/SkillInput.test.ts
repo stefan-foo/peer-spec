@@ -8,7 +8,7 @@ import { ComposerSession } from "./composerSession";
 import { SkillInput } from "./SkillInput";
 
 const draft: Draft = {
-  composer_preferences: { mode: "comment", model: null },
+  composer_preferences: { to: { kind: "chat" }, model: null },
   scope: "Global",
   visibility: "Everyone",
   id: "d1",
@@ -45,7 +45,6 @@ function offlineSession(): ComposerSession {
         locateSkillMentions: never,
         locatePeerTokens: never,
         locateReferences: never,
-        encodePeerToken: never,
         validateSkillMentions: never,
         refinePrompt: never,
         cancelOperation: never,

@@ -10,7 +10,7 @@
 //!
 //! **Two targets.** A posted discussion is read with [`Workbench::composer_state`]; an unposted
 //! chat is read with [`Workbench::composer_state_for_draft`], which applies the same rules to the
-//! draft's specification and saved composer mode (an unposted chat has no waiting request and no
+//! draft's specification and saved recipient (an unposted chat has no waiting request and no
 //! turn in progress). A reply draft of a posted discussion answers as its discussion.
 //!
 //! **Project discussions** (SPEC-014 T5). A project discussion has no specification editing
@@ -48,8 +48,8 @@ use super::{
 use crate::{
     Workbench, WorkbenchError,
     conversations::{
-        AgentModeUnavailableReason, ComposerPreferences, DiscussionAudience,
-        DiscussionComposerMode, DiscussionOwner, DiscussionVisibility,
+        AgentModeUnavailableReason, ComposerPreferences, ComposerRecipient, DiscussionAudience,
+        DiscussionOwner, DiscussionVisibility,
     },
 };
 use rusqlite::{Connection, OptionalExtension};
@@ -101,13 +101,14 @@ pub enum SendUnavailableReason {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ComposerState {
-    /// The persisted composer mode, which the question below assumes.
-    pub mode: DiscussionComposerMode,
+    /// Who the next message goes to (the persisted To choice), which the answers below assume.
+    /// Only your own agent runs here: Chat and another person's agent post without a run.
+    pub to: ComposerRecipient,
     /// What the editing mode is called and does: "Agent" in Parallel and Sequential specifications,
     /// "Submit work" when the selected mode is Single worker.
     pub editing_action: EditingAction,
-    /// An Agent submission is queued rather than started: the composer is in Agent mode and the
-    /// specification's effective mode is Sequential or Single worker.
+    /// A message to your agent is queued rather than started: the specification's effective mode
+    /// is Sequential or Single worker.
     pub next_submission_queued: bool,
     /// This discussion's waiting request in the ordered queue, which the next queued submission
     /// updates in place without changing its position.
@@ -124,10 +125,10 @@ pub struct ComposerState {
     /// of a specification that is shared now or joined (SPEC-018 REQ-116.1, .6). The draft holds
     /// the choice ([`Workbench::set_draft_visibility`]).
     pub offers_visibility_choice: bool,
-    /// Who reads the discussion besides you ([`Workbench::audience`]): decides the tag a new
-    /// message starts with, whether a stale tag is flagged and whether typing is reported.
+    /// Who reads the discussion besides you ([`Workbench::audience`]): decides the recipient a new
+    /// discussion starts with, whether Chat is called "Note" and whether typing is reported.
     pub audience: DiscussionAudience,
-    /// The discussion's turn in progress that a sent Ask or Agent message waits for as a
+    /// The discussion's turn in progress that a message to your agent waits for as a
     /// follow-up and Steer now reaches (SPEC-016 D22): its own run, or the Single worker's run of
     /// the job it queued; `None` when none runs.
     pub turn_run_id: Option<String>,
@@ -175,15 +176,13 @@ pub(super) struct ComposerFacts {
 
 /// Applies the composer rules. A pure function of the gathered facts.
 pub(super) fn compose(facts: &ComposerFacts) -> ComposerState {
-    let mode = facts.preferences.mode;
-    let agent = mode == DiscussionComposerMode::Agent;
-    let queues = (agent && facts.effective_mode != EditingMode::ParallelSessions)
-        || (mode == DiscussionComposerMode::Ask
-            && facts.effective_mode == EditingMode::SingleWorker);
+    let to = facts.preferences.to.clone();
+    // Only your own agent runs on this device; Chat and another person's agent only post.
+    let agent = to == ComposerRecipient::OwnAgent;
+    let queues = agent && facts.effective_mode != EditingMode::ParallelSessions;
     let submits_work = facts.selected_mode == EditingMode::SingleWorker;
     let mode_change_pending = facts.selected_mode != facts.effective_mode;
-    let is_worker_submission = (agent || mode == DiscussionComposerMode::Ask)
-        && facts.effective_mode == EditingMode::SingleWorker;
+    let is_worker_submission = agent && facts.effective_mode == EditingMode::SingleWorker;
     let selection = match &facts.provider {
         Provider::NoneEnabled | Provider::NotConfigured => None,
         Provider::Configured { configuration, .. } => {
@@ -203,11 +202,11 @@ pub(super) fn compose(facts: &ComposerFacts) -> ComposerState {
             })
         }
     };
-    // An Ask or Agent message for the discussion's turn in progress is its follow-up in every
+    // A message to your agent during the discussion's turn in progress is its follow-up in every
     // editing mode (SPEC-016 D22, DD-13a): it waits for the turn or steers it, so it needs no new
     // admission now; its delivery is admitted, and refused with the reason, when the turn ends.
     let follows_turn = facts.turn_run_id.is_some();
-    let send_unavailable = if mode == DiscussionComposerMode::Comment || follows_turn {
+    let send_unavailable = if !agent || follows_turn {
         None
     } else if agent
         && mode_change_pending
@@ -221,7 +220,7 @@ pub(super) fn compose(facts: &ComposerFacts) -> ComposerState {
         provider_reason(&facts.provider, selection.as_ref())
     };
     ComposerState {
-        mode,
+        to,
         editing_action: if submits_work {
             EditingAction::SubmitWork
         } else {
@@ -410,7 +409,7 @@ fn read_rows(
 }
 
 impl Workbench {
-    /// Reads the composer of one discussion: its persisted mode, whether an Agent submission would
+    /// Reads the composer of one discussion: its persisted recipient, whether a message to your agent would
     /// be queued, what the editing action is called, the choice a send would use and, when a send
     /// is not possible, why.
     ///
@@ -431,7 +430,7 @@ impl Workbench {
     }
 
     /// Reads the composer of an unposted chat draft, with the same rules as
-    /// [`Self::composer_state`]: the draft's saved composer mode and choice, and its
+    /// [`Self::composer_state`]: the draft's saved recipient and choice, and its
     /// specification's editing state and provider readiness. An unposted chat has no waiting
     /// request and no turn in progress. A reply draft of a posted discussion answers as that
     /// discussion.

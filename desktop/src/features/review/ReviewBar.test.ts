@@ -15,6 +15,7 @@ describe("reader review controls", () => {
     const onDecide = vi.fn();
     const onDecideFocused = vi.fn();
     const onExactSource = vi.fn();
+    const onDone = vi.fn();
     const suggestion = {
       presentation: reviewPresentation(),
       review: new ReviewStore(new EntityCache()).of("c1"),
@@ -41,6 +42,7 @@ describe("reader review controls", () => {
       onDecideFocused,
       onDecide,
       onExactSource,
+      onDone,
       canAccept: true,
       canReject: true,
       announcement: "Change accepted.",
@@ -65,6 +67,12 @@ describe("reader review controls", () => {
     expect(onDecide).toHaveBeenCalledWith("reject");
     click(query(view.container, '[aria-label="Review exact source for suggestion 1"]'));
     expect(onExactSource).toHaveBeenCalledWith(suggestion);
+    click(
+      Array.from(view.container.querySelectorAll("button")).find(
+        (button) => button.textContent.trim() === "Done",
+      ) ?? view.container,
+    );
+    expect(onDone).toHaveBeenCalledTimes(1);
     expect(query(view.container, '[aria-live="polite"]').textContent).toBe("Change accepted.");
     view.rerender(h(ReviewBar, { ...props, source: true }));
     expect(view.container.textContent).toContain("Show in Read");
@@ -92,6 +100,7 @@ describe("reader review controls", () => {
       onDecideFocused: vi.fn(),
       onDecide: vi.fn(),
       onExactSource: vi.fn(),
+      onDone: vi.fn(),
       canAccept: true,
       canReject: true,
       announcement: "",
