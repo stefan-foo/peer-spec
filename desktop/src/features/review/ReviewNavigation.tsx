@@ -12,8 +12,15 @@ export interface SuggestionReveal {
 interface ReviewNavigation {
   canOpenDocument: boolean;
   reveal: SuggestionReveal | null;
+  /**
+   * The specification whose pending changes the reader marks, `null` outside a review. A pending
+   * change is shown in the document only while it is being reviewed (SPEC-020 D8): showing a
+   * passage starts the review, `endReview` ends it.
+   */
+  reviewing: string | null;
   show: (specificationId: string, path: string, passageId: string) => void;
   revealed: (serial: number) => void;
+  endReview: () => void;
   discussion: { conversationId: string; proposalId: string; serial: number } | null;
   inDiscussion: (specificationId: string, conversationId: string, proposalId: string) => void;
 }
@@ -31,11 +38,13 @@ export function ReviewNavigationProvider({
   children: ReactNode;
 }) {
   const [reveal, setReveal] = useState<SuggestionReveal | null>(null);
+  const [reviewing, setReviewing] = useState<string | null>(null);
   const [discussion, setDiscussion] = useState<ReviewNavigation["discussion"]>(null);
   const serial = useRef(0);
   const show = useCallback(
     (specificationId: string, path: string, passageId: string) => {
       if (openDocument === undefined) return;
+      setReviewing(specificationId);
       setReveal({ specificationId, path, passageId, serial: ++serial.current });
       openDocument(specificationId, path);
     },
@@ -43,6 +52,10 @@ export function ReviewNavigationProvider({
   );
   const revealed = useCallback((request: number) => {
     setReveal((current) => (current?.serial === request ? null : current));
+  }, []);
+  const endReview = useCallback(() => {
+    setReviewing(null);
+    setReveal(null);
   }, []);
   const inDiscussion = useCallback(
     (specificationId: string, conversationId: string, proposalId: string) => {
@@ -52,8 +65,17 @@ export function ReviewNavigationProvider({
     [openDiscussion],
   );
   const value = useMemo(
-    () => ({ canOpenDocument: openDocument !== undefined, reveal, show, revealed, discussion, inDiscussion }),
-    [openDocument, reveal, show, revealed, discussion, inDiscussion],
+    () => ({
+      canOpenDocument: openDocument !== undefined,
+      reveal,
+      reviewing,
+      show,
+      revealed,
+      endReview,
+      discussion,
+      inDiscussion,
+    }),
+    [openDocument, reveal, reviewing, show, revealed, endReview, discussion, inDiscussion],
   );
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }

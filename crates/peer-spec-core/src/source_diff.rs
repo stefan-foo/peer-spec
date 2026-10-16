@@ -131,27 +131,6 @@ pub(crate) fn line_diff_with_deadline<'old, 'new>(
         .diff_lines(old, new)
 }
 
-/// The lines of a whole file as rows of one `kind`: an added file's as `Added`, a deleted file's
-/// as `Removed`, an unchanged one's as `Context`, numbered on the side or sides the kind shows.
-pub(crate) fn whole_file_rows(
-    source: &str,
-    kind: ProposalDiffRowKind,
-) -> impl Iterator<Item = ProposalDiffRow> + '_ {
-    source
-        .split_inclusive('\n')
-        .zip(1u64..)
-        .map(move |(line, number)| {
-            let (source, line_ending) = split_line(line);
-            ProposalDiffRow {
-                kind,
-                before_line_number: (kind != ProposalDiffRowKind::Added).then_some(number),
-                after_line_number: (kind != ProposalDiffRowKind::Removed).then_some(number),
-                source: source.to_owned(),
-                line_ending,
-            }
-        })
-}
-
 fn split_line(line: &str) -> (&str, ProposalDiffLineEnding) {
     if let Some(source) = line.strip_suffix("\r\n") {
         (source, ProposalDiffLineEnding::Crlf)

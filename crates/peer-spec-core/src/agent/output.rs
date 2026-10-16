@@ -631,23 +631,30 @@ pub(super) fn commit(
         completed.status = AgentRunStatus::Completed;
         let mut receipt = None;
         if let Some(proposal_id) = proposal_id {
-            match crate::review::apply_agent_proposal_with_policy(
+            match crate::review::auto_accept_agent_proposal(
                 core,
                 &proposal_id,
-                Some(&run.run_id),
+                &run.run_id,
                 identity.conflict_policy,
             ) {
-                Ok(crate::review::AutomaticApplication::Applied) => {
-                    receipt = Some((proposal_id, false))
-                }
-                Ok(crate::review::AutomaticApplication::AlreadySatisfied) => {
-                    receipt = Some((proposal_id, true))
-                }
+                Ok(crate::review::AutoAcceptOutcome::Decided(
+                    crate::review::AutomaticApplication::Applied,
+                )) => receipt = Some((proposal_id, false)),
+                Ok(crate::review::AutoAcceptOutcome::Decided(
+                    crate::review::AutomaticApplication::AlreadySatisfied,
+                )) => receipt = Some((proposal_id, true)),
+                // A large, deleting or design-document change (SPEC-020 D9): the run completed and
+                // its proposal stays pending, with no integration receipt.
+                Ok(crate::review::AutoAcceptOutcome::Held(_)) => {}
                 // An expected user edit: the run completed and its proposal waits for review
                 // (Conflicted) with its diagnostic; no integration receipt is written.
-                Ok(crate::review::AutomaticApplication::LeftForReview(_)) => {}
+                Ok(crate::review::AutoAcceptOutcome::Decided(
+                    crate::review::AutomaticApplication::LeftForReview(_),
+                )) => {}
                 // The answer stands, so the run completed; the fault stays visible on it.
-                Ok(crate::review::AutomaticApplication::StoppedOnError(error)) => {
+                Ok(crate::review::AutoAcceptOutcome::Decided(
+                    crate::review::AutomaticApplication::StoppedOnError(error),
+                )) => {
                     completed.error = Some(format!(
                         "Agent edits could not be applied automatically: {error} The suggestion is waiting for review."
                     ));
@@ -713,6 +720,17 @@ mod tests {
     }
 
     fn automatic_run(fixture: &ProposalFixture, app: &Workbench, enabled: bool) -> AgentRun {
+        run_with_manifest(fixture, app, |manifest| {
+            manifest["automatically_apply_edits"] = json!(enabled);
+        })
+    }
+
+    /// The fixture's run, running, with its frozen capture changed by `change`.
+    fn run_with_manifest(
+        fixture: &ProposalFixture,
+        app: &Workbench,
+        change: impl FnOnce(&mut Value),
+    ) -> AgentRun {
         let mut run = active(fixture, app);
         let state = app.writer().unwrap();
         let manifest: String = state
@@ -725,7 +743,7 @@ mod tests {
             )
             .unwrap();
         let mut manifest: Value = serde_json::from_str(&manifest).unwrap();
-        manifest["automatically_apply_edits"] = json!(enabled);
+        change(&mut manifest);
         let manifest = serde_json::to_string(&manifest).unwrap();
         let digest = files::digest(manifest.as_bytes());
         state
@@ -834,6 +852,81 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(fixture.root.join("spec/README.md")).unwrap(),
             human_source
+        );
+    }
+
+    /// The fixture's edits with `rules.yaml` deleted in the workspace: a change that auto-accept
+    /// holds for review (SPEC-020 D9).
+    fn delete_in_workspace(fixture: &ProposalFixture, app: &Workbench, run: &AgentRun) {
+        let workspace = fixture.edit_workspace(app, run);
+        std::fs::remove_file(workspace.join("rules.yaml")).unwrap();
+    }
+
+    /// What the change card of `run`'s pending proposal says about being held.
+    fn held(app: &Workbench, run: &AgentRun) -> Option<crate::review::HeldReason> {
+        let summary = app.agent_run_proposal(&run.run_id).unwrap().unwrap();
+        assert_eq!(summary.status, crate::review::ProposalStatus::Pending);
+        app.proposal_presentation(&summary.proposal_id)
+            .unwrap()
+            .held
+    }
+
+    #[test]
+    fn auto_accept_holds_a_deleting_change_for_review_and_says_why() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let run = automatic_run(&fixture, &app, true);
+        delete_in_workspace(&fixture, &app, &run);
+        commit(&app.core, &run, &proposed()).unwrap();
+        let completed = app.agent_run(&run.run_id).unwrap();
+        assert_eq!(completed.status, AgentRunStatus::Completed);
+        assert!(completed.error.is_none());
+        assert_eq!(
+            held(&app, &run),
+            Some(crate::review::HeldReason::DeletesFile)
+        );
+        assert_eq!(
+            std::fs::read_to_string(fixture.root.join("spec/rules.yaml")).unwrap(),
+            "enabled: false
+"
+        );
+    }
+
+    /// SPEC-020 D9: "Held" is what auto-accept did, not what the rule would say. A run that did
+    /// not choose auto-accept, or whose reconciliation withdrew it, leaves the same change
+    /// pending without calling it held.
+    #[test]
+    fn a_change_auto_accept_did_not_hold_is_never_shown_as_held() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let run = automatic_run(&fixture, &app, false);
+        delete_in_workspace(&fixture, &app, &run);
+        commit(&app.core, &run, &proposed()).unwrap();
+        assert_eq!(held(&app, &run), None, "auto-accept off");
+
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let run = run_with_manifest(&fixture, &app, |manifest| {
+            manifest["automatically_apply_edits"] = json!(true);
+            manifest["reconciliation"] = json!({
+                "origin_run_id": "earlier-run",
+                "proposal_id": "earlier-proposal",
+                "eligible_paths": ["README.md", "rules.yaml"],
+            });
+        });
+        delete_in_workspace(&fixture, &app, &run);
+        let unsure = CompletedOutput::parse(
+            &json!({"answer":"Which title must remain?",
+            "proposal":{"rationale":"Align the documents"},
+            "reconciliation_decision":"NeedsClarification"})
+            .to_string(),
+        )
+        .unwrap();
+        commit(&app.core, &run, &unsure).unwrap();
+        assert_eq!(
+            held(&app, &run),
+            None,
+            "reconciliation withdrew auto-accept"
         );
     }
 

@@ -724,20 +724,39 @@ export type CollaborationState = {
 	generation: number | null,
 };
 
-/**  Durable discussion choices. An absent model uses the saved provider defaults until selected. */
+/**
+ *  Durable discussion choices. An absent model uses the saved provider defaults until selected.
+ *  `to` is required in the stored JSON: a missing or unknown recipient makes the stored value
+ *  unreadable (a typed error), never a silent default.
+ */
 export type ComposerPreferences = {
-	mode: DiscussionComposerMode,
+	to: ComposerRecipient,
 	model: InlineChatDefaults | null,
 	/**  None follows app settings; an explicit choice survives changes to those defaults. */
 	automatically_apply_edits?: boolean | null,
-	/**
-	 *  The action of a request for another person's agent that the draft holds (SPEC-018
-	 *  REQ-115.2). Such a draft is stored as a plain message (`mode` `Comment`), so the choice
-	 *  has no other place to survive a restart. `None` is Ask, the default action; only an
-	 *  explicit Edit is stored. Stored JSON without the field reads as `None`.
-	 */
-	request_action?: AddressedAction | null,
 };
+
+/**
+ *  Who the next message of a discussion goes to (SPEC-020 D1, the composer's To chip). Restoring
+ *  it never starts an agent; it is kept per discussion until the person changes it (REQ-128.3).
+ * 
+ *  Stored and sent as `{"kind": ...}` (`chat`, `own_agent`, or `person_agent` with its
+ *  `person_id`). A value naming no known person is refused when saved; the interface judges
+ *  whether another person's agent can be reached now (owner present, agent brought in).
+ */
+export type ComposerRecipient = 
+/**
+ *  The people in the discussion ("Note" while only you read it): no agent runs (REQ-128.2).
+ *  The default of a constructed value, so nothing runs unless chosen.
+ */
+{ kind: "chat" } | 
+/**  Your own agent: the message is sent as a Request edit turn, `/ask` as an Answer turn. */
+{ kind: "own_agent" } | 
+/**
+ *  Another person's agent (SPEC-018 REQ-115.2): the message is posted for that agent and
+ *  runs nothing on this device.
+ */
+{ kind: "person_agent"; person_id: string };
 
 /**
  *  The model and reasoning effort the composer's next submission would use: the discussion's saved
@@ -750,16 +769,19 @@ export type ComposerSelection = {
 
 /**  The composer of one discussion: its next submission and whether it can be sent. */
 export type ComposerState = {
-	/**  The persisted composer mode, which the question below assumes. */
-	mode: DiscussionComposerMode,
+	/**
+	 *  Who the next message goes to (the persisted To choice), which the answers below assume.
+	 *  Only your own agent runs here: Chat and another person's agent post without a run.
+	 */
+	to: ComposerRecipient,
 	/**
 	 *  What the editing mode is called and does: "Agent" in Parallel and Sequential specifications,
 	 *  "Submit work" when the selected mode is Single worker.
 	 */
 	editing_action: EditingAction,
 	/**
-	 *  An Agent submission is queued rather than started: the composer is in Agent mode and the
-	 *  specification's effective mode is Sequential or Single worker.
+	 *  A message to your agent is queued rather than started: the specification's effective mode
+	 *  is Sequential or Single worker.
 	 */
 	next_submission_queued: boolean,
 	/**
@@ -784,12 +806,12 @@ export type ComposerState = {
 	 */
 	offers_visibility_choice: boolean,
 	/**
-	 *  Who reads the discussion besides you ([`Workbench::audience`]): decides the tag a new
-	 *  message starts with, whether a stale tag is flagged and whether typing is reported.
+	 *  Who reads the discussion besides you ([`Workbench::audience`]): decides the recipient a new
+	 *  discussion starts with, whether Chat is called "Note" and whether typing is reported.
 	 */
 	audience: DiscussionAudience,
 	/**
-	 *  The discussion's turn in progress that a sent Ask or Agent message waits for as a
+	 *  The discussion's turn in progress that a message to your agent waits for as a
 	 *  follow-up and Steer now reaches (SPEC-016 D22): its own run, or the Single worker's run of
 	 *  the job it queued; `None` when none runs.
 	 */
@@ -1120,9 +1142,6 @@ export type DiscussionAudience =
  *  or joined.
  */
 "Shared";
-
-/**  Behavior for the next explicit submission; restoring this value never starts an agent. */
-export type DiscussionComposerMode = "comment" | "ask" | "agent";
 
 /**
  *  Opaque continuation of a [`DiscussionPage`]. Interfaces store and return it unchanged; it is
@@ -1729,6 +1748,24 @@ export type GeneralAccess =
 "AnyoneNearby";
 
 /**
+ *  Why a change is held for review although auto-accept is on. The first rule that applies wins,
+ *  in the order of the variants.
+ */
+export type HeldReason = 
+/**  A file is deleted or renamed. */
+"DeletesFile" | 
+/**
+ *  A design document is touched: `design.md`, or a file under the specification's `design/`
+ *  folder.
+ */
+"DesignDocument" | 
+/**
+ *  At least a quarter of a document's lines, and at least ten lines, changed, or the
+ *  comparison is too large to tell.
+ */
+"LargeChange";
+
+/**
  *  A specification image shown as a document of its own: the digest of its bytes, which names the
  *  image in the asset protocol (`crate::content`) so that a changed file is refused, not served.
  */
@@ -2282,6 +2319,20 @@ export type OutstandingProposals = {
 	affected_paths: string[],
 };
 
+/**  One affected file of a change card. */
+export type OverviewFile = {
+	/**  A rename by its new path. */
+	relative_path: string,
+	kind: ProposalOverviewKind,
+	/**
+	 *  A modified file's changed lines, every line of an added file; none for a deleted or renamed
+	 *  file's added side.
+	 */
+	added: number,
+	/**  A modified file's changed lines, every line of a deleted file. */
+	removed: number,
+};
+
 /**
  *  The evidence of a peer publication: the authenticated submitter as recorded when the host
  *  received it, the agent the submitter claims wrote the edit, and the shared session operation
@@ -2645,36 +2696,19 @@ export type ProposalOrigin =
 ({ reverted_proposal_id: string; actor_person_id: string }) & { publication?: never; run_id?: never };
 
 /**
- *  What a change card shows of a proposal (SPEC-018 REQ-120): where its first change is, its
- *  size and its first lines. The old name of a rename is not a file of its own here.
+ *  What a change card shows of a proposal (SPEC-018 REQ-120, SPEC-020 D8): every affected file with
+ *  its counts, and the totals. The old name of a rename is not a file of its own here. The lines
+ *  themselves are `ProposalDetail::files`.
  */
 export type ProposalOverview = {
-	/**  The first affected file; a rename by its new path. */
-	relative_path: string,
-	/**  How the first affected file changes. */
-	kind: ProposalOverviewKind,
-	/**  The affected files, a rename counted once. */
-	file_count: number,
-	/**
-	 *  The headings above the first change of a modified Markdown file, outermost first. Empty
-	 *  for a change before the first heading, a whole-file change and source text.
-	 */
-	section: string[],
-	/**
-	 *  Lines added and removed over every file: a modified file's changed lines, every line of an
-	 *  added or deleted file; a rename changes none.
-	 */
+	/**  The affected files in proposal order, a rename counted once under its new path. */
+	files: OverviewFile[],
+	/**  Lines added and removed over every file. */
 	added: number,
 	removed: number,
-	/**
-	 *  The first file's first rows, at most [`MAXIMUM_EXCERPT_ROWS`]: a modified file's removed
-	 *  and added rows, the first lines of an added (`Added`), deleted (`Removed`) or renamed
-	 *  (`Context`) file.
-	 */
-	excerpt: ProposalDiffRow[],
 };
 
-/**  How the first file of a change card changes. */
+/**  How an affected file of a change card changes. */
 export type ProposalOverviewKind = "Modified" | "Added" | "Deleted" | 
 /**  Renamed from `from`. */
 { Renamed: {
@@ -2700,8 +2734,14 @@ export type ProposalPresentation = {
 	 *  proposal's changes, which were rejected while the turn ran (SPEC-016 REQ-102.6).
 	 */
 	may_contain_rejected: string | null,
-	/**  The change card's file, section, counts and first lines; `None` without files. */
+	/**  The change card's files and counts; `None` without files. */
 	overview: ProposalOverview | null,
+	/**
+	 *  Why auto-accept left this change for review (SPEC-020 D9): the proposal is pending and
+	 *  auto-accept recorded that it held it. `None` for every other proposal, including one
+	 *  waiting because its run did not choose auto-accept or its reconciliation withdrew it.
+	 */
+	held: HeldReason | null,
 	/**
 	 *  Whether this person may accept or reject it at all (SPEC-018 REQ-120.3): on a joined
 	 *  specification only an Editor. `decisions` says which decisions the evidence permits.

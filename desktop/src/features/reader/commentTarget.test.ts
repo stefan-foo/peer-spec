@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { composerPlacement } from "./CommentComposer";
-import { composerModeOf, parseCommentTarget, pointerModeOfKey } from "./commentTarget";
+import { parseCommentTarget, parsePointerMode, pointerModeOfKey, recipientOf } from "./commentTarget";
 
 const frame = { width: 800, height: 4000 };
 
@@ -37,16 +37,17 @@ describe("comment targets", () => {
     expect(parseCommentTarget({ ...payload, kind: "block" }, frame)).toBeNull();
   });
 
-  it("maps keys and modes: C, A and E, with Edit as the composer's Agent mode", () => {
+  it("maps keys and modes: C to Chat and A to your agent; E is no mode (SPEC-020 D3)", () => {
     expect(["c", "A", "e", "x", "Escape"].map(pointerModeOfKey)).toEqual([
       "comment",
       "ask",
-      "edit",
+      null,
       null,
       null,
     ]);
-    expect(composerModeOf("edit")).toBe("agent");
-    expect(composerModeOf("ask")).toBe("ask");
+    expect(recipientOf("comment")).toEqual({ kind: "chat" });
+    expect(recipientOf("ask")).toEqual({ kind: "own_agent" });
+    expect(parsePointerMode("edit")).toBeUndefined();
   });
 
   it("places the composer under its target and keeps it inside the frame", () => {

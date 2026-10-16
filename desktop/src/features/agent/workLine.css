@@ -187,7 +187,7 @@
   }
 }
 
-/* "Instructions sent": a single quiet line; the run area's gap spaces it. */
-.agent-work-line.agent-run-input {
+/* "Instructions sent", opened from the run's line; the run area's gap spaces it. */
+.agent-run-input {
   margin: 0;
 }

@@ -26,15 +26,15 @@ pub use agent_requests::{
 pub(crate) use agent_requests::{upgrade_to_31, upgrade_to_32};
 pub use deletion::{DiscussionDeletionPreview, DraftDeletionPreview};
 pub(crate) use drafts::{TransientDraft, TransientInlineAnchor, append_to_reply};
-pub(crate) use summaries::preview_text;
 pub use inbox::{
     DiscussionGroupCounts, DiscussionInboxCursor, DiscussionInboxFilter, DiscussionInboxPage,
     DiscussionInboxRow,
 };
 pub use marks::{SpecificationMark, SpecificationMarks};
-pub use preferences::{ComposerPreferences, DiscussionComposerMode};
+pub use preferences::{ComposerPreferences, ComposerRecipient};
 pub(crate) use snapshot::has_following_person_message;
 pub use snapshot::{ConversationSnapshot, MESSAGE_PAGE_SIZE, MessagePage};
+pub(crate) use summaries::preview_text;
 pub(crate) use summaries::publish_groups;
 
 /// Moves a project discussion exactly once during its own specification registration.

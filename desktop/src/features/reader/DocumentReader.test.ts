@@ -409,7 +409,7 @@ const repairDraft: Draft = {
   body: "",
   scope: "Inline",
   visibility: "Everyone",
-  composer_preferences: { mode: "comment", model: null },
+  composer_preferences: { to: { kind: "chat" }, model: null },
 };
 const repairModel = { model: { provider: "Codex", model_id: "repair-model" }, reasoning_effort: "high" };
 
@@ -614,7 +614,7 @@ describe("pending diagram repair anchor", () => {
       const state = {
         draft: repairDraft,
         projection: { text: "Prepared repair", mentions: [] },
-        mode: "agent",
+        to: { kind: "own_agent" },
         model: repairModel,
         posting: false,
         submissionPending: false,
@@ -638,7 +638,7 @@ describe("pending diagram repair anchor", () => {
       expect(mocks.openDraft).not.toHaveBeenCalled();
       if (change === "edited") {
         state.projection = { text: "My newer request", mentions: [] };
-        state.mode = "comment";
+        state.to = { kind: "chat" };
       } else {
         state.draft = { ...repairDraft, conversation_id: "manual-post" };
         state.projection = { text: "", mentions: [] };
@@ -652,7 +652,7 @@ describe("pending diagram repair anchor", () => {
       );
       if (change === "edited") {
         expect(state.projection.text).toBe("My newer request");
-        expect(state.mode).toBe("comment");
+        expect(state.to).toEqual({ kind: "chat" });
         expect(view.container.textContent).toContain("draft changed before repair could start");
         expect(mocks.openDraft).toHaveBeenLastCalledWith("repair-1");
       } else {

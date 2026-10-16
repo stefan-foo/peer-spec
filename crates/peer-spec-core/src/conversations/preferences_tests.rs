@@ -2,26 +2,63 @@
 use super::*;
 
 #[test]
-fn stored_choices_without_a_request_action_read_as_ask() {
-    let stored = r#"{"mode":"comment","model":null,"automatically_apply_edits":true}"#;
-    let preferences: ComposerPreferences = serde_json::from_str(stored).unwrap();
-    assert_eq!(preferences.request_action, None);
-    assert_eq!(preferences.automatically_apply_edits, Some(true));
+fn the_recipient_is_stored_by_kind_and_round_trips() {
+    for (to, kind) in [
+        (ComposerRecipient::Chat, serde_json::json!({"kind": "chat"})),
+        (
+            ComposerRecipient::OwnAgent,
+            serde_json::json!({"kind": "own_agent"}),
+        ),
+        (
+            ComposerRecipient::PersonAgent {
+                person_id: "anna".into(),
+            },
+            serde_json::json!({"kind": "person_agent", "person_id": "anna"}),
+        ),
+    ] {
+        let preferences = ComposerPreferences {
+            to,
+            ..ComposerPreferences::default()
+        };
+        let stored = serde_json::to_value(&preferences).unwrap();
+        assert_eq!(
+            stored,
+            serde_json::json!({"to": kind, "model": null, "automatically_apply_edits": null})
+        );
+        assert_eq!(
+            serde_json::from_value::<ComposerPreferences>(stored).unwrap(),
+            preferences
+        );
+    }
 }
 
 #[test]
-fn a_request_action_round_trips() {
-    let preferences = ComposerPreferences {
-        request_action: Some(AddressedAction::Edit),
-        ..ComposerPreferences::default()
-    };
-    let stored = serde_json::to_string(&preferences).unwrap();
-    assert_eq!(
-        stored,
-        r#"{"mode":"comment","model":null,"automatically_apply_edits":null,"request_action":"edit"}"#
-    );
-    assert_eq!(
-        serde_json::from_str::<ComposerPreferences>(&stored).unwrap(),
-        preferences
-    );
+fn a_missing_or_unknown_recipient_is_unreadable_not_a_default() {
+    for stored in [
+        r#"{"model":null}"#,
+        r#"{"to":{"kind":"anyone"},"model":null}"#,
+        r#"{"to":{"kind":"person_agent"},"model":null}"#,
+        r#"{"mode":"comment","model":null}"#,
+    ] {
+        assert!(
+            serde_json::from_str::<ComposerPreferences>(stored).is_err(),
+            "{stored}"
+        );
+    }
+}
+
+#[test]
+fn another_persons_agent_must_name_another_person() {
+    for person_id in ["", crate::people::SELF_PERSON_ID] {
+        let preferences = ComposerPreferences {
+            to: ComposerRecipient::PersonAgent {
+                person_id: person_id.into(),
+            },
+            ..ComposerPreferences::default()
+        };
+        assert!(matches!(
+            preferences.validate(),
+            Err(WorkbenchError::InvalidInput(_))
+        ));
+    }
 }

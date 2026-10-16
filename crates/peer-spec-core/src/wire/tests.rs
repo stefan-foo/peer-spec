@@ -592,19 +592,29 @@ fn skills_and_composer_choices_cross_the_boundary() {
     let mut extra = skill;
     extra["extra"] = json!(1);
     assert!(serde_json::from_value::<crate::agent::skills::AgentSkill>(extra).is_err());
-    // The composer's mode is its snake_case name, and an absent edit approval is an explicit null.
+    // The composer's recipient is tagged by its snake_case kind, and an absent edit approval is an
+    // explicit null.
     let preferences = crate::conversations::ComposerPreferences::default();
     assert_eq!(
         serde_json::to_value(&preferences).unwrap(),
-        json!({"mode": "comment", "model": null, "automatically_apply_edits": null})
+        json!({"to": {"kind": "chat"}, "model": null, "automatically_apply_edits": null})
     );
     assert_eq!(
         serde_json::from_value::<crate::conversations::ComposerPreferences>(
-            json!({"mode": "agent", "model": null})
+            json!({"to": {"kind": "person_agent", "person_id": "anna"}, "model": null})
         )
         .unwrap()
-        .mode,
-        crate::conversations::DiscussionComposerMode::Agent
+        .to,
+        crate::conversations::ComposerRecipient::PersonAgent {
+            person_id: "anna".into()
+        }
+    );
+    // The retired mode is not read as a recipient.
+    assert!(
+        serde_json::from_value::<crate::conversations::ComposerPreferences>(
+            json!({"mode": "agent", "model": null})
+        )
+        .is_err()
     );
 }
 

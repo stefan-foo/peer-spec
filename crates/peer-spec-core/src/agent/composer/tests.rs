@@ -43,13 +43,12 @@ fn discovered() -> Provider {
     }
 }
 
-fn facts(mode: DiscussionComposerMode, effective: EditingMode) -> ComposerFacts {
+fn facts(to: ComposerRecipient, effective: EditingMode) -> ComposerFacts {
     ComposerFacts {
         preferences: ComposerPreferences {
-            mode,
+            to,
             model: None,
             automatically_apply_edits: None,
-            request_action: None,
         },
         selected_mode: effective,
         effective_mode: effective,
@@ -70,11 +69,18 @@ fn saved(model: &str, effort: &str) -> Option<InlineChatDefaults> {
     })
 }
 
-use DiscussionComposerMode::{Agent, Ask, Comment};
+use ComposerRecipient::{Chat, OwnAgent};
+
+fn anna() -> ComposerRecipient {
+    ComposerRecipient::PersonAgent {
+        person_id: "anna".into(),
+    }
+}
 use EditingMode::{ParallelSessions, SequentialSessions, SingleWorker};
 
+/// Chat and another person's agent run nothing here (REQ-128.2), so no provider matters.
 #[test]
-fn a_comment_needs_no_provider() {
+fn chat_and_another_persons_agent_need_no_provider() {
     for provider in [
         Provider::NotConfigured,
         Provider::Configured {
@@ -85,15 +91,21 @@ fn a_comment_needs_no_provider() {
             )],
         },
     ] {
-        let mut facts = facts(Comment, SequentialSessions);
-        facts.provider = provider;
-        assert_eq!(compose(&facts).send_unavailable, None);
+        for to in [Chat, anna()] {
+            let mut facts = facts(to.clone(), SequentialSessions);
+            facts.provider = provider.clone();
+            facts.selected_mode = SingleWorker;
+            let state = compose(&facts);
+            assert_eq!(state.send_unavailable, None, "{to:?}");
+            assert!(!state.next_submission_queued, "{to:?}");
+            assert_eq!(state.to, to);
+        }
     }
 }
 
 #[test]
 fn editing_action_is_named_by_the_selected_mode_not_the_effective_one() {
-    let mut facts = facts(Agent, ParallelSessions);
+    let mut facts = facts(OwnAgent, ParallelSessions);
     assert_eq!(compose(&facts).editing_action, EditingAction::Agent);
     facts.selected_mode = SingleWorker;
     assert_eq!(compose(&facts).editing_action, EditingAction::SubmitWork);
@@ -103,17 +115,15 @@ fn editing_action_is_named_by_the_selected_mode_not_the_effective_one() {
 }
 
 #[test]
-fn ordered_edits_and_one_session_asks_queue_the_next_submission() {
+fn ordered_editing_modes_queue_the_next_message_to_your_agent() {
     for (mode, effective, queued) in [
-        (Comment, SequentialSessions, false),
-        (Ask, SequentialSessions, false),
-        (Agent, ParallelSessions, false),
-        (Agent, SequentialSessions, true),
-        (Agent, SingleWorker, true),
-        (Ask, SingleWorker, true),
+        (Chat, SequentialSessions, false),
+        (OwnAgent, ParallelSessions, false),
+        (OwnAgent, SequentialSessions, true),
+        (OwnAgent, SingleWorker, true),
     ] {
         assert_eq!(
-            compose(&facts(mode, effective)).next_submission_queued,
+            compose(&facts(mode.clone(), effective)).next_submission_queued,
             queued,
             "{mode:?} {effective:?}"
         );
@@ -121,8 +131,8 @@ fn ordered_edits_and_one_session_asks_queue_the_next_submission() {
 }
 
 #[test]
-fn a_pending_mode_change_blocks_a_new_editing_submission_but_not_ask() {
-    let mut facts = facts(Agent, ParallelSessions);
+fn a_pending_mode_change_blocks_a_new_message_to_your_agent_but_not_chat() {
+    let mut facts = facts(OwnAgent, ParallelSessions);
     facts.selected_mode = SequentialSessions;
     assert_eq!(
         compose(&facts).send_unavailable,
@@ -134,15 +144,15 @@ fn a_pending_mode_change_blocks_a_new_editing_submission_but_not_ask() {
     facts.waiting_job_id = Some("waiting".into());
     assert_eq!(compose(&facts).send_unavailable, None);
     assert_eq!(compose(&facts).waiting_job_id.as_deref(), Some("waiting"));
-    // Ask is never queued, so it ignores the pending change.
+    // Chat runs nothing, so it ignores the pending change.
     facts.waiting_job_id = None;
-    facts.preferences.mode = Ask;
+    facts.preferences.to = Chat;
     assert_eq!(compose(&facts).send_unavailable, None);
 }
 
 #[test]
 fn the_mode_change_reason_wins_over_a_provider_reason() {
-    let mut facts = facts(Agent, ParallelSessions);
+    let mut facts = facts(OwnAgent, ParallelSessions);
     facts.selected_mode = SingleWorker;
     facts.provider = Provider::NotConfigured;
     assert_eq!(
@@ -153,20 +163,18 @@ fn the_mode_change_reason_wins_over_a_provider_reason() {
     );
 }
 
-/// SPEC-016 D22, DD-13a: while the discussion's turn runs, an Ask or Agent message is its
+/// SPEC-016 D22, DD-13a: while the discussion's turn runs, a message to your agent is its
 /// follow-up in every editing mode, so no new admission is judged now.
 #[test]
 fn a_message_for_a_turn_in_progress_is_a_follow_up_in_every_mode() {
     for (mode, effective, selected) in [
-        (Ask, ParallelSessions, ParallelSessions),
-        (Agent, ParallelSessions, ParallelSessions),
-        (Agent, SequentialSessions, SequentialSessions),
-        (Agent, SingleWorker, SingleWorker),
-        (Ask, SingleWorker, SingleWorker),
+        (OwnAgent, ParallelSessions, ParallelSessions),
+        (OwnAgent, SequentialSessions, SequentialSessions),
+        (OwnAgent, SingleWorker, SingleWorker),
         // Even a pending change to Single worker: the message waits for the turn.
-        (Agent, ParallelSessions, SingleWorker),
+        (OwnAgent, ParallelSessions, SingleWorker),
     ] {
-        let mut facts = facts(mode, effective);
+        let mut facts = facts(mode.clone(), effective);
         facts.selected_mode = selected;
         facts.turn_run_id = Some("run".into());
         facts.provider = Provider::NotConfigured;
@@ -197,7 +205,7 @@ fn an_unresolvable_saved_executable_is_a_provider_reason_not_an_error() {
         "the saved selection is kept as saved"
     );
     let detail = unresolved.expect("the reason is kept");
-    let mut facts = facts(Ask, ParallelSessions);
+    let mut facts = facts(OwnAgent, ParallelSessions);
     facts.provider = Provider::Configured {
         configuration: judged,
         readiness: vec![(ProviderKind::Codex, Readiness::Unavailable(detail.clone()))],
@@ -227,7 +235,7 @@ fn an_unresolvable_saved_executable_is_a_provider_reason_not_an_error() {
 #[test]
 fn provider_reasons_follow_the_native_order() {
     let reason = |provider, saved_selection| {
-        let mut facts = facts(Ask, ParallelSessions);
+        let mut facts = facts(OwnAgent, ParallelSessions);
         facts.provider = provider;
         facts.preferences.model = saved_selection;
         compose(&facts).send_unavailable
@@ -281,7 +289,7 @@ fn provider_reasons_follow_the_native_order() {
 
 #[test]
 fn an_empty_default_model_is_reported_before_the_model_list_is_consulted() {
-    let mut facts = facts(Ask, ParallelSessions);
+    let mut facts = facts(OwnAgent, ParallelSessions);
     let mut empty = configuration();
     empty.model.model_id = String::new();
     facts.provider = Provider::Configured {
@@ -300,7 +308,7 @@ fn an_empty_default_model_is_reported_before_the_model_list_is_consulted() {
 #[test]
 fn the_selection_prefers_the_saved_choice_then_the_worker_override_for_worker_submissions() {
     let selection = |facts: &ComposerFacts| compose(facts).selection.unwrap();
-    let mut facts = facts(Agent, SingleWorker);
+    let mut facts = facts(OwnAgent, SingleWorker);
     facts.worker_override = Some((ModelRef::codex("worker-model"), "xhigh".into()));
     // A worker submission with no saved choice uses the worker override.
     assert_eq!(
@@ -314,17 +322,7 @@ fn the_selection_prefers_the_saved_choice_then_the_worker_override_for_worker_su
     // The discussion's explicit choice wins over the override.
     facts.preferences.model = saved("saved-model", "low");
     assert_eq!(selection(&facts).model, ModelRef::codex("saved-model"));
-    // Ask joins the same worker and uses its override too.
     facts.preferences.model = None;
-    facts.preferences.mode = Ask;
-    assert_eq!(
-        selection(&facts),
-        ComposerSelection {
-            model: crate::agent::ModelRef::codex("worker-model"),
-            reasoning_effort: "xhigh".into()
-        }
-    );
-    facts.preferences.mode = Agent;
     facts.effective_mode = SequentialSessions;
     facts.selected_mode = SequentialSessions;
     assert_eq!(selection(&facts).model, ModelRef::codex("default-model"));
@@ -332,7 +330,7 @@ fn the_selection_prefers_the_saved_choice_then_the_worker_override_for_worker_su
 
 #[test]
 fn without_a_provider_there_is_no_selection() {
-    let mut facts = facts(Ask, ParallelSessions);
+    let mut facts = facts(OwnAgent, ParallelSessions);
     facts.provider = Provider::NotConfigured;
     assert_eq!(compose(&facts).selection, None);
 }
@@ -350,19 +348,19 @@ fn composer_state_reads_the_provider_from_settings_and_the_discovery_cache_only(
     let app = fixture.app();
     let conversation = &fixture.conversation_id;
 
-    // A comment: nothing about the provider matters. (The fixture's discussion started with the
-    // unshared default, Ask.)
-    set_composer_preferences(&fixture, r#"{"mode":"comment","model":null}"#);
+    // Chat: nothing about the provider matters. (The fixture's discussion started with the
+    // unshared default, your agent.)
+    set_composer_preferences(&fixture, r#"{"to":{"kind":"chat"},"model":null}"#);
     let state = app.composer_state(conversation).unwrap();
-    assert_eq!(state.mode, Comment);
+    assert_eq!(state.to, Chat);
     assert_eq!(state.send_unavailable, None);
     assert_eq!(state.editing_action, EditingAction::Agent);
     assert!(!state.next_submission_queued);
     assert_eq!(state.waiting_job_id, None);
 
-    set_composer_preferences(&fixture, r#"{"mode":"ask","model":null}"#);
+    set_composer_preferences(&fixture, r#"{"to":{"kind":"own_agent"},"model":null}"#);
     let state = app.composer_state(conversation).unwrap();
-    assert_eq!(state.mode, Ask);
+    assert_eq!(state.to, OwnAgent);
     assert_eq!(
         state.send_unavailable,
         Some(SendUnavailableReason::ProviderNotConfigured)
@@ -427,7 +425,7 @@ fn composer_state_reads_the_provider_from_settings_and_the_discovery_cache_only(
 
     set_composer_preferences(
         &fixture,
-        r#"{"mode":"ask","model":{"model":{"provider":"Codex","model_id":"retired"},"reasoning_effort":"high"}}"#,
+        r#"{"to":{"kind":"own_agent"},"model":{"model":{"provider":"Codex","model_id":"retired"},"reasoning_effort":"high"}}"#,
     );
     assert_eq!(
         app.composer_state(conversation).unwrap().send_unavailable,
@@ -437,7 +435,7 @@ fn composer_state_reads_the_provider_from_settings_and_the_discovery_cache_only(
     );
     set_composer_preferences(
         &fixture,
-        r#"{"mode":"ask","model":{"model":{"provider":"Codex","model_id":"other"},"reasoning_effort":"high"}}"#,
+        r#"{"to":{"kind":"own_agent"},"model":{"model":{"provider":"Codex","model_id":"other"},"reasoning_effort":"high"}}"#,
     );
     assert_eq!(
         app.composer_state(conversation).unwrap().send_unavailable,
@@ -473,7 +471,7 @@ fn composer_state_reads_the_provider_from_settings_and_the_discovery_cache_only(
         .unwrap();
     set_composer_preferences(
         &fixture,
-        r#"{"mode":"ask","model":{"model":{"provider":"Codex","model_id":"project-only"},"reasoning_effort":"high"}}"#,
+        r#"{"to":{"kind":"own_agent"},"model":{"model":{"provider":"Codex","model_id":"project-only"},"reasoning_effort":"high"}}"#,
     );
     assert_eq!(
         app.composer_state(conversation).unwrap().send_unavailable,
@@ -488,9 +486,9 @@ fn composer_state_names_the_worker_action_and_queues_agent_submissions() {
     let activity = app.editing_activity(&fixture.specification_id).unwrap();
     app.select_editing_mode(&fixture.specification_id, SingleWorker, activity.revision)
         .unwrap();
-    set_composer_preferences(&fixture, r#"{"mode":"agent","model":null}"#);
+    set_composer_preferences(&fixture, r#"{"to":{"kind":"own_agent"},"model":null}"#);
     let state = app.composer_state(&fixture.conversation_id).unwrap();
-    assert_eq!(state.mode, Agent);
+    assert_eq!(state.to, OwnAgent);
     assert_eq!(state.editing_action, EditingAction::SubmitWork);
     assert!(state.next_submission_queued);
     assert_eq!(state.waiting_job_id, None);
@@ -508,13 +506,16 @@ fn composer_state_for_an_unposted_chat_applies_the_same_rules_before_the_first_p
     )
     .unwrap();
 
-    // A new chat of an unshared specification asks the agent (SPEC-018 REQ-114.4); as a comment
+    // A new chat of an unshared specification goes to your agent (SPEC-020 D3); as Chat
     // nothing about the provider matters.
-    assert_eq!(app.composer_state_for_draft(&draft_id).unwrap().mode, Ask);
+    assert_eq!(
+        app.composer_state_for_draft(&draft_id).unwrap().to,
+        OwnAgent
+    );
     app.save_composer_preferences(&draft_id, ComposerPreferences::default())
         .unwrap();
     let state = app.composer_state_for_draft(&draft_id).unwrap();
-    assert_eq!(state.mode, Comment);
+    assert_eq!(state.to, Chat);
     assert_eq!(state.send_unavailable, None);
     assert_eq!(state.waiting_job_id, None);
 
@@ -524,15 +525,14 @@ fn composer_state_for_an_unposted_chat_applies_the_same_rules_before_the_first_p
     app.save_composer_preferences(
         &draft_id,
         ComposerPreferences {
-            mode: Agent,
+            to: OwnAgent,
             model: None,
             automatically_apply_edits: None,
-            request_action: None,
         },
     )
     .unwrap();
     let state = app.composer_state_for_draft(&draft_id).unwrap();
-    assert_eq!(state.mode, Agent);
+    assert_eq!(state.to, OwnAgent);
     assert_eq!(state.editing_action, EditingAction::SubmitWork);
     assert!(state.next_submission_queued);
     assert_eq!(state.waiting_job_id, None);
@@ -552,7 +552,7 @@ fn composer_state_for_an_unposted_chat_applies_the_same_rules_before_the_first_p
 fn a_reply_draft_answers_as_its_discussion() {
     let fixture = ProposalFixture::new();
     let app = fixture.app();
-    set_composer_preferences(&fixture, r#"{"mode":"ask","model":null}"#);
+    set_composer_preferences(&fixture, r#"{"to":{"kind":"chat"},"model":null}"#);
     let draft_id = uuid::Uuid::new_v4().to_string();
     app.start_reply_draft(&fixture.conversation_id, &draft_id)
         .unwrap();
@@ -560,4 +560,15 @@ fn a_reply_draft_answers_as_its_discussion() {
         app.composer_state_for_draft(&draft_id).unwrap(),
         app.composer_state(&fixture.conversation_id).unwrap()
     );
+}
+
+/// REQ-128.3: a stored recipient that cannot be read is an error, never read as some default.
+#[test]
+fn an_unreadable_stored_recipient_is_an_error_not_a_default() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    set_composer_preferences(&fixture, r#"{"to":{"kind":"anyone"},"model":null}"#);
+    assert!(app.composer_state(&fixture.conversation_id).is_err());
+    set_composer_preferences(&fixture, r#"{"model":null}"#);
+    assert!(app.composer_state(&fixture.conversation_id).is_err());
 }

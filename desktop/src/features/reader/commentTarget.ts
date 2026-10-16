@@ -5,10 +5,13 @@
  * reads it into types. The selection is the same span/offset selection any rendered selection has,
  * so `resolve_rendered_selection` turns it into exact source without a separate anchor path.
  */
-import type { DiscussionComposerMode, RenderedSelection } from "../../generated/bindings";
+import type { ComposerRecipient, RenderedSelection } from "../../generated/bindings";
 
-/** The pointer modes: C, A and E. Edit is the composer's Agent mode. */
-export type PointerMode = "comment" | "ask" | "edit";
+/**
+ * The pointer modes (SPEC-020 D3): C opens the composer to Chat (`comment`), A to your agent
+ * (`ask`). The names are the renderer protocol's.
+ */
+export type PointerMode = "comment" | "ask";
 
 /** What a target is: a word, a dragged or keyed selection, the smallest element, or a whole diagram. */
 export type CommentTargetKind = "word" | "selection" | "element" | "diagram";
@@ -31,26 +34,33 @@ export interface CommentTarget {
   rect: TargetRect | null;
 }
 
-/** The reader's text selection outside pointer mode, for the bar that offers Comment, Ask and Edit. */
+/** The reader's text selection outside pointer mode, for the bar that offers Chat and Your agent. */
 export interface SelectedPassage {
   selection: RenderedSelection;
   rect: TargetRect | null;
 }
 
-/** The pointer modes with the key that chooses each and the name it carries in controls and tooltips. */
-export const pointerModeChoices: ReadonlyArray<{ mode: PointerMode; key: string; label: string }> = [
-  { mode: "comment", key: "C", label: "Comment" },
-  { mode: "ask", key: "A", label: "Ask" },
-  { mode: "edit", key: "E", label: "Edit" },
+/**
+ * The pointer modes with the key that chooses each, the name it carries in controls and what it
+ * does, for tooltips.
+ */
+export const pointerModeChoices: ReadonlyArray<{
+  mode: PointerMode;
+  key: string;
+  label: string;
+  action: string;
+}> = [
+  { mode: "comment", key: "C", label: "Chat", action: "Discuss with the people here" },
+  { mode: "ask", key: "A", label: "Your agent", action: "Ask your agent" },
 ];
 const targetKinds: readonly CommentTargetKind[] = ["word", "selection", "element", "diagram"];
 
-/** The composer mode a pointer mode opens: Edit asks the agent to change the specification. */
-export function composerModeOf(mode: PointerMode): DiscussionComposerMode {
-  return mode === "edit" ? "agent" : mode;
+/** Who the composer a pointer mode opens sends to. */
+export function recipientOf(mode: PointerMode): ComposerRecipient {
+  return mode === "comment" ? { kind: "chat" } : { kind: "own_agent" };
 }
 
-/** The pointer mode a key chooses (C, A or E, either case), or `null` for any other key. */
+/** The pointer mode a key chooses (C or A, either case), or `null` for any other key. */
 export function pointerModeOfKey(key: string): PointerMode | null {
   return pointerModeChoices.find((choice) => choice.key.toLowerCase() === key.toLowerCase())?.mode ?? null;
 }

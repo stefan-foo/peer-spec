@@ -11,9 +11,11 @@ import {
   SegmentedControl,
 } from "../../components";
 import type { ProposalPresentation, ProposalStatus } from "../../generated/bindings";
+import { passageId } from "./inlineReviewModel";
 import { entryLabel, reviewEntries } from "./reviewEntries";
 import { decodeCurrentFile, fileCount, isDecided, proposalStateLabel } from "./reviewModel";
 import { DecisionButtons } from "./DecisionButtons";
+import { useReviewNavigation } from "./ReviewNavigation";
 import type { DiscussionReview, ReviewView } from "./reviewStore";
 import { SuggestionNotices } from "./SuggestionCard";
 import { SuggestionFile } from "./SuggestionFile";
@@ -21,6 +23,12 @@ import { SuggestionFailure, SuggestionUnavailable } from "./SuggestionStatus";
 
 /** What the content area shows; the source a decision sends never depends on it. */
 type Display = "changes" | "before" | "after" | "current";
+
+/**
+ * The segment that leaves the dialog for the document, where the pending change is marked while it
+ * is reviewed (SPEC-020 D8). It is not a view of the dialog, so it is never the selection.
+ */
+const inDocumentSegment = "document" as const;
 
 const statusIcons: Readonly<Record<ProposalStatus, IconName>> = {
   Pending: "unavailable",
@@ -88,6 +96,7 @@ export function FullReviewDialog({
             review={review}
             busy={busy}
             acceptUnavailable={view.acceptUnavailable.get(proposalId) ?? null}
+            onClose={onClose}
           />
         )}
         {failure !== null && <SuggestionFailure message={failure} review={review} />}
@@ -117,12 +126,15 @@ function ReviewContent({
   review,
   busy,
   acceptUnavailable,
+  onClose,
 }: {
   presentation: ProposalPresentation;
   review: DiscussionReview;
   busy: boolean;
   acceptUnavailable: string | null;
+  onClose: () => void;
 }): ReactElement {
+  const navigation = useReviewNavigation();
   const { detail } = presentation;
   const { summary } = detail;
   const entries = reviewEntries(detail);
@@ -142,8 +154,27 @@ function ReviewContent({
   const file = entry?.file;
   const currentFile = detail.current_files.find((candidate) => candidate.relative_path === current.path);
   // A side the file lacks (an added file's before, a deleted file's after) has no view.
-  const segments: { value: Display; label: string }[] = [
+  const placed = isDecided(presentation)
+    ? []
+    : presentation.files.flatMap((candidate) => {
+        const passage = "Placed" in candidate.placement ? candidate.placement.Placed.passages[0] : undefined;
+        return passage === undefined ? [] : [{ path: candidate.relative_path, blockId: passage.block_id }];
+      });
+  const target = placed.find((candidate) => candidate.path === current.path) ?? placed[0];
+  const showInDocument =
+    navigation?.canOpenDocument === true && target !== undefined
+      ? () => {
+          navigation.show(
+            summary.specification_id,
+            target.path,
+            passageId(summary.proposal_id, target.path, target.blockId),
+          );
+          onClose();
+        }
+      : null;
+  const segments: { value: Display | typeof inDocumentSegment; label: string }[] = [
     { value: "changes", label: "Changes" },
+    ...(showInDocument === null ? [] : [{ value: inDocumentSegment, label: "In document" }]),
     ...(file?.before_source == null ? [] : [{ value: "before" as const, label: "Before" }]),
     ...(file?.after_source == null ? [] : [{ value: "after" as const, label: "After" }]),
     ...(currentFile === undefined ? [] : [{ value: "current" as const, label: "Current" }]),
@@ -183,7 +214,8 @@ function ReviewContent({
           segments={segments}
           value={display}
           onChange={(value) => {
-            setSelection({ ...current, display: value });
+            if (value === inDocumentSegment) showInDocument?.();
+            else setSelection({ ...current, display: value });
           }}
         />
         <IconButton

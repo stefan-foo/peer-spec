@@ -44,6 +44,20 @@ Evidence for each task goes in `evidence/`. Do not edit frozen specifications. D
   `wire::tests::skills_and_composer_choices_cross_the_boundary` (pre-existing on main). Not validated: multi-turn
   caching and token effect, Claude Code provider, macOS.
 
+- **T3 and T5 — done 2026-10-16 (one commit; shared generated bindings).** T3: one To chip (`ComposerRecipient`
+  chat | own_agent | person_agent, stored in `ComposerPreferences.to`, typed error for a missing or old value),
+  defaults (private → Your agent; shared → Chat, or Your agent when it started as an Ask), D10 fallback with a short
+  notice, "Switch to Chat" offer (SCN-393), `/ask` (answer only), `/chat`, `/agent`, `@agent`, Alt+1, Play, C and A
+  pointer keys (E removed from renderer protocol), placeholders, key hints only while the empty field is focused,
+  "Instructions sent" as a button on the run line opening a panel. T5: change card with every file and "+n −m",
+  diffs expanding below and scrolling, applied cards fold once someone wrote after them, "In document" in review,
+  held tier (`review/held.rs`: deletes/renames, design documents, ≥ a quarter of a document's lines and ≥ 10 lines),
+  recorded in a new `held_proposals` table (schema 33, transactional upgrade; older builds refuse the store).
+  Validation: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- conversations:: agent:: wire:: review::
+  renderer_protocol held presentation scheduling revert` (644 passed; Claude provider tests rerun after building
+  fake-claude: 31/31), `-p peer-spec-desktop --lib` (47), desktop typecheck, lint, vitest 463/463. Not yet run:
+  Tauri build and e2e (T7 updates the scenarios that use the old tag bar, Ask/Edit and in-document marks), macOS.
+
 ## Verify before editing — answers
 
 | # | Answer |

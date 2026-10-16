@@ -38,7 +38,7 @@ import {
   type PointerMode,
   type SelectedPassage,
   type TargetRect,
-  composerModeOf,
+  recipientOf,
   pointerModeOfKey,
 } from "./commentTarget";
 import {
@@ -458,8 +458,8 @@ export function DocumentReader({
           shownRevision,
           range,
         );
-        const preferences = { ...draft.composer_preferences, mode: composerModeOf(target.mode) };
-        if (preferences.mode !== draft.composer_preferences.mode) {
+        const preferences = { ...draft.composer_preferences, to: recipientOf(target.mode) };
+        if (preferences.to.kind !== draft.composer_preferences.to.kind) {
           await saveComposerPreferences(draft.id, preferences);
         }
         const anchor = await readDraftAnchor(draft.id);
@@ -564,7 +564,7 @@ export function DocumentReader({
         const prepared = session.prepareDiagramRepair(error, model);
         const {
           projection: preparedProjection,
-          mode: preparedMode,
+          to: preparedTo,
           model: preparedModel,
         } = session.getSnapshot();
         let anchor: DiscussionAnchor | null = null;
@@ -595,7 +595,7 @@ export function DocumentReader({
         if (current.draft.conversation_id !== null) return;
         if (
           current.projection !== preparedProjection ||
-          current.mode !== preparedMode ||
+          current.to !== preparedTo ||
           current.model !== preparedModel ||
           current.posting ||
           current.submissionPending

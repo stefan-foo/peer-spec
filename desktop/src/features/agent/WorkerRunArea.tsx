@@ -32,14 +32,20 @@ export function WorkerRunArea({ runId }: { runId: string }) {
       {stopFailure !== null && <InlineNotice>{stopFailure}</InlineNotice>}
       {run !== null && (
         <>
-          {isActiveStatus(run.status) && (
-            <div className="agent-run-line" data-active role="status">
-              {statusLabel(run.status)}
-            </div>
-          )}
+          {/* The run's line also holds "Instructions sent", which opens below it. */}
+          <RunInput run={run}>
+            {(instructions) =>
+              (isActiveStatus(run.status) || instructions !== null) && (
+                <div className="agent-run-line" data-active={isActiveStatus(run.status) || undefined}>
+                  {isActiveStatus(run.status) && <span role="status">{statusLabel(run.status)}</span>}
+                  <span className="agent-run-spacer" />
+                  {instructions}
+                </div>
+              )
+            }
+          </RunInput>
           <WorkLine run={run} />
           <WorkspaceResult run={run} />
-          <RunInput run={run} />
           {/* While the turn runs the work line carries the interim text as its newest row. */}
           {!isActiveStatus(run.status) && run.provisional_text !== "" && run.status !== "Completed" && (
             <p className="agent-provisional-text">{run.provisional_text}</p>
