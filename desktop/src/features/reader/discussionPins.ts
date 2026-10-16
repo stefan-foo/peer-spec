@@ -1,5 +1,6 @@
 import type { DiscussionSummary } from "../../generated/bindings";
 import { initials } from "../collaboration/collaborationModel";
+import { personColorOf } from "../collaboration/personColor";
 import type { AnchoredSpan, RenderedRange } from "./anchoredSpans";
 
 /** What a pin says about its discussion: the renderer rings and colours it by this. */
@@ -15,6 +16,8 @@ export interface DiscussionPin {
   label: string;
   /** `null` when the starter is not known: the renderer shows a discussion glyph instead. */
   initials: string | null;
+  /** The starter's person colour (0 to 7), set exactly when `initials` is. */
+  color: number | null;
   state: DiscussionPinState;
 }
 
@@ -43,23 +46,29 @@ function starterInitials(summary: DiscussionSummary | null, selfName: string | n
   return selfName === null ? null : initials(selfName);
 }
 
+
 /**
  * The pins of the shown document: one at the end of each anchored passage (`anchoredSpans`). A
  * resolved discussion has no pin. `selfName` is the person's own name while the specification is
- * shared or joined, else `null` (see `starterInitials`).
+ * shared or joined, else `null` (see `starterInitials`). `ownPin` is this device's key pin, which
+ * colours the person's own pins as it colours their messages and avatar (REQ-113.2).
  */
 export function discussionPins(
   discussions: Iterable<PinnedDiscussion>,
   selfName: string | null,
+  ownPin: string | null,
 ): DiscussionPin[] {
   const pins: DiscussionPin[] = [];
   for (const { anchored, summary } of discussions) {
     if (summary?.resolved === true) continue;
+    const pinInitials = starterInitials(summary, selfName);
+    const starter = summary?.starter ?? null;
     pins.push({
       markerID: anchored.id,
       range: anchored.range,
       label: summary?.title ?? "Draft discussion",
-      initials: starterInitials(summary, selfName),
+      initials: pinInitials,
+      color: pinInitials === null || starter === null ? null : personColorOf(starter, ownPin),
       state: pinState(summary),
     });
   }

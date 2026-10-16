@@ -357,8 +357,8 @@ describe("Attached code blocks and shared passages", () => {
     Reflect.set(rendererWindow.peerSpecHost as object, "post", post);
     rendererWindow.peerSpecSetDiscussionPins(
       [
-        { markerID: "first", range, label: "First question", initials: null, state: "open" },
-        { markerID: "second", range, label: "Second question", initials: null, state: "open" },
+        { markerID: "first", range, label: "First question", initials: null, color: null, state: "open" },
+        { markerID: "second", range, label: "Second question", initials: null, color: null, state: "open" },
       ],
       "generation",
     );
@@ -421,6 +421,7 @@ describe("Attached code blocks and shared passages", () => {
           range: { startSpan: 0, startOffset: 4, endSpan: 0, endOffset: 9 },
           label: "Variable",
           initials: null,
+          color: null,
           state: "open",
         },
       ],
@@ -442,8 +443,8 @@ describe("Discussion tether", () => {
     const range = { startSpan: 0, startOffset: 2, endSpan: 0, endOffset: 7 };
     rendererWindow.peerSpecSetDiscussionPins(
       [
-        { markerID: "first", range, label: "First", initials: null, state: "open" },
-        { markerID: "second", range, label: "Second", initials: null, state: "draft" },
+        { markerID: "first", range, label: "First", initials: null, color: null, state: "open" },
+        { markerID: "second", range, label: "Second", initials: null, color: null, state: "draft" },
       ],
       "generation",
     );
@@ -470,7 +471,7 @@ describe("Discussion tether", () => {
 
     // Resolved: no pin holds the open discussion any more, and the report says so.
     rendererWindow.peerSpecSetDiscussionPins(
-      [{ markerID: "first", range, label: "First", initials: null, state: "open" }],
+      [{ markerID: "first", range, label: "First", initials: null, color: null, state: "open" }],
       "generation",
     );
     await vi.waitFor(() => {

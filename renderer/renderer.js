@@ -2025,6 +2025,7 @@
       && typeof pin.label === "string" && pin.label.length <= limits.maximumDiscussionTitleBytes
       && (pin.initials === null || (typeof pin.initials === "string" && pin.initials.length > 0
         && pin.initials.length <= limits.maximumIdentifierBytes))
+      && (pin.color === null || (Number.isInteger(pin.color) && pin.color >= 0 && pin.color <= limits.maximumPersonColor))
       && discussionPinStates.includes(pin.state);
   }
 
@@ -2036,7 +2037,7 @@
     discussionPinsShown = true;
     document.documentElement.classList.add("discussion-pins");
     discussionPins = pins.map(pin => ({ markerID: pin.markerID, range: { ...pin.range }, label: pin.label,
-      initials: pin.initials, state: pin.state }));
+      initials: pin.initials, color: pin.color, state: pin.state }));
     installDiscussionPins();
     return true;
   };
@@ -2211,6 +2212,7 @@
     button.setAttribute("aria-label", label);
     button.title = label;
     const initials = pins[0].initials;
+    if (initials !== null && pins[0].color !== null) button.classList.add("discussion-pin-person", `person-${pins[0].color}`);
     if (initials === null) {
       button.appendChild(discussionMarkerIcon());
     } else {
