@@ -153,13 +153,13 @@ exports, run instructions, invite links and code-version menu entries. Validate 
 `./scripts/test-core.sh -p peer-spec-desktop --lib clipboard` and, from `desktop/`,
 `npx vitest run src/ipc/clipboard.test.ts src/features/reader/ContentSurface.test.ts src/features/agent/RunInput.test.ts src/features/collaboration/CollaborationControls.test.ts`.
 
-While your agent's turn runs, **Cooking… 0:42 ›** sits beside **Agent** on the same name line:
+While your agent's turn runs, **Cooking… 0:42 ›** sits below **Agent**, aligned to the left:
 "Cooking…" shimmers slowly (still with Reduce Motion) and the clock counts up from the first
 reported work step. Click the disclosure (or use Enter or Space) to reveal the reported reasoning,
 tool activity and streamed interim text below it. They start folded and keep your choice as updates
 arrive; active interim text takes no space above the composer. A turn with interim text but no steps
 yet can still be opened, without inventing a start time. When the turn ends its duration joins the
-name line's metadata, **Sonnet 5.5 · Low · 1m 12s ›**; clicking that opens the same steps above the answer.
+name line's metadata on the right, **Sonnet 5.5 · Low · 1m 12s ›**; clicking that opens the same steps above the answer.
 Hovering or focusing an unposted own or peer turn does not treat it as a posted message with a timestamp.
 Another person's answer has no steps. The thread bar lists
 everyone who has written: people connected now first (with a dot), then the others (greyed), then you. A specification that is not shared shows
@@ -266,7 +266,7 @@ An agent's change appears in the discussion as one change card under its answer.
 
 **Folding.** A card that waits for a decision never folds. An accepted change folds to one line (title, state and "+n −m") once someone has written after it; a click opens it again and your choice stays. A rejected change is a one-line record.
 
-**Held changes.** With auto-accept on, three kinds of change are not applied. They wait for a decision, with the reason in the card's header: **Held: deletes a file** (a file is deleted or renamed), **Held: design document** (`design.md` or a file under the specification's `design/` folder) and **Held: large change** (at least a quarter of a document's lines, and at least ten lines, changed, or a comparison too large to tell). The first rule that applies wins. A change from a run that did not use auto-accept is simply pending and says nothing of being held. See [Auto-accept and held changes](agent-and-proposals.md#auto-accept-and-held-changes).
+**Held changes.** With auto-accept on, two kinds of change wait for a decision, with the reason in the card's header: **Held: deletes a file** (a file is deleted or renamed) and **Held: large change** (at least a quarter of a document's lines, and at least ten lines, changed, or a comparison too large to tell). Design edits follow these same rules. Older changes already held as **Held: design document** keep their recorded reason and remain for review. The first rule that applies wins. A change from a run that did not use auto-accept is simply pending and says nothing of being held. See [Auto-accept and held changes](agent-and-proposals.md#auto-accept-and-held-changes).
 
 **In the document.** The document shows nothing of a pending change. **Open in review** opens the review page of the change (Changes, Before, After, Current, and an **In document** button beside them). **In document** opens the first changed file at the change and starts a review: the review bar (with **Done**), the changes in the text and the overview marks appear, and J, K, A and R act on the focused change. **Done**, or deciding the last pending change, ends the review and the document shows nothing of changes again.
 

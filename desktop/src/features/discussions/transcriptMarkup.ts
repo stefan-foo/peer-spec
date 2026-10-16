@@ -82,18 +82,18 @@ function workStepMarkup(step: WorkLineModel["steps"][number]): string {
   );
 }
 
-/** A running turn's name-line disclosure; no clock is invented before a step has begun. */
+/** A running turn's disclosure below its name; no clock is invented before a step has begun. */
 function runningSummary(startedAt: number | null): string {
   const clock =
     startedAt === null
       ? ""
       : ` <time class="discussion-work-clock" datetime="${new Date(startedAt).toISOString()}" aria-hidden="true"></time>`;
-  return `<span class="discussion-message-meta discussion-work-toggle"><span class="discussion-work-label">Cooking…</span>${clock}</span>`;
+  return `<p class="discussion-work-summary"><span class="discussion-work-toggle"><span class="discussion-work-label">Cooking…</span>${clock}</span></p>`;
 }
 
 /**
  * The work of an agent turn: the steps it reported, hidden until the renderer's toggle opens them. While
- * the turn runs the toggle is "Cooking… ‹clock›" beside the agent's name; the clock counts from
+ * the turn runs the toggle is "Cooking… ‹clock›" below the agent's name; the clock counts from
  * the first reported step and the renderer ticks it. Once the turn settled the toggle is the name line's
  * metadata ({@link workMeta}) instead. `runId` names the container, which the renderer remembers open.
  * The status span is the one polite announcement; the ticking clock stays out of it.
@@ -103,9 +103,10 @@ function workMarkup(runId: string, model: WorkLineModel): string {
   const status = model.active
     ? '<span class="visually-hidden" role="status">The agent is cooking</span>'
     : "";
+  const summary = model.active ? runningSummary(model.startedAt) : "";
   const interim =
     model.interim === null ? "" : `<p class="discussion-work-interim">${escapeText(model.interim)}</p>`;
-  return `<div class="discussion-work${model.active ? " is-running" : ""}" id="work-${escapeText(runId)}">${status}<ol class="discussion-work-steps">${model.steps
+  return `<div class="discussion-work${model.active ? " is-running" : ""}" id="work-${escapeText(runId)}">${summary}${status}<ol class="discussion-work-steps">${model.steps
     .map(workStepMarkup)
     .join("")}</ol>${interim}</div>`;
 }
@@ -116,8 +117,8 @@ function workMarkup(runId: string, model: WorkLineModel): string {
  * the toggle of the steps.
  */
 function workMeta(meta: string, model: WorkLineModel): string {
-  if (model.active) return runningSummary(model.startedAt);
-  if (!model.visible) return `<span class="discussion-message-meta">${escapeText(meta)}</span>`;
+  if (model.active || !model.visible)
+    return `<span class="discussion-message-meta">${escapeText(meta)}</span>`;
   const text = model.elapsed === null ? meta : `${meta} · ${model.elapsed}`;
   return `<span class="discussion-message-meta discussion-work-toggle">${escapeText(text)}</span>`;
 }
@@ -260,12 +261,12 @@ function messageMarkup(
 
 /**
  * Your agent's turn that has not answered yet, as the message it will become: the agent's name with the
- * running disclosure beside it. The answer replaces it, and its work keeps the container's id.
+ * running disclosure below it. The answer replaces it, and its work keeps the container's id.
  */
 function workingMarkup(runId: string, work: WorkLineModel): string {
   return (
     `<article class="discussion-message is-agent is-own"><div class="discussion-bubble">` +
-    `<header><strong>${escapeText(agentLabel)}</strong>${runningSummary(work.startedAt)}</header>` +
+    `<header><strong>${escapeText(agentLabel)}</strong></header>` +
     `<div class="discussion-message-body">${workMarkup(runId, work)}</div></div></article>`
   );
 }

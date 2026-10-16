@@ -8,6 +8,7 @@ import { discoverSkills, rankReferences, referenceCandidates } from "../../ipc/c
 import { AgentRunArea } from "../agent/AgentRunArea";
 import { useActivityPresenter } from "../editing/ActivityPresenter";
 import { EditingReceipt } from "../editing/EditingReceipt";
+import { receiptJobOf } from "../editing/editingModel";
 import { RecoveryBlockerList } from "../recovery/RecoveryBlockerList";
 import { ContextMeter } from "../usage/ContextMeter";
 import { useAgentRun } from "../agent/useRunData";
@@ -112,6 +113,21 @@ export function Composer({
   const [pasteFailure, setPasteFailure] = useState<string | null>(null);
   const conversationId = snapshot.draft.conversation_id;
   const editing = useSpecificationEditing(specificationId);
+  const newestReceipt = receiptJobOf(editing.activity, conversationId);
+  // A request that changed nothing has nothing to report or retry.
+  const receiptJob = newestReceipt?.state === "NoChanges" && !newestReceipt.can_retry ? null : newestReceipt;
+  const activityAction =
+    activityPresenter === null || receiptJob === null ? null : (
+      <Button
+        size="small"
+        variant="borderless"
+        onClick={() => {
+          activityPresenter.show(receiptJob.job_id);
+        }}
+      >
+        Show activity
+      </Button>
+    );
   const destination =
     snapshot.to.kind !== "own_agent"
       ? null
@@ -313,7 +329,8 @@ export function Composer({
       />
       {specificationId !== null && (
         <EditingReceipt
-          specificationId={specificationId}
+          editing={editing}
+          job={receiptJob}
           conversationId={conversationId}
           onEditQueued={(instruction) => {
             void session.restoreQueued(instruction).then(() => {
@@ -322,7 +339,13 @@ export function Composer({
           }}
         />
       )}
-      <AgentRunArea session={session} snapshot={snapshot} run={run} readFailure={runReadFailure} />
+      <AgentRunArea
+        session={session}
+        snapshot={snapshot}
+        run={run}
+        readFailure={runReadFailure}
+        activityAction={activityAction}
+      />
       {snapshot.refinementFailure !== null && (
         <InlineNotice
           title="Couldn’t refine the draft"

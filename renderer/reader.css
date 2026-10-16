@@ -230,7 +230,6 @@ body {
 .discussion-work-steps .work-response pre { padding: 8px; margin-block: 2px; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* "Cooking…" shimmers slowly while the turn runs; Reduce Motion keeps it still, and forced colours keep it readable. */
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
-  .discussion-message header .discussion-work-label,
   .discussion-work.is-running .discussion-work-label {
     color: transparent; background: linear-gradient(90deg, color-mix(in srgb, CanvasText 55%, Canvas) 0%, CanvasText 50%, color-mix(in srgb, CanvasText 55%, Canvas) 100%);
     background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; animation: work-shimmer 2.4s linear infinite;
