@@ -24,6 +24,7 @@ import {
   postComment,
   REQUEST_CARD,
   REQUESTS,
+  peerCookingLine,
   requestCard,
   requestStatus,
   resize,
@@ -107,9 +108,9 @@ export async function run(app) {
       await guest.press("Enter");
       await requestCard(host, "decide");
       await clickButton(host, `${REQUEST_CARD}[data-kind="decide"]`, "Approve");
-      await guest.waitUntil("the host's agent to cook", async () =>
-        (await guest.evaluate(`document.querySelector(${JSON.stringify(ACTIVITY)})?.innerText ?? ""`)).includes("Alex's agent is cooking…"),
-      { timeout: 60_000 });
+      const cooking = await peerCookingLine(guest);
+      must(/^Alex's agent · Cooking · \d+:\d{2}$/.test(cooking.text) && cooking.afterMessages, `The cooking line reads ${JSON.stringify(cooking)}; expected "Alex's agent · Cooking · m:ss" after the messages.`);
+      must(!(await guest.evaluate(`document.querySelector(${JSON.stringify(ACTIVITY)})?.innerText ?? ""`)).includes("cooking"), "The cooking agent is repeated under the transcript.");
       const approved = await requestStatus(guest, "Alex approved");
       must(approved.messageText.includes("Summarise the retry policy in one line"), `The approved line belongs to ${JSON.stringify(approved.messageText)}.`);
       await shots(guest, "guest-t9-09-approved-cooking");

@@ -191,9 +191,9 @@ inside the question's own bubble, like a steered message:
   has **Always allow ‹Name›**, which approves this request and lets ‹Name› talk to your agent
   without asking from now on (the per-person setting below).
 - Everyone else reads "Waiting for ‹Owner› to approve". Once approved it reads "‹Owner› approved",
-  with "on ‹branch› @‹commit›" when the owner's checkout differs from yours, while the owner's
-  live line under the transcript says "‹Owner›'s agent is cooking… 12 s" (the owner's own turn
-  time); the line leaves when the answer arrives ("Replying to you"). A declined request reads
+  with "on ‹branch› @‹commit›" when the owner's checkout differs from yours, while the transcript
+  shows "‹Owner›'s agent · Cooking · 0:12" where the answer will appear (the owner's own turn
+  time); that line leaves when the answer arrives ("Replying to you"). A declined request reads
   "‹Owner› declined" ("You declined" for the owner); an approved run that failed or was stopped
   reads "‹Owner›'s agent didn't finish", which the owner's core records with the run and tells the
   others.
