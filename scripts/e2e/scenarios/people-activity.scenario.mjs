@@ -1,6 +1,6 @@
 // SPEC-018 T8 (REQ-117, REQ-119), two apps: while the host's agent cooks in a shared discussion the guest sees
-// "Alex's agent is cooking… N s" counting up and the host sees "Anna is typing…"; neither line
-// overlaps the transcript or the composer or clips a control at 1200 and 1000 px. See people-steps.mjs.
+// "Alex's agent · Cooking · m:ss" counting up in the transcript where the answer will appear, and the host
+// sees "Anna is typing…" under the transcript; neither line overlaps the transcript or the composer or clips a control at 1200 and 1000 px. See people-steps.mjs.
 
 import {
   ACTIVITY,
@@ -10,6 +10,8 @@ import {
   HOST_ANSWER,
   layoutFacts,
   openSharedDiscussion,
+  peerCookingLine,
+  shots,
   transcriptShows,
   withPeopleSession,
 } from "./people-steps.mjs";
@@ -22,15 +24,14 @@ const activityText = (window) => window.evaluate(`document.querySelector(${JSON.
 export async function run(app) {
   await withPeopleSession(app, name, async (session) => {
     const { host, guest, part } = session;
-    await part("T8 the guest sees '‹Name›'s agent is cooking… N s' and the host sees '‹Name› is typing…'", async () => {
+    await part("T8 the guest sees '‹Name›'s agent · Cooking · m:ss' in the transcript and the host sees '‹Name› is typing…'", async () => {
       await openSharedDiscussion(session, { held: true });
-      const cooking = await guest.waitUntil("the cooking line", async () => {
-        const text = await activityText(guest);
-        return /^Alex's agent is cooking… /.test(text) ? text : null;
-      }, { timeout: 60_000 });
-      await guest.screenshot("guest-t8-01-cooking");
-      const seconds = (text) => Number(/cooking… (\d+) s/.exec(text)?.[1] ?? Number.NaN);
-      await guest.waitUntil("the cooking line to count up", async () => Number.isNaN(seconds(cooking)) || seconds(await activityText(guest)) > seconds(cooking), { timeout: 10_000 });
+      const cooking = await peerCookingLine(guest);
+      if (!/^Alex's agent · Cooking · \d+:\d{2}$/.test(cooking.text) || !cooking.afterMessages) throw new Error(`The cooking line reads ${JSON.stringify(cooking)}.`);
+      if ((await activityText(guest)).includes("ooking")) throw new Error("The cooking agent is repeated under the transcript.");
+      await shots(guest, "guest-t8-01-cooking");
+      const seconds = (text) => { const [, m, s] = /(\d+):(\d{2})$/.exec(text) ?? []; return Number(m) * 60 + Number(s); };
+      await guest.waitUntil("the cooking line to count up", async () => seconds((await peerCookingLine(guest)).text) > seconds(cooking.text), { timeout: 10_000 });
       assertLayout(await layoutFacts(guest), "with the cooking line on the guest");
       // "Anna is typing…" shows on the host for about 5 s after the last keystroke.
       await guest.click(`${COMPOSER} textarea`);
@@ -48,7 +49,7 @@ export async function run(app) {
       session.release(true);
       await transcriptShows(host, HOST_ANSWER, 60_000);
       await transcriptShows(guest, HOST_ANSWER, 60_000);
-      await guest.waitUntil("the cooking line to leave with the answer", async () => !(await activityText(guest)).includes("cooking"), { timeout: 20_000 });
+      await peerCookingLine(guest, false, 20_000);
       await guest.screenshot("guest-t8-03-answer-arrived");
     });
   });

@@ -131,6 +131,31 @@ export const listRows = (window) =>
 export const transcriptText = (window) => window.evaluateInFrame(THREAD_FRAME, "document.body.innerText");
 
 /**
+ * Waits for another person's agent cooking in the transcript (the line where its answer will appear) and
+ * returns { text, afterMessages, box } (`text` as shown, `afterMessages` whether it follows every message);
+ * null text once none shows when `present` is false.
+ */
+export function peerCookingLine(window, present = true, timeout = 60_000) {
+  return window.waitUntil(present ? "another person's agent cooking in the transcript" : "the cooking line to leave", async () => {
+    const line = await window.evaluateInFrame(THREAD_FRAME, `(() => {
+      const work = document.querySelector("[id^='work-peer-']");
+      if (work === null) return null;
+      const article = work.closest("article");
+      const messages = [...document.querySelectorAll("article.discussion-message[id^='message-']")];
+      const rect = work.getBoundingClientRect();
+      return {
+        text: work.querySelector(".discussion-work-toggle").textContent,
+        afterMessages: messages.every((message) => message.compareDocumentPosition(article) & Node.DOCUMENT_POSITION_FOLLOWING),
+        box: { left: rect.left, right: rect.right },
+      };
+    })()`);
+    if (!present) return line === null ? { text: null } : null;
+    // The renderer fills the clock on its first tick.
+    return line !== null && /\d:\d{2}$/.test(line.text) ? line : null;
+  }, { timeout });
+}
+
+/**
  * Waits for the quiet status line inside a request's bubble (SPEC-020 D6) that reads `text`, scrolls its
  * message into view and returns { text, messageText }; everyone but the deciding owner reads where a
  * request stands there instead of on a card.
