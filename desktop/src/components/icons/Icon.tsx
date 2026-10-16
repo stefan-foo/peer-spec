@@ -55,7 +55,8 @@ const glyphs = {
   private: "Lock", // lock, a discussion visible only to you
   agent: "Sparkle", // sparkles
   activity: "ListBullets", // list.bullet.rectangle
-  openExternally: "ArrowSquareOut", // arrow.up.forward.app
+  expand: "ArrowsOutSimple", // arrow.up.left.and.arrow.down.right, the panel grows
+  collapse: "ArrowsInSimple", // arrow.down.right.and.up.left, the panel returns to its size
   zoomOut: "MagnifyingGlassMinus", // minus.magnifyingglass
   zoomIn: "MagnifyingGlassPlus", // plus.magnifyingglass
   outline: "TextIndent", // list.bullet.indent

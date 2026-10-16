@@ -391,7 +391,7 @@ status). Phosphor is closer to SF Symbols:
   and minus for zoom.
 
 Lucide was better only for the ellipsis dots and the upright pin. Phosphor's npm package has had
-no release since 2025-05, so instead of a dependency the geometry of the 51 glyphs in use is copied
+no release since 2025-05, so instead of a dependency the geometry of the 53 glyphs in use is copied
 unmodified into `src/components/icons/phosphor.ts`, with the MIT licence beside it
 (`PHOSPHOR-LICENSE.txt`), and recorded in `supply-chain/approvals.toml`. Nothing is hand-drawn. To
 add a glyph, copy its `regular` and `fill` paths from the package's `dist/defs/<Name>.es.js`.
@@ -554,9 +554,10 @@ Each is a deliberate departure, with its reason:
     unavailable" with the core's reason, Accept all and every block Accept turn disabled with that
     reason as their tooltip, and Reject stays available. Refresh asks the core again. The native app
     only shows "Decision not confirmed".
-46. **Full review's glyph** is `openExternally` (Phosphor ArrowSquareOut) for the native
-    `arrow.up.left.and.arrow.down.right`: the matching Phosphor glyph (ArrowsOut) is not vendored, and
-    glyphs are only copied from the package, never drawn.
+46. **Expand and Collapse glyphs** are Phosphor ArrowsOutSimple and ArrowsInSimple, the nearest to the
+    native `arrow.up.left.and.arrow.down.right` and `arrow.down.right.and.up.left` of the Discussions
+    panel's expand control. They replaced ArrowSquareOut, which says "open elsewhere" and is no
+    longer vendored.
 47. **A recovery confirmation shows what the core found** (T4.2, `RecoveryBlockerViews.swift`). The
     native confirmation only explains the action; the desktop panel also shows the blocker's
     diagnostic under "What Peer Spec found" (which files were installed, moved aside or not
