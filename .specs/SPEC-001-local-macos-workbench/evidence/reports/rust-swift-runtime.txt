@@ -1,9 +1,0 @@
-bridge=ok
-heading=Café 🚀
-spans=heading:0..<13,table:14..<61,code:swift:62..<96,code:mermaid:98..<128
-comparison=stale first_difference_utf8=54 expected_bytes=128 current_bytes=129
-typed_error=emptySource
-sqlite_version=3.53.4
-sqlite_source_id=2026-07-24 19:02:57 bf7c7f30031888f4e796e429ab3978879485813aaca6f641c7b33e4e09459bcc
-storage=journal_mode:wal,synchronous:2,foreign_keys:1,auto_vacuum:2,rolled_back_parent_count:0,reopened_parent_count:1,reopened_child_count:1
-cancellation=swift-task-handler-called-rust-object,rust-future-cancelled

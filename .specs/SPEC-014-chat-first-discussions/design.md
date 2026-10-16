@@ -1,12 +1,10 @@
 # Design — SPEC-014 Chat-first discussions and specification drafting
 
-Status: **Proposed 2026-10-08, not reviewed by the user.** Implementation proceeds on it under D7 (the user authorized work on the proposed defaults P1–P4 while unavailable); every decision below stays revisable when the user reviews. Inputs: [requirements](requirements.md) (D1–D7, P1–P4), [analysis](analysis.md), [discussions direction](../../desktop/design/discussions-direction.md), [experience direction](../../desktop/design/experience-direction-2026-10-08.md) (in progress, not decided), [SPEC-007](../SPEC-007-core-foundations/design.md) and [SPEC-008](../SPEC-008-tauri-desktop/design.md) (both frozen background), the project [engineering rules](../../AGENTS.md). Architecture decision: [ADR-001](adrs/ADR-001-discussion-owner-and-creation-proposals.md). Work is planned in the [tasks](tasks.md).
+Status: **Implemented (2026-10-16 check against the code); kept as the record of the delivered design.** Inputs: [requirements](requirements.md), [discussions direction](../../desktop/design/discussions-direction.md), [SPEC-007](../SPEC-007-core-foundations/design.md) and [SPEC-008](../SPEC-008-tauri-desktop/design.md) (both frozen background), the project [engineering rules](../../AGENTS.md). Architecture decision: [ADR-001](adrs/ADR-001-discussion-owner-and-creation-proposals.md). Work is in the [tasks](tasks.md). Schema numbers 14 to 16 below are historical: the store has since moved on (see `SCHEMA_VERSION` in `crates/peer-spec-core/src/storage.rs`). The layout parts of this design (full-content-area Discussions view, rail) were replaced by SPEC-015's Discussions panel.
 
-Code facts were re-read on `feature/SPEC-004-tauri-desktop` at `214de31` (plus the uncommitted `waiting_discussions` work of the Home worker). Paths are relative to `crates/peer-spec-core/src/` unless they start with `crates/`, `desktop/` or `macOS/`.
+Code facts were read on `feature/SPEC-004-tauri-desktop` at `214de31`. Paths are relative to `crates/peer-spec-core/src/` unless they start with `crates/`, `desktop/` or `macOS/`.
 
-**User decisions of 2026-10-08 after D7 (recorded as D8 and D9 in the requirements by the coordinator):** (D8) Home has no destination pop-ups and no start composer for now: Home is the "Waiting for you" strip, New specification…, the Home row with its count and reopening the last specification per window (REQ-076.2). A specification discussion is started only inside a selected specification. REQ-076.3 and 076.4 are deferred, and project discussions have **no interface entry point yet**: their core design below stands, they are ordered after the inbox and the durable bell, and their entry point waits for a user decision (gate G2 in the tasks). (D9) Specification discussions take the whole content area when shown: a full-width discussions view (list and thread) replacing the reader, not a pane beside the reader and not a margin.
 
-**UI shape pending the experience direction.** Sections marked so describe only what the interface must be able to do. The core contracts (§3–§8) do not depend on any layout choice.
 
 ## 0. Decisions
 
@@ -16,7 +14,7 @@ Code facts were re-read on `feature/SPEC-004-tauri-desktop` at `214de31` (plus t
 | DD-02 | Schema 14 (task T4) rebuilds `conversations`, `drafts` and `agent_reservations` with nullable owner columns, following SQLite's table-rebuild procedure inside the existing single upgrade transaction. Schema 15 (task T6) adds the creation-proposal records. A release store at 13 upgrades through 14 and 15 in **one** immediate transaction (`storage::upgrade` runs all pending steps before `user_version` is set), which is how REQ-083.1 is met. | §3.2, §6.6 |
 | DD-03 | Evidence is never rewritten. Run snapshots, captures, proposals and creation proposals keep the owner they were made under. Only the live ownership columns (`conversations`, the discussion's `drafts`) change, once, when a discussion moves (§8). | §3.4, §8 |
 | DD-04 | Project runs start in the repository root (Git root above the project folder, else the project folder) with that as working directory, under the unchanged containment policy, and require a trusted, open project. The capture copies no source: it freezes the project, its identity, its configured roots and the discussion. | §4 |
-| DD-05 | Agent mode in a project discussion keeps the action intent `RequestEdit`; the owner selects the output contract. Specification runs keep today's contract byte for byte; project `RequestEdit` runs use the **creation** form. `AgentActionIntent` gains no variant (no FFI or Swift change). Until T6 lands, Agent mode in a project discussion is refused with a typed error. | §4.5, §6.1 |
+| DD-05 | Agent mode in a project discussion keeps the action intent `RequestEdit`; the owner selects the output contract. Specification runs keep today's contract byte for byte; project `RequestEdit` runs use the **creation** form. `AgentActionIntent` gains no variant. | §4.5, §6.1 |
 | DD-06 | Creation proposals live in their own table `creation_proposals`, not in `proposals`. Edit proposals keep `specification_id NOT NULL`, their digest encoding and every reader of them; creation proposals have their own digest domain (`creation-proposal-group`, `digest-v2`), their own status set (Pending, Created, Rejected, Superseded) and are applied through the creation journal, never through `source_operations`. | §6 |
 | DD-07 | A discussion holds at most one Pending creation proposal (partial unique index). A new creation proposal in a discussion that has one must name it as predecessor; publication marks the predecessor Superseded in the same transaction. Only Pending proposals can be created or rejected. | §6.4 |
 | DD-08 | A creation proposal carries a single-line title. Create specification sets it as the manual title, exactly as Add specification does today; the user may change the folder name in review, not the title (REQ-080.5). | §6.1, §7 |
@@ -26,29 +24,16 @@ Code facts were re-read on `feature/SPEC-004-tauri-desktop` at `214de31` (plus t
 | DD-12 | The discussion moves into the created specification inside `creation::register`'s transaction: catalog row, manual title, settle steps, proposal → Created, conversation and its drafts → owner Specification. While a creation of a proposal is `preparing`, runs in its discussion, Reject, new revisions and deletion of the discussion are refused, so recovery can always complete the move. Create specification is refused while the discussion has an active run. | §8 |
 | DD-13 | The inbox (T1) is one indexed query over `conversations` with the existing derived subqueries; there is no maintained summary table. Project discussions join it through `projects` (T4). The "Ready for review" rule gains Pending creation proposals, owned by the creation-proposal module. | §5 |
 | DD-14 | The bell is a core read of the same state (P4): Needs input and Ready for review, then open discussions with an unread agent reply (unread and the newest message is an agent's). A bulk `mark_discussions_read` with observed versions implements Mark replies read. No notification table. | §5.3 |
-| DD-15 | Change notices identify the owner: the generalized group notice of T1 carries a `DiscussionOwner`; creation-proposal changes get `ChangeKind::CreationProposalChanged`. The FFI mirrors new notice variants and the Swift app ignores them (as it does `FollowUpsChanged`). | §5.2, §6.7 |
-| DD-16 | FFI compatibility (REQ-083.2): records the Swift app can receive for project-owned data after a move become optional (`AgentRun.specification_id`, `ShutdownRun.specification_id`); records Swift only obtains through specification-scoped calls keep `specification_id: String` and convert with `TryFrom`, refusing a project-owned value with a typed failure. Swift source changes are limited to compile fixes and are verified in a Mac session. | §9.3 |
+| DD-15 | Change notices identify the owner: the generalized group notice of T1 carries a `DiscussionOwner`; creation-proposal changes get `ChangeKind::CreationProposalChanged`. | §5.2, §6.7 |
 | DD-17 | Message citations in project discussions resolve against the repository root; a cited file inside a registered specification of the same project resolves to that specification. The renderer protocol does not change (citations carry only path and line). | §4.6 |
 | DD-18 | Skill discovery for a project uses the repository root as discovery working directory (project and personal skills). It stays a direct Codex call; moving discovery behind the provider seam belongs to SPEC-010. | §4.4 |
-| DD-19 | Interface state stays in the interface: the last specification per window (REQ-076.2) is kept with the window state under the data directory (SPEC-008 D25). When a start composer returns (REQ-076.4, deferred by D8), its draft identity per destination is kept the same way; the draft text is a durable core draft once it has content, so a lost mapping never loses text. | §10 |
-| DD-20 | REQ-082 (new files in an existing specification) is a later, separately authorized increment (T11, Q5 open). Its outline is in §11; nothing in T3–T8 depends on it. | §11 |
-| DD-21 | Order (D8): the durable bell for specification discussions (T3) follows the inbox (T1) directly; project discussions (T4 core) come after it. Every project-discussion core increment is testable through core and host tests without an interface entry point; interface tasks for project discussions and creation review (T5, T8) wait for the user's entry-point decision (gate G2). | tasks |
-
-Rejected alternatives (one line each):
-
-- A third scope value `project` in `DiscussionScope`: changes an enum both bindings switch on exhaustively (Swift has ten such switches) for no information the owner columns do not already carry.
-- A hidden placeholder specification per project to hold project discussions: hides missing data behind a fake record; runs would capture a folder that does not exist.
-- A separate `project_conversations` table: duplicates messages, drafts, read state, deletion and every list rule.
-- Creation proposals in `proposals` with a nullable specification: rebuilds the table, changes `ProposalSummary.specification_id` for every edit-proposal consumer in both apps, and mixes two application paths behind one status set.
-- Flattened untagged `owner` enum on the DTOs: no precedent for `serde(flatten)` with specta in this repository and every TypeScript consumer would need narrowing anyway; the two-column DTO mirrors the store.
-- A maintained inbox summary table updated by triggers: duplicates derived state (attention is "never stored", `summaries.rs`) for a size the query handles (§5.4).
-- Editing an already shipped upgrade step to add creation tables later: stores already at 14 would never receive them.
+| DD-19 | Interface state stays in the interface: the last specification per window (REQ-076.2) is kept with the window state under the data directory (SPEC-008 D25). The start composer's draft identity per destination is kept the same way; the draft text is a durable core draft once it has content, so a lost mapping never loses text. | §10 |
 
 ## 1. Overview
 
 ```mermaid
 flowchart LR
-  H[Entry point: pending user decision, D8] -- post with project only --> PD[Project discussion]
+  H[Home start composer or project page] -- post with project only --> PD[Project discussion]
   PD -- Comment / Ask --> R1[Run from repository root]
   PD -- Agent --> R2[Run with creation contract]
   R2 --> CP[(creation_proposals: Pending)]
@@ -62,7 +47,7 @@ flowchart LR
   IN --> B[Bell / Home strip]
 ```
 
-Increments, in order (tasks.md): T1 inbox groups (in progress), T2.1 Home (in progress), T2.2 the full-width specification discussions view, T3 durable bell, T4 project discussions core (schema 14, posting, Comment and Ask from the repository root, inbox extension), T5 project discussions in the interface (waits for G2), T6 creation proposals, T7 Create specification and the move, T8 creation review in the interface (waits for G2), T9 macOS compatibility session, T10 documentation and evidence; T11 (REQ-082) later.
+Increments, in order (tasks.md): T1 inbox groups, T2.1 Home, T3 durable bell, T4 project discussions core, T5 project discussions in the interface, T6 creation proposals, T7 Create specification and the move, T8 creation review in the interface.
 
 ## 2. What stays unchanged
 
@@ -396,55 +381,19 @@ Each new DTO derives `Serialize` and `specta::Type` under the feature; inputs de
 
 ### 9.2 Tauri host
 
-Commands forward to the core on the lane the FFI uses (`crates/peer-spec-desktop/src/commands/discussions.rs`, `composer.rs`, `review.rs`, `specifications.rs`); each new name is added to `commands/names.rs`, `capabilities/main.json` and `lib.rs`, and the bindings are regenerated with `PEER_SPEC_UPDATE_DESKTOP_BINDINGS=1 cargo test -p peer-spec-desktop bindings`. Changed commands take `owner` instead of `specification_id` (compatibility with older Tauri builds is not a concern, D7).
+Commands forward to the core on the core's lanes (`crates/peer-spec-desktop/src/commands/discussions.rs`, `composer.rs`, `review.rs`, `specifications.rs`); each new name is added to `commands/names.rs`, `capabilities/main.json` and `lib.rs`, and the bindings are regenerated with `PEER_SPEC_UPDATE_DESKTOP_BINDINGS=1 cargo test -p peer-spec-desktop bindings`. Changed commands take `owner` instead of `specification_id` (compatibility with older Tauri builds is not a concern, D7).
 
-### 9.3 FFI and Swift (REQ-083.2, SCN-282)
+## 10. Interface
 
-- `AgentRun.specification_id` and `ShutdownRun.specification_id` become `Option<String>` (a moved discussion shows its earlier project runs). The one Swift comparison (`ConversationWorkspace.swift:109`) compiles with optional promotion; any other compile error is fixed minimally.
-- `Conversation`, `Draft`, `DiscussionSummary`, `ShutdownDraft`: `specification_id: String` kept; `From` becomes `TryFrom`, refusing a project-owned value with the failure of `WorkbenchError::Unavailable("Project discussions are available in the desktop app.")`. FFI functions keep their specification signatures and wrap `DiscussionOwner::Specification`.
-- New `ChangeKind` variants are mirrored; Swift ignores them. Creation proposals are not exposed through the FFI; Swift does not show creation cards in a moved discussion's transcript (accepted until native adoption, D4).
-- `mac-session.md` of SPEC-008 is not edited (frozen); T9 lists the Swift checks in this specification's evidence.
+- **Home:** the "Waiting for you" strip from the inbox, the start composer with a project selector, New specification…, the Home row with its count (`bell().attention_count`, REQ-078.1) and the last specification per window reopened at launch (REQ-076.2, DD-19). A project row selects the project page (Home scoped to the project).
+- **Specification discussions:** shown in SPEC-015's Discussions panel; a new specification discussion is started there, only with a specification selected. The core serves it with `discussion_summaries` (both scopes, groups from T1).
+- **Agent status:** reads `bell()` and offers Mark replies read.
+- **Project discussions:** the project discussion thread, inbox rows showing where they live; Agent mode is offered in them.
+- **Creation review:** the proposal card in the thread; a review that shows every proposed file rendered and as source, the destination plan (resolved path, parents to create, conflict), an editable folder field re-previewed by the core, Create specification and Reject; after creation select the specification and open `requirements.md` (§8).
 
-## 10. Interface (UI shape pending the experience direction)
-
-Only capabilities are fixed here; layout follows the experience direction once decided.
-
-- **Home (T2.1, in progress; D8):** the "Waiting for you" strip from the inbox, New specification…, the Home row with its count (`bell().attention_count`, REQ-078.1) and the last specification per window reopened at launch (REQ-076.2, DD-19). No destination pop-ups and no start composer (REQ-076.3 and 076.4 deferred).
-- **Specification discussions (T2.2, D9):** shown as a full-width discussions view (list and thread) that replaces the reader while open; a new specification discussion is started there, only with a specification selected. Block discussions keep their in-document card. The core already serves this (`discussion_summaries` with both scopes, groups from T1).
-- **Bell (T3):** reads `bell()` and offers Mark replies read; whether it stays a bell or becomes the experience direction's single agent-status item is a layout choice.
-- **Project discussions (T5, waits for gate G2):** an entry point that creates a project discussion (none exists after D8), the project discussion thread (full width, like specification discussions under D9), inbox rows showing where they live; Agent mode hidden until T6 is in.
-- **Creation review (T8, waits for G2):** the proposal card in the thread; a review that shows every proposed file rendered and as source, the destination plan (resolved path, parents to create, conflict), an editable folder field re-previewed by the core, Create specification and Reject; after creation select the specification and open `requirements.md` (§8).
-
-## 11. Later increment: new files in an existing specification (REQ-082, T11, not authorized)
-
-Outline only, for Q5. The edit contract gains a `new_file` form (`relative_path`, `staged_file` or `source`) beside edits; `prepare_publication` accepts paths absent from the capture inventory under the same path, kind and size rules as §6.2; `Replacement` gains an absent base (`before_digest: None`) with a matching `digest-v2` encoding change (new `digest_version`); `source_changes::apply` installs absent targets by stage plus `rename_no_replace` with new journal rows, and recovery treats an installed new file like an installed replacement whose original is absent (Revert removes it only when its identity matches). Schema: `proposals.digest_version` check widened. Nothing in T3–T8 depends on it.
-
-## 12. Answers to the analysis questions (analysis §4)
-
-1. **Ownership:** nullable `specification_id` plus `project_id` with an exactly-one check, scope unchanged (DD-01); drafts and reservations follow; edit proposals unchanged, creation proposals separate (DD-06).
-2. **Move without rewriting evidence:** only `conversations` and the discussion's `drafts` change owner, in the registration transaction (DD-03, DD-12, §8).
-3. **Capture for project runs:** project, identity, configured roots and the pending creation proposal's files; no repository bytes (§4.3). Destination checks combine captured roots with a live preview.
-4. **Staging:** the run's `scratch/proposals/` staged files (existing `read_staged`) or inline source; existing limits, 2 MiB per file, 4 MiB per proposal, at most 2,000 files (§6.2).
-5. **Multi-file journal:** one `StageIntent`/`Staged` per file, `FolderIntent`/`FolderCreated` per subfolder, `Verified` before publish, manifest in the operation row (DD-10, DD-11, §7).
-6. **Inbox performance:** one indexed query with derived subqueries; measured, no summary table (DD-13, §5.4).
-7. **Skill discovery behind the provider seam:** not now; SPEC-010 (DD-18).
-
-## 13. Compatibility, migration and rollout
+## 11. Compatibility, migration and rollout
 
 - Schema 14 (T4) and 15 (T6) are transactional upgrades preserving every row; a release store at 13 upgrades through both in one transaction (DD-02). Older builds, Tauri and native, refuse an upgraded store as newer, unmodified (`StoreGeneration::Newer`).
-- The native macOS app built from the same core opens the upgraded store and shows specification and block discussions as before (DD-16, SCN-282). It must be rebuilt with the core; a native build from before schema 14 refuses the store. Verified in a Mac session (T9).
 - Codex is the only provider with the creation contract until SPEC-010 (REQ-083.3).
 - Project discussions and creation proposals stay local (REQ-079.7); nothing is exposed to SPEC-009 sharing.
 - Feature docs: `docs/features/discussions.md` (project discussions, inbox, bell), `agent-and-proposals.md` (project runs, creation proposals), `projects-and-catalog.md` (Create specification from a proposal, its recovery), each with its focused validation command.
-
-## 14. Risks
-
-| Risk | Mitigation |
-|---|---|
-| The table rebuild breaks triggers, foreign keys or ordinals of the most central tables | §3.2 procedure; upgrade test over a populated store with every dependent trigger exercised; `foreign_key_check` and `quick_check` before commit; rollback leaves schema 13. |
-| `Option` owner fields spread `require_specification()` calls through scheduling and review | Compile-guided; typed refusal instead of defaults; tests that a project run never reaches an editing queue. |
-| Multi-file recovery misclassifies a user's file in the stage as the creation's | Identity and digest per file from the journal; anything unjournaled fails to Discard, which keeps it. |
-| Agents produce long specifications that are rejected whole | Revisions in the same discussion (DD-07); per-file acceptance stays out of scope (D3). |
-| T1 lands a notice or row shape that does not fit owners | T4 adapts T1's shape (§5.2); T1's author is told the owner requirement. |
-| Swift compile breaks on FFI changes, unverifiable on Windows | Minimal FFI changes (DD-16); T9 Mac session; reported as not run until then. |
-| UI direction changes after core work | Core contracts are layout-independent; UI tasks are thin and marked pending. |

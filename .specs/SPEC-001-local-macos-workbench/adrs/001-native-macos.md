@@ -1,6 +1,6 @@
 # ADR-001 — Native macOS first
 
-Status: **Proposed, 2026-09-12.** User selected this direction and authorized v1 implementation on 2026-09-12. The decision remains Proposed until implementation is confirmed.
+Status: **Accepted 2026-09-12; applies to the macOS app only, which is no longer maintained (2026-10-16).** The Tauri desktop app ([SPEC-008 ADR-001](../../SPEC-008-tauri-desktop/adrs/001-tauri-shell-in-process-core.md)) is now the primary interface and supersedes the "native-only" direction for new work.
 
 The first release is a local specification workbench. The user wants native appearance and behavior, idiomatic modular code with type-level documentation, and reviewable delivery increments. Windows and LAN collaboration are later releases. There is no existing application code in this project to preserve.
 

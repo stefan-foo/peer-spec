@@ -1,8 +1,6 @@
 # SPEC-020 — One conversation model for people and agents
 
-Status: **Draft, 2026-10-16.** Decisions D1–D8 and the answers under "Recorded with the user" come from the
-user's review of the proposal packages on 2026-10-15/16. Open questions Q1–Q3 keep their proposed default until
-answered. Implementation is authorized only for what the user's prompt names. Tasks: [tasks.md](tasks.md). Design
+Status: **In progress (2026-10-16): T1–T5 and T7 are implemented and merged to main (branch `feature/SPEC-020-agent-conversation-model`); T6 is not started.** Remaining: D7 (merge at apply time, conflict card, retiring or reducing the Agent mode setting), which needs the user's approval of Q1; SCN-394 (request card on screen) and SCN-395 were not covered by e2e, and the D10 notice on open and the "Didn't finish" outcome have unit tests only. Decisions D1–D6, D8 and D10–D13 come from the user's review on 2026-10-15/16. Tasks: [tasks.md](tasks.md). Design
 notes: [design.md](design.md). Visual proposal (open in a browser; read "Package 1, One composer" and its panels
 1a to 1i): [design/proposal.html](design/proposal.html). It is the reference for look and density; this
 document wins where they differ (the page still shows packages 2 and 3, which are not chosen).
@@ -50,6 +48,7 @@ Frozen specifications are not edited; this one wins where it conflicts.
 | D10 | (2026-10-16) To stays "‹Person›'s agent" across navigation and restart (stored with the composer preferences). When the discussion opens and that agent is unavailable (owner offline, not brought in), To switches to Your agent and a short notice by the composer says why; this refines REQ-128.5 for the opening case. |
 | D11 | (2026-10-16) An agent answer carries whom it replies to, shared with collaborators, so "Replying to ‹name›" is right for every agent. Compatibility with older builds is not a goal: stored and shared formats may change without serving older builds (migrations may later be consolidated). |
 | D12 | (2026-10-16) Settings holds only what people will change or want to see: no read-only "What agents are told" section. The exact text an agent received is visible in that run's details ("Instructions sent"); this narrows REQ-132.3 to the run's details. |
+| D9 | (Built in T5; thresholds from Q2.) Review is held even with auto-accept on when a large share of a document changed, a file is deleted or renamed, or a design document is touched (thresholds: Q2). |
 | D13 | (2026-10-16) The app is treated as having no existing users: no compatibility work for saved data or older builds. Saved prompt templates get no "previous default" detection; T1 decision 4 is withdrawn. |
 
 ### Proposed (needs the user)
@@ -57,15 +56,14 @@ Frozen specifications are not edited; this one wins where it conflicts.
 | ID | Decision |
 |---|---|
 | D7 | Every agent run works on a private copy. Asks stay parallel. When a run ends with changes, they are merged with the current version: different places apply as one change that says "also changed by ‹Name›'s agent"; an overlap applies nothing and shows a conflict card (Rerun on latest, Open review, Discard). Never partial. |
-| D9 | Review is held even with auto-accept on when a large share of a document changed, a file is deleted or renamed, or a design document is touched (thresholds: Q2). |
 
-### Open questions (proposed defaults apply until answered)
+### Open question
 
-| ID | Question | Proposed default |
+| ID | Question | Status |
 |---|---|---|
-| Q1 | D7 changes documented collaboration behaviour and a core contract. Approve it? | Not approved. Until answered, keep today's staleness refusal and Agent mode; do T1–T5 only. |
-| Q2 | What holds a change for review (D9)? | A quarter of a document's lines, any delete or rename, any design document. Test over the last 50 applied changes. |
-| Q3 | Messages of people you have not allowed: does your agent read them? | No. It reads your messages and those of people allowed to ask it. |
+| Q1 | D7 changes documented collaboration behaviour and a core contract. Approve it? | **Open.** Not approved: today's staleness refusal and Agent mode stay; T6 is not started. |
+
+Q2 (held thresholds: a quarter of a document's lines and at least 10 lines, any delete or rename, any design document) and Q3 (your agent reads your messages and those of people allowed to ask it) took their proposed defaults and are built.
 
 ## Terms
 
@@ -107,37 +105,26 @@ Frozen specifications are not edited; this one wins where it conflicts.
 1. Cards SHALL follow D8. Collapsing SHALL apply to applied changes only. The document SHALL NOT mark a pending
    change outside the review page.
 
-### REQ-132: Agent instructions and default prompts (revision by the strongest available model)
+### REQ-132: Agent instructions and default prompts
 
-The instructions the application gives agents, which the user can neither see nor edit, SHALL be audited and
-revised in two steps, the first reviewed by the user before the second starts.
+Delivered (T1, T2). The instructions the application gives agents were audited and revised with these aims, which
+stay as the acceptance criteria for future changes:
 
-1. **Audit.** Produce `evidence/instructions-audit.md` listing every application-supplied instruction and prompt:
-   location, who sees or edits it (hidden, visible, editable), when it applies, its size in tokens. At least:
-   `DEVELOPER_INSTRUCTIONS` in `agent/continuity.rs`; `additional_context` and the action lines in
-   `agent/capture.rs`; the default `AgentPromptTemplates` in `agent/prompts.rs`; `agent/review_comments.rs`;
-   `agent/refinement.rs`; `agent/steering.rs`; project and creation prompts; the Claude provider's system prompt
-   (`providers/claude/invocation.rs`) and the Codex thread/turn start (`providers/codex/thread.rs`, `boundary.rs`).
-2. **Proposal.** Propose revised text with these aims, each judged against the audit:
-   - Agents are freer: keep only what safety, the sandbox and the output contract need as rules; state everything
-     else as facts about the environment, not steps to follow. No instruction fixes Answer versus Edit.
-   - Agents understand their environment: what the specification and private copy are, how changes are proposed,
-     reviewed and applied (including auto-accept and merging), who is in the discussion, who wrote this message
-     and to whom it was addressed, that answers are visible to all, what the user's repository instructions
-     already say, and what is denied.
-   - Efficient: short, no repeated per-turn text, a stable prefix that caches, references instead of pasted
-     content where the agent can read the file, and a measured token count before and after.
-   - Default templates for comments, ask, edit-request and steer are rewritten for one composer: the message,
-     anchor or selection context and `/ask`, with no wording that presumes a mode. Users' saved templates are
-     never changed or reset silently (versioned file, typed errors).
-3. **Visibility.** The full effective text the agent receives SHALL be viewable read-only by the user (Settings and
-   the run's details). Whether part of it should become user-editable is for the proposal to recommend; it is not built here.
-4. **Containment.** The sandbox facts (readable and writable locations, no network, untrusted input) SHALL be
-   preserved in meaning. Changing `DEVELOPER_INSTRUCTIONS` changes a context's continuity boundary (SPEC-016
-   REQ-105.6): the proposal SHALL say how existing contexts continue, and a policy-version change needs the user.
-5. **Evidence.** Replay at least 30 recorded or written messages (questions, instructions, ambiguous ones, a
-   "restructure the spec" request) against old and new text and report: answer versus change decisions, wrong
-   edits, token counts. Real provider calls are a deliberate choice and need the user's go-ahead.
+1. Agents are freer: only what safety, the sandbox and the output contract need is a rule; everything else is stated
+   as a fact about the environment. No instruction fixes Answer versus Edit.
+2. Agents understand their environment: what the specification and private copy are, how changes are proposed,
+   reviewed and applied (including auto-accept), who is in the discussion, who wrote this message and to whom it was
+   addressed, that answers are visible to all, what the repository instructions already say, and what is denied.
+3. Efficient: short, a stable prefix that caches, no repeated per-turn text, references instead of pasted content.
+4. Default templates for comments, ask, edit-request and steer are written for one composer: the message, anchor or
+   selection context and `/ask`, with no wording that presumes a mode. Users' saved templates are never changed or
+   reset silently (D13: no previous-default detection).
+5. The exact text an agent received is visible read-only in that run's details ("Instructions sent", D12).
+6. The sandbox facts are preserved in meaning. Changing `DEVELOPER_INSTRUCTIONS` changes a context's continuity
+   boundary (SPEC-016 REQ-105.6): a Codex context asks once to start fresh; a policy-version change needs the user.
+7. Evidence: the replay of 42 messages against old and new text is in
+   [evidence/instructions-replay.md](evidence/instructions-replay.md) (correct decisions 22 of 42 to 40 of 42, wrong
+   edits 21 to 0). Real provider calls remain a deliberate choice.
 
 ## Scenarios
 
@@ -149,4 +136,4 @@ revised in two steps, the first reviewed by the user before the second starts.
 | SCN-395 | (D7, if approved) Two agents change different parts: one change, "also changed by". Overlap: nothing applied, conflict card for both. |
 | SCN-396 | An empty field with Your agent shows Play; pressing it makes the agent respond to Anna's latest message. |
 | SCN-397 | A 20-line applied change followed by chat collapses to one line; a held change stays open. |
-| SCN-398 | The audit and proposal exist, the effective instructions are visible read-only, tokens per turn are lower and no containment fact is lost. |
+| SCN-398 | The effective instructions are visible read-only in the run's details, tokens per turn are lower and no containment fact is lost. |

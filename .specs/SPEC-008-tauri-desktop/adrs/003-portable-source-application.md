@@ -1,6 +1,6 @@
 # ADR-003 — Portable identities and Windows source application
 
-Status: **Proposed, 2026-10-04; revised the same day after the [independent review](../../REVIEW-SPEC-004-SPEC-006.md) (REV-12, REV-22).** Depends on increment-0 proofs P3 (Linux identity) and P4 (Windows application steps). The journaled step protocol, recovery classification, creation journals and digest encoding moved to [SPEC-007 design §4](../../SPEC-007-core-foundations/design.md#4-recoverable-operations-req-049). **Approved by the user on 2026-10-05** with the design. Amendment (DR-12): the POSIX-semantics flag is not relied on to bypass editors' handles; a sharing violation is retried within a bound and then settles as the typed conflict. Windows identity comes from the opened handle (`FileIdInfo`, DR-14), and the Linux filesystem UUID fallback must equal the ioctl value where both exist (DR-28).
+Status: **Approved 2026-10-05; the Windows application steps and `windows-v1` identity are implemented, `linux-v1` is not (2026-10-16 review).** Depends on the proofs P3 (Linux identity) and P4 (Windows application steps), both still open. The journaled step protocol, recovery classification, creation journals and digest encoding live in [SPEC-007 design §4](../../SPEC-007-core-foundations/design.md#4-recoverable-operations-req-049). Amendment (DR-12): Windows renames use POSIX semantics with a bounded retry on sharing violations.
 
 ## Context
 

@@ -1,27 +1,28 @@
 # SPEC-007 — Core foundations
 
-Status: **Approved for implementation, 2026-10-05.** Proposed 2026-10-04. The user approved the design and authorized all six increments on 2026-10-05, accepting the safest interpretations recorded for Q1–Q5. Created from the [independent review of SPEC-004 and SPEC-006](../REVIEW-SPEC-004-SPEC-006.md) at the user's request. It is sequenced **before** [SPEC-004](../SPEC-004-tauri-desktop/requirements.md). No new dependency is authorized by this document.
+Status (2026-10-16): **Implemented in the core on `main`; two items open.** The shared core now has the baseline store with version gate and Start fresh, exclusive data-directory ownership, execution lanes, operations and cancellation, the change feed, journaled recovery, digest v2, `submit_and_act`, shutdown preparation, the moved domain rules, and the shared renderer with its generated protocol. It was integrated and checked on macOS on 2026-10-06 ([evidence](evidence/README.md)). Open: T2.10 (REQ-050.9 budgets never measured, still proposed targets) and T6.3 / REQ-071.4 (parity ledger baseline not recorded). Since then the store has moved beyond schema 11 through later transactional upgrades (`storage.rs` `UPGRADES`), and the native macOS app and `peer-spec-ffi` are no longer maintained, so native-adoption clauses describe 2026-10-06 only. Approved by the user on 2026-10-05 (all six increments).
 
-**Revised 2026-10-05 for upstream editing coordination.** Upstream commits `ec906b1`–`a8f2823` on `origin/codex/v1` implemented per-specification editing modes, a durable editing queue, worker delegation and conflict policies ([SPEC-004-agent-editing-coordination](../SPEC-002-agent-editing-coordination/requirements.md)), and moved the shipped store to schema 10. The baseline, change feed, submission and shutdown requirements below now account for that behavior. Upstream also uses the IDs SPEC-004, SPEC-005 and SPEC-006 for other specifications; see [Open questions](#open-questions-after-upstream-changes-2026-10-05). In this document, "SPEC-004" and "SPEC-006" without a folder name mean the local Tauri and Claude Code specifications.
+**Numbering.** This text was written before the 2026-10-05 renumbering: its "SPEC-004" is [SPEC-008](../SPEC-008-tauri-desktop/requirements.md) (Tauri desktop), "SPEC-005" (LAN) is SPEC-009, "SPEC-006" (Claude Code) is SPEC-010, the upstream "SPEC-004-agent-editing-coordination" is [SPEC-002](../SPEC-002-agent-editing-coordination/requirements.md), and the upstream macOS interface alignment and session-context specifications are SPEC-011 and SPEC-012. Requirement and scenario IDs are unchanged.
+
+**Revised 2026-10-05 for upstream editing coordination.** Upstream commits `ec906b1`–`a8f2823` on `origin/codex/v1` implemented per-specification editing modes, a durable editing queue, worker delegation and conflict policies ([SPEC-002-agent-editing-coordination](../SPEC-002-agent-editing-coordination/requirements.md)), and moved the shipped store to schema 10. The baseline, change feed, submission and shutdown requirements below now account for that behavior. Upstream also uses the IDs SPEC-004, SPEC-005 and SPEC-006 for other specifications; see [Open questions](#open-questions-after-upstream-changes-2026-10-05). In this document, "SPEC-004" and "SPEC-006" without a folder name mean the local Tauri and Claude Code specifications.
 
 ## Outcome and scope
 
 The shared Rust core is safe for concurrent use by more than one interface, recovers from every known failure state with a user-reachable action, owns the domain rules that the native app duplicates today, and serves the document renderer from one shared source. Every change is delivered and validated on macOS with the native app adopting it in the same increment, so the shipped application benefits immediately and SPEC-004 starts from a stable core.
 
-The requirements below were part of SPEC-004 until 2026-10-04. They keep their IDs and clause numbers; new clauses are appended. Their text is revised where the review found contradictions, missing budgets or unsound steps. Delivery of these guarantees on Windows and Linux stays in SPEC-004 ([REQ-073](../SPEC-004-tauri-desktop/requirements.md#req-073-deliver-spec-007-guarantees-on-every-target)).
+The requirements below were part of SPEC-004 until 2026-10-04. They keep their IDs and clause numbers; new clauses are appended. Their text is revised where the review found contradictions, missing budgets or unsound steps. Delivery of these guarantees on Windows and Linux stays in SPEC-004 ([REQ-073](../SPEC-008-tauri-desktop/requirements.md#req-073-deliver-spec-007-guarantees-on-every-target)).
 
 ## Relationship to existing specifications
 
 | Document | Relationship |
 |---|---|
 | [SPEC-001](../SPEC-001-local-macos-workbench/requirements.md) | Behavioral baseline. Implemented behavior must not regress; the parity ledger (REQ-071) records it. |
-| [SPEC-004](../SPEC-004-tauri-desktop/requirements.md) | Depends on this specification. SPEC-004 keeps portability, containment, Git, the Tauri app, distribution and the dependency gate. |
-| [SPEC-006](../SPEC-006-claude-code-provider/requirements.md) | Uses the provider-neutral turn lifecycle, change feed and parity ledger defined here. |
-| [SPEC-004 analysis](../SPEC-004-tauri-desktop/analysis.md) | The findings register. Findings whose disposition names REQ-047, 049, 050, 051, 052 or 054 are delivered here. |
-| [Review](../REVIEW-SPEC-004-SPEC-006.md) | Source of REV-8, 9, 10, 11, 12, 15, 24, 25, 32 and the flow-trace defects (analysis F-series) assigned here. |
-| [SPEC-004-agent-editing-coordination](../SPEC-002-agent-editing-coordination/requirements.md) (upstream) | Implemented behavior that this specification preserves: editing modes (Parallel sessions, Sequential sessions, Single worker), the durable per-specification queue, worker context, conflict policies, reconciliation turns and the Activity inspector. Its scheduling, input, context and settlement rules already live in Rust (its ADR-001); the baseline store, change feed and submission command below carry them unchanged. |
-| [SPEC-005-macos-interface-alignment](../SPEC-005-macos-interface-alignment/requirements.md) (upstream) | Native-only presentation changes with no core change. Its behaviors become parity-ledger rows when delivered. |
-| [SPEC-006-session-context-provider-usage](../SPEC-006-session-context-provider-usage/requirements.md) (upstream) | Proposed context-usage, compaction and limits feature. If it is implemented before the baseline, its maintenance records join the baseline schema and its updates join the change feed. |
+| [SPEC-004](../SPEC-008-tauri-desktop/requirements.md) | Depends on this specification. SPEC-004 keeps portability, containment, Git, the Tauri app, distribution and the dependency gate. |
+| [SPEC-006](../SPEC-010-claude-code-provider/requirements.md) | Uses the provider-neutral turn lifecycle, change feed and parity ledger defined here. |
+| 2026-10-04 independent review | Source of REV-8, 9, 10, 11, 12, 15, 24, 25, 32 and the flow-trace defects assigned here. The review documents were removed on 2026-10-16; the findings live in this specification. |
+| [SPEC-002-agent-editing-coordination](../SPEC-002-agent-editing-coordination/requirements.md) (upstream) | Implemented behavior that this specification preserves: editing modes (Parallel sessions, Sequential sessions, Single worker), the durable per-specification queue, worker context, conflict policies, reconciliation turns and the Activity inspector. Its scheduling, input, context and settlement rules already live in Rust (its ADR-001); the baseline store, change feed and submission command below carry them unchanged. |
+| [SPEC-011-macos-interface-alignment](../SPEC-011-macos-interface-alignment/requirements.md) (proposed, not started) | Native-only presentation changes with no core change. Its behaviors become parity-ledger rows when delivered. |
+| [SPEC-012-session-context-provider-usage](../SPEC-012-session-context-provider-usage/requirements.md) (upstream) | Proposed context-usage, compaction and limits feature. If it is implemented before the baseline, its maintenance records join the baseline schema and its updates join the change feed. |
 
 ## Decisions recorded with the user — 2026-10-04
 
@@ -52,7 +53,7 @@ The user deferred these technical choices. They are the safest local defaults an
 | Editing job | A durable, ordered editing request in a specification's queue, with its own state and version. |
 | Queue dispatcher | The core worker that starts the next eligible editing job of one specification while holding that specification's lease. |
 | Change notice | A typed, sequence-numbered message published by the core after a commit. |
-| Parity ledger | The cross-specification record at [`.specs/PARITY-LEDGER.md`](../PARITY-LEDGER.md) mapping each implemented native-app behavior to evidence. |
+| Parity ledger | A cross-specification record mapping each implemented native-app behavior to evidence. Not recorded; the file was removed on 2026-10-16. |
 | Mac session | A scheduled period with a Mac in which native-app work and macOS checks are done. |
 
 ## Requirements
@@ -175,16 +176,6 @@ Scenarios marked *moved* were defined in SPEC-004 and keep their IDs. Text revis
 | SCN-247 | 051.5 | A data directory created by an upstream build with schema 10 that holds queued editing jobs (*added 2026-10-05*) | The baseline core starts | It refuses the store unmodified and offers Start fresh; nothing is upgraded, dispatched or deleted. |
 | SCN-248 | 054.5 | A specification queue has one running and two queued editing jobs (*added 2026-10-05*) | The user quits | The app lists the running and queued work and asks first. After confirmation the queue is paused, not cancelled, and after restart it stays paused until the user resumes it. |
 | SCN-249 | 054.7 | A mode change from Parallel sessions to Single worker is pending because a run is still active (*added 2026-10-05*) | The user starts editing in a new chat | The submission is refused with a typed "mode change pending" reason and the draft is kept. |
-
-## Open questions after upstream changes, 2026-10-05
-
-| ID | Question | Safest interpretation used until answered |
-|---|---|---|
-| Q1 | Upstream uses SPEC-004, SPEC-005 and SPEC-006 for editing coordination, macOS interface alignment and session context. The local SPEC-004 (Tauri) and SPEC-006 (Claude Code) clash with them, and the planned LAN specification was called SPEC-005. Which side is renumbered? | Nothing is renamed. Upstream specifications are cited with their folder names. |
-| Q2 | Does F2 (no backward compatibility) still hold now that schema 10 stores contain editing queues and worker contexts? | F2 stands. The baseline takes schema number 11 and refuses schemas 7–10 with Start fresh. |
-| Q3 | Upstream continued the Electron plan (`.specs/electron-windows-linux/`, task E1A-01 authorized, baseline capture scripts), which was deleted locally on 2026-10-04 and superseded by SPEC-004 D1. Are the upstream Electron files retired when the branches are merged? | The local deletion stands. Upstream's Electron parity worklist is treated as input to the parity ledger only. |
-| Q4 | SPEC-004 D3 calls the native app maintenance-only, but upstream keeps adding native features. Does D3 stand, and is there a cut-off for native feature work? | Native features delivered before the parity baseline are baseline rows; later ones are added under SPEC-004 REQ-046.5. |
-| Q5 | Do Sequential sessions, Single worker (Fresh, Compact) and reconciliation turns belong in the first Claude Code delivery (SPEC-006 E4)? | Yes, as SPEC-006 REQ-067.8–11, with Compact unavailable until its proof passes. |
 
 ## Out of scope
 

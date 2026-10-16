@@ -1,26 +1,12 @@
 # SPEC-001 — Local macOS specification workbench
 
-## Agent coordination extension — authorized 2026-10-03
-
-The user authorized all four delivery increments in `CONFLICT_ANALYSIS.md`: opt-in scheduling, Single worker, conservative automatic integration and bounded overlap reconciliation. Its restart, settlement, attribution, visibility and recovery contracts apply. Parallel sessions remain the default; Ask remains read-only and Comment starts no provider. Each specification owns its mode, ordered queue and worker context independently; different specifications may run concurrently within the shared four-provider capacity.
-
-Queue admission is bounded to 100 unsettled jobs and 8 MiB of retained input per specification, in addition to existing per-request bounds. Waiting jobs consume no provider reservations. Strict ordering includes source settlement and partial review. Activity starts active on application launch and activates eligible retained work; legacy manual/startup/shutdown pauses are cleared, errors require explicit recovery, and uncertain delivery is never replayed. Editing-mode changes activate only on app restart. Approval and conflict policies remain independent and captured at submission. Explicit worker submission never steers a personal Ask run or implicitly resubmits a previously selected comment. Worker context rotates after 20 settled jobs, changed configuration, requested fresh context or the selected inactivity interval. Checkpoints include at most 20 attributable job/source receipts; fresh/compact controls apply to the next explicit submission. One reconciliation turn may replace an overlapping proposal only within its original affected files, with a recorded compatibility or unresolved decision.
-
-Status: **Selected for implementation by the user, 2026-09-12. V1 M0–M5 authorized; verification pending.** This is Peer Spec v1. It supersedes the local portion of the former combined specification. Existing requirement/scenario IDs are retained; [traceability](../../TRACEABILITY.md) assigns later collaboration and portability work.
+Status (2026-10-16): **Implemented in part; the v1 native macOS app is frozen.** Delivered in the Rust core and the native app: projects and discovery, reading, durable inline and global discussions, Codex integration with skills and clarification questions, checked proposals with exact source application and history, and branches and worktrees (REQ-040). Not delivered: direct global iterations with Keep/Undo (REQ-011, REQ-033; SCN-117/118), which [SPEC-016](../SPEC-016-agent-workspace/requirements.md) replaces with agent workspaces, and the native pilot (REQ-038.2). The SwiftUI/AppKit app and `crates/peer-spec-ffi` are no longer maintained; the Tauri desktop app ([SPEC-008](../SPEC-008-tauri-desktop/requirements.md)) is the primary interface, and the discussion model has moved to [SPEC-014](../SPEC-014-chat-first-discussions/requirements.md) and [SPEC-020](../SPEC-020-agent-conversation-model/requirements.md). Per-specification editing coordination is [SPEC-002](../SPEC-002-agent-editing-coordination/requirements.md). Superseded narrative and Swift-only presentation addenda were removed on 2026-10-16; requirement and scenario IDs are unchanged. Selected by the user on 2026-09-12 as Peer Spec v1.
 
 ## Outcome and scope
 
-One person uses a native macOS app to find project specifications, read them, discuss them with their local agent, accept small suggestions and run broader specification iterations with checked rollback. Files are canonical in their project from creation. The local agent may contact its configured model service; **local-only** means no peer sessions, collaboration server, discovery advertisements or hosted cloud application.
+One person uses a native macOS app to find project specifications, read them, discuss them with their local agent, accept small suggestions and review agent proposals with checked source history. Files are canonical in their project from creation. The local agent may contact its configured model service; **local-only** means no peer sessions, collaboration server, discovery advertisements or hosted cloud application.
 
 V1 includes projects/tree search, Markdown/Mermaid reading and messages, anchored discussions, local Chat/Review, Codex model/skill controls, clarification, proposals, direct global iterations, history and recovery. V2 adds shared review and cursors. V3 adds Windows, independently editable offline copies/reconciliation and the external review bridge. General human text coediting, automatic implementation and app-enforced specification phases are outside v1.
-
-### Product workflow clarification — 2026-09-13
-
-The primary review experience is MR-comment-style discussion of the specification. A user opens a discussion at a passage or diagram, asks the local agent a question, continues the conversation in that thread, and reviews any resulting proposed changes before approving them. The document and the discussion remain available together. A source-only selection followed by a separate human-chat screen does not satisfy this workflow.
-
-The same specification also has global discussions for questions and changes that are not tied to one source range. A global discussion can address the whole specification, produce reviewable proposals, and initiate a new whole-specification iteration. Selected or all open inline and global discussions can supply the captured input for that iteration. “Global” means this specification, not all opened projects or an unrestricted agent scope.
-
-These clarifications define required v1 behavior, not a claim that the current implementation provides it. Agent conversations, proposal approval and discussion-driven iterations must be verified as connected user workflows.
 
 ## Terms
 
@@ -134,11 +120,7 @@ These clarifications define required v1 behavior, not a claim that the current i
 
 ### REQ-011: Run an iteration on request
 
-1. The local owner SHALL be able to start an iteration from a broad prompt in a global discussion or from selected/all-open inline and global discussions belonging to the specification. It SHALL use that person's chosen local agent/model and one captured scope.
-2. Later comments SHALL remain outside the capture and visible as newer work. Results SHALL explain actual changes, unanswered questions and partial outcomes.
-3. A global iteration SHALL use direct editing and post-edit review under REQ-033, without requiring every saved change to be an inline proposal.
-4. A global discussion SHALL expose an explicit Run iteration action. Before starting, the app SHALL present the target specification, instruction and selected discussion versions. The user SHALL be able to continue ordinary discussion without granting source writes; a message that merely mentions an iteration SHALL not start one.
-5. The run and its result SHALL remain linked to the originating global discussion, with references to the captured inline/global discussions and their outcomes. The user SHALL be able to continue that global conversation and explicitly request a subsequent iteration against a fresh source/context capture.
+Not delivered and superseded by [SPEC-016](../SPEC-016-agent-workspace/requirements.md): an agent edits in its own workspace and the person reviews the resulting proposal. The text of clauses 1–5 was removed on 2026-10-16.
 
 ### REQ-012: Make agent continuity explicit
 
@@ -256,11 +238,7 @@ These clarifications define required v1 behavior, not a claim that the current i
 
 ### REQ-033: Edit and review local global iterations
 
-1. Run iteration SHALL record its identity, baseline, folder grant/exclusions, context and effective review mode before enabling direct canonical writes. Allowed new/renamed/deleted files inside that scope SHALL need no per-filename prompt.
-2. Verified saved batches SHALL update the local reader/history during the run, visibly Running or Awaiting review. The app SHALL distinguish observed saves from a completed result and shall not infer authorship from watcher timing.
-3. Manual mode SHALL offer exact differences, Keep changes and checked Undo afterward. Stop/failure SHALL retain visible partial files and review; Undo SHALL append an inverse and preserve unrelated work/history.
-4. Initially-off personal Automatic SHALL persist across projects/restarts, apply only to subsequently explicitly started runs and omit the final Keep prompt for known verified terminal results. It SHALL not start runs, accept inline proposals, change phases or bypass unknown-state recovery.
-5. A persistent per-specification source-mutation reservation SHALL span run, manual review and recovery. Reading/messages/Ask/new proposals SHALL continue; acceptance/restores/another iteration SHALL require fresh submission after the reservation ends. Restart SHALL never silently choose Keep or restart the agent.
+Not delivered and superseded by [SPEC-016](../SPEC-016-agent-workspace/requirements.md). Direct canonical writes, Keep/Undo, Automatic mode and the per-specification iteration reservation were never built. The text of clauses 1–5 was removed on 2026-10-16.
 
 ### REQ-035: Discover specifications in a project tree
 
@@ -301,7 +279,7 @@ These clarifications define required v1 behavior, not a claim that the current i
 
 ## Acceptance scenarios
 
-These cases retain their existing IDs; local-only adaptations and deferred extensions are recorded in [traceability](../../TRACEABILITY.md).
+These cases retain their existing IDs.
 
 | ID | Given | When | Then |
 |---|---|---|---|
@@ -375,33 +353,11 @@ These cases retain their existing IDs; local-only adaptations and deferred exten
 | SCN-121 | A project has a watched catalog and retained discussions | The user chooses Remove from Opened Projects, restarts and later re-adds the same verified folder | Its rows/watches stay removed until explicit reopening; re-adding restores the same identity/settings/history without deleting source or duplicating sessions (REQ-028/035). |
 | SCN-122 | A project has unsaved discussion input, an in-flight scan or pending work | The user requests Remove from Opened Projects | Unsaved input is saved or removal is visibly blocked; late scans cannot restore the row, pending work/recovery is preserved, and other projects remain unchanged (REQ-013/015/028/031). |
 
-## Source-attached discussion overlay — 2026-09-14
-
-Opening an inline discussion or draft overlays following content directly below the commented block, aligned to its full width. The card stays attached to the block while the document scrolls; it does not float at a fixed viewport position or move beside/above the source. Offscreen clipping preserves that relationship. Add scroll extent only after the document so the final block's discussion can be reached without moving existing content. The transcript scrolls independently. Use compact controls and a short composer without repeating the visible source excerpt. Close, resolve, delete, message actions and shared drafts remain available. This supersedes the earlier fixed-viewport overlay interpretation; proposal diff placement is unchanged.
-
-### Reader and discussion presentation clarification — 2026-09-14
-
-Background changes SHALL NOT repeatedly reload an open document. Unrelated repository or specification-file events SHALL leave its displayed revision unchanged. A changed open file SHALL show a concise notice with an explicit Reload action. Existing missing-source reconciliation and explicitly accepted proposal refresh remain applicable. Custom discussion headers SHALL use the native macOS close control at the upper left. Comment input SHALL grow with wrapped text through fifteen visible lines before scrolling; short discussion transcripts SHALL occupy their measured content height, with bounded scrolling for longer content.
-
-### Message corrections and provider progress — 2026-09-14
-
-Expose a direct Edit last message action for the latest human comment before agent admission. Once an agent captures a message or responds after it, corrections require a new message; retain existing version history. Rust rejects stale correction attempts against captured messages, including while preparation is pending. Decode schema-wrapped commentary and final-answer text progressively for provisional display; incomplete JSON syntax and proposal contents remain private. Progress never commits an answer or proposal. Existing persisted formats remain unchanged.
-
 ### Authorized session reliability correction (2026-09-15)
 
 Posting a comment SHALL never start or steer an agent. Users SHALL select any posted human comment for Ask agent, Request edit, or explicit Steer agent while a turn is running. Other discussion messages are background, not independent requests for an answer. Steering SHALL target the observed live provider turn and retain exact message/version and delivery status; retries SHALL reconcile the same identity. Completion races SHALL not start a new turn. Model/effort changes and compatible runtime updates SHALL preserve thread identity. Actual message text SHALL be delivered in protocol input, independently of file reads. Required filesystem restrictions SHALL remain enforced across updates.
 
 Agent questions SHALL support blocking and asynchronous modes, concurrent requests, visible option descriptions and explicit answer submission. Async questions SHALL remain answerable while the agent runs. Provider resolution, completion and interruption SHALL disable late RPC responses while preserving drafts. True async message questions SHALL allow explicit answers to be posted after completion without invoking an agent. During a live turn, explicit answers SHALL use correlated steering, with confirmed and uncertain delivery represented separately. Retryable provider errors SHALL not terminate a turn or cause duplicate client submission.
-
-### Adjustable inline discussion width — approved 2026-09-15
-
-The inline discussion card SHALL provide a draggable right edge and keyboard/accessibility width adjustment. The preferred width SHALL remain selected while browsing discussions in the reader, clamp to available reader space and preserve the source anchor and automatic content height.
-
-In an active run, Discuss and Propose changes SHALL deliver the submitted comment as steering to the run captured at submission. Comment SHALL remain save-only. If that run finishes before delivery, the application SHALL report the delivery outcome and SHALL NOT implicitly start another run.
-
-### Compact sender wrapper and mode labels — 2026-09-15
-
-Display the composer modes as Comment, Ask and Agent. Ask retains answer behavior; Agent retains reviewed edit behavior. Place the sender avatar to the left inside the same rounded wrapper as its metadata and message body, eliminating the separate avatar-height header row. Retain font-relative content padding and measured renderer height.
 
 ### Session chat choices and provider defaults — 2026-09-15
 
@@ -430,12 +386,6 @@ Each agent question request SHALL display one question at a time with Previous/N
 
 Question forms SHALL appear only for unanswered live requests in the current active run. Successful submission, provider resolution/timeout, completion, stop, failure or interruption SHALL remove the form from the discussion composer. This also applies to true async message questions and supersedes their earlier post-completion presentation. Retained drafts and posted answer messages SHALL remain stored; a failed submission while the request remains live SHALL keep its form and error available.
 
-### Suggestion continuation and history — approved 2026-09-18
-
-Posting a new human message SHALL reject all outstanding suggestions in that discussion in the same durable transaction and collapse their presentation. Other discussions SHALL remain unaffected. Retried message receipts SHALL NOT reject suggestions published after the original submission. An already prepared source operation SHALL retain recovery authority. Merely editing an unsent draft SHALL NOT reject a suggestion.
-
-Each suggestion SHALL appear after its originating agent answer, or the last message at publication when no answer exists, before later continuation messages. Accepted and rejected suggestions SHALL default to a compact, expandable history row without Accept/Reject actions. Full retained review SHALL remain accessible. Acceptance and message posting SHALL NOT implicitly resolve the discussion.
-
 ### Inline prompt refinement — approved 2026-09-18
 
 The Refine control SHALL be a small native button without a settings shortcut. Settings → Prompt refiner SHALL offer skill selection even when no specification is selected. Optional details SHALL appear on info-icon hover or activation. The prompt MAY include one `{{comment}}` placeholder; the draft SHALL replace it or, when absent, be appended once. Duplicate placeholders SHALL be rejected so the draft is never inserted twice.
@@ -457,9 +407,3 @@ Discussion answers SHALL appear progressively as text arrives for an explicitly 
 7. After merging a reviewed specification into `dev`, the reviewer SHALL be able to open its version in the `dev` worktree and close the original review project. The application SHALL retain the original review's source-bound history and SHALL not silently transfer history or remove the Git worktree from disk.
 8. An explicit **Delete worktree…** action SHALL confirm the exact folder before removing a clean linked worktree. It SHALL retain branches and source-bound discussion history, flush drafts and close affected projects. It SHALL recheck source generation/revision and target identity/HEAD, refuse main/current/locked/missing worktrees, local changes including untracked/ignored files, detached commits without a retaining branch/tag, active agent turns, unsaved corrections and pending source/creation recovery. It SHALL use Git removal without force and SHALL not offer automatic destructive rollback.
 
-
-### Settings consistency — 2026-10-03
-
-1. Independent preferences SHALL save immediately; related model/reasoning choices, worker configurations and prompt edits SHALL apply only through Save. Unsaved worker choices SHALL survive settings-page navigation; failed saves SHALL retain visible input with an actionable error.
-2. Settings dropdowns SHALL share aligned labels, control dimensions and reserved help space; a longer label SHALL NOT alter the dropdown width.
-3. Per-specification execution-mode changes SHALL finish existing queued, running, review and recovery work before applying the selected mode, without restarting the application. New editing submissions SHALL wait while that switch is pending; Comment and personal Ask SHALL remain available. Quit SHALL warn when owned sessions are still working before stopping sessions or closing drafts; Keep working SHALL preserve both. Failed status, persistence or shutdown checks SHALL keep the app open. Activity SHALL start active and activate eligible retained work automatically; only errors requiring intervention SHALL pause it, and no manual Pause control SHALL be offered.

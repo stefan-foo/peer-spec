@@ -1,6 +1,6 @@
 # ADR-001 — Tauri shell with the Rust core in process
 
-Status: **Approved by the user on 2026-10-05** with the design (proposed 2026-10-04). The user selected Tauri 2 during the SPEC-008 interview. **Amended 2026-10-05 (D29):** Tauri 3 (alpha, pinned exactly). Windows and Linux use the embedded Chromium (CEF) runtime; macOS uses the system WebKit runtime.
+Status: **Accepted and implemented on Windows (2026-10-16 review).** The user selected Tauri 2 in the SPEC-008 interview; amended 2026-10-05 (D29): Tauri 3 (alpha, pinned exactly), embedded Chromium (CEF) on Windows and Linux, the system WebKit on macOS.
 
 ## Context
 

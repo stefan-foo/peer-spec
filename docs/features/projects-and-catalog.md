@@ -15,17 +15,17 @@ src/app/fileStripModel.test.ts src/app/appCommands.test.ts`.
 
 ## Command palette and switcher (desktop)
 
-The title bar's search field, or Ctrl+K (Cmd+K on macOS), opens a compact palette with one field. Type to find, ranked best first, a command (its shortcut shown at the right), a specification (with its project) or a discussion of the shown specification; every typed word must match, and letters typed in order also match. Up and Down move through the results, Return runs or opens the highlighted one, Escape closes, and focus goes back to where it was. A command runs only when the control that handles it is on screen, so unavailable ones are not listed; Quit is never listed. The palette reads the catalog and discussion list the app already keeps and starts no scan or agent. The native View menu also lists the palette; the Swift app has no palette. **Ctrl+P** (Cmd+P on macOS) opens the specification switcher from the title bar's breadcrumb: a filter, the project's specifications with their state marks, recent specifications of other projects, and the project's actions. Up or Down on the breadcrumb opens the switcher. In its filter, Down enters the results; Up and Down move between rows and Return opens the focused specification. Escape closes it and restores focus to the breadcrumb. Native menu accelerators also handle these commands while a rendered document has focus. Focused checks from `desktop/`: `npx vitest run src/features/palette src/app/SpecificationSwitcher.test.ts src/app/appCommands.test.ts src/app/appCommandsMacOS.test.ts`; on screen, `node scripts/e2e/run.mjs toolbar`.
+The title bar's search field, or Ctrl+K (Cmd+K on macOS), opens a compact palette with one field. Type to find, ranked best first, a command (its shortcut shown at the right), a specification (with its project) or a discussion of the shown specification; every typed word must match, and letters typed in order also match. Up and Down move through the results, Return runs or opens the highlighted one, Escape closes, and focus goes back to where it was. A command runs only when the control that handles it is on screen, so unavailable ones are not listed; Quit is never listed. The palette reads the catalog and discussion list the app already keeps and starts no scan or agent. **Ctrl+P** (Cmd+P on macOS) opens the specification switcher from the title bar's breadcrumb: a filter, the project's specifications with their state marks, recent specifications of other projects, and the project's actions. Up or Down on the breadcrumb opens the switcher. In its filter, Down enters the results; Up and Down move between rows and Return opens the focused specification. Escape closes it and restores focus to the breadcrumb. Native menu accelerators also handle these commands while a rendered document has focus. Focused checks from `desktop/`: `npx vitest run src/features/palette src/app/SpecificationSwitcher.test.ts src/app/appCommands.test.ts src/app/appCommandsMacOS.test.ts`; on screen, `node scripts/e2e/run.mjs toolbar`.
 
 ## Create specification from a proposal
 
 The core and desktop host can **Create specification** from a reviewed project-discussion
-[creation proposal](agent-and-proposals.md#creation-proposals-spec-014-t6). Preview shows the
+[creation proposal](agent-and-proposals.md#creation-proposals-from-project-discussions-core-and-host). Preview shows the
 destination and missing parents; an edited folder needs a fresh preview. Create installs the
 whole reviewed manifest through a private stage and one exclusive directory rename. An existing
 folder is a conflict naming that folder; its files stay intact and the proposal stays Pending.
 The proposed title becomes the specification's manual title. Add specification uses this same
-journal with its escaped `README.md` as a one-file manifest. Review controls arrive with T8.
+journal with its escaped `README.md` as a one-file manifest.
 
 Each folder and file has intent and completion rows with observed identities; every file is
 reopened and verified before publication. On restart, a published folder is registered; a fully
@@ -41,7 +41,7 @@ real-provider verification is implied by these core checks.
 
 ## Specification discovery and catalog search
 
-V1's sidebar automatically discovers specs under **`.specs` and `specs`** in each added project. Directories are configurable per project. In Specification locations, press **Tab** to complete project-relative folders, including `.specs`, and continue into nested folders. For ambiguous matches, Tab completes the shared prefix; another Tab opens native choices with arrow-key/Return selection and Escape dismissal. Shift-Tab moves focus backward; Save applies the locations. Native search covers **all projects and specifications** without a scope selector, retains parent context and never changes the open document or draft merely because a row is filtered out.
+The navigator automatically discovers specs under **`.specs` and `specs`** in each added project. Directories are configurable per project. In Specification locations, press **Tab** to complete project-relative folders, including `.specs`, and continue into nested folders. For ambiguous matches, Tab completes the shared prefix; another Tab opens choices with arrow-key/Return selection and Escape dismissal. Shift-Tab moves focus backward; Save applies the locations. Catalog search covers **all projects and specifications** without a scope selector, retains parent context and never changes the open document or draft merely because a row is filtered out.
 
 Inventory and discovery skip names that are not valid Unicode (including unpaired Windows surrogates), naming each skipped entry in the existing warnings. In a case-sensitive directory, all names that collide under case folding are skipped and reported; other documents remain readable. Windows short-name (8.3) references are refused with a reason to use the long name. `.DS_Store`, `Thumbs.db` and `desktop.ini` are excluded on every host, including copied trees; these metadata files also allow interrupted creation stages to be recovered safely. Complete agent captures fail if an inventory has warnings. Focused core checks: `./scripts/test-core.sh -p peer-spec-core files::`, `./scripts/test-core.sh -p peer-spec-core catalog::` and `./scripts/test-core.sh -p peer-spec-core creation::` on macOS; Windows uses the MSVC/SQLite test environment documented in `AGENTS.md` with those filters and `platform::`.
 
@@ -51,7 +51,7 @@ Project rows provide Rename and Close Project. Closing preserves source and loca
 
 ## Project trust
 
-Adding a project asks **Do you trust the files in this folder?**. The native macOS app defaults to **Keep untrusted**; choose **Trust project** to grant trust. The Tauri desktop app requires an explicit choice. An untrusted project can be read, rendered and its Git status inspected, but agent runs, prompt refinement, editing jobs and fetch, branch switch and worktree creation are refused with a message naming the project's trust; no provider or Git process starts. The project menu offers **Trust project** and **Stop trusting project**; stopping trust refuses new work and does not stop work already running. Projects present before schema 12 are trusted. The desktop app shows an "Untrusted" caption on the project row; native macOS shows an accessible shield badge with an Untrusted project tooltip. Both project menus persist trust changes. Focused checks: `./scripts/test-core.sh -p peer-spec-core --test project_trust` and `./scripts/test-native-projects.sh --trust-only`.
+Adding a project asks **Do you trust the files in this folder?**. The dialog requires an explicit choice: **Trust project** or **Keep untrusted**. An untrusted project can be read, rendered and its Git status inspected, but agent runs, prompt refinement, editing jobs and fetch, branch switch and worktree creation are refused with a message naming the project's trust; no provider or Git process starts. The project menu offers **Trust project** and **Stop trusting project**; stopping trust refuses new work and does not stop work already running. Projects present before schema 12 are trusted. The desktop app shows an "Untrusted" caption on the project row, and its project menu persists trust changes. Focused checks: `./scripts/test-core.sh -p peer-spec-core --test project_trust`.
 
 ## Synced folders
 
@@ -59,7 +59,7 @@ A project or specification can be in a folder that OneDrive, iCloud Drive or ano
 
 ## Manual project order
 
-Projects → … → Sort projects → Manual order enables drag-and-drop ordering when catalog search is clear. Drag a project name above or below another project; expanded specification rows also provide a drop position after their project. The native insertion indicator shows the saved position, which survives restart. Run `scripts/test-native-project-ordering.sh` for focused native drop and persistence checks.
+Projects → … → Sort projects → Manual order enables drag-and-drop ordering when catalog search is clear. Drag a project name above or below another project; expanded specification rows also provide a drop position after their project. The saved position survives restart.
 
 ## Missing specifications and the archive
 
@@ -69,7 +69,7 @@ The core file-event source checks configured watch roots every second and re-arm
 
 ## Sort projects and specifications
 
-The Projects menu saves **Sort projects** (Last update time, Last activity, Manual order) and **Sort specifications** (Last update time, Last activity, alphabetical ascending/descending) in `presentation.json`. Manual order supports native project dragging. Each project initially shows five specifications and a Show more row. Show less restores the compact list while keeping the selected specification visible; search includes every specification. Update time comes from the latest filesystem modification time within each specification, collected by the existing bounded discovery walk. Activity comes from posted comments, corrections, agent replies and resolution changes; reading and drafts do not affect it. Project dates are the latest dates of their available specifications.
+The Projects menu saves **Sort projects** (Last update time, Last activity, Manual order) and **Sort specifications** (Last update time, Last activity, alphabetical ascending/descending) in `presentation.json`. Manual order supports dragging projects. Each project initially shows five specifications and a Show more row. Show less restores the compact list while keeping the selected specification visible; search includes every specification. Update time comes from the latest filesystem modification time within each specification, collected by the existing bounded discovery walk. Activity comes from posted comments, corrections, agent replies and resolution changes; reading and drafts do not affect it. Project dates are the latest dates of their available specifications.
 
 ## Navigator (desktop)
 
@@ -81,6 +81,6 @@ The navigator is quiet. A project header is its name, a **⋯** menu on hover, f
 
 ## Rename specifications
 
-Specification names follow folder renames until you choose **Rename…** from the specification row’s menu. A saved name stays fixed across disk renames and restart; a title supplied during creation is also manual. Local data lives in a schema 12 store; a schema 11 baseline store is upgraded in place in one transaction, after which older builds refuse it as newer. A store from before the baseline is refused unmodified and can be archived with **Start fresh**; see [Settings and storage](settings-and-storage.md#data-directory). Use a separate `--data-directory` to retain state for an older build.
+Specification names follow folder renames until you choose **Rename…** from the specification row’s menu. A saved name stays fixed across disk renames and restart; a title supplied during creation is also manual. A store from before the schema 11 baseline is refused unmodified and can be archived with **Start fresh**; see [Settings and storage](settings-and-storage.md#data-directory).
 
 The desktop navigator keeps the current specification selected while any of its documents is open, with a persistent accent edge on its row. Focused selection and title-bar switcher checks: in `desktop/`, run `npm test -- src/features/projects/CatalogTree.test.ts src/app/SpecificationSwitcher.test.ts`. The switcher opens below its specification button and follows the button when the window resizes.

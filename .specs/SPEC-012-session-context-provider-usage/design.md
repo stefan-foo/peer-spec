@@ -1,8 +1,8 @@
 # Design: Session context and provider usage (core and desktop)
 
-Status: **Increment 1 approved (2026-10-12).** The user approved Increment 1 and answered every open question on 2026-10-12 (see [User decisions](#user-decisions-2026-10-12)). Increment 2 still needs its own approval.
+Status: **Increment 1 implemented and merged to main (2026-10-16 review); Increment 2 not authorized.** The user approved Increment 1 and answered every open question on 2026-10-12 (see [User decisions](#user-decisions-2026-10-12)). Increment 2 (Compact now) still needs its own approval, a schema design addendum and a schema version. Not done: real-provider verification of the figures (T13, U8).
 
-This design resolves [design-proposals.md](design-proposals.md) for the Rust core and the Tauri desktop. The macOS Swift exposure is a later task (T-M1). It is split in two increments so the first one can ship without a database change:
+This design covers the Rust core and the Tauri desktop. The native macOS app and the UniFFI crate are no longer maintained, so there is no Swift exposure. It is split in two increments so the first one can ship without a database change:
 
 - **Increment 1** (approved): read-only context meter and account limits. No schema change, no standalone provider work.
 - **Increment 2** (needs separate approval, changes the schema): standalone Compact now for an idle Codex context, with persisted observations and receipts.
@@ -24,25 +24,14 @@ Binding. They replace the draft's proposed answers where they differ.
 | U7 | **Compact now is not in Increment 1.** Capability `compact_now: Unavailable(NotYetSupported)` lets the interface show it disabled with a tooltip. |
 | U8 | **Verification uses fixtures only.** No real provider turns are run; the user's normal work verifies the numbers later. Real-provider verification is labeled "pending: user's real runs" in the evidence. |
 
-## Repository facts this design relies on
+## Constraints the design rests on
 
-Verified in the source on 2026-10-12. The proposal's baseline table predates them (it names schema 9; the store is at schema 26: baseline 11 plus 15 upgrade steps in `storage.rs`).
-
-| Fact | Where | Consequence |
-|---|---|---|
-| No usage, limits or context-window code exists in core, FFI, desktop or Swift. | grep for `tokenUsage`, `rateLimits`, `modelContextWindow`, `rate_limit` | Everything is new. The only mention is the `rate_limit_event` stub in `stream.rs` tests and `tools/fake-claude`. |
-| `ProviderKind` is a closed enum with per-method `match` (`Capability` is `Available` or `Unavailable`). | `agent/providers.rs` | Usage support is one more method on the enum, not a trait. |
-| A snapshot key outside `AgentRun` already exists: `$.work_steps` in `agent_runs.snapshot`. `persistence::save` re-applies it after each serialization of `AgentRun`, `work_steps` reads it with `json_extract`, and writes call `publish_run`, which raises `RunChanged`. | `agent/persistence.rs` (`save`), `agent/work_steps.rs` | Precedent for storing a per-run observation with **no schema change**, no `AgentRun`/FFI/binding change, and free change notices. |
-| `AgentRun` has no `deny_unknown_fields`; `agent_contexts(conversation_id, context_id)` names a discussion's current personal context and is deleted by reset. | `agent/types.rs`, `agent.rs` (reset) | A reset drops the current context id, so observations of the old id stop being returned (R2.4) without any cleanup code. |
-| One session is `editing_specs.effective_mode = 'SingleWorker'`; its Asks and Edits run in `editing_specs.worker_context_id`, whose runs carry that `context_id` in any discussion of the specification. A mode change or a configuration change rotates or clears the worker context. | `agent/scheduling/state.rs`, `agent/scheduling/context.rs` | The One session read (U6) resolves the worker context id and looks for observations across the specification's discussions. |
-| Codex frames are filtered by `threadId` then `turnId` before `handle_notification`. `thread/tokenUsage/updated` carries both, so it reaches the notification handler; `account/rateLimits/updated` has no `threadId` and is dropped by the thread filter today. Frames already received are drained before a turn is judged settled. | `providers/codex/session.rs` (`handle_provider_frame`, `drive`) | Context usage needs one new match arm. Account updates need a branch before the thread filter. |
-| A model-free Codex metadata process already exists: `policy::discover` spawns `Transport` (which runs `initialize`), sends requests and terminates. `discover_agent` runs it on `Lane::External` as a cancellable operation. The transport's startup trace records only frame metadata (`frame_detail`), never a result body. | `providers/codex/policy.rs`, `providers/codex/diagnostics.rs`, `agent.rs`, desktop `commands/composer.rs` | Refresh limits copies this shape; the account response is never written to a trace or log. |
-| `stream.rs` returns `Line::WorkSteps` early for any main-conversation `assistant` line that has tool blocks, and maps `rate_limit_event` and unknown lines to `Line::Other`. `Finished` keeps no usage. | `providers/claude/stream.rs` (`line`, `finished`) | Claude usage capture must happen before that early return, or it misses most assistant messages. |
-| `ChangeKind` is matched exhaustively in the FFI crate; the desktop maps notices to entities in `entityCache.ts` (not exhaustively: an unmapped kind has no effect). | `peer-spec-ffi/src/changes.rs`, `desktop/src/app/entityCache.ts` | A new notice kind needs a matching FFI variant (compile) and a desktop mapping in the UI task. |
-| Desktop commands are listed in `commands/names.rs`, registered in `lib.rs`, granted in `capabilities/main.json`, typed in `bindings.rs`, and wrapped by hand in `desktop/src/ipc/`. | `crates/peer-spec-desktop` | Fixed checklist per new command (T9). |
-| The installed Claude Code 2.1.293 bundle contains a `rate_limit_event` carrying `rate_limit_info` (`status`, `resetsAt`, `rateLimitType`, optional `utilization`, overage fields) and a `result.modelUsage` schema with `contextWindow`. | strings of `claude.exe`, not a live run | Shape evidence only; parsing is tolerant (U4) and real values are pending the user's runs (U8). |
-| The Codex 0.160.0 schema (generated with `codex app-server generate-json-schema`) confirms `ThreadTokenUsage`, `GetAccountResponse` (`apiKey`, `chatgpt` with `email` and `planType`, `amazonBedrock`), `GetAccountRateLimitsResponse` (`rateLimits`, nullable `rateLimitsByLimitId`, `ordinaryUsageAllowed`, `accountId`) and the sparse `AccountRateLimitsUpdatedNotification`. | [evidence/provider-protocol.md](evidence/provider-protocol.md) | The parsers follow these field names; any field outside them is ignored. |
-| Lane `External` has two threads. | `execution.rs` | A coalesced refresh must not hold a lane thread while it waits for another refresh (D5). |
+- `ProviderKind` is a closed enum with per-method `match`, so usage support is one more method on it, not a trait.
+- The latest observation lives in the run snapshot key `$.context_usage`, next to `$.work_steps`: `persistence::save` re-applies it, writes go through `publish_run` (which raises `RunChanged`), and a reset deletes the context row, so old observations stop being returned (R2.4) without cleanup code. One session is `editing_specs.effective_mode = SingleWorker`; its runs carry `editing_specs.worker_context_id`.
+- Codex frames are filtered by `threadId` then `turnId`; `account/rateLimits/updated` has no `threadId`, so it is handled before that filter. Claude Code usage must be captured before the stream decoder's early return for assistant lines with tool blocks.
+- Lane `External` has two threads: a coalesced refresh must not hold a lane thread while it waits for another refresh (D5).
+- A new notice kind needs a desktop mapping in `entityCache.ts`; a new desktop command needs `commands/names.rs`, `lib.rs`, `capabilities/main.json`, `bindings.rs` and a wrapper in `desktop/src/ipc/`.
+- Claude Code field names (`rate_limit_event`, `result.modelUsage.contextWindow`) come from the installed 2.1.293 bundle, not a live run, so parsing is tolerant (U4). The Codex shapes are in [the protocol evidence](evidence/provider-protocol.md).
 
 ## Decisions
 
@@ -61,7 +50,7 @@ Verified in the source on 2026-10-12. The proposal's baseline table predates the
 | R6.4 maintenance in shutdown and recovery | No maintenance exists yet | Increment 2 |
 | R7.2 migration of context/maintenance persistence | None needed | Increment 2 |
 | R1.2, R1.3, R4 worker inspector, known inputs, deferred controls | No | A separate increment after approval; not required by REQ-095 |
-| R7.3, R7.4 native controls and acceptance | Desktop window checks only | macOS (T-M1) |
+| R7.3, R7.4 controls and acceptance | Desktop window checks only | |
 
 ### D2 Per-provider usage capability (R2.3, R5.3, REQ-068.4, U7)
 
@@ -136,7 +125,7 @@ Compatibility: no schema version change. A build without this feature opens the 
 ### D7 Change notices and reads (R6.2)
 
 - Context usage needs no new notice: the observation write raises `RunChanged` for its run. The interface re-reads `context_usage` on `RunChanged` of a run of the discussion, on `ConversationChanged` (reset), and on `EditingChanged` of its specification (One session rotation).
-- Limits add `ChangeKind::ProviderLimitsChanged { provider }` (not versioned, re-read on receipt), published when a refresh starts and settles, when a notification or Claude event merges, and when settings mark the snapshot stale. The FFI crate gains the matching variant; Swift consumption is T-M1.
+- Limits add `ChangeKind::ProviderLimitsChanged { provider }` (not versioned, re-read on receipt), published when a refresh starts and settles, when a notification or Claude event merges, and when settings mark the snapshot stale. The FFI crate has the matching variant (unmaintained; not a contract).
 - Reads (`context_usage`, `provider_limits`) run on `Lane::Interactive` and start no process. Refresh runs on `Lane::External`.
 
 ### D8 Tauri commands and bindings
@@ -146,17 +135,19 @@ Commands (module `commands/usage.rs`): `context_usage(conversation_id) -> Contex
 ### D9 Desktop interface (REQ-095, R2, R5, R7.3; built by the UI task)
 
 - **Composer pie** (`features/composer`, next to the model chip): a small pie of `percent_used`, clamped for drawing, with an accessible text value ("Context 62 percent used" or "Context usage unavailable"). Unknown shows an empty outlined pie, never a zero fill (REQ-095.2). Claude Code readings are labeled approximate.
-- **Popover** (existing popup component): tokens of the window (or "tokens, window unknown"), approximate percentage, model, report time, "Shared session" in One session, the historical label when `selected_model_differs`, an optional counts disclosure, a disabled **Compact now** with a tooltip (U7), then **Account limits** rows (bucket label or id, used percent, window length, local reset time, "Last reported" or "Stale") and **Refresh limits**. Opening the popover calls `refresh_provider_limits(…, Opened)` (U2); Refresh calls it with `Requested`. Refresh is disabled with a tooltip when the capability is unavailable (Claude Code). Optional explanation sits behind the existing `InfoButton`; failures stay visible beside the action.
+- **Popover** (existing popup component): tokens of the window (or "tokens, window unknown"), approximate percentage, model, report time, "Shared session" in One session, the historical label when `selected_model_differs`, an optional counts disclosure, then **Account limits** rows (bucket label or id, used percent, window length, local reset time, "Last reported" or "Stale") and **Refresh limits**. Opening the popover calls `refresh_provider_limits(…, Opened)` (U2); Refresh calls it with `Requested`. Refresh is disabled with a tooltip when the capability is unavailable (Claude Code). Optional explanation sits behind the existing `InfoButton`; failures stay visible beside the action.
 - **Settings › Agent**: an "Agent limits" section in `AgentPage` using the same rows; opening it refreshes with `Opened`, its Refresh uses `Requested`. Sentence case, no persistent explanatory paragraphs.
 - State follows the `useRunWork` / `useCoalescedRead` pattern; a composer keystroke does not re-render the pie (REQ-098.1). `entityCache.ts` maps `ProviderLimitsChanged` to a provider-limits entity.
 
-### D10 Increment 2 (separate approval; proposals in `design-proposals.md` remain the starting point)
+### D10 Increment 2 (separate approval; this section is the starting point)
 
 Standalone Compact now for an idle personal Codex context (R3, R4.3 is moot until worker support, R6.4, R7.2). Summary only, to be designed in a follow-up once the user's runs settle the interpretation points:
 
-- A transactional upgrade from schema 26 to 27 adds a context-observation row per context and a maintenance receipt/claim table, with an older-builds-cannot-open note (`storage.rs` `UPGRADES`), and writes the claim before the mutating request.
+- A transactional upgrade from the current schema to the next adds a context-observation row per context and a maintenance receipt/claim table, with an older-builds-cannot-open note (`storage.rs` `UPGRADES`), and writes the claim before the mutating request.
 - Reuse `CompactionProgress` in `providers/codex/compaction.rs` (request acknowledgement, matching `contextCompaction` item and successful turn), a context-resume path that fabricates no `AgentRun`, shared provider capacity, checked shutdown, no automatic resend after restart.
 - Account limits persistence across restart can ride the same migration if the user asks for it.
+- Lifecycle to design: a claim is persisted before the mutating request; states Admitted, Resuming, Requested, Compacting, Completed, with Rejected for a refusal before any mutating RPC and Recovery required when the outcome after a mutating request is uncertain (a process exit alone does not prove the provider context is unchanged). Request, thread, turn and item identifiers must correlate, including events that arrive before the RPC acknowledgement, and automatic mid-turn compaction never completes a manual request. Success is acknowledged only after the request acknowledgement, the matching completed `contextCompaction` item and a successful maintenance turn. Busy or capacity-limited targets return Busy and need another click; nothing is queued, resent after restart or held in a SQLite transaction while waiting on the provider. A missing thread offers the existing explicit fresh-context recovery.
+- Rejected alternatives: estimating usage from characters or model names, sending `/compact` as a prompt or silently creating a fresh thread, a permanent app-server solely to poll limits, and deferred-only compaction (it cannot compact an idle personal session).
 
 ## Data flow (Increment 1)
 
@@ -185,7 +176,7 @@ flowchart LR
 - **Refresh limits starts the provider program** (no model, no thread) when a usage view opens (U2). It needs a signed-in Codex and can time out; failures are visible and keep the last good data. Opens are throttled by `LIMITS_FRESH_FOR`.
 - **Sparse merge**: an update with a null `limitId` is attributed only when one bucket is held; otherwise it waits for the next refresh.
 - **Older builds** drop `$.context_usage` when they rewrite a snapshot (loss of a derived value only).
-- **Windows-only validation** here: the macOS FFI mapping cannot compile on this host and is unvalidated until the macOS session builds it.
+- **Windows-only validation:** the usage code is untested on macOS and Linux.
 
 ## Open questions
 
@@ -193,6 +184,6 @@ All resolved on 2026-10-12 (U1 to U8):
 
 1. Claude Code chats: show the approximate fill from the reported last-request size against the reported window, flagged approximate (U5).
 2. One session: the pie shows the shared worker session's context, resolved in the core read, in Increment 1 (U6).
-3. Compact now: shown disabled with a tooltip through `compact_now: Unavailable(NotYetSupported)` (U7).
+3. Compact now: not offered; the capability `compact_now: Unavailable(NotYetSupported)` stays (U7). The popover's disabled button was removed on 2026-10-16 (commit f7304e33).
 4. After restart: limits are empty until the first usage view opens and refreshes them (U2).
 5. Verification: fixtures only; real-provider figures are labeled "pending: user's real runs" (U8).

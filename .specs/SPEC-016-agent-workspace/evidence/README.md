@@ -12,12 +12,6 @@ or a lint result.
 |---|---|
 | `README.md` | This note: T6 and T7 provider probes, T14 summary, what ran, what did not, macOS commands. |
 | `queued-messages-probe.md` | T14: Claude Code `priority: "next"` messages and `cancel_async_message`, and the Codex steering cause and fix. |
-| `e2e/steer-now/` | T14: captures at 1200×800, light and dark, and `notes.md` (command, build, states not checked). |
-
-The captures of `review-added-deleted` (T11 and T13: added, deleted and renamed files in the inline review, the card,
-the full review and the job changes view; Revert on an accepted suggestion and the "Reverted" mark; the excluded
-and discarded list) are in `.build/e2e/review-added-deleted/` (ignored by Git, written by the scenario at
-1500×1000, light and dark) together with its `app.log`. They were not copied here.
 
 ## What ran on Windows (Windows 11 Pro 10.0.26200)
 
@@ -33,7 +27,7 @@ and discarded list) are in `.build/e2e/review-added-deleted/` (ignored by Git, w
 - **End-to-end on the real window** (`pwsh scripts/run-desktop.ps1 -BuildOnly`, then `node scripts/e2e/run.mjs …`,
   fake Codex and fake Claude Code): `review-added-deleted`, `review`, `one-session`, `discussions`, `settings-page`,
   `settings` (T11, T13), and `steer-now`, `review-added-deleted`, `one-session`, `creation-review` (T14), all passed.
-  Captures: `e2e/steer-now/` here and `.build/e2e/review-added-deleted/`.
+  Captures were written to `.build/e2e/` (ignored by Git) and are not kept.
 
 ## Final review fixes (2026-10-14)
 
@@ -140,24 +134,20 @@ writes, one tool call each; results are the files on disk and `permission_denial
   cancels at the answer line and treats anything unconfirmed as `Uncertain`). Codex 0.160.0 acknowledges
   `turn/steer` at once; the reported problems were the discussion's-turn gating (One session worker runs, the
   desktop's routing) and refusal wording, fixed by D22 in the core.
-- `e2e/steer-now/`: `node scripts/e2e/run.mjs steer-now` passed (fake Codex and fake Claude Code); see its
-  `notes.md`.
+- `node scripts/e2e/run.mjs steer-now` passed (fake Codex and fake Claude Code). Not checked on screen: a real turn through the app, the cancel-at-answer path through the app.
 - Concurrent Codex sandbox tests: passed 3 of 3 without a lock; the T6 failure did not reproduce.
 
-## macOS — written, not run (REQ-109.3)
+## macOS — written, not run
 
 Needs an Apple Silicon host (`AGENTS.md`). Written and compiled where the toolchain allowed; run these there:
 
 | Item | Command |
 |---|---|
-| Atomic-exchange steps, kind tests and the mixed crash rows on APFS (T4, T5, SCN-321) | `./scripts/test-core.sh -p peer-spec-core review::recovery_tests review::source_changes review::preview` |
+| Atomic-exchange steps, kind tests and the mixed crash rows on APFS (T4, T5) | `./scripts/test-core.sh -p peer-spec-core review::recovery_tests review::source_changes review::preview` |
 | Workspace module incl. the Unix permission test (T1, T3) | `./scripts/test-core.sh -p peer-spec-core workspace` |
 | Schema 28 upgrade (T2) | `./scripts/test-core.sh -p peer-spec-core storage::` |
 | Revert, guest edits (T10, T12) | `./scripts/test-core.sh -p peer-spec-core review::revert collaboration::hosting collaboration::replica` |
 | Steer now and follow-ups (T14) | `./scripts/test-core.sh -p peer-spec-core follow_ups steering claude composer` |
 | Codex Seatbelt grant, real Codex (T6) | `./scripts/test-core.sh -p peer-spec-core -- --ignored real_workspace_thread_writes_only_its_workspace` |
 | Claude Code's Bash sandbox, real Claude Code (T7, SCN-322); unverified until run: that `denyWrite` overrides the `--add-dir` grant and that the sandbox blocks the network | `./scripts/test-core.sh -p peer-spec-core -- --ignored real_claude_commands_write_only_the_workspace` |
-| UniFFI regeneration and the Swift app with the changed contract (T10, T13, T14; the FFI mapping of `Sending`, `steer_unavailable` and `turn_run_id` is best effort) | `CARGO_BIN="$(command -v cargo)" ./scripts/build-app.sh` |
-| Native proposal checks after that build | `./scripts/test-native-proposals.sh` |
 
-The Swift review screens for added, deleted and renamed files and Revert are a later increment (REQ-109.4).

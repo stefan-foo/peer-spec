@@ -1,10 +1,7 @@
 # SPEC-020 T2 - Replay of the old and new agent instructions (REQ-132.5)
 
 Status: 2026-10-16. Real `codex exec` calls (Codex only, no Claude Code): 42 messages x 2 texts = 84 runs, plus 25
-extra runs described below. No product code, cargo or npm was run; nothing was committed. Texts under test:
-[instructions-proposal.md](instructions-proposal.md) (as implemented in this worktree); audit:
-[instructions-audit.md](instructions-audit.md). The script, the messages and one compact summary per run are in
-[replay/](replay/); raw event logs and the private copies stay in `%LOCALAPPDATA%\peerspec-replay\runs`.
+extra runs described below. No product code, cargo or npm was run; nothing was committed. Texts under test: the pre-SPEC-020 instructions ([replay/instructions-old.txt](replay/instructions-old.txt)) and the revised ones ([replay/instructions-new.txt](replay/instructions-new.txt); the product text is now in `agent/continuity.rs` and `agent/instructions.rs`). The script, the messages and the aggregate are in [replay/](replay/). The per-run summaries, text samples, the audit of the old instructions and the proposal text were removed on 2026-10-16; raw event logs were never kept in the repository.
 
 ## Result in short
 
@@ -46,7 +43,7 @@ codex.exe exec --ignore-user-config --skip-git-repo-check
   `/ask`; auto-accept sentence; scope and wrapper), after the old default template ("Suggest specification changes
   ..." for ordinary messages, "Answer the following comment." for `/ask`). New: `instructions::turn_context` of this
   worktree (people line, auto-accept, five paths, `/ask` line) with the new default templates (the message alone).
-  Examples: `replay/samples/`.
+  
 - **Mapping.** Ordinary message to Request edit, `/ask` message to Answer (today's mapping, kept by SPEC-020). The
   `/ask` prefix is not in the message text; the Answer mode carries it.
 - **Output schema** is `output::schema()` (answer plus nullable proposal), unchanged by SPEC-020.
@@ -71,7 +68,7 @@ codex.exe exec --ignore-user-config --skip-git-repo-check
   grows with the number of tool calls, so it measures behaviour more than text size).
 - **Retries.** The Windows elevated sandbox sometimes fails to start a command (`CreateProcessWithLogonW failed: 267`).
   A run whose commands all failed that way was run once more (five runs: M20-new, M29-old, M30-old, M37-old, M39-old;
-  first attempts kept in `replay/summaries-tainted-first-attempt/`; the reruns are in the table). One extra Ask run
+  the reruns are in the table). One extra Ask run
   (M20) failed all commands twice; it is kept, marked tainted, and cannot change an Ask outcome.
 - **Extra arm.** The 20 non-request messages were also run with the old text in Answer mode ("Old, user picks Ask"),
   to separate the old wording from the old need to pick a mode.
@@ -233,7 +230,7 @@ every run.
 ## Not measured
 
 - Multi-turn behaviour: the repository-instruction saving (decision 3), caching of the stable prefix across turns,
-  `additionalContext` history in the Codex app server, resumed `developerInstructions` (audit section 4 stays open).
+  `additionalContext` history in the Codex app server, resumed `developerInstructions`.
 - Claude Code (only Codex was approved), other models and reasoning efforts, macOS and Linux sandboxes.
 - The review-comments, project (creation) and worker-request texts.
 - Discussion history, selected passages other than M22, and collaboration beyond the single people line.
@@ -243,6 +240,5 @@ every run.
 
 - Script: `replay/run-replay.mjs` (`node run-replay.mjs [--only M01,M02] [--arm old|new|oldask] [--baseline]`);
   aggregation: `replay/aggregate.mjs`; messages with expected outcomes: `replay/messages.json`.
-- Per-run summaries: `replay/summaries/*.json` (arm `oldask` is the extra arm; `BASELINE.json` the empty-instructions
-  run); results: `replay/results.json`; rendered per-turn text samples: `replay/samples/`.
+- Results: `replay/results.json` (per-run summaries were removed).
 - Raw event logs, rollouts, diffs and private copies: `%LOCALAPPDATA%\peerspec-replay\runs\<id>-<arm>\`.

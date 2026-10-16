@@ -1,6 +1,6 @@
 # ADR-002 — Fresh baseline store without migration
 
-Status: **Proposed, 2026-10-04.** The user decided that the new core does not need to be backward compatible with existing local databases. Implementation is not authorized.
+Status: **Accepted, 2026-10-05.** Proposed 2026-10-04. The user decided that the new core does not need to be backward compatible with existing local databases. Accepted and implemented as the schema 11 baseline (approved 2026-10-05); schema changes since then are transactional upgrades again.
 
 ## Context
 

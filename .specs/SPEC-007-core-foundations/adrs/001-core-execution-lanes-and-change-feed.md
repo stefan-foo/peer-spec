@@ -1,6 +1,6 @@
 # ADR-001 — Core execution lanes, operations and change feed
 
-Status: **Proposed, 2026-10-04.** Moved from SPEC-004 ADR-002 when the core foundations became SPEC-007, and revised after the [independent review](../../REVIEW-SPEC-004-SPEC-006.md) (REV-9, REV-10, REV-32). Implementation is not authorized.
+Status: **Accepted, 2026-10-05.** Proposed 2026-10-04. Moved from SPEC-004 ADR-002 when the core foundations became SPEC-007, and revised after the 2026-10-04 independent review (REV-9, REV-10, REV-32). Accepted and implemented (approved 2026-10-05).
 
 ## Context
 

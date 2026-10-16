@@ -1,9 +1,11 @@
 # Implementation Tasks — SPEC-007 Core foundations
 
+Status (2026-10-16): all increments are implemented on `main` except T2.10 and T6.3. The **Verified on macOS** boxes were not ticked task by task; the integrated macOS run of 2026-10-06 is summarized in [evidence/README.md](evidence/README.md). The completion checks at the end remain open for the same reason, except that no CI, budget or parity-ledger result exists. The macOS app and FFI crate are no longer maintained.
+
 ## Scope and inputs
 
 - Requirements: [requirements.md](requirements.md). Design: [design.md](design.md), approved 2026-10-05. Decisions: [ADR-001](adrs/001-core-execution-lanes-and-change-feed.md), [ADR-002](adrs/002-fresh-baseline-store.md).
-- Authorization: on 2026-10-05 the user approved the design and authorized all six increments, accepting the safest interpretations of Q1–Q5. No new external dependency is authorized.
+- Authorization: on 2026-10-05 the user approved the design and authorized all six increments, accepting the safest interpretations of its open questions. No new external dependency is authorized.
 - Baseline commit: `main` at `d51e961` (local work merged with `origin/codex/v1` at `a8f2823`). The "moved from Swift" lists are rebased on that commit.
 - Host constraint: implementation started on a Windows host. There, only `cargo check`, `cargo clippy` and `cargo fmt --check` (`--target aarch64-apple-darwin`) can run; Rust tests, `build-app.sh`, Swift compilation and native suites need a Mac. Each task has two boxes: **Implemented** (code written, type-checked where possible) and **Verified on macOS** (its listed tests and suites passed). Only the second box means done.
 - Budgets: REQ-050.9 numbers are targets (F5) until T2.10 measures them on macOS and the user confirms or revises them.
@@ -85,7 +87,7 @@
 - [x] Implemented
 - [ ] Verified on macOS
 - Objective: AGENTS.md schema invariant notes the baseline replaced earlier development schemas without migration (ADR-002); `docs/features/settings-and-storage.md` and `projects-and-catalog.md` describe the data directory, lock, Start fresh and unsupported synchronization tools; README local-data text updated.
-- Traceability: design §11.
+- Traceability: REQ-051.5.
 - Depends on: T1.6.
 
 ## Increment 2 — Service layer

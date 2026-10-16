@@ -1,10 +1,12 @@
 # Requirements Document: Specification editing coordination
 
+Status: **Implemented (2026-10-03 to 2026-10-06).** Editing modes, durable queues, Single worker, clean merge and reconciliation live in the Rust core (`agent/scheduling/`) and the native macOS app. The Tauri desktop app (SPEC-008) offers a subset: it has no queue reordering, Run now, prerequisite choice, Single worker settings or live updates ([docs/features/agent-and-proposals.md](../../docs/features/agent-and-proposals.md)). Parts are amended by [SPEC-016](../SPEC-016-agent-workspace/requirements.md) (a person's follow-up no longer rejects a pending proposal; captured source becomes the workspace base) and [SPEC-020](../SPEC-020-agent-conversation-model/requirements.md). Live-model effectiveness is not claimed. [Evidence](evidence/README.md).
+
 ## Introduction
 
 Independent agents can propose changes against the same old specification. This change adds opt-in ordered editing, a specification-owned worker, conservative automatic merge and one-turn overlap reconciliation. Each specification remains independent, so a user can work on several specifications concurrently.
 
-The user authorized all four increments on 2026-10-03 and requested this dedicated planning set after implementation. These requirements consolidate the selected behavior from the authorized [SPEC-001 extension](../SPEC-001-local-macos-workbench/requirements.md). They introduce no new implementation scope. Artifact review is pending; implementation authorization is already recorded. [Evidence](evidence/reports/implementation.md) distinguishes verified behavior from untested live-model outcomes.
+The user authorized all four increments on 2026-10-03 and requested this dedicated planning set after implementation. These requirements consolidate the selected behavior from the authorized [SPEC-001 extension](../SPEC-001-local-macos-workbench/requirements.md). They introduce no new implementation scope. [Evidence](evidence/README.md) distinguishes verified behavior from untested live-model outcomes.
 
 ## Glossary
 

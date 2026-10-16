@@ -1,6 +1,6 @@
 # Design — SPEC-013 Desktop app updater
 
-Status: **Planned, 2026-10-06. Carried from SPEC-008 design §9.3 (approved 2026-10-05); not re-reviewed.** Inputs: [requirements](requirements.md), [SPEC-008 design](../SPEC-008-tauri-desktop/design.md) (§9 build and release, §7 host), [SPEC-008 design review](../SPEC-008-tauri-desktop/design-review.md) (DR-21, DR-37), [ADR-005](../SPEC-008-tauri-desktop/adrs/005-dependency-gate.md) (dependency gate). The design is reviewed again before implementation, after the hosting decision (Q1) and the key custody decision (Q2).
+Status: **Draft, not authorized (2026-10-16 review): nothing is implemented.** Carried from SPEC-008 design §9.3 (approved 2026-10-05); not re-reviewed. Inputs: [requirements](requirements.md), [SPEC-008 design](../SPEC-008-tauri-desktop/design.md) (§9 build and release, §7 host; the `DR-nn` labels cite SPEC-008's 2026-10-05 design review, whose resolutions are in its design §0), [ADR-005](../SPEC-008-tauri-desktop/adrs/005-dependency-gate.md) (dependency gate). The design is reviewed again before implementation, after the hosting decision (Q1) and the key custody decision (Q2).
 
 ## 1. Scope
 
@@ -47,5 +47,4 @@ Installing an update quits the app. It therefore runs SPEC-008's quit flow first
 | Updater key lost or leaked | Custody decision before the first signed update (Q2); a lost key forces manual reinstalls |
 | No updater plugin for Tauri 3 with CEF | Checked in T0; if missing, the user decides between waiting, a pinned pre-release or another mechanism |
 | A Chromium fix reaches users late because updates are postponed | Q3 |
-| An update moves the shared macOS store past the native app's schema | Q4 |
 | Until SPEC-013 ships, installed apps learn of nothing | Accepted by SPEC-008 D40 and D31: fixes ship as rebuilt signed installers |

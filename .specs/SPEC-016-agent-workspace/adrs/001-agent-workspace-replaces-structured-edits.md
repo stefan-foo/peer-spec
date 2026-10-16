@@ -1,6 +1,6 @@
 # ADR-001 — The agent workspace replaces the structured edit contract
 
-Status: **Proposed, 2026-10-12 (fifth draft).** Awaits the user's review with SPEC-016's requirements.
+Status: **Accepted and implemented (2026-10-14).**
 
 ## Context
 
@@ -42,9 +42,9 @@ steering for Claude Code.
 ## Alternatives considered
 
 - **Live specification folder with a snapshot** (Zed, Cline). Rejected: a guest's agent cannot write the host's
-  folder; inline review needs the canonical text plus changes; the write would precede the record. See analysis §4.
+  folder; inline review needs the canonical text plus changes; the write would precede the record.
 - **Per-edit approval through provider callbacks.** Rejected: an interactive round trip per file, incompatible with
-  queued and Single-worker modes, no safety beyond the workspace boundary. See analysis §5.
+  queued and Single-worker modes, no safety beyond the workspace boundary.
 - **Keep the structured contract and add create/delete/rename to it.** Rejected: it keeps every weakness and adds
   more schema the agent must satisfy; the derived diff gives the same information from bytes.
 - **Working directory stays the live specification folder, workspace as write target.** Rejected: agents edit the
@@ -66,8 +66,8 @@ steering for Claude Code.
 - Preview, relocation, blocks, journal payloads and the recovery classification gain a kind; no new step kinds.
 - Disk: a workspace per editing context (bounded by today's 200 MiB per specification); Synced workspaces are
   reclaimable cache under a budget; base objects are referenced by the record.
-- Both platforms are written together behind `platform/`; macOS runs of the tests and the Swift binding regeneration
-  are deferred to an Apple Silicon host, best-effort.
+- Both platforms are written together behind `platform/`; macOS runs of the tests are deferred to an
+  Apple Silicon host, best-effort.
 - Future "Implement this specification" work reuses the same principle with a repository worktree as the workspace.
 
 ## Related records
@@ -75,4 +75,4 @@ steering for Claude Code.
 - [SPEC-001 ADR-003 — App-owned agent file operations](../../SPEC-001-local-macos-workbench/adrs/003-app-owned-agent-file-tools.md), rejected; its reason (keep shell and scripts) is honoured here.
 - [SPEC-002 ADR-001 — Per-specification editing authority](../../SPEC-002-agent-editing-coordination/adrs/001-per-specification-editing-authority.md), unchanged.
 - [SPEC-008 ADR-003 — Portable source application](../../SPEC-008-tauri-desktop/adrs/003-portable-source-application.md), extended; [SPEC-008 ADR-004 — Uniform agent containment](../../SPEC-008-tauri-desktop/adrs/004-uniform-agent-containment.md), whose policy gains the workspace as its one writable grant; [SPEC-008 ADR-006 — Central platform module](../../SPEC-008-tauri-desktop/adrs/006-central-platform-module.md), kept.
-- [Requirements](../requirements.md), [design](../design.md), [analysis](../analysis.md).
+- [Requirements](../requirements.md), [design](../design.md).
