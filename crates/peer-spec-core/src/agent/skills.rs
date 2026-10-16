@@ -859,6 +859,7 @@ mod tests {
         let fixture = Fixture::new();
         let skill = fixture.skill("source", "test", "user");
         fs::create_dir(fixture.root.join(".git")).unwrap();
+        fs::write(fixture.root.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
         let spec = fixture.root.join("spec");
         fs::create_dir(&spec).unwrap();
         fs::write(spec.join("README.md"), "# Specification").unwrap();
@@ -1101,6 +1102,7 @@ mod tests {
         let project = fixture.root.join("repo");
         fs::create_dir_all(project.join("spec")).unwrap();
         fs::create_dir(project.join(".git")).unwrap();
+        fs::write(project.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
         fs::write(project.join("spec/README.md"), "# Test specification").unwrap();
         let project_skill = fixture.skill("repo/.agents/skills/shared", "shared-test", "repo");
         let personal_skill = fixture.skill("home/.codex/skills/shared", "shared-test", "user");
