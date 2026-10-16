@@ -1,43 +1,14 @@
-/* A request to another person's agent, one compact card directly under the question (SPEC-020 D6). */
+/*
+ * The owner's card under a request to their agent (SPEC-020 D6): a decision card like the change card
+ * of a suggestion (review.css `.proposal-card`, `.change-card`), placed the same way in the transcript.
+ */
 .transcript-request {
-  padding-block: 4px;
+  padding-block: 6px;
   pointer-events: auto;
 }
 
-.agent-request-card {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2) var(--space-3);
-  min-height: var(--size-control-height-small);
-  padding: var(--space-2) var(--space-3);
-  font-size: var(--font-size-caption);
-  background: var(--color-notice-fill);
-  border: 1px solid var(--color-separator);
-  border-radius: var(--radius-field);
-}
-
-.agent-request-card-text {
-  flex: 1 1 8rem;
-  min-width: 0;
-  color: var(--color-text-secondary);
-}
-
-.agent-request-card[data-kind="decide"] .agent-request-card-text {
-  font-weight: var(--font-weight-medium);
-  color: var(--color-text);
-}
-
-.agent-request-card-detail {
-  color: var(--color-text-tertiary);
-}
-
-/* In a narrow panel the actions wrap below the text as one group, aligned to the end. */
-.agent-request-card-actions {
-  display: inline-flex;
-  flex: none;
-  gap: var(--space-2);
-  margin-inline-start: auto;
+.transcript-request .proposal-card {
+  padding: 8px 10px;
 }
 
 /* The split Approve: the default action and its menu read as one prominent control. */
@@ -56,23 +27,12 @@
   border-inline-start: 1px solid color-mix(in srgb, currentColor 35%, transparent);
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  .agent-request-card-cooking {
-    color: transparent;
-    background: linear-gradient(90deg, var(--text-3) 0%, var(--text) 50%, var(--text-3) 100%);
-    background-size: 200% 100%;
-    background-clip: text;
-    /* The work line's shimmer (agent/workLine.css), slower on a card. */
-    animation: agent-work-shimmer 2.4s linear infinite;
-  }
-}
-
 .agent-request-cards-unplaced {
   display: flex;
   flex: 0 0 auto;
   flex-direction: column;
   gap: var(--space-2);
-  max-height: 120px;
+  max-height: 160px;
   padding: var(--space-2) var(--thread-gutter, var(--space-3-5));
   overflow-y: auto;
 }

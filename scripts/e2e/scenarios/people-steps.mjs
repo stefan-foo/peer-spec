@@ -34,7 +34,7 @@ export const POPOUT_FRAME = `${POPOUT_THREAD} iframe.content-surface-frame`;
 export const MESSAGE = "article.discussion-message[id^='message-']";
 export const ACTIVITY = `${PANEL_THREAD} .discussion-peer-activity`;
 export const REQUESTS = `${PANEL_THREAD} .discussion-agent-requests`;
-/** The request cards under the questions to an agent (SPEC-020 D6); `data-kind` is decide, waiting, cooking, declined or unfinished. */
+/** The owner's decision card under a request to their agent (SPEC-020 D6); `data-kind` is decide. */
 export const REQUEST_CARD = `${PANEL_THREAD} .agent-request-card`;
 export const COMPOSER = `${PANEL_THREAD} .composer`;
 
@@ -129,6 +129,23 @@ export const listRows = (window) =>
   }))`);
 
 export const transcriptText = (window) => window.evaluateInFrame(THREAD_FRAME, "document.body.innerText");
+
+/**
+ * Waits for the quiet status line inside a request's bubble (SPEC-020 D6) that reads `text`, scrolls its
+ * message into view and returns { text, messageText }; everyone but the deciding owner reads where a
+ * request stands there instead of on a card.
+ */
+export function requestStatus(window, text, timeout = 30_000) {
+  return window.waitUntil(`the request status ${JSON.stringify(text)}`, () =>
+    window.evaluateInFrame(THREAD_FRAME, `(() => {
+      const line = [...document.querySelectorAll(".discussion-request-status")].find((element) => element.textContent === ${JSON.stringify(text)});
+      if (line === undefined) return null;
+      const message = line.closest("article");
+      message.scrollIntoView({ block: "center" });
+      return { text: line.textContent, messageText: message.innerText };
+    })()`),
+  { timeout });
+}
 
 /** Waits until the shown thread's transcript holds `text`. */
 export const transcriptShows = (window, text, timeout = 30_000) =>

@@ -78,7 +78,6 @@ function Cards(props: {
     takenSpans: noSpans,
     firstSpan: 0,
     usedSlots: 0,
-    codeContext: null,
     onChanged: props.onChanged,
     onOutcome: props.onOutcome,
   });
@@ -109,24 +108,18 @@ describe("the request card (SPEC-020 D6, SCN-394)", () => {
     vi.resetAllMocks();
   });
 
-  it("tells the requester that it requires the owner's approval, then that the agent is cooking, or that it was declined", () => {
-    expect(show([request(self, anna, "Waiting")]).view.container.textContent).toBe(
-      "Requires Anna’s approval",
-    );
-    expect(show([request(self, anna, "Cooking")]).view.container.textContent).toBe("Cooking…");
-    expect(show([request(self, anna, "Declined")]).view.container.textContent).toBe("Declined");
-    expect(show([request(self, anna, "Unfinished")]).view.container.textContent).toBe("Didn’t finish");
-    expect(buttons(show([request(self, anna, "Waiting")]).view.container)).toEqual([]);
-  });
-
-  it("shows only the cards the core gives this reader", () => {
+  it("is shown only to the owner, who decides; everyone else reads the request's own status line", () => {
+    for (const card of ["Waiting", "Cooking", "Declined", "Unfinished"] as const)
+      expect(show([request(self, anna, card)]).view.container.textContent).toBe("");
     expect(show([request(self, anna, null, "Approved")]).view.container.textContent).toBe("");
   });
 
-  it("offers the owner Decline and a split Approve", () => {
+  it("offers the owner a decision card like the change card: the prominent split Approve, then Decline", () => {
     const { view } = show([request(alex, self, "Decide")]);
-    expect(view.container.textContent).toContain("Alex asks your agent");
-    expect(buttons(view.container)).toEqual(["Decline", "Approve", "More approval choices"]);
+    expect(query(view.container, ".proposal-card .change-card-title").textContent).toBe(
+      "Alex asks your agent",
+    );
+    expect(buttons(view.container)).toEqual(["Approve", "More approval choices", "Decline"]);
   });
 
   it("approves once, then reads the discussion again", async () => {
@@ -161,7 +154,11 @@ describe("the request card (SPEC-020 D6, SCN-394)", () => {
   it("declines, and shows a refusal the way every failed action is shown", async () => {
     vi.mocked(declineAgentRequest).mockRejectedValue(new Error("The request was already answered."));
     const { view, outcomes, changed } = show([request(alex, self, "Decide")]);
-    click(query(view.container, "button"));
+    const decline = Array.from(view.container.querySelectorAll("button")).find(
+      (button) => button.textContent === "Decline",
+    );
+    if (decline === undefined) throw new Error("Decline is missing");
+    click(decline);
     await settle();
     expect(declineAgentRequest).toHaveBeenCalledExactlyOnceWith("m1");
     expect(changed).not.toHaveBeenCalled();

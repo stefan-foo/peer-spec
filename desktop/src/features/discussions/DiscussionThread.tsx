@@ -2,7 +2,7 @@ import { type CSSProperties, type RefObject, useCallback, useEffect, useMemo, us
 
 import { Button, Icon, InlineNotice, type MenuAction, MenuButton, useFocusAfterBusy } from "../../components";
 import { useOpenDocument } from "../../app/OpenDocuments";
-import type { Conversation, DiscussionAnchor, Message } from "../../generated/bindings";
+import type { CodeContextStatus, Conversation, DiscussionAnchor, Message } from "../../generated/bindings";
 import { retryMessage } from "../../ipc/collaboration";
 import {
   exportDiscussion,
@@ -44,7 +44,7 @@ import { messageText } from "./messageText";
 import { ThreadBar, type ThreadPanelControls } from "./ThreadBar";
 import { AgentRequestActions } from "./AgentRequestActions";
 import { useRequestCardSlots } from "./AgentRequestCard";
-import type { AgentRequestOutcome } from "./agentRequestModel";
+import { type AgentRequestOutcome, ownerCheckout } from "./agentRequestModel";
 import { PeerActivityLines } from "./PeerActivityLines";
 import { ThreadComposer } from "./ThreadComposer";
 import { ThreadParticipants } from "./ThreadParticipants";
@@ -249,13 +249,12 @@ export function DiscussionThread({
     setActionFailure(outcome.failure);
     setActionNotice(outcome.notice);
   }, []);
-  // Each request to another person's agent has its card directly under it (SPEC-020 D6).
+  // Each request waiting for your agent has its decision card directly under it (SPEC-020 D6).
   const requests = useRequestCardSlots({
     messages: messages ?? noMessages,
     takenSpans: proposals.messageSpans,
     firstSpan,
     usedSlots: proposals.suggestions.slots.length,
-    codeContext,
     onChanged: state.reload,
     onOutcome: showOutcome,
   });
@@ -265,6 +264,7 @@ export function DiscussionThread({
     () => (!shared || messages === undefined ? [] : transcriptParticipants(messages)),
     [shared, messages],
   );
+  const checkouts = useRequestCheckouts(messages ?? noMessages, codeContext);
   const workLines = work?.work;
   const reasoning = work?.reasoning;
   const working = work?.working ?? null;
@@ -278,9 +278,10 @@ export function DiscussionThread({
               working,
               reasoning,
               ownPin,
+              checkouts,
             }),
           },
-    [selectedId, messages, workLines, reasoning, working, messageSpans, shared, ownPin],
+    [selectedId, messages, workLines, reasoning, working, messageSpans, shared, ownPin, checkouts],
   );
   // The person's own messages the host refused, each offered again under the transcript.
   const unsent = useMemo(() => (messages === undefined ? [] : unsentMessages(messages)), [messages]);
@@ -911,4 +912,25 @@ export function SourceEvidence({
       </details>
     </div>
   );
+}
+
+/**
+ * Where each other person's agent cooks on their approved requests when it differs from the
+ * reader's checkout (`ownerCheckout`), by the owner's person id. The map is kept while its entries
+ * are, so a presence or code context reading that changes nothing else never renders the
+ * transcript again.
+ */
+function useRequestCheckouts(
+  messages: ReadonlyArray<Message>,
+  codeContext: CodeContextStatus | null,
+): ReadonlyMap<string, string> {
+  const entries: [string, string][] = [];
+  for (const message of messages) {
+    const request = message.agent_request;
+    if (request?.card !== "Cooking" || entries.some(([id]) => id === request.agent_owner.id)) continue;
+    const checkout = ownerCheckout(request.agent_owner, codeContext);
+    if (checkout !== null) entries.push([request.agent_owner.id, checkout]);
+  }
+  const key = JSON.stringify(entries);
+  return useMemo(() => new Map(JSON.parse(key) as [string, string][]), [key]);
 }

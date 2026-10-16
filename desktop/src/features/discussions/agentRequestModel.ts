@@ -1,11 +1,12 @@
 import type { CodeContextStatus, Message, PersonRef } from "../../generated/bindings";
 import { describeFailure } from "../../ipc/host";
 import { codeLocation, personFor } from "../collaboration/codeContextModel";
+import { personAgentLabel } from "./discussionModel";
 
 /**
  * Requests to another person's agent and steering with another person's message, as the transcript
  * presents them (SPEC-018 REQ-115.3, .7; SPEC-020 D6, REQ-130.1). The core decides the outcome of a
- * request, the card each reader sees under it, whom an answer replies to and who may steer
+ * request, what each reader sees about it, whom an answer replies to and who may steer
  * (`Message.agent_request`, `Message.replies_to`, `ConversationSnapshot.steerable_after_ordinal`);
  * this only words what each reader sees and picks the messages that offer an action.
  */
@@ -44,17 +45,38 @@ export function runRequestAction(
 }
 
 /**
- * The quiet line a steered message carries for every reader, or `null` for any other message: what
- * the owner's steer says to the message's author, to the owner and to everyone else.
+ * The quiet line a message to another person's agent carries inside its bubble for every reader
+ * (REQ-115.7, SPEC-020 D6), or `null` when it carries none: where a request stands with the owner
+ * (the core's `agent_request.card`, except the owner's own Decide card) or what a steer did. The
+ * name line already says whose agent was asked, so the line names the owner as the one who
+ * decides. While the owner's agent cooks, the line says it was approved, with `checkout` (where
+ * it cooks, {@link ownerCheckout}) when known; the agent's live cooking line under the transcript
+ * (presence) counts its time.
  */
-export function steerStatusText(message: Message): string | null {
+export function requestStatusText(message: Message, checkout: string | null = null): string | null {
   const request = message.agent_request;
-  if (request?.state !== "Steered") return null;
+  if (request === null) return null;
   const owner = request.agent_owner;
-  if (owner.is_self) return "You steered your agent with this message";
-  return message.person.is_self
-    ? `${owner.label} steered their agent with your message`
-    : `${owner.label} steered their agent with this message`;
+  if (request.state === "Steered") {
+    if (owner.is_self) return "You steered your agent with this message";
+    return message.person.is_self
+      ? `${owner.label} steered their agent with your message`
+      : `${owner.label} steered their agent with this message`;
+  }
+  const decider = owner.is_self ? "You" : owner.label;
+  switch (request.card) {
+    case "Waiting":
+      return `Waiting for ${owner.label} to approve`;
+    case "Cooking":
+      return checkout === null ? `${decider} approved` : `${decider} approved · ${checkout}`;
+    case "Declined":
+      return `${decider} declined`;
+    case "Unfinished":
+      return `${personAgentLabel(owner)} didn’t finish`;
+    case "Decide":
+    case null:
+      return null;
+  }
 }
 
 /**
@@ -93,8 +115,8 @@ export function alwaysAllowLabel(person: PersonRef): { label: string; descriptio
 }
 
 /**
- * Where the owner's agent cooks, for the requester's "Cooking…" line, when it differs from the reader's
- * own checkout: "on feature/x @abc1234". `null` when the same, or when either checkout is not known.
+ * Where the owner's agent cooks, for an approved request's line, when it differs from the reader's own
+ * checkout: "on feature/x @abc1234". `null` when the same, or when either checkout is not known.
  */
 export function ownerCheckout(owner: PersonRef, context: CodeContextStatus | null): string | null {
   if (context === null) return null;
