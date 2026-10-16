@@ -94,7 +94,8 @@ function runningSummary(startedAt: number | null): string {
 /**
  * The work of an agent turn: the steps it reported, hidden until the renderer's toggle opens them. While
  * the turn runs the toggle is "Cooking… ‹clock›" below the agent's name; the clock counts from
- * the first reported step and the renderer ticks it. Once the turn settled the toggle is the name line's
+ * the first reported step and the renderer ticks it. Progress text stays visible below the folded work.
+ * Once the turn settled the toggle is the name line's
  * metadata ({@link workMeta}) instead. `runId` names the container, which the renderer remembers open.
  * The status span is the one polite announcement; the ticking clock stays out of it.
  */
@@ -108,7 +109,25 @@ function workMarkup(runId: string, model: WorkLineModel): string {
     model.interim === null ? "" : `<p class="discussion-work-interim">${escapeText(model.interim)}</p>`;
   return `<div class="discussion-work${model.active ? " is-running" : ""}" id="work-${escapeText(runId)}">${summary}${status}<ol class="discussion-work-steps">${model.steps
     .map(workStepMarkup)
-    .join("")}</ol>${interim}</div>`;
+    .join("")}</ol></div>${interim}`;
+}
+
+/** Active work has a stable placeholder; its changing content is sent separately to the renderer. */
+function staticWorkMarkup(runId: string, model: WorkLineModel): string {
+  return workMarkup(runId, model.active ? { ...model, steps: [], startedAt: null, interim: null } : model);
+}
+
+/** The latest active work bodies, updated without replacing messages or their inline change cards. */
+export function transcriptWorkUpdates(
+  work: ReadonlyMap<string, WorkLineModel> | undefined,
+  working: TranscriptMarkers["working"],
+): readonly { runId: string; markup: string }[] {
+  const updates = [...(work ?? [])].flatMap(([runId, model]) =>
+    model.active ? [{ runId, markup: workMarkup(runId, model) }] : [],
+  );
+  if (working?.work.active === true)
+    updates.push({ runId: working.runId, markup: workMarkup(working.runId, working.work) });
+  return updates;
 }
 
 /**
@@ -253,7 +272,7 @@ function messageMarkup(
       ? ""
       : `<time class="discussion-message-time" datetime="${instant.datetime}" title="${escapeText(instant.full)}"></time>`;
   const actions = `<div class="discussion-message-actions">${time}</div>`;
-  const body = `<div class="discussion-message-body">${agent ? workMarkup(message.id, agentWork) : ""}${message.html}</div>`;
+  const body = `<div class="discussion-message-body">${agent ? staticWorkMarkup(message.id, agentWork) : ""}${message.html}</div>`;
   const open = `<article id="message-${escapeText(message.id)}" class="${classes.join(" ")}" tabindex="0"${spanIndex === undefined ? "" : ` data-ps-source="${String(spanIndex)}"`}>`;
   // Agent answers are unboxed under their name; people's messages are bubbles with the avatar beside.
   return `${open}${avatar}<div class="discussion-bubble">${header}${body}${status}</div>${actions}</article>`;
@@ -266,8 +285,8 @@ function messageMarkup(
 function workingMarkup(runId: string, work: WorkLineModel): string {
   return (
     `<article class="discussion-message is-agent is-own"><div class="discussion-bubble">` +
-    `<header><strong>${escapeText(agentLabel)}</strong></header>` +
-    `<div class="discussion-message-body">${workMarkup(runId, work)}</div></div></article>`
+    `<header><strong>${escapeText(agentLabel)}</strong>${work.active ? "" : workMeta("Work", work)}</header>` +
+    `<div class="discussion-message-body">${staticWorkMarkup(runId, work)}</div></div></article>`
   );
 }
 

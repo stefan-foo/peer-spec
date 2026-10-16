@@ -81,6 +81,8 @@ pub(crate) const MAXIMUM_GEOMETRY_MAGNITUDE: u64 = 1_000_000;
 pub(crate) const MAXIMUM_INLINE_SLOT_HEIGHT: u64 = 10_000;
 /// Longest display-only inline-slot markup, in UTF-16 code units.
 pub(crate) const MAXIMUM_INLINE_SLOT_MARKUP_CHARACTERS: u64 = 1_000_000;
+/// Longest display-only agent work update, in UTF-16 code units.
+pub(crate) const MAXIMUM_DISCUSSION_WORK_MARKUP_CHARACTERS: u64 = 1_000_000;
 /// The renderer truncates a diagram error to this many UTF-16 code units before reporting it.
 pub(crate) const MAXIMUM_REPAIR_ERROR_CHARACTERS: u64 = 1_024;
 /// The host refuses a diagram error longer than this many UTF-8 bytes.
@@ -129,6 +131,10 @@ const LIMITS: &[(&str, u64)] = &[
     ("maximumDiagramViewports", MAXIMUM_DIAGRAM_VIEWPORTS),
     ("maximumDiagrams", MAXIMUM_DIAGRAMS),
     ("maximumDiscussionPins", MAXIMUM_DISCUSSION_PINS),
+    (
+        "maximumDiscussionWorkMarkupCharacters",
+        MAXIMUM_DISCUSSION_WORK_MARKUP_CHARACTERS,
+    ),
     (
         "maximumDiscussionTitleBytes",
         MAXIMUM_DISCUSSION_TITLE_BYTES,
@@ -760,6 +766,16 @@ const HOST_MESSAGES: &[HostMessage] = &[
         function: "peerSpecSetDiscussionTether",
         purpose: "Turns the open pin's geometry in focusedDiscussionPlacement (`pin`) on or off, for a host that connects the open discussion's pin to its thread. Off when the renderer loads; while off the renderer measures nothing for it.",
         arguments: &[Field::new("enabled", Kind::Boolean)],
+    },
+    HostMessage {
+        name: "setDiscussionWork",
+        function: "peerSpecSetDiscussionWork",
+        purpose: "Updates one own running turn's clock, reported steps and visible interim text in place. Folded steps are retained until opened; stale generations and missing or settled turns are refused.",
+        arguments: &[
+            Field::new("runID", Kind::String).limited("maximumIdentifierBytes"),
+            Field::new("markup", Kind::String).limited("maximumDiscussionWorkMarkupCharacters"),
+            GENERATION_ID,
+        ],
     },
     HostMessage {
         name: "setFocusedDiscussion",

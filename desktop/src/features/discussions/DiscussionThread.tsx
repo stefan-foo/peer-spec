@@ -50,7 +50,7 @@ import { PeerActivityLines } from "./PeerActivityLines";
 import { type PeerAgentTurn, peerAgentTurns, peopleNames } from "./peerActivityModel";
 import { ThreadComposer } from "./ThreadComposer";
 import { ThreadParticipants } from "./ThreadParticipants";
-import { transcriptMarkup, unsentMessages } from "./transcriptMarkup";
+import { transcriptMarkup, transcriptWorkUpdates, unsentMessages } from "./transcriptMarkup";
 import { useReadAcknowledgement } from "./useReadAcknowledgement";
 import { useTranscript } from "./useTranscript";
 import { useTranscriptWork } from "./useTranscriptWork";
@@ -120,7 +120,11 @@ export function DiscussionThread({
   const state = useTranscript(selectedId);
   const controls = useReaderControls();
   const { transcript } = state;
-  const work = useTranscriptWork(selectedId, transcript?.messages);
+  const work = useTranscriptWork(
+    selectedId,
+    transcript?.messages,
+    transcript?.snapshot.active_run_id ?? null,
+  );
   const conversation = transcript?.snapshot.conversation ?? null;
   // The detached window's page has no heading above the discussion, so its title is the page's h1.
   const Title = presentation === "page" ? "h1" : "h2";
@@ -271,22 +275,22 @@ export function DiscussionThread({
   const workLines = work?.work;
   const reasoning = work?.reasoning;
   const working = work?.working ?? null;
+  const markup =
+    selectedId === null || messages === undefined || (messages.length === 0 && working === null)
+      ? null
+      : transcriptMarkup(messages, workLines, messageSpans, shared, {
+          working,
+          reasoning,
+          ownPin,
+          checkouts,
+          peerTurns,
+        });
+  // Active steps and progress travel separately, so their updates keep this document and its slots intact.
   const content = useMemo(
-    () =>
-      selectedId === null || messages === undefined || messages.length === 0
-        ? null
-        : {
-            document: transcriptKey(selectedId),
-            markup: transcriptMarkup(messages, workLines, messageSpans, shared, {
-              working,
-              reasoning,
-              ownPin,
-              checkouts,
-              peerTurns,
-            }),
-          },
-    [selectedId, messages, workLines, reasoning, working, messageSpans, shared, ownPin, checkouts, peerTurns],
+    () => (selectedId === null || markup === null ? null : { document: transcriptKey(selectedId), markup }),
+    [selectedId, markup],
   );
+  const workUpdates = useMemo(() => transcriptWorkUpdates(workLines, working), [workLines, working]);
   // The person's own messages the host refused, each offered again under the transcript.
   const unsent = useMemo(() => (messages === undefined ? [] : unsentMessages(messages)), [messages]);
   const [retrying, setRetrying] = useState<string | null>(null);
@@ -709,7 +713,7 @@ export function DiscussionThread({
           }}
         />
       )}
-      {transcript !== null && transcript.messages.length === 0 && (
+      {transcript !== null && transcript.messages.length === 0 && working === null && (
         <p className="empty-state discussion-empty">No messages yet</p>
       )}
       <div className="discussion-transcript-area" data-empty={content === null || undefined}>
@@ -721,6 +725,7 @@ export function DiscussionThread({
         <ContentSurface
           title="Discussion"
           content={content}
+          workUpdates={workUpdates}
           hidden={!shown || content === null}
           zoom={controls.zoom}
           positions={controls.positions}

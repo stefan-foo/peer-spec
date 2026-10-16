@@ -153,12 +153,14 @@ exports, run instructions, invite links and code-version menu entries. Validate 
 `./scripts/test-core.sh -p peer-spec-desktop --lib clipboard` and, from `desktop/`,
 `npx vitest run src/ipc/clipboard.test.ts src/features/reader/ContentSurface.test.ts src/features/agent/RunInput.test.ts src/features/collaboration/CollaborationControls.test.ts`.
 
-While your agent's turn runs, **Cooking… 0:42 ›** sits below **Agent**, aligned to the left:
-"Cooking…" shimmers slowly (still with Reduce Motion) and the clock counts up from the first
-reported work step. Click the disclosure (or use Enter or Space) to reveal the reported reasoning,
-tool activity and streamed interim text below it. They start folded and keep your choice as updates
-arrive; active interim text takes no space above the composer. A turn with interim text but no steps
-yet can still be opened, without inventing a start time. When the turn ends its duration joins the
+As soon as the core admits your agent's turn, **Cooking…** sits below **Agent**, aligned to the left.
+"Cooking…" shimmers slowly (still with Reduce Motion). The clock starts with the first reported work
+step; no start time is invented while preparing. Once steps arrive, **Cooking… 0:42 ›** opens the
+reported reasoning and tool activity (click, Enter or Space). They start folded and keep your choice
+as updates arrive. Short progress messages appear directly in the chat, outside the disclosure.
+Active work updates keep the existing transcript, clock, reading position and change-card controls
+in place; a closed disclosure retains the latest steps without rebuilding its hidden list.
+When the turn ends its duration joins the
 name line's metadata on the right, **Sonnet 5.5 · Low · 1m 12s ›**; clicking that opens the same steps above the answer.
 Hovering or focusing an unposted own or peer turn does not treat it as a posted message with a timestamp.
 Another person's answer has no steps. The thread bar lists

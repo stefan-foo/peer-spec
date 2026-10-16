@@ -3,6 +3,7 @@ import { act, createElement as h } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { mount } from "../../components/mountForTest";
+import { EntityCache } from "../../app/entityCache";
 import type { AgentRun, ConversationRunWorkSteps, Message } from "../../generated/bindings";
 import { conversationWorkSteps } from "../../ipc/agentRuns";
 import { useTranscriptWork } from "./useTranscriptWork";
@@ -15,10 +16,7 @@ vi.mock("../agent/useRunData", () => ({
     failure: id === null ? null : reads.failure,
   }),
 }));
-const cache = {
-  subscribe: () => () => undefined,
-  observeNotices: () => () => undefined,
-};
+const cache = new EntityCache();
 vi.mock("../../app/workbenchData", () => ({ useWorkbenchData: () => ({ ready: true, cache }) }));
 
 const steps = [
@@ -52,9 +50,33 @@ const run: AgentRun = {
   question_request: null,
   capture: "Pending",
 };
+const answer: Message = {
+  id: "r1",
+  conversation_id: "c1",
+  ordinal: 2,
+  version: 1,
+  body: "The relevant rule.",
+  html: "<p>The relevant rule.</p>",
+  actor: "codex:fixture",
+  author: { Provider: { provider: "codex", model: "fixture" } },
+  person: { id: "self", label: "", is_self: true, pin: null },
+  sync: "Committed",
+  addressed: null,
+  agent_request: null,
+  replies_to: null,
+  recorded_at: "2026-10-16T10:00:02Z",
+};
 const noMessages: Message[] = [];
-function Probe({ id = "c1", messages = noMessages }: { id?: string; messages?: Message[] }) {
-  const state = useTranscriptWork(id, messages);
+function Probe({
+  id = "c1",
+  messages = noMessages,
+  activeRunId = null,
+}: {
+  id?: string;
+  messages?: Message[];
+  activeRunId?: string | null;
+}) {
+  const state = useTranscriptWork(id, messages, activeRunId);
   return h(
     "pre",
     null,
@@ -76,6 +98,23 @@ beforeEach(() => {
 });
 
 describe("transcript work and streamed activity", () => {
+  it("follows an admitted Preparing turn before a work batch or first step arrives", async () => {
+    vi.mocked(conversationWorkSteps).mockResolvedValue([]);
+    const view = mount(h(Probe));
+    await settle();
+    vi.mocked(conversationWorkSteps).mockReturnValue(new Promise(() => undefined));
+    reads.run = { ...run, status: "Preparing", provisional_text: "" };
+
+    view.rerender(h(Probe, { activeRunId: "r1" }));
+
+    const state = JSON.parse(view.container.textContent) as { working: unknown };
+    expect(state.working).toMatchObject({
+      runId: "r1",
+      work: { active: true, visible: true, startedAt: null, elapsed: null, steps: [], interim: null },
+    });
+    view.unmount();
+  });
+
   it("attaches live interim text to its own turn and replaces it with the completed answer's steps", async () => {
     const view = mount(h(Probe));
     await settle();
@@ -85,22 +124,6 @@ describe("transcript work and streamed activity", () => {
     expect(view.container.textContent).toContain('"interim":"I found the relevant rule."');
     reads.run = { ...run, status: "Completed" };
     vi.mocked(conversationWorkSteps).mockResolvedValue([{ ...batch, status: "Completed" }]);
-    const answer: Message = {
-      id: "r1",
-      conversation_id: "c1",
-      ordinal: 2,
-      version: 1,
-      body: "The relevant rule.",
-      html: "<p>The relevant rule.</p>",
-      actor: "codex:fixture",
-      author: { Provider: { provider: "codex", model: "fixture" } },
-      person: { id: "self", label: "", is_self: true, pin: null },
-      sync: "Committed",
-      addressed: null,
-      agent_request: null,
-      replies_to: null,
-      recorded_at: "2026-10-16T10:00:02Z",
-    };
     view.rerender(h(Probe, { messages: [answer] }));
     await settle();
     expect(view.container.textContent).toContain('"working":null');
@@ -113,6 +136,15 @@ describe("transcript work and streamed activity", () => {
       ["r1", { active: false, steps: [{ detail: "Checking the workspace." }] }],
     ]);
     expect(state.reasoning).toEqual([["r1", "high"]]);
+    vi.mocked(conversationWorkSteps).mockRejectedValue(new Error("The work history refresh failed"));
+    act(() => {
+      cache.apply([{ sequence: 3, kind: { RunChanged: { run_id: "r1", version: 3 } } }]);
+    });
+    await settle();
+    const retained = JSON.parse(view.container.textContent) as typeof state;
+    expect(retained.work).toEqual(state.work);
+    expect(retained.reasoning).toEqual(state.reasoning);
+    expect(view.container.textContent).toContain("The work history refresh failed");
     view.unmount();
   });
 
@@ -141,6 +173,95 @@ describe("transcript work and streamed activity", () => {
     view.rerender(h(Probe));
     expect(view.container.textContent).toContain('"interim":"I’ll read the workspace."');
     expect(view.container.textContent).toContain('"failure":"The run refresh failed"');
+    view.unmount();
+  });
+
+  it("keeps admitted progress and reported steps when a batch refresh fails", async () => {
+    const view = mount(h(Probe, { activeRunId: "r1" }));
+    await settle();
+    vi.mocked(conversationWorkSteps).mockRejectedValue(new Error("The work batch failed"));
+    reads.run = { ...run, provisional_text: "The latest stream still arrives." };
+    act(() => {
+      cache.apply([{ sequence: 1, kind: { RunChanged: { run_id: "r1", version: 1 } } }]);
+    });
+    await settle();
+
+    expect(view.container.textContent).toContain('"interim":"The latest stream still arrives."');
+    expect(view.container.textContent).toContain("Checking the workspace.");
+    expect(view.container.textContent).toContain("The work batch failed");
+    view.unmount();
+  });
+
+  it("refreshes work for an admitted run absent from the previous batch", async () => {
+    vi.mocked(conversationWorkSteps).mockResolvedValue([]);
+    const view = mount(h(Probe, { activeRunId: "r1" }));
+    await settle();
+    expect(view.container.textContent).not.toContain("Checking the workspace.");
+    vi.mocked(conversationWorkSteps).mockResolvedValue([batch]);
+
+    act(() => {
+      cache.apply([{ sequence: 2, kind: { RunChanged: { run_id: "r1", version: 2 } } }]);
+    });
+    await settle();
+
+    expect(view.container.textContent).toContain("Checking the workspace.");
+    view.unmount();
+  });
+
+  it("shows admitted progress on a first batch failure without inventing evidence", async () => {
+    vi.mocked(conversationWorkSteps).mockRejectedValue(new Error("Evidence unavailable"));
+    reads.run = { ...run, status: "Preparing", provisional_text: "Starting the turn." };
+    const view = mount(h(Probe, { activeRunId: "r1" }));
+    await settle();
+
+    expect(view.container.textContent).toContain('"interim":"Starting the turn."');
+    expect(view.container.textContent).toContain('"startedAt":null');
+    expect(view.container.textContent).toContain("Evidence unavailable");
+    view.unmount();
+  });
+
+  it("retains completed work until the posted answer arrives without showing final text twice", async () => {
+    const view = mount(h(Probe, { activeRunId: "r1" }));
+    await settle();
+    reads.run = { ...run, status: "Completed", provisional_text: "The final answer." };
+    vi.mocked(conversationWorkSteps).mockResolvedValue([{ ...batch, status: "Completed" }]);
+
+    view.rerender(h(Probe));
+    await settle();
+
+    const state = JSON.parse(view.container.textContent) as { working: unknown };
+    expect(state.working).toMatchObject({ runId: "r1", work: { active: false, interim: null } });
+    expect(view.container.textContent).not.toContain("The final answer.");
+    view.rerender(h(Probe, { messages: [answer] }));
+    await settle();
+    expect(view.container.textContent).toContain('"working":null');
+    expect(view.container.textContent).toContain("Checking the workspace.");
+    view.unmount();
+  });
+
+  it("clears stale Cooking when the run failed before its batch caught up", async () => {
+    const view = mount(h(Probe, { activeRunId: "r1" }));
+    await settle();
+    reads.run = { ...run, status: "Failed", error: "The provider stopped" };
+
+    view.rerender(h(Probe, { activeRunId: "r1" }));
+
+    expect(view.container.textContent).toContain('"working":null');
+    expect(view.container.textContent).not.toContain("I’ll read the workspace.");
+    view.unmount();
+  });
+
+  it("does not show a previous discussion's admitted stream when navigating during a failed read", async () => {
+    vi.mocked(conversationWorkSteps).mockRejectedValue(new Error("Evidence unavailable"));
+    const view = mount(h(Probe, { activeRunId: "r1" }));
+    await settle();
+    view.rerender(h(Probe, { id: "c2", activeRunId: "r2" }));
+    expect(view.container.textContent).not.toContain("I’ll read the workspace.");
+    await settle();
+    expect(view.container.textContent).not.toContain("I’ll read the workspace.");
+    reads.run = { ...run, run_id: "r2", conversation_id: "c1", provisional_text: "Wrong discussion." };
+    view.rerender(h(Probe, { id: "c2", activeRunId: "r2" }));
+    expect(view.container.textContent).not.toContain("Wrong discussion.");
     view.unmount();
   });
 });

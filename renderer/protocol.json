@@ -354,6 +354,26 @@
       "function": "peerSpecSetDiscussionTether",
       "purpose": "Turns the open pin's geometry in focusedDiscussionPlacement (`pin`) on or off, for a host that connects the open discussion's pin to its thread. Off when the renderer loads; while off the renderer measures nothing for it."
     },
+    "setDiscussionWork": {
+      "arguments": [
+        {
+          "limit": "maximumIdentifierBytes",
+          "name": "runID",
+          "type": "string"
+        },
+        {
+          "limit": "maximumDiscussionWorkMarkupCharacters",
+          "name": "markup",
+          "type": "string"
+        },
+        {
+          "name": "generationID",
+          "type": "string"
+        }
+      ],
+      "function": "peerSpecSetDiscussionWork",
+      "purpose": "Updates one own running turn's clock, reported steps and visible interim text in place. Folded steps are retained until opened; stale generations and missing or settled turns are refused."
+    },
     "setFocusedDiscussion": {
       "arguments": [
         {
@@ -541,6 +561,7 @@
     "maximumDiagrams": 20,
     "maximumDiscussionPins": 1024,
     "maximumDiscussionTitleBytes": 512,
+    "maximumDiscussionWorkMarkupCharacters": 1000000,
     "maximumExternalUrlBytes": 2048,
     "maximumFindQueryBytes": 1024,
     "maximumGeometryMagnitude": 1000000,

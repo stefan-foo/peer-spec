@@ -2,31 +2,56 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { entityKeys } from "../../app/entityCache";
 import { useCoalescedRead } from "../../app/useCoalescedRead";
 import { useWorkbenchData } from "../../app/workbenchData";
-import type { Message } from "../../generated/bindings";
+import type { ConversationRunWorkSteps, Message } from "../../generated/bindings";
 import { conversationWorkSteps } from "../../ipc/agentRuns";
 import { describeFailure } from "../../ipc/host";
 import { type WorkLineModel, workLineModel } from "../agent/workLineModel";
 import { isActiveStatus } from "../agent/runPresentation";
 import { useAgentRun } from "../agent/useRunData";
 
+/** Retained work evidence and the most recently admitted turn awaiting its posted answer. */
+interface TranscriptWork {
+  id: string;
+  work: ReadonlyMap<string, WorkLineModel>;
+  reasoning: ReadonlyMap<string, string>;
+  runs: ReadonlyMap<string, ConversationRunWorkSteps>;
+  runId: string | null;
+  failure: string | null;
+}
+
+const noWork: ReadonlyMap<string, WorkLineModel> = new Map();
+const noReasoning: ReadonlyMap<string, string> = new Map();
+const noRuns: ReadonlyMap<string, ConversationRunWorkSteps> = new Map();
+
 /**
- * The work lines of a transcript's agent answers. Local answers use their run identity as message
- * identity (core output commit); peers have no local run. `working` is your agent's turn in
- * progress that has not answered yet (no message has its run's identity), shown as the message its
- * answer will become (SPEC-018 REQ-114.7); `null` when none is. `reasoning` is the
- * reasoning level of each of your own agent's answers, by message identity (REQ-113.3).
+ * The work of posted answers and the admitted personal turn awaiting its answer. `activeRunId`
+ * comes from the conversation snapshot, so its run is followed before any work step is reported.
+ * Batch evidence is retained on failure. A completed turn remains until its answer arrives, with
+ * its actual settled state and no duplicate provisional answer. No start time is inferred.
  */
-export function useTranscriptWork(conversationId: string | null, messages: readonly Message[] | undefined) {
+export function useTranscriptWork(
+  conversationId: string | null,
+  messages: readonly Message[] | undefined,
+  activeRunId: string | null = null,
+) {
   const { cache } = useWorkbenchData();
-  const runs = useRef<{ id: string; ids: ReadonlySet<string> } | null>(null);
-  const [state, setState] = useState<{
-    id: string;
-    work: ReadonlyMap<string, WorkLineModel>;
-    reasoning: ReadonlyMap<string, string>;
-    working: { runId: string; work: WorkLineModel } | null;
-    failure: string | null;
-  } | null>(null);
+  const knownRuns = useRef<{ id: string; ids: ReadonlySet<string> } | null>(null);
+  const [state, setState] = useState<TranscriptWork | null>(null);
   const refresh = useCoalescedRead(conversationId, entityKeys.conversation, async (id, current) => {
+    // Remember the admitted identity independently of the batch read, including while it fails.
+    if (activeRunId !== null && current())
+      setState((previous) =>
+        previous?.id === id && previous.runId === activeRunId
+          ? previous
+          : {
+              id,
+              work: previous?.id === id ? previous.work : noWork,
+              reasoning: previous?.id === id ? previous.reasoning : noReasoning,
+              runs: previous?.id === id ? previous.runs : noRuns,
+              runId: activeRunId,
+              failure: previous?.id === id ? previous.failure : null,
+            },
+      );
     try {
       const batch = await conversationWorkSteps(id);
       const byRun = new Map(batch.map((run) => [run.run_id, run]));
@@ -45,28 +70,38 @@ export function useTranscriptWork(conversationId: string | null, messages: reado
       );
       const answered = new Set((messages ?? []).map((message) => message.id));
       const running = batch.find((run) => isActiveStatus(run.status) && !answered.has(run.run_id));
-      const working =
-        running === undefined
-          ? null
-          : { runId: running.run_id, work: workLineModel(running.status, running.steps, Date.now()) };
       if (current()) {
-        runs.current = { id, ids: new Set(byRun.keys()) };
-        setState({ id, work: new Map(entries), reasoning, working, failure: null });
+        knownRuns.current = { id, ids: new Set(byRun.keys()) };
+        setState((previous) => {
+          const prior = previous?.id === id ? previous : null;
+          const runId = activeRunId ?? running?.run_id ?? prior?.runId ?? null;
+          return {
+            id,
+            work: new Map(entries),
+            reasoning,
+            runs: byRun,
+            runId: runId !== null && !answered.has(runId) ? runId : null,
+            failure: null,
+          };
+        });
       }
     } catch (error: unknown) {
       if (current())
-        setState({
+        setState((previous) => ({
           id,
-          work: new Map(),
-          reasoning: new Map(),
-          working: null,
+          work: previous?.id === id ? previous.work : noWork,
+          reasoning: previous?.id === id ? previous.reasoning : noReasoning,
+          runs: previous?.id === id ? previous.runs : noRuns,
+          runId: previous?.id === id ? previous.runId : activeRunId,
           failure: describeFailure(error),
-        });
+        }));
     }
   });
   useEffect(() => {
     refresh();
-  }, [messages, refresh]);
+  }, [messages, activeRunId, refresh]);
+  const current = state?.id === conversationId ? state : null;
+  const followedRunId = activeRunId ?? current?.runId ?? null;
   useEffect(
     () =>
       cache.observeNotices((notices) => {
@@ -75,32 +110,39 @@ export function useTranscriptWork(conversationId: string | null, messages: reado
             ({ kind }) =>
               typeof kind === "object" &&
               "RunChanged" in kind &&
-              runs.current?.id === conversationId &&
-              runs.current.ids.has(kind.RunChanged.run_id),
+              (kind.RunChanged.run_id === followedRunId ||
+                (knownRuns.current?.id === conversationId &&
+                  knownRuns.current.ids.has(kind.RunChanged.run_id))),
           )
         )
           refresh();
       }),
-    [conversationId, cache, refresh],
+    [conversationId, followedRunId, cache, refresh],
   );
-  const current = state?.id === conversationId ? state : null;
-  const { run, failure } = useAgentRun(current?.working?.runId ?? null);
+  const { run, failure } = useAgentRun(followedRunId);
   return useMemo(() => {
-    if (current === null) return null;
-    const working = current.working;
-    if (working === null || run === null || run.run_id !== working.runId)
-      return failure === null ? current : { ...current, failure: current.failure ?? failure };
+    if (conversationId === null) return null;
+    const ownRun = run?.run_id === followedRunId && run.conversation_id === conversationId ? run : null;
+    const evidence = followedRunId === null ? undefined : current?.runs.get(followedRunId);
+    const status = ownRun?.status ?? evidence?.status ?? null;
+    const answered = messages?.some((message) => message.id === followedRunId) === true;
+    const working =
+      followedRunId !== null &&
+      !answered &&
+      status !== null &&
+      (isActiveStatus(status) || status === "Completed")
+        ? {
+            runId: followedRunId,
+            work: workLineModel(status, evidence?.steps ?? null, Date.now(), ownRun?.provisional_text),
+          }
+        : null;
+    if (current === null && working === null && failure === null) return null;
     return {
-      ...current,
-      failure: current.failure ?? failure,
-      working: {
-        ...working,
-        work: {
-          ...working.work,
-          interim:
-            isActiveStatus(run.status) && run.provisional_text.trim() !== "" ? run.provisional_text : null,
-        },
-      },
+      id: conversationId,
+      work: current?.work ?? noWork,
+      reasoning: current?.reasoning ?? noReasoning,
+      working,
+      failure: current?.failure ?? failure,
     };
-  }, [current, run, failure]);
+  }, [conversationId, current, followedRunId, messages, run, failure]);
 }

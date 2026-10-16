@@ -21,6 +21,7 @@ type RendererWindow = Window & {
     markers: object,
     preservePosition?: boolean,
   ) => Promise<unknown>;
+  peerSpecSetDiscussionWork: (runID: string, markup: string, generationID: string) => boolean;
 };
 
 const rendererWindow = window as unknown as RendererWindow;
@@ -40,18 +41,22 @@ beforeAll(() => {
   (0, eval)(rendererSource);
 });
 
-afterEach(() => {
+afterEach(async () => {
+  await rendererWindow.peerSpecRender("", "empty", {});
   vi.useRealTimers();
 });
 
 const steps =
   '<ol class="discussion-work-steps"><li><span class="work-verb">Read</span><code>a.md</code></li></ol>';
 const article = (inner: string) =>
-  `<article class="discussion-message is-agent"><div class="discussion-bubble">${inner}</div></article>`;
+  `<article class="discussion-message is-agent is-own"><div class="discussion-bubble">${inner}</div></article>`;
+const workFragment = (detail = steps, interim: string | null = null, clock = "") =>
+  `<div class="discussion-work is-running" id="work-r1"><p class="discussion-work-summary"><span class="discussion-work-toggle">Cooking… ${clock}</span></p>${detail}</div>` +
+  (interim === null ? "" : `<p class="discussion-work-interim">${interim}</p>`);
 const running = (clock: string) =>
   article(
     `<header><strong>Agent</strong></header>` +
-      `<div class="discussion-message-body"><div class="discussion-work is-running" id="work-r1"><p class="discussion-work-summary"><span class="discussion-work-toggle">Cooking… ${clock}</span></p>${steps}</div></div>`,
+      `<div class="discussion-message-body">${workFragment(steps, null, clock)}</div>`,
   );
 const settled = article(
   `<header><strong>Agent</strong><span class="discussion-message-meta discussion-work-toggle">gpt · 1m 12s</span></header>` +
@@ -92,26 +97,197 @@ describe("an agent's work toggle", () => {
     expect(toggle()?.getAttribute("aria-expanded")).toBe("false");
   });
 
-  it("folds a streamed interim response with the disclosure below the name even before steps arrive", async () => {
-    const markup = running("").replace(
-      steps,
-      '<ol class="discussion-work-steps"></ol><p class="discussion-work-interim">Inspecting the workspace.</p>',
+  it("keeps interim progress in the chat before steps arrive and outside the folded evidence", async () => {
+    const markup = article(
+      `<header><strong>Agent</strong></header><div class="discussion-message-body">${workFragment('<ol class="discussion-work-steps"></ol>', "Inspecting the workspace.")}</div>`,
     );
     await rendererWindow.peerSpecRender(transcript(markup), "interim-1", {});
     expect(toggle()?.closest(".discussion-work-summary")).not.toBeNull();
-    expect(toggle()?.getAttribute("aria-expanded")).toBe("false");
-    expect(work()?.querySelector(".discussion-work-interim")?.textContent).toBe("Inspecting the workspace.");
-    toggle()?.click();
-    expect(work()?.classList.contains("is-expanded")).toBe(true);
+    expect(toggle()?.hasAttribute("role")).toBe(false);
+    expect(work()?.nextElementSibling?.textContent).toBe("Inspecting the workspace.");
+    expect(work()?.querySelector(".discussion-work-interim")).toBeNull();
+    expect(work()?.classList.contains("is-expanded")).toBe(false);
+  });
+
+  it("updates progress and the clock in place while deferring only the latest folded steps", async () => {
+    vi.useFakeTimers({ now: Date.parse("2026-10-05T10:00:42Z") });
     await rendererWindow.peerSpecRender(
-      transcript(markup.replace("workspace.", "workspace. Reading files.")),
-      "interim-2",
+      transcript(running("").replace(steps, '<ol class="discussion-work-steps"></ol>')),
+      "live",
+      {},
+    );
+    const originalWork = work();
+    const originalToggle = toggle();
+    const originalHeader = document.querySelector("header");
+    const name = originalHeader?.querySelector("strong")?.firstChild;
+    if (name === undefined || name === null) throw new Error("Missing agent label");
+    const range = document.createRange();
+    range.selectNodeContents(name);
+    window.getSelection()?.removeAllRanges();
+    window.getSelection()?.addRange(range);
+    const clock =
+      '<time class="discussion-work-clock" datetime="2026-10-05T10:00:00Z" aria-hidden="true"></time>';
+    expect(
+      rendererWindow.peerSpecSetDiscussionWork("r1", workFragment(steps, "Reading a.md", clock), "live"),
+    ).toBe(true);
+    const originalClock = document.querySelector("time.discussion-work-clock");
+    const originalProgress = work()?.nextElementSibling;
+    const latest = steps.replace(
+      "</ol>",
+      '<li><span class="work-verb">Read</span><code>b.md</code></li></ol>',
+    );
+    expect(
+      rendererWindow.peerSpecSetDiscussionWork("r1", workFragment(latest, "Reading b.md", clock), "live"),
+    ).toBe(true);
+    expect(work()).toBe(originalWork);
+    expect(toggle()).toBe(originalToggle);
+    expect(document.querySelector("header")).toBe(originalHeader);
+    expect(document.querySelector("time.discussion-work-clock")).toBe(originalClock);
+    expect(originalClock?.textContent).toBe("0:42");
+    expect(work()?.nextElementSibling).toBe(originalProgress);
+    expect(originalProgress?.textContent).toBe("Reading b.md");
+    expect(window.getSelection()?.anchorNode).toBe(name);
+    expect(work()?.querySelectorAll("li")).toHaveLength(0);
+    expect(toggle()?.getAttribute("aria-expanded")).toBe("false");
+    toggle()?.focus();
+    toggle()?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    expect(work()?.querySelectorAll("li")).toHaveLength(2);
+    expect(work()?.textContent).toContain("b.md");
+    expect(originalProgress?.textContent).toBe("Reading b.md");
+    const progressText = originalProgress?.firstChild;
+    if (progressText === undefined || progressText === null) throw new Error("Missing progress text");
+    const progressSelection = document.createRange();
+    progressSelection.setStart(progressText, 0);
+    progressSelection.setEnd(progressText, 7);
+    window.getSelection()?.removeAllRanges();
+    window.getSelection()?.addRange(progressSelection);
+    rendererWindow.peerSpecSetDiscussionWork(
+      "r1",
+      workFragment(latest, "Reading b.md. Done.", clock),
+      "live",
+    );
+    expect(window.getSelection()?.toString()).toBe("Reading");
+    expect(window.getSelection()?.anchorNode).toBe(progressText);
+    // An unrelated structural update carries live evidence until the host replays it.
+    await rendererWindow.peerSpecRender(
+      transcript(running("").replace(steps, '<ol class="discussion-work-steps"></ol>')),
+      "next-live",
       {},
       true,
     );
     expect(toggle()?.getAttribute("aria-expanded")).toBe("true");
-    toggle()?.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
-    expect(work()?.classList.contains("is-expanded")).toBe(false);
+    expect(document.activeElement).toBe(toggle());
+    expect(work()?.querySelectorAll("li")).toHaveLength(2);
+    expect(document.querySelector("time.discussion-work-clock")?.textContent).toBe("0:42");
+    // Completion keeps the existing disclosure choice, moves it to metadata, and stops its clock.
+    await rendererWindow.peerSpecRender(transcript(settled), "done", {}, true);
+    expect(toggle()?.closest("header")).not.toBeNull();
+    expect(toggle()?.getAttribute("aria-expanded")).toBe("true");
+    expect(document.activeElement).toBe(toggle());
+    expect(document.querySelector("time.discussion-work-clock")).toBeNull();
+    expect(vi.getTimerCount()).toBe(0);
+    expect(rendererWindow.peerSpecSetDiscussionWork("r1", workFragment(), "done")).toBe(false);
+  });
+
+  it("preserves expanded command details, focused summaries and unchanged step nodes", async () => {
+    const command =
+      '<li><span class="work-verb">Ran</span><code>cargo test</code><small>In progress</small><details class="work-response"><summary>Command details</summary><pre>Running</pre></details></li>';
+    await rendererWindow.peerSpecRender(transcript(running("")), "expanded", {});
+    rendererWindow.peerSpecSetDiscussionWork(
+      "r1",
+      workFragment(`<ol class="discussion-work-steps">${command}</ol>`),
+      "expanded",
+    );
+    toggle()?.click();
+    const item = work()?.querySelector("li");
+    const details = work()?.querySelector("details");
+    const summary = details?.querySelector("summary");
+    if (details === null || details === undefined || summary === null || summary === undefined)
+      throw new Error("Missing command details");
+    details.open = true;
+    summary.focus();
+    rendererWindow.peerSpecSetDiscussionWork(
+      "r1",
+      workFragment(
+        `<ol class="discussion-work-steps">${command.replace("<small>In progress</small>", "").replace("Running</pre>", "Passed</pre>")}</ol>`,
+        "All checks passed",
+      ),
+      "expanded",
+    );
+    expect(work()?.querySelector("li")).toBe(item);
+    expect(work()?.querySelector("details")).toBe(details);
+    expect(details.open).toBe(true);
+    expect(details.querySelector("summary")).toBe(summary);
+    expect(document.activeElement).toBe(summary);
+    expect(details.querySelector("pre")?.textContent).toBe("Passed");
+  });
+
+  it("rejects stale, missing, foreign and oversized targets, and sanitizes live step content", async () => {
+    await rendererWindow.peerSpecRender(transcript(running("")), "secure", {});
+    const original = document.getElementById("document")?.innerHTML;
+    expect(rendererWindow.peerSpecSetDiscussionWork("r1", workFragment(), "old")).toBe(false);
+    expect(rendererWindow.peerSpecSetDiscussionWork("missing", workFragment(), "secure")).toBe(false);
+    expect(
+      rendererWindow.peerSpecSetDiscussionWork(
+        "r1",
+        workFragment().replace("work-r1", "work-other"),
+        "secure",
+      ),
+    ).toBe(false);
+    expect(rendererWindow.peerSpecSetDiscussionWork("r1", transcript(running("")), "secure")).toBe(false);
+    expect(
+      rendererWindow.peerSpecSetDiscussionWork(
+        "r1",
+        workFragment(steps, null, '<time class="discussion-work-clock" datetime="invalid"></time>'),
+        "secure",
+      ),
+    ).toBe(false);
+    expect(
+      rendererWindow.peerSpecSetDiscussionWork(
+        "x".repeat(rendererProtocol.limits.maximumIdentifierBytes + 1),
+        workFragment(),
+        "secure",
+      ),
+    ).toBe(false);
+    expect(
+      rendererWindow.peerSpecSetDiscussionWork(
+        "r1",
+        "x".repeat(rendererProtocol.limits.maximumDiscussionWorkMarkupCharacters + 1),
+        "secure",
+      ),
+    ).toBe(false);
+    expect(document.getElementById("document")?.innerHTML).toBe(original);
+    const hostile =
+      '<ol class="discussion-work-steps"><li id="intruder" data-ps-source="1"><script>alert(1)</script><iframe></iframe><img alt="Not work text"><span onclick="alert(1)" style="color:red">Safe text</span></li></ol>';
+    expect(
+      rendererWindow.peerSpecSetDiscussionWork(
+        "r1",
+        workFragment(hostile, "&lt;script&gt;progress&lt;/script&gt;"),
+        "secure",
+      ),
+    ).toBe(false);
+    const safe = hostile.replace('<script>alert(1)</script><iframe></iframe><img alt="Not work text">', "");
+    const clock =
+      '<time class="discussion-work-clock" datetime="2026-10-05T10:00:00Z" onclick="alert(1)"><img alt="Unexpected clock content"></time>';
+    expect(
+      rendererWindow.peerSpecSetDiscussionWork(
+        "r1",
+        workFragment(safe, "&lt;script&gt;progress&lt;/script&gt;", clock),
+        "secure",
+      ),
+    ).toBe(true);
+    toggle()?.click();
+    expect(
+      work()?.querySelector("script, iframe, [onclick], [style], [data-ps-source], #intruder"),
+    ).toBeNull();
+    expect(work()?.textContent).toContain("Safe text");
+    expect(work()?.nextElementSibling?.textContent).toBe("<script>progress</script>");
+    await rendererWindow.peerSpecRender(
+      transcript(running("").replace("is-agent is-own", "is-agent")),
+      "foreign",
+      {},
+    );
+    expect(rendererWindow.peerSpecSetDiscussionWork("r1", workFragment(), "foreign")).toBe(false);
   });
 
   it("does not treat hovering or focusing an unposted own or peer turn as a posted message", async () => {
