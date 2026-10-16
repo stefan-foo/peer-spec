@@ -88,13 +88,13 @@ export async function openFixtureDocument(window, document, heading) {
 export const POINTED_COMPOSER = ".comment-composer";
 
 /**
- * Comment anywhere (SPEC-015 REQ-090): with focus in the reader frame, presses `key` (c, a or e)
- * to enter that pointer mode, moves the real mouse over `word` (its first whole occurrence in the
+ * Comment anywhere (SPEC-015 REQ-090, SPEC-020 D3): with focus in the reader frame, presses `key`
+ * (c for Chat, a for Your agent) to enter that pointer mode, moves the real mouse over `word` (its first whole occurrence in the
  * first paragraph), waits for the target box to box it, and clicks it. Returns once the floating
  * composer is open.
  */
 export async function pointAtWord(window, key, word) {
-  const modes = { c: "comment", a: "ask", e: "edit" };
+  const modes = { c: "chat", a: "own_agent" };
   // A click on the first heading puts keyboard focus in the frame without choosing anything.
   const heading = await window.evaluate(`(() => {
     const rect = document.querySelector(${JSON.stringify(READER_FRAME)}).getBoundingClientRect();
@@ -170,62 +170,46 @@ export async function showPanelList(window) {
   );
 }
 
-/** The labels of the composer's Ask / Edit control, by the mode the core knows (Edit is the agent mode). */
-const ACTION_LABELS = { ask: "Ask", agent: "Edit" };
-
-const actionRadios = (scope) => `${scope} [role="radiogroup"][aria-label="Agent action"] [role="radio"]`;
+/** What the To chip calls Chat: "Note" while only you read the discussion (SPEC-020 D1). */
+const CHAT_NAMES = ["Chat", "Note"];
+/** The composer's To chip (SPEC-020 D1) and the menu it opens. */
+export const TO_CHIP = ".composer-to-chip";
+const TO_MENU = '[role="menu"][aria-label="Send to"]';
 
 /**
- * The mode (comment, ask or agent) the composer inside `scope` holds, read from its agent tag: no chip
- * is `comment`; the chip with the Ask / Edit segment chosen is `ask` / `agent`. Null when the scope has
- * no agent tag bar (neither the chip nor the "@ Agent" button).
+ * Who the composer inside `scope` sends to, read from its To chip: `chat` (Chat or Note),
+ * `own_agent` (Your agent) or `person_agent` (another person's agent). Null when the scope has no
+ * To chip (a start composer has none).
  */
-export function messageMode(window, scope) {
+export function recipient(window, scope) {
   return window.evaluate(`(() => {
-    const root = document.querySelector(${JSON.stringify(scope)});
-    if (root === null) return null;
-    const tagged = root.querySelector(".composer-tag") !== null;
-    const untagged = [...root.querySelectorAll("button")].some((button) => button.textContent.trim() === "@ Agent");
-    if (!tagged && !untagged) return null;
-    if (!tagged) return "comment";
-    const checked = root.querySelector('[role="radiogroup"][aria-label="Agent action"] [role="radio"][aria-checked="true"]');
-    return checked?.textContent === "Edit" ? "agent" : "ask";
+    const name = document.querySelector(${JSON.stringify(scope)})?.querySelector(${JSON.stringify(`${TO_CHIP} .composer-chip-name`)})?.textContent.trim();
+    if (name === undefined) return null;
+    if (${JSON.stringify(CHAT_NAMES)}.includes(name)) return "chat";
+    return name === "Your agent" ? "own_agent" : "person_agent";
   })()`);
 }
 
 /**
- * Puts the composer inside `scope` into `mode` through its agent tag controls: comment removes the tag
- * (the chip's ✕); ask and agent tag your agent ("@ Agent") and choose the Ask or Edit segment.
+ * Puts the composer inside `scope` on `to` (`chat` or `own_agent`) through its To chip menu. Does
+ * nothing when it is already there.
  */
-export async function setMessageMode(window, scope, mode) {
-  if (mode !== "comment" && !(mode in ACTION_LABELS)) throw new StepFailure(`Unknown message mode ${mode}.`);
-  const current = await messageMode(window, scope);
-  if (current === null) throw new StepFailure(`No agent tag controls in ${scope}.`);
-  if (current === mode) return;
-  if (mode === "comment") {
-    await window.click(`${scope} button[aria-label="Remove agent tag"]`);
-  } else {
-    if (current === "comment") {
-      const tagged = await window.evaluate(`(() => {
-        const button = [...document.querySelector(${JSON.stringify(scope)}).querySelectorAll("button")]
-          .find((entry) => entry.textContent.trim() === "@ Agent");
-        if (button === undefined) return false;
-        button.click();
-        return true;
-      })()`);
-      if (!tagged) throw new StepFailure(`No "@ Agent" button in ${scope}.`);
-      await window.waitUntil(`the agent tag in ${scope}`, async () => (await messageMode(window, scope)) !== "comment");
-    }
-    const done = await window.evaluate(`(() => {
-      const radio = [...document.querySelectorAll(${JSON.stringify(actionRadios(scope))})]
-        .find((entry) => entry.textContent === ${JSON.stringify(ACTION_LABELS[mode])});
-      if (radio === undefined) return false;
-      radio.click();
-      return true;
-    })()`);
-    if (!done) throw new StepFailure(`No ${ACTION_LABELS[mode]} segment of the Agent action control in ${scope}.`);
-  }
-  await window.waitUntil(`the composer in ${scope} to be in ${mode}`, async () => (await messageMode(window, scope)) === mode);
+export async function setRecipient(window, scope, to) {
+  if (to !== "chat" && to !== "own_agent") throw new StepFailure(`Unknown recipient ${to}.`);
+  const current = await recipient(window, scope);
+  if (current === null) throw new StepFailure(`No To chip in ${scope}.`);
+  if (current === to) return;
+  await window.click(`${scope} ${TO_CHIP}`);
+  await window.waitForSelector(TO_MENU);
+  const names = to === "chat" ? CHAT_NAMES : ["Your agent"];
+  const item = await window.evaluate(`(() => {
+    const entry = [...document.querySelectorAll(${JSON.stringify(`${TO_MENU} [role="menuitemradio"]`)})]
+      .find((candidate) => ${JSON.stringify(names)}.includes(candidate.textContent.trim()));
+    return entry?.textContent.trim() ?? null;
+  })()`);
+  if (item === null) throw new StepFailure(`The To menu of ${scope} offers none of ${names.join(", ")}.`);
+  await window.clickByName(item, { role: "menuitemradio" });
+  await window.waitUntil(`the composer in ${scope} to send to ${to}`, async () => (await recipient(window, scope)) === to);
 }
 
 /** The composer's Send icon button inside `scope` ({ label, disabled }); null when it has none. */

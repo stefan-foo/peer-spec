@@ -13,7 +13,7 @@ import {
   PANEL,
   PANEL_THREAD,
   pinDiscussionsPanel,
-  setMessageMode,
+  setRecipient,
   showDiscussionsPanel,
 } from "./fixture-project.mjs";
 
@@ -73,7 +73,7 @@ export async function run(app) {
   })()`);
   if (!opened) throw new StepFailure("The asking discussion has no selectable row");
   await window.waitForSelector(`${PANEL_THREAD} .composer textarea`);
-  await setMessageMode(window, PANEL_THREAD, "ask");
+  await setRecipient(window, PANEL_THREAD, "own_agent");
 
   // The pie: 65k of 272k tokens is 24%, drawn from the stored report.
   const PIE = `${PANEL_THREAD} .composer button.usage-meter-button`;
@@ -82,7 +82,7 @@ export async function run(app) {
   { timeout: 30_000 });
   const pie = await window.evaluate(`(() => {
     const button = document.querySelector(${JSON.stringify(PIE)});
-    const chip = button.closest(".composer-controls").querySelector(".composer-chip");
+    const chip = button.closest(".composer-controls").querySelector(".composer-chip:not(.composer-to-chip)");
     const pieRect = button.getBoundingClientRect(), chipRect = chip.getBoundingClientRect();
     return { title: button.title, before: pieRect.right <= chipRect.left + 1, sameRow: Math.abs((pieRect.top + pieRect.bottom) / 2 - (chipRect.top + chipRect.bottom) / 2) < 6 };
   })()`);

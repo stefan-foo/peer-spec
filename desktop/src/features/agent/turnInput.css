@@ -1,0 +1,72 @@
+/*
+ * What an agent received: the folded parts of a run's "Instructions sent". A part reuses the work line's folded response (`.agent-work-response`);
+ * these rules bound its height, since a prompt or an entry can be long, and set the size beside
+ * its label and the Copy control.
+ */
+.agent-input-part summary {
+  display: flex;
+  gap: var(--space-3);
+  align-items: baseline;
+  cursor: default;
+  list-style: none;
+}
+
+.agent-input-part summary::-webkit-details-marker {
+  display: none;
+}
+
+/* The disclosure chevron of the work line, closer to the label than the meta is, turned when open. */
+.agent-input-part summary .agent-work-chevron {
+  align-self: center;
+  margin-inline-end: calc(var(--space-2-5) - var(--space-3));
+}
+
+.agent-input-part[open] > summary .agent-work-chevron {
+  transform: rotate(90deg);
+}
+
+.agent-input-part pre {
+  max-height: 220px;
+  overflow: auto;
+}
+
+.agent-input-part pre:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: -2px;
+}
+
+.agent-input-meta {
+  font-size: var(--font-size-caption);
+  font-weight: normal;
+  color: var(--color-text-tertiary);
+}
+
+.agent-input-loading {
+  margin: var(--space-1) 0;
+  font-size: var(--font-size-caption);
+  color: var(--color-text-tertiary);
+}
+
+.agent-input-copy {
+  display: inline-flex;
+  margin-block: var(--space-1);
+  gap: var(--space-3);
+  align-items: center;
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+}
+
+/* The parts of a run's input, ruled at the left like the work steps. */
+.agent-input-parts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: 0 0 0 12px;
+  margin: 4px 0 0 5px;
+  border-left: 1px solid var(--line);
+}
+
+.agent-input-parts > .agent-input-copy {
+  align-self: flex-start;
+  margin-top: var(--space-1);
+}

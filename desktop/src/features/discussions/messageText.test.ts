@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { agentRequestText, messageText } from "./messageText";
+import { messageText } from "./messageText";
 
 const noReferences = () => Promise.resolve([]);
 
@@ -39,7 +39,6 @@ describe("messageText", () => {
     const peers = vi.fn(() =>
       Promise.resolve([
         {
-          kind: "person" as const,
           pin,
           label: "@Jana",
           names_reader: false,
@@ -76,40 +75,5 @@ describe("messageText", () => {
         references: noReferences,
       }),
     ).rejects.toThrow("core unavailable");
-  });
-
-  it("drops only a leading token of the reader's own agent from a request's text", async () => {
-    const pin = "cd".repeat(32);
-    const own = `[@Alex's agent](peer-agent:${pin})`;
-    const token = (body: string, isSelf: boolean) => {
-      const start = body.indexOf(own);
-      return {
-        kind: "agent" as const,
-        pin,
-        label: isSelf ? "@agent" : "@Alex's agent",
-        names_reader: isSelf,
-        person: {
-          id: isSelf ? "self" : "p-alex",
-          label: "Alex",
-          is_self: isSelf,
-          pin: isSelf ? null : pin,
-        },
-        start_utf8: start,
-        end_utf8: start + own.length,
-        start_utf16: start,
-        end_utf16: start + own.length,
-      };
-    };
-    const locate = (body: string, isSelf: boolean) => ({
-      skills: () => Promise.resolve([]),
-      peers: () => Promise.resolve([token(body, isSelf)]),
-      references: noReferences,
-    });
-    const leading = `${own} reword the list`;
-    expect(await agentRequestText(leading, locate(leading, true))).toBe("reword the list");
-    // Another reader's agent stays, and so does a token later in the text.
-    expect(await agentRequestText(leading, locate(leading, false))).toBe("@Alex's agent reword the list");
-    const later = `Please ask ${own} to reword`;
-    expect(await agentRequestText(later, locate(later, true))).toBe("Please ask @agent to reword");
   });
 });

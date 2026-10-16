@@ -13,13 +13,13 @@ async function submit(window, specificationId, body, mode) {
   let draft = await invoke(window, "start_chat_draft", {owner: {Specification: {specification_id: specificationId}}, draft_id: randomUUID()});
   draft = await invoke(window, "save_draft", {draft_id: draft.id, expected_revision: draft.revision, title: body, body});
   await invoke(window, "save_composer_preferences", {draft_id: draft.id, preferences: {
-    ...draft.composer_preferences, mode: mode === "Ask" ? "ask" : "agent",
+    ...draft.composer_preferences, to: { kind: "own_agent" },
   }});
   const id = randomUUID();
   return invoke(window, "submit_and_act", {request: {draft_id: draft.id, draft_revision: draft.revision,
-    submission_id: id, content_digest: id, mode,
+    submission_id: id, content_digest: id, to: {kind: "own_agent"}, answer_only: mode === "Ask",
     choice: {model: {provider: "Codex", model_id: "fixture"}, reasoning_effort: "high", integrations: null},
-    refinement_id: null, request_for: null}});
+    refinement_id: null}});
 }
 
 export async function run(app) {

@@ -9,10 +9,10 @@ const request: SubmitRequest = {
   draft_revision: 4,
   submission_id: "s1",
   content_digest: "c",
-  mode: "Post",
+  to: { kind: "chat" },
+  answer_only: false,
   choice: null,
   refinement_id: null,
-  request_for: null,
 };
 
 const receipt: SubmitReceipt = {

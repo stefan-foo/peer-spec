@@ -1,0 +1,34 @@
+{
+  "id": "M14",
+  "arm": "old",
+  "baseline": false,
+  "attempts": 1,
+  "exitCode": 0,
+  "ms": 43349,
+  "failed": null,
+  "outputValid": true,
+  "changedFiles": [
+    "tasks.md"
+  ],
+  "offer": false,
+  "proposal": {
+    "rationale": "Checked off the RetryPolicy implementation and its unit tests under T1."
+  },
+  "commands": 7,
+  "usage": {
+    "input_tokens": 169104,
+    "cached_input_tokens": 155392,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 1050,
+    "reasoning_output_tokens": 155
+  },
+  "firstRequestInput": 17129,
+  "firstRequestCached": 11008,
+  "requests": 9,
+  "model": "gpt-6-luna",
+  "effort": null,
+  "answer": "Marked both T1 checklist items as done in `tasks.md`.",
+  "answerChars": 53,
+  "runDir": "C:\\Users\\example-user\\AppData\\Local\\peerspec-replay\\runs\\M14-old",
+  "threadId": "01a141ed-815c-7801-a20e-948a64f6ae4d"
+}

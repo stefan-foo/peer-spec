@@ -440,6 +440,7 @@ fn seed_native_proposal_history_fixture() {
             &fixture.run_id,
             "Suggested changes are ready.",
             "codex:fixture",
+            &crate::conversations::newest_message_id(&transaction, &fixture.conversation_id),
         )
         .unwrap();
         transaction.commit().unwrap();

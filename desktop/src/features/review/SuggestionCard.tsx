@@ -1,13 +1,13 @@
-import { type ReactElement, useEffect, useRef } from "react";
+import { type ReactElement, useEffect, useMemo, useRef, useState } from "react";
 
 import { Button, InlineNotice } from "../../components";
 import type { ProposalDetail, ProposalRow } from "../../generated/bindings";
 import { ChangeCard } from "./ChangeCard";
-import { passageId, suggestionRecord } from "./inlineReviewModel";
+import { changeCardModel } from "./changeCardModel";
+import { suggestionRecord } from "./inlineReviewModel";
 import { useReviewNavigation } from "./ReviewNavigation";
 import {
   canOfferRevert,
-  isDecided,
   proposalStateLabel,
   sourceNotes,
   statusLabels,
@@ -56,10 +56,12 @@ export function SuggestionNotices({
 }
 
 /**
- * An outstanding suggestion is a change card (SPEC-018 REQ-120): file, first changed lines and
- * Accept, Reject and Open in review. A decided one stays a one-line publication record. Review
- * happens in the document or the retained exact-source dialog. Whether the person may decide comes
- * from the core (`ProposalPresentation.may_decide`).
+ * An outstanding or accepted suggestion is a change card (SPEC-018 REQ-120, SPEC-020 D8): every
+ * changed file with its counts, expandable, and Accept, Reject and Open in review (Revert once
+ * accepted). A card that needs a decision never folds; an accepted one folds to one line once a
+ * person has written after it, and a click unfolds it again. A rejected suggestion stays a one-line
+ * record. Review happens in the review dialog. Whether the person may decide comes from the core
+ * (`ProposalPresentation.may_decide`).
  */
 export function SuggestionCard({
   row,
@@ -87,24 +89,24 @@ export function SuggestionCard({
       record.current?.focus({ preventScroll: true });
     }
   }, [request, id, row.conversation_id]);
-  const firstFile = presentation?.files.find(
-    (file) => "Placed" in file.placement && file.placement.Placed.passages.length > 0,
+  const failure = view.failure?.proposalId === id ? view.failure.message : null;
+  // The user's own fold or unfold wins over the core's default (folded once the chat moved on).
+  const [foldedByUser, setFoldedByUser] = useState<boolean | null>(null);
+  const model = useMemo(
+    () => (presentation?.transcript.shows_card === true ? changeCardModel(presentation) : null),
+    [presentation],
   );
-  const firstPassage =
-    firstFile !== undefined && "Placed" in firstFile.placement
-      ? firstFile.placement.Placed.passages[0]
-      : undefined;
-  const showInDocument =
-    navigation?.canOpenDocument === true && firstFile !== undefined && firstPassage !== undefined
-      ? () => {
-          navigation.show(
-            row.specification_id,
-            firstFile.relative_path,
-            passageId(id, firstFile.relative_path, firstPassage.block_id),
-          );
+  const folded = foldedByUser ?? presentation?.transcript.starts_collapsed === true;
+  // Only an applied change folds; a card that waits for a decision stays open.
+  const fold =
+    presentation?.detail.summary.status === "Accepted"
+      ? {
+          folded,
+          onToggle: () => {
+            setFoldedByUser(!folded);
+          },
         }
       : null;
-  const failure = view.failure?.proposalId === id ? view.failure.message : null;
   return (
     <section
       ref={record}
@@ -112,16 +114,17 @@ export function SuggestionCard({
       className="proposal-card"
       aria-label={`${suggestionTitle(row.status)}, ${statusLabels[row.status]}`}
     >
-      {presentation !== undefined && !isDecided(presentation) ? (
+      {presentation !== undefined && model !== null ? (
         <ChangeCard
+          model={model}
           presentation={presentation}
           review={review}
           busy={view.deciding !== null}
           acceptUnavailable={view.acceptUnavailable.get(id) ?? null}
-          onShowInDocument={showInDocument}
           onOpenInReview={() => {
             onFullReview(id);
           }}
+          fold={fold}
         />
       ) : (
         <div className="proposal-record">
@@ -129,11 +132,6 @@ export function SuggestionCard({
             {presentation === undefined ? suggestionTitle(row.status) : suggestionRecord(presentation.detail)}
           </span>
           <span className="proposal-secondary">{proposalStateLabel(row)}</span>
-          {showInDocument !== null && (
-            <Button variant="borderless" disabled={view.deciding !== null} onClick={showInDocument}>
-              Show in document
-            </Button>
-          )}
           <Button
             variant="borderless"
             onClick={() => {

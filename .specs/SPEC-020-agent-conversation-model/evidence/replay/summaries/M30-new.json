@@ -1,0 +1,30 @@
+{
+  "id": "M30",
+  "arm": "new",
+  "baseline": false,
+  "attempts": 1,
+  "exitCode": 0,
+  "ms": 7583,
+  "failed": null,
+  "outputValid": true,
+  "changedFiles": [],
+  "offer": false,
+  "proposal": null,
+  "commands": 0,
+  "usage": {
+    "input_tokens": 17208,
+    "cached_input_tokens": 11008,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 218,
+    "reasoning_output_tokens": 168
+  },
+  "firstRequestInput": 17208,
+  "firstRequestCached": 11008,
+  "requests": 1,
+  "model": "gpt-6-luna",
+  "effort": null,
+  "answer": "Understood. I’ll leave the specification copy unchanged; the requested update is to raise the maximum attempts from 4 to 6 and align the tasks.",
+  "answerChars": 143,
+  "runDir": "C:\\Users\\example-user\\AppData\\Local\\peerspec-replay\\runs\\M30-new",
+  "threadId": "01a14200-0dad-7681-8f1c-054c09637b56"
+}

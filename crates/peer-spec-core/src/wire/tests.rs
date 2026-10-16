@@ -1,13 +1,13 @@
 use crate::agent::{
     AgentChoice, AgentIntegrations, AgentRunStatus, ShutdownDraft, ShutdownOperation,
-    ShutdownPreparation, ShutdownQueue, ShutdownRun, ShutdownSourceOperation, SubmitMode,
-    SubmitRequest,
+    ShutdownPreparation, ShutdownQueue, ShutdownRun, ShutdownSourceOperation, SubmitRequest,
 };
 use crate::conversations::{
-    Actor, BellPage, DiscussionAttention, DiscussionCursor, DiscussionFilter, DiscussionGroup,
-    DiscussionGroupCounts, DiscussionInboxCursor, DiscussionInboxFilter, DiscussionInboxPage,
-    DiscussionInboxRow, DiscussionOwner, DiscussionPage, DiscussionPreview, DiscussionScope,
-    DiscussionSort, DiscussionSummary, DiscussionVisibility, ReadTarget, ResolutionTarget,
+    Actor, BellPage, ComposerRecipient, DiscussionAttention, DiscussionCursor, DiscussionFilter,
+    DiscussionGroup, DiscussionGroupCounts, DiscussionInboxCursor, DiscussionInboxFilter,
+    DiscussionInboxPage, DiscussionInboxRow, DiscussionOwner, DiscussionPage, DiscussionPreview,
+    DiscussionScope, DiscussionSort, DiscussionSummary, DiscussionVisibility, ReadTarget,
+    ResolutionTarget,
 };
 use crate::references::ReferenceTarget;
 use crate::review::SourceRecoveryKind;
@@ -34,14 +34,14 @@ fn submit_json() -> Value {
         "draft_revision": 3,
         "submission_id": "s",
         "content_digest": "c",
-        "mode": "Agent",
+        "to": {"kind": "own_agent"},
+        "answer_only": false,
         "choice": {
             "model": {"provider": "Codex", "model_id": "m"},
             "reasoning_effort": "high",
             "integrations": {"mcp_servers_enabled": false, "plugins_enabled": true, "skills_enabled": true}
         },
-        "refinement_id": null,
-        "request_for": null
+        "refinement_id": null
     })
 }
 
@@ -314,7 +314,8 @@ fn submit_requests_round_trip_and_keep_absent_and_null_distinct() {
             draft_revision: 3,
             submission_id: "s".into(),
             content_digest: "c".into(),
-            mode: SubmitMode::Agent,
+            to: ComposerRecipient::OwnAgent,
+            answer_only: false,
             choice: Some(AgentChoice {
                 model: crate::agent::ModelRef::codex("m"),
                 reasoning_effort: "high".into(),
@@ -325,7 +326,6 @@ fn submit_requests_round_trip_and_keep_absent_and_null_distinct() {
                 }),
             }),
             refinement_id: None,
-            request_for: None,
         }
     );
     pinned(request, submit_json());
@@ -335,7 +335,7 @@ fn submit_requests_round_trip_and_keep_absent_and_null_distinct() {
     assert!(serde_json::from_value::<SubmitRequest>(bare).is_err());
 
     // `null` is none; an absent field is an error, never a silent none.
-    for field in ["choice", "refinement_id", "request_for"] {
+    for field in ["choice", "refinement_id"] {
         let mut value = submit_json();
         value[field] = Value::Null;
         assert!(serde_json::from_value::<SubmitRequest>(value.clone()).is_ok());
@@ -592,19 +592,29 @@ fn skills_and_composer_choices_cross_the_boundary() {
     let mut extra = skill;
     extra["extra"] = json!(1);
     assert!(serde_json::from_value::<crate::agent::skills::AgentSkill>(extra).is_err());
-    // The composer's mode is its snake_case name, and an absent edit approval is an explicit null.
+    // The composer's recipient is tagged by its snake_case kind, and an absent edit approval is an
+    // explicit null.
     let preferences = crate::conversations::ComposerPreferences::default();
     assert_eq!(
         serde_json::to_value(&preferences).unwrap(),
-        json!({"mode": "comment", "model": null, "automatically_apply_edits": null})
+        json!({"to": {"kind": "chat"}, "model": null, "automatically_apply_edits": null})
     );
     assert_eq!(
         serde_json::from_value::<crate::conversations::ComposerPreferences>(
-            json!({"mode": "agent", "model": null})
+            json!({"to": {"kind": "person_agent", "person_id": "anna"}, "model": null})
         )
         .unwrap()
-        .mode,
-        crate::conversations::DiscussionComposerMode::Agent
+        .to,
+        crate::conversations::ComposerRecipient::PersonAgent {
+            person_id: "anna".into()
+        }
+    );
+    // The retired mode is not read as a recipient.
+    assert!(
+        serde_json::from_value::<crate::conversations::ComposerPreferences>(
+            json!({"mode": "agent", "model": null})
+        )
+        .is_err()
     );
 }
 
@@ -718,5 +728,32 @@ fn specification_origin_wire_is_explicit() {
     assert_eq!(
         serde_json::to_value(origin).unwrap(),
         json!({"creation_proposal_id":"proposal","conversation_id":"discussion","run_id":"run","files":[["requirements.md","revision"]]})
+    );
+}
+
+/// SPEC-020 REQ-132.3: the read-only view of what a run's agent was told.
+#[test]
+fn agent_instruction_views_have_a_pinned_shape() {
+    use crate::agent::instructions::{
+        AgentInputEntry, AgentInputEntryKind, AgentInputText, AgentRunInput,
+    };
+    pinned(
+        AgentRunInput {
+            instructions: AgentInputText::from(String::from("i")),
+            prompt: AgentInputText::from(String::from("pé")),
+            entries: vec![AgentInputEntry {
+                name: "peerspec_discussion".into(),
+                kind: AgentInputEntryKind::Untrusted,
+                bytes: 3,
+                text: None,
+            }],
+            output_schema: AgentInputText::from(String::from("{}")),
+        },
+        json!({
+            "instructions": {"text": "i", "bytes": 1},
+            "prompt": {"text": "pé", "bytes": 3},
+            "entries": [{"name": "peerspec_discussion", "kind": "Untrusted", "bytes": 3, "text": null}],
+            "output_schema": {"text": "{}", "bytes": 2}
+        }),
     );
 }

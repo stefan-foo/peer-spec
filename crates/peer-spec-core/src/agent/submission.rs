@@ -28,6 +28,7 @@ use super::{
     capture, persistence,
     scheduling::{Enqueued, QueuedRequest},
 };
+use crate::conversations::{AddressedAction, ComposerRecipient};
 use crate::{Workbench, WorkbenchError, WriterSection, wire::required_option};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -44,19 +45,12 @@ CREATE TRIGGER submission_receipt_message_deleted BEFORE DELETE ON messages BEGI
     DELETE FROM submission_receipts WHERE message_id=OLD.id;
 END;";
 
-/// What a submission does after posting.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
-pub enum SubmitMode {
-    /// Post the message only.
-    Post,
-    /// Ask the agent (answer only); never queued.
-    Ask,
-    /// Request edits under the specification's effective editing mode.
-    Agent,
-}
-
-/// One submission of a saved draft revision; see the module documentation.
+/// One submission of a saved draft revision; see the module documentation. The message goes to
+/// `to` (the composer's To) and the core derives what it does: Chat posts only; your own agent
+/// takes an Answer turn when `answer_only` or where the discussion offers no edits
+/// (`agent_mode_unavailable`), else a Request edit turn under the specification's editing mode;
+/// another person's agent gets a post marked as a request for it (SPEC-018 REQ-115.2), with
+/// the same action, and nothing runs on this device.
 ///
 /// On the interface wire every field is required and unknown fields are refused; `null` is how an
 /// interface says none (see `crate::wire`).
@@ -68,31 +62,17 @@ pub struct SubmitRequest {
     pub draft_revision: i64,
     pub submission_id: String,
     pub content_digest: String,
-    pub mode: SubmitMode,
-    /// The provider choice of a started or queued turn; refused for `Post`.
+    pub to: ComposerRecipient,
+    /// `/ask`: the message asks for an answer, never a change (SPEC-020 D2).
+    pub answer_only: bool,
+    /// The provider choice of a started or queued turn; refused unless `to` is your own agent.
     #[serde(deserialize_with = "required_option")]
     #[cfg_attr(feature = "specta", specta(type = Option<AgentChoice>))]
     pub choice: Option<AgentChoice>,
-    /// The proposal an `Agent` submission refines; refused for other modes.
+    /// The proposal an editing request refines; refused for any other submission.
     #[serde(deserialize_with = "required_option")]
     #[cfg_attr(feature = "specta", specta(type = Option<String>))]
     pub refinement_id: Option<String>,
-    /// A `Post` sent to another person's agent (SPEC-018 REQ-115.2): the message is posted and
-    /// marked for that agent, and nothing runs on this device. Refused for other modes, for
-    /// your own person and where that agent is not introduced (REQ-115.1).
-    #[serde(deserialize_with = "required_option")]
-    #[cfg_attr(feature = "specta", specta(type = Option<AgentRequestFor>))]
-    pub request_for: Option<AgentRequestFor>,
-}
-
-/// Whose agent a posted message asks, and how.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
-pub struct AgentRequestFor {
-    /// The agent's owner (`PersonRef::id`), another person.
-    pub person_id: String,
-    pub action: crate::conversations::AddressedAction,
 }
 
 /// Why a follow-up sent now started a turn other than the one it asked for.
@@ -163,23 +143,23 @@ impl SubmitRequest {
         }
         if let Some(refinement) = &self.refinement_id {
             crate::conversations::valid_id(refinement)?;
-            if self.mode != SubmitMode::Agent {
+            if !self.runs_agent() || self.answer_only {
                 return Err(WorkbenchError::InvalidInput(
                     "Only an editing request can refine a proposal.".into(),
                 ));
             }
         }
-        if self.request_for.is_some() && self.mode != SubmitMode::Post {
-            return Err(WorkbenchError::InvalidInput(
-                "A request for another person's agent is posted without running your agent.".into(),
-            ));
-        }
-        if self.mode == SubmitMode::Post && self.choice.is_some() {
+        if !self.runs_agent() && self.choice.is_some() {
             return Err(WorkbenchError::InvalidInput(
                 "A post without an agent action takes no provider choice.".into(),
             ));
         }
         Ok(())
+    }
+
+    /// Whether your own agent acts on the message: only your agent runs on this device.
+    pub(super) fn runs_agent(&self) -> bool {
+        self.to == ComposerRecipient::OwnAgent
     }
 }
 
@@ -218,7 +198,7 @@ impl Workbench {
         };
         // Preparation (repository walk, templates, settings, cached discovery) runs without the
         // writer.
-        let turn = (request.mode != SubmitMode::Post).then(|| {
+        let turn = request.runs_agent().then(|| {
             TurnPreparation::prepare(
                 &self.core,
                 capture::AdmissionContext::prepare_for_owner(&self.core, &owner),
@@ -257,7 +237,7 @@ impl Workbench {
         turn: Option<TurnPreparation>,
     ) -> Result<SubmitReceipt, WorkbenchError> {
         let state = self.writer()?;
-        if request.mode != SubmitMode::Post {
+        if request.runs_agent() {
             persistence::recover_published(&state)?;
         }
         let transaction = rusqlite::Transaction::new_unchecked(
@@ -293,39 +273,55 @@ impl Workbench {
             request.draft_revision,
             &request.submission_id,
         )?;
-        let message_version =
-            crate::conversations::required_conversation(&transaction, &posted.conversation_id)?
-                .message_version;
-        if let Some(request) = &request.request_for {
-            crate::agent::requests::mark_posted_request(
-                &transaction,
-                &posted.conversation_id,
-                &posted.message_id,
-                request,
-            )?;
-        }
-        let mut turn = turn;
-        let mut act = |intent: AgentActionIntent, refinement: Option<&str>| {
-            self.act(
-                &state,
-                &transaction,
-                &request.submission_id,
-                (&posted.conversation_id, &posted.message_id, message_version),
-                intent,
-                refinement,
-                turn.take(),
-            )
-        };
-        let (action, effect) = match request.mode {
-            SubmitMode::Post => (SubmitAction::None, Effect::None),
-            SubmitMode::Ask => started_or_queued(act(AgentActionIntent::Answer, None)?, None),
-            SubmitMode::Agent => started_or_queued(
-                act(
-                    AgentActionIntent::RequestEdit,
-                    request.refinement_id.as_deref(),
-                )?,
-                None,
-            ),
+        let conversation =
+            crate::conversations::required_conversation(&transaction, &posted.conversation_id)?;
+        let message_version = conversation.message_version;
+        // Where the discussion offers no edits, a message to an agent asks for an answer; a
+        // refinement stays an edit, which the admission then refuses with the reason.
+        let answer_only = request.answer_only
+            || request.refinement_id.is_none()
+                && crate::conversations::agent_mode_unavailable(
+                    &transaction,
+                    conversation.specification_id.as_deref(),
+                    conversation.visibility,
+                )?
+                .is_some();
+        let (action, effect) = match &request.to {
+            ComposerRecipient::Chat => (SubmitAction::None, Effect::None),
+            ComposerRecipient::PersonAgent { person_id } => {
+                let action = if answer_only {
+                    AddressedAction::Ask
+                } else {
+                    AddressedAction::Edit
+                };
+                super::requests::mark_posted_request(
+                    &transaction,
+                    &posted.conversation_id,
+                    &posted.message_id,
+                    person_id,
+                    action,
+                )?;
+                (SubmitAction::None, Effect::None)
+            }
+            ComposerRecipient::OwnAgent => {
+                let intent = if answer_only {
+                    AgentActionIntent::Answer
+                } else {
+                    AgentActionIntent::RequestEdit
+                };
+                started_or_queued(
+                    self.act(
+                        &state,
+                        &transaction,
+                        &request.submission_id,
+                        (&posted.conversation_id, &posted.message_id, message_version),
+                        intent,
+                        request.refinement_id.as_deref(),
+                        turn,
+                    )?,
+                    None,
+                )
+            }
         };
         let receipt = SubmitReceipt {
             submission_id: request.submission_id.clone(),

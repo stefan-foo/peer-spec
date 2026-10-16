@@ -1,0 +1,10 @@
+Add a rule that retries stop on a hard failure
+
+<peerspec_action kind="application">
+From Anna (your user) to you. People who wrote here: Anna (your user). Auto-accept: on (applied after your turn; do not say it is already applied).
+Copy: %USERPROFILE%\AppData\Local\peerspec-replay\runs\M39-new\copy
+Specification (read-only): %USERPROFILE%\AppData\Local\peerspec-replay\repo\.specs\SPEC-004-retries
+Repository (read-only): %USERPROFILE%\AppData\Local\peerspec-replay\repo
+Scratch: %USERPROFILE%\AppData\Local\peerspec-replay\runs\M39-new\scratch
+Turn context: %USERPROFILE%\AppData\Local\peerspec-replay\runs\M39-new\capture/turn-context.json
+</peerspec_action>

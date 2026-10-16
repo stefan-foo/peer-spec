@@ -41,6 +41,7 @@ fn posted(conversation_id: &str, body: &str, author: Actor, person: &PersonId) -
         person: person.clone(),
         recorded_at_ms: HOST_TIME_MS,
         sync: MessageSync::Committed,
+        replies_to: None,
     }
 }
 
@@ -327,6 +328,7 @@ fn an_agent_message_names_whose_agent_wrote_it() {
             &id(),
             "My agent answers",
             "codex:gpt-test",
+            &crate::conversations::newest_message_id(&transaction, &fixture.conversation_id),
         )
         .unwrap();
         transaction.commit().unwrap();
@@ -476,4 +478,81 @@ fn an_inline_shared_discussion_keeps_its_original_anchor() {
         app.read_conversation(&shared.id).unwrap().title,
         "About this passage"
     );
+}
+
+/// SPEC-020 D11: an agent answer records the message it replies to, locally and when shared; a
+/// person's message never replies, and the replied-to message must be in the same discussion.
+#[test]
+fn an_agent_answer_records_the_message_it_replies_to() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let ana = ana(&app);
+    let question = app.list_messages(&fixture.conversation_id, 0).unwrap()[0]
+        .id
+        .clone();
+    let codex = Actor::Provider {
+        provider: "codex".into(),
+        model: "gpt-test".into(),
+    };
+    let answer = PostedMessage {
+        replies_to: Some(question.clone()),
+        ..posted(
+            &fixture.conversation_id,
+            "Ana's agent answers",
+            codex.clone(),
+            &ana,
+        )
+    };
+    applied(apply(&app, |tx| post_shared_message(tx, &answer)));
+    let elsewhere = PostedMessage {
+        replies_to: Some(id()),
+        ..answer.clone()
+    };
+    assert!(matches!(
+        apply(&app, |tx| post_shared_message(tx, &elsewhere)),
+        Err(WorkbenchError::Conflict(_))
+    ));
+    let unknown = PostedMessage {
+        replies_to: Some(id()),
+        ..posted(&fixture.conversation_id, "Lost", codex, &ana)
+    };
+    assert!(matches!(
+        apply(&app, |tx| post_shared_message(tx, &unknown)),
+        Err(WorkbenchError::InvalidInput(_))
+    ));
+    let person = PostedMessage {
+        replies_to: Some(question.clone()),
+        ..posted(&fixture.conversation_id, "Me too", Actor::LocalHuman, &ana)
+    };
+    assert!(matches!(
+        apply(&app, |tx| post_shared_message(tx, &person)),
+        Err(WorkbenchError::InvalidInput(_))
+    ));
+    let own = id();
+    {
+        let state = app.writer().unwrap();
+        let transaction = state.store.connection.unchecked_transaction().unwrap();
+        append_agent_message(
+            &transaction,
+            &fixture.conversation_id,
+            &own,
+            "My agent answers",
+            "codex:gpt-test",
+            &question,
+        )
+        .unwrap();
+        transaction.commit().unwrap();
+    }
+    let messages = app.list_messages(&fixture.conversation_id, 0).unwrap();
+    let replies = |message_id: &str| {
+        messages
+            .iter()
+            .find(|message| message.id == message_id)
+            .unwrap()
+            .replies_to
+            .clone()
+    };
+    assert_eq!(replies(&question), None);
+    assert_eq!(replies(&answer.message_id), Some(question.clone()));
+    assert_eq!(replies(&own), Some(question));
 }

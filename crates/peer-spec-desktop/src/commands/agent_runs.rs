@@ -7,6 +7,7 @@
 //! changes arrive as `RunChanged` and `SteeringChanged` notices; nothing here polls or starts a
 //! provider.
 
+use peer_spec_core::agent::instructions::AgentRunInput;
 use peer_spec_core::agent::{
     AgentAction, AgentActionIntent, AgentAnswer, AgentQuestionDraft, AgentRun,
     ConversationRunWorkSteps, Enforcement, RunContainment, RunWorkStep,
@@ -138,6 +139,37 @@ pub async fn agent_run_containment(
     })
     .await
     .map(|containment| containment.map(RunContainmentView::from))
+}
+
+/// What the run's agent received for its turn (SPEC-020 REQ-132.3): the stable instructions, the
+/// rendered prompt, each context entry by name and size (untrusted entries without their text)
+/// and the output schema. `null` when the run sent no turn or ran before this was recorded; an
+/// unknown run is an error. Reading starts nothing.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn agent_run_input(
+    launched: State<'_, LaunchedWorkbench>,
+    run_id: String,
+) -> Result<Option<AgentRunInput>, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| {
+        workbench.agent_run_input(&run_id)
+    })
+    .await
+}
+
+/// The text of the context entry `name` of the run's recorded turn input, for an untrusted entry
+/// shown on demand. A run without a record or an entry it did not send is an error.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn agent_run_input_entry(
+    launched: State<'_, LaunchedWorkbench>,
+    run_id: String,
+    name: String,
+) -> Result<String, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| {
+        workbench.agent_run_input_entry(&run_id, &name)
+    })
+    .await
 }
 
 /// Admits an explicit action on the posted comment `trigger_message_id` of the displayed

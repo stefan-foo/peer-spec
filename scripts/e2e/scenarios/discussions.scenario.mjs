@@ -17,7 +17,7 @@ import {
   pointAtWord,
   POINTED_COMPOSER,
   READER_FRAME,
-  setMessageMode,
+  setRecipient,
   showDiscussionsPanel,
   showPanelList,
 } from "./fixture-project.mjs";
@@ -28,12 +28,12 @@ export const description =
 
 const READER_SCROLLER = "main.reader .content-surface-scroller";
 
-/** Sets the composer inside `scope` to Comment, so posting needs no agent. */
-const chooseComment = (window, scope) => setMessageMode(window, scope, "comment");
+/** Sets the composer inside `scope` to Chat, so posting needs no agent. */
+const chooseChat = (window, scope) => setRecipient(window, scope, "chat");
 
-/** Types `text` into the composer inside `scope` and sends it as a comment. */
+/** Types `text` into the composer inside `scope` and sends it to Chat. */
 async function postComment(window, scope, text) {
-  await chooseComment(window, scope);
+  await chooseChat(window, scope);
   await window.click(`${scope} .composer textarea`);
   await window.type(text);
   await window.press("Enter");

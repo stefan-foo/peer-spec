@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Button, InlineNotice } from "../../components";
 import { stopAgent } from "../../ipc/agentRuns";
 import { describeFailure } from "../../ipc/host";
+import { RunInput } from "./RunInput";
 import { RunQuestions } from "./RunQuestions";
 import { isActiveStatus, statusLabel } from "./runPresentation";
 import { useAgentRun } from "./useRunData";
@@ -31,11 +32,18 @@ export function WorkerRunArea({ runId }: { runId: string }) {
       {stopFailure !== null && <InlineNotice>{stopFailure}</InlineNotice>}
       {run !== null && (
         <>
-          {isActiveStatus(run.status) && (
-            <div className="agent-run-line" data-active role="status">
-              {statusLabel(run.status)}
-            </div>
-          )}
+          {/* The run's line also holds "Instructions sent", which opens below it. */}
+          <RunInput run={run}>
+            {(instructions) =>
+              (isActiveStatus(run.status) || instructions !== null) && (
+                <div className="agent-run-line" data-active={isActiveStatus(run.status) || undefined}>
+                  {isActiveStatus(run.status) && <span role="status">{statusLabel(run.status)}</span>}
+                  <span className="agent-run-spacer" />
+                  {instructions}
+                </div>
+              )
+            }
+          </RunInput>
           <WorkLine run={run} />
           <WorkspaceResult run={run} />
           {/* While the turn runs the work line carries the interim text as its newest row. */}

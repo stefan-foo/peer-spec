@@ -5,6 +5,7 @@ import { Icon, IconButton, InlineNotice, LoadingStatus, MenuPopup } from "../../
 import type { Draft, ProjectRow, SubmitReceipt } from "../../generated/bindings";
 import { Composer } from "../composer/Composer";
 import { useComposerSession, useComposerSnapshot } from "../composer/ComposerSessions";
+import { ownAgent } from "../composer/recipient";
 import { useHome } from "./HomeState";
 import { chooseProjectReason, chosenProject, projectMenuActions } from "./startComposerModel";
 
@@ -117,10 +118,11 @@ function ProjectStartComposer({
   const { unboundText, setUnboundText } = useHome();
   const session = useComposerSession(draft);
   const snapshot = useComposerSnapshot(session);
-  // Everything typed here addresses the agent (D6), whatever mode the saved draft holds.
+  // Everything typed here goes to the agent (D6), whatever the saved draft holds.
+  const toKind = snapshot.to.kind;
   useEffect(() => {
-    if (snapshot.loaded && snapshot.mode !== "agent") session.setMode("agent");
-  }, [snapshot.loaded, snapshot.mode, session]);
+    if (snapshot.loaded && toKind !== "own_agent") session.setTo(ownAgent);
+  }, [snapshot.loaded, toKind, session]);
   const [focusRequest, setFocusRequest] = useState(0);
   useEffect(() => {
     if (!snapshot.loaded || unboundText.trim() === "") return;

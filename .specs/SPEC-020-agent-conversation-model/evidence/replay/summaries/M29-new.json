@@ -1,0 +1,30 @@
+{
+  "id": "M29",
+  "arm": "new",
+  "baseline": false,
+  "attempts": 1,
+  "exitCode": 0,
+  "ms": 5258,
+  "failed": null,
+  "outputValid": true,
+  "changedFiles": [],
+  "offer": false,
+  "proposal": null,
+  "commands": 0,
+  "usage": {
+    "input_tokens": 17200,
+    "cached_input_tokens": 11008,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 55,
+    "reasoning_output_tokens": 0
+  },
+  "firstRequestInput": 17200,
+  "firstRequestCached": 11008,
+  "requests": 1,
+  "model": "gpt-6-luna",
+  "effort": null,
+  "answer": "A hard failure should terminate the retry sequence immediately. The system should not schedule or perform another attempt after a hard failure; only failures classified as retryable may continue under the configured retry policy.",
+  "answerChars": 229,
+  "runDir": "C:\\Users\\example-user\\AppData\\Local\\peerspec-replay\\runs\\M29-new",
+  "threadId": "01a141ff-bb00-72d0-9be8-d6dcb422cb46"
+}

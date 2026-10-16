@@ -6,11 +6,18 @@ import { useWorkbenchData } from "../../app/workbenchData";
 import type {
   AgentActionIntent,
   AgentRun,
+  AgentRunInput,
   AgentRunStatus,
   ProposalSummary,
   RunContainmentView,
 } from "../../generated/bindings";
-import { agentAction, agentRun, agentRunContainment, agentRunProposal } from "../../ipc/agentRuns";
+import {
+  agentAction,
+  agentRun,
+  agentRunContainment,
+  agentRunInput,
+  agentRunProposal,
+} from "../../ipc/agentRuns";
 import { describeFailure } from "../../ipc/host";
 
 /** A run read from the core, and why reading it failed. */
@@ -58,30 +65,8 @@ export function useRunContainment(
   runId: string | null,
   status: AgentRunStatus | null,
 ): { containment: RunContainmentView | null; failure: string | null } {
-  const { ready } = useWorkbenchData();
-  const [state, setState] = useState<{
-    key: string;
-    containment: RunContainmentView | null;
-    failure: string | null;
-  } | null>(null);
-  const key = runId === null || status === null ? null : `${runId}/${status}`;
-  useEffect(() => {
-    if (!ready || runId === null || key === null) return;
-    let current = true;
-    agentRunContainment(runId).then(
-      (containment) => {
-        if (current) setState({ key, containment, failure: null });
-      },
-      (error: unknown) => {
-        if (current) setState({ key, containment: null, failure: describeFailure(error) });
-      },
-    );
-    return () => {
-      current = false;
-    };
-  }, [ready, runId, key]);
-  if (key === null || state?.key !== key) return { containment: null, failure: null };
-  return { containment: state.containment, failure: state.failure };
+  const { record, failure } = useRunRecord(runId, status, agentRunContainment, "rereads");
+  return { containment: record, failure };
 }
 
 /** What a finished run published: the action it was admitted for and its suggestion, if any. */
@@ -127,4 +112,52 @@ export function useRunOutcome(
   }, [ready, runId, completed]);
   if (runId === null || !completed || state?.runId !== runId) return { outcome: null, failure: null };
   return { outcome: state.outcome, failure: state.failure };
+}
+
+/**
+ * What a run's agent received for its turn (`agent_run_input`), read when the run's status changes
+ * until it is there (the record is written once, as the turn is sent). `null` while the run has not
+ * been read and for a run without a record, which is not a failure.
+ */
+export function useRunInput(
+  runId: string,
+  status: AgentRunStatus,
+): { input: AgentRunInput | null; failure: string | null } {
+  const { record, failure } = useRunRecord(runId, status, agentRunInput, "written once");
+  return { input: record, failure };
+}
+
+/**
+ * A record of run `runId` read with `read` whenever its status changes, kept while it is read
+ * again. A record that is `written once` is not read again once it is there. `null` while the run
+ * is not known or has no record, which is not a failure.
+ */
+function useRunRecord<T>(
+  runId: string | null,
+  status: AgentRunStatus | null,
+  read: (runId: string) => Promise<T | null>,
+  lifetime: "rereads" | "written once",
+): { record: T | null; failure: string | null } {
+  const { ready } = useWorkbenchData();
+  const [state, setState] = useState<{ runId: string; record: T | null; failure: string | null } | null>(
+    null,
+  );
+  const known = state?.runId === runId ? state : null;
+  const settled = lifetime === "written once" && known !== null && known.record !== null;
+  useEffect(() => {
+    if (!ready || runId === null || status === null || settled) return;
+    let current = true;
+    read(runId).then(
+      (record) => {
+        if (current) setState({ runId, record, failure: null });
+      },
+      (error: unknown) => {
+        if (current) setState({ runId, record: null, failure: describeFailure(error) });
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [ready, runId, status, settled, read]);
+  return known === null ? { record: null, failure: null } : { record: known.record, failure: known.failure };
 }

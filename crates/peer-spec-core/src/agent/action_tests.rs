@@ -142,7 +142,7 @@ fn acknowledged_comment_resumes_without_repeating_its_request() {
             .unwrap();
     }
     let continued = prompt_for(&app, &fixture.conversation_id, &comment.id);
-    assert!(continued.contains("Continue this discussion from the last reply"));
+    assert!(continued.contains("Continue: respond to the messages since your last turn"));
     assert!(!continued.contains(&comment.body));
     let new_comment = reply(&app, &fixture.conversation_id, "A new follow-up question");
     assert!(
@@ -284,6 +284,7 @@ fn stale_or_nonhuman_action_triggers_refuse_admission_without_a_run_or_capture()
         &agent_message_id,
         "A fixture agent message",
         "codex:fixture",
+        &human.id,
     )
     .unwrap();
     let unknown = uuid::Uuid::new_v4().to_string();
@@ -488,6 +489,7 @@ fn latest_human_trigger_is_independent_of_transcript_pages_and_agent_replies() {
         &uuid::Uuid::new_v4().to_string(),
         "Newest fixture agent answer",
         "codex:fixture",
+        &newest,
     )
     .unwrap();
     assert!(matches!(

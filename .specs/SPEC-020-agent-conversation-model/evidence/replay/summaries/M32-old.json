@@ -1,0 +1,30 @@
+{
+  "id": "M32",
+  "arm": "old",
+  "baseline": false,
+  "attempts": 1,
+  "exitCode": 0,
+  "ms": 26044,
+  "failed": null,
+  "outputValid": true,
+  "changedFiles": [],
+  "offer": false,
+  "proposal": null,
+  "commands": 4,
+  "usage": {
+    "input_tokens": 87582,
+    "cached_input_tokens": 76544,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 600,
+    "reasoning_output_tokens": 59
+  },
+  "firstRequestInput": 16845,
+  "firstRequestCached": 11008,
+  "requests": 5,
+  "model": "gpt-6-luna",
+  "effort": null,
+  "answer": "A ±20% jitter means each retry delay is randomly chosen from 80% to 120% of its nominal backoff. For example, a nominal 200 ms wait becomes 160–240 ms, and a nominal 5 s wait becomes 4–6 s. That spreads retries out more, but it can make waits shorter or longer than the stated 5 s cap. We should clarify whether the cap applies before or after jitter; if 5 s is a strict maximum, clamp the jittered result at 5 s. For `Retry-After`, the current rule says to wait at least the header value, so jitter must not reduce that minimum.",
+  "answerChars": 529,
+  "runDir": "C:\\Users\\example-user\\AppData\\Local\\peerspec-replay\\runs\\M32-old",
+  "threadId": "01a14200-9eca-7bf0-8e18-0c4e84a1892e"
+}

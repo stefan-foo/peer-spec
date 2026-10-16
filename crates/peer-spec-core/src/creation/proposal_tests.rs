@@ -1,6 +1,7 @@
 //! Reviewed multi-file creation, immutable provenance, atomic owner move and crash recovery.
 use super::*;
-use crate::agent::{AgentRunStatus, SubmitMode, SubmitRequest};
+use crate::agent::{AgentRunStatus, SubmitRequest};
+use crate::conversations::ComposerRecipient;
 use crate::journal::{Phase, faults};
 use crate::review::{CreationProposalStatus, creation::tests::Fixture};
 use crate::{ChangeKind, Workbench};
@@ -154,7 +155,7 @@ fn reviewed_creation_moves_the_same_discussion_and_drafts_and_retains_exact_orig
     }
     assert!(notices.iter().any(|n|matches!(&n.kind,ChangeKind::ConversationChanged {conversation_id,..} if conversation_id==conversation)));
     assert!(create(&f, &p).is_err());
-    let run = f.start(Some(conversation), SubmitMode::Ask);
+    let run = f.start(Some(conversation), ComposerRecipient::OwnAgent, true);
     assert_eq!(
         run.specification_id.as_deref(),
         Some(specification.id.as_str())
@@ -267,7 +268,11 @@ fn resolved_discussion_move_announces_both_owners_even_without_a_group_change() 
 fn active_run_refuses_creation_before_reservation_and_preparing_guards_every_decision() {
     let f = Fixture::new();
     let p = f.propose();
-    let run = f.start(Some(&p.summary.conversation_id), SubmitMode::Ask);
+    let run = f.start(
+        Some(&p.summary.conversation_id),
+        ComposerRecipient::OwnAgent,
+        true,
+    );
     assert!(matches!(create(&f, &p), Err(WorkbenchError::Conflict(_))));
     let count: i64 = f
         .app()
@@ -308,17 +313,17 @@ fn active_run_refuses_creation_before_reservation_and_preparing_guards_every_dec
     let draft = app
         .save_draft(&draft.id, draft.revision, "", "Revision")
         .unwrap();
-    for mode in [SubmitMode::Ask, SubmitMode::Agent] {
+    for answer_only in [true, false] {
         assert!(matches!(
             app.submit_and_act(SubmitRequest {
                 draft_id: draft.id.clone(),
                 draft_revision: draft.revision,
                 submission_id: uuid::Uuid::new_v4().to_string(),
                 content_digest: "guards".into(),
-                mode,
+                to: ComposerRecipient::OwnAgent,
+                answer_only,
                 choice: None,
-                refinement_id: (mode == SubmitMode::Agent).then(|| p.summary.proposal_id.clone()),
-                request_for: None,
+                refinement_id: (!answer_only).then(|| p.summary.proposal_id.clone()),
             }),
             Err(WorkbenchError::Conflict(_))
         ));

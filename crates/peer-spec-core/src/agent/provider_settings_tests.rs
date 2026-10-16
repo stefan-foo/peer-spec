@@ -103,7 +103,7 @@ fn a_turned_off_codex_starts_nothing_and_offers_no_models() {
         .database()
         .execute(
             "UPDATE conversations SET composer_preferences=?1",
-            [r#"{"mode":"ask","model":null}"#],
+            [r#"{"to":{"kind":"own_agent"},"model":null}"#],
         )
         .unwrap();
     let state = app.composer_state(conversation).unwrap();
