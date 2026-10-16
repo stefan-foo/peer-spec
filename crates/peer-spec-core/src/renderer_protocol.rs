@@ -111,6 +111,8 @@ pub(crate) const MAXIMUM_FIND_QUERY_BYTES: u64 = 1_024;
 pub(crate) const MAXIMUM_DISCUSSION_PINS: u64 = 1_024;
 /// Longest discussion title a pin names, in UTF-8 bytes: the core's title limit.
 pub(crate) const MAXIMUM_DISCUSSION_TITLE_BYTES: u64 = 512;
+/// Highest person colour index a pin names: the host's `--person-0` to `--person-7` palette.
+pub(crate) const MAXIMUM_PERSON_COLOR: u64 = 7;
 
 /// The native diagnostic function the host calls on the renderer when it rejects a message.
 const REJECTION_REPORT_FUNCTION: &str = "peerSpecReportRejectedMessage";
@@ -149,6 +151,7 @@ const LIMITS: &[(&str, u64)] = &[
         MAXIMUM_INLINE_SLOT_MARKUP_CHARACTERS,
     ),
     ("maximumInlineSlots", MAXIMUM_INLINE_SLOTS),
+    ("maximumPersonColor", MAXIMUM_PERSON_COLOR),
     ("maximumPlacementSequence", MAXIMUM_PLACEMENT_SEQUENCE),
     ("maximumReaderSize", MAXIMUM_READER_SIZE),
     ("maximumReferencePathBytes", MAXIMUM_REFERENCE_PATH_BYTES),
@@ -355,6 +358,9 @@ const RECORDS: &[Record] = &[
             Field::new("label", Kind::String).limited("maximumDiscussionTitleBytes"),
             Field::new("initials", Kind::String)
                 .limited("maximumIdentifierBytes")
+                .nullable(),
+            Field::new("color", Kind::Integer)
+                .limited("maximumPersonColor")
                 .nullable(),
             Field::new("state", Kind::String),
         ],
@@ -755,7 +761,7 @@ const HOST_MESSAGES: &[HostMessage] = &[
     HostMessage {
         name: "setDiscussionPins",
         function: "peerSpecSetDiscussionPins",
-        purpose: "Replaces the pins of anchored discussions (SPEC-015 REQ-090.6): each discussion's passage as renderer endpoints (a whole diagram is one span with zero offsets), tinted and underlined, with a pin at its end that shows the starter's initials (null: a discussion glyph) and is labelled with the title. `state` is `needsYou`, `review`, `open` or `draft`; the open thread (setFocusedDiscussion) is tinted strongly. Pins at one place stack with a count; choosing one posts discussionMarker. Once called, the block markers of setDiscussionMarkers are not drawn.",
+        purpose: "Replaces the pins of anchored discussions (SPEC-015 REQ-090.6): each discussion's passage as renderer endpoints (a whole diagram is one span with zero offsets), tinted and underlined, with a pin at its end that shows the starter's initials (null: a discussion glyph) in the starter's person colour (`color`, 0 to 7, the host's `--person-*` palette; null: neutral) and is labelled with the title. `state` is `needsYou`, `review`, `open` or `draft`; the open thread (setFocusedDiscussion) is tinted strongly. Pins at one place stack with a count; choosing one posts discussionMarker. Once called, the block markers of setDiscussionMarkers are not drawn.",
         arguments: &[
             Field::new("pins", Kind::Records("discussionPin")).limited("maximumDiscussionPins"),
             GENERATION_ID,
