@@ -153,6 +153,26 @@ describe("the line a request or steer carries in its bubble (REQ-115.7, SPEC-020
   });
 });
 
+describe("another person's agent cooking in the transcript", () => {
+  it("is one line where its answer will appear, in the style of your agent's running line, without a toggle", () => {
+    const markup = transcriptMarkup(
+      [message(2, self, { owner: jana, state: "Approved", card: "Cooking" })],
+      undefined,
+      undefined,
+      true,
+      {
+        working: null,
+        peerTurns: [{ key: "pin", name: "Jana's agent", startedAt: Date.UTC(2026, 9, 16, 10, 0, 0) }],
+      },
+    );
+    expect(markup).toContain(
+      `<div class="discussion-work is-running" id="work-peer-pin"><p class="discussion-work-summary"><span class="discussion-work-toggle" aria-hidden="true">Jana's agent · <span class="discussion-work-label">Cooking</span> · <time class="discussion-work-clock" datetime="2026-10-16T10:00:00.000Z" aria-hidden="true"></time></span><span class="visually-hidden" role="status">Jana's agent is cooking</span></p><ol class="discussion-work-steps"></ol></div>`,
+    );
+    // It follows the messages, where the answer will be added.
+    expect(markup.indexOf("work-peer-pin")).toBeGreaterThan(markup.indexOf("message-m2"));
+  });
+});
+
 describe("which messages the owner can steer with", () => {
   it("offers Steer my agent only while the agent cooks, for later messages of other people with no outcome", () => {
     const later = message(5, jana);

@@ -28,8 +28,8 @@ import { firstTranscriptSpan } from "../review/transcriptSlots";
 import { DeleteDiscussionDialog } from "./DeleteDiscussionDialog";
 import { useDiscussions } from "./DiscussionsContext";
 import { isCollaborating } from "../collaboration/collaborationModel";
-import { usePresence } from "../collaboration/usePresence";
-import { useCodeContext, useOwnKeyPin, useSharing } from "../collaboration/useSharing";
+import { usePresence, usePresenceReading } from "../collaboration/usePresence";
+import { type Sharing, useCodeContext, useOwnKeyPin, useSharing } from "../collaboration/useSharing";
 import {
   type Attachment,
   attachmentOf,
@@ -46,6 +46,7 @@ import { AgentRequestActions } from "./AgentRequestActions";
 import { useRequestCardSlots } from "./AgentRequestCard";
 import { type AgentRequestOutcome, ownerCheckout } from "./agentRequestModel";
 import { PeerActivityLines } from "./PeerActivityLines";
+import { type PeerAgentTurn, peerAgentTurns, peopleNames } from "./peerActivityModel";
 import { ThreadComposer } from "./ThreadComposer";
 import { ThreadParticipants } from "./ThreadParticipants";
 import { transcriptMarkup, unsentMessages } from "./transcriptMarkup";
@@ -265,6 +266,7 @@ export function DiscussionThread({
     [shared, messages],
   );
   const checkouts = useRequestCheckouts(messages ?? noMessages, codeContext);
+  const peerTurns = usePeerAgentTurns(shared ? specificationId : null, selectedId, sharing);
   const workLines = work?.work;
   const reasoning = work?.reasoning;
   const working = work?.working ?? null;
@@ -279,9 +281,10 @@ export function DiscussionThread({
               reasoning,
               ownPin,
               checkouts,
+              peerTurns,
             }),
           },
-    [selectedId, messages, workLines, reasoning, working, messageSpans, shared, ownPin, checkouts],
+    [selectedId, messages, workLines, reasoning, working, messageSpans, shared, ownPin, checkouts, peerTurns],
   );
   // The person's own messages the host refused, each offered again under the transcript.
   const unsent = useMemo(() => (messages === undefined ? [] : unsentMessages(messages)), [messages]);
@@ -933,4 +936,36 @@ function useRequestCheckouts(
   }
   const key = JSON.stringify(entries);
   return useMemo(() => new Map(JSON.parse(key) as [string, string][]), [key]);
+}
+
+/**
+ * Other people's agents cooking in discussion `conversationId`, from presence, for the transcript.
+ * A turn keeps the start it was first read with while later readings agree within two seconds (the
+ * reported age arrives with network delay), and the list is kept while its entries are, so a
+ * presence reading that changes nothing visible never renders the transcript again.
+ */
+function usePeerAgentTurns(
+  specificationId: string | null,
+  conversationId: string | null,
+  sharing: Sharing | null,
+): ReadonlyArray<PeerAgentTurn> {
+  const reading = usePresenceReading(specificationId);
+  const people = useMemo(() => peopleNames(sharing), [sharing]);
+  // The starts of the turns shown, adjusted during render as React allows for derived state.
+  const [starts, setStarts] = useState<ReadonlyMap<string, number>>(new Map());
+  const read =
+    reading === null || conversationId === null
+      ? []
+      : peerAgentTurns(reading.presence, reading.readAt, conversationId, people);
+  const turns = read.map((turn) => {
+    const known = starts.get(turn.key);
+    return known !== undefined && Math.abs(known - turn.startedAt) <= 2000
+      ? { ...turn, startedAt: known }
+      : turn;
+  });
+  const shown = new Map(turns.map((turn) => [turn.key, turn.startedAt]));
+  if (shown.size !== starts.size || turns.some((turn) => starts.get(turn.key) !== turn.startedAt))
+    setStarts(shown);
+  const key = JSON.stringify(turns);
+  return useMemo(() => JSON.parse(key) as PeerAgentTurn[], [key]);
 }

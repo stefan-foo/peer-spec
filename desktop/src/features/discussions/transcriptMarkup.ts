@@ -5,6 +5,7 @@ import { personColorOf } from "../collaboration/personColor";
 import { requestStatusText } from "./agentRequestModel";
 import { agentLabel, authorLabel, personAgentLabel } from "./discussionModel";
 import { type WorkLineModel, workLineModel } from "../agent/workLineModel";
+import type { PeerAgentTurn } from "./peerActivityModel";
 
 /**
  * The markup of a discussion transcript for the content surface (design §7.3: all messages of a
@@ -148,6 +149,8 @@ export interface TranscriptMarkers {
    * @abc1234", `ownerCheckout`), by the owner's person id; shown on their approved requests.
    */
   checkouts?: ReadonlyMap<string, string> | undefined;
+  /** Other people's agents cooking in the discussion (presence), each where its answer will appear. */
+  peerTurns?: ReadonlyArray<PeerAgentTurn> | undefined;
 }
 
 const noMarkers: TranscriptMarkers = { working: null };
@@ -264,6 +267,24 @@ function workingMarkup(runId: string, work: WorkLineModel): string {
 }
 
 /**
+ * Another person's agent cooking, where its answer will appear: one line in the style of your own
+ * agent's running line, "Alex's agent · Cooking · 0:42", with "Cooking" shimmering and the clock
+ * counting from the start the owner's device reported (the renderer ticks it). It has no steps, so
+ * the renderer makes no toggle of it. The status span is the one polite announcement.
+ */
+function peerTurnMarkup(turn: PeerAgentTurn): string {
+  const name = escapeText(turn.name);
+  const clock = ` · <time class="discussion-work-clock" datetime="${new Date(turn.startedAt).toISOString()}" aria-hidden="true"></time>`;
+  return (
+    `<article class="discussion-message is-agent"><div class="discussion-bubble"><div class="discussion-message-body">` +
+    `<div class="discussion-work is-running" id="work-peer-${escapeText(turn.key)}"><p class="discussion-work-summary">` +
+    `<span class="discussion-work-toggle" aria-hidden="true">${name} · <span class="discussion-work-label">Cooking</span>${clock}</span>` +
+    `<span class="visually-hidden" role="status">${name} is cooking</span></p><ol class="discussion-work-steps"></ol></div>` +
+    `</div></div></article>`
+  );
+}
+
+/**
  * The transcript of `messages` in their given (submission) order, with the agents' `work` by message. `shared` says the specification is shared or
  * joined, which adds the person colours (see {@link personColorOf}), avatars and run grouping.
  * `markers` adds the labels of messages to an agent, the turn in progress and the reasoning levels.
@@ -291,6 +312,7 @@ export function transcriptMarkup(
       ),
     )
     .join("");
+  const peers = (markers.peerTurns ?? []).map(peerTurnMarkup).join("");
   const working = markers.working === null ? "" : workingMarkup(markers.working.runId, markers.working.work);
-  return `<section class="discussion-transcript">${articles}${working}</section>`;
+  return `<section class="discussion-transcript">${articles}${peers}${working}</section>`;
 }

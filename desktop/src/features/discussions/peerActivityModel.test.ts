@@ -2,9 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import type { PresencePerson, PresenceStatus } from "../../generated/bindings";
 import {
-  cookingText,
-  countedText,
   peerActivityLines,
+  peerAgentTurns,
   peopleNames,
   typingText,
   waitingForOwnerText,
@@ -34,19 +33,18 @@ function presence(...people: PresencePerson[]): PresenceStatus {
 const names = new Map([[janaPin, "Jana"]]);
 
 describe("peer activity lines (SPEC-018 REQ-117, REQ-119)", () => {
-  it("counts another person's agent turn on locally from its age (SCN-352)", () => {
+  it("starts another person's agent turn from the age its owner reported, for the transcript (SCN-352)", () => {
     const status = presence(
-      person({ activity: { discussion, elapsed_ms: 12_000, waiting_for_owner: false } }),
+      person({ activity: { discussion, elapsed_ms: 12_400, waiting_for_owner: false } }),
     );
     // Local identities may use capitals; the wire form is lowercase.
     const id = discussion.toUpperCase();
-    const turn = { name: "Jana", elapsedMs: 12_000 };
-    expect(peerActivityLines(status, id, names)).toEqual([{ key: `agent-${janaPin}`, counting: turn }]);
-    expect(countedText(turn, 1_000, 1_000)).toBe("Jana's agent is cooking… 12s");
-    expect(countedText(turn, 1_000, 4_500)).toBe("Jana's agent is cooking… 15s");
-    // A clock that reads earlier than the reading never counts back.
-    expect(countedText(turn, 1_000, 0)).toBe("Jana's agent is cooking… 12s");
-    expect(peerActivityLines(status, "another", names)).toEqual([]);
+    expect(peerAgentTurns(status, 100_000, id, names)).toEqual([
+      { key: janaPin, name: "Jana's agent", startedAt: 88_000 },
+    ]);
+    // A cooking agent is not repeated under the transcript.
+    expect(peerActivityLines(status, id, names)).toEqual([]);
+    expect(peerAgentTurns(status, 100_000, "another", names)).toEqual([]);
   });
 
   it("says whom the agent waits for (Q4) and stops counting", () => {
@@ -54,6 +52,7 @@ describe("peer activity lines (SPEC-018 REQ-117, REQ-119)", () => {
     expect(peerActivityLines(status, discussion, names)).toEqual([
       { key: `agent-${janaPin}`, text: "Jana's agent is waiting for Jana" },
     ]);
+    expect(peerAgentTurns(status, 0, discussion, names)).toEqual([]);
     expect(waitingForOwnerText("Jana")).toBe("Jana's agent is waiting for Jana");
   });
 
@@ -71,7 +70,7 @@ describe("peer activity lines (SPEC-018 REQ-117, REQ-119)", () => {
       { key: `typing-${janaPin}`, text: "Jana is typing…" },
     ]);
     expect(typingText("Jana")).toBe("Jana is typing…");
-    expect(cookingText("Jana", 72_000)).toBe("Jana's agent is cooking… 1m 12s");
+    expect(peerAgentTurns(status, 0, discussion, names)).toEqual([]);
   });
 
   it("shows nothing without presence, as from a peer without the capability (SCN-358)", () => {
