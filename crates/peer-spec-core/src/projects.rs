@@ -451,6 +451,37 @@ pub(crate) fn register_project(
     Ok(id)
 }
 
+/// Reopens a retained project's verified folder without changing its trust, roots or history.
+/// The caller owns the transaction and publishes the catalog after it commits. Returns whether
+/// the project was reopened; a missing or replaced folder is refused before changing visibility.
+pub(crate) fn reopen_retained_project(
+    store: &Store,
+    project_id: &str,
+) -> Result<bool, WorkbenchError> {
+    let (path, identity, opened, generation): (String, String, bool, u64) =
+        store.connection.query_row(
+            "SELECT path,identity,opened,catalog_generation FROM projects WHERE id=?1",
+            [project_id],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    storage::catalog_generation(row, 3)?,
+                ))
+            },
+        )?;
+    if opened {
+        return Ok(false);
+    }
+    files::open_root(Path::new(&path), Some(&identity))?;
+    store.connection.execute(
+        "UPDATE projects SET opened=1,catalog_generation=?2 WHERE id=?1",
+        params![project_id, next_generation(generation)?],
+    )?;
+    Ok(true)
+}
+
 /// Refuses agent and network Git work for a specification of an untrusted project (D39), read
 /// through any connection; callers check before any provider or Git process starts. A standalone
 /// specification belongs to no project and has no trust state, so it is not refused. A joined
