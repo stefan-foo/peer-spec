@@ -38,6 +38,9 @@ export function JoinDialog({
   const [starting, setStarting] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const usable = usableName(name);
+  const joining = useRef(false);
+  // Back remounts the choices, but the nearby selection is attempted only once per dialog.
+  const requestedNearby = useRef(false);
 
   // The join this dialog showed completed (the window forgot it): the specification opens.
   const showed = useRef<string | null>(null);
@@ -48,7 +51,8 @@ export function JoinDialog({
 
   const begin = useCallback(
     async (target: JoinTarget, hostName: string | null) => {
-      if (usable === null) return;
+      if (usable === null || joining.current) return;
+      joining.current = true;
       setStarting(true);
       setFailure(null);
       try {
@@ -57,10 +61,20 @@ export function JoinDialog({
       } catch (error: unknown) {
         setFailure(describeFailure(error));
       } finally {
+        joining.current = false;
         setStarting(false);
       }
     },
     [usable, displayName],
+  );
+
+  const requestNearby = useCallback(
+    (share: NearbyShare) => {
+      if (requestedNearby.current) return;
+      requestedNearby.current = true;
+      void begin({ Nearby: { session: share.session } }, share.host_name);
+    },
+    [begin],
   );
 
   // A join in progress goes on behind the chip; a settled one has nothing left to show.
@@ -96,6 +110,7 @@ export function JoinDialog({
             onLink={setLink}
             canJoin={usable !== null && !starting}
             nearbySession={nearbySession}
+            onRequestedNearby={requestNearby}
             onNearby={(share) => {
               void begin({ Nearby: { session: share.session } }, share.host_name);
             }}
@@ -129,6 +144,7 @@ function JoinChoices({
   onLink,
   canJoin,
   nearbySession,
+  onRequestedNearby,
   onNearby,
   onLinkJoin,
 }: {
@@ -139,18 +155,17 @@ function JoinChoices({
   onLink: (link: string) => void;
   canJoin: boolean;
   nearbySession: string | undefined;
+  onRequestedNearby: (share: NearbyShare) => void;
   onNearby: (share: NearbyShare) => void;
   onLinkJoin: () => void;
 }): ReactElement {
   const nearby = useNearbyShares(active);
   // The listing the person chose on Home is joined once, as soon as it is found.
-  const requested = useRef(false);
   const requestedShare = nearby.shares.find((share) => share.session === nearbySession);
   useEffect(() => {
-    if (requested.current || requestedShare === undefined || !canJoin) return;
-    requested.current = true;
-    onNearby(requestedShare);
-  }, [requestedShare, canJoin, onNearby]);
+    if (requestedShare === undefined || !canJoin) return;
+    onRequestedNearby(requestedShare);
+  }, [requestedShare, canJoin, onRequestedNearby]);
   return (
     <>
       <section className="share-section" aria-labelledby="join-nearby-title">

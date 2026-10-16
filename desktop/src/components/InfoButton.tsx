@@ -1,7 +1,16 @@
-import { type FocusEvent, type ReactElement, useCallback, useEffect, useId, useRef, useState } from "react";
+import {
+  type FocusEvent,
+  type ReactElement,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 
 import { useAnchoredOverlay, useDismissOnOutsidePress } from "./anchoredOverlay";
-import { Icon } from "./icons/Icon";
+import { Icon, type IconName } from "./icons/Icon";
 
 import "./InfoButton.css";
 
@@ -14,6 +23,10 @@ export interface InfoButtonProps {
   title: string;
   /** The optional explanation, plain text. */
   details: string;
+  /** A status icon when the explanation describes a warning rather than general help. */
+  icon?: IconName;
+  /** Explicit actions related to the explanation, revealed with the popover. */
+  action?: ReactNode;
   /** Lays out a longer popover, for example several fields on separate lines. */
   popoverClassName?: string;
 }
@@ -23,10 +36,16 @@ export interface InfoButtonProps {
  * concise. The popover opens on hover and on activation; hover alone closes again when the pointer
  * leaves, while a click or key press keeps it open until Escape, a click outside, or focus
  * leaving. The explanation is also the button's accessible description, so screen reader users
- * hear it without opening anything; the visible popover is therefore hidden from the accessibility
- * tree to avoid reading it twice.
+ * hear it without opening anything. The visible explanation is hidden from the accessibility tree
+ * to avoid reading it twice; any related actions remain accessible.
  */
-export function InfoButton({ title, details, popoverClassName }: InfoButtonProps): ReactElement {
+export function InfoButton({
+  title,
+  details,
+  icon = "information",
+  action,
+  popoverClassName,
+}: InfoButtonProps): ReactElement {
   const [open, setOpen] = useState(false);
   const pinned = useRef(false);
   const closeTimer = useRef<number | undefined>(undefined);
@@ -61,9 +80,18 @@ export function InfoButton({ title, details, popoverClassName }: InfoButtonProps
     };
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key !== "Escape") return;
+      // A related action's menu owns Escape until it closes back to its trigger.
+      if (
+        event.target instanceof Element &&
+        popoverRef.current?.contains(event.target) === true &&
+        event.target.closest("[role='menu']") !== null
+      ) {
+        return;
+      }
       event.preventDefault();
       event.stopPropagation();
       close();
+      buttonRef.current?.focus();
     };
     // Capture, because scroll events of inner panes do not bubble.
     window.addEventListener("scroll", dismiss, true);
@@ -111,7 +139,7 @@ export function InfoButton({ title, details, popoverClassName }: InfoButtonProps
           }
         }}
       >
-        <Icon name="information" size={16} />
+        <Icon name={icon} size={16} />
       </button>
       <span id={descriptionId} className="ps-info-description">
         {details}
@@ -124,9 +152,10 @@ export function InfoButton({ title, details, popoverClassName }: InfoButtonProps
           id={popoverId}
           className={["ps-info-popover", popoverClassName].filter(Boolean).join(" ")}
           popover="manual"
-          aria-hidden="true"
+          aria-hidden={action === undefined ? true : undefined}
         >
-          {details}
+          <span aria-hidden="true">{details}</span>
+          {action !== undefined && <span className="ps-info-actions">{action}</span>}
         </span>
       )}
     </span>

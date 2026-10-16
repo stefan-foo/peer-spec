@@ -1,7 +1,7 @@
 import { type CSSProperties, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Icon, IconButton, InlineNotice } from "../components";
-import { CodeContextNotice } from "../features/collaboration/CodeContext";
+import { WorkspaceMatchFlow } from "../features/collaboration/CodeContext";
 import { JoinDialog } from "../features/collaboration/JoinDialog";
 import { JoinRequestsProvider } from "../features/collaboration/JoinRequests";
 import { usePendingJoinFollower } from "../features/collaboration/pendingJoin";
@@ -473,7 +473,7 @@ function Workbench({
               commentControl={<PointerModeControl />}
             />
             <OpenDocumentNotice />
-            <CodeContextNotice
+            <WorkspaceMatchFlow
               specificationId={shownEntry?.kind === "specification" ? shownEntry.specification.id : null}
               onShowProject={showProject}
             />

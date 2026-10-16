@@ -103,7 +103,7 @@ describe("the ways onto another person's version", () => {
     expect(changed.entries[0]).toEqual([
       "Switch to feature/x",
       true,
-      "You have uncommitted code changes. Commit or stash them, or open their version in a new worktree",
+      "You have uncommitted workspace changes. Commit or stash them, or open their version in a new worktree",
     ]);
     expect(changed.primary).toBe("Open feature/x in new worktree");
     const working = shown(ana, guest, local({}, true));
@@ -319,7 +319,7 @@ describe("the flow's steps after the reads", () => {
   it("stops before Git for code changes or specification changes their version differs on", () => {
     expect(carryStop({ outside_changes: false, carried: 2, conflicting: [] })).toBeNull();
     expect(carryStop({ outside_changes: true, carried: 0, conflicting: [] })).toBe(
-      "You have uncommitted code changes. Commit or stash them first, or open their version in a new worktree.",
+      "You have uncommitted workspace changes. Commit or stash them first, or open their version in a new worktree.",
     );
     expect(
       carryStop({ outside_changes: false, carried: 0, conflicting: [".specs/a.md", ".specs/b.md"] }),

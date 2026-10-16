@@ -77,6 +77,13 @@
   inset: auto 0 -8px;
 }
 
+.ps-info-actions {
+  display: flex;
+  gap: var(--space-2);
+  margin-block-start: var(--space-3);
+  white-space: normal;
+}
+
 @keyframes ps-info-appear {
   from {
     opacity: 0;

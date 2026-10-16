@@ -8,7 +8,8 @@ import { type ComposerRecipient, type RecipientChoice, sameRecipient } from "./r
  * chip with a menu, the only control that decides whether an agent runs. The menu lists Chat (or
  * Note), your agent and every other person's agent, an unavailable one disabled with its reason,
  * then "Answer only", the menu form of `/ask`. The chip is tinted by whose agent it is (`tint`, a
- * person colour index); Chat is neutral. Agents are named in text only.
+ * person colour index) in shared discussions; solo discussions and Chat are neutral.
+ * Agents are named in text only.
  */
 export function ToChip({
   to,
@@ -24,7 +25,7 @@ export function ToChip({
   /** The chip's text for `to`. */
   name: string;
   choices: ReadonlyArray<RecipientChoice>;
-  /** The person colour (0–7) of the agent's owner; `null` for Chat. */
+  /** The agent owner's person colour (0–7) in a shared discussion; `null` otherwise. */
   tint: number | null;
   answerOnly: boolean;
   /** Nothing can change now (a message is being sent). */

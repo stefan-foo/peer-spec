@@ -168,7 +168,7 @@ describe("switching to another person's version", () => {
     await settle();
 
     expect(switchRepositoryBranch).not.toHaveBeenCalled();
-    expect(document.body.textContent).toContain("You have uncommitted code changes.");
+    expect(document.body.textContent).toContain("You have uncommitted workspace changes.");
     expect(onDone).not.toHaveBeenCalled();
     click(buttonNamed("Open in new worktree"));
     expect(onAlternative).toHaveBeenCalledOnce();

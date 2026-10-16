@@ -290,6 +290,51 @@ fn remove_admission_time(fixture: &ProposalFixture, run_id: &str) {
 }
 
 #[test]
+fn scheduling_activity_reads_admissions_without_captured_authors_without_rewriting_them() {
+    let fixture = ProposalFixture::new();
+    let app = restart_in_mode(&fixture, EditingMode::SingleWorker);
+    let run = enqueue(&app, &fixture.conversation_id, None);
+    let initial = app.editing_activity(&fixture.specification_id).unwrap();
+    let db = fixture.database();
+    let input: String = db
+        .query_row(
+            "SELECT input FROM agent_admissions WHERE run_id=?1",
+            [&run.run_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let mut input: serde_json::Value = serde_json::from_str(&input).unwrap();
+    let messages = input["manifest"]["messages"].as_array_mut().unwrap();
+    assert!(!messages.is_empty());
+    for message in messages {
+        assert!(message.as_object_mut().unwrap().remove("author").is_some());
+    }
+    let input = serde_json::to_string(&input).unwrap();
+    let digest = crate::files::digest(input.as_bytes());
+    db.execute(
+        "UPDATE agent_admissions SET input=?2,digest=?3 WHERE run_id=?1",
+        params![run.run_id, input, digest],
+    )
+    .unwrap();
+
+    let activity = app.editing_activity(&fixture.specification_id).unwrap();
+    assert_eq!(activity.jobs.len(), initial.jobs.len());
+    assert_eq!(activity.jobs[0].instruction, initial.jobs[0].instruction);
+    assert_eq!(activity.jobs[0].submitted_at, initial.jobs[0].submitted_at);
+    assert_eq!(activity.jobs[0].run.status, AgentRunStatus::Queued);
+    assert_eq!(
+        db.query_row(
+            "SELECT input,digest FROM agent_admissions WHERE run_id=?1",
+            [&run.run_id],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+        )
+        .unwrap(),
+        (input, digest),
+        "reading activity preserves the immutable admission and its digest"
+    );
+}
+
+#[test]
 fn scheduling_activity_retains_legacy_deleted_discussion_with_unknown_time() {
     let fixture = ProposalFixture::new();
     let app = restart_in_mode(&fixture, EditingMode::SingleWorker);

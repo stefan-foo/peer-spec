@@ -3,10 +3,11 @@ import { type ReactElement, useCallback, useEffect, useRef, useState } from "rea
 import { commandShortcutLabel, runAppCommand } from "../../app/appCommands";
 import { Button, Icon, type MenuAction, MenuButton } from "../../components";
 import type { CodeContextStatus, NearbyShare, PresenceStatus, ReplicaStatus } from "../../generated/bindings";
+import { writeClipboardText } from "../../ipc/clipboard";
 import { leaveShare, reconnectShare, setHostOpenFile, setReplicaOpenFile } from "../../ipc/collaboration";
 import { describeFailure } from "../../ipc/host";
 import { Avatar, type AvatarActions, AvatarRow } from "./Avatar";
-import { runCheckoutFix } from "./CodeContext";
+import { runCheckoutFix, WorkspaceContextIndicator } from "./CodeContext";
 import { codeNote, codeSummary, personFor } from "./codeContextModel";
 import {
   type AvatarEntry,
@@ -56,7 +57,7 @@ const joinShortcut = commandShortcutLabel("join_specification");
  * Another person whose branch or commit is known has a code menu ({@link PersonCodeMenu}) in their
  * avatar's popover and their people row (on a guest, in the popover's rows, acting on the checkout
  * the joined specification's agents read): the ways onto their version start the window's match
- * flow, which the "Different code" notice runs and confirms; Copy branch name and Copy commit hash
+ * flow, which the main window runs and confirms; Copy branch name and Copy commit hash
  * write the clipboard; without a checkout to act on, the menu offers what makes one available.
  *
  * It also reports the file the person has open to the core for the others' avatars. That signal
@@ -131,7 +132,7 @@ export function CollaborationControls({
     if (specificationId === null || context === null) return;
     switch (choice.kind) {
       case "copy":
-        navigator.clipboard.writeText(choice.text).catch((error: unknown) => {
+        writeClipboardText(choice.text).catch((error: unknown) => {
           setActionFailure(`Could not copy: ${describeFailure(error)}`);
         });
         return;
@@ -183,6 +184,7 @@ export function CollaborationControls({
           onFailure={setActionFailure}
           onPersonCode={choosePersonCode}
         />
+        <WorkspaceContextIndicator specificationId={specificationId} context={context} />
       </div>
     );
   }
@@ -238,6 +240,7 @@ export function CollaborationControls({
           />
         </span>
       )}
+      <WorkspaceContextIndicator specificationId={specificationId} context={context} />
       {shown === "people" && share !== null && hosting && (
         <PeoplePopover
           specificationId={specification.id}

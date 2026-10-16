@@ -27,6 +27,7 @@ import { useTranscriptSuggestions } from "../review/ProposalSuggestions";
 import { firstTranscriptSpan } from "../review/transcriptSlots";
 import { DeleteDiscussionDialog } from "./DeleteDiscussionDialog";
 import { useDiscussions } from "./DiscussionsContext";
+import { WorkspaceContextIndicator } from "../collaboration/CodeContext";
 import { isCollaborating } from "../collaboration/collaborationModel";
 import { usePresence, usePresenceReading } from "../collaboration/usePresence";
 import { type Sharing, useCodeContext, useOwnKeyPin, useSharing } from "../collaboration/useSharing";
@@ -538,8 +539,17 @@ export function DiscussionThread({
       <ThreadBar
         panel={panel}
         participants={
-          shared && participants.length > 0 ? (
-            <ThreadParticipants participants={participants} specificationId={specificationId} />
+          shared ? (
+            <>
+              {participants.length > 0 && (
+                <ThreadParticipants participants={participants} specificationId={specificationId} />
+              )}
+              <WorkspaceContextIndicator
+                specificationId={specificationId}
+                context={codeContext}
+                allowMatch={presentation === "pane"}
+              />
+            </>
           ) : undefined
         }
         title={

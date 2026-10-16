@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useState } from "react";
 
 import type { MemberRole, SharePerson, ShareRequest } from "../../generated/bindings";
+import { writeClipboardText } from "../../ipc/clipboard";
 import {
   admitShareRequest,
   createShareInvitation,
@@ -84,7 +85,7 @@ export function useShareActions(specificationId: string, reload: () => void): Sh
         await run(async () => {
           const link = await createShareInvitation(specificationId);
           try {
-            await navigator.clipboard.writeText(link);
+            await writeClipboardText(link);
             copied = "copied";
           } catch {
             // The link stays selectable where the share shows it.

@@ -24,13 +24,20 @@ function Window({
   onClose,
   onJoined,
   dialog = true,
+  nearbySession,
 }: {
   onClose: () => void;
   onJoined: (specificationId: string) => void;
   dialog?: boolean;
+  nearbySession?: string;
 }) {
   usePendingJoinFollower(onJoined);
-  return h("div", null, h(JoinWaitingChip), dialog ? h(JoinDialog, { onClose }) : null);
+  return h(
+    "div",
+    null,
+    h(JoinWaitingChip),
+    dialog ? h(JoinDialog, { onClose, ...(nearbySession === undefined ? {} : { nearbySession }) }) : null,
+  );
 }
 
 vi.mock("../../app/useEntityRevision", () => ({ useEntityRevision: () => 0 }));
@@ -176,6 +183,88 @@ describe("the Join dialog", () => {
     await advance(500);
     expect(view.container.textContent).toContain("Joining was cancelled.");
     expect(buttonNamed(view.container, "Back")).toBeDefined();
+    view.unmount();
+  });
+
+  it("returns to choices after an automatic nearby join fails, without joining again until asked", async () => {
+    vi.mocked(beginJoin).mockResolvedValueOnce("join-1").mockResolvedValue("join-2");
+    vi.mocked(joinStatus)
+      .mockResolvedValueOnce({ Failed: { reason: "Cancelled" } })
+      .mockResolvedValue("Connecting");
+    const onClose = vi.fn();
+    const onJoined = vi.fn();
+    const view = mount(h(Window, { onClose, onJoined, nearbySession: listing.session }));
+    await advance(0);
+    expect(beginJoin).toHaveBeenCalledExactlyOnceWith({ Nearby: { session: listing.session } }, "Anna");
+    expect(view.container.textContent).toContain("Joining was cancelled.");
+
+    click(buttonNamed(view.container, "Back"));
+    await advance(3000);
+    expect(view.container.textContent).toContain("Checkout flow");
+    expect(beginJoin).toHaveBeenCalledOnce();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(onJoined).not.toHaveBeenCalled();
+
+    click(query(view.container, 'button[aria-label="Join Checkout flow"]'));
+    await advance(0);
+    expect(beginJoin).toHaveBeenCalledTimes(2);
+    expect(view.container.textContent).toContain("Connecting to Alex");
+    view.unmount();
+  });
+
+  it("keeps an immediate start rejection visible and permits an explicit retry", async () => {
+    vi.mocked(beginJoin)
+      .mockImplementationOnce(() => {
+        throw new Error("This specification is hosted here.");
+      })
+      .mockResolvedValue("join-2");
+    vi.mocked(joinStatus).mockResolvedValue("Connecting");
+    const view = mount(h(Window, { onClose: vi.fn(), onJoined: vi.fn(), nearbySession: listing.session }));
+    await advance(3000);
+    expect(beginJoin).toHaveBeenCalledOnce();
+    expect(view.container.textContent).toContain("This specification is hosted here.");
+    expect(joinStatus).not.toHaveBeenCalled();
+
+    click(query(view.container, 'button[aria-label="Join Checkout flow"]'));
+    await advance(0);
+    expect(beginJoin).toHaveBeenCalledTimes(2);
+    expect(view.container.textContent).toContain("Connecting to Alex");
+    expect(view.container.textContent).not.toContain("This specification is hosted here.");
+    view.unmount();
+  });
+
+  it("starts only one join while saving the name, even for clicks before the next render", async () => {
+    let finishSaving!: (value: null) => void;
+    const saving = new Promise<null>((resolve) => {
+      finishSaving = resolve;
+    });
+    vi.mocked(saveCollaborationProfile).mockReturnValue(saving);
+    vi.mocked(beginJoin).mockResolvedValue("join-1");
+    vi.mocked(joinStatus).mockResolvedValue("Connecting");
+    const view = mount(h(Window, { onClose: vi.fn(), onJoined: vi.fn() }));
+    await advance(0);
+    const name = queryOf(view.container, ".dialog-field > input", HTMLInputElement);
+    act(() => {
+      Reflect.set(HTMLInputElement.prototype, "value", "Alex", name);
+      fire(name, "input");
+    });
+    const join = query(view.container, 'button[aria-label="Join Checkout flow"]');
+    act(() => {
+      join.click();
+      join.click();
+    });
+    expect(saveCollaborationProfile).toHaveBeenCalledExactlyOnceWith({ display_name: "Alex" });
+    expect(beginJoin).not.toHaveBeenCalled();
+    expect(
+      queryOf(view.container, 'button[aria-label="Join Checkout flow"]', HTMLButtonElement).disabled,
+    ).toBe(true);
+
+    await act(async () => {
+      finishSaving(null);
+      await saving;
+    });
+    await advance(0);
+    expect(beginJoin).toHaveBeenCalledExactlyOnceWith({ Nearby: { session: listing.session } }, "Alex");
     view.unmount();
   });
 

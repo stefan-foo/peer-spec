@@ -394,7 +394,7 @@ describe("markers of messages to an agent (SPEC-018 §4.4)", () => {
     expect(shared.match(/discussion-replying/g)).toHaveLength(2);
   });
 
-  it("shows the running line under the agent's name where the answer will appear (SCN-370)", () => {
+  it("shows the running disclosure beside the agent's name where the answer will appear (SCN-370)", () => {
     const steps = [
       {
         kind: "Command" as const,
@@ -406,17 +406,21 @@ describe("markers of messages to an agent (SPEC-018 §4.4)", () => {
     ];
     const working = {
       runId: "run-1",
-      work: workLineModel("Running", steps, Date.parse("2026-10-05T10:00:42Z")),
+      work: workLineModel("Running", steps, Date.parse("2026-10-05T10:00:42Z"), "I’ll inspect <the file>."),
     };
     const markup = transcriptMarkup([message({})], new Map(), new Map(), false, { working });
-    expect(markup).toContain("<header><strong>Agent</strong></header>");
     expect(markup).toContain(
-      '<p class="discussion-work-summary"><span class="discussion-work-toggle"><span class="discussion-work-label">Cooking…</span> ' +
+      '<header><strong>Agent</strong><span class="discussion-message-meta discussion-work-toggle">',
+    );
+    expect(markup).toContain(
+      '<span class="discussion-message-meta discussion-work-toggle"><span class="discussion-work-label">Cooking…</span> ' +
         '<time class="discussion-work-clock" datetime="2026-10-05T10:00:00.000Z" aria-hidden="true"></time></span>',
     );
     expect(markup).toContain('<span class="visually-hidden" role="status">The agent is cooking</span>');
     expect(markup).toContain('<div class="discussion-work is-running" id="work-run-1">');
     expect(markup).toContain("cat a.md");
+    expect(markup).toContain('<p class="discussion-work-interim">I’ll inspect &lt;the file&gt;.</p>');
+    expect(markup).not.toContain("discussion-work-summary");
     // No step has begun yet: the line has no clock to count from.
     const early = transcriptMarkup([message({})], new Map(), new Map(), false, {
       working: { runId: "run-1", work: workLineModel("Preparing", null, 0) },

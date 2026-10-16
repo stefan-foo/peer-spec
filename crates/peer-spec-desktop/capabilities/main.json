@@ -235,6 +235,7 @@
     "allow-revert-proposal",
     "allow-recovery-blockers",
     "allow-resolve-source-operation",
-    "allow-discard-creation"
+    "allow-discard-creation",
+    "allow-write-clipboard-text"
   ]
 }
