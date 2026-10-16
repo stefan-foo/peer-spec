@@ -746,6 +746,37 @@ describe("copy requests from the frame", () => {
   });
 });
 
+describe("failed agent turn actions from the frame", () => {
+  it("hands Retry, Open settings and Dismiss of the current generation to the owner", async () => {
+    const onRunFailureAction = vi.fn();
+    const view = mount(
+      h(ContentSurface, {
+        title: "Discussion",
+        content: { document: { specificationId: "spec", path: "discussion" }, markup: "<p>Reply</p>" },
+        hidden: false,
+        zoom: 1,
+        positions: new ReadingPositions(),
+        reveal: null,
+        onRevealed: vi.fn(),
+        onOpenDocument: vi.fn(),
+        onFindTarget: vi.fn(),
+        onRunFailureAction,
+      }),
+    );
+    await act(async () => {
+      mocks.events?.ready();
+      await Promise.resolve();
+    });
+    act(() => {
+      mocks.events?.rendererMessage("runFailureAction", { generation: "1", runID: "r1", action: "dismiss" });
+      mocks.events?.rendererMessage("runFailureAction", { generation: "0", runID: "r1", action: "retry" });
+      mocks.events?.rendererMessage("runFailureAction", { generation: "1", runID: "r1", action: "delete" });
+    });
+    expect(onRunFailureAction).toHaveBeenCalledExactlyOnceWith("r1", "dismiss");
+    view.unmount();
+  });
+});
+
 describe("links in the frame", () => {
   const surfaceProps = () => ({
     title: "Design",

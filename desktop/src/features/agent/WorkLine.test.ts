@@ -1,10 +1,12 @@
 // @vitest-environment happy-dom
 import { createElement as h } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { fire, mount, query } from "../../components/mountForTest";
+import { click, fire, mount, query, queryOf } from "../../components/mountForTest";
 import type { AgentRun, RunWorkStep } from "../../generated/bindings";
 import { WorkLine } from "./WorkLine";
 
+const runAppCommand = vi.hoisted(() => vi.fn());
+vi.mock("../../app/appCommands", () => ({ runAppCommand }));
 const evidence = vi.hoisted(() => ({ steps: [] as RunWorkStep[], failure: null, loaded: true }));
 vi.mock("./useRunWork", () => ({ useRunWork: () => (evidence.loaded ? evidence : null) }));
 
@@ -60,5 +62,26 @@ describe("work evidence disclosure", () => {
     expect(query(loading.container, ".agent-work-interim").textContent).toBe("I’ll inspect the repository.");
     loading.unmount();
     evidence.loaded = true;
+  });
+
+  it("turns into the failed state, opened on the reason in red text with Open settings under it", () => {
+    evidence.steps = [];
+    const failed = { ...run, status: "Failed", error: "Codex could not authenticate." } as AgentRun;
+    const view = mount(h(WorkLine, { run: failed }));
+    const line = query(view.container, ".agent-work-line[data-failed]");
+    expect(queryOf(line, "details", HTMLDetailsElement).open).toBe(true);
+    expect(query(line, "summary").textContent).toBe("Failed");
+    // No status icon: the summary's only glyph is its disclosure chevron.
+    expect(query(line, "summary").querySelectorAll("svg")).toHaveLength(1);
+    const reason = query(line, "li.agent-work-failure");
+    expect(query(reason, '[role="alert"]').textContent).toBe("Codex could not authenticate.");
+    const buttons = [...reason.querySelectorAll("button")];
+    expect(buttons.map((button) => button.textContent)).toEqual(["Open settings"]);
+    buttons.forEach((button) => {
+      click(button);
+    });
+    expect(runAppCommand).toHaveBeenCalledExactlyOnceWith("open_settings");
+    expect(view.container.textContent).not.toContain("Loading work steps…");
+    view.unmount();
   });
 });

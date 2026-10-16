@@ -48,6 +48,42 @@ export function showsRunLine(status: AgentRunStatus, containmentRecorded: boolea
   return containmentRecorded || (status !== "Completed" && status !== "Running");
 }
 
+/**
+ * What the person can do about their own agent's turn that ended with an error, in the order the
+ * failed work line offers it (the renderer message `runFailureAction` names it).
+ */
+export type RunFailureAction = "retry" | "openSettings" | "dismiss";
+
+const runFailureActions: readonly string[] = [
+  "retry",
+  "openSettings",
+  "dismiss",
+] satisfies RunFailureAction[];
+
+export function isRunFailureAction(value: unknown): value is RunFailureAction {
+  return typeof value === "string" && runFailureActions.includes(value);
+}
+
+/**
+ * Whether the core lets the person dismiss a run in `status`: the states that leave the discussion
+ * needing them (`ENDED_WITHOUT_RESULT` in the core's `run_summaries`).
+ */
+export function isDismissibleFailure(status: AgentRunStatus): boolean {
+  return status === "Failed" || status === "Interrupted";
+}
+
+/**
+ * The text the core streams as the provisional answer before the agent wrote any of its own
+ * (`providers/codex/output_items.rs`). It describes a turn in progress, so an ended run never shows it
+ * as a retained partial answer.
+ */
+const provisionalPlaceholder = "Preparing response and suggested changes…";
+
+/** Whether `text` is only the core's in-progress placeholder, not anything the agent wrote. */
+export function isProvisionalPlaceholder(text: string): boolean {
+  return text === provisionalPlaceholder;
+}
+
 /** The status line's wording. */
 export function statusLabel(status: AgentRunStatus): string {
   switch (status) {

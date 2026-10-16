@@ -15,6 +15,8 @@ import viewportSource from "../../../../renderer/diagram-viewport.js?raw";
 import bridgeSource from "../../../../renderer/host-bridge.js?raw";
 import rendererSource from "../../../../renderer/renderer.js?raw";
 import rendererProtocol from "../../../../renderer/protocol.json";
+import { workLineModel } from "../agent/workLineModel";
+import { transcriptMarkup } from "../discussions/transcriptMarkup";
 
 type RenderResult = { generation: number; diagrams?: number; superseded?: boolean };
 type MermaidStub = {
@@ -25,7 +27,12 @@ type RendererWindow = Window & {
   peerSpecProtocol?: unknown;
   peerSpecHost?: unknown;
   mermaid?: MermaidStub;
-  peerSpecRender: (markup: string, generation: string, markers: object) => Promise<RenderResult>;
+  peerSpecRender: (
+    markup: string,
+    generation: string,
+    markers: object,
+    preservePosition?: boolean,
+  ) => Promise<RenderResult>;
   peerSpecSetDiscussionMarkers: (markers: Record<string, number>, generation: string) => boolean;
   peerSpecSetDiscussionPins: (pins: object[], generation: string) => boolean;
   peerSpecSetFocusedDiscussion: (markerID: string | null) => boolean;
@@ -545,6 +552,66 @@ describe("Copy controls", () => {
       expect(message.dataset.peerSpecCopy).toBe("failed");
       // An answer to no pending request changes nothing.
       expect(rendererWindow.peerSpecCopyFinished(2, true)).toBe(false);
+    } finally {
+      rendererWindow.peerSpecPostToHost = bridgePost;
+    }
+  });
+});
+
+describe("Failed agent turn", () => {
+  it("opens the failed work line by itself and turns its actions into buttons that ask the host", async () => {
+    const post = vi.fn();
+    const bridgePost = rendererWindow.peerSpecPostToHost;
+    rendererWindow.peerSpecPostToHost = post;
+    try {
+      const markup = transcriptMarkup([], new Map(), new Map(), false, {
+        working: {
+          runId: "run-1",
+          work: workLineModel("Failed", null, 0, "", "Codex could not authenticate."),
+          actions: ["retry", "openSettings", "dismiss"],
+        },
+      });
+      await rendererWindow.peerSpecRender(
+        `
+${markup}`,
+        "generation",
+        {},
+      );
+      const work = renderedElement(".discussion-work.is-failed");
+      expect(work.classList.contains("is-expanded")).toBe(true);
+      const toggle = renderedElement(".discussion-work-toggle");
+      expect(toggle.textContent).toBe("Failed");
+      expect(toggle.getAttribute("aria-expanded")).toBe("true");
+      expect(renderedElement("li.work-failure > p.work-text").textContent).toBe(
+        "Codex could not authenticate.",
+      );
+      const buttons = [
+        ...documentRoot().querySelectorAll<HTMLButtonElement>("button.discussion-work-action"),
+      ];
+      expect(buttons.map((button) => button.textContent)).toEqual(["Retry", "Open settings", "Dismiss"]);
+      expect(documentRoot().querySelector("span.discussion-work-action")).toBeNull();
+      buttons.forEach((button) => {
+        button.click();
+      });
+      expect(
+        post.mock.calls.filter(([name]) => name === "runFailureAction").map((call): unknown => call[1]),
+      ).toEqual(
+        ["retry", "openSettings", "dismiss"].map((action) => ({
+          generation: "generation",
+          runID: "run-1",
+          action,
+        })),
+      );
+      // Folded by the person, it stays folded when the transcript renders again in place.
+      toggle.click();
+      await rendererWindow.peerSpecRender(
+        `
+${markup}`,
+        "generation",
+        {},
+        true,
+      );
+      expect(renderedElement(".discussion-work.is-failed").classList.contains("is-expanded")).toBe(false);
     } finally {
       rendererWindow.peerSpecPostToHost = bridgePost;
     }

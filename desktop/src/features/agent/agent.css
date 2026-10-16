@@ -208,15 +208,6 @@
   min-width: 0;
 }
 
-/* Retry, Open settings and Dismiss of a failed run, on their own line under its error. */
-.agent-run-failure-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-  align-items: center;
-  margin-block-start: var(--space-1);
-}
-
 .agent-pending-actions {
   display: flex;
   flex-wrap: wrap;

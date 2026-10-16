@@ -61,6 +61,7 @@ const snapshot = {
   state: null,
   pendingAction: null,
   stopFailure: null,
+  runFailureActionFailure: null,
   stopping: false,
 } as ComposerSnapshot;
 
@@ -152,26 +153,41 @@ describe("AgentRunArea details", () => {
       }),
     );
     expect(query(view.container, ".agent-run-provisional").textContent).toBe("Partial response retained.");
+    // The core's in-progress placeholder is not something the agent wrote: an ended run never shows it.
+    for (const status of ["Stopped", "Interrupted", "Failed"] as const) {
+      view.rerender(
+        h(AgentRunArea, {
+          session: {} as ComposerSession,
+          snapshot,
+          run: { ...run, status, provisional_text: "Preparing response and suggested changes…" },
+          readFailure: null,
+        }),
+      );
+      expect(view.container.querySelector(".agent-run-provisional")).toBeNull();
+    }
     view.unmount();
   });
 
-  it("keeps the provider’s reason and offers settings without retrying the failed run", () => {
+  it("leaves a failed run to its transcript work line, keeping only the run's details", () => {
     const failure = "Codex could not authenticate. Sign in to Codex again, then retry.";
-    const view = mount(
-      h(AgentRunArea, {
-        session: {} as ComposerSession,
-        snapshot,
-        run: { ...run, status: "Failed", error: failure },
-        readFailure: null,
-      }),
-    );
-    expect(query(view.container, '[role="alert"]').textContent).toContain(failure);
-    const button = [...view.container.querySelectorAll("button")].find(
-      (button) => button.textContent === "Open settings",
-    );
-    if (button === undefined) throw new Error("Missing setup action");
-    click(button);
-    expect(runAppCommand).toHaveBeenCalledExactlyOnceWith("open_settings");
-    view.unmount();
+    for (const status of ["Failed", "Interrupted"] as const) {
+      const view = mount(
+        h(AgentRunArea, {
+          session: {} as ComposerSession,
+          snapshot,
+          run: { ...run, status, error: failure },
+          readFailure: null,
+        }),
+      );
+      expect(view.container.textContent).not.toContain(failure);
+      expect(view.container.querySelector(".agent-work-line")).toBeNull();
+      expect(view.container.querySelector('[role="alert"]')).toBeNull();
+      expect(view.container.querySelector(".agent-run-model")).toBeNull();
+      expect(view.container.querySelector(".agent-run-status")).toBeNull();
+      expect(
+        query(view.container, ".agent-run-line").querySelector('button[aria-label="Run details"]'),
+      ).not.toBeNull();
+      view.unmount();
+    }
   });
 });
