@@ -855,14 +855,60 @@
     toggle.peerSpecWork = work;
     toggle.setAttribute("role", "button");
     toggle.tabIndex = 0;
+    // A failed turn needs the person, so its work opens by itself the first time it is shown; a fold is kept.
+    if (ownFailedWork(message, work) && !shownFailedWork.has(work.id)) {
+      shownFailedWork.add(work.id);
+      openedWork.add(work.id);
+    }
     showWorkOpen(toggle, work, openedWork.has(work.id));
   }
+
+  // The failed state of the person's own agent turn that has not answered (`.discussion-work.is-failed` in the
+  // turn's article, which has no message id yet): "Failed" and the error as its last row, with the actions the
+  // host offers as `span.discussion-work-action` marked `action-<name>`. Content carries no buttons, so the
+  // renderer makes them; a click posts runFailureAction for the run the element names, and the host acts on it.
+  const failureActionNames = ["retry", "openSettings", "dismiss"];
+  const shownFailedWork = new Set();
+
+  function ownFailedWork(message, work) {
+    return work.matches("div.discussion-work.is-failed[id^='work-']")
+      && message.matches("article.discussion-message.is-agent.is-own") && message.id === ""
+      && identifierPattern.test(work.id.slice("work-".length));
+  }
+
+  function installFailureActions(message, work) {
+    if (!ownFailedWork(message, work)) return;
+    const runID = work.id.slice("work-".length);
+    work.querySelectorAll(":scope > .discussion-work-steps > li.work-failure > .discussion-work-actions > span.discussion-work-action").forEach(span => {
+      const action = failureActionNames.find(name => span.classList.contains(`action-${name}`));
+      if (!action) {
+        span.remove();
+        return;
+      }
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "discussion-work-action";
+      button.textContent = span.textContent;
+      button.peerSpecRunFailure = { runID, action };
+      span.replaceWith(button);
+    });
+  }
+
+  documentRoot.addEventListener("click", event => {
+    const button = event.target instanceof Element ? event.target.closest("button.discussion-work-action") : null;
+    if (!button?.peerSpecRunFailure) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const { runID, action } = button.peerSpecRunFailure;
+    window.peerSpecPostToHost("runFailureAction", { generation: sourceGeneration, runID, action });
+  });
 
   function installWorkToggles(root) {
     root.querySelectorAll(":scope > .discussion-transcript > article.discussion-message").forEach(message => {
       const work = message.querySelector(":scope > .discussion-bubble > .discussion-message-body > .discussion-work");
       if (!work) return;
       installWorkToggle(message, work);
+      installFailureActions(message, work);
     });
     updateWorkClocks(root);
   }
@@ -986,7 +1032,10 @@
     await renderDiagramsIn(stage, generation, pendingViewports, new Set());
     if (generation !== renderGeneration) return { generation, superseded: true };
     installCopyControls(stage);
-    if (!preservePosition) openedWork.clear();
+    if (!preservePosition) {
+      openedWork.clear();
+      shownFailedWork.clear();
+    }
     else carryRunningWork(stage);
     installWorkToggles(stage);
     refreshRevealedMessageTime(stage);

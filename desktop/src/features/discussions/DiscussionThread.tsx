@@ -53,6 +53,7 @@ import { ThreadParticipants } from "./ThreadParticipants";
 import { transcriptMarkup, transcriptWorkUpdates, unsentMessages } from "./transcriptMarkup";
 import { useReadAcknowledgement } from "./useReadAcknowledgement";
 import { useTranscript } from "./useTranscript";
+import { useTranscriptFailure } from "./useTranscriptFailure";
 import { useTranscriptWork } from "./useTranscriptWork";
 
 /** The part of an original revision digest the native app shows. */
@@ -124,6 +125,7 @@ export function DiscussionThread({
     selectedId,
     transcript?.messages,
     transcript?.snapshot.active_run_id ?? null,
+    transcript?.snapshot.latest_run_id ?? null,
   );
   const conversation = transcript?.snapshot.conversation ?? null;
   // The detached window's page has no heading above the discussion, so its title is the page's h1.
@@ -274,7 +276,15 @@ export function DiscussionThread({
   const peerTurns = usePeerAgentTurns(shared ? specificationId : null, selectedId, sharing);
   const workLines = work?.work;
   const reasoning = work?.reasoning;
-  const working = work?.working ?? null;
+  // A turn that ended with an error is the failed state of its work line, with Retry, Open settings and Dismiss.
+  const failure = useTranscriptFailure(
+    specificationId,
+    selectedId,
+    work?.working ?? null,
+    transcript?.snapshot ?? null,
+    reportReadingFailure,
+  );
+  const working = failure.working;
   const markup =
     selectedId === null || messages === undefined || (messages.length === 0 && working === null)
       ? null
@@ -734,6 +744,7 @@ export function DiscussionThread({
           onOpenDocument={openLink}
           onOpenFileCitation={openCitation}
           onCopyMessage={copyMessage}
+          onRunFailureAction={failure.act}
           onEscape={panel?.onBack}
           onFindTarget={setFindTarget}
           startAt="end"

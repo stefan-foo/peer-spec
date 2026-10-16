@@ -138,6 +138,21 @@
   border-radius: var(--radius-small);
 }
 
+/* The failed state: "Failed" and its reason, the last row, in the error colour; no icon. */
+.agent-work-line[data-failed] > details > summary,
+.agent-work-line li.agent-work-failure .agent-work-text {
+  color: var(--color-error);
+}
+
+/* Open settings: a quiet button whose label lines up with the reason above. */
+.agent-work-actions {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  gap: 0 var(--space-1);
+  margin-inline-start: calc(-1 * var(--space-2-5));
+}
+
 .agent-work-line li small {
   font-size: 11.5px;
   color: var(--color-text-tertiary);

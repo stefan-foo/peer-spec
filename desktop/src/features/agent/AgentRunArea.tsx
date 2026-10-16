@@ -6,11 +6,11 @@ import type { ComposerSession, ComposerSnapshot } from "../composer/composerSess
 import { QuestionForm } from "./QuestionForm";
 import { useQuestionSessions } from "./QuestionSessions";
 import { useDiscussionCreations } from "../review/creationStore";
-import { RunFailure } from "./RunFailure";
 import { RunInput } from "./RunInput";
 import { runDetailsText } from "./RunDetails";
 import {
   isActiveStatus,
+  isProvisionalPlaceholder,
   modelAndEffort,
   statusLabel,
   showsRunLine,
@@ -27,8 +27,9 @@ const provisionalMaximumHeight = 150;
 /**
  * The part of a discussion's composer that shows what Codex is doing for it (`agent.md` §5,
  * `conversations-review.md` §6, §8), in every presentation: the run's status line with its
- * details of containment, the streamed provisional answer, the run's error, the question
- * forms of a turn that waits for answers and the agent action Continue conversation retained.
+ * details of containment, the streamed provisional answer, the question forms of a turn that waits
+ * for answers and the agent action Continue conversation retained. A run that ended with an error is
+ * the failed state of its work line in the transcript, so here it keeps only its details.
  * Everything shown is the core's: the run's state and text, the enforcement record and its weakest
  * label, and the questions and their delivery arrive from the change feed (`RunChanged`) and are
  * never polled. A steered message is a follow-up, shown in the follow-up list.
@@ -39,7 +40,6 @@ export function AgentRunArea({
   run,
   readFailure,
   activityAction = null,
-  retriedElsewhere = false,
 }: {
   session: ComposerSession;
   snapshot: ComposerSnapshot;
@@ -49,8 +49,6 @@ export function AgentRunArea({
   readFailure: string | null;
   /** The receipt's Show activity action, alongside the run's instructions and details. */
   activityAction?: ReactNode;
-  /** The run is a queued request, whose receipt already offers Retry. */
-  retriedElsewhere?: boolean;
 }): ReactElement | null {
   // In the specification's Single worker mode the worker's runs are shown by the activity, so a
   // personal run is shown only while it is active or has failed.
@@ -64,13 +62,13 @@ export function AgentRunArea({
   const { outcome } = useRunOutcome(runId, status);
   const { sessions: questions, failure: questionFailure } = useQuestionSessions(shown);
   const { pendingAction: pending, stopFailure, runFailureActionFailure } = snapshot;
-  // A dismissed failure keeps its caption and details; only its notice goes.
-  const failureDismissed =
-    shown !== null && shown.run_id === snapshot.latestRunId && snapshot.latestRunFailureDismissed;
+  // A run that ended with an error is stated by its work line in the transcript.
+  const endedWithError = shown !== null && !active && shown.error !== null;
   const details = shown === null ? "" : runDetailsText(shown, containment, containmentFailure);
   // A completed answer speaks for itself; its model is in Run details. A running turn is the transcript's
-  // "Cooking…" line, so the composer adds no second indicator for it.
-  const states = shown !== null && shown.status !== "Completed" && shown.status !== "Running";
+  // "Cooking…" line, so the composer adds no second indicator for it, nor for a run that ended with an error.
+  const states =
+    shown !== null && !endedWithError && shown.status !== "Completed" && shown.status !== "Running";
   const showRunLine = shown !== null && (active || showsRunLine(shown.status, weakest !== null));
 
   const nothing =
@@ -117,25 +115,12 @@ export function AgentRunArea({
         <>
           <WorkspaceResult run={shown} />
           {!active &&
-            shown.provisional_text !== "" &&
             shown.status !== "Completed" &&
-            shown.status !== "Failed" && <ProvisionalText text={shown.provisional_text} />}
-          {!failureDismissed && (
-            <RunFailure
-              run={shown}
-              actions={{
-                onRetry: retriedElsewhere
-                  ? null
-                  : () => {
-                      void session.retryFailedRun(shown.run_id);
-                    },
-                onDismiss: () => {
-                  void session.dismissRunFailure(shown.run_id);
-                },
-                busy: snapshot.runFailureBusy || pending !== null,
-              }}
-            />
-          )}
+            shown.status !== "Failed" &&
+            shown.provisional_text !== "" &&
+            !isProvisionalPlaceholder(shown.provisional_text) && (
+              <ProvisionalText text={shown.provisional_text} />
+            )}
           {outcome !== null && suggestedNothing(outcome.intent, shown.status, outcome.proposal) && (
             <NothingSuggested run={shown} />
           )}

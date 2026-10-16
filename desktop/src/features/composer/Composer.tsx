@@ -345,9 +345,6 @@ export function Composer({
         run={run}
         readFailure={runReadFailure}
         activityAction={activityAction}
-        retriedElsewhere={
-          run !== null && editing.activity?.jobs.some((job) => job.job_id === run.run_id) === true
-        }
       />
       {snapshot.refinementFailure !== null && (
         <InlineNotice

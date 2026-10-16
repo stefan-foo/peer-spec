@@ -448,6 +448,35 @@ describe("markers of messages to an agent (SPEC-018 §4.4)", () => {
     expect(transcriptWorkUpdates(new Map(), nextWork)[0]?.markup).toContain("More progress.");
   });
 
+  it("turns your agent's turn that failed into the failed state of its work line, where Cooking was", () => {
+    const failed = {
+      runId: "run-1",
+      work: workLineModel("Failed", null, 0, "Preparing response and suggested changes…", "Sign in <again>."),
+      actions: ["retry", "openSettings", "dismiss"] as const,
+    };
+    const markup = transcriptMarkup([message({})], new Map(), new Map(), false, { working: failed });
+    expect(markup).toContain(
+      '<article class="discussion-message is-agent is-own"><div class="discussion-bubble"><header><strong>Agent</strong></header>' +
+        '<div class="discussion-message-body"><div class="discussion-work is-failed" id="work-run-1">' +
+        '<p class="discussion-work-summary"><span class="discussion-work-toggle"><span class="discussion-work-label">Failed</span></span></p>' +
+        '<span class="visually-hidden" role="status">The agent’s turn failed</span><ol class="discussion-work-steps">' +
+        '<li class="work-failure"><p class="work-text">Sign in &lt;again&gt;.</p><p class="discussion-work-actions">' +
+        '<span class="discussion-work-action action-retry">Retry</span>' +
+        '<span class="discussion-work-action action-openSettings">Open settings</span>' +
+        '<span class="discussion-work-action action-dismiss">Dismiss</span></p></li></ol></div>',
+    );
+    expect(markup).not.toContain("Cooking");
+    expect(markup).not.toContain("Preparing response");
+    expect(markup).not.toContain("discussion-message-meta");
+    // The failed state is rendered with the transcript, not sent as a live update.
+    expect(transcriptWorkUpdates(new Map(), failed)).toEqual([]);
+    const withoutRetry = transcriptMarkup([message({})], new Map(), new Map(), false, {
+      working: { ...failed, actions: ["openSettings"] },
+    });
+    expect(withoutRetry).not.toContain("action-retry");
+    expect(withoutRetry).not.toContain("action-dismiss");
+  });
+
   it("keeps the active answer's model on the right and moves only the settled disclosure there", () => {
     const steps = [
       {

@@ -1,0 +1,65 @@
+import { useCallback, useMemo } from "react";
+
+import { runAppCommand } from "../../app/appCommands";
+import type { AgentRunStatus, ConversationSnapshot } from "../../generated/bindings";
+import { describeFailure } from "../../ipc/host";
+import { type RunFailureAction, isDismissibleFailure } from "../agent/runPresentation";
+import type { WorkLineModel } from "../agent/workLineModel";
+import { useComposerRegistry } from "../composer/ComposerSessions";
+import { useSpecificationEditing } from "../editing/useEditing";
+import { useOwnerDrafts } from "./DiscussionsContext";
+import type { TranscriptMarkers } from "./transcriptMarkup";
+
+/**
+ * The failed state of the discussion's own agent turn in its transcript (`working` of
+ * `useTranscriptWork`): which actions its work line offers, and what each does. A failure the person
+ * dismissed (the snapshot's `latest_run_failure_dismissed` for that run) leaves the transcript.
+ * Retry and Dismiss are the discussion composer's own commands (`retryFailedRun`,
+ * `dismissRunFailure`), which guard against a second request in flight and report their failures
+ * above the composer; Retry is left to a queued request's receipt, which offers its own.
+ */
+export function useTranscriptFailure(
+  specificationId: string | null,
+  conversationId: string | null,
+  working: { runId: string; status: AgentRunStatus; work: WorkLineModel } | null,
+  snapshot: ConversationSnapshot | null,
+  onFailure: (message: string) => void,
+): { working: TranscriptMarkers["working"]; act: (runId: string, action: RunFailureAction) => void } {
+  const { replyDraft } = useOwnerDrafts();
+  const registry = useComposerRegistry();
+  const editing = useSpecificationEditing(specificationId);
+  const queued =
+    working !== null && editing.activity?.jobs.some((job) => job.job_id === working.runId) === true;
+  const dismissed =
+    working !== null && snapshot?.latest_run_id === working.runId && snapshot.latest_run_failure_dismissed;
+  const shown = useMemo((): TranscriptMarkers["working"] => {
+    if (working === null || working.work.failure === null) return working;
+    if (dismissed) return null;
+    const actions: RunFailureAction[] = [];
+    if (!queued) actions.push("retry");
+    actions.push("openSettings");
+    if (isDismissibleFailure(working.status)) actions.push("dismiss");
+    return { runId: working.runId, work: working.work, actions };
+  }, [working, dismissed, queued]);
+  const act = useCallback(
+    (runId: string, action: RunFailureAction) => {
+      if (action === "openSettings") {
+        runAppCommand("open_settings");
+        return;
+      }
+      // Only the failure the transcript shows, of this discussion.
+      if (conversationId === null || shown?.runId !== runId || shown.work.failure === null) return;
+      replyDraft(conversationId).then(
+        (draft) => {
+          const session = registry.session(draft);
+          void (action === "retry" ? session.retryFailedRun(runId) : session.dismissRunFailure(runId));
+        },
+        (error: unknown) => {
+          onFailure(`The discussion’s composer could not be opened: ${describeFailure(error)}`);
+        },
+      );
+    },
+    [conversationId, shown, replyDraft, registry, onFailure],
+  );
+  return { working: shown, act };
+}

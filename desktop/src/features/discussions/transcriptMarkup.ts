@@ -4,6 +4,7 @@ import { initials } from "../collaboration/collaborationModel";
 import { personColorOf } from "../collaboration/personColor";
 import { requestStatusText } from "./agentRequestModel";
 import { agentLabel, authorLabel, personAgentLabel } from "./discussionModel";
+import type { RunFailureAction } from "../agent/runPresentation";
 import { type WorkLineModel, workLineModel } from "../agent/workLineModel";
 import type { PeerAgentTurn } from "./peerActivityModel";
 
@@ -82,6 +83,28 @@ function workStepMarkup(step: WorkLineModel["steps"][number]): string {
   );
 }
 
+/** The labels of the failed work line's actions; the renderer turns each into a button that posts `runFailureAction`. */
+const runFailureActionLabels: Readonly<Record<RunFailureAction, string>> = {
+  retry: "Retry",
+  openSettings: "Open settings",
+  dismiss: "Dismiss",
+};
+
+/** The failed state's last row: the run's error and its actions, which the renderer makes buttons of. */
+function failureMarkup(failure: string, actions: readonly RunFailureAction[]): string {
+  const buttons = actions
+    .map(
+      (action) =>
+        `<span class="discussion-work-action action-${action}">${escapeText(runFailureActionLabels[action])}</span>`,
+    )
+    .join("");
+  return (
+    `<li class="work-failure"><p class="work-text">${escapeText(failure)}</p>` +
+    (buttons === "" ? "" : `<p class="discussion-work-actions">${buttons}</p>`) +
+    "</li>"
+  );
+}
+
 /** A running turn's disclosure below its name; no clock is invented before a step has begun. */
 function runningSummary(startedAt: number | null): string {
   const clock =
@@ -98,23 +121,44 @@ function runningSummary(startedAt: number | null): string {
  * Once the turn settled the toggle is the name line's
  * metadata ({@link workMeta}) instead. `runId` names the container, which the renderer remembers open.
  * The status span is the one polite announcement; the ticking clock stays out of it.
+ *
+ * A turn that ended with an error (`model.failure`) is the line's failed state in the same place: the
+ * toggle reads "Failed" instead of "Cooking…" (the renderer opens it by itself and colours it), and the
+ * last row is the error with `actions`.
  */
-function workMarkup(runId: string, model: WorkLineModel): string {
+function workMarkup(runId: string, model: WorkLineModel, actions: readonly RunFailureAction[] = []): string {
   if (!model.visible) return "";
+  const failed = model.failure !== null;
   const status = model.active
     ? '<span class="visually-hidden" role="status">The agent is cooking</span>'
-    : "";
-  const summary = model.active ? runningSummary(model.startedAt) : "";
+    : failed
+      ? '<span class="visually-hidden" role="status">The agent’s turn failed</span>'
+      : "";
+  const summary = model.active
+    ? runningSummary(model.startedAt)
+    : failed
+      ? `<p class="discussion-work-summary"><span class="discussion-work-toggle"><span class="discussion-work-label">${escapeText(model.summary)}</span></span></p>`
+      : "";
   const interim =
     model.interim === null ? "" : `<p class="discussion-work-interim">${escapeText(model.interim)}</p>`;
-  return `<div class="discussion-work${model.active ? " is-running" : ""}" id="work-${escapeText(runId)}">${summary}${status}<ol class="discussion-work-steps">${model.steps
+  const state = model.active ? " is-running" : failed ? " is-failed" : "";
+  const failure = model.failure === null ? "" : failureMarkup(model.failure, actions);
+  return `<div class="discussion-work${state}" id="work-${escapeText(runId)}">${summary}${status}<ol class="discussion-work-steps">${model.steps
     .map(workStepMarkup)
-    .join("")}</ol></div>${interim}`;
+    .join("")}${failure}</ol></div>${interim}`;
 }
 
 /** Active work has a stable placeholder; its changing content is sent separately to the renderer. */
-function staticWorkMarkup(runId: string, model: WorkLineModel): string {
-  return workMarkup(runId, model.active ? { ...model, steps: [], startedAt: null, interim: null } : model);
+function staticWorkMarkup(
+  runId: string,
+  model: WorkLineModel,
+  actions: readonly RunFailureAction[] = [],
+): string {
+  return workMarkup(
+    runId,
+    model.active ? { ...model, steps: [], startedAt: null, interim: null } : model,
+    actions,
+  );
 }
 
 /** The latest active work bodies, updated without replacing messages or their inline change cards. */
@@ -156,10 +200,11 @@ function continuesRun(message: Message, previous: Message | undefined): boolean 
 /**
  * What the transcript marks about messages to an agent besides their labels, which come with each
  * message (`Message.addressed`, `Message.replies_to`): `working` is your agent's turn in
- * progress that has not answered yet, which the transcript shows as the agent's message in the making.
+ * progress that has not answered yet, which the transcript shows as the agent's message in the making,
+ * or that ended with an error (its failed state, with the `actions` the host offers for it).
  */
 export interface TranscriptMarkers {
-  working: { runId: string; work: WorkLineModel } | null;
+  working: { runId: string; work: WorkLineModel; actions?: readonly RunFailureAction[] } | null;
   /**
    * The reasoning level of your own agent's answers by message identity, from their runs
    * (`ConversationRunWorkSteps.reasoning_effort`), shown after the model ("Opus 5.5 · High",
@@ -280,13 +325,19 @@ function messageMarkup(
 
 /**
  * Your agent's turn that has not answered yet, as the message it will become: the agent's name with the
- * running disclosure below it. The answer replaces it, and its work keeps the container's id.
+ * running disclosure below it. The answer replaces it, and its work keeps the container's id. A turn
+ * that ended with an error stays there in its failed state until the person retries or dismisses it.
  */
-function workingMarkup(runId: string, work: WorkLineModel): string {
+function workingMarkup(
+  runId: string,
+  work: WorkLineModel,
+  actions: readonly RunFailureAction[] | undefined,
+): string {
+  const meta = work.active || work.failure !== null ? "" : workMeta("Work", work);
   return (
     `<article class="discussion-message is-agent is-own"><div class="discussion-bubble">` +
-    `<header><strong>${escapeText(agentLabel)}</strong>${work.active ? "" : workMeta("Work", work)}</header>` +
-    `<div class="discussion-message-body">${staticWorkMarkup(runId, work)}</div></div></article>`
+    `<header><strong>${escapeText(agentLabel)}</strong>${meta}</header>` +
+    `<div class="discussion-message-body">${staticWorkMarkup(runId, work, actions)}</div></div></article>`
   );
 }
 
@@ -337,6 +388,9 @@ export function transcriptMarkup(
     )
     .join("");
   const peers = (markers.peerTurns ?? []).map(peerTurnMarkup).join("");
-  const working = markers.working === null ? "" : workingMarkup(markers.working.runId, markers.working.work);
+  const working =
+    markers.working === null
+      ? ""
+      : workingMarkup(markers.working.runId, markers.working.work, markers.working.actions);
   return `<section class="discussion-transcript">${articles}${peers}${working}</section>`;
 }

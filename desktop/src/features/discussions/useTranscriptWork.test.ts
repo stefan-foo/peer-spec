@@ -71,12 +71,14 @@ function Probe({
   id = "c1",
   messages = noMessages,
   activeRunId = null,
+  latestRunId = null,
 }: {
   id?: string;
   messages?: Message[];
   activeRunId?: string | null;
+  latestRunId?: string | null;
 }) {
-  const state = useTranscriptWork(id, messages, activeRunId);
+  const state = useTranscriptWork(id, messages, activeRunId, latestRunId);
   return h(
     "pre",
     null,
@@ -239,15 +241,34 @@ describe("transcript work and streamed activity", () => {
     view.unmount();
   });
 
-  it("clears stale Cooking when the run failed before its batch caught up", async () => {
+  it("turns stale Cooking into the failed state when the run failed before its batch caught up", async () => {
     const view = mount(h(Probe, { activeRunId: "r1" }));
     await settle();
     reads.run = { ...run, status: "Failed", error: "The provider stopped" };
 
     view.rerender(h(Probe, { activeRunId: "r1" }));
 
-    expect(view.container.textContent).toContain('"working":null');
+    const state = JSON.parse(view.container.textContent) as { working: unknown };
+    expect(state.working).toMatchObject({
+      runId: "r1",
+      status: "Failed",
+      work: { active: false, failure: "The provider stopped", open: true, interim: null },
+    });
     expect(view.container.textContent).not.toContain("I’ll read the workspace.");
+    view.unmount();
+  });
+
+  it("follows the newest run after a restart only to show its failure", async () => {
+    vi.mocked(conversationWorkSteps).mockResolvedValue([{ ...batch, status: "Failed" }]);
+    reads.run = { ...run, status: "Failed", error: "The provider stopped" };
+    const view = mount(h(Probe, { latestRunId: "r1" }));
+    await settle();
+    const failed = JSON.parse(view.container.textContent) as { working: unknown };
+    expect(failed.working).toMatchObject({ runId: "r1", work: { failure: "The provider stopped" } });
+
+    reads.run = { ...run, status: "Completed", error: null };
+    view.rerender(h(Probe, { latestRunId: "r1" }));
+    expect(view.container.textContent).toContain('"working":null');
     view.unmount();
   });
 
