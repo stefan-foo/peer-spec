@@ -1,6 +1,6 @@
-// SPEC-018 T10 (REQ-120), two apps: an Edit proposal of the host's agent shows the change card in the
-// discussion (file · section, +n −m, an excerpt, Accept / Reject for the host) and a Commenter gets no
-// decision. See people-steps.mjs.
+// SPEC-018 T10 (REQ-120, SPEC-020 D8), two apps: a change proposed by the host's agent shows the change card
+// in the discussion (title, a file row with +n −m, its lines open under the row, Accept / Reject for the
+// host) and a Commenter gets no decision. See people-steps.mjs.
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -11,14 +11,14 @@ import { FIXTURE_SPECIFICATION, showPanelList } from "./fixture-project.mjs";
 import { changeCard, listRows, must, openDiscussion, shots, withPeopleSession } from "./people-steps.mjs";
 
 export const name = "people-change-card";
-export const description = "two apps: the change card of an Edit proposal, with Accept / Reject for the host and none for a Commenter";
+export const description = "two apps: the change card of a change (title, file row, lines), with Accept / Reject for the host and none for a Commenter";
 
 const EDIT_TITLE = "Reword the bullet list";
 const EDIT_MARK = "Reword the";
 
 export async function run(app) {
   await withPeopleSession(app, name, async ({ host, guest, specification, part, note }) => {
-    await part("T10 an Edit proposal shows the change card (file · section, +n −m, excerpt, Accept / Reject for the host)", async () => {
+    await part("T10 a change shows the change card (title, file row with +n −m, lines, Accept / Reject for the host)", async () => {
       const original = readFileSync(join(app.projectDirectory, ".specs", FIXTURE_SPECIFICATION, "requirements.md"), "utf8");
       const revised = original.replace("- A bullet list item.", "- A reworded bullet list item.\n- A new bullet list item.");
       must(revised !== original, "The fixture's bullet list item is missing from requirements.md.");
@@ -29,18 +29,17 @@ export async function run(app) {
       await requestEdit(host, specification.id, "Reword the first bullet item and add a second.", EDIT_TITLE);
       await openDiscussion(host, EDIT_TITLE);
       const card = await host.waitUntil("the change card", () => changeCard(host), { timeout: 60_000 });
-      must(card.header.includes("requirements.md") && card.header.includes("· REQ-002 Show common elements"), `The card's header reads ${JSON.stringify(card.header)}; expected "requirements.md · REQ-002 Show common elements".`);
+      must(card.title === "Changed requirements.md" && card.files.join() === "requirements.md", `The card reads ${JSON.stringify({ title: card.title, files: card.files })}; expected "Changed requirements.md" with that one file row.`);
       must(card.count === "+2 −1", `The card counts ${JSON.stringify(card.count)}; expected "+2 −1".`);
-      must(card.excerptRows > 0, "The card shows no excerpt of the changed lines.");
-      must(card.buttons.some((text) => /^Accept/.test(text)) && card.buttons.includes("Reject") && card.buttons.includes("Show in document") && card.buttons.includes("Open in review"),
+      must(card.excerptRows > 0, "The card's only file is not open under its row, so no changed lines show.");
+      must(card.buttons.some((text) => /^Accept/.test(text)) && card.buttons.includes("Reject") && card.buttons.includes("Open in review") && !card.buttons.includes("Show in document"),
         `The host's card offers ${JSON.stringify(card.buttons)}.`);
       // The mockup's density: one header line, one action row, Accept first, no Refresh for a fresh proposal.
       must(card.headerHeight !== null && card.headerHeight < 24, `The card's header is ${String(card.headerHeight)} px high; expected one line.`);
       must(card.buttonTops === 1 && card.clipped === 0, `The card's buttons sit on ${String(card.buttonTops)} lines and ${String(card.clipped)} are clipped; expected one line, none clipped.`);
       must(card.actionRows === 1, `The card has ${String(card.actionRows)} action rows; expected one.`);
-      must(card.buttons[0] === "Accept" && card.buttons[1] === "Reject", `The card's actions read ${JSON.stringify(card.buttons)}; expected Accept, Reject first.`);
+      must(card.actions[0] === "Accept" && card.actions[1] === "Reject", `The card's actions read ${JSON.stringify(card.actions)}; expected Accept, Reject first.`);
       must(!card.buttons.includes("Refresh"), `The fresh proposal's card offers Refresh: ${JSON.stringify(card.buttons)}.`);
-      must(card.sectionTitle?.endsWith("› REQ-002 Show common elements") === true, `The section's tooltip reads ${JSON.stringify(card.sectionTitle)}; expected the heading path ending in "REQ-002 Show common elements".`);
       await shots(host, "t10-01-host-change-card");
     });
 

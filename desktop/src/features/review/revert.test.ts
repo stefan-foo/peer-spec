@@ -187,6 +187,43 @@ describe("a discussion's Revert", () => {
   });
 });
 
+describe("an applied change's card", () => {
+  it("is read again until someone writes after it, so it folds as soon as the chat moves on", async () => {
+    const presentation = reviewPresentation();
+    const applied = {
+      ...presentation,
+      detail: {
+        ...presentation.detail,
+        summary: { ...presentation.detail.summary, status: "Accepted" as const },
+      },
+    };
+    let current = applied;
+    const read = vi.fn<ReviewApi["presentation"]>(() => Promise.resolve(current));
+    const api: ReviewApi = {
+      list: () => Promise.resolve([reviewRow(current)]),
+      latest: () => Promise.resolve(null),
+      presentation: read,
+      decide: () => Promise.resolve(current.detail),
+      revertibility: () => Promise.resolve("Revertible"),
+      revert: () => Promise.resolve(current.detail),
+    };
+    const review = new DiscussionReview("c1", new EntityCache(), api);
+    review.want("p1");
+    await settle();
+    const held = () => review.getSnapshot().presentations.get("p1")?.transcript.has_following_person_message;
+    expect(held()).toBe(false);
+
+    current = { ...applied, transcript: { ...applied.transcript, has_following_person_message: true } };
+    await review.collectOutstanding();
+    expect(held()).toBe(true);
+
+    // Once folded by a later message it is not read again for that.
+    const reads = read.mock.calls.length;
+    await review.collectOutstanding();
+    expect(read.mock.calls.length).toBe(reads);
+  });
+});
+
 describe("accepting a new file", () => {
   it("announces the documents it created, only once the core confirmed the decision", async () => {
     const presentation = wholeFilePresentation([

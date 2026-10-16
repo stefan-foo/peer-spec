@@ -1,7 +1,8 @@
-// Comment anywhere (SPEC-015 REQ-090, SCN-300): pointer mode from the keyboard in the reader frame,
-// the target box over a word, the floating composer in the chosen mode anchored to exactly that word,
-// Escape cancelling the composer and then leaving the mode, the selection bar, and a posted comment's pin at
-// the end of its word that opens the thread in the Discussions panel (REQ-090.6).
+// Comment anywhere (SPEC-015 REQ-090, SCN-300; SPEC-020 D3): pointer mode from the keyboard in the reader
+// frame (C for Chat, A for Your agent; E is gone), the target box over a word, the floating composer with
+// To chosen by the key, anchored to exactly that word, Escape cancelling the composer and then leaving
+// the mode, the selection bar, and a posted comment's pin at the end of its word that opens the thread in
+// the Discussions panel (REQ-090.6).
 
 import { StepFailure } from "../window.mjs";
 import { invoke } from "./fake-provider.mjs";
@@ -10,16 +11,16 @@ import {
   openFixtureDocument,
   PANEL_THREAD,
   pointAtWord,
-  messageMode,
+  recipient,
   POINTED_COMPOSER,
   READER_FRAME,
-  setMessageMode,
+  setRecipient,
   showPanelList,
 } from "./fixture-project.mjs";
 
 export const name = "comment-anywhere";
 export const description =
-  "press A, hover a word and click it: the composer opens in Ask mode anchored to that word; Escape cancels, then leaves the mode; a posted comment pins its word and the pin opens the thread";
+  "press A, hover a word and click it: the composer opens To Your agent anchored to that word; Alt+1 switches it to a note; Escape cancels, then leaves the mode; the selection bar offers Chat and Your agent only; a posted comment pins its word and the pin opens the thread";
 
 const POINTER_CONTROL = ".document-bar .pointer-mode-control";
 
@@ -42,7 +43,7 @@ export async function run(app) {
   // SCN-300: A in the document, then a word.
   await pointAtWord(window, "a", "small");
   const askKey = await window.evaluate(
-    `document.querySelector(${JSON.stringify(`${POINTER_CONTROL} button[aria-label="Ask"]`)})?.getAttribute("aria-pressed")`,
+    `document.querySelector(${JSON.stringify(`${POINTER_CONTROL} button[aria-label="Your agent"]`)})?.getAttribute("aria-pressed")`,
   );
   if (askKey !== "true")
     throw new StepFailure(
@@ -58,10 +59,10 @@ export async function run(app) {
       focused: composer?.contains(document.activeElement) ?? false,
     };
   })()`);
-  const openedMode = await messageMode(window, POINTED_COMPOSER);
-  if (openedMode !== "ask")
+  const openedTo = await recipient(window, POINTED_COMPOSER);
+  if (openedTo !== "own_agent")
     throw new StepFailure(
-      `The composer opened in ${String(openedMode)}; expected ask.`,
+      `The composer opened To ${String(openedTo)}; expected own_agent.`,
     );
   if (!composer.focused)
     throw new StepFailure("The composer did not take keyboard focus.");
@@ -85,44 +86,24 @@ export async function run(app) {
     );
   }
 
-  // Alt+1 toggles the agent tag: the composer becomes a plain comment (SPEC-018 REQ-114).
+  // Alt+1 switches Your agent to Chat (a note in a discussion only you read; SPEC-020 D2).
   await window.press("1", { alt: true });
   await window.waitUntil(
-    "Alt+1 to remove the agent tag",
-    async () => (await messageMode(window, POINTED_COMPOSER)) === "comment",
+    "Alt+1 to switch To to a note",
+    async () => (await recipient(window, POINTED_COMPOSER)) === "chat",
   );
 
-  // The Ask / Edit segments take their own width with the same centred padding each (prototype
-  // `.mode span`), greyed while untagged. An empty plain message has no options ellipsis and its
-  // Send is disabled.
+  // No Ask / Edit control exists any more. An empty note has no options ellipsis and its Send is disabled.
   const controls = await window.evaluate(`(() => {
     const composer = document.querySelector(${JSON.stringify(POINTED_COMPOSER)});
-    const group = composer.querySelector('[role="radiogroup"][aria-label="Agent action"]');
-    const segments = [...group.querySelectorAll('[role="radio"]')];
-    const paddings = segments.map((segment) => {
-      const range = document.createRange(); range.selectNodeContents(segment);
-      const text = range.getBoundingClientRect(), box = segment.getBoundingClientRect();
-      return { start: text.left - box.left, end: box.right - text.right };
-    });
     const send = composer.querySelector('button[data-variant="prominent"][aria-label="Send"]');
-    return { labels: segments.map((segment) => segment.textContent), greyed: segments.every((segment) => segment.disabled),
-      paddings, options: composer.querySelector('.composer-options') !== null,
+    return { actionControl: composer.querySelector('[role="radiogroup"][aria-label="Agent action"], .composer-tag') !== null,
+      chip: composer.querySelector(".composer-to-chip")?.getAttribute("aria-label") ?? null,
+      options: composer.querySelector('.composer-options') !== null,
       disabled: send.disabled };
   })()`);
-  const sides = controls.paddings.flatMap(({ start, end }) => [start, end]);
-  const centred = controls.paddings.every(({ start, end }) => Math.abs(start - end) <= 1);
-  const labelsFit = sides.length === 2 * 2 && Math.min(...sides) >= 4;
-  const samePadding = Math.max(...sides) - Math.min(...sides) <= 2;
-  if (
-    controls.labels.join() !== "Ask,Edit" ||
-    !controls.greyed ||
-    !labelsFit ||
-    !centred ||
-    !samePadding ||
-    controls.options ||
-    !controls.disabled
-  ) {
-    throw new StepFailure(`The comment controls are misaligned: ${JSON.stringify(controls)}.`);
+  if (controls.actionControl || controls.chip !== "To: Note" || controls.options || !controls.disabled) {
+    throw new StepFailure(`The note composer is wrong: ${JSON.stringify(controls)}.`);
   }
   await window.screenshot("01b-comment-composer");
 
@@ -141,7 +122,7 @@ export async function run(app) {
     async () => (await framePointerMode(window)) === null,
   );
 
-  // With text selected outside pointer mode, the bar offers Comment, Ask and Edit. The selection runs
+  // With text selected outside pointer mode, the bar offers Chat (C) and Your agent (A), no Edit. The selection runs
   // from the paragraph's first to its last character, as a drag does (text endpoints, not the element).
   await window.evaluateInFrame(
     READER_FRAME,
@@ -159,12 +140,18 @@ export async function run(app) {
   );
   await window.waitForSelector(".selection-comment-bar");
   await window.screenshot("02-selection-bar");
-  await window.click('.selection-comment-bar button[aria-label="Edit"]');
+  const choices = await window.evaluate(
+    `[...document.querySelectorAll(".selection-comment-bar button")].map((button) => button.getAttribute("aria-label"))`,
+  );
+  if (!choices.includes("Chat") || !choices.includes("Your agent") || choices.includes("Edit")) {
+    throw new StepFailure(`The selection bar offers ${JSON.stringify(choices)}; expected Chat and Your agent, no Edit.`);
+  }
+  await window.click('.selection-comment-bar button[aria-label="Your agent"]');
   await window.waitForSelector(`${POINTED_COMPOSER} .composer textarea`);
-  const editMode = await messageMode(window, POINTED_COMPOSER);
-  if (editMode !== "agent")
+  const selectionTo = await recipient(window, POINTED_COMPOSER);
+  if (selectionTo !== "own_agent")
     throw new StepFailure(
-      `Edit opened the composer in ${String(editMode)}; expected agent.`,
+      `Your agent opened the composer To ${String(selectionTo)}; expected own_agent.`,
     );
   await window.press("Escape");
   await window.waitUntil("the selection's composer to close", () =>
@@ -176,7 +163,7 @@ export async function run(app) {
   // REQ-090.6: a posted comment stays in the text as a pin at the end of its word, the word tinted; the
   // pin opens the thread in the Discussions panel.
   await pointAtWord(window, "c", "small");
-  await setMessageMode(window, POINTED_COMPOSER, "comment");
+  await setRecipient(window, POINTED_COMPOSER, "chat");
   await window.click(`${POINTED_COMPOSER} .composer textarea`);
   await window.type("E2E pinned comment");
   await window.press("Enter");

@@ -22,7 +22,7 @@ import {
   PANEL_LIST,
   PANEL_THREAD,
   pinDiscussionsPanel,
-  setMessageMode,
+  setRecipient,
   showDiscussionsPanel,
   showPanelList,
 } from "./fixture-project.mjs";
@@ -34,7 +34,28 @@ export const POPOUT_FRAME = `${POPOUT_THREAD} iframe.content-surface-frame`;
 export const MESSAGE = "article.discussion-message[id^='message-']";
 export const ACTIVITY = `${PANEL_THREAD} .discussion-peer-activity`;
 export const REQUESTS = `${PANEL_THREAD} .discussion-agent-requests`;
+/** The request cards under the questions to an agent (SPEC-020 D6); `data-kind` is decide, waiting, cooking, declined or unfinished. */
+export const REQUEST_CARD = `${PANEL_THREAD} .agent-request-card`;
 export const COMPOSER = `${PANEL_THREAD} .composer`;
+
+/**
+ * Waits for a request card of `kind` in `scope` (default: the panel's thread) and returns its text and
+ * visible buttons ({ text, buttons: [{ text, disabled }], box }).
+ */
+export function requestCard(window, kind, scope = REQUEST_CARD, timeout = 30_000) {
+  return window.waitUntil(`a ${kind} request card`, () =>
+    window.evaluate(`(() => {
+      const card = document.querySelector(${JSON.stringify(`${scope}[data-kind="${kind}"]`)});
+      if (card === null) return null;
+      const rect = card.getBoundingClientRect();
+      return {
+        text: card.innerText.trim(),
+        buttons: [...card.querySelectorAll("button")].map((button) => ({ text: button.textContent.trim() || button.getAttribute("aria-label"), disabled: button.disabled })),
+        box: { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom },
+      };
+    })()`),
+  { timeout });
+}
 
 export const SHARED_QUESTION = "Why does the reader keep its reading position?";
 export const SHARED_MARK = "reader keep its reading position";
@@ -116,9 +137,9 @@ export const transcriptShows = (window, text, timeout = 30_000) =>
 /** Counts the occurrences of `text` in the shown transcript. */
 export const transcriptCount = async (window, text) => (await transcriptText(window)).split(text).length - 1;
 
-/** Types `text` into the composer inside `scope` as a comment (the agent tag removed) and sends it. */
+/** Types `text` into the composer inside `scope` to Chat (the To chip) and sends it. */
 export async function postComment(window, scope, text) {
-  await setMessageMode(window, scope, "comment");
+  await setRecipient(window, scope, "chat");
   await window.click(`${scope} .composer textarea`);
   await window.type(text);
   await window.press("Enter");
@@ -132,16 +153,29 @@ export async function clearComposer(window) {
   await window.waitUntil("the composer to be empty", () => window.evaluate(`document.querySelector(${JSON.stringify(`${COMPOSER} textarea`)}).value === ""`));
 }
 
-/** What the thread's composer shows: the agent tag's name and the reference chips. */
+/** What the thread's composer shows: the To chip's name and the reference chips. */
 export const composerFacts = (window) =>
   window.evaluate(`(() => {
     const root = document.querySelector(${JSON.stringify(COMPOSER)});
     return {
-      tag: root.querySelector(".composer-tag-name")?.textContent ?? null,
+      to: root.querySelector(".composer-to-chip .composer-chip-name")?.textContent ?? null,
       references: [...root.querySelectorAll("mark.composer-reference")].map((mark) => mark.textContent),
       text: root.querySelector("textarea")?.value ?? "",
     };
   })()`);
+
+/**
+ * Waits until the To chip names `name`: it reads "Another person's agent" until the discussion's
+ * introduced agents have been read, a moment after the choice. Returns the composer's facts.
+ */
+export async function waitForRecipientName(window, name) {
+  let facts = await composerFacts(window);
+  const settled = await window
+    .waitUntil(`the To chip to name ${name}`, async () => ((facts = await composerFacts(window)).to === name ? true : null), { timeout: 10_000 })
+    .catch(() => false);
+  must(settled, `The composer reads ${JSON.stringify(facts)}; expected To ${JSON.stringify(name)}.`);
+  return facts;
+}
 
 /** The rows of the completion list that is open. */
 export const popupOptions = (window) =>
@@ -168,15 +202,22 @@ export async function choosePopupOption(window, rowName) {
 
 /** Clicks the button whose text is `text` inside `scope` with the real mouse. */
 export async function clickButton(window, scope, text) {
-  const point = await window.waitUntil(`the ${text} button in ${scope}`, () =>
+  const read = () =>
     window.evaluate(`(() => {
       const button = [...document.querySelectorAll(${JSON.stringify(`${scope} button`)})].find((entry) => entry.textContent.trim() === ${JSON.stringify(text)} && !entry.disabled);
       if (button === undefined) return null;
       button.scrollIntoView({ block: "nearest" });
       const rect = button.getBoundingClientRect();
       return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
-    })()`),
-  );
+    })()`);
+  // The button is clicked where it stays: a card in the transcript is laid out again once measured.
+  const point = await window.waitUntil(`the ${text} button in ${scope}`, async () => {
+    const first = await read();
+    if (first === null) return null;
+    await new Promise((done) => setTimeout(done, 250));
+    const second = await read();
+    return second !== null && Math.abs(second.x - first.x) < 1 && Math.abs(second.y - first.y) < 1 ? second : null;
+  });
   await window.clickAt(point.x, point.y);
 }
 
@@ -205,9 +246,12 @@ export async function changeCard(window) {
     if (element === null) return null;
     return {
       header: element.querySelector(".change-card-header")?.innerText ?? "",
-      count: element.querySelector(".change-card-count")?.textContent ?? null,
+      title: element.querySelector(".change-card-title")?.textContent ?? "",
+      count: element.querySelector(".change-card-header .change-card-count")?.textContent ?? null,
+      files: [...element.querySelectorAll(".change-card-path")].map((path) => path.textContent),
       excerptRows: element.querySelectorAll(".proposal-diff-row").length,
       buttons: [...element.querySelectorAll("button")].map((button) => button.getAttribute("aria-label") ?? button.textContent.trim()),
+      actions: [...element.querySelectorAll(".proposal-decisions button")].map((button) => button.getAttribute("aria-label") ?? button.textContent.trim()),
       buttonTops: [...new Set([...element.querySelectorAll(".proposal-decisions button")].map((button) => Math.round(button.getBoundingClientRect().top)))].length,
       clipped: [...element.querySelectorAll("button")].filter((button) => {
         const box = button.getBoundingClientRect();
@@ -216,7 +260,6 @@ export async function changeCard(window) {
       }).length,
       actionRows: element.querySelectorAll(".proposal-decisions").length,
       headerHeight: element.querySelector(".change-card-header")?.getBoundingClientRect().height ?? null,
-      sectionTitle: element.querySelector(".change-card-section")?.getAttribute("title") ?? null,
     };
   })()`;
   return (await window.evaluate(read)) ?? (await window.evaluateInFrame(THREAD_FRAME, read).catch(() => null));
@@ -326,8 +369,11 @@ export async function assertGaps(window, who, frame = THREAD_FRAME) {
   const gaps = await transcriptGaps(window, frame);
   must(gaps.length >= 3, `${who}'s transcript holds only ${String(gaps.length + 1)} messages.`);
   console.log(`    gaps in ${who}'s transcript (px, expected): ${gaps.map((entry) => `${String(Math.round(entry.gap * 10) / 10)}/${String(entry.expected)}`).join(", ")}`);
+  // A request card (SPEC-020 D6) sits under its question, so the gap after a request is the card's: one wider gap per card.
+  const cards = await window.evaluate(`document.querySelectorAll(".agent-request-card").length`);
   const wrong = gaps.filter((entry) => Math.abs(entry.gap - entry.expected) > 0.5);
-  must(wrong.length === 0, `${who}'s message gaps differ from the design: ${JSON.stringify(wrong)}.`);
+  const wider = wrong.filter((entry) => entry.gap > entry.expected);
+  must(wrong.length - Math.min(wider.length, cards) === 0, `${who}'s message gaps differ from the design: ${JSON.stringify(wrong)}.`);
 }
 
 /** The page target of the popped-out discussion window ("Open in window"), or null while there is none. */

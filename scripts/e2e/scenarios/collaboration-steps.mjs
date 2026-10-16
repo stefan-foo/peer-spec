@@ -2,7 +2,7 @@
 // person's name, and driving the Share dialog.
 
 import { StepFailure } from "../window.mjs";
-import { setMessageMode } from "./fixture-project.mjs";
+import { setRecipient } from "./fixture-project.mjs";
 
 /**
  * Turns Collaboration on in Settings and saves `personName` as "Your name" (Settings → General),
@@ -59,8 +59,8 @@ export async function inviteLink(window, previous = null) {
 
 /** Sets the pop-up (native select) named `label` inside `scope` to `value`. */
 export async function choose(window, scope, label, value) {
-  // The composer's mode is its agent tag (chip, "@ Agent", Ask / Edit), not a native select.
-  if (label === "Message mode") return setMessageMode(window, scope, value);
+  // Who a message goes to is the composer's To chip (chat or own_agent), not a native select.
+  if (label === "Send to") return setRecipient(window, scope, value);
   const done = await window.evaluate(`(() => {
     const select = document.querySelector(${JSON.stringify(`${scope} select[aria-label=${JSON.stringify(label)}]`)});
     if (select === null) return false;

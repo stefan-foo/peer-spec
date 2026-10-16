@@ -243,8 +243,9 @@ export class DiscussionReview extends ChangeFollowingStore<ReviewView> {
 
   /**
    * Reads again the presentations views hold: an outstanding suggestion's preview depends on the
-   * current files, and a decided one changes only when its recorded state does. A suggestion
-   * whose read failed is tried again. A shown unavailable acceptance is cleared, so the core is
+   * current files, and a decided one changes only when its recorded state does, except that an
+   * accepted one is read again until a person has written after it, because its card then folds
+   * (SPEC-020 D8). A suggestion whose read failed is tried again. A shown unavailable acceptance is cleared, so the core is
    * asked again against what the files are now.
    */
   private async rereadPresentations(): Promise<void> {
@@ -260,7 +261,8 @@ export class DiscussionReview extends ChangeFollowingStore<ReviewView> {
         row.is_outstanding ||
         row.status !== summary.status ||
         row.operation_status !== summary.operation_status ||
-        (row.reverted_by ?? null) !== (summary.reverted_by ?? null);
+        (row.reverted_by ?? null) !== (summary.reverted_by ?? null) ||
+        (summary.status === "Accepted" && !held.transcript.has_following_person_message);
       return changed && this.view.deciding !== proposalId;
     });
     for (const proposalId of stale) {

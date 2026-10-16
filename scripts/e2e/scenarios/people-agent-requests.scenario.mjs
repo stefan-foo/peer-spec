@@ -1,8 +1,8 @@
-// SPEC-018 T9 (REQ-115), two apps: the guest talks to the host's agent. The `@` list offers
-// "Alex's agent", the request waits ("Waiting for Alex"), the host sees Approve / Decline under the
-// transcript with the attention badge and the row status, "Declined" reaches the guest, an approved
-// request cooks and a later message offers "Steer my agent"; Settings > Agent > "Let others talk to my
-// agent" and the person card. The rows and the finished transcript (16 px / 20 px gaps) are checked at
+// SPEC-018 T9 (REQ-115) and SPEC-020 D6 (REQ-130), two apps: the guest talks to the host's agent. The `@`
+// list offers "Alex's agent", the request card under the question reads "Requires Alex’s approval" for
+// the guest, the host's card offers Decline and a split Approve (with the attention badge and the row
+// status), "Declined" reaches the guest, an approved request cooks and a later message offers "Steer my
+// agent"; Settings > Agent > "Let others talk to my agent" and the person card. The rows and the finished transcript (16 px / 20 px gaps) are checked at
 // 1200 and 1000 px in light and dark. See people-steps.mjs.
 
 import { PANEL_THREAD, showPanelList } from "./fixture-project.mjs";
@@ -22,7 +22,9 @@ import {
   openSharedDiscussion,
   popupOptions,
   postComment,
+  REQUEST_CARD,
   REQUESTS,
+  requestCard,
   resize,
   SHARED_MARK,
   shots,
@@ -30,6 +32,7 @@ import {
   transcriptShows,
   transcriptText,
   waitForAnswers,
+  waitForRecipientName,
   withPeopleSession,
 } from "./people-steps.mjs";
 
@@ -54,50 +57,53 @@ export async function run(app) {
       await guest.screenshot("guest-t9-01-at-list");
       await choosePopupOption(guest, "Alex's agent");
       await guest.type(" What is the retry policy?");
-      const facts = await composerFacts(guest);
-      must(facts.tag === "Alex's agent", `The guest's composer reads ${JSON.stringify(facts)}; expected the tag "Alex's agent".`);
+      await waitForRecipientName(guest, "Alex's agent");
       await guest.screenshot("guest-t9-02-ask-hosts-agent");
       await guest.press("Enter");
-      await transcriptShows(guest, "Waiting for Alex");
+      const waiting = await requestCard(guest, "waiting");
+      must(waiting.text === "Requires Alex’s approval" && waiting.buttons.length === 0, `The guest's card reads ${JSON.stringify(waiting)}; expected "Requires Alex’s approval" without buttons.`);
       await guest.screenshot("guest-t9-03-waiting");
 
-      // The host: Approve / Decline under the transcript and the attention badge ("Ask me each time" is the default).
-      await host.waitForSelector(REQUESTS, { timeout: 30_000 });
-      const row = await host.evaluate(`(() => {
-        const list = document.querySelector(${JSON.stringify(REQUESTS)});
-        const buttons = [...list.querySelectorAll("button")].map((button) => ({ text: button.textContent.trim(), disabled: button.disabled }));
-        return { text: list.innerText, who: list.querySelector(".discussion-agent-request-who")?.textContent ?? "", excerpt: list.querySelector(".discussion-agent-request-excerpt")?.textContent ?? "", buttons };
-      })()`);
-      must(row.who === "Anna asked your agent" && row.excerpt.includes("retry policy"), `The request row reads ${JSON.stringify(row)}.`);
-      must(!row.text.includes("](peer-"), `The request row shows the raw reference link: ${JSON.stringify(row.text)}.`);
-      must(["Approve", "Decline"].every((label) => row.buttons.some((button) => button.text === label && !button.disabled)), `Approve / Decline are not both enabled: ${JSON.stringify(row.buttons)}.`);
+      // The host: one card under the question with Decline and a split Approve, and the attention badge ("Ask me each time" is the default).
+      const row = await requestCard(host, "decide");
+      must(row.text.startsWith("Anna asks your agent"), `The host's card reads ${JSON.stringify(row)}.`);
+      must(["Decline", "Approve", "More approval choices"].every((label) => row.buttons.some((button) => button.text === label && !button.disabled)), `The card's buttons are ${JSON.stringify(row.buttons)}; expected Decline, Approve and More approval choices enabled.`);
       const badge = await host.evaluate(`({ count: document.querySelector(".titlebar-panel-count")?.textContent ?? null,
         label: document.querySelector(".titlebar-panel-toggle button")?.getAttribute("aria-label") ?? null })`);
       must(badge.count !== null && Number(badge.count) >= 1 && /need you/.test(badge.label ?? ""), `The attention badge reads ${JSON.stringify(badge)}.`);
-      await assertLayoutAtWidths(host, "with Approve / Decline", "t9-04-host-approve-row");
-      await shots(host, "t9-05-host-approve-row-appearance");
+      await host.screenshot("t9-04-host-request-card");
+      await shots(host, "t9-05-host-request-card-appearance");
+      const menu = await host.evaluate(`(() => { const button = document.querySelector(${JSON.stringify(`${REQUEST_CARD} button[aria-haspopup='menu']`)}); button.click(); return true; })()`);
+      must(menu, "The Approve menu button is missing.");
+      await host.waitForSelector('[role="menuitem"]');
+      const allow = await host.evaluate(`document.querySelector('[role="menuitem"]').innerText`);
+      must(allow.includes("Always allow Anna") && allow.includes("Also lets your agent read Anna's messages"), `The Approve menu reads ${JSON.stringify(allow)}.`);
+      await host.screenshot("t9-05b-host-always-allow-menu");
+      await host.press("Escape");
+      await host.waitUntil("the Approve menu to close", () => host.evaluate(`document.querySelector('[role="menuitem"]') === null`));
       // The list row says it waits for the owner's approval.
       await showPanelList(host);
       const listed = await host.waitUntil("the row to wait for approval", async () => (await listRows(host)).find((entry) => entry.text.includes(SHARED_MARK) && entry.status === "Waiting for your approval"), { timeout: 20_000 });
       await host.screenshot("t9-06-host-list-waiting");
       note(`The host's row status reads ${JSON.stringify(listed.status)}, the badge ${JSON.stringify(badge.count)}.`);
       await openDiscussion(host, SHARED_MARK);
-      await clickButton(host, REQUESTS, "Decline");
-      await transcriptShows(guest, "Declined");
+      await clickButton(host, REQUEST_CARD, "Decline");
+      const declined = await requestCard(guest, "declined");
+      must(declined.text === "Declined", `The guest's card reads ${JSON.stringify(declined)}; expected "Declined".`);
       await guest.screenshot("guest-t9-07-declined");
-      await host.waitUntil("the request row to leave", () => host.evaluate(`document.querySelector(${JSON.stringify(REQUESTS)}) === null`));
+      await requestCard(host, "declined");
       await host.screenshot("t9-08-host-declined");
     });
 
     await part("T9 an approved request runs the host's agent; 'Steer my agent' is offered for a later message while it cooks", async () => {
-      // The guest's tag stays on for follow-ups.
+      // To stays on the host's agent for follow-ups (SPEC-020 D1).
       await guest.click(`${COMPOSER} textarea`);
       await guest.type("Summarise the retry policy in one line");
       const facts = await composerFacts(guest);
-      must(facts.tag === "Alex's agent", `The follow-up's composer reads ${JSON.stringify(facts)}; expected the tag "Alex's agent".`);
+      must(facts.to === "Alex's agent", `The follow-up's composer reads ${JSON.stringify(facts)}; expected To "Alex's agent".`);
       await guest.press("Enter");
-      await host.waitUntil("the second request", () => host.evaluate(`document.querySelector(${JSON.stringify(REQUESTS)})?.innerText.includes("Summarise") ?? false`), { timeout: 30_000 });
-      await clickButton(host, REQUESTS, "Approve");
+      await requestCard(host, "decide");
+      await clickButton(host, `${REQUEST_CARD}[data-kind="decide"]`, "Approve");
       await guest.waitUntil("the host's agent to cook", async () =>
         (await guest.evaluate(`document.querySelector(${JSON.stringify(ACTIVITY)})?.innerText ?? ""`)).includes("Alex's agent is cooking…"),
       { timeout: 60_000 });

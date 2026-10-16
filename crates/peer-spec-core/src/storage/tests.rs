@@ -2462,16 +2462,34 @@ fn schema_31_upgrade_keeps_rows_and_records_no_failed_start() {
 
 /// Schema 33 adds the record of changes auto-accept held for review (SPEC-020 D9), a new, empty
 /// table, and the message an agent answer replies to (D11), a nullable column that existing
-/// messages leave empty and a person's message never sets; a schema 32 build refuses the
-/// upgraded store.
+/// messages leave empty and a person's message never sets, and rebuilds the owners' outcomes so an
+/// approved request whose run did not finish can be recorded (D6), every outcome kept; a schema 32
+/// build refuses the upgraded store.
 #[test]
 fn schema_33_upgrade_records_no_held_change_and_no_reply() {
     let scratch = Scratch::new("held-proposals-upgrade");
     populated_schema_31(&scratch);
-    let owned = owned_rows(&database(&scratch.0));
+    let (owned, requests) = {
+        let db = database(&scratch.0);
+        (owned_rows(&db), agent_request_rows(&db))
+    };
     let store = scratch.open().unwrap();
     let db = &store.connection;
     assert_eq!(owned_rows(db), owned);
+    assert_eq!(agent_request_rows(db), requests);
+    db.execute(
+        "UPDATE message_agent_outcomes SET outcome='unfinished' WHERE message_id='m3'",
+        [],
+    )
+    .unwrap();
+    assert!(
+        db.execute(
+            "UPDATE message_agent_outcomes SET outcome='lost' WHERE message_id='m3'",
+            [],
+        )
+        .is_err(),
+        "only known outcomes are stored"
+    );
     let held: i64 = db
         .query_row("SELECT COUNT(*) FROM held_proposals", [], |r| r.get(0))
         .unwrap();

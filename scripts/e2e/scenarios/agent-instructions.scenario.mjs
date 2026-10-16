@@ -1,5 +1,5 @@
-// Instructions sent (SPEC-020 T2, REQ-132): Settings > Prompts (the three templates) and the run
-// area's "Instructions sent" after one scripted turn (folded, opened, an untrusted entry opened).
+// Instructions sent (SPEC-020 T2/T3, REQ-132): Settings > Prompts (the three templates) and the run
+// line's "Instructions sent" button after one scripted turn (closed, opened, an untrusted entry opened).
 // Each state is captured at the default window size and at 900 px.
 
 import { StepFailure } from "../window.mjs";
@@ -15,7 +15,7 @@ import {
 
 export const name = "agent-instructions";
 export const description =
-  "Settings > Prompts names the three templates; a scripted turn's run area shows Instructions sent (folded, opened, an untrusted entry opened); screenshots at the default size and at 900 px";
+  "Settings > Prompts names the three templates; a scripted turn's run line has an Instructions sent button that opens its parts (an untrusted entry opened); screenshots at the default size and at 900 px";
 
 const QUESTION = "Question about instructions";
 const VIEW = ".settings-view";
@@ -118,17 +118,17 @@ async function checkInstructionsSent(window, specificationId) {
   })()`);
   if (!opened) throw new StepFailure(`The discussion about ${specificationId} has no selectable row`);
   const AREA = `${PANEL_THREAD} .agent-run-area`;
-  await window.waitForSelector(`${AREA} .agent-work-line summary`, { timeout: 30_000 });
-  const summary = await window.evaluate(`document.querySelector(${JSON.stringify(`${AREA} .agent-work-line summary`)}).textContent.trim()`);
-  if (!summary.startsWith("Instructions sent")) throw new StepFailure(`The run area's disclosure reads ${JSON.stringify(summary)}.`);
-  console.log(`    disclosure: ${JSON.stringify(summary)}`);
+  const BUTTON = `${AREA} .agent-run-line button[aria-label="Instructions sent"]`;
+  await window.waitForSelector(BUTTON, { timeout: 30_000 });
+  const expanded = await window.evaluate(`document.querySelector(${JSON.stringify(BUTTON)}).getAttribute("aria-expanded")`);
+  if (expanded !== "false") throw new StepFailure(`The Instructions sent button starts with aria-expanded ${JSON.stringify(expanded)}; expected "false".`);
   await atBothSizes(window, async (suffix) => {
-    await window.screenshot(`08-run-input-folded${suffix}`);
-    await checkControls(window, PANEL_THREAD, `Run area folded${suffix}`);
+    await window.screenshot(`08-run-input-closed${suffix}`);
+    await checkControls(window, PANEL_THREAD, `Run area closed${suffix}`);
   });
 
-  await window.click(`${AREA} .agent-work-line > details > summary`);
-  await window.waitUntil("the disclosure to open", () => window.evaluate(`document.querySelector(${JSON.stringify(`${AREA} .agent-work-line > details`)}).open`));
+  await window.click(BUTTON);
+  await window.waitForSelector(`${AREA} [role=region][aria-label="Instructions sent"]`);
   const parts = await window.evaluate(`[...document.querySelectorAll(${JSON.stringify(`${AREA} .agent-input-parts > details > summary`)})].map((entry) => entry.textContent.trim())`);
   console.log(`    parts: ${JSON.stringify(parts)}`);
   if (!parts[0]?.startsWith("Instructions") || !parts[1]?.startsWith("Prompt")) throw new StepFailure(`The parts read ${JSON.stringify(parts)}.`);

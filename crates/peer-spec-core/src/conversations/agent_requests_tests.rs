@@ -126,6 +126,44 @@ fn only_the_agents_owner_may_approve_or_decline_and_anyone_else_may_steer() {
     assert!(!may_record_outcome(db, &id(), &ana, approved).unwrap());
 }
 
+/// SPEC-020 D6: only this device's approved request becomes unfinished when its run ends without an
+/// answer; a decline or another owner's outcome stays, and only the addressed owner may report an
+/// unfinished run.
+#[test]
+fn only_an_approved_request_of_this_agent_becomes_unfinished() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let (ana, bo) = (person(&app, 3, "Ana"), person(&app, 4, "Bo"));
+    let conversation = fixture.conversation_id.as_str();
+    let own = PersonId::own();
+    let (approved, declined, theirs) = (
+        post(&app, conversation, &bo, Some(&own)),
+        post(&app, conversation, &bo, Some(&own)),
+        post(&app, conversation, &bo, Some(&ana)),
+    );
+    let state = app.writer().unwrap();
+    let db = &state.store.connection;
+    assert!(record_outcome(db, &approved, &own, AgentRequestOutcome::Approved).unwrap());
+    assert!(record_outcome(db, &declined, &own, AgentRequestOutcome::Declined).unwrap());
+    assert!(record_outcome(db, &theirs, &ana, AgentRequestOutcome::Approved).unwrap());
+
+    assert!(!record_unfinished(db, &declined).unwrap());
+    assert!(!record_unfinished(db, &theirs).unwrap());
+    assert!(!is_unfinished(db, &approved).unwrap());
+    assert!(record_unfinished(db, &approved).unwrap());
+    assert!(is_unfinished(db, &approved).unwrap());
+    assert!(!record_unfinished(db, &approved).unwrap(), "recorded once");
+    assert!(!is_unfinished(db, &declined).unwrap() && !is_unfinished(db, &theirs).unwrap());
+
+    let unfinished = AgentRequestOutcome::Unfinished;
+    assert!(may_record_outcome(db, &theirs, &ana, unfinished).unwrap());
+    assert!(!may_record_outcome(db, &theirs, &bo, unfinished).unwrap());
+    assert!(
+        record_outcome(db, &theirs, &ana, unfinished).unwrap(),
+        "a replica records the owner's report like any outcome"
+    );
+}
+
 #[test]
 fn the_policy_defaults_to_ask_each_time_and_a_person_override_applies_everywhere() {
     let fixture = ProposalFixture::new();

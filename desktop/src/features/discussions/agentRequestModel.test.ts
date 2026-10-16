@@ -74,6 +74,12 @@ describe("the request card under a request to another person's agent (SPEC-020 D
     expect(kinds([message(4, mina, { owner: self, state: "Approved" })])).toEqual([]);
   });
 
+  it("says that an approved run did not finish to everyone but the owner, who sees the failed run itself", () => {
+    expect(kinds([message(2, self, { owner: jana, state: "Unfinished" })])).toEqual([["m2", "unfinished"]]);
+    expect(kinds([message(2, mina, { owner: jana, state: "Unfinished" })])).toEqual([["m2", "unfinished"]]);
+    expect(kinds([message(2, mina, { owner: self, state: "Unfinished" })])).toEqual([]);
+  });
+
   it("says Declined to everyone, and has no card for a steer or a plain message", () => {
     expect(kinds([message(2, self, { owner: jana, state: "Declined" })])).toEqual([["m2", "declined"]]);
     expect(kinds([message(2, mina, { owner: self, state: "Declined" })])).toEqual([["m2", "declined"]]);

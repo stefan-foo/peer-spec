@@ -584,11 +584,13 @@ wire_names! {
 
 wire_names! {
     /// An agent owner's outcome of a message: a request approved (also without asking) or
-    /// declined, or another person's message steered into the owner's running turn.
+    /// declined, another person's message steered into the owner's running turn, or an approved
+    /// request whose run failed or was stopped.
     pub enum AgentOutcome {
         Approved,
         Declined,
         Steered,
+        Unfinished,
     }
 }
 

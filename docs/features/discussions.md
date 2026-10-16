@@ -92,21 +92,21 @@ Row status words come from the core's summaries and queue, never from timing: **
 
 **The thread.** Opening a row slides the thread in over the list, which stays mounted under it, so its scroll position and selection survive. **Back to list** (the arrow in the header) or **Escape** returns to the list with the row focused; The visible **Open chat** icon (**Ctrl+Shift+Enter**) gives the discussion browser the document's area. **Back to list** or Escape returns from its chat to a wider, centered list while keeping the browser expanded, including when focus is inside the transcript or outside the panel. An open menu, Find or dialog handles Escape first. The list header also exposes **Open discussion browser**; **Show discussions beside specification** returns it to the side panel; Escape on the expanded list keeps that view open. The chat header exposes a separate **Show in document** icon for attached passages. It brings that document and passage into view while retaining the chat in the side panel; unavailable or unattached passages have no jump action. Replies and selections remain saved through navigation. Agent replies are headed **Agent** (or **‹Name›'s agent**) with the model; the time shows on hover or focus, and the provider is named only in Settings. Selecting a discussion anchored in another file switches the document tab and scrolls to the passage; its thread starts with the quoted passage, its location and **Show in document**. An agent's reply streams into the thread where it is and never switches the open thread or takes the focus. A discussion is read once its newest message has been in view, in a focused window, for about a second; selecting it or moving through the list does not read it. A thread scrolled to its end stays at its end when a message arrives or the composer under it grows, so a long discussion opened and left at its end is read (`frame-focus` scenario). A message from another day shows its date, and the tooltip has the full date and time. **Ctrl+F** with focus in the thread finds across all its messages. The thread's actions are **Rename**, **Edit comment** (only your last comment, and only until an agent has received it), **Copy complete discussion as Markdown**, **Open in window**, **Resolve** or **Reopen**, and **Delete**, which first shows how many messages and drafts go and how much history stays. A discussion that is Unattached or has an unavailable source shows why and offers **Reattach**: the document then lets you choose the block that becomes the new attachment, and the original passage stays as evidence.
 
-**The panel's ⋯ menu** (**This specification**), under the header "Agent for this specification", holds the specification's agent mode as three choices with a second line each: **Separate sessions** (the default), **Separate sessions, edits in order** and **One session**. The checked one says "App default" when it follows Settings and "After current work" when a change waits for running work. The menu also holds **Resolve all…**, which names the number of open discussions, including unloaded pages, before it resolves them together, and **Edit history…** (see [editing coordination](agent-and-proposals.md#editing-coordination-in-the-desktop-app)). **Auto-accept edits** is a switch row for this specification: its second line says "App default: on/off" while it follows Settings › Agent › Edits, or "Overrides the app default"; **Use app default** then returns to following it. The core keeps the choice beside the specification's editing options, without pinning them: the mode and conflict handling keep following the app defaults. It resolves the choice when an edit request is admitted; a discussion's own composer choice still wins. Focused check: `pwsh scripts/test-core.ps1 -p peer-spec-core specification_auto_accept`.
+**The panel's ⋯ menu** (**This specification**), under the header "Agent for this specification", holds the specification's agent mode as three choices with a second line each: **Separate sessions** (the default), **Separate sessions, edits in order** and **One session**. The checked one says "App default" when it follows Settings and "After current work" when a change waits for running work. The menu also holds **Resolve all…**, which names the number of open discussions, including unloaded pages, before it resolves them together, and **Edit history…** (see [editing coordination](agent-and-proposals.md#editing-coordination-in-the-desktop-app)). **Auto-accept edits** is a switch row for this specification: its second line says "App default: on/off" while it follows Settings › Agent › Edits, or "Overrides the app default"; **Use app default** then returns to following it. The core keeps the choice beside the specification's editing options, without pinning them: the mode and conflict handling keep following the app defaults. It resolves the choice when an edit request is admitted; a discussion's own composer choice still wins. With it on, some changes are still held for review (see [Change cards](#change-cards)). Focused check: `pwsh scripts/test-core.ps1 -p peer-spec-core specification_auto_accept`.
 
 **File citations.** Clicking `src/app.rs:42` in a message resolves the file against that discussion's specification or project repository. Repository text files open externally; executable and launcher files are only revealed. macOS uses the saved external application: IntelliJ receives the verified line and reuses an already-open containing project when available, otherwise opens the file in LightEdit. With no saved application, the system association applies. Windows and Linux keep their system association. Specification citations open the checked document in the main reader; source-line navigation is not yet wired in the desktop app. Missing files, invalid lines, symlinks and paths outside the owning repository show a refusal. Rendering and hovering never open a file. Focused checks: `./scripts/test-core.sh -p peer-spec-core --test references`, `./scripts/test-core.sh -p peer-spec-core renderer_protocol`, `./scripts/test-core.sh -p peer-spec-desktop external_launch`, and `npx vitest run src/features/reader/tauriCitations.test.ts src/features/reader/ContentSurface.test.ts src/ipc/references.test.ts` in `desktop/`.
 
 **Open in window.** The thread's header has an **Open in window** button. It opens the discussion in its own window (680x700, titled with the discussion's title, with the system title bar); opening the same discussion again brings its window forward. The window shows the thread over its whole height: Rename, Edit comment, Copy, Resolve or Reopen, Delete, the source evidence, and its own find bar (**Ctrl+F**, **Ctrl+G**, **Ctrl+Shift+G**; Cmd on macOS), zoom and reading position. It follows the discussion: a rename changes its title, and it closes when the discussion is deleted, when its project is closed (for a project discussion, the project that owns it; an unsent reply stays saved as its draft), or with **Ctrl+W** (Cmd+W). Show in document, Reattach and links to other documents belong to the main window. Closing the main window quits the application and closes every discussion window.
 
-**Comment anywhere.** The gutter "+" is gone. Commenting uses a **pointer mode** chosen with the document bar's control (a comment icon and three key caps, **C**, **A** and **E**, blue while a mode is active; no mode names are shown) or with the same keys in the document:
+**Comment anywhere.** The gutter "+" is gone. Commenting uses a **pointer mode** chosen with the document bar's control (a comment icon and two key caps, **C** for Chat and **A** for Your agent, blue while a mode is active; no mode names are shown) or with the same keys in the document:
 
-- With nothing selected, **C**, **A** or **E** enters comment, ask or edit pointer mode; the active key again or **Escape** leaves it. The control's buttons do the same. The control is disabled, with the reason in its tooltip, when no Markdown document is open in Read or when a viewer of a shared specification cannot comment.
+- With nothing selected, **C** or **A** enters Chat or Your agent pointer mode; the active key again or **Escape** leaves it. The control's buttons do the same. There is no Edit key: the agent decides whether a message asks or instructs. The control is disabled, with the reason in its tooltip, when no Markdown document is open in Read or when a viewer of a shared specification cannot comment.
 - In pointer mode the pointer targets a word (over a word, text cursor), the smallest element (over empty space inside a paragraph, list item, heading, table cell or code block, a small "+") or, by dragging, a selection. A diagram is targeted whole (normal pointer). One highlight box glides between targets in 110 ms and only fades under Reduce Motion.
-- With text selected outside pointer mode, a small bar over the selection offers **Comment** (C), **Ask** (A) and **Edit** (E).
-- Choosing a target opens a floating composer at it in the chosen mode, with the usual send button. **Alt+1**, **Alt+2** and **Alt+3** switch the mode inside any composer. The target is anchored through the core's rendered-selection resolution as a passage range (or a whole diagram), and anchor storage is unchanged.
+- With text selected outside pointer mode, a small bar over the selection offers **Chat** (C) and **Your agent** (A), and **Reference in message** (see `#` references).
+- Choosing a target opens a floating composer at it with To set by the mode (C: Chat, A: Your agent) and the usual send button; **Alt+1** switches To between Chat and Your agent inside any composer, and the To chip's menu offers the rest. The target is anchored through the core's rendered-selection resolution as a passage range (or a whole diagram), and anchor storage is unchanged.
 - An anchored discussion shows in the text as its starter's pin at the end of the passage: the initials of the person who started it in a shared or joined specification (a peer's discussion always), otherwise a discussion glyph, with a quiet tint and underline on the passage and a stronger tint while its thread is open. The pin is a button named after its discussion; selecting it shows the thread in the panel. Pins are marked by state: needs you, changes to review, open, or an unposted draft.
 
-**Composer (desktop).** Every thread has a composer under its transcript, in the panel and in the detached window; a target chosen in the document opens a floating one. A discussion with no message yet is an unposted discussion: it shows first in the list as a draft, and its first message makes it a discussion. Text is saved after a 200 ms pause through the core's `save_draft` and returns after navigation and after a restart; clearing the text and leaving forgets an unposted draft. The input grows from two to fifteen lines and then scrolls; **Enter** sends, **Shift+Enter** adds a line, and neither Enter nor Escape acts while an input method is composing. The agent tag chooses what the next message does (see [Desktop message box](#desktop-message-box)). Whether Send is possible, and why not, is the core's answer (`composer_state`): the reason shows as a notice beside the draft (the agent not set up, unavailable, no model, a model it no longer advertises, an unsupported effort, a pending editing-mode change) and holds back Ask and Edit only; a comment always posts. Choosing a model needs the provider's model list, which starts only when you press **Choose model** or **Refresh models**. Choosing a model keeps the options menu open so you can choose its reasoning level; choosing a level closes it, and Escape or an outside press dismisses it. Home and project start composers use the same menu. The model and **Reasoning** pop-ups save this discussion's own choice without changing the Settings defaults, and offer only the models and levels shown in Settings › Agent › Models; a picker with one choice is plain text such as "astra · low". **Refine** rewrites the draft with your global refinement instructions in a fresh provider thread, with a cancel while it runs and **Undo refinement** until you edit. Typing `$` after whitespace offers the specification's skills at the caret (**Up** and **Down** move, **Enter** or **Tab** chooses, **Escape** hides the list); a chosen skill is a compact `$name` saved as the core's pinned Markdown link and checked again when you send. Typing `@agent` tags your own agent; there is no way to address another person's agent. Where the core refuses agent runs (not set up, an untrusted project, a containment property that failed its probe) its typed reason shows and a comment still posts. A send that fails with an unknown outcome is settled by the core's receipt before anything is sent again.
+**Composer (desktop).** Every thread has a composer under its transcript, in the panel and in the detached window; a target chosen in the document opens a floating one. A discussion with no message yet is an unposted discussion: it shows first in the list as a draft, and its first message makes it a discussion. Text is saved after a 200 ms pause through the core's `save_draft` and returns after navigation and after a restart; clearing the text and leaving forgets an unposted draft. The input grows from two to fifteen lines and then scrolls; **Enter** sends, **Shift+Enter** adds a line, and neither Enter nor Escape acts while an input method is composing. The **To** chip chooses who the next message goes to (see [Desktop message box](#desktop-message-box)). Whether Send is possible, and why not, is the core's answer (`composer_state`): the reason shows as a notice beside the draft (the agent not set up, unavailable, no model, a model it no longer advertises, an unsupported effort, a pending editing-mode change) and holds back a message to your agent only; a message to Chat always posts. Choosing a model needs the provider's model list, which starts only when you press **Choose model** or **Refresh models**. Choosing a model keeps the options menu open so you can choose its reasoning level; choosing a level closes it, and Escape or an outside press dismisses it. Home and project start composers use the same menu. The model and **Reasoning** pop-ups save this discussion's own choice without changing the Settings defaults, and offer only the models and levels shown in Settings › Agent › Models; a picker with one choice is plain text such as "astra · low". **Refine** rewrites the draft with your global refinement instructions in a fresh provider thread, with a cancel while it runs and **Undo refinement** until you edit. Typing `$` after whitespace offers the specification's skills at the caret (**Up** and **Down** move, **Enter** or **Tab** chooses, **Escape** hides the list); a chosen skill is a compact `$name` saved as the core's pinned Markdown link and checked again when you send. Typing `@agent` sets To to your own agent, and `@` also lists other people's agents (see Desktop message box). Where the core refuses agent runs (not set up, an untrusted project, a containment property that failed its probe) its typed reason shows and a message to Chat still posts. A send that fails with an unknown outcome is settled by the core's receipt before anything is sent again.
 
 Agent work steps, questions, run details, Stop, steering, the editing queue, review and Agent work are in [Agent runs in the desktop app](agent-and-proposals.md#agent-runs-in-the-desktop-app). Not in the desktop app yet: the list's file filter, the sharing interface of SPEC-015 REQ-093, deleting an unposted draft (clear its text instead).
 
@@ -125,7 +125,13 @@ messages from one author within five minutes share one avatar and name. Agent an
 unboxed full-width text without an avatar; the name says whose agent it is. Your agent is named **Agent**
 and another person's is **‹Name›'s agent**. Your agent's answers show its model and reasoning
 level, for example "Opus 5.5 · High", at the right end of the name line; another person's answers
-show the model. While a message is hovered or focused, a small row directly below it (under your
+show the model. A message sent to an agent says so at the end of its name line, worded for the reader
+and never with an icon: **to your agent** when the agent is yours, **to ‹Name›'s agent** when it is
+someone else's, so the same message reads "to your agent" on its owner's screen and "to Jana's agent"
+on everyone else's. In a shared discussion an agent's answer also says whom it replies to, **Replying
+to ‹name›** (**Replying to you** on the screen of the person it answers). The core records that with
+the answer and shares it, so every reader sees the answer under the same question. A discussion that
+is not shared shows no such line. While a message is hovered or focused, a small row directly below it (under your
 bubble at the right, under others' at the left) shows how long ago it was written ("5 minutes ago",
 the exact local date and time in its tooltip) and **Copy**, which copies the message's text as its
 author wrote it, with tags as their names. The row touches its message, so the pointer can move onto
@@ -147,82 +153,98 @@ Validation: from `desktop/`, `npx vitest run src/features/discussions src/featur
 
 ## Desktop message box
 
-The message box has one agent tag in place of a Comment, Ask and Edit control. Tagged, the bar
-shows an **Agent** chip with a ✕; untagged, an **@ Agent** button tags it. Alt+1 toggles the tag.
-**Ask** and **Edit** choose what a tagged message does; Alt+2 and Alt+3 choose them and tag the
-agent if needed. While the message is untagged, Ask and Edit are greyed out, with the tooltip
-"Tag your agent to choose Ask or Edit". An untagged message posts and runs nothing.
+One **To** chip decides who the next message goes to. There is no Comment, Ask or Edit control, no agent tag and no "@ Agent" button, and nothing else decides whether an agent runs. The chip is a compact text button with a menu headed **Send to**: **Chat** (named **Note** while only you read the discussion), **Your agent** and, in a shared discussion, every other person's agent ("Anna's agent"). Another person's agent is always listed; while it cannot be reached it is greyed out with the reason ("Anna is offline", "Anna has not brought an agent here yet"), and a message to it is refused with that reason. A chip for another person's agent is tinted with its owner's colour; Chat is neutral, and agents are named in text, never with an avatar. While To is an agent, **Answer only** (the menu form of `/ask`) is a checkbox under the list, and the chip then reads "· answer only". A project discussion always goes to your agent, so its chip offers nothing else; the start composers of Home and project pages have no chip.
 
-The tag starts on with Ask in a discussion only you read, and off in a shared discussion. In a
-shared discussion, the tag is dimmed with "Still asking your agent" when another person has written
-since your last message to your agent; it stays on.
+The agent decides whether a message asks or instructs. A clear instruction goes straight to a change card; a question gets an answer, which may end by asking whether to make the change. No tag or mode decides this: `/ask` is the one way to say "answer only, never change".
 
-Typing `@` lists **Agent** and the people who have written in a shared discussion. Typing `/` at the
-start of a message lists `/ask` and `/edit`. Up and Down move, Enter or Tab chooses, and Escape closes
-the list and keeps the typed text. Typing `@agent` puts an agent token where you type and tags the
-agent; choosing a person inserts a mention, which runs nothing. A message holds at most one agent
-token, and removing it turns the tag off. `/ask` tags Ask and `/edit` tags Edit; both remove the
-command from the text.
+**Where To starts and how it stays.** A discussion only you read starts on Your agent. A shared one starts on Chat, or on Your agent when it was started from the document with the A key. The choice is saved with the draft and the discussion and stays through navigation and restart; sending never changes it. A saved value that is missing or no longer valid is refused with an error, not replaced by a default. When a discussion opens and the other person's agent saved as To cannot be reached (its owner offline, the agent not brought in), To moves to Your agent and a short line beside the composer says why ("Anna is offline · switched to your agent") until your next action. In a shared discussion, when someone else writes after your last message to your agent, the chip stays on Your agent and **Switch to Chat** appears beside it, with a ✕ that keeps sending to your agent; the offer goes when you send to your agent again, and a dismissal holds until someone writes again.
 
-Send is an icon button (an arrow, named **Send**); the agent tag beside it already says where the
-message goes.
+**Commands and keys.** Typing `/` at the start of a message lists `/ask` (answer only, never change; it sends to your agent when To was Chat), `/chat` and `/agent` (set To); `/edit` no longer exists. A command leaves the text. Typing `@` lists **Your agent** and other people's agents (they set To and leave the text) and the people who have written in a shared discussion (they insert a mention, which notifies and runs nothing); typing `@agent` and a space sets To to your agent. **Up** and **Down** move, **Enter** or **Tab** chooses and **Escape** closes the list and keeps the typed text. **Alt+1** switches between Chat and Your agent in any composer (not in a project discussion). In the document, **C** and **A** open a composer to Chat and to Your agent (see Comment anywhere).
 
-A message sent to an agent carries a small label for every reader at the right end of its name line:
-"Asked agent" or "Asked agent for edit" when it went to your own agent, "Asked ‹Name›'s agent" or
-"Asked ‹Name›'s agent for edit" when it went to another person's. In a shared specification the label travels with the message to people on
-a build that supports talking to another person's agent.
+**Placeholders and key hints.** The empty field says what the next message does: "Message the discussion" (Chat in a shared discussion), "Write a note", "Message your agent", "Ask your agent; it answers only", "Message Anna's agent" and, while your agent's turn runs, "Add to the conversation; it waits for the current turn". While the empty field has the focus, a row under it shows at most three key hints: Enter (send, continue conversation, or queue for the next turn with the steering key beside it), `/ask` and Alt+1.
 
-Validation: from `desktop/`, `npx vitest run src/features/composer`.
+**Play.** With To on Your agent and an empty field, Send becomes a Play button, **Continue conversation**: your agent responds to what was written since its last turn and nothing is posted. It is not offered before anyone has written, or where the composer hands its work to the specification's One session worker.
+
+Send is an icon button (an arrow, named **Send**); its tooltip says what the message does for the chosen recipient.
+
+Validation: from `desktop/`, `npx vitest run src/features/composer src/features/reader`; `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- conversations::preferences agent::composer`. On screen, after `pwsh scripts/run-desktop.ps1 -BuildOnly`, `node scripts/e2e/run.mjs composer-recipient composer-play comment-anywhere` (run on Windows 2026-10-16: pass).
+
+## Instructions sent
+
+Each agent run shows exactly what its agent received. The run line under a discussion's transcript has a small **Instructions sent** button (a document glyph, beside the run details info icon). It opens a read-only panel below the line with the **Instructions** (the stable text Peer Spec gives every agent), the **Prompt** (the message as sent, with the wording of its template) and one entry for each part of the turn's context, each folded with its size. Open an entry to read it; entries that are untrusted input, such as the discussion's messages and references, are read only when opened. **Copy** copies everything, reading the entries you did not open. A run the core refused has no record and no button. Settings shows no copy of the instructions: the run is the place to read them. In Settings › Prompts the three templates are labelled **/ask messages**, **Messages to your agent** and **Steer**.
+
+Validation: from `desktop/`, `npx vitest run src/features/agent src/features/settings`; `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- agent:: wire::`; on screen `node scripts/e2e/run.mjs agent-instructions` (run on Windows 2026-10-16: pass).
 
 ## Talking to another person's agent
 
-In a shared discussion, another person's agent can be tagged once its owner has brought it in: the
-owner sent at least one message there tagged for their own agent. Until then the `@` list does not
-offer "‹Name›'s agent". Once it is in, anyone in the discussion can choose it from `@`; the tag works
-like your own (Ask or Edit, one agent per message, it stays on for your follow-ups) and the send
-button names that agent. While its owner is offline it is greyed out in the list with a tooltip.
-Sending such a message runs nothing on your computer.
+In a shared discussion, another person's agent is chosen with the **To** chip. It is listed as
+"‹Name›'s agent" once its owner has brought it in (the owner sent at least one message there to
+their own agent); before that, and while the owner is offline, the entry is listed but unavailable,
+with the reason in its tooltip. Sending a message to it runs nothing on your computer. The message
+reads **to ‹Name›'s agent** on your screen and everyone else's, and **to your agent** on its owner's.
+
+**The request card.** Every request has one card directly under the question, worded for the reader:
+
+- The owner sees "‹Name› asks your agent" with **Decline** and a split **Approve**. The menu of the
+  Approve arrow has **Always allow ‹Name›**, which approves this request and lets ‹Name› talk to
+  your agent without asking from now on (the per-person setting below).
+- Everyone else sees "Requires ‹Owner›'s approval". Once the owner approved it, the card reads
+  "Cooking…", with "on ‹branch› @‹commit›" when the owner's checkout differs from yours, and it
+  leaves when the answer arrives under the question ("Replying to you"). If the owner declined
+  it, it reads "Declined". If the approved run failed or was stopped, it reads "Didn't finish"; the
+  owner's core records that with the run and tells the others.
+- On the owner's own screen an approved request has no card: the agent's own "Cooking…" line, or its
+  error, takes over.
 
 On the owner's computer, **Let others talk to my agent** decides what happens:
 
-- **Ask me each time** (the default): the owner sees **Approve** and **Decline** for the message in
-  a row under the transcript, and the request counts in the owner's attention badge and the discussion's "Agent request" mark. Nothing
-  runs until the owner approves. Everyone else sees "Waiting for ‹Owner›" where the answer will
-  appear, and "Declined" if the owner declines.
+- **Ask me each time** (the default): the request card offers Approve and Decline, and the request
+  counts in the owner's attention badge and the discussion's "Agent request" mark. Nothing runs
+  until the owner approves.
 - **Without asking**: the owner's agent starts on the message when it arrives, with the owner's
   model choice for that discussion. If the agent cannot start (for example, no model is set up),
   the request waits with Approve and Decline as with "Ask me each time" and is not started
   automatically again, also not after a restart; Approve starts it once the cause is fixed.
-  This is kept in the schema 32 store, which older builds cannot open.
+
+**What your agent reads.** Your agent reads your own messages, every agent answer, the messages of
+the people allowed to talk to it without asking (the device's policy, or the person's own setting
+below) and the messages of the person whose request it is answering. It does not read anyone
+else's messages in the discussion, so **Always allow ‹Name›** also lets your agent read ‹Name›'s
+messages; the menu entry says so.
 
 While the owner's agent is cooking in that discussion, an approved request, or one that runs without
 asking, waits as a follow-up ("From ‹Name›: …") and runs after the current turn; it never steers by
-itself. While it cooks, the owner gets **Steer my agent** under the transcript for another person's later
-message, which
-sends the message, attributed to its author, into the running turn with Steer now. When the turn
-takes no messages, the message is added to the follow-ups instead and the owner is told why. Once a
-message steered the turn, its author sees "‹Owner› steered their agent with your message".
+itself. While it cooks, the owner gets **Steer my agent** under the transcript for another person's
+later message, which sends the message, attributed to its author, into the running turn with Steer
+now. When the turn takes no messages, the message is added to the follow-ups instead and the owner
+is told why. Once a message steered the turn, its author sees "‹Owner› steered their agent with
+your message".
 
-The owner can override **Let others talk to my agent** for one person in that person's card, opened
-from their avatar in the discussion's participants ("Talk to my agent without asking").
+The owner can set **Let others talk to my agent** for one person in that person's card, opened from
+their avatar in the discussion's participants ("Talk to my agent without asking"); **Always allow**
+sets the same choice.
 
 An Edit asked by someone else produces a suggestion on the owner's computer that needs the normal
-review. The owner's choices, and whether the agent answered, travel to the other people of the
-share; a person on an older build is never offered another person's agent.
+review. The owner's choices and whether the agent answered travel to the other people of the share
+(see [Collaboration](collaboration.md#sharing-and-joining)). A request outcome of "Didn't finish" and
+an answer's "Replying to" line are kept in the schema 33 store, which older builds cannot open.
 
-Validation: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- agent::requests conversations::agent_requests`;
-from `desktop/`, `npx vitest run src/features/composer src/features/discussions`.
+Validation: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- agent::requests conversations::agent_requests agent::capture`;
+from `desktop/`, `npx vitest run src/features/composer src/features/discussions`. On screen, after
+`pwsh scripts/run-desktop.ps1 -BuildOnly`, `node scripts/e2e/run.mjs people-agent-requests` (needs two
+apps on one computer).
 
 ## Change cards
 
-An outstanding suggestion from the agent shows a change card after the answer, in place of the
-one-line record. It names the first changed file with its added and removed line counts, shows the
-first changed lines, and offers **Accept**, **Reject**, **Show in document** and **Open in review**
-(the exact-source review). Accept and Reject decide the suggestion through the normal review, and
-the core checks it again when you decide. Decided suggestions keep their record and **Revert**.
-Viewers and commenters see the card without Accept or Reject.
+An agent's change appears in the discussion as one change card under its answer. The header names the change ("Changed requirements.md", "Changed 3 files"), its state when it has one (Accepted, Rejected, Reverted, or why it is held) and the total "+n −m". Below it every changed file is a row with its path, a label ("New file", "Deleted file", a rename) when the whole file changed, and its own "+n −m". A click on the row opens that file's lines directly under it, in a box of bounded height that scrolls by itself, so a large change is never cut to its first lines; a change to one file starts open. One action row follows: **Accept**, **Reject**, **Refresh** (only while the core says the preview is no longer current) and **Open in review**; an accepted change offers **Revert** instead. Decisions go through the normal review and the core checks them again. Viewers and commenters of a joined specification see the card without Accept or Reject.
 
-Validation: from `desktop/`, `npx vitest run src/features/review src/features/discussions`.
+**Folding.** A card that waits for a decision never folds. An accepted change folds to one line (title, state and "+n −m") once someone has written after it; a click opens it again and your choice stays. A rejected change is a one-line record.
+
+**Held changes.** With auto-accept on, three kinds of change are not applied. They wait for a decision, with the reason in the card's header: **Held: deletes a file** (a file is deleted or renamed), **Held: design document** (`design.md` or a file under the specification's `design/` folder) and **Held: large change** (at least a quarter of a document's lines, and at least ten lines, changed, or a comparison too large to tell). The first rule that applies wins. A change from a run that did not use auto-accept is simply pending and says nothing of being held. See [Auto-accept and held changes](agent-and-proposals.md#auto-accept-and-held-changes).
+
+**In the document.** The document shows nothing of a pending change. **Open in review** opens the review page of the change (Changes, **In document**, Before, After, Current). **In document** opens the first changed file at the change and starts a review: the review bar (with **Done**), the changes in the text and the overview marks appear, and J, K, A and R act on the focused change. **Done**, or deciding the last pending change, ends the review and the document shows nothing of changes again.
+
+Validation: from `desktop/`, `npx vitest run src/features/review src/features/discussions`; `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- review::held review::presentation`. On screen, after `pwsh scripts/run-desktop.ps1 -BuildOnly`, `node scripts/e2e/run.mjs review review-added-deleted change-card-refresh change-card-folding change-card-held` (run on Windows 2026-10-16: pass).
 
 ## `#` references
 
@@ -246,10 +268,10 @@ a longer text is cut and marked as cut. The message keeps the reference as a Mar
 `[#REQ-012](peer-ref:requirement/REQ-012)`, so an older version shows `#REQ-012` as plain text.
 
 To reference a passage, select it in the document and choose **Reference in message** in the bar
-beside Comment, Ask and Edit. The chip goes at the end of the message box of the discussion open in
+beside Chat and Your agent. The chip goes at the end of the message box of the discussion open in
 the Discussions panel. It shows the passage's first words ("#retries stop on a hard…"), and hovering
 it shows the whole passage. Without an open discussion the item is unavailable; its tooltip says to
-open one. **Discuss** (Comment, Ask, Edit) still starts an inline discussion of the selection. The
+open one. **Chat** and **Your agent** in that bar still start an inline discussion of the selection. The
 passage chip stays valid while the quoted text is in the document, even after edits around it or a
 move within the document, and is shown as missing once that text is gone. Clicking it opens the
 document at the section that holds the passage. Your agent receives the passage within the same
@@ -329,7 +351,7 @@ longer repeats a Show in document button. Clicking an anchored passage or its pi
 thread. When multiple discussions share the passage, a menu lists their titles; Up/Down, Home/End,
 Enter, and Escape select or dismiss it. A whole code-block comment highlights the code block as
 one element, while a comment on part of its code keeps a text passage highlight. Selecting all the
-code before Comment, Ask, or Edit uses the same whole-block target without changing stored anchors.
+code before Chat or Your agent uses the same whole-block target without changing stored anchors.
 Focused check from `desktop/`: `npm test -- src/features/reader/sharedRenderer.test.ts src/features/discussions/ThreadBar.test.ts`.
 
 
