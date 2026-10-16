@@ -70,3 +70,31 @@
   align-self: flex-start;
   margin-top: var(--space-1);
 }
+
+/* The transcript opens instructions in a bounded sheet, keeping long inputs scrollable. */
+.agent-input-dialog {
+  --modal-width: 720px;
+
+  max-height: min(80vh, 760px);
+  overflow-y: auto;
+}
+
+.agent-input-delivery summary {
+  cursor: default;
+  font-weight: var(--font-weight-medium);
+}
+
+.agent-input-delivery dl {
+  margin-block: var(--space-3);
+  font-size: var(--font-size-callout);
+}
+
+.agent-input-delivery dt {
+  margin-top: var(--space-3);
+  font-weight: var(--font-weight-medium);
+}
+
+.agent-input-delivery dd {
+  margin: var(--space-1) 0 0;
+  color: var(--color-text-secondary);
+}

@@ -563,6 +563,14 @@ const MESSAGES: &[Message] = &[
         ],
     },
     Message {
+        name: "showInstructions",
+        purpose: "The person opened Instructions sent beside Copy on their own agent's transcript message. The host checks that the message belongs to the current discussion and their own agent, then opens its recorded input read-only.",
+        fields: &[
+            GENERATION,
+            Field::new("messageID", Kind::String).limited("maximumIdentifierBytes"),
+        ],
+    },
+    Message {
         name: "runFailureAction",
         purpose: "The person chose Retry, Open settings or Dismiss in the failed state of their own agent's turn in a discussion transcript (the work element `work-<run id>`, which the host emitted with those actions). The host acts on that run: Retry runs its action again, Dismiss acknowledges the failure, Open settings opens Settings.",
         fields: &[
@@ -1199,6 +1207,9 @@ fn check_meaning(name: &str, payload: &Map<String, Value>) -> Result<(), String>
         "commentTarget" => {
             one_of("mode", &payload["mode"], POINTER_MODES)?;
             one_of("kind", &payload["kind"], COMMENT_TARGET_KINDS)
+        }
+        "showInstructions" if payload["messageID"].as_str().unwrap_or_default().is_empty() => {
+            Err("messageID is empty".into())
         }
         "runFailureAction" => {
             if payload["runID"].as_str().unwrap_or_default().is_empty() {
@@ -1919,6 +1930,7 @@ mod tests {
                 "openFileCitation",
                 "pointerModeRequest",
                 "repairDiagram",
+                "showInstructions",
                 "runFailureAction",
                 "scrollOverview",
                 "shortcut",
@@ -1980,6 +1992,30 @@ mod tests {
                 "copyMessage",
                 json!({ "generation": "2", "copyID": 1, "messageID": "m-1" })
             ),
+            FrameMessage::Superseded { .. }
+        ));
+    }
+
+    #[test]
+    fn instructions_open_only_for_a_current_bounded_message_identity() {
+        let check = |payload: Value| {
+            check_frame_message(
+                &json!({ "peerSpecProtocol": 1, "kind": "message", "name": "showInstructions", "payload": payload }),
+                "3",
+            )
+        };
+        assert!(matches!(
+            check(json!({ "generation": "3", "messageID": "m-1" })),
+            FrameMessage::RendererMessage { .. }
+        ));
+        for message in [json!(""), json!(null), json!("x".repeat(1025))] {
+            assert!(matches!(
+                check(json!({ "generation": "3", "messageID": message })),
+                FrameMessage::Rejected { .. }
+            ));
+        }
+        assert!(matches!(
+            check(json!({ "generation": "2", "messageID": "m-1" })),
             FrameMessage::Superseded { .. }
         ));
     }

@@ -147,7 +147,6 @@ const composerState: ComposerState = {
   to_notice: null,
   to_unavailable: null,
   agents: [],
-  switch_to_chat_offer: null,
 };
 
 /** A composer session whose host answers only what loading and typing ask. */

@@ -38,14 +38,7 @@ import {
   choosePerson,
   toggleChat,
 } from "./agentAddressing";
-import {
-  chat,
-  ownAgent,
-  ownerOf,
-  recipientChoices,
-  recipientName,
-  recipientUnavailableText,
-} from "./recipient";
+import { ownAgent, ownerOf, recipientChoices, recipientName, recipientUnavailableText } from "./recipient";
 import { ToChip } from "./ToChip";
 import { type CompletionItem, addressingSource, commandSource } from "./completion";
 import { useAddressablePeople } from "./addressablePeople";
@@ -60,12 +53,6 @@ import { useTypingReport } from "./useTypingReport";
 
 /** The steering shortcut as this platform spells it. */
 const steerShortcut = shortcutLabel({ key: "enter" }, currentPlatform);
-/**
- * The To chip's Chat and your agent switch as this platform spells it: Alt+1 alone (the handler
- * refuses Ctrl and Command), so not `shortcutLabel`, which adds the platform's primary modifier.
- */
-const toggleShortcut = currentPlatform === "macos" ? "⌥1" : "Alt+1";
-
 import "./composer.css";
 
 /**
@@ -281,11 +268,6 @@ export function Composer({
   // A project discussion always goes to your agent (REQ-091.6).
   const inProject = specificationId === null;
   const choices = recipientChoices(audience, agents, inProject);
-  // SCN-393: another person wrote after your last message to your agent; To stays, with one quiet
-  // way back to Chat until it is used, dismissed or you send again.
-  const switchOffer = starting ? null : (snapshot.state?.switch_to_chat_offer ?? null);
-  const [dismissedOffer, setDismissedOffer] = useState<string | null>(null);
-  const offersChat = switchOffer !== null && switchOffer !== dismissedOffer;
   // Alt+1 switches between Chat and your agent in any composer (SPEC-020 D2).
   const switchToByKey = (event: KeyboardEvent<HTMLElement>) => {
     if (starting || inProject || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
@@ -435,7 +417,9 @@ export function Composer({
         label="Message"
         placeholder={
           placeholder ??
-          placeholderFor(snapshot, toName, advice.resume, { steer: steerShortcut, toggle: toggleShortcut })
+          placeholderFor(snapshot, toName, advice.resume, {
+            steer: followUps.steerUnavailable === null && !snapshot.stopping ? steerShortcut : null,
+          })
         }
         catalog={(operationId) => discoverSkills(operationId, owner)}
         focusRequest={focusRequest + returnedFocus}
@@ -491,30 +475,6 @@ export function Composer({
               session.setAnswerOnly(answerOnly);
             }}
           />
-        )}
-        {offersChat && (
-          <span className="composer-switch-offer">
-            <Button
-              size="small"
-              variant="borderless"
-              disabled={modeLocked}
-              onClick={() => {
-                session.setTo(chat);
-              }}
-            >
-              Switch to Chat
-            </Button>
-            <IconButton
-              size="small"
-              variant="borderless"
-              label="Dismiss"
-              title="Keep sending to your agent"
-              icon={<Icon name="close" size={10} />}
-              onClick={() => {
-                setDismissedOffer(switchOffer);
-              }}
-            />
-          </span>
         )}
         {/* The controls at the end wrap below the others as one group when the panel is narrow. */}
         <span className="composer-controls-end">

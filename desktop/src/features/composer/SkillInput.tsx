@@ -121,7 +121,7 @@ export interface ProjectionEditor {
 
 /**
  * The skill-aware text input of the composers (`conversations-review.md` §6.1, §7) and of the
- * prompt refiner's instructions in Settings: a plain-text area that grows from two to fifteen lines
+ * prompt refiner's instructions in Settings: a plain-text area that grows from three to fifteen lines
  * and then scrolls, `$` offers the skills of `catalog`, and a selected skill is a compact name that
  * serializes to the core's canonical mention. With `submitsOnReturn`, Enter sends and Shift+Enter
  * adds a line (never while an input method is composing); without it Enter adds a line. Mentions
@@ -221,7 +221,7 @@ export function SkillInput({
       const padding = Number.parseFloat(style.paddingTop) + Number.parseFloat(style.paddingBottom);
       element.style.height = "auto";
       const content = element.scrollHeight - padding;
-      element.style.height = `${String(composerHeight(content, Number.isFinite(lineHeight) ? lineHeight : 17, padding, open))}px`;
+      element.style.height = `${String(composerHeight(content, Number.isFinite(lineHeight) ? lineHeight : 17, padding))}px`;
       // The text area's scroll bar narrows its text, so the highlight layer is narrowed alike.
       element.parentElement?.style.setProperty(
         "--composer-scrollbar",
@@ -234,7 +234,7 @@ export function SkillInput({
     return () => {
       observer.disconnect();
     };
-  }, [projection.text, open]);
+  }, [projection.text]);
 
   useLayoutEffect(() => {
     const element = field.current;
