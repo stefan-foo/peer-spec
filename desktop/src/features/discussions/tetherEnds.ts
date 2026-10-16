@@ -31,6 +31,12 @@ export interface TetherQuote {
   element: HTMLElement;
 }
 
+/** Floating reader controls that must stay clear of the ribbon, clipped by their scroll viewport. */
+export interface TetherOverlay {
+  element: HTMLElement;
+  viewport: HTMLElement;
+}
+
 /** What the tether connects; `active` while the overlay is mounted (the setting is on and the panel is beside the reader). */
 export interface TetherEnds {
   active: boolean;
@@ -50,6 +56,7 @@ const noEnds: TetherEnds = { active: false, pin: null, quote: null };
 class DiscussionTetherState {
   readonly ends = new ValueStore<TetherEnds>(noEnds);
   readonly drawn = new ValueStore<string | null>(null);
+  readonly overlay = new ValueStore<TetherOverlay | null>(null);
 
   activate(): void {
     this.ends.set({ ...noEnds, active: true });
@@ -59,6 +66,16 @@ class DiscussionTetherState {
   deactivate(): void {
     this.ends.set(noEnds);
     this.drawn.set(null);
+    this.overlay.set(null);
+  }
+
+  /** The visible reader owns its floating control layer; inactive tethers retain no DOM references. */
+  setOverlay(overlay: TetherOverlay): void {
+    if (this.ends.get().active) this.overlay.set(overlay);
+  }
+
+  clearOverlay(element: HTMLElement): void {
+    if (this.overlay.get()?.element === element) this.overlay.set(null);
   }
 
   setPin(pin: TetherPin): void {
