@@ -9,7 +9,7 @@ const options: ReadonlyArray<PopUpOption<DiscussionVisibility>> = [
 ];
 
 /**
- * "Visible to: Everyone / Only me" of a new discussion (SPEC-018 REQ-116.1). The composer shows it
+ * The chat visibility choice of a new discussion (SPEC-018 REQ-116.1). The composer shows it
  * only where the core offers the choice (`offers_visibility_choice`: an unposted discussion of a
  * specification that is shared now or joined); the draft holds the choice and the core applies it.
  */
@@ -23,12 +23,9 @@ export function VisibilityChoice({
   onChange: (visibility: DiscussionVisibility) => void;
 }): ReactElement {
   return (
-    <span className="composer-visibility">
-      <span className="composer-visibility-caption" aria-hidden="true">
-        Visible to
-      </span>
+    <span className="composer-visibility" title="Chat visibility">
       <PopUpButton<DiscussionVisibility>
-        label="Visible to"
+        label="Chat visibility"
         size="small"
         options={options}
         value={value}
