@@ -153,6 +153,12 @@ const UPGRADES: &[Upgrade] = &[
         apply: upgrade_to_33,
         rebuilds_tables: true,
     },
+    // The run failures the person dismissed, so they no longer need the person; a new table
+    // only. A schema 33 build refuses the upgraded store.
+    Upgrade {
+        apply: crate::agent::upgrade_to_34,
+        rebuilds_tables: false,
+    },
 ];
 /// The schema this build writes. A store above it is refused as newer, unmodified.
 pub(crate) const SCHEMA_VERSION: i64 = BASELINE_VERSION + UPGRADES.len() as i64;

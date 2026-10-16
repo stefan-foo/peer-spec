@@ -1105,6 +1105,11 @@ export type ConversationSnapshot = {
 	/**  The conversation's newest personal run of any status, with the same filtering. */
 	latest_run_id: string | null,
 	/**
+	 *  The person dismissed the failure of the run `latest_run_id` names
+	 *  (`Workbench::dismiss_run_failure`); false without one or while it was not dismissed.
+	 */
+	latest_run_failure_dismissed: boolean,
+	/**
 	 *  Present when the discussion's agent context runs under an older containment policy than
 	 *  a new context would (D20, SCN-258); starting a new agent context applies the newer one.
 	 */
@@ -1246,7 +1251,8 @@ export type DiscussionAttention =
 "Review" | 
 /**
  *  The discussion's newest own run failed, or its owner stopped before a confirmed outcome
- *  (`AgentRunStatus::ended_without_result`). A run the person stopped is not reported.
+ *  (`AgentRunStatus::ended_without_result`). A run the person stopped is not reported, nor
+ *  one whose failure the person dismissed (`Workbench::dismiss_run_failure`).
  */
 "RunFailed" | 
 /**
@@ -1313,9 +1319,10 @@ export type DiscussionGroup =
 /**
  *  The one definition of "needs you" (REQ-091.1): the discussion waits for the person's
  *  answer or decision. A question of a turn in progress waits for an answer, the newest own
- *  run failed or stopped without a confirmed outcome, or the specification's paused queue is
- *  held by one of its requests (`NEEDS_YOU`). A suggestion waiting for review is not
- *  "needs you"; it is [`DiscussionGroup::ReadyForReview`].
+ *  run failed or stopped without a confirmed outcome (and its failure was not dismissed), or
+ *  the specification's paused queue is held by one of its requests (`NEEDS_YOU`). A
+ *  suggestion waiting for review is not "needs you"; it is
+ *  [`DiscussionGroup::ReadyForReview`].
  */
 "NeedsInput" | 
 /**  A suggestion waits for review and nothing in [`DiscussionGroup::NeedsInput`] applies. */

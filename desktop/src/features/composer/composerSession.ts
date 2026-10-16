@@ -1,5 +1,6 @@
 import { type Addressed, addressEdit } from "./agentAddressing";
 import type {
+  AgentAction,
   AgentActionIntent,
   AgentChoice,
   AgentRun,
@@ -80,6 +81,10 @@ export interface ComposerApi extends SubmissionApi {
   ) => Promise<AgentRun>;
   /** The run with this identity, or `null`; an error is not absence. */
   findAgentRun: (runId: string) => Promise<AgentRun | null>;
+  /** The action a run was admitted for: what Retry on a failed run runs again. */
+  agentAction: (runId: string) => Promise<AgentAction>;
+  /** `dismiss_run_failure`: the discussion no longer needs the person for the failed run. */
+  dismissRunFailure: (runId: string) => Promise<unknown>;
   stopAgent: (runId: string) => Promise<unknown>;
   locateSkillMentions: (body: string) => Promise<LocatedSkillMention[]>;
   locatePeerTokens: (body: string) => Promise<LocatedPeerToken[]>;
@@ -180,6 +185,12 @@ export interface ComposerSnapshot {
   activeRunId: string | null;
   /** The discussion’s own newest run of any status, which the run area shows. */
   latestRunId: string | null;
+  /** The person dismissed the failure of the newest run, so its notice is not shown. */
+  latestRunFailureDismissed: boolean;
+  /** Retry or Dismiss of the failed run is in flight. */
+  runFailureBusy: boolean;
+  /** Why the last Retry or Dismiss of the failed run did not take effect. */
+  runFailureActionFailure: string | null;
   /** The discussion revision the state was read at; the displayed version an explicit action captures. */
   messageVersion: number | null;
   /** The newest posted comment of a person, the target of Continue conversation. */
@@ -290,6 +301,9 @@ export class ComposerSession {
       stateFailure: null,
       activeRunId: null,
       latestRunId: null,
+      latestRunFailureDismissed: false,
+      runFailureBusy: false,
+      runFailureActionFailure: null,
       messageVersion: null,
       latestHuman: null,
       pendingAction: null,
@@ -633,6 +647,9 @@ export class ComposerSession {
         agents: state.agents,
         activeRunId: discussion?.active_run_id ?? null,
         latestRunId: discussion?.latest_run_id ?? null,
+        latestRunFailureDismissed: discussion?.latest_run_failure_dismissed ?? false,
+        // Why Retry or Dismiss failed belongs to the run it was for.
+        ...(discussion?.latest_run_id === this.current.latestRunId ? {} : { runFailureActionFailure: null }),
         messageVersion: discussion?.conversation.message_version ?? null,
         latestHuman,
       });
@@ -954,6 +971,59 @@ export class ComposerSession {
       },
     });
     void this.admitPendingAction();
+  }
+
+  /**
+   * Retry on the discussion's own failed run: the action that run was admitted for (its comment and
+   * intent) runs again under a new run identity, as Continue conversation does, without posting
+   * another message. The new run supersedes the failure. A queued request is retried by its receipt.
+   */
+  async retryFailedRun(runId: string): Promise<void> {
+    const conversationId = this.current.draft.conversation_id;
+    if (conversationId === null || this.current.pendingAction !== null || this.current.runFailureBusy) return;
+    this.patch({ runFailureBusy: true, runFailureActionFailure: null });
+    let action: AgentAction;
+    try {
+      action = await this.deps.api.agentAction(runId);
+    } catch (error: unknown) {
+      this.patch({ runFailureActionFailure: `The run could not be retried: ${describeFailure(error)}` });
+      return;
+    } finally {
+      this.patch({ runFailureBusy: false });
+    }
+    // Read again: the discussion may have moved on while the action was read.
+    const { messageVersion, pendingAction } = this.getSnapshot();
+    if (messageVersion === null || pendingAction !== null) return;
+    this.enteredCoreAdmission = false;
+    this.patch({
+      pendingAction: {
+        runId: this.deps.newId(),
+        conversationId,
+        expectedMessageVersion: messageVersion,
+        triggerMessageId: action.trigger_message_id,
+        intent: action.intent,
+        admitting: false,
+        mayRetire: false,
+        notice: null,
+      },
+    });
+    await this.admitPendingAction();
+  }
+
+  /** Dismiss on the discussion's own failed run: it no longer needs the person; the run stays in the history. */
+  async dismissRunFailure(runId: string): Promise<void> {
+    if (this.current.runFailureBusy) return;
+    this.patch({ runFailureBusy: true, runFailureActionFailure: null });
+    try {
+      await this.deps.api.dismissRunFailure(runId);
+      this.requestState();
+    } catch (error: unknown) {
+      this.patch({
+        runFailureActionFailure: `The failure could not be dismissed: ${describeFailure(error)}`,
+      });
+    } finally {
+      this.patch({ runFailureBusy: false });
+    }
   }
 
   /** Retries only the retained action identity; it can neither post another comment nor capture a newer one. */

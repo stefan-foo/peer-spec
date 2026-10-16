@@ -196,6 +196,7 @@
     "allow-conversation-work-steps",
     "allow-find-agent-run",
     "allow-stop-agent",
+    "allow-dismiss-run-failure",
     "allow-agent-action",
     "allow-agent-run-proposal",
     "allow-agent-run-containment",

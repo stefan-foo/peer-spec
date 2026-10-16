@@ -39,9 +39,10 @@ use crate::discussions::DiscussionAttachment;
 pub enum DiscussionGroup {
     /// The one definition of "needs you" (REQ-091.1): the discussion waits for the person's
     /// answer or decision. A question of a turn in progress waits for an answer, the newest own
-    /// run failed or stopped without a confirmed outcome, or the specification's paused queue is
-    /// held by one of its requests (`NEEDS_YOU`). A suggestion waiting for review is not
-    /// "needs you"; it is [`DiscussionGroup::ReadyForReview`].
+    /// run failed or stopped without a confirmed outcome (and its failure was not dismissed), or
+    /// the specification's paused queue is held by one of its requests (`NEEDS_YOU`). A
+    /// suggestion waiting for review is not "needs you"; it is
+    /// [`DiscussionGroup::ReadyForReview`].
     NeedsInput,
     /// A suggestion waits for review and nothing in [`DiscussionGroup::NeedsInput`] applies.
     ReadyForReview,
@@ -121,7 +122,8 @@ pub enum DiscussionAttention {
     /// A suggestion waits for review: pending or conflicted, and not revised by a later version.
     Review,
     /// The discussion's newest own run failed, or its owner stopped before a confirmed outcome
-    /// (`AgentRunStatus::ended_without_result`). A run the person stopped is not reported.
+    /// (`AgentRunStatus::ended_without_result`). A run the person stopped is not reported, nor
+    /// one whose failure the person dismissed (`Workbench::dismiss_run_failure`).
     RunFailed,
     /// The specification's ordered queue is paused and one of this discussion's requests holds
     /// it (failed, rejected, needs clarification, recovery or resubmission). A pause the person
@@ -154,8 +156,7 @@ impl rusqlite::types::FromSql for DiscussionAttention {
 /// Each condition comes from the module owning that state; attention and group only order them.
 static STATE_RULES: std::sync::LazyLock<[String; 5]> = std::sync::LazyLock::new(|| {
     use crate::agent::{
-        ACTIVE_RUN, AWAITING_ANSWER, ENDED_WITHOUT_RESULT, WAITING_FOLLOW_UP,
-        latest_personal_run_status,
+        ACTIVE_RUN, AWAITING_ANSWER, WAITING_FOLLOW_UP, latest_personal_run_failed,
         scheduling::{HOLDS_PAUSED_QUEUE, WORKING_JOB},
     };
     use crate::review::presentation::CURRENT_OUTSTANDING_PROPOSAL;
@@ -163,7 +164,7 @@ static STATE_RULES: std::sync::LazyLock<[String; 5]> = std::sync::LazyLock::new(
         format!("EXISTS(SELECT 1 FROM agent_runs r JOIN agent_question_drafts d ON d.run_id=r.id
                  WHERE r.conversation_id=c.id AND {ACTIVE_RUN} AND {AWAITING_ANSWER})"),
         format!("(EXISTS(SELECT 1 FROM proposals p WHERE p.conversation_id=c.id AND {CURRENT_OUTSTANDING_PROPOSAL}) OR {})", crate::review::creation::PENDING_CREATION_PROPOSAL),
-        format!("{} IN {ENDED_WITHOUT_RESULT}", latest_personal_run_status()),
+        latest_personal_run_failed(),
         format!("EXISTS(SELECT 1 FROM editing_jobs j JOIN editing_specs e ON e.specification_id=j.specification_id
                  WHERE j.specification_id=c.specification_id AND j.conversation_id=c.id AND {HOLDS_PAUSED_QUEUE})"),
         format!("(EXISTS(SELECT 1 FROM agent_runs r WHERE r.conversation_id=c.id AND {ACTIVE_RUN})

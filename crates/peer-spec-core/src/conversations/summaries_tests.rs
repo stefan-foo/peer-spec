@@ -151,6 +151,64 @@ fn attention_reports_the_most_urgent_need_and_only_needs_the_person_must_act_on(
 }
 
 #[test]
+fn a_dismissed_failure_no_longer_needs_the_person_and_keeps_the_run() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let group =
+        |app: &Workbench| row(app, &fixture.specification_id, &fixture.conversation_id).group;
+    // A completed run cannot be dismissed, nor an unknown one.
+    assert!(matches!(
+        app.dismiss_run_failure(&fixture.run_id),
+        Err(WorkbenchError::Conflict(_))
+    ));
+    assert!(matches!(
+        app.dismiss_run_failure(&id()),
+        Err(WorkbenchError::NotFound(_))
+    ));
+
+    let first = fixture.run_id.clone();
+    set_run_status(&app, &first, "Failed");
+    assert_eq!(
+        attention(&app, &fixture),
+        Some(DiscussionAttention::RunFailed)
+    );
+    assert_eq!(group(&app), Some(DiscussionGroup::NeedsInput));
+    let run_before = serde_json::to_value(app.agent_run(&first).unwrap()).unwrap();
+    let sequence = app.latest_change_sequence();
+
+    app.dismiss_run_failure(&first).unwrap();
+    assert_eq!(attention(&app, &fixture), None);
+    assert_ne!(group(&app), Some(DiscussionGroup::NeedsInput));
+    assert!(
+        app.conversation_snapshot(&fixture.conversation_id)
+            .unwrap()
+            .latest_run_failure_dismissed
+    );
+    // The run and its evidence are unchanged; every window hears of the discussion.
+    assert_eq!(
+        serde_json::to_value(app.agent_run(&first).unwrap()).unwrap(),
+        run_before
+    );
+    assert!(app.latest_change_sequence() > sequence);
+    // Dismissing again changes and announces nothing.
+    let sequence = app.latest_change_sequence();
+    app.dismiss_run_failure(&first).unwrap();
+    assert_eq!(app.latest_change_sequence(), sequence);
+
+    // A newer failed run needs the person again: the older dismissal does not cover it.
+    add_run(&app, &fixture, &fixture.conversation_id, "Failed");
+    assert_eq!(
+        attention(&app, &fixture),
+        Some(DiscussionAttention::RunFailed)
+    );
+    assert!(
+        !app.conversation_snapshot(&fixture.conversation_id)
+            .unwrap()
+            .latest_run_failure_dismissed
+    );
+}
+
+#[test]
 fn needs_attention_pages_only_discussions_that_need_the_person_in_activity_order() {
     let fixture = ProposalFixture::new();
     let app = fixture.app();

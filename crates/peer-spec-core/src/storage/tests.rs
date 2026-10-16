@@ -724,6 +724,7 @@ fn schema_14_store_upgrades_owner_columns_preserving_rows_ordinals_and_triggers(
             "agent_request_auto_start_failure_message_deleted",
             "sqlite_autoindex_held_proposals_1",
             "messages_replies_to",
+            "sqlite_autoindex_agent_run_dismissals_1",
         ]
         .map(str::to_owned),
     );
@@ -2519,6 +2520,26 @@ fn schema_33_upgrade_records_no_held_change_and_no_reply() {
     assert_eq!(held_instructions, 0);
     drop(store);
     assert_eq!(inspect_for(&scratch.0, 32).unwrap(), StoreGeneration::Newer);
+}
+
+/// Schema 34 adds the dismissed run failures, a new, empty table: every existing row is kept and a
+/// schema 33 build refuses the upgraded store.
+#[test]
+fn schema_34_upgrade_keeps_rows_and_dismisses_no_failure() {
+    let scratch = Scratch::new("run-dismissals-upgrade");
+    populated_schema_31(&scratch);
+    let owned = owned_rows(&database(&scratch.0));
+    let store = scratch.open().unwrap();
+    let db = &store.connection;
+    assert_eq!(owned_rows(db), owned);
+    let dismissed: i64 = db
+        .query_row("SELECT COUNT(*) FROM agent_run_dismissals", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(dismissed, 0);
+    drop(store);
+    assert_eq!(inspect_for(&scratch.0, 33).unwrap(), StoreGeneration::Newer);
 }
 
 #[test]
