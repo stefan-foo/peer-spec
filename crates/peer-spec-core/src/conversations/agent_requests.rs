@@ -431,15 +431,17 @@ pub(crate) fn record_outcome(
 
 /// Marks the request `message_id` whose approved run did not finish, inside the caller's
 /// transaction: only an approved request of another person's message becomes unfinished, so any
-/// other message or outcome is left alone. Returns whether it changed (and then advanced the
-/// discussion's version).
+/// other message or outcome is left alone, and so is a request an agent answer already replies to
+/// (a run that failed while applying its change still answered). Returns whether it changed (and
+/// then advanced the discussion's version).
 pub(crate) fn record_unfinished(
     connection: &Connection,
     message_id: &str,
 ) -> Result<bool, WorkbenchError> {
     let changed = connection.execute(
         "UPDATE message_agent_outcomes SET outcome='unfinished'
-         WHERE message_id=?1 AND agent_owner='self' AND outcome='approved'",
+         WHERE message_id=?1 AND agent_owner='self' AND outcome='approved'
+           AND NOT EXISTS(SELECT 1 FROM messages answer WHERE answer.replies_to=?1)",
         [message_id],
     )?;
     if changed == 1 {
