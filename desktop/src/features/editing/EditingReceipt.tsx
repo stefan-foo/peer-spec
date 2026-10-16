@@ -3,42 +3,42 @@ import type { ReactElement } from "react";
 import { Button } from "../../components";
 import type { EditingJob } from "../../generated/bindings";
 import { useActivityPresenter } from "./ActivityPresenter";
-import { jobStateLabel, pauseAffects, pendingJobsOf, receiptJobOf } from "./editingModel";
+import { jobStateLabel, pauseAffects, pendingJobsOf } from "./editingModel";
 import { PendingRequests } from "./PendingRequests";
 import { EditingPausedNotice } from "./QueuePausedNotice";
-import { useSpecificationEditing } from "./useEditing";
+import type { EditingState } from "./useEditing";
 
 import "./activity.css";
 
 /**
  * What a discussion's composer shows about its agent requests (`agent.md` §2.7, decision 5): its
  * waiting requests as pending items with Edit and Remove; the paused-queue indicator while the
- * pause affects this discussion (decision 3); and a status line for its newest request that no
- * longer waits ("Running", "Failed", …; none for a request that changed nothing) with **Retry** when the core allows it and **Show
- * activity**, which opens the Activity popover on the request. A window without an Activity
- * popover (a detached discussion) offers no Show activity or Show request. The status line is a
- * polite status, so a change is announced.
+ * pause affects this discussion (decision 3); and actionable states of its newest request with
+ * **Retry** when the core allows it. Running and Applied are already represented in the transcript
+ * and change cards. The composer's run controls own Show activity; a detached discussion has no
+ * Activity popover. The status line is a polite status, so a change is announced.
  */
 export function EditingReceipt({
-  specificationId,
+  editing,
+  job,
   conversationId,
   onEditQueued,
 }: {
-  specificationId: string;
+  editing: EditingState;
+  /** The newest visible receipt, selected by the composer for its status and activity action. */
+  job: EditingJob | null;
   conversationId: string | null;
   /** Puts a withdrawn request's text back into this composer (Edit on a pending item). */
   onEditQueued?: (instruction: string) => void;
 }): ReactElement | null {
-  const editing = useSpecificationEditing(specificationId);
   const presenter = useActivityPresenter();
   const { activity, actions, busy } = editing;
   if (activity === null || actions === null) return null;
   const pending = pendingJobsOf(activity, conversationId);
-  const newest = receiptJobOf(activity, conversationId);
-  // A request that changed nothing has nothing to report or retry.
-  const job = newest?.state === "NoChanges" && !newest.can_retry ? null : newest;
   const paused = pauseAffects(activity, conversationId);
-  if (pending.length === 0 && job === null && !paused) return null;
+  const showStatus = job !== null && job.state !== "Running" && job.state !== "Applied";
+  const retry = job !== null && job.can_retry && !paused;
+  if (pending.length === 0 && !showStatus && !retry && !paused) return null;
 
   const edit = (queued: EditingJob): void => {
     void actions.remove(queued).then((took) => {
@@ -68,12 +68,14 @@ export function EditingReceipt({
         }}
         {...(onEditQueued === undefined ? {} : { onEdit: edit })}
       />
-      {job !== null && (
+      {job !== null && (showStatus || retry) && (
         <div className="editing-receipt" role="group" aria-label="Request status">
-          <span className="editing-receipt-text" role="status">
-            {jobStateLabel(job.state)}
-          </span>
-          {job.can_retry && !paused && (
+          {showStatus && (
+            <span className="editing-receipt-text" role="status">
+              {jobStateLabel(job.state)}
+            </span>
+          )}
+          {retry && (
             <Button
               size="small"
               variant="borderless"
@@ -84,17 +86,6 @@ export function EditingReceipt({
               }}
             >
               Retry
-            </Button>
-          )}
-          {presenter !== null && (
-            <Button
-              size="small"
-              variant="borderless"
-              onClick={() => {
-                presenter.show(job.job_id);
-              }}
-            >
-              Show activity
             </Button>
           )}
         </div>

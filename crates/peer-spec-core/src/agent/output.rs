@@ -645,7 +645,7 @@ pub(super) fn commit(
                 Ok(crate::review::AutoAcceptOutcome::Decided(
                     crate::review::AutomaticApplication::AlreadySatisfied,
                 )) => receipt = Some((proposal_id, true)),
-                // A large, deleting or design-document change (SPEC-020 D9): the run completed and
+                // A large or deleting change: the run completed and
                 // its proposal stays pending, with no integration receipt.
                 Ok(crate::review::AutoAcceptOutcome::Held(_)) => {}
                 // An expected user edit: the run completed and its proposal waits for review
@@ -891,6 +891,128 @@ mod tests {
             std::fs::read_to_string(fixture.root.join("spec/rules.yaml")).unwrap(),
             "enabled: false
 "
+        );
+    }
+
+    const ORIGINAL_DESIGN: &str = "# Design\nUse the current behavior.\n";
+    const REVISED_DESIGN: &str = "# Design\nUse the agreed behavior.\n";
+
+    fn design_run(
+        fixture: &ProposalFixture,
+        app: &Workbench,
+        enabled: bool,
+    ) -> (AgentRun, std::path::PathBuf) {
+        std::fs::write(fixture.root.join("spec/design.md"), ORIGINAL_DESIGN).unwrap();
+        let run = automatic_run(fixture, app, enabled);
+        let workspace = crate::agent::workspace::prepare_held_for_test(&app.core, &run);
+        std::fs::write(workspace.join("design.md"), REVISED_DESIGN).unwrap();
+        (run, workspace)
+    }
+
+    #[test]
+    fn auto_accept_applies_modified_and_added_design_documents() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let (run, workspace) = design_run(&fixture, &app, true);
+        std::fs::create_dir(workspace.join("design")).unwrap();
+        std::fs::write(workspace.join("design/overview.md"), "# Overview\n").unwrap();
+
+        commit(&app.core, &run, &proposed()).unwrap();
+
+        let proposal = app.agent_run_proposal(&run.run_id).unwrap().unwrap();
+        assert_eq!(proposal.status, crate::review::ProposalStatus::Accepted);
+        assert_eq!(
+            app.proposal_presentation(&proposal.proposal_id)
+                .unwrap()
+                .held,
+            None
+        );
+        assert_eq!(
+            std::fs::read_to_string(fixture.root.join("spec/design.md")).unwrap(),
+            REVISED_DESIGN
+        );
+        assert_eq!(
+            std::fs::read_to_string(fixture.root.join("spec/design/overview.md")).unwrap(),
+            "# Overview\n"
+        );
+        assert_eq!(
+            app.agent_run(&run.run_id).unwrap().status,
+            AgentRunStatus::Completed
+        );
+    }
+
+    #[test]
+    fn auto_accept_still_holds_deleted_design_documents() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let (run, workspace) = design_run(&fixture, &app, true);
+        std::fs::remove_file(workspace.join("design.md")).unwrap();
+
+        commit(&app.core, &run, &proposed()).unwrap();
+
+        assert_eq!(
+            held(&app, &run),
+            Some(crate::review::HeldReason::DeletesFile)
+        );
+        assert_eq!(
+            std::fs::read_to_string(fixture.root.join("spec/design.md")).unwrap(),
+            ORIGINAL_DESIGN
+        );
+    }
+
+    #[test]
+    fn auto_accept_preserves_concurrent_design_edits_for_review() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let (run, _) = design_run(&fixture, &app, true);
+        let human_source = "# Design\nKeep the human's newer decision.\n";
+        std::fs::write(fixture.root.join("spec/design.md"), human_source).unwrap();
+
+        commit(&app.core, &run, &proposed()).unwrap();
+
+        assert_eq!(
+            app.agent_run_proposal(&run.run_id).unwrap().unwrap().status,
+            crate::review::ProposalStatus::Conflicted
+        );
+        assert_eq!(
+            std::fs::read_to_string(fixture.root.join("spec/design.md")).unwrap(),
+            human_source
+        );
+        let completed = app.agent_run(&run.run_id).unwrap();
+        assert_eq!(completed.status, AgentRunStatus::Completed);
+        assert!(completed.error.is_none());
+    }
+
+    #[test]
+    fn retained_design_holds_stay_readable_and_pending_after_restart() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let (run, _) = design_run(&fixture, &app, false);
+        commit(&app.core, &run, &proposed()).unwrap();
+        let proposal = app.agent_run_proposal(&run.run_id).unwrap().unwrap();
+        // Reproduce the held record written by an earlier build without rerunning its policy.
+        fixture
+            .database()
+            .execute(
+                "INSERT INTO held_proposals(proposal_id,reason) VALUES(?1,'DesignDocument')",
+                [&proposal.proposal_id],
+            )
+            .unwrap();
+        app.save_agent_edit_preferences(crate::preferences::AgentEditPreferences {
+            automatically_apply: true,
+        })
+        .unwrap();
+        drop(app);
+
+        let app = fixture.app();
+
+        assert_eq!(
+            held(&app, &run),
+            Some(crate::review::HeldReason::DesignDocument)
+        );
+        assert_eq!(
+            std::fs::read_to_string(fixture.root.join("spec/design.md")).unwrap(),
+            ORIGINAL_DESIGN
         );
     }
 
