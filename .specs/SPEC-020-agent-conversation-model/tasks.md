@@ -69,6 +69,17 @@ Evidence for each task goes in `evidence/`. Do not edit frozen specifications. D
   typecheck, lint, vitest discussions/composer/collaboration/review (365). Known gap: a requester is not told when an
   approved run fails (card stays on "Cooking…"). Not run: Tauri build, e2e, macOS.
 
+- **T7 — done 2026-10-16.** Docs: `docs/features/discussions.md`, `agent-and-proposals.md`, `collaboration.md`,
+  `reader.md`, `settings-and-storage.md`. New e2e scenarios `composer-recipient` (SCN-392, single-app SCN-393),
+  `composer-play` (SCN-396), `change-card-folding` and `change-card-held` (SCN-397), `agent-instructions`; 18 existing
+  scenarios moved to the To chip, request card and change card. All 23 passed on Windows (two-app ones included)
+  after `pwsh scripts/run-desktop.ps1 -BuildOnly -SkipFrontend`: `node scripts/e2e/run.mjs <scenario>`. Fixed on the
+  way: applied cards did not fold (decided presentations not re-read), key hint said Ctrl+Alt+1; approved requests
+  whose run fails become `Unfinished` ("Didn't finish") for the requester (schema 33 step rebuilds
+  `message_agent_outcomes`; unit tests only). Not covered on screen: D10 notice on open, "Didn't finish", SCN-394 and
+  SCN-395 (T6 not authorized); SCN-392 uses scripted fake providers, so the agent's own answer-or-change choice is
+  covered by the T2 replay only. macOS not run.
+
 ## Verify before editing — answers
 
 | # | Answer |

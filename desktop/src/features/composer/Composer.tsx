@@ -64,8 +64,11 @@ import { useTypingReport } from "./useTypingReport";
 
 /** The steering shortcut as this platform spells it. */
 const steerShortcut = shortcutLabel({ key: "enter" }, currentPlatform);
-/** The To chip's Chat and your agent switch as this platform spells it. */
-const toggleShortcut = shortcutLabel({ key: "1", alt: true }, currentPlatform);
+/**
+ * The To chip's Chat and your agent switch as this platform spells it: Alt+1 alone (the handler
+ * refuses Ctrl and Command), so not `shortcutLabel`, which adds the platform's primary modifier.
+ */
+const toggleShortcut = currentPlatform === "macos" ? "⌥1" : "Alt+1";
 
 import "./composer.css";
 

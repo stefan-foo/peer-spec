@@ -10,8 +10,10 @@
 //!   request without an outcome is pending: it counts as "needs you" ([`PENDING_FOR_OWN_AGENT`])
 //!   until the owner approves or declines it.
 //! - **Outcomes** (`message_agent_outcomes`, schema 31) record, per message, an owner's
-//!   approval, decline or steer ([`record_outcome`]). They are shared through the host's
-//!   non-durable `AgentNotes` (`collaboration::share`), so every device keeps the same outcome.
+//!   approval, decline or steer ([`record_outcome`]); an approved request whose run failed or was
+//!   stopped becomes unfinished ([`record_unfinished`], schema 33). They are shared through the
+//!   host's non-durable `AgentNotes` (`collaboration::share`), so every device keeps the same
+//!   outcome.
 //! - **Policy**: "Let others talk to my agent" is one setting of this device
 //!   (`agent_talk_settings`, never absent after the upgrade) and an optional override per remote
 //!   person (`people.agent_talk`), which applies in every specification. There is no
@@ -73,6 +75,29 @@ pub(crate) fn upgrade_to_32(connection: &Connection) -> Result<(), WorkbenchErro
     Ok(())
 }
 
+/// Schema 32 → 33 (SPEC-020 D6): an owner's outcome may also be `unfinished`. The outcome check
+/// cannot be altered in place, so `message_agent_outcomes` is rebuilt with every row kept; its
+/// trigger on `messages` is dropped and recreated around the rebuild. Part of the same schema
+/// step as `review::upgrade_to_33`; a schema 32 build refuses the upgraded store as newer.
+pub(crate) fn upgrade_to_33(connection: &Connection) -> Result<(), WorkbenchError> {
+    connection.execute_batch(
+        "DROP TRIGGER message_agent_outcome_message_deleted;
+         CREATE TABLE message_agent_outcomes_rebuilt (
+            message_id TEXT PRIMARY KEY REFERENCES messages(id),
+            agent_owner TEXT NOT NULL REFERENCES people(id),
+            outcome TEXT NOT NULL CHECK(outcome IN ('approved','declined','steered','unfinished'))
+         );
+         INSERT INTO message_agent_outcomes_rebuilt(message_id,agent_owner,outcome)
+             SELECT message_id,agent_owner,outcome FROM message_agent_outcomes;
+         DROP TABLE message_agent_outcomes;
+         ALTER TABLE message_agent_outcomes_rebuilt RENAME TO message_agent_outcomes;
+         CREATE TRIGGER message_agent_outcome_message_deleted BEFORE DELETE ON messages BEGIN
+             DELETE FROM message_agent_outcomes WHERE message_id=OLD.id;
+         END;",
+    )?;
+    Ok(())
+}
+
 /// "Let others talk to my agent": whether another person's request for your agent waits for
 /// your approval or runs on receipt (REQ-115.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -116,6 +141,9 @@ pub enum AgentRequestOutcome {
     Declined,
     /// The owner steered their running turn with this message (REQ-115.7).
     Steered,
+    /// The owner approved the request, but the run it started failed or was stopped, so no
+    /// answer will follow (SPEC-020 D6).
+    Unfinished,
 }
 
 impl AgentRequestOutcome {
@@ -124,6 +152,7 @@ impl AgentRequestOutcome {
             Self::Approved => "approved",
             Self::Declined => "declined",
             Self::Steered => "steered",
+            Self::Unfinished => "unfinished",
         }
     }
 }
@@ -134,6 +163,7 @@ impl rusqlite::types::FromSql for AgentRequestOutcome {
             "approved" => Ok(Self::Approved),
             "declined" => Ok(Self::Declined),
             "steered" => Ok(Self::Steered),
+            "unfinished" => Ok(Self::Unfinished),
             _ => Err(rusqlite::types::FromSqlError::Other(
                 "unknown agent request outcome".into(),
             )),
@@ -148,6 +178,7 @@ impl From<crate::collaboration::share::AgentOutcome> for AgentRequestOutcome {
             AgentOutcome::Approved => Self::Approved,
             AgentOutcome::Declined => Self::Declined,
             AgentOutcome::Steered => Self::Steered,
+            AgentOutcome::Unfinished => Self::Unfinished,
         }
     }
 }
@@ -158,6 +189,7 @@ impl From<AgentRequestOutcome> for crate::collaboration::share::AgentOutcome {
             AgentRequestOutcome::Approved => Self::Approved,
             AgentRequestOutcome::Declined => Self::Declined,
             AgentRequestOutcome::Steered => Self::Steered,
+            AgentRequestOutcome::Unfinished => Self::Unfinished,
         }
     }
 }
@@ -193,6 +225,8 @@ pub enum AgentRequestState {
     Declined,
     /// The owner steered their running turn with this message.
     Steered,
+    /// The owner approved it, but the run failed or was stopped without an answer.
+    Unfinished,
 }
 
 /// A message's request to, or steer of, another person's agent (REQ-115.3, .7).
@@ -221,6 +255,7 @@ pub(super) fn request(
                 AgentRequestOutcome::Approved => AgentRequestState::Approved,
                 AgentRequestOutcome::Declined => AgentRequestState::Declined,
                 AgentRequestOutcome::Steered => AgentRequestState::Steered,
+                AgentRequestOutcome::Unfinished => AgentRequestState::Unfinished,
             },
         }));
     }
@@ -320,9 +355,40 @@ pub(crate) fn record_outcome(
     Ok(changed == 1)
 }
 
+/// Marks the request `message_id` whose approved run did not finish, inside the caller's
+/// transaction: only an approved request of another person's message becomes unfinished, so any
+/// other message or outcome is left alone. Returns whether it changed (and then advanced the
+/// discussion's version).
+pub(crate) fn record_unfinished(
+    connection: &Connection,
+    message_id: &str,
+) -> Result<bool, WorkbenchError> {
+    let changed = connection.execute(
+        "UPDATE message_agent_outcomes SET outcome='unfinished'
+         WHERE message_id=?1 AND agent_owner='self' AND outcome='approved'",
+        [message_id],
+    )?;
+    if changed == 1 {
+        touch_conversation(connection, message_id)?;
+    }
+    Ok(changed == 1)
+}
+
+/// Whether the request `message_id` is recorded as unfinished.
+pub(crate) fn is_unfinished(
+    connection: &Connection,
+    message_id: &str,
+) -> Result<bool, WorkbenchError> {
+    Ok(connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM message_agent_outcomes WHERE message_id=?1 AND outcome='unfinished')",
+        [message_id],
+        |row| row.get(0),
+    )?)
+}
+
 /// Whether `owner` may record `outcome` of `message_id` (a host checking a member's report): the
-/// message is a human message by someone else without another owner's outcome, and an approval
-/// or decline answers a request for `owner`'s own agent. A steer may carry any such message.
+/// message is a human message by someone else without another owner's outcome, and an approval,
+/// decline or unfinished run answers a request for `owner`'s own agent. A steer may carry any such message.
 pub(crate) fn may_record_outcome(
     connection: &Connection,
     message_id: &str,
@@ -354,7 +420,9 @@ pub(crate) fn may_record_outcome(
         && person != owner
         && open
         && match outcome {
-            AgentRequestOutcome::Approved | AgentRequestOutcome::Declined => {
+            AgentRequestOutcome::Approved
+            | AgentRequestOutcome::Declined
+            | AgentRequestOutcome::Unfinished => {
                 addressed.as_deref() == Some(owner)
             }
             AgentRequestOutcome::Steered => true,

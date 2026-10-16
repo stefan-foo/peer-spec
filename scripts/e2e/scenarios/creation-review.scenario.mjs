@@ -73,8 +73,17 @@ async function typeFolder(window, folder) {
 
 /** Opens the review from the thread's card and waits for the proposed files and the plan. */
 async function openReview(window) {
-  await window.click(`${THREAD} ${CARD}[data-status="Pending"] button`);
-  await window.waitForSelector(DIALOG);
+  // The transcript frame may still be resizing (the work steps were just toggled), which moves the card
+  // after the click's stillness check; the click is repeated until the dialog opens.
+  for (let attempt = 0; ; attempt += 1) {
+    await window.click(`${THREAD} ${CARD}[data-status="Pending"] button`);
+    try {
+      await window.waitForSelector(DIALOG, { timeout: 4_000 });
+      break;
+    } catch (error) {
+      if (attempt >= 3) throw error;
+    }
+  }
   await window.waitUntil("the proposed requirements to render", () =>
     window.evaluateInFrame(`${DIALOG} iframe.content-surface-frame`, `document.body.innerText.includes("Export a review as Markdown.")`),
   );
@@ -84,8 +93,8 @@ async function openReview(window) {
 /** From the project's page, its start composer (everything typed there goes to the agent) posts `request` and starts the turn. */
 async function askForSpecification(window, request, onWorking = null) {
   await window.waitForSelector(`main.home[aria-label=${JSON.stringify(FIXTURE_PROJECT_NAME)}]`);
-  if (await window.evaluate(`document.querySelector(${JSON.stringify(`${START} [aria-label="Agent action"], ${START} .composer-tag`)}) !== null`)) {
-    throw new StepFailure("The project's start composer offers agent tag controls.");
+  if (await window.evaluate(`document.querySelector(${JSON.stringify(`${START} .composer-to-chip`)}) !== null`)) {
+    throw new StepFailure("The project's start composer offers a To chip.");
   }
   await window.click(`${START} textarea`);
   await window.type(request);

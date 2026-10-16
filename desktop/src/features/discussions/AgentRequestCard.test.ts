@@ -94,6 +94,7 @@ describe("the request card (SPEC-020 D6, SCN-394)", () => {
     );
     expect(show([request(self, anna, "Approved")]).view.container.textContent).toBe("Cooking…");
     expect(show([request(self, anna, "Declined")]).view.container.textContent).toBe("Declined");
+    expect(show([request(self, anna, "Unfinished")]).view.container.textContent).toBe("Didn’t finish");
     expect(buttons(show([request(self, anna, "Waiting")]).view.container)).toEqual([]);
   });
 
