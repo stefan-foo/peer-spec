@@ -8,6 +8,7 @@ import {
   messageInstant,
   syncText,
   transcriptMarkup,
+  transcriptWorkUpdates,
   unsentMessages,
 } from "./transcriptMarkup";
 
@@ -412,14 +413,19 @@ describe("markers of messages to an agent (SPEC-018 §4.4)", () => {
     expect(markup).toContain(
       '<header><strong>Agent</strong></header><div class="discussion-message-body"><div class="discussion-work is-running" id="work-run-1"><p class="discussion-work-summary">',
     );
-    expect(markup).toContain(
+    const [update] = transcriptWorkUpdates(new Map(), working);
+    expect(update?.markup).toContain(
       '<span class="discussion-work-toggle"><span class="discussion-work-label">Cooking…</span> ' +
         '<time class="discussion-work-clock" datetime="2026-10-05T10:00:00.000Z" aria-hidden="true"></time></span></p>',
     );
     expect(markup).toContain('<span class="visually-hidden" role="status">The agent is cooking</span>');
     expect(markup).toContain('<div class="discussion-work is-running" id="work-run-1">');
-    expect(markup).toContain("cat a.md");
-    expect(markup).toContain('<p class="discussion-work-interim">I’ll inspect &lt;the file&gt;.</p>');
+    expect(update?.markup).toContain("cat a.md");
+    expect(update?.markup).toContain(
+      '</ol></div><p class="discussion-work-interim">I’ll inspect &lt;the file&gt;.</p>',
+    );
+    expect(markup).not.toContain("cat a.md");
+    expect(markup).not.toContain("discussion-work-interim");
     expect(markup.match(/Cooking…/g)).toHaveLength(1);
     // No step has begun yet: the line has no clock to count from.
     const early = transcriptMarkup([message({})], new Map(), new Map(), false, {
@@ -427,6 +433,19 @@ describe("markers of messages to an agent (SPEC-018 §4.4)", () => {
     });
     expect(early).toContain("Cooking…");
     expect(early).not.toContain("discussion-work-clock");
+    expect(markup).toBe(early);
+    const nextWork = {
+      ...working,
+      work: workLineModel(
+        "Running",
+        [...steps, ...steps.map((step) => ({ ...step, label: "cat b.md" }))],
+        Date.now(),
+        "More progress.",
+      ),
+    };
+    expect(transcriptMarkup([message({})], new Map(), new Map(), false, { working: nextWork })).toBe(markup);
+    expect(transcriptWorkUpdates(new Map(), nextWork)[0]?.markup).toContain("cat b.md");
+    expect(transcriptWorkUpdates(new Map(), nextWork)[0]?.markup).toContain("More progress.");
   });
 
   it("keeps the active answer's model on the right and moves only the settled disclosure there", () => {

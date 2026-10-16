@@ -645,6 +645,10 @@
   // opened stay open across renders of the same document (`preservePosition`, which the host sets for it). The
   // running clock counts from the instant in its `datetime`, so the host does not render again for it.
   const openedWork = new Set();
+  // At most the latest bounded update is retained for each live work element. Closed disclosures
+  // keep their live step DOM untouched until opened; the element's lifetime owns its deferred list.
+  const pendingWorkSteps = new WeakMap();
+  const workStepTags = new Set(["LI", "SPAN", "P", "CODE", "SMALL", "DETAILS", "SUMMARY", "PRE"]);
   let workClockTimer = null;
 
   function workClockText(milliseconds) {
@@ -668,23 +672,197 @@
   }
 
   function showWorkOpen(toggle, work, open) {
+    if (open) applyPendingWorkSteps(work);
     work.classList.toggle("is-expanded", open);
     toggle.setAttribute("aria-expanded", String(open));
+  }
+
+  function workStepIdentity(step) {
+    return `${step.className}\n${step.querySelector(":scope > .work-verb")?.textContent ?? ""}\n${step.querySelector(":scope > code")?.textContent ?? step.querySelector(":scope > p")?.textContent ?? ""}`;
+  }
+
+  function updateWorkText(node, text) {
+    const previous = node.nodeValue ?? "";
+    if (previous === text) return;
+    // Appending a stream chunk keeps a selection in the already displayed text intact.
+    if (text.startsWith(previous)) node.appendData(text.slice(previous.length));
+    else node.nodeValue = text;
+  }
+
+  // Keep matching nodes (including focused summaries and selected, unchanged text) rather than
+  // replacing a step when only a command's output or completion notice changed.
+  function patchWorkNode(current, next) {
+    if (current.nodeType !== next.nodeType || current.nodeName !== next.nodeName) {
+      current.replaceWith(next);
+      return;
+    }
+    if (current.nodeType === Node.TEXT_NODE) {
+      updateWorkText(current, next.nodeValue ?? "");
+      return;
+    }
+    if (!(current instanceof Element) || !(next instanceof Element)) return;
+    for (const attribute of Array.from(current.attributes)) {
+      if (current.tagName === "DETAILS" && attribute.name === "open") continue;
+      if (!next.hasAttribute(attribute.name)) current.removeAttribute(attribute.name);
+    }
+    for (const attribute of Array.from(next.attributes)) {
+      if (current.tagName === "DETAILS" && attribute.name === "open") continue;
+      if (current.getAttribute(attribute.name) !== attribute.value) current.setAttribute(attribute.name, attribute.value);
+    }
+    const children = Array.from(next.childNodes);
+    children.forEach((child, index) => {
+      let existing = current.childNodes[index];
+      // A command's completion <small> appears before its <details>. Inserting or removing
+      // that notice must not replace the open details or its focused summary.
+      if (current.tagName === "LI" && existing && existing.nodeName !== child.nodeName) {
+        const matching = Array.from(current.childNodes).slice(index + 1).find(node => node.nodeName === child.nodeName);
+        if (matching) {
+          while (current.childNodes[index] !== matching) current.childNodes[index].remove();
+        } else current.insertBefore(child, existing);
+        existing = current.childNodes[index];
+      }
+      if (existing) patchWorkNode(existing, child);
+      else current.appendChild(child);
+    });
+    while (current.childNodes.length > children.length) current.lastChild.remove();
+  }
+
+  function applyPendingWorkSteps(work) {
+    const next = pendingWorkSteps.get(work);
+    if (!next) return;
+    pendingWorkSteps.delete(work);
+    const list = work.querySelector(":scope > .discussion-work-steps");
+    if (!list) return;
+    const steps = Array.from(next.children);
+    steps.forEach((step, index) => {
+      const existing = list.children[index];
+      if (!existing) list.appendChild(step);
+      else if (existing.isEqualNode(step)) return;
+      else if (workStepIdentity(existing) === workStepIdentity(step)) patchWorkNode(existing, step);
+      else existing.replaceWith(step);
+    });
+    while (list.children.length > steps.length) list.lastElementChild.remove();
+  }
+
+  function ownRunningWork(work, root, runID) {
+    const body = work?.parentElement;
+    const bubble = body?.parentElement;
+    const message = bubble?.parentElement;
+    return work?.matches("div.discussion-work.is-running") && work.id === `work-${runID}`
+      && body?.matches("div.discussion-message-body") && body.firstElementChild === work
+      && bubble?.matches("div.discussion-bubble")
+      && message?.matches("article.discussion-message.is-agent.is-own")
+      && (message.id === "" || message.id === `message-${runID}`)
+      && message.parentElement?.matches("section.discussion-transcript")
+      && message.parentElement.parentElement === root;
+  }
+
+  function updateWorkClock(work, next) {
+    const clock = next.querySelector(":scope > .discussion-work-summary > .discussion-work-toggle > time.discussion-work-clock");
+    const start = clock?.getAttribute("datetime");
+    if (!start || !Number.isFinite(Date.parse(start))) return;
+    const toggle = work.querySelector(":scope > .discussion-work-summary > .discussion-work-toggle");
+    if (!toggle) return;
+    const existing = toggle.querySelector(":scope > time.discussion-work-clock");
+    if (existing) {
+      if (existing.getAttribute("datetime") !== start) existing.setAttribute("datetime", start);
+    } else {
+      const created = document.createElement("time");
+      created.className = "discussion-work-clock";
+      created.setAttribute("datetime", start);
+      created.setAttribute("aria-hidden", "true");
+      toggle.append(document.createTextNode(" "), created);
+    }
+  }
+
+  // A structural transcript refresh keeps live evidence until the host replays its latest update.
+  // A settled answer has no .is-running wrapper and follows the normal full-render path instead.
+  function carryRunningWork(stage) {
+    stage.querySelectorAll(".discussion-work.is-running[id^='work-']").forEach(work => {
+      const runID = work.id.slice("work-".length);
+      const previous = document.getElementById(work.id);
+      if (!ownRunningWork(work, stage, runID) || !ownRunningWork(previous, documentRoot, runID)) return;
+      const steps = pendingWorkSteps.get(previous) ?? previous.querySelector(":scope > .discussion-work-steps");
+      if (steps) pendingWorkSteps.set(work, steps.cloneNode(true));
+      updateWorkClock(work, previous);
+      const interim = previous.nextElementSibling;
+      if (interim?.matches("p.discussion-work-interim") && !work.nextElementSibling?.matches("p.discussion-work-interim")) work.after(interim.cloneNode(true));
+    });
+  }
+
+  // Only the current own running turn can receive display-only work. Content is sanitized before
+  // any nodes reach the live document; run identity and generation never become CSS selectors.
+  window.peerSpecSetDiscussionWork = function (runID, markup, generationID) {
+    if (typeof runID !== "string" || runID === "" || referenceText.encode(runID).length > limits.maximumIdentifierBytes
+      || typeof markup !== "string" || markup.length > limits.maximumDiscussionWorkMarkupCharacters
+      || typeof generationID !== "string" || generationID !== sourceGeneration) return false;
+    const work = document.getElementById(`work-${runID}`);
+    if (!ownRunningWork(work, documentRoot, runID)) return false;
+    const stage = document.createElement("div");
+    stage.innerHTML = sanitizeDocument(`\n${markup}`);
+    const next = stage.firstElementChild;
+    const interim = next?.nextElementSibling;
+    if (!next?.matches("div.discussion-work.is-running") || next.id !== work.id
+      || !next.querySelector(":scope > .discussion-work-summary > .discussion-work-toggle")
+      || stage.children.length > (interim ? 2 : 1)
+      || (interim && !interim.matches("p.discussion-work-interim"))) return false;
+    const steps = next.querySelector(":scope > ol.discussion-work-steps");
+    if (!steps || Array.from(steps.children).some(step => step.tagName !== "LI")) return false;
+    const clock = next.querySelector(":scope > .discussion-work-summary > .discussion-work-toggle > time.discussion-work-clock");
+    if (clock && !Number.isFinite(Date.parse(clock.getAttribute("datetime") ?? ""))) return false;
+    // Work is display-only text, notices and command disclosures, without links, references,
+    // application-owned identities or executable attributes. Unexpected element kinds fail closed.
+    const elements = Array.from(steps.querySelectorAll("*"));
+    if (elements.some(element => !workStepTags.has(element.tagName))) return false;
+    elements.forEach(element => {
+      for (const attribute of Array.from(element.attributes)) {
+        if (attribute.name !== "class") element.removeAttribute(attribute.name);
+      }
+    });
+    pendingWorkSteps.set(work, steps);
+    updateWorkClock(work, next);
+    const previousInterim = work.nextElementSibling?.matches("p.discussion-work-interim") ? work.nextElementSibling : null;
+    if (interim) {
+      const paragraph = previousInterim ?? document.createElement("p");
+      paragraph.className = "discussion-work-interim";
+      if (paragraph.textContent !== interim.textContent) {
+        if (paragraph.childNodes.length === 1 && paragraph.firstChild.nodeType === Node.TEXT_NODE) updateWorkText(paragraph.firstChild, interim.textContent);
+        else paragraph.textContent = interim.textContent;
+      }
+      if (!previousInterim) work.after(paragraph);
+    } else previousInterim?.remove();
+    const message = work.parentElement.parentElement.parentElement;
+    installWorkToggle(message, work);
+    updateWorkClocks(documentRoot);
+    return true;
+  };
+
+  function installWorkToggle(message, work) {
+    const toggle = work.querySelector(":scope > .discussion-work-summary > .discussion-work-toggle")
+      ?? message.querySelector(":scope > .discussion-bubble > header > .discussion-work-toggle");
+    if (!toggle) return;
+    const steps = pendingWorkSteps.get(work) ?? work.querySelector(":scope > .discussion-work-steps");
+    if (!steps?.querySelector(":scope > li")) {
+      if (work.classList.contains("is-expanded")) applyPendingWorkSteps(work);
+      delete toggle.peerSpecWork;
+      toggle.removeAttribute("role");
+      toggle.removeAttribute("tabindex");
+      toggle.removeAttribute("aria-expanded");
+      work.classList.remove("is-expanded");
+      openedWork.delete(work.id);
+      return;
+    }
+    toggle.peerSpecWork = work;
+    toggle.setAttribute("role", "button");
+    toggle.tabIndex = 0;
+    showWorkOpen(toggle, work, openedWork.has(work.id));
   }
 
   function installWorkToggles(root) {
     root.querySelectorAll(":scope > .discussion-transcript > article.discussion-message").forEach(message => {
       const work = message.querySelector(":scope > .discussion-bubble > .discussion-message-body > .discussion-work");
       if (!work) return;
-      // Before either a reported step or an interim response arrives, there is nothing to open.
-      if (!work.querySelector(":scope > .discussion-work-steps > li, :scope > .discussion-work-interim")) return;
-      const toggle = work.querySelector(":scope > .discussion-work-summary > .discussion-work-toggle")
-        ?? message.querySelector(":scope > .discussion-bubble > header > .discussion-work-toggle");
-      if (!toggle) return;
-      toggle.peerSpecWork = work;
-      toggle.setAttribute("role", "button");
-      toggle.tabIndex = 0;
-      showWorkOpen(toggle, work, openedWork.has(work.id));
+      installWorkToggle(message, work);
     });
     updateWorkClocks(root);
   }
@@ -809,6 +987,7 @@
     if (generation !== renderGeneration) return { generation, superseded: true };
     installCopyControls(stage);
     if (!preservePosition) openedWork.clear();
+    else carryRunningWork(stage);
     installWorkToggles(stage);
     refreshRevealedMessageTime(stage);
     const retainedView = retainsSelection ? captureReadingState() : null;
