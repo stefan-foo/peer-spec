@@ -11,8 +11,6 @@ import {
   alwaysAllowLabel,
   canSteerWith,
   ownerCheckout,
-  placeRequestCards,
-  requestCards,
   steerStatusText,
   steerableMessages,
 } from "./agentRequestModel";
@@ -40,79 +38,19 @@ function message(
     person,
     sync: "Committed",
     addressed: request === null ? null : { action: "ask", agent_owner: request.owner },
-    agent_request: request === null ? null : { agent_owner: request.owner, state: request.state },
+    // The card is the core's; these tests read only the state.
+    agent_request: request === null ? null : { agent_owner: request.owner, state: request.state, card: null },
     replies_to: null,
     recorded_at: "2026-10-15T10:00:00Z",
   };
 }
 
-const kinds = (messages: Message[]) =>
-  requestCards(messages).map(({ message, card }) => [message.id, card.kind]);
-
-describe("the request card under a request to another person's agent (SPEC-020 D6, REQ-130.1)", () => {
-  it("lets the owner decide, and tells everyone else that it requires the owner's approval", () => {
-    // Mina asked this device's agent; Alex (this device) asked Jana's; Jana asked Mina's.
-    const messages = [
-      message(1, mina, { owner: self, state: "Waiting" }),
-      message(2, self, { owner: jana, state: "Waiting" }),
-      message(3, jana, { owner: mina, state: "Waiting" }),
-    ];
-    expect(kinds(messages)).toEqual([
-      ["m1", "decide"],
-      ["m2", "waiting"],
-      ["m3", "waiting"],
-    ]);
-    expect(requestCards(messages)[1]?.card).toEqual({ kind: "waiting", owner: jana });
-  });
-
-  it("shows Cooking until the answer replying to it arrives, and only to the requester's side", () => {
-    const asked = message(2, self, { owner: jana, state: "Approved" });
-    expect(kinds([asked])).toEqual([["m2", "cooking"]]);
-    const answer = { ...message(3, jana, null, true), replies_to: "m2" };
-    expect(kinds([asked, answer])).toEqual([]);
-    // The owner's own agent shows its own Cooking line in the transcript.
-    expect(kinds([message(4, mina, { owner: self, state: "Approved" })])).toEqual([]);
-  });
-
-  it("says that an approved run did not finish to everyone but the owner, who sees the failed run itself", () => {
-    expect(kinds([message(2, self, { owner: jana, state: "Unfinished" })])).toEqual([["m2", "unfinished"]]);
-    expect(kinds([message(2, mina, { owner: jana, state: "Unfinished" })])).toEqual([["m2", "unfinished"]]);
-    expect(kinds([message(2, mina, { owner: self, state: "Unfinished" })])).toEqual([]);
-  });
-
-  it("says Declined to everyone, and has no card for a steer or a plain message", () => {
-    expect(kinds([message(2, self, { owner: jana, state: "Declined" })])).toEqual([["m2", "declined"]]);
-    expect(kinds([message(2, mina, { owner: self, state: "Declined" })])).toEqual([["m2", "declined"]]);
-    expect(kinds([message(2, jana, { owner: self, state: "Steered" }), message(3, jana)])).toEqual([]);
-  });
-
+describe("the split Approve of a request (SPEC-020 D6)", () => {
   it("names what always allowing a person also allows", () => {
     expect(alwaysAllowLabel(jana)).toEqual({
       label: "Always allow Jana",
       description: "Also lets your agent read Jana's messages",
     });
-  });
-
-  it("is placed after its request, next to the suggestions' spans, and outside the transcript beyond its bounds", () => {
-    const cards = requestCards([
-      message(1, mina, { owner: self, state: "Waiting" }),
-      message(2, self, { owner: jana, state: "Waiting" }),
-    ]);
-    const placement = placeRequestCards(cards, new Map([["m2", 7]]), 5, 0);
-    expect(placement.placed.map((entry) => [entry.message.id, entry.spanIndex])).toEqual([
-      ["m1", 8],
-      ["m2", 7],
-    ]);
-    expect(placement.spans).toEqual(
-      new Map([
-        ["m2", 7],
-        ["m1", 8],
-      ]),
-    );
-    expect(placeRequestCards(cards, new Map(), 3, 0).placed.map((entry) => entry.spanIndex)).toEqual([3, 4]);
-    const full = placeRequestCards(cards, new Map(), 0, Number.MAX_SAFE_INTEGER / 4);
-    expect(full.placed).toEqual([]);
-    expect(full.unplaced.map((entry) => entry.message.id)).toEqual(["m1", "m2"]);
   });
 });
 

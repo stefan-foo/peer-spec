@@ -8,7 +8,8 @@
 //!   gathers the facts; this module only words them.
 //! - The effective input of each turn: the stable instructions, the rendered prompt, every context
 //!   entry and the output schema, written next to the run's capture before the turn is sent
-//!   ([`record_effective_input`]) and read back for the run's details ([`AgentRunInput`]).
+//!   ([`record_effective_input`]) and read back for the run's details ([`AgentRunInput`]); the
+//!   text of untrusted entries is read again from the run's `turn-context.json`, not copied.
 //!
 //! Depends on `capture` (the run's files) and `continuity` (the stable text); providers call
 //! [`record_effective_input`] with what they send.
@@ -16,19 +17,19 @@ use super::providers::EditingMeans;
 use super::{AgentActionIntent, capture::Capture, continuity};
 use crate::{Workbench, WorkbenchError};
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 /// The file next to a run's capture that records the effective input of its turn.
 const EFFECTIVE_INPUT_FILE: &str = "effective-input.json";
-/// The format version of [`EFFECTIVE_INPUT_FILE`].
-const EFFECTIVE_INPUT_VERSION: u32 = 1;
 
 const WORKER_REQUEST: &str = "Prepare worker request: write, as answer, a self-contained instruction for a separate editing worker that cannot see this discussion. Include the goal, agreed changes, affected files or passages when known, constraints, acceptance criteria, checks and open questions. Follow later corrections and rejected alternatives; invent nothing. Do not make the changes; the user reviews and submits the instruction. proposal: null.";
 const QUEUED_SESSION: &str = "Address this queued originating session's pending editing requests together, using its captured decisions, corrections, comments and Ask answers as context. Respect later corrections and rejected alternatives. Other conversations and inline source fragments remain supporting data.";
 
 /// Who a turn's triggering message is from and to, and who wrote in the discussion, as the agent
-/// reads them ("Anna", "you", "Anna's agent").
+/// reads them ("Anna", "you", "Anna's agent"). Worded once per turn and kept in its
+/// `turn-context.json`.
+#[derive(Clone, Serialize, Deserialize)]
 pub(super) struct TurnPeople {
     pub from: String,
     pub to: String,
@@ -178,35 +179,86 @@ pub(super) fn repository_instructions_reference(root: &Path, files: &[String]) -
     )
 }
 
-/// The effective input of one turn as written next to its capture.
-#[derive(Serialize, Deserialize)]
-struct EffectiveInput {
-    version: u32,
-    instructions: String,
-    prompt: String,
-    /// Each context entry by name: `{kind, value}`, as sent.
-    context: Map<String, Value>,
-    output_schema: Value,
+/// One part of a turn's input with its size, so a view only formats it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct AgentInputText {
+    pub text: String,
+    /// The text's size in UTF-8 bytes.
+    pub bytes: u64,
+}
+
+impl From<String> for AgentInputText {
+    fn from(text: String) -> Self {
+        Self {
+            bytes: text.len() as u64,
+            text,
+        }
+    }
+}
+
+/// Who supplied a context entry: Peer Spec, or user data the agent must treat as untrusted
+/// (discussion messages, references and source fragments).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum AgentInputEntryKind {
+    Application,
+    Untrusted,
+}
+
+/// One context entry of a turn.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct AgentInputEntry {
+    /// The entry's name as the provider receives it, such as `peerspec_action`.
+    pub name: String,
+    pub kind: AgentInputEntryKind,
+    /// The entry's size in UTF-8 bytes.
+    pub bytes: u64,
+    /// The entry's text. `None` for an untrusted entry, whose text the run's `turn-context.json`
+    /// already holds; [`Workbench::agent_run_input_entry`] returns it on demand.
+    pub text: Option<String>,
+}
+
+/// What a run's agent received for its turn (SPEC-020 REQ-132.3), read-only. Recorded as is in
+/// [`EFFECTIVE_INPUT_FILE`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct AgentRunInput {
+    /// The stable instructions the turn ran under, kept with the run because a later build may
+    /// word them differently.
+    pub instructions: AgentInputText,
+    /// The rendered prompt: the user's template around the message.
+    pub prompt: AgentInputText,
+    /// The context entries in the order sent.
+    pub entries: Vec<AgentInputEntry>,
+    /// The output contract, as pretty-printed JSON Schema.
+    pub output_schema: AgentInputText,
 }
 
 /// Records the effective input of `capture`'s turn next to it before the turn is sent, in every
-/// mode (SPEC-020 REQ-132.3): the stable instructions, `prompt`, every entry of `context` and
-/// `output_schema`. Written once per run; the file is never replaced.
+/// mode (SPEC-020 REQ-132.3): the stable instructions, `prompt`, every entry of `context` by name,
+/// kind and size, with the text of Peer Spec's own entries, and `output_schema`. Written once per
+/// run; the file is never replaced.
 pub(super) fn record_effective_input(
     capture: &Capture,
     prompt: &str,
     context: &Value,
     output_schema: &Value,
 ) -> Result<(), WorkbenchError> {
-    let context = context.as_object().cloned().ok_or_else(|| {
-        WorkbenchError::RecoveryRequired("The turn context is not a set of entries.".into())
-    })?;
-    let input = EffectiveInput {
-        version: EFFECTIVE_INPUT_VERSION,
-        instructions: continuity::DEVELOPER_INSTRUCTIONS.into(),
-        prompt: prompt.into(),
-        context,
-        output_schema: output_schema.clone(),
+    let entries = context
+        .as_object()
+        .ok_or_else(|| {
+            WorkbenchError::RecoveryRequired("The turn context is not a set of entries.".into())
+        })?
+        .iter()
+        .map(|(name, entry)| recorded_entry(name, entry))
+        .collect::<Result<_, _>>()?;
+    let input = AgentRunInput {
+        instructions: String::from(continuity::DEVELOPER_INSTRUCTIONS).into(),
+        prompt: String::from(prompt).into(),
+        entries,
+        output_schema: serde_json::to_string_pretty(output_schema)?.into(),
     };
     let run_root = capture.directory.parent().ok_or_else(|| {
         WorkbenchError::RecoveryRequired("The run's capture has no run folder.".into())
@@ -217,131 +269,69 @@ pub(super) fn record_effective_input(
     )
 }
 
-/// Who supplied a context entry: Peer Spec, or user data the agent must treat as untrusted
-/// (discussion messages, references and source fragments).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[cfg_attr(test, derive(Deserialize))]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
-pub enum AgentInputEntryKind {
-    Application,
-    Untrusted,
-}
-
-/// One context entry of a turn.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[cfg_attr(test, derive(Deserialize))]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
-pub struct AgentInputEntry {
-    /// The entry's name as the provider receives it, such as `peerspec_action`.
-    pub name: String,
-    pub kind: AgentInputEntryKind,
-    /// The entry's size in UTF-8 bytes.
-    pub bytes: u64,
-    /// The entry's text. `None` for an untrusted entry of a run, which
-    /// [`Workbench::agent_run_input_entry`] returns on demand.
-    pub text: Option<String>,
-}
-
-/// What a run's agent received for its turn (SPEC-020 REQ-132.3), read-only.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[cfg_attr(test, derive(Deserialize))]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
-pub struct AgentRunInput {
-    /// The stable instructions the turn ran under.
-    pub instructions: String,
-    /// The rendered prompt: the user's template around the message.
-    pub prompt: String,
-    /// The context entries in the order sent.
-    pub entries: Vec<AgentInputEntry>,
-    /// The output contract, as pretty-printed JSON Schema.
-    pub output_schema: String,
-}
-
-fn entry_kind(name: &str, entry: &Value) -> Result<AgentInputEntryKind, WorkbenchError> {
-    match entry["kind"].as_str() {
-        Some("application") => Ok(AgentInputEntryKind::Application),
-        Some("untrusted") => Ok(AgentInputEntryKind::Untrusted),
-        _ => Err(WorkbenchError::RecoveryRequired(format!(
-            "The recorded turn input names no kind for {name}."
-        ))),
-    }
-}
-
-fn entry_text<'a>(name: &str, entry: &'a Value) -> Result<&'a str, WorkbenchError> {
-    entry["value"].as_str().ok_or_else(|| {
-        WorkbenchError::RecoveryRequired(format!("The recorded turn input has no text for {name}."))
+/// The record of the context entry `name` as sent (`{kind, value}`).
+fn recorded_entry(name: &str, entry: &Value) -> Result<AgentInputEntry, WorkbenchError> {
+    let kind = match entry["kind"].as_str() {
+        Some("application") => AgentInputEntryKind::Application,
+        Some("untrusted") => AgentInputEntryKind::Untrusted,
+        _ => {
+            return Err(WorkbenchError::RecoveryRequired(format!(
+                "The turn context names no kind for {name}."
+            )));
+        }
+    };
+    let text = entry["value"].as_str().ok_or_else(|| {
+        WorkbenchError::RecoveryRequired(format!("The turn context has no text for {name}."))
+    })?;
+    Ok(AgentInputEntry {
+        name: name.to_owned(),
+        kind,
+        bytes: text.len() as u64,
+        text: (kind == AgentInputEntryKind::Application).then(|| text.to_owned()),
     })
 }
 
 impl Workbench {
     /// The recorded effective input of `run_id`'s turn: stable instructions, prompt, context
     /// entries by name and size, and output schema. Untrusted entries leave out their text, which
-    /// [`Self::agent_run_input_entry`] returns. `None` when the run sent no turn or ran before
-    /// SPEC-020; an unknown run is `NotFound`. Reads only.
+    /// [`Self::agent_run_input_entry`] returns. `None` when the run sent no turn; an unknown run
+    /// is `NotFound`. Reads only.
     pub fn agent_run_input(&self, run_id: &str) -> Result<Option<AgentRunInput>, WorkbenchError> {
-        let Some(input) = self.effective_input(run_id)? else {
-            return Ok(None);
-        };
-        let entries = input
-            .context
-            .iter()
-            .map(|(name, entry)| {
-                let kind = entry_kind(name, entry)?;
-                let text = entry_text(name, entry)?;
-                Ok(AgentInputEntry {
-                    name: name.clone(),
-                    kind,
-                    bytes: text.len() as u64,
-                    text: (kind == AgentInputEntryKind::Application).then(|| text.to_owned()),
-                })
-            })
-            .collect::<Result<_, WorkbenchError>>()?;
-        Ok(Some(AgentRunInput {
-            instructions: input.instructions,
-            prompt: input.prompt,
-            entries,
-            output_schema: serde_json::to_string_pretty(&input.output_schema)?,
-        }))
+        let path = self.run_directory(run_id)?.join(EFFECTIVE_INPUT_FILE);
+        match std::fs::read(path) {
+            Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes)?)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error.into()),
+        }
     }
 
-    /// The text of the context entry `name` of `run_id`'s recorded turn input, for an untrusted
-    /// entry shown on demand. A run without a record, or a name it did not send, is `NotFound`.
+    /// The text of the untrusted context entry `name` of `run_id`'s turn, read again from its
+    /// `turn-context.json`. A run that sent no turn, or a name it did not send, is `NotFound`.
     pub fn agent_run_input_entry(
         &self,
         run_id: &str,
         name: &str,
     ) -> Result<String, WorkbenchError> {
         let not_found = || WorkbenchError::NotFound("The turn input has no such entry.".into());
-        let input = self.effective_input(run_id)?.ok_or_else(not_found)?;
-        let entry = input.context.get(name).ok_or_else(not_found)?;
-        Ok(entry_text(name, entry)?.to_owned())
+        let run = self.run_directory(run_id)?;
+        if !run.join(EFFECTIVE_INPUT_FILE).try_exists()? {
+            return Err(not_found());
+        }
+        super::capture::untrusted_entry(&run.join("capture"), name)?.ok_or_else(not_found)
     }
 
-    /// The effective input recorded for `run_id`, `None` when there is none.
-    fn effective_input(&self, run_id: &str) -> Result<Option<EffectiveInput>, WorkbenchError> {
+    /// The folder of the known run `run_id`; an unknown run is `NotFound`.
+    fn run_directory(&self, run_id: &str) -> Result<PathBuf, WorkbenchError> {
         crate::conversations::valid_id(run_id)?;
-        if super::persistence::load(&*self.core.reads()?, run_id)?.is_none() {
+        let known: bool = self.core.reads()?.query_row(
+            "SELECT EXISTS(SELECT 1 FROM agent_runs WHERE id=?1)",
+            [run_id],
+            |row| row.get(0),
+        )?;
+        if !known {
             return Err(WorkbenchError::NotFound("Agent run is unavailable.".into()));
         }
-        let path = self
-            .core
-            .directory()
-            .join("agent-runs")
-            .join(run_id)
-            .join(EFFECTIVE_INPUT_FILE);
-        let bytes = match std::fs::read(path) {
-            Ok(bytes) => bytes,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(error.into()),
-        };
-        let input: EffectiveInput = serde_json::from_slice(&bytes)?;
-        if input.version != EFFECTIVE_INPUT_VERSION {
-            return Err(WorkbenchError::RecoveryRequired(format!(
-                "The recorded turn input has unsupported version {}.",
-                input.version
-            )));
-        }
-        Ok(Some(input))
+        Ok(self.core.directory().join("agent-runs").join(run_id))
     }
 }
 

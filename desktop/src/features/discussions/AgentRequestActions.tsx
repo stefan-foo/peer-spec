@@ -4,8 +4,7 @@ import { Button } from "../../components";
 import type { Message } from "../../generated/bindings";
 import { steerAgentWithMessage } from "../../ipc/composer";
 import { describeFailure } from "../../ipc/host";
-import type { AgentRequestOutcome } from "./AgentRequestCard";
-import { steerableMessages } from "./agentRequestModel";
+import { type AgentRequestOutcome, runRequestAction, steerableMessages } from "./agentRequestModel";
 import { messageText } from "./messageText";
 
 import "./agentRequestActions.css";
@@ -71,26 +70,22 @@ export function AgentRequestActions({
 
   const steer = (message: Message) => {
     setBusy(message.id);
-    onOutcome({ failure: null, notice: null });
-    steerAgentWithMessage(message.id)
-      .then(
-        (result) => {
-          onOutcome({
-            failure: null,
-            notice:
-              "AddedToFollowUps" in result
-                ? `Added to your follow-ups: ${result.AddedToFollowUps.reason}`
-                : null,
-          });
-          onChanged();
-        },
-        (error: unknown) => {
-          onOutcome({ failure: `Your agent could not be steered: ${describeFailure(error)}`, notice: null });
-        },
-      )
-      .finally(() => {
-        setBusy(null);
-      });
+    void runRequestAction(
+      "Your agent could not be steered:",
+      async () => {
+        const result = await steerAgentWithMessage(message.id);
+        return {
+          failure: null,
+          notice:
+            "AddedToFollowUps" in result
+              ? `Added to your follow-ups: ${result.AddedToFollowUps.reason}`
+              : null,
+        };
+      },
+      { onOutcome, onChanged },
+    ).finally(() => {
+      setBusy(null);
+    });
   };
 
   return (

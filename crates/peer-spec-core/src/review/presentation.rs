@@ -16,8 +16,8 @@
 //! eligibility here only says what the displayed evidence permits, so a stale answer can enable a
 //! control whose command is then refused, never the other way round.
 use super::{
-    EntryKind, HeldReason, ProposalDetail, ProposalFile, ProposalStatus, ProposalSummary,
-    SourceOperationStatus, held,
+    EntryKind, HeldReason, LineChanges, ProposalDetail, ProposalFile, ProposalStatus,
+    ProposalSummary, SourceOperationStatus, held,
 };
 use crate::{
     DocumentSnapshot, SourceSpan, Workbench, WorkbenchError,
@@ -120,7 +120,11 @@ pub struct ProposalTranscriptPlacement {
     /// A message written by the person follows `after_message_id`; the discussion has moved on.
     /// `false` also when no such message exists in the conversation.
     pub has_following_person_message: bool,
-    /// The inline suggestion starts collapsed: it is decided, or the discussion has moved on.
+    /// The transcript shows the suggestion as a change card: it has files and is outstanding or
+    /// accepted. Otherwise it is a one-line record.
+    pub shows_card: bool,
+    /// The change card starts folded to one line: an accepted change after a person wrote. A
+    /// card that waits for a decision never folds.
     pub starts_collapsed: bool,
     /// The inline transcript controls offer decisions: outstanding, not followed by a person's
     /// message and no settled or in-flight source operation recorded. The reader and the review
@@ -140,16 +144,19 @@ pub fn placement_message_id(summary: &ProposalSummary) -> &str {
     )
 }
 
-/// Places a suggestion in the transcript.
+/// Places a suggestion in the transcript; `has_files` says whether it changes any file.
 pub fn transcript_placement(
     summary: &ProposalSummary,
     has_following_person_message: bool,
+    has_files: bool,
 ) -> ProposalTranscriptPlacement {
     let outstanding = is_outstanding(summary.status);
+    let accepted = summary.status == ProposalStatus::Accepted;
     ProposalTranscriptPlacement {
         after_message_id: placement_message_id(summary).to_owned(),
         has_following_person_message,
-        starts_collapsed: !outstanding || has_following_person_message,
+        shows_card: has_files && (outstanding || accepted),
+        starts_collapsed: accepted && has_following_person_message,
         offers_inline_decisions: outstanding
             && !has_following_person_message
             && summary.operation_status.is_none(),
@@ -222,7 +229,7 @@ pub struct ProposalFilePresentation {
 
 /// What a change card shows of a proposal (SPEC-018 REQ-120, SPEC-020 D8): every affected file with
 /// its counts, and the totals. The old name of a rename is not a file of its own here. The lines
-/// themselves are `ProposalDetail::files`.
+/// themselves are `ProposalDetail::files`, which each file names by position.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ProposalOverview {
@@ -239,6 +246,8 @@ pub struct ProposalOverview {
 pub struct OverviewFile {
     /// A rename by its new path.
     pub relative_path: String,
+    /// The position in `ProposalDetail::files` of the file whose lines this one shows.
+    pub file_index: u64,
     pub kind: ProposalOverviewKind,
     /// A modified file's changed lines, every line of an added file; none for a deleted or renamed
     /// file's added side.
@@ -268,26 +277,12 @@ pub fn overview(files: &[ProposalFile]) -> Option<ProposalOverview> {
         .collect();
     let shown: Vec<OverviewFile> = files
         .iter()
-        .filter(|file| {
+        .enumerate()
+        .filter(|(_, file)| {
             !(file.kind == EntryKind::Deleted && renamed.contains(file.relative_path.as_str()))
         })
-        .map(|file| {
-            let (mut added, mut removed) = (0, 0);
-            match file.kind {
-                EntryKind::Modified => {
-                    for row in file.blocks.iter().flat_map(|block| &block.rows) {
-                        match row.kind {
-                            ProposalDiffRowKind::Added => added += 1,
-                            ProposalDiffRowKind::Removed => removed += 1,
-                            ProposalDiffRowKind::Context => {}
-                        }
-                    }
-                }
-                // A rename changes no line.
-                EntryKind::Added if file.renamed_from.is_some() => {}
-                EntryKind::Added => added = line_count(file.after_source.as_deref()),
-                EntryKind::Deleted => removed = line_count(file.before_source.as_deref()),
-            }
+        .map(|(index, file)| {
+            let LineChanges { added, removed } = file.line_changes();
             let kind = match (file.kind, &file.renamed_from) {
                 (EntryKind::Modified, _) => ProposalOverviewKind::Modified,
                 (EntryKind::Added, Some(from)) => {
@@ -298,6 +293,7 @@ pub fn overview(files: &[ProposalFile]) -> Option<ProposalOverview> {
             };
             OverviewFile {
                 relative_path: file.relative_path.clone(),
+                file_index: index as u64,
                 kind,
                 added,
                 removed,
@@ -312,11 +308,6 @@ pub fn overview(files: &[ProposalFile]) -> Option<ProposalOverview> {
         removed: shown.iter().map(|file| file.removed).sum(),
         files: shown,
     })
-}
-
-/// The lines of a whole added or deleted file.
-fn line_count(source: Option<&str>) -> u64 {
-    source.unwrap_or_default().split_inclusive('\n').count() as u64
 }
 
 /// One proposal as the interface shows it: the retained or current evidence plus every derived
@@ -593,7 +584,11 @@ impl Workbench {
             .collect::<Result<Vec<_>, WorkbenchError>>()?;
         Ok(ProposalPresentation {
             decisions: decisions(summary, detail.acceptance_digest.is_some()),
-            transcript: transcript_placement(summary, has_following_person_message),
+            transcript: transcript_placement(
+                summary,
+                has_following_person_message,
+                !detail.files.is_empty(),
+            ),
             files,
             overview: overview(&detail.files),
             held,

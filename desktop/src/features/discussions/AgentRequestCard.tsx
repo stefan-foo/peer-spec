@@ -1,27 +1,27 @@
 import { type ReactElement, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Button, Icon, MenuButton } from "../../components";
-import type { CodeContextStatus, Message } from "../../generated/bindings";
+import type {
+  AgentRequestCard as RequestCardKind,
+  CodeContextStatus,
+  Message,
+  MessageAgentRequest,
+  PersonRef,
+} from "../../generated/bindings";
 import { setAgentTalkOverride } from "../../ipc/agentSettings";
 import { approveAgentRequest, declineAgentRequest } from "../../ipc/composer";
-import { describeFailure } from "../../ipc/host";
 import type { ContentSuggestions } from "../reader/ContentSurface";
+import { transcriptSlots } from "../review/transcriptSlots";
 import {
-  type PlacedRequestCard,
+  type AgentRequestOutcome,
   alwaysAllowLabel,
   approvedAsFollowUp,
   ownerCheckout,
-  placeRequestCards,
-  requestCards,
+  runRequestAction,
 } from "./agentRequestModel";
 
+import "../agent/workLine.css";
 import "./agentRequestCard.css";
-
-/** What the thread shows about an action's outcome: a failure, or a notice that nothing went wrong. */
-export interface AgentRequestOutcome {
-  failure: string | null;
-  notice: string | null;
-}
 
 /** What the owner does with a request from its card. */
 interface RequestDecisions {
@@ -30,111 +30,121 @@ interface RequestDecisions {
   decline: (message: Message) => void;
 }
 
+/** A request with the card the core says this reader sees under it. */
+interface CardedRequest {
+  message: Message;
+  request: MessageAgentRequest & { card: RequestCardKind };
+}
+
+/** The words of a card that only says where a request stands. */
+const statusText: Readonly<Record<"Waiting" | "Declined" | "Unfinished", (owner: PersonRef) => string>> = {
+  Waiting: (owner) => `Requires ${owner.label}’s approval`,
+  Declined: () => "Declined",
+  Unfinished: () => "Didn’t finish",
+};
+
 /**
  * One request to another person's agent, directly under the question for everyone in the discussion
- * (SPEC-020 D6, REQ-130.1–2). The owner sees Decline and a split Approve whose menu also allows the
- * person from now on; everyone else sees that it requires the owner's approval, that the owner's agent
- * is cooking (with the owner's checkout when it differs from the reader's), that it was declined, or
- * that the run did not finish.
+ * (SPEC-020 D6, REQ-130.1–2), as the core's `agent_request.card` says this reader sees it. The owner
+ * sees Decline and a split Approve whose menu also allows the person from now on; everyone else sees
+ * that it requires the owner's approval, that the owner's agent is cooking (with the owner's checkout
+ * when it differs from the reader's), that it was declined, or that the run did not finish.
  * The answer itself follows in the transcript.
  */
 export function AgentRequestCard({
-  placed,
+  message,
+  request,
   decisions,
   codeContext,
-}: {
-  placed: PlacedRequestCard;
+}: CardedRequest & {
   decisions: RequestDecisions;
   codeContext: CodeContextStatus | null;
 }): ReactElement {
-  const { message, card } = placed;
-  const [menuOpen, setMenuOpen] = useState(false);
-  switch (card.kind) {
-    case "decide": {
-      const person = message.person;
-      const allow = alwaysAllowLabel(person);
-      return (
-        <div
-          className="agent-request-card"
-          data-kind="decide"
-          role="group"
-          aria-label={`${person.label} asks your agent`}
-        >
-          <span className="agent-request-card-text">{person.label} asks your agent</span>
-          <span className="agent-request-card-actions">
-            <Button
-              size="small"
-              disabled={decisions.busy}
-              onClick={() => {
-                decisions.decline(message);
-              }}
-            >
-              Decline
-            </Button>
-            <span className="agent-request-approve">
-              <Button
-                size="small"
-                variant="prominent"
-                disabled={decisions.busy}
-                onClick={() => {
-                  decisions.approve(message, false);
-                }}
-              >
-                Approve
-              </Button>
-              <MenuButton
-                label="More approval choices"
-                icon={<Icon name="menu" size={12} />}
-                variant="prominent"
-                size="small"
-                disabled={decisions.busy || person.pin === null}
-                open={menuOpen}
-                onOpenChange={setMenuOpen}
-                actions={[
-                  {
-                    label: allow.label,
-                    description: allow.description,
-                    onSelect: () => {
-                      decisions.approve(message, true);
-                    },
-                  },
-                ]}
-              />
-            </span>
-          </span>
-        </div>
-      );
-    }
-    case "waiting":
-      return (
-        <div className="agent-request-card" data-kind="waiting">
-          <span className="agent-request-card-text">Requires {card.owner.label}’s approval</span>
-        </div>
-      );
-    case "cooking": {
-      const checkout = ownerCheckout(card.owner, codeContext);
-      return (
-        <div className="agent-request-card" data-kind="cooking">
-          <span className="agent-request-card-text">
+  const { card, agent_owner: owner } = request;
+  if (card === "Decide") return <DecideCard message={message} decisions={decisions} />;
+  const checkout = card === "Cooking" ? ownerCheckout(owner, codeContext) : null;
+  return (
+    <div className="agent-request-card" data-kind={card.toLowerCase()}>
+      <span className="agent-request-card-text">
+        {card === "Cooking" ? (
+          <>
             <span className="agent-request-card-cooking">Cooking…</span>
             {checkout !== null && <span className="agent-request-card-detail"> {checkout}</span>}
-          </span>
-        </div>
-      );
-    }
-    case "declined":
-      return (
-        <div className="agent-request-card" data-kind="declined">
-          <span className="agent-request-card-text">Declined</span>
-        </div>
-      );
-    case "unfinished":
-      return (
-        <div className="agent-request-card" data-kind="unfinished">
-          <span className="agent-request-card-text">Didn’t finish</span>
-        </div>
-      );
-  }
+          </>
+        ) : (
+          statusText[card](owner)
+        )}
+      </span>
+    </div>
+  );
+}
+
+/** The owner's card: Decline and a split Approve whose menu also allows the person from now on. */
+function DecideCard({ message, decisions }: { message: Message; decisions: RequestDecisions }): ReactElement {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const person = message.person;
+  const allow = alwaysAllowLabel(person);
+  return (
+    <div
+      className="agent-request-card"
+      data-kind="decide"
+      role="group"
+      aria-label={`${person.label} asks your agent`}
+    >
+      <span className="agent-request-card-text">{person.label} asks your agent</span>
+      <span className="agent-request-card-actions">
+        <Button
+          size="small"
+          disabled={decisions.busy}
+          onClick={() => {
+            decisions.decline(message);
+          }}
+        >
+          Decline
+        </Button>
+        <span className="agent-request-approve">
+          <Button
+            size="small"
+            variant="prominent"
+            disabled={decisions.busy}
+            onClick={() => {
+              decisions.approve(message, false);
+            }}
+          >
+            Approve
+          </Button>
+          <MenuButton
+            label="More approval choices"
+            icon={<Icon name="menu" size={12} />}
+            variant="prominent"
+            size="small"
+            disabled={decisions.busy || person.pin === null}
+            open={menuOpen}
+            onOpenChange={setMenuOpen}
+            actions={[
+              {
+                label: allow.label,
+                description: allow.description,
+                onSelect: () => {
+                  decisions.approve(message, true);
+                },
+              },
+            ]}
+          />
+        </span>
+      </span>
+    </div>
+  );
+}
+
+/** The requests in `messages` that show a card now (the core's `agent_request.card`), in transcript order. */
+function cardedRequests(messages: ReadonlyArray<Message>): CardedRequest[] {
+  return messages.flatMap((message): CardedRequest[] => {
+    const request = message.agent_request;
+    return request === null || request.card === null
+      ? []
+      : [{ message, request: { ...request, card: request.card } }];
+  });
 }
 
 /**
@@ -168,26 +178,23 @@ export function useRequestCardSlots({
   }, []);
   // Kept while its inputs are, so the transcript markup that takes its spans is not rebuilt each render.
   const placement = useMemo(
-    () => placeRequestCards(requestCards(messages), takenSpans, firstSpan, usedSlots),
+    () =>
+      transcriptSlots(
+        messages,
+        cardedRequests(messages),
+        (carded) => carded.message.id,
+        firstSpan,
+        takenSpans,
+        usedSlots,
+      ),
     [messages, takenSpans, firstSpan, usedSlots],
   );
 
   const run = (failed: string, action: () => Promise<AgentRequestOutcome>) => {
     setBusy(true);
-    onOutcome({ failure: null, notice: null });
-    action()
-      .then(
-        (outcome) => {
-          onOutcome(outcome);
-          onChanged();
-        },
-        (error: unknown) => {
-          onOutcome({ failure: `${failed} ${describeFailure(error)}`, notice: null });
-        },
-      )
-      .finally(() => {
-        setBusy(false);
-      });
+    void runRequestAction(failed, action, { onOutcome, onChanged }).finally(() => {
+      setBusy(false);
+    });
   };
   const decisions: RequestDecisions = {
     busy,
@@ -208,16 +215,16 @@ export function useRequestCardSlots({
     },
   };
 
-  const slots = placement.placed.map((placed) => {
-    const id = `agent-request-${placed.message.id}`;
+  const slots = placement.placed.map(({ item: carded, spanIndex }) => {
+    const id = `agent-request-${carded.message.id}`;
     return {
       id,
-      spanIndex: placed.spanIndex,
+      spanIndex,
       markup: "",
       controlsHeight: heights.get(id) ?? 40,
       controls: (
         <MeasuredRequestCard key={id} id={id} onMeasure={measure}>
-          <AgentRequestCard placed={placed} decisions={decisions} codeContext={codeContext} />
+          <AgentRequestCard {...carded} decisions={decisions} codeContext={codeContext} />
         </MeasuredRequestCard>
       ),
     };
@@ -225,10 +232,10 @@ export function useRequestCardSlots({
   const unplaced =
     placement.unplaced.length === 0 ? null : (
       <div className="agent-request-cards-unplaced" role="region" aria-label="Requests to agents">
-        {placement.unplaced.map((placed) => (
+        {placement.unplaced.map((carded) => (
           <AgentRequestCard
-            key={placed.message.id}
-            placed={placed}
+            key={carded.message.id}
+            {...carded}
             decisions={decisions}
             codeContext={codeContext}
           />

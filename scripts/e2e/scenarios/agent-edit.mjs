@@ -115,6 +115,6 @@ export async function reviewInDocument(window, file) {
   await window.clickByName("Open in review", { role: "button" });
   await window.waitForSelector('dialog[open] select[aria-label="File"]');
   await choose(window, "dialog[open]", "File", file);
-  await window.clickByName("In document", { role: "radio" });
+  await window.clickByName("In document", { role: "button" });
   await window.waitForName("Review suggestions", { role: "toolbar" });
 }

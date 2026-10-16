@@ -608,16 +608,6 @@ impl Follow<'_> {
     }
 
     /// Whose agent the human message `message` asks, with the owner's key pin.
-    /// The message an own agent's answer replies to (SPEC-020 D11); `None` for a person's message.
-    fn replies_to(&self, message: &str) -> Result<Option<WireUuid>, WorkbenchError> {
-        let replied: Option<String> = self.connection.query_row(
-            "SELECT replies_to FROM messages WHERE id=?1",
-            [message],
-            |row| row.get(0),
-        )?;
-        replied.as_deref().map(uuid).transpose()
-    }
-
     fn addressed(&self, message: &str) -> Result<Option<WireAddressed>, WorkbenchError> {
         type Row = (
             Option<crate::conversations::AddressedAction>,
@@ -768,7 +758,7 @@ impl Follow<'_> {
     /// The person's and their own agents' new messages in shared discussions.
     fn messages(&mut self) -> Result<(), WorkbenchError> {
         let mut query = self.connection.prepare(&format!(
-            "SELECT m.id,m.conversation_id,m.actor,v.body FROM messages m
+            "SELECT m.id,m.conversation_id,m.actor,v.body,m.replies_to FROM messages m
              JOIN message_versions v ON v.message_id=m.id AND v.version=1
              JOIN conversations c ON c.id=m.conversation_id
              WHERE {owned} AND m.person_id='self'
@@ -791,13 +781,14 @@ impl Follow<'_> {
                         row.get::<_, String>(1)?,
                         row.get::<_, Actor>(2)?,
                         row.get::<_, String>(3)?,
+                        row.get::<_, Option<String>>(4)?,
                     ))
                 },
             )?
             .collect::<Result<Vec<_>, _>>()?;
         drop(query);
-        for (message, conversation, author, body) in rows {
-            self.post(&message, &conversation, author, body)?;
+        for (message, conversation, author, body, replies_to) in rows {
+            self.post(&message, &conversation, author, body, replies_to.as_deref())?;
         }
         Ok(())
     }
@@ -808,6 +799,7 @@ impl Follow<'_> {
         conversation: &str,
         author: Actor,
         body: String,
+        replies_to: Option<&str>,
     ) -> Result<(), WorkbenchError> {
         let agent = match &author {
             Actor::LocalHuman => {
@@ -820,7 +812,7 @@ impl Follow<'_> {
             }),
         };
         let addressed = self.addressed(message)?;
-        let replies_to = self.replies_to(message)?;
+        let replies_to = replies_to.map(uuid).transpose()?;
         let value = input(&PostMessageInput {
             conversation: uuid(conversation)?,
             message: uuid(message)?,
@@ -837,7 +829,7 @@ impl Follow<'_> {
     /// sent again under a new operation.
     fn retries(&mut self) -> Result<(), WorkbenchError> {
         let mut query = self.connection.prepare(&format!(
-            "SELECT m.id,m.conversation_id,m.actor,v.body FROM messages m
+            "SELECT m.id,m.conversation_id,m.actor,v.body,m.replies_to FROM messages m
              JOIN message_versions v ON v.message_id=m.id AND v.version=1
              JOIN conversations c ON c.id=m.conversation_id
              JOIN replica_sent s ON s.session=?3 AND s.local_key='message:'||m.id
@@ -860,19 +852,20 @@ impl Follow<'_> {
                         row.get::<_, String>(1)?,
                         row.get::<_, Actor>(2)?,
                         row.get::<_, String>(3)?,
+                        row.get::<_, Option<String>>(4)?,
                     ))
                 },
             )?
             .collect::<Result<Vec<_>, _>>()?;
         drop(query);
-        for (message, conversation, author, body) in rows {
+        for (message, conversation, author, body, replies_to) in rows {
             // Already pending: only the command is queued again (or refused).
             let agent = match author {
                 Actor::LocalHuman => None,
                 Actor::Provider { provider, model } => Some(AgentAuthor { provider, model }),
             };
             let addressed = self.addressed(&message)?;
-            let replies_to = self.replies_to(&message)?;
+            let replies_to = replies_to.as_deref().map(uuid).transpose()?;
             let value = input(&PostMessageInput {
                 conversation: uuid(&conversation)?,
                 message: uuid(&message)?,

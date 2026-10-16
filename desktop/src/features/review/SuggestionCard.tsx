@@ -1,14 +1,13 @@
-import { type ReactElement, useEffect, useRef, useState } from "react";
+import { type ReactElement, useEffect, useMemo, useRef, useState } from "react";
 
-import { Button, Icon, InlineNotice } from "../../components";
-import type { ProposalDetail, ProposalPresentation, ProposalRow } from "../../generated/bindings";
+import { Button, InlineNotice } from "../../components";
+import type { ProposalDetail, ProposalRow } from "../../generated/bindings";
 import { ChangeCard } from "./ChangeCard";
 import { changeCardModel } from "./changeCardModel";
 import { suggestionRecord } from "./inlineReviewModel";
 import { useReviewNavigation } from "./ReviewNavigation";
 import {
   canOfferRevert,
-  isDecided,
   proposalStateLabel,
   sourceNotes,
   statusLabels,
@@ -91,14 +90,23 @@ export function SuggestionCard({
     }
   }, [request, id, row.conversation_id]);
   const failure = view.failure?.proposalId === id ? view.failure.message : null;
-  // The user's own fold or unfold wins over the default: folded once the chat has moved on.
-  const [unfoldedByUser, setUnfoldedByUser] = useState<boolean | null>(null);
-  const applied = presentation?.detail.summary.status === "Accepted";
-  const showsCard =
-    presentation !== undefined &&
-    changeCardModel(presentation) !== null &&
-    (applied || !isDecided(presentation));
-  const unfolded = unfoldedByUser ?? presentation?.transcript.has_following_person_message !== true;
+  // The user's own fold or unfold wins over the core's default (folded once the chat moved on).
+  const [foldedByUser, setFoldedByUser] = useState<boolean | null>(null);
+  const model = useMemo(
+    () => (presentation?.transcript.shows_card === true ? changeCardModel(presentation) : null),
+    [presentation],
+  );
+  const folded = foldedByUser ?? presentation?.transcript.starts_collapsed === true;
+  // Only an applied change folds; a card that waits for a decision stays open.
+  const fold =
+    presentation?.detail.summary.status === "Accepted"
+      ? {
+          folded,
+          onToggle: () => {
+            setFoldedByUser(!folded);
+          },
+        }
+      : null;
   return (
     <section
       ref={record}
@@ -106,32 +114,18 @@ export function SuggestionCard({
       className="proposal-card"
       aria-label={`${suggestionTitle(row.status)}, ${statusLabels[row.status]}`}
     >
-      {presentation !== undefined && showsCard ? (
-        applied && !unfolded ? (
-          <FoldedChange
-            presentation={presentation}
-            onUnfold={() => {
-              setUnfoldedByUser(true);
-            }}
-          />
-        ) : (
-          <ChangeCard
-            presentation={presentation}
-            review={review}
-            busy={view.deciding !== null}
-            acceptUnavailable={view.acceptUnavailable.get(id) ?? null}
-            onOpenInReview={() => {
-              onFullReview(id);
-            }}
-            onCollapse={
-              applied
-                ? () => {
-                    setUnfoldedByUser(false);
-                  }
-                : null
-            }
-          />
-        )
+      {presentation !== undefined && model !== null ? (
+        <ChangeCard
+          model={model}
+          presentation={presentation}
+          review={review}
+          busy={view.deciding !== null}
+          acceptUnavailable={view.acceptUnavailable.get(id) ?? null}
+          onOpenInReview={() => {
+            onFullReview(id);
+          }}
+          fold={fold}
+        />
       ) : (
         <div className="proposal-record">
           <span className="proposal-record-text">
@@ -171,38 +165,5 @@ export function SuggestionCard({
       {row.diagnostic !== null && <InlineNotice severity="warning">{row.diagnostic}</InlineNotice>}
       {failure !== null && <SuggestionFailure message={failure} review={review} />}
     </section>
-  );
-}
-
-/**
- * An applied change after the chat moved on (SPEC-020 D8): one line with its title, counts and
- * state; a click shows the card again. Only an applied change folds: a card that waits for a
- * decision stays open.
- */
-function FoldedChange({
-  presentation,
-  onUnfold,
-}: {
-  presentation: ProposalPresentation;
-  onUnfold: () => void;
-}): ReactElement | null {
-  const model = changeCardModel(presentation);
-  if (model === null) return null;
-  return (
-    <button
-      type="button"
-      className="change-card-header change-card-folded"
-      aria-expanded="false"
-      onClick={onUnfold}
-    >
-      <Icon name="disclosure" size={12} />
-      <span className="change-card-title">{model.title}</span>
-      <span className="proposal-secondary">{proposalStateLabel(presentation.detail.summary)}</span>
-      {(model.added > 0 || model.removed > 0) && (
-        <span className="change-card-count">
-          +{model.added} −{model.removed}
-        </span>
-      )}
-    </button>
   );
 }

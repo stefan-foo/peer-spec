@@ -39,13 +39,8 @@ use crate::agent::providers::process::ProviderProcess;
 use crate::agent::runner::{Command, persist};
 use crate::agent::{
     AgentConfiguration, AgentRun, AgentRunStatus, AgentSteeringStatus, Capability, ModelRef,
-    ProviderKind,
-    capture::{self, Capture},
-    continuity, instructions,
-    output::FinalOutput,
-    persistence, steering,
-    stop::StopCheckpoint,
-    unavailable,
+    ProviderKind, capture::Capture, continuity, instructions, output::FinalOutput, persistence,
+    steering, stop::StopCheckpoint, unavailable,
 };
 use crate::{Cancellation, CoreState, WorkbenchError};
 use serde_json::{Value, json};
@@ -92,22 +87,19 @@ pub(in crate::agent) fn turn(
         [&capture.repository.root, &capture.directory],
     );
     let policy = {
-        let guard = state
-            .writer()
+        let reads = state
+            .reads()
             .map_err(|_| unavailable("Workbench storage is unavailable."))?;
-        let version = continuity::policy_version(&guard.store.connection, &run.context_id)?;
+        let version = continuity::policy_version(&reads, &run.context_id)?;
         ContainmentPolicy::for_version(version, state.directory())?
     };
     let requested = boundary(capture, &policy);
-    let (continuation, held_instructions) = {
-        let guard = state
-            .writer()
-            .map_err(|_| unavailable("Workbench storage is unavailable."))?;
-        (
-            continuity::load(&guard.store.connection, run)?,
-            capture::held_repository_instructions(&guard.store.connection, state.directory(), run)?,
-        )
-    };
+    let continuation = continuity::load(
+        &*state
+            .reads()
+            .map_err(|_| unavailable("Workbench storage is unavailable."))?,
+        run,
+    )?;
     if continuation
         .boundary
         .as_ref()
@@ -116,9 +108,8 @@ pub(in crate::agent) fn turn(
         return Err(continuity::refused());
     }
     capture.write_turn_context(
-        &continuation.sent_messages,
+        &continuation,
         continuation.thread_id.is_some(),
-        held_instructions.as_deref(),
         &policy.denied_reads,
     )?;
     let session = match continuation.thread_id {

@@ -2005,7 +2005,11 @@ fn scheduling_session_dispatch_includes_later_ask_answers_and_comments_under_fro
         )
         .unwrap();
         capture
-            .write_turn_context(&serde_json::json!([]), true, None, &[])
+            .write_turn_context(
+                &crate::agent::continuity::Continuation::new_context(),
+                true,
+                &[],
+            )
             .unwrap();
         assert!(
             std::fs::read_to_string(capture.directory.join("turn-context.json"))

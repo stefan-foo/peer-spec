@@ -212,6 +212,56 @@ pub struct ProposalFile {
     pub blocks: Vec<ProposalBlock>,
 }
 
+impl ProposalFile {
+    /// The lines this file adds and removes: a modified file's changed rows, every line of an
+    /// added or deleted file, none for a rename's added half (a rename changes no line).
+    pub(super) fn line_changes(&self) -> LineChanges {
+        match self.kind {
+            EntryKind::Modified => {
+                LineChanges::of_rows(self.blocks.iter().flat_map(|block| &block.rows))
+            }
+            EntryKind::Added if self.renamed_from.is_some() => LineChanges::default(),
+            EntryKind::Added => LineChanges {
+                added: line_count(self.after_source.as_deref().unwrap_or_default()),
+                removed: 0,
+            },
+            EntryKind::Deleted => LineChanges {
+                added: 0,
+                removed: line_count(self.before_source.as_deref().unwrap_or_default()),
+            },
+        }
+    }
+}
+
+/// Lines a change adds and removes, as a change card and the held rule count them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct LineChanges {
+    pub added: u64,
+    pub removed: u64,
+}
+
+impl LineChanges {
+    /// The added and removed rows of a comparison; context rows count for neither.
+    pub(super) fn of_rows<'a>(
+        rows: impl IntoIterator<Item = &'a crate::source_diff::ProposalDiffRow>,
+    ) -> Self {
+        use crate::source_diff::ProposalDiffRowKind;
+        rows.into_iter().fold(Self::default(), |mut changes, row| {
+            match row.kind {
+                ProposalDiffRowKind::Added => changes.added += 1,
+                ProposalDiffRowKind::Removed => changes.removed += 1,
+                ProposalDiffRowKind::Context => {}
+            }
+            changes
+        })
+    }
+}
+
+/// The lines of `source`, a final line without a newline counted.
+pub(super) fn line_count(source: &str) -> u64 {
+    source.split_inclusive('\n').count() as u64
+}
+
 /// One contiguous line edit in the displayed preview, identified by its exact bytes and offsets.
 /// Context rows are presentation only; acceptance revalidates the ID and complete preview digest.
 #[derive(Clone, Debug, Serialize)]

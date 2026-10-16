@@ -278,7 +278,7 @@ Not offered in the desktop app (the core keeps them, and the native app still ha
 
 A discussion's suggestions appear under its transcript, above the composer, in every presentation (the Discussions panel, the floating composer and the detached window), oldest first, as change cards (see [Change cards](discussions.md#change-cards): a row for each changed file with "+n −m", its lines opening below the row, applied cards folding once the chat has moved on, held changes with their reason); **More suggestions** loads the rest of a long history. A rejected suggestion is a one-line record with **Review exact source**. Detached discussion windows retain exact-source review; they have no cross-window document navigation. A diagnostic or failed decision stays visible. Resolving a discussion remains separate from deciding its source changes.
 
-The document shows nothing of a pending change until a review starts (SPEC-020 D8). **Open in review** on a card opens the review page; its **In document** view opens the first changed file at the change and starts the review. While it lasts, outstanding suggestions from the specification's Review-attention discussions appear at the blocks the core placed them on. Placement must name the exact shown document revision; outdated or unplaceable passages offer **Review exact source** instead. Compact buttons accept one block when the core offers that decision, otherwise the whole suggestion. **Reject** beside a block rejects its whole suggestion across all files; already accepted blocks stay. The core has no block-rejection operation. Inserting and removing slots uses the reader's live-refresh anchor to retain the reading position. Source mode has no slots.
+The document shows nothing of a pending change until a review starts (SPEC-020 D8). **Open in review** on a card opens the review page; its **In document** button opens the first changed file at the change and starts the review. While it lasts, outstanding suggestions from the specification's Review-attention discussions appear at the blocks the core placed them on. Placement must name the exact shown document revision; outdated or unplaceable passages offer **Review exact source** instead. Compact buttons accept one block when the core offers that decision, otherwise the whole suggestion. **Reject** beside a block rejects its whole suggestion across all files; already accepted blocks stay. The core has no block-rejection operation. Inserting and removing slots uses the reader's live-refresh anchor to retain the reading position. Source mode has no slots.
 
 The desktop finds a specification's suggestions through the core's `outstanding_proposals` read
 (current pending or conflicted versions and the files they still change, including resolved
@@ -297,8 +297,8 @@ switches out of Source. Controls use semantic buttons and polite decision announ
 an inline change is a ring card with "Agent · suggested change", **In discussion**, **Reject** and **Accept**.
 
 **Open in review** (and **Review exact source** on a one-line record) opens today's Full review: the suggestion's state, “Revised suggestion”
-for a reconciliation successor, rationale, file pop-up, Changes, **In document**, Before, After and (when retained)
-Current, zoom, block acceptance, Reject, Refresh and Accept all. Activity's Full review remains
+for a reconciliation successor, rationale, file pop-up, Changes, Before, After and (when retained)
+Current, an **In document** button, zoom, block acceptance, Reject, Refresh and Accept all. Activity's Full review remains
 available as well.
 
 Which decisions are possible, and why not, comes from the core (`proposal_presentation`); every

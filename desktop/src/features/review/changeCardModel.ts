@@ -1,19 +1,29 @@
-import type { HeldReason, ProposalDiffRow, ProposalPresentation } from "../../generated/bindings";
+import type {
+  HeldReason,
+  ProposalDiffRow,
+  ProposalFile,
+  ProposalOverviewKind,
+  ProposalPresentation,
+} from "../../generated/bindings";
 import { pluralize } from "../../components/pluralize";
-import { changeKindLabel, reviewEntries } from "./reviewEntries";
+import { changeKindLabel } from "./reviewEntries";
+import { proposalStateLabel } from "./reviewModel";
 
-/** One affected file of a change card: its counts and the lines that expand below its row. */
+/** One affected file of a change card: its counts and the file whose lines expand below its row. */
 export interface ChangeCardFile {
   path: string;
+  kind: ProposalOverviewKind;
   /** "New file", "Deleted file" or a rename for a whole-file change; `null` for a modified one. */
-  kind: string | null;
+  label: string | null;
   added: number;
   removed: number;
-  /** A modified file's changed passages as the core's rows, context included; empty for any other file. */
-  rows: readonly ProposalDiffRow[];
-  /** An added file's new text or a deleted file's removed text; `null` for a modified or renamed file. */
-  text: { change: "Added" | "Deleted"; source: string } | null;
+  /** The suggestion's file the core names for this row; `null` when the evidence lacks it. */
+  source: ProposalFile | null;
 }
+
+/** What expands below a file's row: a modified file's rows, or an added or deleted file's text. */
+export type ChangeCardLines =
+  { rows: readonly ProposalDiffRow[] } | { text: { change: "Added" | "Deleted"; source: string } };
 
 /** What a change card shows of a suggestion, from the core's overview and the retained evidence. */
 export interface ChangeCardModel {
@@ -23,8 +33,10 @@ export interface ChangeCardModel {
   /** The core's line counts over every file. */
   added: number;
   removed: number;
-  /** Why auto-accept left the change for review, in a few words, or `null`. */
-  held: string | null;
+  /** Beside the title: why auto-accept left the change for review, or the decided state; `null` while it waits. */
+  state: string | null;
+  /** Whether `state` says that auto-accept held the change. */
+  held: boolean;
 }
 
 const heldWording: Readonly<Record<HeldReason, string>> = {
@@ -35,31 +47,21 @@ const heldWording: Readonly<Record<HeldReason, string>> = {
 
 /**
  * The change card of a suggestion (SPEC-018 REQ-120, SPEC-020 D8): every changed file with its
- * "+n −m", the totals for the title and, per file, what expands below its row. Nothing is cut: a
- * large change lists all its files and all its lines. `null` for a suggestion without files.
+ * "+n −m", the totals for the title and, per file, the file whose lines expand below its row (by the
+ * core's index, never matched by path). Nothing is cut: a large change lists all its files and all
+ * its lines. `null` for a suggestion without files.
  */
 export function changeCardModel(presentation: ProposalPresentation): ChangeCardModel | null {
-  const { overview } = presentation;
+  const { overview, detail, held } = presentation;
   if (overview === null) return null;
-  const entries = reviewEntries(presentation.detail);
-  const files = overview.files.map((file): ChangeCardFile => {
-    const entry = entries.find((candidate) => candidate.path === file.relative_path);
-    const rows = entry?.kind === "Modified" ? entry.file.blocks.flatMap((block) => block.rows) : [];
-    const text =
-      entry?.kind === "Added" && entry.file.after_source !== null
-        ? { change: "Added" as const, source: entry.file.after_source }
-        : entry?.kind === "Deleted" && entry.file.before_source !== null
-          ? { change: "Deleted" as const, source: entry.file.before_source }
-          : null;
-    return {
-      path: file.relative_path,
-      kind: changeKindLabel(file.kind),
-      added: file.added,
-      removed: file.removed,
-      rows,
-      text,
-    };
-  });
+  const files = overview.files.map((file): ChangeCardFile => ({
+    path: file.relative_path,
+    kind: file.kind,
+    label: changeKindLabel(file.kind),
+    added: file.added,
+    removed: file.removed,
+    source: detail.files[file.file_index] ?? null,
+  }));
   const [only] = files;
   return {
     title:
@@ -69,6 +71,41 @@ export function changeCardModel(presentation: ProposalPresentation): ChangeCardM
     files,
     added: overview.added,
     removed: overview.removed,
-    held: presentation.held === null ? null : heldWording[presentation.held],
+    state:
+      held !== null
+        ? heldWording[held]
+        : detail.summary.status === "Pending"
+          ? null
+          : proposalStateLabel(detail.summary),
+    held: held !== null,
   };
+}
+
+/**
+ * The lines that expand below a file's row, built only when it is opened: every row of a modified
+ * file, the whole text of an added or deleted file. `null` for a rename (its content is unchanged)
+ * and for a file without lines.
+ */
+export function changeCardLines(file: ChangeCardFile): ChangeCardLines | null {
+  const { source } = file;
+  if (source === null) return null;
+  if (file.kind === "Modified") {
+    const rows = source.blocks.flatMap((block) => block.rows);
+    return rows.length === 0 ? null : { rows };
+  }
+  if (file.kind === "Added" && source.after_source !== null)
+    return { text: { change: "Added", source: source.after_source } };
+  if (file.kind === "Deleted" && source.before_source !== null)
+    return { text: { change: "Deleted", source: source.before_source } };
+  return null;
+}
+
+/** Whether a file has lines to expand, without building them. */
+export function hasLines(file: ChangeCardFile): boolean {
+  const { source } = file;
+  if (source === null) return false;
+  if (file.kind === "Modified") return source.blocks.some((block) => block.rows.length > 0);
+  if (file.kind === "Added") return source.after_source !== null;
+  if (file.kind === "Deleted") return source.before_source !== null;
+  return false;
 }
