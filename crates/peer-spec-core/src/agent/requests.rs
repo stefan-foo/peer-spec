@@ -54,6 +54,21 @@ pub enum SteerWithMessage {
     },
 }
 
+/// The message that started `run_id`, from its capture or, before that, its admission; `None`
+/// when the run recorded none.
+fn trigger_message_id(
+    connection: &Connection,
+    run_id: &str,
+) -> Result<Option<String>, WorkbenchError> {
+    Ok(connection.query_row(
+        "SELECT COALESCE(
+             (SELECT json_extract(c.manifest,'$.action.trigger_message_id') FROM agent_captures c WHERE c.run_id=?1),
+             (SELECT json_extract(a.input,'$.manifest.action.trigger_message_id') FROM agent_admissions a WHERE a.run_id=?1))",
+        [run_id],
+        |row| row.get(0),
+    )?)
+}
+
 /// While the discussion's own turn runs, the ordinal of the message that started it: later
 /// messages of other people may steer it. `None` while no turn runs or its trigger is unknown.
 pub(crate) fn steerable_after_ordinal(
@@ -63,15 +78,41 @@ pub(crate) fn steerable_after_ordinal(
     let Some(run_id) = super::discussion_turn_id(connection, conversation_id)? else {
         return Ok(None);
     };
+    let Some(trigger) = trigger_message_id(connection, &run_id)? else {
+        return Ok(None);
+    };
     Ok(connection
         .query_row(
-            "SELECT m.ordinal FROM messages m WHERE m.conversation_id=?2 AND m.id=COALESCE(
-                 (SELECT json_extract(c.manifest,'$.action.trigger_message_id') FROM agent_captures c WHERE c.run_id=?1),
-                 (SELECT json_extract(a.input,'$.manifest.action.trigger_message_id') FROM agent_admissions a WHERE a.run_id=?1))",
-            [run_id.as_str(), conversation_id],
+            "SELECT ordinal FROM messages WHERE conversation_id=?2 AND id=?1",
+            [trigger.as_str(), conversation_id],
             |row| row.get(0),
         )
         .optional()?)
+}
+
+/// A run that ended without an answer (failed, stopped, interrupted) turns the request it
+/// answered into "unfinished" when the owner had approved it, inside the transaction that saved
+/// the run, so the requester sees that nothing follows. Any other trigger is left alone.
+pub(super) fn record_unfinished(
+    connection: &Connection,
+    run_id: &str,
+) -> Result<(), WorkbenchError> {
+    if let Some(message_id) = trigger_message_id(connection, run_id)? {
+        agent_requests::record_unfinished(connection, &message_id)?;
+    }
+    Ok(())
+}
+
+/// The request that `run_id` left unfinished, once recorded: the one the owner's devices relay to
+/// the other people after the run's commit.
+pub(super) fn unfinished_request(
+    connection: &Connection,
+    run_id: &str,
+) -> Result<Option<String>, WorkbenchError> {
+    let Some(message_id) = trigger_message_id(connection, run_id)? else {
+        return Ok(None);
+    };
+    Ok(agent_requests::is_unfinished(connection, &message_id)?.then_some(message_id))
 }
 
 /// Marks the just posted own message `message_id` as a request for `request`'s agent, inside

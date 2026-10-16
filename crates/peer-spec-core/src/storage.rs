@@ -146,11 +146,12 @@ const UPGRADES: &[Upgrade] = &[
         rebuilds_tables: false,
     },
     // The changes auto-accept held for review and why (SPEC-020 D9), and the message an agent
-    // answer replies to (D11); a new table and a nullable column. A schema 32 build refuses the
-    // upgraded store.
+    // answer replies to (D11); a new table and a nullable column; the agent request outcomes are
+    // rebuilt to allow an approved request whose run did not finish (D6). A schema 32 build
+    // refuses the upgraded store.
     Upgrade {
         apply: upgrade_to_33,
-        rebuilds_tables: false,
+        rebuilds_tables: true,
     },
 ];
 /// The schema this build writes. A store above it is refused as newer, unmodified.
@@ -496,11 +497,13 @@ fn apply_upgrades(
     Ok(())
 }
 
-/// Schema 32 → 33 (SPEC-020): the held-for-review record (`review`) and the replied-to message
-/// of agent answers (`conversations`), one step because no released store has schema 33.
+/// Schema 32 → 33 (SPEC-020): the held-for-review record (`review`), the replied-to message of
+/// agent answers and the unfinished request outcome (`conversations`), one step because no
+/// released store has schema 33.
 fn upgrade_to_33(connection: &Connection) -> Result<(), WorkbenchError> {
     crate::review::upgrade_to_33(connection)?;
-    crate::conversations::upgrade_to_33(connection)
+    crate::conversations::upgrade_to_33(connection)?;
+    crate::conversations::agent_requests::upgrade_to_33(connection)
 }
 
 /// Schema 11 → 12 (SPEC-008 D18). Project trust (D39): existing projects are trusted, so their

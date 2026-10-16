@@ -556,6 +556,12 @@ impl<'a> WriterSection<'a> {
         &self.core.replicas
     }
 
+    /// Tells the members of the shares this process hosts about the committed outcome of
+    /// `message_id` (see [`crate::collaboration::hosting::Shares::agent_outcome_recorded`]).
+    pub(crate) fn relay_agent_outcome(&self, message_id: &str) {
+        self.core.shares.agent_outcome_recorded(self.core, message_id);
+    }
+
     fn require_committed(&self, what: &str) -> Result<(), WorkbenchError> {
         if !self.store.connection.is_autocommit() {
             return Err(WorkbenchError::RecoveryRequired(format!(

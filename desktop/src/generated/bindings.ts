@@ -226,7 +226,9 @@ export type AgentRequestState =
  */
 "Waiting" | "Approved" | "Declined" | 
 /**  The owner steered their running turn with this message. */
-"Steered";
+"Steered" | 
+/**  The owner approved it, but the run failed or was stopped without an answer. */
+"Unfinished";
 
 /**
  *  Native snapshot retains its originating identities through navigation and provider loss.

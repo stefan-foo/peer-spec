@@ -2,7 +2,7 @@
 // is a chip in the composer and in the sent message (also on the guest, resolved against its own copy),
 // and a click on the chip opens the document that holds it, scrolled to the heading. See people-steps.mjs.
 
-import { PANEL_THREAD, selectedFileTab, setMessageMode } from "./fixture-project.mjs";
+import { PANEL_THREAD, selectedFileTab, setRecipient } from "./fixture-project.mjs";
 import {
   choosePopupOption,
   clickInTranscript,
@@ -33,7 +33,7 @@ export async function run(app) {
     await openSharedDiscussion(session);
 
     await part("T11 '#REQ' lists the requirements and a chosen one is a chip in the message box", async () => {
-      await setMessageMode(host, PANEL_THREAD, "comment");
+      await setRecipient(host, PANEL_THREAD, "chat");
       await host.click(`${COMPOSER} textarea`);
       await host.type("See #REQ");
       const options = await host.waitUntil("the # list", async () => {

@@ -16,8 +16,9 @@ import {
   POPOUT_FRAME,
   POPOUT_THREAD,
   postComment,
-  REQUESTS,
+  REQUEST_CARD,
   waitForAnswers,
+  waitForRecipientName,
   withPeopleSession,
 } from "./people-steps.mjs";
 
@@ -47,14 +48,15 @@ export async function run(app) {
       await guest.type("@");
       await choosePopupOption(guest, "Alex's agent");
       await guest.type(" What is the retry policy?");
+      await waitForRecipientName(guest, "Alex's agent");
       await guest.press("Enter");
-      await popout.waitUntil("Approve in the popped-out window", () => popoutHas(".discussion-agent-requests button", "Approve"), { timeout: 30_000 });
+      await popout.waitUntil("Approve in the popped-out window", () => popoutHas(".agent-request-card[data-kind='decide'] button", "Approve"), { timeout: 30_000 });
       await session.popoutLayout("with Approve / Decline", "popout-t9-02-approve");
       await session.popoutShots("popout-t9-03-approve-appearance");
     });
 
     await part("Popout Steer my agent in the popped-out window", async () => {
-      await clickButton(host, REQUESTS, "Approve");
+      await clickButton(host, `${REQUEST_CARD}[data-kind="decide"]`, "Approve");
       await postComment(guest, PANEL_THREAD, "Also mention the design document");
       await popout.waitUntil("'Steer my agent' in the popped-out window", () => popoutHas(".discussion-agent-requests button", "Steer my agent"), { timeout: 30_000 });
       await session.popoutLayout("with Steer my agent", "popout-t9-04-steer");

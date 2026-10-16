@@ -18,13 +18,15 @@ function written(message: Message): boolean {
 /**
  * The request card under a request to another person's agent, as this reader sees it: the owner
  * decides (`decide`: Decline and Approve); everyone else sees that it waits for the owner
- * (`waiting`), that the owner's agent is cooking on it (`cooking`), or that the owner declined it.
+ * (`waiting`), that the owner's agent is cooking on it (`cooking`), that the owner declined it, or
+ * that the approved run ended without an answer (`unfinished`).
  */
 export type RequestCard =
   | { kind: "decide" }
   | { kind: "waiting"; owner: PersonRef }
   | { kind: "cooking"; owner: PersonRef }
-  | { kind: "declined" };
+  | { kind: "declined" }
+  | { kind: "unfinished" };
 
 /** A request in the transcript and the card shown directly under it. */
 export interface PlacedRequestCard {
@@ -35,7 +37,8 @@ export interface PlacedRequestCard {
 /**
  * The card of each request in `messages` that has one now, in transcript order. A request has no card
  * once its answer is in the transcript (the answer replies to it), nor on the owner's own screen once
- * approved: the owner's agent shows its own "Cooking…" line. A steer has a status line instead.
+ * approved or unfinished: the owner's agent shows its own "Cooking…" line or its failure. A steer has
+ * a status line instead.
  */
 export function requestCards(messages: ReadonlyArray<Message>): PlacedRequestCard[] {
   const answered = new Set(
@@ -55,6 +58,8 @@ export function requestCards(messages: ReadonlyArray<Message>): PlacedRequestCar
           : [{ message, card: { kind: "cooking", owner } }];
       case "Declined":
         return [{ message, card: { kind: "declined" } }];
+      case "Unfinished":
+        return owner.is_self ? [] : [{ message, card: { kind: "unfinished" } }];
       case "Steered":
         return [];
     }

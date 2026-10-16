@@ -1,6 +1,8 @@
 // Real UI and core, scripted JSONL provider: no model service or direct database fixture writes.
+// SPEC-020 D8: a pending change shows nothing in the document until a review starts from the
+// change card (Open in review, then In document); Done ends the review.
 import { StepFailure } from "../window.mjs";
-import { fixtureSpecification, requestEdit } from "./agent-edit.mjs";
+import { fixtureSpecification, openRequestThread, requestEdit, reviewInDocument } from "./agent-edit.mjs";
 import { installFakeProvider, invoke } from "./fake-provider.mjs";
 import {
   addFixtureProject,
@@ -10,13 +12,13 @@ import {
   pointAtWord,
   POINTED_COMPOSER,
   READER_FRAME,
-  setMessageMode,
+  setRecipient,
   showPanelList,
 } from "./fixture-project.mjs";
 
 export const name = "review";
 export const description =
-  "place fake-provider suggestions, show overview marks and file-strip dots, traverse files and accept exact displayed changes, review keys (J/K/A/R) and undo of a held decision";
+  "a fake-provider change shows nothing in the document until a review starts from its change card; then overview marks and file-strip dots, traversal across files, exact displayed changes, review keys (J/K/A/R), undo of a held decision and Done";
 
 const OVERVIEW = "main.reader .reader-overview";
 const SCROLLER = "main.reader .content-surface-scroller";
@@ -39,17 +41,27 @@ export async function run(app) {
     rationale: "Exercise in-place review with disposable source files.",
   } }), { workspaceSteps: edits.map((edit) => ({ write: { path: edit.relative_path, contents: edit.after_source } })) });
   await requestEdit(app.window, specification.id, "Suggest the fixture changes for in-place review.", "Review fixture");
-  await app.window.waitForName("Review suggestions", { role: "toolbar" });
+  // The change is a card in the discussion's thread; the document shows nothing of it (D8).
+  await openRequestThread(app.window, "Review fixture");
+  await expectCard(app.window);
+  await expectDocumentShowsNoChanges(app.window);
+  await app.window.screenshot("00-change-card");
+  await reviewInDocument(app.window, "requirements.md");
   // The floating pill (prototype `.revbar`) shows what is left; the per-file counts are its tooltip.
   await app.window.waitUntil("the review pill to count both files' changes", () => app.window.evaluate(`(() => {
     const counts = document.querySelector('.reader-review-bar .reader-review-counts');
     return counts !== null && counts.innerText.includes('2 left') &&
       counts.title.includes('1 change in requirements.md') && counts.title.includes('1 change in design.md');
   })()`));
-  await app.window.clickByName("Next suggested change", { role: "button" });
   await app.window.waitUntil("core diff slots in requirements", () => app.window.evaluateInFrame(READER_FRAME,
     "document.querySelector('.peer-spec-inline-slot .peer-spec-proposal-diff') !== null"));
   await app.window.screenshot("01-in-place");
+  // Done ends the review: the document shows nothing again, and the review can start again.
+  await app.window.clickByName("Done", { role: "button" });
+  await expectDocumentShowsNoChanges(app.window);
+  await reviewInDocument(app.window, "requirements.md");
+  await app.window.waitUntil("core diff slots in requirements again", () => app.window.evaluateInFrame(READER_FRAME,
+    "document.querySelector('.peer-spec-inline-slot .peer-spec-proposal-diff') !== null"));
   await checkOverview(app.window);
   // Inventory order puts design.md before requirements.md, so Previous opens design and Next returns.
   await app.window.clickByName("Previous suggested change", { role: "button" });
@@ -100,6 +112,30 @@ export async function run(app) {
   if (notices !== "") throw new StepFailure(`The reader shows diagnostics: ${notices}`);
 }
 
+/** The card names both changed files with counts (file rows, SPEC-020 D8). */
+async function expectCard(window) {
+  const card = await window.evaluate(`(() => {
+    const card = document.querySelector(${JSON.stringify(`${PANEL_THREAD} .change-card`)});
+    return { title: card.querySelector(".change-card-title")?.textContent ?? "",
+      files: [...card.querySelectorAll(".change-card-path")].map((path) => path.textContent) };
+  })()`);
+  if (card.title !== "Changed 2 files" || card.files.toSorted().join() !== "design.md,requirements.md") {
+    throw new StepFailure(`The change card reads ${JSON.stringify(card)}; expected "Changed 2 files" listing both documents.`);
+  }
+}
+
+/** Nothing of a pending change is in the document or its toolbar outside a review (D8). */
+async function expectDocumentShowsNoChanges(window) {
+  const shown = await window.evaluate(`({
+    toolbar: document.querySelector('[role=toolbar][aria-label="Review suggestions"]') !== null,
+    diamonds: document.querySelectorAll(${JSON.stringify(`${OVERVIEW} .reader-overview-suggestion`)}).length,
+  })`);
+  const slots = await window.evaluateInFrame(READER_FRAME, "document.querySelectorAll('.peer-spec-inline-slot').length");
+  if (shown.toolbar || shown.diamonds !== 0 || slots !== 0) {
+    throw new StepFailure(`The document shows pending changes outside a review: ${JSON.stringify({ ...shown, slots })}.`);
+  }
+}
+
 async function expectPosition(window, text) {
   const shown = await window.evaluate("document.querySelector('.reader-review-position')?.textContent ?? ''");
   if (shown !== text) throw new StepFailure(`Review position is "${shown}", expected "${text}".`);
@@ -116,7 +152,7 @@ async function expectUnchanged(window, specificationId, edits) {
 /** Posts a comment on a word of the first paragraph (comment pointer mode), so the overview has a discussion mark. */
 async function postBlockComment(window) {
   await pointAtWord(window, "c", "small");
-  await setMessageMode(window, POINTED_COMPOSER, "comment");
+  await setRecipient(window, POINTED_COMPOSER, "chat");
   await window.click(`${POINTED_COMPOSER} .composer textarea`);
   await window.type("E2E overview comment");
   await window.press("Enter");

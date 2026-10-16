@@ -34,7 +34,8 @@ interface RequestDecisions {
  * One request to another person's agent, directly under the question for everyone in the discussion
  * (SPEC-020 D6, REQ-130.1–2). The owner sees Decline and a split Approve whose menu also allows the
  * person from now on; everyone else sees that it requires the owner's approval, that the owner's agent
- * is cooking (with the owner's checkout when it differs from the reader's), or that it was declined.
+ * is cooking (with the owner's checkout when it differs from the reader's), that it was declined, or
+ * that the run did not finish.
  * The answer itself follows in the transcript.
  */
 export function AgentRequestCard({
@@ -125,6 +126,12 @@ export function AgentRequestCard({
       return (
         <div className="agent-request-card" data-kind="declined">
           <span className="agent-request-card-text">Declined</span>
+        </div>
+      );
+    case "unfinished":
+      return (
+        <div className="agent-request-card" data-kind="unfinished">
+          <span className="agent-request-card-text">Didn’t finish</span>
         </div>
       );
   }

@@ -271,6 +271,41 @@ fn a_request_waits_for_approval_and_approve_starts_the_owners_agent() {
     );
 }
 
+/// SPEC-020 D6: the run of an approved request ends without an answer (here the configured
+/// executable is missing), so the request reads "unfinished" for everyone instead of cooking on.
+#[test]
+fn an_approved_request_whose_run_failed_becomes_unfinished() {
+    let fixture = ProposalFixture::new();
+    configure(&fixture);
+    let app = fixture.app();
+    let ana = ana(&app);
+    let conversation = discussion(&app, &fixture.specification_id);
+    let own = PersonId::own();
+    let message = received(
+        &app,
+        &conversation,
+        &ana,
+        "Explain the rule",
+        Some((AddressedAction::Ask, &own)),
+    );
+    let AgentRequestReceipt::Acted {
+        action: SubmitAction::TurnStarted { run_id },
+    } = app.approve_agent_request(&message).unwrap()
+    else {
+        panic!("approving starts a turn");
+    };
+    let run = await_terminal(&app, &run_id);
+    assert!(run.status.ended_without_answer(), "{:?}", run.status);
+    assert!(
+        app.wait_for_agents_to_stop(Duration::from_secs(10))
+            .unwrap()
+    );
+    assert_eq!(
+        request_state(&app, &conversation, &message),
+        Some(AgentRequestState::Unfinished)
+    );
+}
+
 /// Decline records the outcome and runs nothing; the request no longer needs anyone.
 #[test]
 fn decline_runs_nothing_and_clears_the_request() {

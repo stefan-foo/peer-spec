@@ -250,6 +250,11 @@ impl AgentRunStatus {
     pub fn ended_without_result(self) -> bool {
         matches!(self, Self::Failed | Self::Interrupted)
     }
+
+    /// The turn ended and no answer will follow: it failed, was stopped or was interrupted.
+    pub fn ended_without_answer(self) -> bool {
+        self.ended_without_result() || self == Self::Stopped
+    }
 }
 /// A provider option is untrusted text presented without executing it.
 #[derive(Clone, Debug, Serialize, Deserialize)]
