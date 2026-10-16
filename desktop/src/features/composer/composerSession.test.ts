@@ -135,6 +135,44 @@ async function readySession(host: ReturnType<typeof fakeApi>) {
   return session;
 }
 
+describe("Draft autosave", () => {
+  it("restarts the wait on every edit and saves once, with the newest text, after typing pauses", async () => {
+    const host = fakeApi();
+    const saves: string[] = [];
+    host.api.saveDraft = (_id, expected, title, body) => {
+      saves.push(body);
+      return Promise.resolve({ ...draft, revision: expected + 1, title, body });
+    };
+    const timers: { run: () => void; cancelled: boolean }[] = [];
+    const session = new ComposerSession(
+      draft,
+      {
+        api: host.api,
+        newId: () => "id",
+        later: (run) => {
+          const timer = { run, cancelled: false };
+          timers.push(timer);
+          return () => {
+            timer.cancelled = true;
+          };
+        },
+      },
+      { Specification: { specification_id: "s1" } },
+    );
+    await session.load();
+
+    session.setProjection({ text: "H", mentions: [] });
+    session.setProjection({ text: "He", mentions: [] });
+    session.setProjection({ text: "Hey", mentions: [] });
+    const pending = timers.filter((timer) => !timer.cancelled);
+    expect(pending).toHaveLength(1);
+    pending[0]?.run();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(saves).toEqual(["Hey"]);
+  });
+});
+
 describe("Continue conversation", () => {
   it("captures the displayed discussion revision and the newest comment, and admits once", async () => {
     const host = fakeApi();
