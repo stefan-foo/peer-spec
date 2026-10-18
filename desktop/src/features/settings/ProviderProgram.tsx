@@ -1,21 +1,14 @@
 import { type ReactElement, useState } from "react";
 
 import { Button, InfoButton, InlineNotice } from "../../components";
-import type { ProviderKind, ProviderStatus } from "../../generated/bindings";
+import type { ProviderStatus } from "../../generated/bindings";
 import { chooseProgramFile } from "../../ipc/agentSettings";
 import { describeFailure } from "../../ipc/host";
 import { DetailRow } from "./DetailRow";
 import { GuardedButton } from "./GuardedButton";
 import { PathText } from "./PathText";
-import { providerNames } from "./providerState";
 import type { ProviderSettingsValue } from "./providerSettings";
-
-const executableInfo: Readonly<Record<ProviderKind, string>> = {
-  codex:
-    "Peer Spec starts Codex without a shell and uses the first of these that starts as a native program: the path you chose, the Codex install directory variable, the operating system's official installer locations, the PATH, then known package layouts. Launcher scripts are never run.",
-  claude:
-    "Peer Spec starts Claude Code without a shell and uses the path you chose, else the native installer's location, the PATH, then known package links. Launcher scripts are never run. Peer Spec never reads or stores your Claude account.",
-};
+import { executableInfo } from "./providerState";
 
 /** Props of {@link ProviderProgram}. */
 export interface ProviderProgramProps {
@@ -44,7 +37,7 @@ export function ProviderProgram({
   onSave,
   onFind,
 }: ProviderProgramProps): ReactElement {
-  const name = providerNames[status.provider];
+  const name = status.display_name;
   const [failure, setFailure] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [findAsked, setFindAsked] = useState(false);

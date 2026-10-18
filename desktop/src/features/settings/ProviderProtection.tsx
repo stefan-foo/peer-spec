@@ -3,7 +3,6 @@ import type { ReactElement } from "react";
 import { InfoButton } from "../../components";
 import type { ProviderStatus } from "../../generated/bindings";
 import { currentPlatform } from "../../theme/platform";
-import { providerNames } from "./providerState";
 import { ProtectionStatus } from "./ProtectionStatus";
 
 /** The operating system as people name it, for the protection texts; "this computer" when unknown. */
@@ -29,7 +28,7 @@ function computerName(): string {
  * its turns are refused here.
  */
 export function ProviderProtection({ status }: { status: ProviderStatus }): ReactElement {
-  const name = providerNames[status.provider];
+  const name = status.display_name;
   const { protection } = status;
   if (protection === "Unconfined") {
     return (

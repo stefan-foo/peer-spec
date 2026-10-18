@@ -9,6 +9,7 @@ import type {
   UsageGap,
 } from "../../generated/bindings";
 import { shortDate } from "../../components/localTime";
+import { providerNames } from "../settings/providerState";
 
 /**
  * What the context meter and the account limits show (SPEC-012 D9, SPEC-015 REQ-095), derived from
@@ -16,12 +17,6 @@ import { shortDate } from "../../components/localTime";
  * drawn as zero, estimated, or filled in from a model table. Time passing never edits a figure;
  * the interface only compares its clock with the core's `fresh_until` and the windows' `resets_at`.
  */
-
-/** Names the interface gives the providers. */
-const providerNames: Readonly<Record<ProviderKind, string>> = {
-  codex: "Codex",
-  claude: "Claude Code",
-};
 
 /** The word for a figure that is not reported. */
 export const unavailableText = "Unavailable";

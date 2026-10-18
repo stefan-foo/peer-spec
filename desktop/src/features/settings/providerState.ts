@@ -15,7 +15,10 @@ export interface InstallStateView {
   guidance: string | null;
 }
 
-/** The providers Settings lists, with the names people read. */
+/**
+ * The names people read, for the places that have no provider status at hand (a model's group, the
+ * limits, the search terms); a status carries the core's own `display_name`.
+ */
 export const providerNames: Readonly<Record<ProviderKind, string>> = {
   codex: "Codex",
   claude: "Claude Code",
@@ -30,17 +33,27 @@ const subscriptionNames: Readonly<Record<ProviderKind, string>> = {
 /** Who publishes each provider's program, whose terms apply to the person's own sign-in (SPEC-021 D9). */
 const vendorNames: Readonly<Record<ProviderKind, string>> = { codex: "OpenAI", claude: "Anthropic" };
 
+/** How Peer Spec looks for each provider's program, for the Program row's info popover. */
+export const executableInfo: Readonly<Record<ProviderKind, string>> = {
+  codex:
+    "Peer Spec starts Codex without a shell and uses the first of these that starts as a native program: the path you chose, the Codex install directory variable, the operating system's official installer locations, the PATH, then known package layouts. Launcher scripts are never run.",
+  claude:
+    "Peer Spec starts Claude Code without a shell and uses the path you chose, else the native installer's location, the PATH, then known package links. Launcher scripts are never run. Peer Spec never reads or stores your Claude account.",
+};
+
 /** The command that starts a provider's own program, for guidance texts. */
 const programNames: Readonly<Record<ProviderKind, string>> = { codex: "codex", claude: "claude" };
 
 /** The terms posture shown in a provider's info popover (D9): its own sign-in, its vendor's terms. */
-export function termsText(provider: ProviderKind): string {
-  return `Uses your own ${providerNames[provider]} sign-in. ${vendorNames[provider]}'s terms apply.`;
+export function termsText(status: Pick<ProviderStatus, "provider" | "display_name">): string {
+  return `Uses your own ${status.display_name} sign-in. ${vendorNames[status.provider]}'s terms apply.`;
 }
 
 /** Sentence-case text for the core's typed installation state (SPEC-010 REQ-063.2). */
-export function installStateView(provider: ProviderKind, state: InstallState): InstallStateView {
-  const name = providerNames[provider];
+export function installStateView(
+  status: Pick<ProviderStatus, "provider" | "display_name" | "state">,
+): InstallStateView {
+  const { provider, display_name: name, state } = status;
   if (state === "Disabled") return { label: "Off", unavailable: false, guidance: null };
   if (state === "Ready") return { label: "Ready", unavailable: false, guidance: null };
   if (state === "NotInstalled") {
@@ -68,13 +81,13 @@ export function installStateView(provider: ProviderKind, state: InstallState): I
  * with the `explanation` that says so and why; a list from the program needs none.
  */
 export function modelSourceView(
-  provider: ProviderKind,
+  name: string,
   source: ModelSource,
 ): { label: string; explanation: string | null } {
   if (source === "Program") return { label: "From the program", explanation: null };
   return {
     label: "Built-in list",
-    explanation: `This list is not from the ${providerNames[provider]} program: Peer Spec could not read the program's models, so it shows its own built-in list. Reason: ${source.Curated.reason}`,
+    explanation: `This list is not from the ${name} program: Peer Spec could not read the program's models, so it shows its own built-in list. Reason: ${source.Curated.reason}`,
   };
 }
 
@@ -125,7 +138,7 @@ export interface ProviderRowSummary {
 export function providerRowSummary(status: ProviderStatus, checking: boolean): ProviderRowSummary {
   if (checking) return { state: "Checking…", unavailable: false, version: null, signIn: null };
   if (!status.enabled) return { state: "Off", unavailable: false, version: null, signIn: null };
-  const view = installStateView(status.provider, status.state);
+  const view = installStateView(status);
   return {
     state: view.label,
     unavailable: view.unavailable,
@@ -141,7 +154,7 @@ export function providerRowSummary(status: ProviderStatus, checking: boolean): P
  */
 export function providerNotReadyReason(status: ProviderStatus): string | null {
   if (!status.enabled) return "Off";
-  const view = installStateView(status.provider, status.state);
+  const view = installStateView(status);
   if (status.state === "Ready") return null;
   return typeof status.state === "object" && "Unavailable" in status.state && view.guidance !== null
     ? `${view.label}: ${view.guidance}`

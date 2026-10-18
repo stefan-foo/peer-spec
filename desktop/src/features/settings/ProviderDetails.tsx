@@ -9,7 +9,7 @@ import { ProviderOptions } from "./ProviderOptions";
 import { ProviderProgram } from "./ProviderProgram";
 import { ProviderProtection } from "./ProviderProtection";
 import { ProviderSignIn, type SignInActions } from "./ProviderSignIn";
-import { installStateView, modelSourceView, providerNames, termsText } from "./providerState";
+import { installStateView, modelSourceView, termsText } from "./providerState";
 import type { ProviderSettingsValue } from "./providerSettings";
 import { Searchable } from "./Searchable";
 import type { CheckOutcome } from "./useProviderChecks";
@@ -64,14 +64,14 @@ export function ProviderDetails({
   signInFailure,
 }: ProviderDetailsProps): ReactElement {
   const { provider, enabled } = status;
-  const name = providerNames[provider];
-  const view = installStateView(provider, status.state);
-  const modelSource = modelSourceView(provider, status.model_source);
+  const name = status.display_name;
+  const view = installStateView(status);
+  const modelSource = modelSourceView(name, status.model_source);
   return (
     <section className="provider-details" aria-label={`${name} details`}>
       <div className="provider-detail-header">
         <h3>{name}</h3>
-        <InfoButton title={`About ${name} and terms`} details={termsText(provider)} />
+        <InfoButton title={`About ${name} and terms`} details={termsText(status)} />
         <span className="settings-spacer" />
         {outcome?.kind === "checked" && !checking && (
           <span className="settings-caption">{checkedText(outcome.at)}</span>

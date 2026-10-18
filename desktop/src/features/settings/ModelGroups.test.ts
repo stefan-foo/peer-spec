@@ -95,6 +95,7 @@ function pickerOf(...rows: ModelVisibilityRow[]): ModelPickerState {
 function status(provider: ProviderKind, overrides: Partial<ProviderStatus> = {}): ProviderStatus {
   return {
     provider,
+    display_name: provider === "codex" ? "Codex" : "Claude Code",
     enabled: true,
     executable_path: null,
     version: null,

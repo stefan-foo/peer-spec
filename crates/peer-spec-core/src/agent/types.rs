@@ -180,6 +180,8 @@ impl Default for CodexSettings {
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ProviderStatus {
     pub provider: ProviderKind,
+    /// The provider's name as people read it ([`ProviderKind::display_name`]).
+    pub display_name: &'static str,
     /// Whether the provider is turned on in Settings.
     pub enabled: bool,
     /// The executable that was checked; `None` when it is turned off or none was found.
@@ -226,6 +228,7 @@ impl ProviderStatus {
     ) -> Self {
         Self {
             provider,
+            display_name: provider.display_name(),
             enabled,
             executable_path,
             version,
