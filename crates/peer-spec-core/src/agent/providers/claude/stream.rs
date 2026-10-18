@@ -36,7 +36,8 @@ pub(super) enum Line {
     Init(Init),
     /// The preview changed.
     Preview,
-    /// Reported tool invocation metadata or an explicit tool result; no thinking blocks.
+    /// Reported tool invocation metadata, an explicit tool result or streamed thinking (never
+    /// redacted thinking).
     WorkSteps(Vec<StepUpdate>),
     /// A `rate_limit_event` the account's limits record (SPEC-012 D6).
     RateLimit(LimitBucket),
@@ -114,6 +115,10 @@ pub(super) struct Stream {
     preview: String,
     /// Bounded partial tool arguments; completed assistant messages provide authoritative input.
     tools: BTreeMap<u64, ToolBlock>,
+    /// Content block index -> the reasoning step of the thinking block that is streaming there.
+    thoughts: BTreeMap<u64, String>,
+    /// Thinking blocks seen this turn; names the next reasoning step.
+    thought_count: u64,
     /// The usage of the last main-conversation request that reported a readable one.
     request_usage: Option<RequestUsage>,
     /// The `result` line's `modelUsage`, for the context window.
@@ -275,6 +280,30 @@ impl Stream {
                     return Vec::new();
                 };
                 match event["type"].as_str() {
+                    Some("content_block_start") if event["content_block"]["type"] == "thinking" => {
+                        if self.thoughts.len() >= 200 {
+                            return Vec::new();
+                        }
+                        let id = format!("thinking-{}", self.thought_count);
+                        self.thought_count += 1;
+                        let step =
+                            reasoning_step(&id, event["content_block"]["thinking"].as_str(), false);
+                        self.thoughts.insert(index, id);
+                        vec![step]
+                    }
+                    Some("content_block_delta") if event["delta"]["type"] == "thinking_delta" => {
+                        match (
+                            self.thoughts.get(&index),
+                            event["delta"]["thinking"].as_str(),
+                        ) {
+                            (Some(id), Some(text)) => vec![reasoning_step(id, Some(text), false)],
+                            _ => Vec::new(),
+                        }
+                    }
+                    Some("content_block_stop") if self.thoughts.contains_key(&index) => {
+                        let id = self.thoughts.remove(&index).expect("checked above");
+                        vec![reasoning_step(&id, None, true)]
+                    }
                     Some("content_block_start") if event["content_block"]["type"] == "tool_use" => {
                         let block = &event["content_block"];
                         let Some(step) = tool_step(block, true) else {
@@ -381,6 +410,22 @@ impl Stream {
             }
             _ => false,
         }
+    }
+}
+
+/// A streamed thinking block as a reasoning step, like a Codex reasoning summary: the text appends
+/// as it arrives, bounded by the step's detail limit. Redacted thinking has no such block.
+fn reasoning_step(id: &str, text: Option<&str>, ended: bool) -> StepUpdate {
+    StepUpdate {
+        id: id.into(),
+        kind: Kind::ReasoningSummary,
+        label: "Reasoning summary".into(),
+        detail: text
+            .filter(|text| !text.is_empty())
+            .map(|text| bounded(text, DETAIL_LIMIT)),
+        started: !ended,
+        ended,
+        append_detail: true,
     }
 }
 
@@ -758,7 +803,7 @@ mod tests {
     }
 
     #[test]
-    fn claude_work_steps_capture_named_tools_and_explicit_results_without_thinking_or_contents() {
+    fn claude_work_steps_capture_named_tools_and_explicit_results_without_completed_thinking_or_contents() {
         let fixture = crate::review::test_support::ProposalFixture::new();
         let app = fixture.app();
         let mut capture = crate::agent::work_steps::begin(&app.core, &fixture.run_id).unwrap();
@@ -829,8 +874,39 @@ mod tests {
             "a successful tool result is not a reported exit code"
         );
         assert!(steps[0].ended);
-        let thinking = json!({"type":"stream_event","event":{"type":"content_block_delta","index":2,"delta":{"type":"thinking_delta","thinking":"PRIVATE"}}});
-        assert_eq!(stream.line(&thinking, &expected()).unwrap(), Line::Other);
+    }
+
+    #[test]
+    fn claude_thinking_streams_as_a_reasoning_step_and_redacted_thinking_stays_hidden() {
+        let fixture = crate::review::test_support::ProposalFixture::new();
+        let app = fixture.app();
+        let mut capture = crate::agent::work_steps::begin(&app.core, &fixture.run_id).unwrap();
+        let mut stream = Stream::default();
+        let events = [
+            json!({"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}),
+            json!({"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"**Checking** the "}}),
+            json!({"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"retry rules"}}),
+            json!({"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"PRIVATE SIGNATURE"}}),
+            json!({"type":"content_block_stop","index":0}),
+            json!({"type":"content_block_start","index":1,"content_block":{"type":"redacted_thinking","data":"PRIVATE REDACTED"}}),
+            json!({"type":"content_block_delta","index":1,"delta":{"type":"thinking_delta","thinking":"PRIVATE REDACTED DELTA"}}),
+            json!({"type":"content_block_stop","index":1}),
+        ];
+        for event in events {
+            let line = json!({"type":"stream_event","parent_tool_use_id":null,"event":event});
+            if let Line::WorkSteps(steps) = stream.line(&line, &expected()).unwrap() {
+                capture.record(&app.core, &fixture.run_id, steps).unwrap();
+            }
+        }
+        let steps = app.run_work_steps(&fixture.run_id).unwrap().unwrap();
+        assert_eq!(steps.len(), 1);
+        assert_eq!(steps[0].kind, Kind::ReasoningSummary);
+        assert_eq!(
+            steps[0].detail.as_deref(),
+            Some("**Checking** the retry rules")
+        );
+        assert!(steps[0].started_at.is_some() && steps[0].ended_at.is_some());
+        assert!(!serde_json::to_string(&steps).unwrap().contains("PRIVATE"));
     }
 
     #[test]

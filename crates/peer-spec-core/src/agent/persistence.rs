@@ -642,9 +642,14 @@ pub(super) fn save(connection: &Connection, run: &AgentRun) -> Result<(), Workbe
             params![run.run_id,run.specification_id],
         )?;
     }
+    // The rendered preview is a presentation of `provisional_text`, never stored.
+    let stored = AgentRun {
+        provisional_html: None,
+        ..run.clone()
+    };
     connection.execute(
         &SAVE_SNAPSHOT,
-        params![run.run_id, serde_json::to_string(run)?],
+        params![run.run_id, serde_json::to_string(&stored)?],
     )?;
     if !run.status.is_active() {
         super::steering::finish(connection, &run.run_id)?;

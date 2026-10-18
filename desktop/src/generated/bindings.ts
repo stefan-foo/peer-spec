@@ -276,6 +276,12 @@ export type AgentRun = {
 	effective_model: ModelRef | null,
 	effective_reasoning_effort: string | null,
 	provisional_text: string,
+	/**
+	 *  `provisional_text` without a reply trailer, rendered as the posted message is (D13). Set
+	 *  only when a run is read for presentation (`agent_run`, `find_agent_run`); never stored in
+	 *  the snapshot, and `None` while there is no text to show.
+	 */
+	provisional_html?: string | null,
 	error: string | null,
 	question_request: AgentQuestionRequest | null,
 	capture: AgentCaptureState,
@@ -3566,7 +3572,7 @@ export type RunContainmentView = {
 	weakest_label: Enforcement | null,
 } & RunContainment;
 
-/**  Provider-reported work metadata; no raw reasoning, tool output or file contents are retained. */
+/**  Provider-reported work metadata: reasoning summaries and streamed thinking, but no raw reasoning, tool output or file contents. */
 export type RunWorkStep = {
 	kind: RunWorkStepKind,
 	label: string,
