@@ -1,32 +1,86 @@
 # Specifications
 
-Index of the specifications in this folder, with their verified status as of 2026-10-16 (checked against `main`, the code and the end-to-end scenarios, not only each document's own status line). Each specification keeps `requirements.md`, `design.md`, `tasks.md`, and where needed `adrs/`, `gwt.yaml` and a short `evidence/README.md`. Superseded design, rejected options, historical narrative and bulky evidence were removed in the 2026-10-16 cleanup and remain in git history.
+The board of everything specified, proposed or only imagined for Peer Spec, grouped by what it needs next. Statuses
+were checked against `main`, the code and the end-to-end scenarios on 2026-10-16 and updated on 2026-10-18.
+Each specification keeps `requirements.md`, `design.md`, `tasks.md`, and where needed `adrs/`, `gwt.yaml`,
+`design/` (visual proposals) and `evidence/`. Removed history lives in git.
 
-Status values: **Implemented** (on `main`), **In progress** (partly on `main` or on an open branch), **Draft** (written, not authorized), **Frozen** (implemented, no longer maintained).
+The primary application is the Tauri desktop app (`desktop/`, SPEC-008). The Swift macOS app and
+`crates/peer-spec-ffi` are frozen and not updated for core changes. IDs are never reused or renumbered (SPEC-003 to
+SPEC-006 were merged or renumbered into SPEC-002 and SPEC-007 to SPEC-010 on 2026-10-05). Next free IDs: REQ-149,
+SCN-418.
 
-The primary application is the Tauri desktop app (`desktop/`, SPEC-008). The Swift macOS app and `crates/peer-spec-ffi` are frozen and not updated for core changes.
+## Decide next
 
-| ID | Specification | What it delivers | Status |
+What is waiting on you, in a suggested order. Each line names the decision, not the work.
+
+| # | Item | What it needs from you |
+|---|---|---|
+| 1 | [SPEC-021](SPEC-021-provider-settings/requirements.md) Provider settings | **Ready to implement.** Decisions settled; authorize implementation (prompt: [implementation-prompt.md](SPEC-021-provider-settings/implementation-prompt.md)). Q3 is settled by a probe during the work. |
+| 2 | [SPEC-022](SPEC-022-extensions/requirements.md) Extensions | Answer Q1–Q5 (catalog hosting, package format, versions, updates, per-project). Then design and tasks. |
+| 3 | [SPEC-017](SPEC-017-code-review/proposal.md) GitLab review | First extension. Answer its section 9 decisions after SPEC-022; then requirements. |
+| 4 | [SPEC-020](SPEC-020-agent-conversation-model/requirements.md) T6 | Approve or reject Q1 (merge at apply time, conflict card, retire Agent mode). |
+| 5 | [SPEC-024](SPEC-024-design-canvas/proposal.md) Design canvas | Answer Q1–Q5, including built in or extension. |
+| 6 | [SPEC-023](SPEC-023-agent-provider-plugins/requirements.md) ACP providers | Answer Q1–Q5; after SPEC-022. |
+| 7 | [SPEC-019](SPEC-019-guest-change-cards/requirements.md) Guest change cards | Re-specify on SPEC-020's card format, or drop. |
+| 8 | [SPEC-013](SPEC-013-desktop-updater/requirements.md) Updater | Hosting decision (also gates the SPEC-022 catalog). |
+| 9 | [SPEC-011](SPEC-011-macos-interface-alignment/requirements.md) macOS alignment | Re-scope for Tauri or drop. |
+
+## In progress
+
+| ID | Specification | Done | Left |
 |---|---|---|---|
-| [SPEC-001](SPEC-001-local-macos-workbench/requirements.md) | Local macOS workbench | The v1 app on the shared Rust core: project and specification discovery, reading, global and inline discussions, Codex with skills and questions, checked proposals and source history, branches and worktrees. | **Frozen.** M0–M4 delivered (core and Tauri app); M5 direct iterations with Keep/Undo never delivered and replaced by SPEC-016; the Swift app is frozen. |
-| [SPEC-002](SPEC-002-agent-editing-coordination/requirements.md) | Agent editing coordination | Per-specification editing modes (Parallel, Sequential, Single worker), the durable editing queue, clean automatic merge and one-turn overlap reconciliation. | **Implemented** (2026-10-03 to 2026-10-06). The Tauri app offers a subset; SPEC-016 D11 amends follow-ups on a pending proposal. |
-| [SPEC-007](SPEC-007-core-foundations/requirements.md) | Core foundations | Baseline store (schema 11), exclusive data directory, execution lanes and change feed, recoverable operations, `submit_and_act`, domain rules moved out of Swift, the shared renderer. | **Implemented.** Open: T2.10 (performance budgets not measured) and T6.3 (parity ledger never recorded). |
-| [SPEC-008](SPEC-008-tauri-desktop/requirements.md) | Tauri desktop app | One Tauri 3 + CEF application on the shared core for Windows, Linux and macOS; portable core, per-provider agent containment, safe Git, team-pilot distribution. | **In progress.** Windows app and unsigned installer exist; open: Linux platform module, signing, macOS and Linux packages, legal review. |
-| [SPEC-009](SPEC-009-lan-collaboration/requirements.md) | LAN collaboration | Up to five people share one specification over the LAN: pinned device keys, Viewer / Commenter / Editor roles, host-ordered replication. | **In progress.** On `main` (host, guest, replica, share, trust). Open: physical-computer and five-person validation, macOS and Linux. |
-| [SPEC-010](SPEC-010-claude-code-provider/requirements.md) | Claude Code provider | Claude Code as a second agent provider beside Codex, using each user's own installation and sign-in. | **In progress.** Increments 1–2 on `main`. Not built: question forms, skills, refinement, compaction, reconciliation, cross-provider context seeding. |
-| [SPEC-011](SPEC-011-macos-interface-alignment/requirements.md) | macOS interface alignment | Proposed toolbar, menu-bar, Settings navigation and VoiceOver error announcements for the Swift app. | **Draft.** Not authorized, nothing built; targets the frozen Swift app and needs re-scoping for Tauri. |
-| [SPEC-012](SPEC-012-session-context-provider-usage/requirements.md) | Session context and provider usage | Context meter and account limits per provider session. | **In progress.** Increment 1 done (T1–T12); Compact now, worker context and real-provider verification (T13) remain. |
-| [SPEC-013](SPEC-013-desktop-updater/requirements.md) | Desktop updater | Signed in-app updates from a pinned release origin, with postpone and disable. | **Draft.** Not authorized; no updater code; waits on a hosting decision. |
-| [SPEC-014](SPEC-014-chat-first-discussions/requirements.md) | Chat-first discussions | Home inbox and bell, project discussions, creation proposals and "Create specification" with the discussion moved into it. | **Implemented** (T1–T8, 2026-10-09). T9 (macOS) dropped; T11 superseded by SPEC-016. |
-| [SPEC-015](SPEC-015-desktop-app-redesign/requirements.md) | Desktop app redesign | Three-pane shell, Discussions panel, comment-anywhere, settings page, One session, overview track. | **Implemented.** Not built: contributor auto-accept and a few prototype details (see its evidence README). |
-| [SPEC-016](SPEC-016-agent-workspace/requirements.md) | Agent workspace | Private agent workspace with proposals derived from bytes, added/deleted/renamed files, Revert, Claude Code commands, Steer now for every provider. | **Implemented** (2026-10-14). |
-| [SPEC-017](SPEC-017-code-review/proposal.md) | Code review via plugins | Pull and merge request review through code-host plugins (GitLab first). | **Draft proposal.** No requirements or design; the prototype is on unmerged branch `feature/SPEC-017-code-review`. |
-| [SPEC-018](SPEC-018-people-and-agents/requirements.md) | People and agents | Join requests, presence, transcript layout, private discussions, cooking/typing activity, requests to another person's agent, change cards, `#` references. | **Implemented** (T1–T12, 2026-10-15). SCN-360 (a Commenter sees the card) is covered by SPEC-019. |
-| [SPEC-019](SPEC-019-guest-change-cards/requirements.md) | Guest change cards | Guests see the host's change cards read-only. | **Draft.** Not implemented; its card format predates SPEC-020 D8 and must be re-specified first. |
-| [SPEC-020](SPEC-020-agent-conversation-model/requirements.md) | Agent conversation model | The To chip, revised agent instructions, the single request card, review cards with the held tier. | **In progress.** T1–T5 and T7 on `main`; T6 (retire Agent mode) not started, waiting on Q1. |
-| [SPEC-021](SPEC-021-provider-settings/requirements.md) | Provider settings | Settings split into Providers and Models, sign-in state per provider, models grouped by provider, a model menu that keeps its size, Claude Code model discovery, protection per provider. | **Draft** (2026-10-18). Decisions settled with the user; not authorized; Q3 waits on a probe. |
-| [SPEC-022](SPEC-022-extensions/requirements.md) | Extensions | One plugin system: program plugins and view plugins, official catalog and install from file, an Extensions page; only edge features ship as extensions. | **Draft** (2026-10-18). Not authorized; GitLab review (SPEC-017) is the first extension. |
-| [SPEC-023](SPEC-023-agent-provider-plugins/requirements.md) | Agent providers as plugins | Any ACP agent (OpenCode, Goose, Gemini CLI, local models through them) added as a provider, with a "Less protected" label where no OS sandbox exists. | **Draft** (2026-10-18). Not authorized; after SPEC-022. |
-| [SPEC-024](SPEC-024-design-canvas/proposal.md) | Design canvas | HTML designs in the reader: point, move, retype, draw and tweak, then review rendered before and after. | **Draft proposal** (2026-10-15, brought in 2026-10-18). No requirements yet. |
+| [SPEC-008](SPEC-008-tauri-desktop/requirements.md) | Tauri desktop app | Windows app and unsigned installer. | Linux platform module, signing, macOS and Linux packages, legal review. |
+| [SPEC-009](SPEC-009-lan-collaboration/requirements.md) | LAN collaboration | Host, guest, replica, share, trust on `main`. | Physical-computer and five-person validation, macOS and Linux. |
+| [SPEC-010](SPEC-010-claude-code-provider/requirements.md) | Claude Code provider | Increments 1–2. | Question forms, skills, refinement, compaction, reconciliation, cross-provider seeding. |
+| [SPEC-012](SPEC-012-session-context-provider-usage/requirements.md) | Session context and provider usage | Increment 1 (T1–T12). | Compact now, worker context, real-provider verification (T13). |
+| [SPEC-020](SPEC-020-agent-conversation-model/requirements.md) | Agent conversation model | T1–T5, T7. | T6, waiting on Q1. |
 
-Numbering note: the specifications formerly numbered SPEC-003 to SPEC-006 were merged or renumbered into SPEC-002 and SPEC-007 to SPEC-010 on 2026-10-05; IDs are never reused or renumbered.
+## Ready or drafted, not authorized
+
+| ID | Specification | What it delivers | State |
+|---|---|---|---|
+| [SPEC-021](SPEC-021-provider-settings/requirements.md) | Provider settings | Settings split into Providers, Models and Agent (with Prompts); sign-in state per provider; models grouped by provider; a model menu that keeps its size; Claude Code model discovery; protection per provider. Mockups: [design/proposal.html](SPEC-021-provider-settings/design/proposal.html). | Decisions settled 2026-10-18. |
+| [SPEC-022](SPEC-022-extensions/requirements.md) | Extensions | One plugin system: program plugins and view plugins, official catalog and install from file, an Extensions page; only edge features are extensions. | Draft, Q1–Q5 open. |
+| [SPEC-023](SPEC-023-agent-provider-plugins/requirements.md) | Agent providers as plugins | Any ACP agent (OpenCode, Goose, Gemini CLI, local models through them) as a provider; "Less protected" where no OS sandbox exists. | Draft, Q1–Q5 open. |
+| [SPEC-017](SPEC-017-code-review/proposal.md) | Code review via plugins | Pull and merge request review through code-host plugins, GitLab first. | Proposal; first SPEC-022 extension. |
+| [SPEC-024](SPEC-024-design-canvas/proposal.md) | Design canvas | HTML designs in the reader: point, move, retype, draw and tweak, then review rendered before and after. Interactive proposal: [design/proposal.html](SPEC-024-design-canvas/design/proposal.html). | Proposal, Q1–Q5 open. |
+| [SPEC-019](SPEC-019-guest-change-cards/requirements.md) | Guest change cards | Guests see the host's change cards read-only. | Draft; predates SPEC-020's card format. |
+| [SPEC-013](SPEC-013-desktop-updater/requirements.md) | Desktop updater | Signed in-app updates from a pinned release origin, with postpone and disable. | Draft; waits on hosting. |
+| [SPEC-011](SPEC-011-macos-interface-alignment/requirements.md) | macOS interface alignment | Toolbar, menu bar, Settings navigation, VoiceOver for the Swift app. | Draft; targets the frozen Swift app. |
+
+## Implemented
+
+| ID | Specification | What it delivered | Notes |
+|---|---|---|---|
+| [SPEC-002](SPEC-002-agent-editing-coordination/requirements.md) | Agent editing coordination | Editing modes, durable editing queue, clean merge, overlap reconciliation. | 2026-10-03 to 06; Tauri offers a subset. |
+| [SPEC-007](SPEC-007-core-foundations/requirements.md) | Core foundations | Baseline store, data directory, execution lanes, change feed, recoverable operations, shared renderer. | Open: T2.10 performance budgets, T6.3 parity ledger. |
+| [SPEC-014](SPEC-014-chat-first-discussions/requirements.md) | Chat-first discussions | Home inbox and bell, project discussions, creation proposals. | 2026-10-09; layout superseded by SPEC-015, T11 by SPEC-016. |
+| [SPEC-015](SPEC-015-desktop-app-redesign/requirements.md) | Desktop app redesign | Three-pane shell, Discussions panel, comment anywhere, Settings page, overview track. | Not built: contributor auto-accept, some prototype details. Settings structure revised by SPEC-021. |
+| [SPEC-016](SPEC-016-agent-workspace/requirements.md) | Agent workspace | Private agent copy, byte-derived proposals, Revert, Claude Code commands, Steer now. | 2026-10-14. |
+| [SPEC-018](SPEC-018-people-and-agents/requirements.md) | People and agents | Join requests, presence, private discussions, cooking/typing, requests to another person's agent, change cards, `#` references. | 2026-10-15. Prototype: [desktop/design/people-and-agents](../desktop/design/people-and-agents/index.html). |
+
+## Frozen
+
+| ID | Specification | Notes |
+|---|---|---|
+| [SPEC-001](SPEC-001-local-macos-workbench/requirements.md) | Local macOS workbench | v1 on the shared core; M5 never delivered (replaced by SPEC-016); Swift app frozen. |
+
+## Proposals and prototypes outside specifications
+
+| Document | What it is | State |
+|---|---|---|
+| [desktop/design/queue-proposal.md](../desktop/design/queue-proposal.md) | Agent request queue improvements. | Open idea (SPEC-020 lists a request queue as later). |
+| [desktop/design/ux-ideas-2026-10-08.md](../desktop/design/ux-ideas-2026-10-08.md) | UX brainstorm beyond Swift parity. | Partly adopted by SPEC-015 and later; the rest open. |
+| [desktop/design/v1-redesign](../desktop/design/v1-redesign/proposal.md) | V1 product and UI refinement with prototype. | Adopted as SPEC-015. |
+| [desktop/design/settings-proposal.md](../desktop/design/settings-proposal.md) | First desktop Settings structure. | Implemented; revised by SPEC-021. |
+| [desktop/design/discussions-direction.md](../desktop/design/discussions-direction.md), [experience-direction](../desktop/design/experience-direction-2026-10-08.md) | Chat-first and experience direction research. | Adopted in SPEC-014 and SPEC-015. |
+
+## Ideas (not specified)
+
+| Idea | Source | Notes |
+|---|---|---|
+| Paid Peer Spec agent with credits | User, 2026-10-18 | Beside bring-your-own agents, a hosted Peer Spec provider people buy credits for. Changes the terms posture of the built-in providers if the app is sold; see the product discussion before specifying. |
+| C4 and other diagram viewers | User, 2026-10-18 | A view plugin (SPEC-022 kind); API not specified yet. |
+| Provider instances and multiple accounts, per-project provider switches, provider environment editor, favourites and recents in the model menu | SPEC-021 research | Deferred from SPEC-021. |
+| "Implement this specification" in a Git worktree | SPEC-016 D9 | Later specification. |
