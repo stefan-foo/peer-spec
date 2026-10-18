@@ -148,6 +148,20 @@ describe("Providers page rows", () => {
     view.unmount();
   });
 
+  it("selects the row a link from another page asks for", async () => {
+    show(codex, claude);
+    const view = mount(h(ProvidersPage, { request: { provider: "claude" } }));
+    await settle();
+    expect(row(view.container, "Claude Code").getAttribute("aria-selected")).toBe("true");
+    expect(query(view.container, ".provider-details").textContent).toContain("Claude Code");
+    // A later ask selects again, even after the person chose another row.
+    click(row(view.container, "Codex"));
+    expect(row(view.container, "Codex").getAttribute("aria-selected")).toBe("true");
+    view.rerender(h(ProvidersPage, { request: { provider: "claude" } }));
+    expect(row(view.container, "Claude Code").getAttribute("aria-selected")).toBe("true");
+    view.unmount();
+  });
+
   it("shows an API key on the row as the billing method", async () => {
     show(codex, { ...claude, sign_in: { SignedIn: { method: "ApiKey", account: null } } });
     const view = mount(h(ProvidersPage));

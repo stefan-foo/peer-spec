@@ -2,7 +2,7 @@ import { type ReactElement, useCallback, useEffect, useState } from "react";
 
 import { useSettingsRevision } from "../../app/useSettingsChanged";
 import { Button, InlineNotice } from "../../components";
-import type { ModelDefault } from "../../generated/bindings";
+import type { ModelDefault, ProviderKind } from "../../generated/bindings";
 import {
   configureAgent,
   diagramRepairDefaults,
@@ -52,15 +52,21 @@ const modelsSearchTerms = ["Models", "Reasoning", "Pickers"] as const;
 /** What the Settings search matches the Models section by, besides its title. */
 export const modelsPageSearchTerms: readonly string[] = [...defaultModelsSearchTerms, ...modelsSearchTerms];
 
+/** Props of {@link ModelsPage}. */
+export interface ModelsPageProps {
+  /** Opens the Providers page with that provider selected (the link of a provider that is off or not ready). */
+  onOpenProvider: (provider: ProviderKind) => void;
+}
+
 /**
  * The Models page (SPEC-021 D1, D4): the default models (discussions, prompt refiner, diagram
- * repair) on top, then the models table of which models and levels the pickers show. One Refresh
- * models asks every provider for its models again. Opening the page reads saved files only; the
- * models are the launch's discovery (SPEC-014 D12) until the person presses Refresh models, and the
- * page rendering never asks a provider for models. A model pair saves as soon as either pop-up
- * changes. Which providers run and how they sign in is the Providers page.
+ * repair) on top, then the models table of which models and levels the pickers show, grouped by
+ * provider. One Refresh models asks every provider for its models again. Opening the page reads
+ * saved files only; the models are the launch's discovery (SPEC-014 D12) until the person presses
+ * Refresh models, and the page rendering never asks a provider for models. A model pair saves as
+ * soon as either pop-up changes. Which providers run and how they sign in is the Providers page.
  */
-export function ModelsPage(): ReactElement {
+export function ModelsPage({ onOpenProvider }: ModelsPageProps): ReactElement {
   const models = useAgentModels();
   const { setup, configurationSaved, noteFailure } = models;
   const [discussion, setDiscussion] = useState<ModelPair | null | undefined>(undefined);
@@ -210,7 +216,12 @@ export function ModelsPage(): ReactElement {
         </SettingsSection>
       </Searchable>
       <Searchable terms={modelsSearchTerms}>
-        <ModelVisibilitySettings picker={models.pickable} onSaved={visibilitySaved} />
+        <ModelVisibilitySettings
+          picker={models.pickable}
+          providers={setup?.providers}
+          onSaved={visibilitySaved}
+          onOpenProvider={onOpenProvider}
+        />
       </Searchable>
     </SettingsPage>
   );

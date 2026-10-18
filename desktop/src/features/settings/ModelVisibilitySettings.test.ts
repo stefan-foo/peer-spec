@@ -3,11 +3,17 @@ import { act, createElement as h } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import { click, mount, query, queryOf } from "../../components/mountForTest";
-import type { ModelPickerState } from "../../generated/bindings";
+import type { ModelPickerState, ProviderStatus } from "../../generated/bindings";
 import { toggleModelVisibility } from "../../ipc/agentSettings";
 import { ModelVisibilitySettings } from "./ModelVisibilitySettings";
 
-vi.mock("../../ipc/agentSettings", () => ({ toggleModelVisibility: vi.fn().mockResolvedValue(null) }));
+vi.mock("../../ipc/agentSettings", () => ({
+  toggleModelVisibility: vi.fn().mockResolvedValue(null),
+  modelVisibility: vi.fn(),
+  saveModelVisibility: vi.fn(),
+}));
+
+const noProviders = { providers: [] as ProviderStatus[], onOpenProvider: vi.fn() };
 
 const picker: ModelPickerState = {
   models: [],
@@ -48,7 +54,7 @@ const picker: ModelPickerState = {
 describe("Models table", () => {
   it("renders each model's levels as chips with the core's eligibility, and sends a provider-qualified toggle", async () => {
     const onSaved = vi.fn().mockResolvedValue(undefined);
-    const view = mount(h(ModelVisibilitySettings, { picker, onSaved }));
+    const view = mount(h(ModelVisibilitySettings, { picker, onSaved, ...noProviders }));
     const rows = view.container.querySelectorAll('[role="table"] [role="row"].settings-table-row');
     expect(rows).toHaveLength(2);
     // The last shown model cannot be hidden: drawn disabled but focusable, with its reason as the tooltip.
@@ -83,7 +89,9 @@ describe("Models table", () => {
 
   it("ignores a toggle the core refuses", async () => {
     vi.mocked(toggleModelVisibility).mockClear();
-    const view = mount(h(ModelVisibilitySettings, { picker, onSaved: vi.fn().mockResolvedValue(undefined) }));
+    const view = mount(
+      h(ModelVisibilitySettings, { picker, onSaved: vi.fn().mockResolvedValue(undefined), ...noProviders }),
+    );
     click(query(view.container, 'button[aria-label="Show Astra"]'));
     click(query(view.container, '[aria-label="Astra reasoning levels"] button[aria-pressed="true"]'));
     await act(async () => {
@@ -95,7 +103,9 @@ describe("Models table", () => {
 
   it("keeps a pressed toggle focusable while it saves, and says why a hidden model's levels are locked", async () => {
     vi.useFakeTimers();
-    const view = mount(h(ModelVisibilitySettings, { picker, onSaved: vi.fn().mockResolvedValue(undefined) }));
+    const view = mount(
+      h(ModelVisibilitySettings, { picker, onSaved: vi.fn().mockResolvedValue(undefined), ...noProviders }),
+    );
     const high = query(view.container, '[aria-label="Astra reasoning levels"] button[aria-pressed="false"]');
     high.focus();
     click(high);
@@ -118,7 +128,7 @@ describe("Models table", () => {
   });
 
   it("filters the table by the search text, by name or identifier", () => {
-    const view = mount(h(ModelVisibilitySettings, { picker, onSaved: vi.fn() }));
+    const view = mount(h(ModelVisibilitySettings, { picker, onSaved: vi.fn(), ...noProviders }));
     const search = queryOf(view.container, 'input[aria-label="Search models"]', HTMLInputElement);
     act(() => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(search, "boreal");
