@@ -25,7 +25,7 @@ describe("refiner instructions", () => {
   it("are saved with the latest explicit choice or inheritance", () => {
     const model = {
       kind: "explicit",
-      selection: { model: { provider: "Codex", model_id: "m" }, reasoning_effort: "high" },
+      selection: { model: { provider: "codex", model_id: "m" }, reasoning_effort: "high" },
     } as const;
     expect(refinementToSave({ instructions: "old", model }, "new")).toEqual({ instructions: "new", model });
     expect(refinementToSave({ instructions: "old", model: { kind: "inherit" } }, "new")).toEqual({

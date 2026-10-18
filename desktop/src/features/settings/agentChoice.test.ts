@@ -13,7 +13,7 @@ import {
 
 function model(id: string, efforts: string[], fallback: string): AgentModel {
   return {
-    provider: "Codex",
+    provider: "codex",
     id,
     display_name: `Model ${id}`,
     description: "",
@@ -23,31 +23,31 @@ function model(id: string, efforts: string[], fallback: string): AgentModel {
 }
 
 const advertised = [model("a", ["low", "high"], "low"), model("b", ["medium"], "medium")];
-const saved = { model: { provider: "Codex" as const, model_id: "a" }, reasoning_effort: "high" };
+const saved = { model: { provider: "codex" as const, model_id: "a" }, reasoning_effort: "high" };
 
 describe("the pop-ups of a model choice", () => {
   it("lists the advertised models and the efforts of the selected one", () => {
     const view = describeChoice(saved, advertised);
     expect(view.modelOptions.map((option) => option.label)).toEqual(["Model a", "Model b"]);
-    expect(view.modelValue).toBe("Codex:a");
+    expect(view.modelValue).toBe("codex:a");
     expect(view.effortOptions.map((option) => option.label)).toEqual(["Low", "High"]);
     expect(view.effortValue).toBe("high");
     expect(view.unavailable).toBe(false);
   });
 
   it("marks an unlisted saved model without offering it in a picker", () => {
-    const gone = { model: { provider: "Codex" as const, model_id: "old" }, reasoning_effort: "high" };
+    const gone = { model: { provider: "codex" as const, model_id: "old" }, reasoning_effort: "high" };
     const view = describeChoice(gone, advertised);
     expect(view.unavailable).toBe(true);
     expect(view.modelValue).toBe("");
-    expect(view.modelOptions.some((option) => option.value === "Codex:old")).toBe(false);
+    expect(view.modelOptions.some((option) => option.value === "codex:old")).toBe(false);
     expect(view.effortValue).toBe("");
   });
 
   it("does not call a saved model unavailable before any discovery", () => {
     const view = describeChoice(saved, null);
     expect(view.unavailable).toBe(false);
-    expect(view.modelOptions).toEqual([{ value: "Codex:a", label: "a" }]);
+    expect(view.modelOptions).toEqual([{ value: "codex:a", label: "a" }]);
   });
 
   it("shows an unset choice as a placeholder with no reasoning to choose", () => {
@@ -58,11 +58,11 @@ describe("the pop-ups of a model choice", () => {
   });
 
   it("resets the effort to the model's default when the model changes", () => {
-    expect(pairForModel(advertised, "Codex:b")).toEqual({
-      model: { provider: "Codex", model_id: "b" },
+    expect(pairForModel(advertised, "codex:b")).toEqual({
+      model: { provider: "codex", model_id: "b" },
       reasoning_effort: "medium",
     });
-    expect(pairForModel(advertised, "Codex:missing")).toBeUndefined();
+    expect(pairForModel(advertised, "codex:missing")).toBeUndefined();
   });
 });
 

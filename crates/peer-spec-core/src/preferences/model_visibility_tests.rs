@@ -273,7 +273,7 @@ fn inheritance_resolves_current_discussions_explicit_choices_stay_and_unset_requ
         .unwrap();
     for legacy in [
         "null",
-        r#"{"model":{"provider":"Codex","model_id":"b"},"reasoning_effort":"medium"}"#,
+        r#"{"model":{"provider":"codex","model_id":"b"},"reasoning_effort":"medium"}"#,
     ] {
         std::fs::write(
             fixture.root.join("prompt-refinement.json"),
@@ -471,7 +471,7 @@ fn toggles_preserve_unavailable_shown_models_and_their_legacy_reasoning_restrict
     let fixture = Fixture::new();
     std::fs::write(
         fixture.root.join("model-visibility.json"),
-        r#"{"shown_models":[{"provider":"Codex","model_id":"a"},{"provider":"Codex","model_id":"b"},{"provider":"Codex","model_id":"missing"}],"shown_reasoning_efforts":["high"]}"#,
+        r#"{"shown_models":[{"provider":"codex","model_id":"a"},{"provider":"codex","model_id":"b"},{"provider":"codex","model_id":"missing"}],"shown_reasoning_efforts":["high"]}"#,
     ).unwrap();
     fixture
         .app
@@ -637,7 +637,7 @@ fn invalid_saved_defaults_are_typed_errors_without_upgrade_or_fallback() {
         r#"{"model":"a"}"#,
         r#"{"model":"a","reasoning_effort":"high","unknown":true}"#,
         r#"{"kind":"inherit","selection":{"model":"a","reasoning_effort":"high"}}"#,
-        r#"{"kind":"explicit","selection":{"model":{"provider":"Codex","model_id":"a","unknown":true},"reasoning_effort":"high"}}"#,
+        r#"{"kind":"explicit","selection":{"model":{"provider":"codex","model_id":"a","unknown":true},"reasoning_effort":"high"}}"#,
     ] {
         std::fs::write(&path, invalid).unwrap();
         assert!(matches!(
@@ -681,7 +681,7 @@ fn late_metadata_repairs_defaults_even_when_visibility_needs_no_further_upgrade(
     let path = fixture.root.join("model-visibility.json");
     std::fs::write(
         &path,
-        r#"{"shown_models":[{"provider":"Codex","model_id":"a"}],"shown_reasoning_efforts":null}"#,
+        r#"{"shown_models":[{"provider":"codex","model_id":"a"}],"shown_reasoning_efforts":null}"#,
     )
     .unwrap();
     fixture

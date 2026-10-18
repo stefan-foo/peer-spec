@@ -35,7 +35,7 @@ const state: ComposerState = {
   editing_action: "Agent",
   next_submission_queued: false,
   waiting_job_id: null,
-  selection: { model: { provider: "Codex", model_id: "m" }, reasoning_effort: "high" },
+  selection: { model: { provider: "codex", model_id: "m" }, reasoning_effort: "high" },
   send_unavailable: null,
   agent_mode_unavailable: null,
   offers_visibility_choice: false,
@@ -391,7 +391,7 @@ describe("Sending while the discussion's turn runs", () => {
 });
 
 describe("diagram repair composer", () => {
-  const model = { model: { provider: "Codex" as const, model_id: "repair-model" }, reasoning_effort: "high" };
+  const model = { model: { provider: "codex" as const, model_id: "repair-model" }, reasoning_effort: "high" };
   const inline = { ...draft, scope: "Inline" as const, conversation_id: null };
   function repairSession() {
     const host = fakeApi();

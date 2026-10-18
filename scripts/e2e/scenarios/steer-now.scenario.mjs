@@ -19,7 +19,7 @@ export const description =
   "queue follow-ups during a turn, Steer now one of them (Sending, then posted), and a Claude Code session with Steer now disabled";
 
 const STEER = "button[aria-label^='Steer now with follow-up']";
-const CLAUDE_MODEL = { provider: "ClaudeCode", model_id: "claude-haiku-5-5" };
+const CLAUDE_MODEL = { provider: "claude", model_id: "claude-haiku-5-5" };
 
 /** Starts an Ask in a new discussion of the specification; the discussion is titled `body`. */
 async function ask(window, specificationId, body, choice) {
@@ -177,7 +177,7 @@ export async function run(app) {
     specification.id,
     "Explain the reading fixture",
     {
-      model: { provider: "Codex", model_id: "fixture" },
+      model: { provider: "codex", model_id: "fixture" },
       reasoning_effort: "high",
     },
   );

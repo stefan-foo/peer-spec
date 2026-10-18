@@ -12,7 +12,7 @@ const state = vi.hoisted(() => ({
     posting: false,
     activeRunId: null,
     pendingAction: null,
-    model: { model: { provider: "Codex", model_id: "astra" }, reasoning_effort: "low" },
+    model: { model: { provider: "codex", model_id: "astra" }, reasoning_effort: "low" },
     state: null,
     refinement: { kind: "idle" },
   },
@@ -22,7 +22,7 @@ vi.mock("./AgentModels", () => ({ useAgentModels: () => state.models }));
 vi.mock("./ComposerSessions", () => ({ useComposerSnapshot: () => state.snapshot }));
 
 const astra: AgentModel = {
-  provider: "Codex",
+  provider: "codex",
   id: "astra",
   display_name: "Astra",
   description: "",
@@ -34,7 +34,7 @@ const setModel = vi.fn();
 const session = { setModel, refine: vi.fn() } as unknown as ComposerSession;
 let view: Mounted | undefined;
 beforeEach(() => {
-  state.snapshot.model = { model: { provider: "Codex", model_id: "astra" }, reasoning_effort: "low" };
+  state.snapshot.model = { model: { provider: "codex", model_id: "astra" }, reasoning_effort: "low" };
   state.models.pickable.models = [astra, borealis];
 });
 afterEach(() => {
@@ -106,7 +106,7 @@ describe("composer model control", () => {
     if (high === undefined) throw new Error("High reasoning level is missing");
     click(high);
     expect(setModel).toHaveBeenLastCalledWith({
-      model: { provider: "Codex", model_id: "borealis" },
+      model: { provider: "codex", model_id: "borealis" },
       reasoning_effort: "high",
     });
     expect(document.querySelector('[role="menu"]')).toBeNull();
@@ -121,7 +121,7 @@ describe("composer model control", () => {
     low.focus();
     pressKey(low, "ArrowRight");
     expect(setModel).toHaveBeenCalledWith({
-      model: { provider: "Codex", model_id: "astra" },
+      model: { provider: "codex", model_id: "astra" },
       reasoning_effort: "medium",
     });
     expect(document.querySelector('[role="menu"]')).toBeNull();
@@ -206,7 +206,7 @@ describe("composer model control", () => {
   });
 
   it("names provider groups only when models of two or more providers are shown (D6)", () => {
-    const sonata: AgentModel = { ...astra, provider: "ClaudeCode", id: "sonata", display_name: "Sonata" };
+    const sonata: AgentModel = { ...astra, provider: "claude", id: "sonata", display_name: "Sonata" };
     state.models.pickable.models = [astra, borealis, sonata];
     const container = render();
     click(query(container, "button.composer-chip"));

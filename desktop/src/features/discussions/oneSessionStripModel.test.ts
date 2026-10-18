@@ -94,9 +94,9 @@ describe("the One session strip", () => {
 
   it("takes the provider of the session's newest request for limits shown before any report", () => {
     const claude = job("new", { mode: "SingleWorker", submission_order: 2 });
-    claude.run.requested_model = { provider: "ClaudeCode", model_id: "sonnet" };
+    claude.run.requested_model = { provider: "claude", model_id: "sonnet" };
     const codex = job("old", { mode: "SingleWorker", submission_order: 1 });
-    expect(sessionMeterProvider(activity([codex, claude], inSession))).toBe("ClaudeCode");
+    expect(sessionMeterProvider(activity([codex, claude], inSession))).toBe("claude");
     expect(sessionMeterProvider(activity([], inSession))).toBeNull();
   });
 

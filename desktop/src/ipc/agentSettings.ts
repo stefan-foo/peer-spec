@@ -34,6 +34,29 @@ export function checkProvider(provider: ProviderKind, operationId: string): Prom
   return call("check_provider", { provider, operation_id: operationId });
 }
 
+/**
+ * `sign_in_provider` (Sign in, SPEC-021 REQ-135.2): the host opens the provider's own sign-in page
+ * in the browser and this resolves when the provider reports the sign-in finished, with its status
+ * read again. Only for a provider whose `sign_in_support.in_app` is true. Rejects with `Cancelled`
+ * after `cancelSignIn` (or a cancel of `operationId`); rejects when the provider's login timeout passes.
+ */
+export function signInProvider(provider: ProviderKind, operationId: string): Promise<ProviderStatus> {
+  return call("sign_in_provider", { provider, operation_id: operationId });
+}
+
+/** `cancel_sign_in`: cancels the running sign-in of `provider`; nothing happens when none runs. */
+export function cancelSignIn(provider: ProviderKind): Promise<null> {
+  return call("cancel_sign_in", { provider });
+}
+
+/**
+ * `sign_out_provider` (Sign out): the provider's own program removes its stored sign-in; resolves
+ * with its status read again. Cancellable under `operationId`.
+ */
+export function signOutProvider(provider: ProviderKind, operationId: string): Promise<ProviderStatus> {
+  return call("sign_out_provider", { provider, operation_id: operationId });
+}
+
 /** `agent_switches`: the saved shared switches (`[provider]`), which exist without a default model. */
 export function agentSwitches(): Promise<AgentSwitches> {
   return call("agent_switches");

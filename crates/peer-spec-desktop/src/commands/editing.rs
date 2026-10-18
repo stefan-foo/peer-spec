@@ -71,7 +71,7 @@ mod tests {
     fn editing_options_use_the_core_wire_format() {
         let options: EditingOptions = serde_json::from_value(json!({
             "default_mode": "SingleWorker", "conflict_policy": "CleanMerge", "fresh_context": true,
-            "worker_model": {"provider": "Codex", "model_id": "m"},
+            "worker_model": {"provider": "codex", "model_id": "m"},
             "worker_reasoning": "high", "idle_context_minutes": 60
         }))
         .unwrap();

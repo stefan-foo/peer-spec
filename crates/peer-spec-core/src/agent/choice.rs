@@ -21,7 +21,9 @@
 //! The resolved model and effort are validated against the models its provider advertises when
 //! they are known without starting a process (for Codex, the cached discovery result for the
 //! same executable and configuration); otherwise the turn's own session opening validates them
-//! before any thread starts. A model is a [`ModelRef`], so the same rules choose between models
+//! before any thread starts. A resolved effort the advertised model does not offer is replaced by
+//! the model's default first ([`offered_effort`], SPEC-021 REQ-137.2); a model that is not
+//! advertised is still refused. A model is a [`ModelRef`], so the same rules choose between models
 //! of different providers (D22).
 use super::{
     AgentConfiguration, AgentModel, ClaudeCodeSettings, CodexSettings, ModelRef, ProviderKind,
@@ -154,6 +156,8 @@ impl PreparedChoice {
             .iter()
             .find(|(provider, _)| *provider == configuration.model.provider)
         {
+            configuration.reasoning_effort =
+                offered_effort(&configuration.model, configuration.reasoning_effort, models);
             validate_selection(
                 &configuration.model,
                 &configuration.reasoning_effort,
@@ -195,6 +199,23 @@ pub(super) fn select_model(
     }
 }
 
+/// The reasoning effort a turn uses with `model` (SPEC-021 REQ-137.2): `reasoning_effort` when
+/// the advertised model offers it, else that model's default, so a saved level the model no
+/// longer offers does not refuse the turn. A model missing from `models` keeps `reasoning_effort`
+/// for [`validate_selection`] to refuse.
+pub(super) fn offered_effort(
+    model: &ModelRef,
+    reasoning_effort: String,
+    models: &[AgentModel],
+) -> String {
+    match models.iter().find(|m| m.is(model)) {
+        Some(advertised) if !advertised.reasoning_efforts.contains(&reasoning_effort) => {
+            advertised.default_reasoning_effort.clone()
+        }
+        _ => reasoning_effort,
+    }
+}
+
 /// Refuses `model` when its provider no longer advertises it in `models`, or `reasoning_effort`
 /// when that model does not support it.
 pub(super) fn validate_selection(
@@ -215,4 +236,76 @@ pub(super) fn validate_selection(
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn model(id: &str, efforts: &[&str], default: &str) -> AgentModel {
+        AgentModel {
+            provider: ProviderKind::Codex,
+            id: id.into(),
+            display_name: id.into(),
+            description: String::new(),
+            reasoning_efforts: efforts.iter().map(|effort| (*effort).to_owned()).collect(),
+            default_reasoning_effort: default.into(),
+        }
+    }
+
+    fn prepared() -> PreparedChoice {
+        PreparedChoice {
+            defaults: Some(AgentConfiguration {
+                executable_path: "/usr/bin/codex".into(),
+                model: ModelRef::codex("three-levels"),
+                reasoning_effort: "medium".into(),
+                mcp_servers_enabled: true,
+                plugins_enabled: true,
+                skills_enabled: true,
+                debug_diagnostics: false,
+            }),
+            codex: CodexSettings::default(),
+            claude: ClaudeCodeSettings::default(),
+            explicit: None,
+            advertised: vec![(
+                ProviderKind::Codex,
+                vec![model("three-levels", &["low", "medium", "high"], "medium")],
+            )],
+        }
+    }
+
+    fn saved(model_id: &str, effort: &str) -> InlineChatDefaults {
+        InlineChatDefaults {
+            model: ModelRef::codex(model_id),
+            reasoning_effort: effort.into(),
+        }
+    }
+
+    /// SPEC-021 REQ-137.2, SCN-405: a discussion saved with a level its model no longer offers
+    /// runs with that model's default; an offered level is kept.
+    #[test]
+    fn a_saved_level_the_model_does_not_offer_resolves_to_its_default() {
+        let choice = prepared();
+        let resolved = choice
+            .resolve(Some(&saved("three-levels", "xhigh")), None)
+            .unwrap();
+        assert_eq!(resolved.model, ModelRef::codex("three-levels"));
+        assert_eq!(resolved.reasoning_effort, "medium");
+        let kept = choice
+            .resolve(Some(&saved("three-levels", "high")), None)
+            .unwrap();
+        assert_eq!(kept.reasoning_effort, "high");
+    }
+
+    /// A model its provider no longer advertises is still refused, whatever its level.
+    #[test]
+    fn a_model_that_is_not_advertised_is_still_refused() {
+        let error = prepared()
+            .resolve(Some(&saved("retired", "medium")), None)
+            .unwrap_err();
+        assert!(
+            matches!(&error, WorkbenchError::Unavailable(message) if message.contains("no longer advertised")),
+            "{error:?}"
+        );
+    }
 }
