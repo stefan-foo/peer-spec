@@ -7,8 +7,8 @@ Each specification keeps `requirements.md`, `design.md`, `tasks.md`, and where n
 
 The primary application is the Tauri desktop app (`desktop/`, SPEC-008). The Swift macOS app and
 `crates/peer-spec-ffi` are frozen and not updated for core changes. IDs are never reused or renumbered (SPEC-003 to
-SPEC-006 were merged or renumbered into SPEC-002 and SPEC-007 to SPEC-010 on 2026-10-05). Next free IDs: REQ-149,
-SCN-418.
+SPEC-006 were merged or renumbered into SPEC-002 and SPEC-007 to SPEC-010 on 2026-10-05). Next free IDs: REQ-152,
+SCN-425.
 
 ## Decide next
 
@@ -17,14 +17,15 @@ What is waiting on you, in a suggested order. Each line names the decision, not 
 | # | Item | What it needs from you |
 |---|---|---|
 | 1 | [SPEC-021](SPEC-021-provider-settings/requirements.md) Provider settings | **Ready to implement.** Decisions settled; authorize implementation (prompt: [implementation-prompt.md](SPEC-021-provider-settings/implementation-prompt.md)). Q3 is settled by a probe during the work. |
-| 2 | [SPEC-022](SPEC-022-extensions/requirements.md) Extensions | Decisions settled (D1–D8). Next: design and tasks, then authorize. |
-| 3 | [SPEC-017](SPEC-017-code-review/proposal.md) GitLab review | First extension. Answer its section 9 decisions after SPEC-022; then requirements. |
-| 4 | [SPEC-020](SPEC-020-agent-conversation-model/requirements.md) T6 | Approve or reject Q1 (merge at apply time, conflict card, retire Agent mode). |
-| 6 | [SPEC-024](SPEC-024-design-canvas/proposal.md) Design canvas | D1–D4 settled; answer Q5 (order of work), then requirements. |
-| 7 | [SPEC-023](SPEC-023-agent-provider-plugins/requirements.md) ACP providers | Decisions settled (D1–D9). Next: design and tasks; after SPEC-022. |
-| 8 | [SPEC-019](SPEC-019-guest-change-cards/requirements.md) Guest change cards | Re-specify on SPEC-020's card format, or drop. |
-| 9 | [SPEC-013](SPEC-013-desktop-updater/requirements.md) Updater | Hosting decision (also gates the SPEC-022 catalog). |
-| 10 | [SPEC-011](SPEC-011-macos-interface-alignment/requirements.md) macOS alignment | Re-scope for Tauri or drop. |
+| 2 | [SPEC-026](SPEC-026-agent-harness-revision/requirements.md) Agent harness revision | Answer Q1–Q8 (plain answers instead of forced JSON, instruction updates without restarts, questions, web access, Windows commands default). |
+| 3 | [SPEC-022](SPEC-022-extensions/requirements.md) Extensions | Decisions settled (D1–D8). Next: design and tasks, then authorize. |
+| 4 | [SPEC-017](SPEC-017-code-review/proposal.md) GitLab review | First extension. Answer its section 9 decisions after SPEC-022; then requirements. |
+| 5 | [SPEC-020](SPEC-020-agent-conversation-model/requirements.md) T6 | Approve or reject Q1 (merge at apply time, conflict card, retire Agent mode). |
+| 7 | [SPEC-024](SPEC-024-design-canvas/proposal.md) Design canvas | D1–D4 settled; answer Q5 (order of work), then requirements. |
+| 8 | [SPEC-023](SPEC-023-agent-provider-plugins/requirements.md) ACP providers | Decisions settled (D1–D9). Next: design and tasks; after SPEC-022. |
+| 9 | [SPEC-019](SPEC-019-guest-change-cards/requirements.md) Guest change cards | Re-specify on SPEC-020's card format, or drop. |
+| 10 | [SPEC-013](SPEC-013-desktop-updater/requirements.md) Updater | Hosting decision (also gates the SPEC-022 catalog). |
+| 11 | [SPEC-011](SPEC-011-macos-interface-alignment/requirements.md) macOS alignment | Re-scope for Tauri or drop. |
 
 ## Open questions
 
@@ -46,6 +47,7 @@ full text; answering here is enough, the answers are then recorded there.
 | SPEC-017 Q9 | Only signed plugin packages, or any package after showing its checksum? | Answered by SPEC-022 D3: signed catalog plus install from file after a "not verified" confirmation. |
 | [SPEC-024](SPEC-024-design-canvas/proposal.md) Q5 | Where does the design canvas sit in the order of work? | After SPEC-021; independent of SPEC-022 unless its tools become an extension. |
 | SPEC-024 (new) | Offer "Save as standalone HTML" that inlines the allowed CDN assets, as Claude Design does? | Yes, in increment 1. |
+| [SPEC-026](SPEC-026-agent-harness-revision/requirements.md) Q1–Q8 | Agent harness: drop the forced JSON reply, creation from files, instruction updates without restarts, question tool for Claude Code, web access switch, Windows commands off by default, long-lived process (not now), real-provider validation. | Proposed answers in the specification. |
 | [SPEC-019](SPEC-019-guest-change-cards/requirements.md) | Re-specify guest change cards on SPEC-020's card format, or drop them? | Re-specify after SPEC-020 T6. |
 | [SPEC-013](SPEC-013-desktop-updater/requirements.md) Q1 | Hosting for updates (and the SPEC-022 catalog): GitHub Releases, another static host or a private origin? | Decide with the first public release. |
 | SPEC-013 Q2 | Who generates and holds the updater signing key, and where? | You, outside the repository (hardware token or password manager); decide with Q1. |
@@ -71,6 +73,7 @@ full text; answering here is enough, the answers are then recorded there.
 | [SPEC-023](SPEC-023-agent-provider-plugins/requirements.md) | Agent providers as plugins | Any ACP agent (OpenCode, Goose, Gemini CLI, local models through them) as a provider; "Less protected" where no OS sandbox exists; registry install from the start. | Draft; decisions settled 2026-10-18. |
 | [SPEC-017](SPEC-017-code-review/proposal.md) | Code review via plugins | Pull and merge request review through code-host plugins, GitLab first. | Proposal; first SPEC-022 extension. |
 | [SPEC-024](SPEC-024-design-canvas/proposal.md) | Design canvas | HTML designs in the reader: point, move, retype, draw and tweak, then review rendered before and after. Interactive proposal: [design/proposal.html](SPEC-024-design-canvas/design/proposal.html). | Proposal; D1–D4 settled 2026-10-18 (named device sizes, Claude Design-like network rules). |
+| [SPEC-026](SPEC-026-agent-harness-revision/requirements.md) | Agent harness revision | Plain Markdown answers (no forced JSON), creation from files, instruction updates reach Codex and Claude Code without restarts, agents may ask, web access by setting, instructions that match grants, paths once per context. Evidence: real sessions, Claude Code docs, eight open-source apps, second review. | Draft 2026-10-18; Q1–Q8 open. |
 | [SPEC-019](SPEC-019-guest-change-cards/requirements.md) | Guest change cards | Guests see the host's change cards read-only. | Draft; predates SPEC-020's card format. |
 | [SPEC-013](SPEC-013-desktop-updater/requirements.md) | Desktop updater | Signed in-app updates from a pinned release origin, with postpone and disable. | Draft; waits on hosting. |
 | [SPEC-011](SPEC-011-macos-interface-alignment/requirements.md) | macOS interface alignment | Toolbar, menu bar, Settings navigation, VoiceOver for the Swift app. | Draft; targets the frozen Swift app. |
