@@ -41,7 +41,13 @@ pub(crate) struct LatestDiscovery {
 struct Slot {
     state: State,
     waiters: Vec<Waker>,
+    /// Per-provider changes made while the launch discovery runs, applied to its setup when it
+    /// settles with one, in the order they were made.
+    queued: Vec<SetupChange>,
 }
+
+/// A change of the latest setup that replaces one provider's facts ([`LatestDiscovery::update`]).
+type SetupChange = Box<dyn FnOnce(&mut AgentSetup) + Send>;
 
 #[derive(Default)]
 enum State {
@@ -82,30 +88,28 @@ impl LatestDiscovery {
     }
 
     /// Changes the latest setup with `change` (Check again and sign-in replace one provider's
-    /// facts) and announces it on `changes`. When no discovery settled with a setup, the change
-    /// applies to an empty setup, which becomes the latest one. While the launch discovery runs,
-    /// nothing changes: it records its own result, which includes the provider's facts.
-    pub(super) fn update(&self, change: impl FnOnce(&mut AgentSetup), changes: &ChangeFeed) {
+    /// facts) and announces it on `changes`. While the launch discovery runs, the change waits and
+    /// applies to its setup when it settles, which may have read the provider before the change.
+    /// Returns `false`, changing nothing, when no discovery settled with a setup: a setup of one
+    /// provider alone would hide the others, so the caller discovers every provider instead.
+    pub(super) fn update(
+        &self,
+        change: impl FnOnce(&mut AgentSetup) + Send + 'static,
+        changes: &ChangeFeed,
+    ) -> bool {
         {
             let mut slot = recover_lock(&self.slot);
             match &mut slot.state {
-                State::Running(_) => return,
-                State::Settled(Some(setup)) => change(setup),
-                State::NotStarted | State::Settled(None) => {
-                    let mut setup = AgentSetup {
-                        executable_path: String::new(),
-                        available: false,
-                        diagnostic: None,
-                        models: Vec::new(),
-                        configuration: None,
-                        providers: Vec::new(),
-                    };
-                    change(&mut setup);
-                    slot.state = State::Settled(Some(setup));
+                State::Running(_) => {
+                    slot.queued.push(Box::new(change));
+                    return true;
                 }
+                State::Settled(Some(setup)) => change(setup),
+                State::NotStarted | State::Settled(None) => return false,
             }
         }
         changes.publish(ChangeKind::AgentSetupChanged {});
+        true
     }
 
     /// Cancels a running launch discovery (shutdown).
@@ -140,6 +144,15 @@ impl LatestDiscovery {
             if !replace && !matches!(slot.state, State::Running(_)) {
                 return;
             }
+            let queued = std::mem::take(&mut slot.queued);
+            // Without a setup the queued changes have nothing to apply to; their callers already
+            // returned the provider's status.
+            let setup = setup.map(|mut setup| {
+                for change in queued {
+                    change(&mut setup);
+                }
+                setup
+            });
             slot.state = State::Settled(setup);
             std::mem::take(&mut slot.waiters)
         };

@@ -82,7 +82,6 @@ const claude: ProviderStatus = {
 
 function setup(...providers: ProviderStatus[]): AgentSetup {
   return {
-    executable_path: "",
     available: true,
     diagnostic: null,
     models: [],

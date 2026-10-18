@@ -41,13 +41,14 @@ export function ProtectionStatus({
   refusal: string | null;
 }): ReactElement {
   const [check, setCheck] = useState<Check>({ kind: "idle" });
-  const { running, start, cancel } = useKeyedOperations<ProviderKind, "check">();
-  // Whether the settings changed while a check was running, which makes its result old on arrival.
-  const changedDuringCheck = useRef(false);
+  const { start, cancel } = useKeyedOperations<ProviderKind, "check">();
+  // Whether the settings changed while the running check runs, which makes its result old on
+  // arrival; `null` while no check runs. A ref, so a change right after the start counts too.
+  const changedDuringCheck = useRef<boolean | null>(null);
 
   // The integrations the status lists follow the switches, so a change makes the result old.
   useSettingsChanged("Agent", () => {
-    if (running.has(provider)) changedDuringCheck.current = true;
+    if (changedDuringCheck.current !== null) changedDuringCheck.current = true;
     setCheck((current) => (current.kind === "ready" ? { ...current, stale: true } : current));
   });
 
@@ -58,9 +59,11 @@ export function ProtectionStatus({
     setCheck({ kind: "checking" });
     started.then(
       (status) => {
-        setCheck({ kind: "ready", status, stale: changedDuringCheck.current });
+        setCheck({ kind: "ready", status, stale: changedDuringCheck.current === true });
+        changedDuringCheck.current = null;
       },
       (error: unknown) => {
+        changedDuringCheck.current = null;
         setCheck(
           failureCode(error) === "cancelled"
             ? { kind: "idle" }

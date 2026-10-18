@@ -424,7 +424,6 @@ impl AgentModel {
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct AgentSetup {
-    pub executable_path: String,
     pub available: bool,
     pub diagnostic: Option<String>,
     pub models: Vec<AgentModel>,

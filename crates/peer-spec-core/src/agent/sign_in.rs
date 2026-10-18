@@ -199,10 +199,14 @@ impl Workbench {
             &self.agent_setup_directory()?,
             &cancellation.into(),
         )?;
-        self.agents.latest_discovery.update(
-            |setup| super::replace_status(setup, &status),
+        let replacement = status.clone();
+        let adopted = self.agents.latest_discovery.update(
+            move |setup| super::replace_status(setup, &replacement),
             self.core.changes(),
         );
+        if !adopted {
+            self.discover_agent_with_cancellation(cancellation)?;
+        }
         Ok(status)
     }
 }
