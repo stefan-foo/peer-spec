@@ -17,7 +17,9 @@ $Target = 'x86_64-pc-windows-msvc'
 $CefDir = Join-Path $env:LOCALAPPDATA 'peerspec-cef'
 $SqliteDir = Join-Path $env:LOCALAPPDATA 'peerspec-sqlite'
 # Short on purpose: the CEF wrapper build fails when its object or PDB paths pass 260 characters.
-$env:CARGO_TARGET_DIR = Join-Path $env:LOCALAPPDATA 'peerspec-target'
+# PEER_SPEC_TARGET_DIR gives a parallel worktree its own target (keep it short too), so worktrees never
+# build or test each other's workspace members.
+$env:CARGO_TARGET_DIR = if ($env:PEER_SPEC_TARGET_DIR) { $env:PEER_SPEC_TARGET_DIR } else { Join-Path $env:LOCALAPPDATA 'peerspec-target' }
 
 function Step([string] $Message) { Write-Host "==> $Message" -ForegroundColor Cyan }
 function Fail([string] $Message) { throw "${ToolName}: $Message" }
