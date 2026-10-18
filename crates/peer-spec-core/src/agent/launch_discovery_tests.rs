@@ -83,6 +83,35 @@ fn a_refresh_is_the_latest_setup_and_a_dropped_launch_settles() {
     assert_eq!(latest.models.len(), refreshed.models.len());
 }
 
+/// SPEC-021: every change of the latest setup is announced, so every window adopts it; a provider
+/// read without a settled setup records one with that provider's facts.
+#[test]
+fn setup_changes_are_announced_and_a_provider_read_records_a_setup() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    configure(&app);
+    let announced = |after: u64| {
+        app.core
+            .changes()
+            .notices_after(after)
+            .iter()
+            .any(|notice| notice.kind == crate::ChangeKind::AgentSetupChanged)
+    };
+    assert!(block_on(app.latest_agent_setup()).is_none());
+    let before = app.latest_change_sequence();
+    let codex = app
+        .check_provider(ProviderKind::Codex, &crate::Cancellation::new())
+        .unwrap();
+    let latest = block_on(app.latest_agent_setup()).expect("the check is recorded");
+    assert_eq!(latest.providers, vec![codex]);
+    assert!(!latest.available, "the configured Codex does not exist");
+    assert!(announced(before));
+
+    let before = app.latest_change_sequence();
+    app.discover_agent().unwrap();
+    assert!(announced(before));
+}
+
 #[test]
 fn a_waiting_window_is_woken_and_a_discarded_launch_never_leaves_it_waiting() {
     let discovery = LatestDiscovery::default();

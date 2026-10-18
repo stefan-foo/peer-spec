@@ -66,7 +66,7 @@ fn a_turned_off_codex_starts_nothing_and_offers_no_models() {
 
     // The proof read of Settings and an admitted turn refuse before any process starts.
     let containment = app
-        .containment_status(&Cancellation::new())
+        .containment_status(ProviderKind::Codex, &Cancellation::new())
         .unwrap()
         .provider;
     assert!(
@@ -197,6 +197,21 @@ fn a_relative_codex_path_is_refused() {
         "{error:?}"
     );
     assert_eq!(app.codex_settings().unwrap(), CodexSettings::default());
+}
+
+/// SPEC-021 REQ-142.1: the protection read on request follows the provider's protection; a
+/// provider without a check on request is refused before anything starts.
+#[test]
+fn a_provider_without_a_check_on_request_has_no_containment_status() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let error = app
+        .containment_status(ProviderKind::ClaudeCode, &Cancellation::new())
+        .unwrap_err();
+    assert!(
+        matches!(&error, WorkbenchError::InvalidInput(message) if message.contains("Claude Code")),
+        "{error:?}"
+    );
 }
 
 /// A fake Codex app-server whose `account/read` answers `account`, logging its requests to `log`.
@@ -380,7 +395,7 @@ fn check_provider_reads_one_provider_again() {
             .iter()
             .map(|status| status.provider)
             .collect::<Vec<_>>(),
-        [ProviderKind::Codex, ProviderKind::ClaudeCode],
+        ProviderKind::all(),
         "the core's provider order is kept"
     );
     assert!(
@@ -411,6 +426,50 @@ fn check_provider_reads_one_provider_again() {
     );
 }
 
+/// SPEC-021 REQ-135.3: the refresh a window's return to the foreground starts reads Claude Code's
+/// sign-in again without discovering its models again; Check again discovers them again.
+#[test]
+fn refresh_sign_in_keeps_the_discovered_models() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let folder = fixture.root.join("claude-refresh");
+    std::fs::create_dir_all(&folder).unwrap();
+    let log = folder.join("discovery.jsonl");
+    let claude = crate::test_support::fake_provider::install_claude(
+        &folder,
+        &serde_json::json!({"auth": {"loggedIn": false}, "discovery_log": log}),
+    );
+    app.save_claude_code_settings(ClaudeCodeSettings {
+        enabled: true,
+        executable_path: Some(claude.to_string_lossy().into_owned()),
+    })
+    .unwrap();
+    let discoveries = || std::fs::read_to_string(&log).unwrap_or_default().lines().count();
+    let before = app.discover_agent().unwrap();
+    assert_eq!(
+        status(&before, ProviderKind::ClaudeCode).state,
+        InstallState::NotSignedIn
+    );
+    assert_eq!(discoveries(), 1);
+
+    crate::test_support::fake_provider::write_script(
+        &claude,
+        &serde_json::json!({"auth": {"loggedIn": true, "authMethod": "api_key"}, "discovery_log": log}),
+    );
+    let refreshed = app
+        .refresh_sign_in(ProviderKind::ClaudeCode, &Cancellation::new())
+        .unwrap();
+    assert_eq!(refreshed.state, InstallState::Ready);
+    assert_eq!(discoveries(), 1, "the refresh keeps the discovered models");
+    let latest = crate::execution::tests::block_on(app.latest_agent_setup()).unwrap();
+    assert_eq!(status(&latest, ProviderKind::ClaudeCode), &refreshed);
+    assert_eq!(latest.models, before.models);
+
+    app.check_provider(ProviderKind::ClaudeCode, &Cancellation::new())
+        .unwrap();
+    assert_eq!(discoveries(), 2, "Check again discovers the models again");
+}
+
 /// The sign-in answers of a fake Codex: signed out, and signed in with a ChatGPT plan.
 fn signed_out() -> serde_json::Value {
     serde_json::json!({"account": null, "requiresOpenaiAuth": true})
@@ -420,8 +479,8 @@ fn signed_in() -> serde_json::Value {
 }
 
 /// A fake Codex for sign-in and sign-out: [`codex_script`] answering an account, with extra rules
-/// first. [`SignInCodex::next`] gives a rule step that makes later processes answer another
-/// account, as Codex does once a sign-in or sign-out changed its stored sign-in.
+/// first. [`SignInCodex::changed`] makes the process answer another account once a step ran, as
+/// Codex does once a sign-in or sign-out changed its stored sign-in.
 struct SignInCodex {
     executable: String,
     log: std::path::PathBuf,
@@ -459,18 +518,27 @@ impl SignInCodex {
         }
     }
 
-    /// A rule step that puts the script answering `account` in place for later processes.
-    fn next(folder: &std::path::Path, account: serde_json::Value) -> serde_json::Value {
-        let next = folder.join("next-script.json");
-        std::fs::write(
-            &next,
-            serde_json::to_vec(&Self::script(folder, account)).unwrap(),
+    /// A step that changes the stored sign-in, and the rule that answers `account` to
+    /// `account/read` after that step ran.
+    fn changed(
+        folder: &std::path::Path,
+        account: serde_json::Value,
+    ) -> (serde_json::Value, serde_json::Value) {
+        let marker = folder.join("sign-in-changed");
+        let marker = marker.to_str().unwrap();
+        (
+            serde_json::json!({"touch": marker}),
+            serde_json::json!({"method": "account/read", "when": [{"exists": marker}],
+                "steps": [{"respond": account}]}),
         )
-        .unwrap();
-        serde_json::json!({"rename": {
-            "from": next.to_str().unwrap(),
-            "to": folder.join(format!("{}.json", Self::NAME)).to_str().unwrap(),
-        }})
+    }
+
+    fn spawns(&self) -> usize {
+        std::fs::read_to_string(&self.log)
+            .unwrap()
+            .lines()
+            .filter(|line| line.starts_with("spawn"))
+            .count()
     }
 
     fn requested(&self, method: &str) -> bool {
@@ -489,18 +557,19 @@ fn login_started() -> serde_json::Value {
 
 /// SPEC-021 REQ-135.2, SCN-402: Sign in starts Codex's ChatGPT browser login, hands its page to
 /// the opener, completes only on Codex's `account/login/completed`, and returns Codex's status
-/// read again, which the latest setup also gets. No token or key login is ever requested.
+/// read on the same process, which replaces Codex's status in the latest setup (its models are
+/// kept). No token or key login is ever requested.
 #[test]
 fn codex_sign_in_completes_on_codex_notification_and_reads_status_again() {
     let fixture = ProposalFixture::new();
     let app = fixture.app();
     let folder = fixture.root.join("sign-in");
     std::fs::create_dir_all(&folder).unwrap();
-    let swap = SignInCodex::next(&folder, signed_in());
+    let (swap, signed_in_now) = SignInCodex::changed(&folder, signed_in());
     let codex = SignInCodex::install(
         &folder,
         signed_out(),
-        serde_json::json!([{"method": "account/login/start",
+        serde_json::json!([signed_in_now, {"method": "account/login/start",
             "when": [{"pointer": "/params/type", "equals": "chatgpt"}],
             "steps": [login_started(), swap, {"emit": {"method": "account/login/completed",
                 "params": {"loginId": "login-1", "success": true, "error": null}}}]}]),
@@ -546,6 +615,21 @@ fn codex_sign_in_completes_on_codex_notification_and_reads_status_again() {
     );
     let latest = crate::execution::tests::block_on(app.latest_agent_setup()).unwrap();
     assert_eq!(status(&latest, ProviderKind::Codex), &signed);
+    assert_eq!(latest.models, before.models, "the models are kept");
+    assert_eq!(
+        codex.spawns(),
+        2,
+        "the sign-in is read on the sign-in's own process"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&codex.log)
+            .unwrap()
+            .lines()
+            .filter(|line| *line == "request model/list")
+            .count(),
+        1,
+        "the models are not discovered again"
+    );
     let requests = std::fs::read_to_string(&codex.requests).unwrap();
     assert!(requests.contains(r#""type":"chatgpt""#), "{requests}");
     assert!(!requests.contains("chatgptAuthTokens") && !requests.contains("apiKey"));
@@ -598,10 +682,11 @@ fn a_failed_or_unopened_codex_sign_in_is_an_error() {
     );
 }
 
-/// Cancel sign-in asks Codex to cancel its login and ends the waiting sign-in with `Cancelled`;
-/// while it waits, a second sign-in or a sign-out is refused. Afterwards a sign-in starts again.
+/// Cancelling a sign-in's operation asks Codex to cancel its login and ends the waiting sign-in
+/// with `Cancelled`; while it waits, a second sign-in or a sign-out is refused. Afterwards a
+/// sign-in starts again.
 #[test]
-fn cancel_sign_in_cancels_the_login_in_codex() {
+fn a_cancelled_sign_in_cancels_the_login_in_codex() {
     let fixture = ProposalFixture::new();
     let app = fixture.app();
     let folder = fixture.root.join("sign-in-cancel");
@@ -619,6 +704,7 @@ fn cancel_sign_in_cancels_the_login_in_codex() {
     );
     configure(&app, codex.executable.clone());
     let (opened, waiting) = std::sync::mpsc::channel();
+    let operation = Cancellation::new();
     let outcome = std::thread::scope(|scope| {
         let signing_in = scope.spawn(|| {
             app.sign_in_provider(
@@ -627,7 +713,7 @@ fn cancel_sign_in_cancels_the_login_in_codex() {
                     opened.send(()).unwrap();
                     Ok(())
                 },
-                &Cancellation::new(),
+                &operation,
             )
         });
         waiting
@@ -641,7 +727,7 @@ fn cancel_sign_in_cancels_the_login_in_codex() {
             app.sign_out_provider(ProviderKind::Codex, &Cancellation::new()),
             Err(WorkbenchError::Conflict(_))
         ));
-        app.cancel_sign_in(ProviderKind::Codex).unwrap();
+        operation.cancel();
         signing_in.join().unwrap()
     });
     assert!(
@@ -650,8 +736,7 @@ fn cancel_sign_in_cancels_the_login_in_codex() {
     );
     assert!(cancelled.is_file(), "Codex was asked to cancel the login");
     assert!(codex.requested("account/login/cancel"));
-    // Nothing runs now: cancelling again does nothing, and a new sign-in is not refused as busy.
-    app.cancel_sign_in(ProviderKind::Codex).unwrap();
+    // Nothing runs now: a new sign-in is not refused as busy.
     let again = app.sign_in_provider(
         ProviderKind::Codex,
         &mut |_| Err(WorkbenchError::Unavailable("closed".into())),
@@ -671,11 +756,12 @@ fn codex_sign_out_reads_status_again_and_claude_code_is_refused() {
     let app = fixture.app();
     let folder = fixture.root.join("sign-out");
     std::fs::create_dir_all(&folder).unwrap();
-    let swap = SignInCodex::next(&folder, signed_out());
+    let (swap, signed_out_now) = SignInCodex::changed(&folder, signed_out());
     let codex = SignInCodex::install(
         &folder,
         signed_in(),
-        serde_json::json!([{"method": "account/logout", "steps": [swap, {"respond": {}}]}]),
+        serde_json::json!([signed_out_now,
+            {"method": "account/logout", "steps": [swap, {"respond": {}}]}]),
     );
     configure(&app, codex.executable.clone());
     let signed_out = app
@@ -684,6 +770,9 @@ fn codex_sign_out_reads_status_again_and_claude_code_is_refused() {
     assert!(codex.requested("account/logout"));
     assert_eq!(signed_out.state, InstallState::NotSignedIn);
     assert_eq!(signed_out.sign_in, SignInState::NotSignedIn);
+    assert_eq!(codex.spawns(), 1, "the sign-in is read on the sign-out's own process");
+    let latest = crate::execution::tests::block_on(app.latest_agent_setup()).unwrap();
+    assert_eq!(status(&latest, ProviderKind::Codex), &signed_out);
 
     for refused in [
         app.sign_in_provider(
@@ -694,7 +783,6 @@ fn codex_sign_out_reads_status_again_and_claude_code_is_refused() {
         .map(|_| ()),
         app.sign_out_provider(ProviderKind::ClaudeCode, &Cancellation::new())
             .map(|_| ()),
-        app.cancel_sign_in(ProviderKind::ClaudeCode),
     ] {
         assert!(
             matches!(&refused, Err(WorkbenchError::InvalidInput(message)) if message.contains("claude auth login")),

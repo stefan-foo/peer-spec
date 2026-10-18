@@ -113,49 +113,53 @@ pub(crate) fn unavailable(message: &str) -> WorkbenchError {
     WorkbenchError::Unavailable(message.into())
 }
 
-/// What a discovery learned of Codex, before it is joined with the other providers' facts.
-struct CodexDiscovery {
-    executable_path: String,
-    available: bool,
-    diagnostic: Option<String>,
-    models: Vec<AgentModel>,
-    status: ProviderStatus,
-}
-
-impl CodexDiscovery {
-    /// A turned-off Codex: nothing was resolved, started or asked.
-    fn disabled() -> Self {
-        Self {
-            executable_path: String::new(),
-            available: false,
-            diagnostic: None,
-            models: Vec::new(),
-            status: ProviderStatus::disabled(ProviderKind::Codex),
-        }
-    }
-
-    /// Puts this Codex discovery into `setup` in place of the earlier one, keeping the other
-    /// providers' facts.
-    fn replace_in(&self, setup: &mut AgentSetup) {
-        setup.executable_path.clone_from(&self.executable_path);
-        setup.available = self.available;
-        setup.diagnostic.clone_from(&self.diagnostic);
-        replace_provider(setup, &self.status, &self.models);
-    }
-}
-
 /// Replaces `status`'s provider entry and models in `setup`, keeping the other providers' facts.
 /// Entries and models stay in provider order ([`ProviderKind::all`]), each provider's models in
-/// the order it listed them.
+/// the order it listed them. A Codex status also sets the setup's Codex summary
+/// ([`summarize_codex`]).
 fn replace_provider(setup: &mut AgentSetup, status: &ProviderStatus, models: &[AgentModel]) {
-    let provider = status.provider;
-    let order = |kind: ProviderKind| ProviderKind::all().iter().position(|each| *each == kind);
-    setup.providers.retain(|entry| entry.provider != provider);
-    setup.providers.push(status.clone());
-    setup.providers.sort_by_key(|entry| order(entry.provider));
-    setup.models.retain(|model| model.provider != provider);
+    replace_status(setup, status);
+    setup.models.retain(|model| model.provider != status.provider);
     setup.models.extend(models.iter().cloned());
-    setup.models.sort_by_key(|model| order(model.provider));
+    setup.models.sort_by_key(|model| provider_order(model.provider));
+}
+
+/// Replaces `status`'s provider entry in `setup`, keeping its models and the other providers'
+/// facts (a sign-in changes the status, not the models).
+fn replace_status(setup: &mut AgentSetup, status: &ProviderStatus) {
+    setup
+        .providers
+        .retain(|entry| entry.provider != status.provider);
+    setup.providers.push(status.clone());
+    setup
+        .providers
+        .sort_by_key(|entry| provider_order(entry.provider));
+    if status.provider == ProviderKind::Codex {
+        summarize_codex(setup, status);
+    }
+}
+
+/// The position of `provider` in [`ProviderKind::all`].
+fn provider_order(provider: ProviderKind) -> Option<usize> {
+    ProviderKind::all().iter().position(|each| *each == provider)
+}
+
+/// Sets the setup's `executable_path`, `available` and `diagnostic`, which describe Codex
+/// discovery, from Codex's status: available when it listed its models, and the reason when it
+/// could not; a turned-off Codex is neither.
+fn summarize_codex(setup: &mut AgentSetup, codex: &ProviderStatus) {
+    setup.executable_path = codex.executable_path.clone().unwrap_or_default();
+    setup.available = matches!(codex.state, InstallState::Ready | InstallState::NotSignedIn);
+    setup.diagnostic = match &codex.state {
+        InstallState::Unavailable { reason } => Some(reason.clone()),
+        InstallState::NotInstalled => {
+            Some(providers::codex::executable::NOT_INSTALLED_MESSAGE.into())
+        }
+        InstallState::Ready
+        | InstallState::NotSignedIn
+        | InstallState::Disabled
+        | InstallState::TooOld { .. } => None,
+    };
 }
 
 /// Provider turns that may run at once, across personal and specification-worker sessions.
@@ -450,14 +454,17 @@ impl Workbench {
 
     #[cfg(test)]
     pub(crate) fn record_test_models(&self, models: Vec<AgentModel>) {
-        self.agents.latest_discovery.record(&AgentSetup {
-            executable_path: String::new(),
-            available: true,
-            diagnostic: None,
-            models,
-            configuration: None,
-            providers: Vec::new(),
-        });
+        self.agents.latest_discovery.record(
+            &AgentSetup {
+                executable_path: String::new(),
+                available: true,
+                diagnostic: None,
+                models,
+                configuration: None,
+                providers: Vec::new(),
+            },
+            self.core.changes(),
+        );
     }
 
     /// Reads the saved shared provider switches (`[provider]`: debug diagnostics), which exist
@@ -495,10 +502,8 @@ impl Workbench {
     /// `available`, `diagnostic` and `executable_path` describe Codex discovery; `models` lists
     /// the models of every registered provider in one selector (D22, SCN-235); `providers`
     /// reports every provider's installation, sign-in and where its models came from (SPEC-021
-    /// REQ-139, REQ-140.2). Claude Code's models are discovered from its program again and
-    /// cached; when that fails they are its curated list (SPEC-021 D7). A provider that is
-    /// turned off in Settings is not started, discovered or checked: it reports `Disabled` and
-    /// lists no models (SPEC-010 E14).
+    /// REQ-139, REQ-140.2). The providers are discovered at once, so the discovery takes as long
+    /// as the slowest one ([`Self::discover_provider`]).
     pub fn discover_agent_with_cancellation(
         &self,
         cancellation: &Cancellation,
@@ -507,85 +512,99 @@ impl Workbench {
         let _temporary_files = self.temporary_files_lease()?;
         let settings = persistence::settings_at(self.core.directory())?;
         let directory = self.agent_setup_directory()?;
-        let configuration = settings.configuration()?;
-        let codex =
-            self.discover_codex(&settings, configuration.as_ref(), &directory, cancellation)?;
-        let mut claude =
-            providers::claude::executable::status(&settings.claude, &directory, cancellation)?;
-        let mut models = codex.models;
-        models.extend(self.core.claude_models().for_status(
-            &mut claude,
-            &directory,
-            Freshness::Refresh,
-            cancellation,
-        )?);
-        #[cfg(test)]
-        models.extend(providers::fake::models());
-        let setup = AgentSetup {
-            executable_path: codex.executable_path,
-            available: codex.available,
-            diagnostic: codex.diagnostic,
-            models,
-            configuration,
-            providers: vec![codex.status, claude],
+        let discovered: Vec<_> = std::thread::scope(|scope| {
+            let running: Vec<_> = ProviderKind::all()
+                .iter()
+                .map(|&provider| {
+                    let (settings, directory) = (&settings, &directory);
+                    scope.spawn(move || {
+                        self.discover_provider(
+                            provider,
+                            settings,
+                            directory,
+                            Freshness::Refresh,
+                            cancellation,
+                        )
+                    })
+                })
+                .collect();
+            running
+                .into_iter()
+                .map(|thread| {
+                    thread
+                        .join()
+                        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+                })
+                .collect()
+        });
+        let mut setup = AgentSetup {
+            executable_path: String::new(),
+            available: false,
+            diagnostic: None,
+            models: Vec::new(),
+            configuration: settings.configuration()?,
+            providers: Vec::new(),
         };
-        self.agents.latest_discovery.record(&setup);
+        for discovery in discovered {
+            let (status, models) = discovery?;
+            replace_provider(&mut setup, &status, &models);
+        }
+        self.agents
+            .latest_discovery
+            .record(&setup, self.core.changes());
         Ok(setup)
     }
 
     /// Check again (SPEC-021 REQ-134.3): reads one provider's program, version, sign-in and
     /// models again and returns its status. Starts only that provider's checks (Codex's
     /// metadata app-server, Claude Code's `--version`, `auth status` and model discovery), never a
-    /// turn, and nothing
-    /// while it is turned off. The latest setup windows adopt gets the new facts in place of that
-    /// provider's earlier ones; the other providers' are kept. Cancellable through `cancellation`.
+    /// turn, and nothing while it is turned off. The latest setup windows adopt gets the new facts
+    /// in place of that provider's earlier ones; the other providers' are kept. Cancellable
+    /// through `cancellation`.
     pub fn check_provider(
         &self,
         provider: ProviderKind,
         cancellation: &Cancellation,
     ) -> Result<ProviderStatus, WorkbenchError> {
+        self.read_provider_again(provider, Freshness::Refresh, cancellation)
+    }
+
+    /// The refresh a window's return to the foreground starts (SPEC-021 REQ-135.3): reads one
+    /// provider's program, version and sign-in again, as [`Self::check_provider`] does, but keeps
+    /// the models a discovery of the same program already listed (Claude Code's model discovery
+    /// runs only when none is cached; Codex lists its models on the same process that reports its
+    /// sign-in). Cancellable through `cancellation`.
+    pub fn refresh_sign_in(
+        &self,
+        provider: ProviderKind,
+        cancellation: &Cancellation,
+    ) -> Result<ProviderStatus, WorkbenchError> {
+        self.read_provider_again(provider, Freshness::Cached, cancellation)
+    }
+
+    /// Discovers `provider` again with `freshness` and puts its facts in the latest setup in
+    /// place of its earlier ones.
+    fn read_provider_again(
+        &self,
+        provider: ProviderKind,
+        freshness: Freshness,
+        cancellation: &Cancellation,
+    ) -> Result<ProviderStatus, WorkbenchError> {
         cancellation.check()?;
+        let _temporary_files = self.temporary_files_lease()?;
         let settings = persistence::settings_at(self.core.directory())?;
         let directory = self.agent_setup_directory()?;
-        match provider {
-            ProviderKind::Codex => {
-                let _temporary_files = self.temporary_files_lease()?;
-                let configuration = settings.configuration()?;
-                let codex = self.discover_codex(
-                    &settings,
-                    configuration.as_ref(),
-                    &directory,
-                    cancellation,
-                )?;
-                self.agents.latest_discovery.update(|setup| {
-                    codex.replace_in(setup);
-                    setup.configuration.clone_from(&configuration);
-                });
-                Ok(codex.status)
-            }
-            ProviderKind::ClaudeCode => {
-                let _temporary_files = self.temporary_files_lease()?;
-                let mut status = providers::claude::executable::status(
-                    &settings.claude,
-                    &directory,
-                    cancellation,
-                )?;
-                let models = self.core.claude_models().for_status(
-                    &mut status,
-                    &directory,
-                    Freshness::Refresh,
-                    cancellation,
-                )?;
-                self.agents
-                    .latest_discovery
-                    .update(|setup| replace_provider(setup, &status, &models));
-                Ok(status)
-            }
-            #[cfg(test)]
-            ProviderKind::Fake => Err(WorkbenchError::InvalidInput(
-                "The test provider reports no status.".into(),
-            )),
-        }
+        let configuration = settings.configuration()?;
+        let (status, models) =
+            self.discover_provider(provider, &settings, &directory, freshness, cancellation)?;
+        self.agents.latest_discovery.update(
+            |setup| {
+                replace_provider(setup, &status, &models);
+                setup.configuration = configuration;
+            },
+            self.core.changes(),
+        );
+        Ok(status)
     }
 
     /// The folder discovery and status checks run in, created when missing.
@@ -595,19 +614,57 @@ impl Workbench {
         Ok(crate::platform::canonicalize(&directory)?)
     }
 
+    /// One provider's discovery in `directory` with the saved `settings`: its status and the
+    /// models it lists. A turned-off provider is not resolved or started and lists none. The
+    /// caller holds the temporary-files lease.
+    ///
+    /// Codex lists its models and reports its sign-in on one metadata app-server, whatever
+    /// `freshness` says. Claude Code reports its version and sign-in through its program and lists
+    /// the models its program discovers, from the cache when `freshness` allows it; when that
+    /// fails they are its curated list (SPEC-021 D7).
+    fn discover_provider(
+        &self,
+        provider: ProviderKind,
+        settings: &persistence::ProviderSettings,
+        directory: &Path,
+        freshness: Freshness,
+        cancellation: &Cancellation,
+    ) -> Result<(ProviderStatus, Vec<AgentModel>), WorkbenchError> {
+        match provider {
+            ProviderKind::Codex => self.discover_codex(settings, directory, cancellation),
+            ProviderKind::ClaudeCode => self.core.claude_models().for_status(
+                providers::claude::executable::status(&settings.claude, directory, cancellation)?,
+                directory,
+                freshness,
+                cancellation,
+            ),
+            #[cfg(test)]
+            ProviderKind::Fake => Ok((
+                ProviderStatus::new(
+                    provider,
+                    true,
+                    None,
+                    None,
+                    InstallState::Ready,
+                    SignInState::NotRequired,
+                ),
+                providers::fake::models(),
+            )),
+        }
+    }
+
     /// Codex's part of a discovery: resolves its executable, asks it for its models and its
-    /// sign-in, records the models in the provider cache for `configuration` (the saved default)
-    /// and reports its installation. A turned-off Codex is not resolved or started. A Codex that
-    /// definitely reports no sign-in is `NotSignedIn`; an unread sign-in does not block it.
+    /// sign-in, records the models in the provider cache for the saved default configuration and
+    /// reports its installation. A Codex that definitely reports no sign-in is `NotSignedIn`; an
+    /// unread sign-in does not block it.
     fn discover_codex(
         &self,
         settings: &persistence::ProviderSettings,
-        configuration: Option<&AgentConfiguration>,
         directory: &Path,
         cancellation: &Cancellation,
-    ) -> Result<CodexDiscovery, WorkbenchError> {
+    ) -> Result<(ProviderStatus, Vec<AgentModel>), WorkbenchError> {
         if !settings.codex.enabled {
-            return Ok(CodexDiscovery::disabled());
+            return Ok((ProviderStatus::disabled(ProviderKind::Codex), Vec::new()));
         }
         let executable = persistence::codex_executable(&settings.codex)?;
         let discovery = providers::codex::policy::discover_with_sign_in(
@@ -623,56 +680,40 @@ impl Workbench {
         let executable_path = executable.to_string_lossy().into_owned();
         Ok(match discovery {
             Ok((result, sign_in)) => {
-                if let Some(configuration) = configuration {
+                if let Some(configuration) = settings.configuration()? {
                     self.core.provider_cache().record_discovery(
-                        configuration,
+                        &configuration,
                         directory,
                         &result.models,
                     )?;
                 }
-                let state = match sign_in {
-                    SignInState::NotSignedIn => InstallState::NotSignedIn,
-                    _ => InstallState::Ready,
-                };
-                CodexDiscovery {
-                    available: true,
-                    diagnostic: None,
-                    models: result.models,
-                    status: ProviderStatus::new(
-                        ProviderKind::Codex,
-                        true,
-                        Some(executable_path.clone()),
-                        result.version,
-                        state,
-                        sign_in,
-                    ),
+                let status = ProviderStatus::answered(
+                    ProviderKind::Codex,
                     executable_path,
-                }
+                    result.version,
+                    sign_in,
+                );
+                (status, result.models)
             }
             Err(error) => {
                 let installed = executable.is_file();
-                CodexDiscovery {
-                    available: false,
-                    diagnostic: Some(error.to_string()),
-                    models: Vec::new(),
-                    status: ProviderStatus::new(
-                        ProviderKind::Codex,
-                        true,
-                        installed.then(|| executable_path.clone()),
-                        None,
-                        if installed {
-                            InstallState::Unavailable {
-                                reason: error.to_string(),
-                            }
-                        } else {
-                            InstallState::NotInstalled
-                        },
-                        SignInState::Unknown {
-                            reason: "Codex did not start, so its sign-in was not read.".into(),
-                        },
-                    ),
-                    executable_path,
-                }
+                let status = ProviderStatus::new(
+                    ProviderKind::Codex,
+                    true,
+                    installed.then_some(executable_path),
+                    None,
+                    if installed {
+                        InstallState::Unavailable {
+                            reason: error.to_string(),
+                        }
+                    } else {
+                        InstallState::NotInstalled
+                    },
+                    SignInState::Unknown {
+                        reason: "Codex did not start, so its sign-in was not read.".into(),
+                    },
+                );
+                (status, Vec::new())
             }
         })
     }
@@ -716,24 +757,18 @@ impl Workbench {
                         &InstallState::Disabled,
                     ));
                 }
-                let cache = self.core.claude_models();
-                let models = match cache.known(&settings.claude) {
+                let models = match self.core.claude_models().known(&settings.claude) {
                     Some(known) => known.models(),
                     None => {
                         let _temporary_files = self.temporary_files_lease()?;
-                        let directory = self.agent_setup_directory()?;
-                        let cancellation = Cancellation::new();
-                        let mut status = providers::claude::executable::status(
-                            &settings.claude,
-                            &directory,
-                            &cancellation,
-                        )?;
-                        cache.for_status(
-                            &mut status,
-                            &directory,
+                        self.discover_provider(
+                            ProviderKind::ClaudeCode,
+                            &settings,
+                            &self.agent_setup_directory()?,
                             Freshness::Cached,
-                            &cancellation,
+                            &Cancellation::new(),
                         )?
+                        .1
                     }
                 };
                 choice::validate_selection(&defaults.model, &defaults.reasoning_effort, &models)?;
@@ -1397,14 +1432,40 @@ impl Workbench {
         let reads = self.core.reads()?;
         persistence::containment(&reads, run_id)
     }
-    /// The protection new agent contexts get on this computer, for Settings (REQ-053.8): the
-    /// current policy version and this OS's expected enforcement matrix, shaped as a run's
-    /// [`RunContainment`], plus what Codex reports about its sandbox and integrations
-    /// (`config/read` through a metadata-only spawn with the saved switches). No agent turn and no
-    /// enforcement probe runs, so the matrix is what a turn will check, not a result. An
-    /// unavailable Codex is [`ProviderState::Unavailable`], not an error; a policy that cannot be
-    /// resolved (a malformed `containment.json`) is the error that would refuse a turn.
+    /// The protection new agent contexts of `provider` get on this computer, for Settings
+    /// (REQ-053.8, SPEC-021 REQ-142.1): for a provider whose protection is checked on request
+    /// ([`ProtectionCheck::OnRequest`]), the current policy version and this OS's expected
+    /// enforcement matrix, shaped as a run's [`RunContainment`], plus what the provider reports
+    /// about its sandbox and integrations (Codex: `config/read` through a metadata-only spawn with
+    /// the saved switches). No agent turn and no enforcement probe runs, so the matrix is what a
+    /// turn will check, not a result. An unavailable provider is [`ProviderState::Unavailable`],
+    /// not an error; a policy that cannot be resolved (a malformed `containment.json`) is the
+    /// error that would refuse a turn. `InvalidInput` for a provider without a check on request.
     pub fn containment_status(
+        &self,
+        provider: ProviderKind,
+        cancellation: &Cancellation,
+    ) -> Result<ContainmentStatus, WorkbenchError> {
+        let no_check = || {
+            WorkbenchError::InvalidInput(format!(
+                "{} has no protection check to run on request.",
+                provider.display_name()
+            ))
+        };
+        let ProviderProtection::Sandboxed {
+            check: ProtectionCheck::OnRequest,
+        } = provider.protection()
+        else {
+            return Err(no_check());
+        };
+        match provider {
+            ProviderKind::Codex => self.codex_containment_status(cancellation),
+            _ => Err(no_check()),
+        }
+    }
+
+    /// Codex's part of [`Self::containment_status`].
+    fn codex_containment_status(
         &self,
         cancellation: &Cancellation,
     ) -> Result<ContainmentStatus, WorkbenchError> {
@@ -1418,9 +1479,7 @@ impl Workbench {
             Vec::new(),
         );
         let settings = persistence::settings_at(self.core.directory())?;
-        let directory = self.core.directory().join("agent-setup");
-        std::fs::create_dir_all(&directory)?;
-        let directory = crate::platform::canonicalize(&directory)?;
+        let directory = self.agent_setup_directory()?;
         let read = providers::codex::executable::require_enabled(&settings.codex)
             .and_then(|()| persistence::codex_executable(&settings.codex))
             .and_then(|executable| {

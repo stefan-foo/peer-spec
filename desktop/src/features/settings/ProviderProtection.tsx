@@ -52,7 +52,12 @@ export function ProviderProtection({ status }: { status: ProviderStatus }): Reac
     );
   }
   if (protection.Sandboxed.check === "OnRequest") {
-    return <ProtectionStatus refusal={status.enabled ? null : `Turn on ${name} to check its protection`} />;
+    return (
+      <ProtectionStatus
+        provider={status.provider}
+        refusal={status.enabled ? null : `Turn on ${name} to check its protection`}
+      />
+    );
   }
   return (
     <div className="settings-protection-line">

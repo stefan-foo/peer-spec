@@ -68,19 +68,19 @@ export interface ProvidersPageProps {
  * sit beside the list when the page is wide and under it when it is narrow (a container query on
  * the page, never a window width). Turning a provider on or off saves its section and checks that
  * provider only, so it is discovered without a restart. Check again reads one provider; the window
- * regaining focus checks the providers whose sign-in happens outside Peer Spec (a command in a
- * terminal), once per focus. A provider Peer Spec can sign in gets Sign in, Cancel and Sign out; the
+ * regaining focus reads the program and sign-in of the providers whose sign-in happens outside Peer
+ * Spec (a command in a terminal) again, once per focus, keeping their models. A provider Peer Spec can sign in gets Sign in, Cancel and Sign out; the
  * program opens its own browser flow and the page adopts the status the core returns. Rendering starts nothing beyond the limits of the selected provider
  * when it is on.
  */
 export function ProvidersPage({ request }: ProvidersPageProps): ReactElement {
   const models = useAgentModels();
-  const { setup, adoptLatestSetup, discover, discovering, refusal } = models;
+  const { setup, discover, discovering, refusal } = models;
   const providers = setup?.providers;
   const kinds = (providers ?? []).map((status) => status.provider);
   const { settings, failure: readFailure, save } = useProviderSettings(kinds);
-  const checks = useProviderChecks(adoptLatestSetup);
-  const signIns = useProviderSignIn(adoptLatestSetup);
+  const checks = useProviderChecks();
+  const signIns = useProviderSignIn();
   const [chosen, setChosen] = useState<ProviderKind | undefined>(request?.provider);
   // A link from another page selects that provider's row (adjusted while rendering, not in an effect).
   const [seenRequest, setSeenRequest] = useState(request);
@@ -92,15 +92,15 @@ export function ProvidersPage({ request }: ProvidersPageProps): ReactElement {
   const [saveFailure, setSaveFailure] = useState<string | null>(null);
   const { query, titleMatches } = useContext(SettingsSearchContext);
 
-  // The window regaining focus checks the providers that sign in elsewhere, one check per focus.
-  const latest = useRef({ providers, check: checks.check });
+  // The window regaining focus reads the sign-in of the providers that sign in elsewhere again, once per focus.
+  const latest = useRef({ providers, refresh: checks.refresh });
   useEffect(() => {
-    latest.current = { providers, check: checks.check };
+    latest.current = { providers, refresh: checks.refresh };
   });
   useEffect(() => {
     const onFocus = (): void => {
       for (const status of latest.current.providers ?? []) {
-        if (status.enabled && signsInElsewhere(status)) latest.current.check(status.provider);
+        if (status.enabled && signsInElsewhere(status)) latest.current.refresh(status.provider);
       }
     };
     window.addEventListener("focus", onFocus);
