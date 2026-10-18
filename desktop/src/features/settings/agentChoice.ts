@@ -109,7 +109,7 @@ export function pairForModel(models: readonly AgentModel[], key: string): ModelP
 export type CodexSwitchField = "mcp_servers_enabled" | "plugins_enabled" | "skills_enabled";
 
 /**
- * The switches the Safety section shows together: the shared ones (`[provider]`, diagnostics) and
+ * The switches Settings shows: the shared ones (`[provider]`, diagnostics) and
  * Codex's integration switches.
  */
 export type ProviderSwitches = AgentSwitches & Pick<CodexSettings, CodexSwitchField>;
@@ -117,7 +117,7 @@ export type ProviderSwitches = AgentSwitches & Pick<CodexSettings, CodexSwitchFi
 /** One switch of {@link ProviderSwitches}. */
 export type SwitchField = keyof ProviderSwitches;
 
-/** The switches the Safety section shows, from the saved shared switches and Codex's section. */
+/** The saved switches, from the saved shared switches and Codex's section. */
 export function providerSwitches(shared: AgentSwitches, codex: CodexSettings): ProviderSwitches {
   return {
     debug_diagnostics: shared.debug_diagnostics,

@@ -11,7 +11,7 @@ import { useComposerSnapshot } from "./ComposerSessions";
 /**
  * The model and reasoning effort of this message as a text chip, and the menu behind it
  * (`conversations-review.md` §6.2, SPEC-015 prototype `.mmenu`). The one menu lists, under a "Model"
- * header, the models the provider advertises (hidden models and levels of Settings > Agent > Models
+ * header, the models the provider advertises (hidden models and levels of Settings > Models
  * are not offered; the models of two or more providers sit under a heading each), then under
  * "Reasoning" the chosen model's levels as an inline segmented control, then Refresh models and
  * Refine prompt; it carries no footnote. The menu keeps its width and height while the choice
@@ -207,7 +207,7 @@ export function ComposerOptions({
         <span
           className="composer-chip"
           data-choice="none"
-          title="Only this model and reasoning level are shown (Settings › Agent › Models)"
+          title="Only this model and reasoning level are shown (Settings › Models)"
         >
           {chipLabel}
         </span>
