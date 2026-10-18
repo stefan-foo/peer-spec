@@ -4,10 +4,11 @@
 //! (REQ-063.1) and Steer now (SPEC-016 SCN-327, SCN-328, SCN-334).
 use super::models::TESTED_VERSION;
 use crate::agent::{
-    AgentActionIntent, AgentChoice, AgentConfiguration, AgentRun, AgentRunStatus,
+    AgentActionIntent, AgentChoice, AgentConfiguration, AgentModel, AgentRun, AgentRunStatus,
     AgentSteeringStatus, ClaudeCodeSettings, CodexSettings, ContextState, Enforcement,
     FollowUpHoldReason, FollowUpReceipt, FollowUpRequest, FollowUpState, InstallState, LimitStatus,
-    LimitsRefresh, LimitsSource, LimitsState, ModelRef, ProviderKind, SignInState, UsageGap,
+    LimitsRefresh, LimitsSource, LimitsState, ModelRef, ModelSource, ProviderKind, SignInState,
+    UsageGap,
 };
 use crate::preferences::InlineChatDefaults;
 use crate::review::test_support::ProposalFixture;
@@ -1023,4 +1024,126 @@ fn an_unconfirmed_cancel_holds_the_row_without_resending_it() {
         1,
         "the message was sent once"
     );
+}
+
+/// Begins an Answer with an explicit `choice` and waits for it to end.
+fn finished_with(claude: &Claude, choice: AgentChoice) -> AgentRun {
+    let conversation_id = &claude.fixture.conversation_id;
+    let trigger = claude
+        .app
+        .latest_human_message(conversation_id)
+        .unwrap()
+        .unwrap();
+    let run = claude
+        .app
+        .begin_agent_action_with_choice(
+            conversation_id,
+            &uuid::Uuid::new_v4().to_string(),
+            claude
+                .app
+                .read_conversation(conversation_id)
+                .unwrap()
+                .message_version,
+            &trigger.id,
+            AgentActionIntent::Answer,
+            None,
+            Some(choice),
+        )
+        .unwrap();
+    claude.await_run(&run.run_id, |run| !run.status.is_active())
+}
+
+/// SPEC-021 D7, REQ-140.1: the program's list is the offer. A discovered alias is passed to
+/// `--model` as listed and its session may report the full model it resolves to; a level the
+/// alias does not offer runs at its default; the `default` row of a model another row lists is
+/// not offered.
+#[test]
+fn a_discovered_alias_runs_with_its_resolved_model() {
+    let claude = Claude::new(json!({
+        "models": [
+            {"value": "default", "resolvedModel": "claude-opus-5-5", "displayName": "Default (recommended)",
+                "description": "d", "supportedEffortLevels": ["low", "high"]},
+            {"value": "opus", "resolvedModel": "claude-opus-5-5", "displayName": "Opus",
+                "description": "Opus 5.5", "supportedEffortLevels": ["low", "high"]},
+            {"value": MODEL, "resolvedModel": MODEL, "displayName": "Haiku",
+                "description": "Haiku 5.5", "supportedEffortLevels": ["low", "medium"]}
+        ],
+        "init": {"model": "claude-opus-5-5"}
+    }));
+    let status = claude
+        .app
+        .check_provider(ProviderKind::ClaudeCode, &Cancellation::new())
+        .unwrap();
+    assert_eq!(status.model_source, ModelSource::Program);
+    let setup = claude.app.discover_agent().unwrap();
+    let offered: Vec<&str> = setup
+        .models
+        .iter()
+        .filter(|model| model.provider == ProviderKind::ClaudeCode)
+        .map(|model| model.id.as_str())
+        .collect();
+    assert_eq!(offered, ["opus", MODEL]);
+
+    let opus = ModelRef {
+        provider: ProviderKind::ClaudeCode,
+        model_id: "opus".into(),
+    };
+    let run = finished_with(
+        &claude,
+        AgentChoice {
+            model: opus,
+            reasoning_effort: "xhigh".into(),
+            integrations: None,
+        },
+    );
+    assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
+    assert_eq!(
+        run.effective_model.map(|model| model.model_id).as_deref(),
+        Some("claude-opus-5-5")
+    );
+    assert_eq!(run.effective_reasoning_effort.as_deref(), Some("high"));
+    let argv = argv(claude.invocations().last().unwrap());
+    assert_eq!(after(&argv, "--model"), Some("opus"));
+    assert_eq!(after(&argv, "--effort"), Some("high"));
+}
+
+/// SCN-408: when Claude Code's list cannot be read, its models are the curated list, the status
+/// says so with the reason, and turns on a curated model still run.
+#[test]
+fn scn_408_a_failed_discovery_offers_the_curated_list_and_says_why() {
+    let claude = Claude::new(json!({"discovery": "refuse"}));
+    let status = claude
+        .app
+        .check_provider(ProviderKind::ClaudeCode, &Cancellation::new())
+        .unwrap();
+    assert!(
+        matches!(&status.model_source, ModelSource::Curated { reason } if reason.contains("refused")),
+        "{:?}",
+        status.model_source
+    );
+    let setup = claude.app.discover_agent().unwrap();
+    let claude_status = setup
+        .providers
+        .iter()
+        .find(|status| status.provider == ProviderKind::ClaudeCode)
+        .unwrap();
+    assert!(matches!(
+        claude_status.model_source,
+        ModelSource::Curated { .. }
+    ));
+    let codex_status = setup
+        .providers
+        .iter()
+        .find(|status| status.provider == ProviderKind::Codex)
+        .unwrap();
+    assert_eq!(codex_status.model_source, ModelSource::Program);
+    let offered: Vec<AgentModel> = setup
+        .models
+        .into_iter()
+        .filter(|model| model.provider == ProviderKind::ClaudeCode)
+        .collect();
+    assert_eq!(offered, super::models::models());
+
+    let run = claude.finished(AgentActionIntent::Answer);
+    assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
 }
