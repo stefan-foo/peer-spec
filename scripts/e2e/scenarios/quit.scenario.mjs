@@ -4,6 +4,7 @@
 import { copyFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { targetDirectory } from "../app.mjs";
 import { StepFailure } from "../window.mjs";
 
 export const name = "quit";
@@ -36,7 +37,7 @@ const modelListRequests = (log) =>
   existsSync(log) ? readFileSync(log, "utf8").split(/\r?\n/).filter((line) => line === "request model/list").length : 0;
 
 export async function run(app) {
-  const fake = process.env.PEER_SPEC_E2E_FAKE_CODEX ?? join(process.env.LOCALAPPDATA, "peerspec-target", "debug", "fake-codex.exe");
+  const fake = process.env.PEER_SPEC_E2E_FAKE_CODEX ?? join(targetDirectory(), "debug", "fake-codex.exe");
   if (!existsSync(fake)) throw new Error("Build the repository's fake-codex binary first or set PEER_SPEC_E2E_FAKE_CODEX; this scenario never uses a real provider.");
   const executable = join(app.runDirectory, "provider.exe");
   const answer = join(app.runDirectory, "answer-model-list");
