@@ -411,7 +411,7 @@ const repairDraft: Draft = {
   visibility: "Everyone",
   composer_preferences: { to: { kind: "chat" }, model: null },
 };
-const repairModel = { model: { provider: "Codex", model_id: "repair-model" }, reasoning_effort: "high" };
+const repairModel = { model: { provider: "codex", model_id: "repair-model" }, reasoning_effort: "high" };
 
 function shownRepair(): NonNullable<ContentDiscussions["onRepairDiagram"]> {
   const props = mocks.surface.mock.calls.at(-1)?.[0] as { discussions: ContentDiscussions };

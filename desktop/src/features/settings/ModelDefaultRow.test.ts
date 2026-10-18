@@ -9,7 +9,7 @@ import { ModelDefaultRow } from "./ModelDefaultRow";
 
 const models: AgentModel[] = [
   {
-    provider: "Codex",
+    provider: "codex",
     id: "a",
     display_name: "Model a",
     description: "",
@@ -17,7 +17,7 @@ const models: AgentModel[] = [
     default_reasoning_effort: "low",
   },
   {
-    provider: "Codex",
+    provider: "codex",
     id: "b",
     display_name: "Model b",
     description: "",
@@ -25,7 +25,7 @@ const models: AgentModel[] = [
     default_reasoning_effort: "medium",
   },
 ];
-const savedPair: ModelPair = { model: { provider: "Codex", model_id: "a" }, reasoning_effort: "high" };
+const savedPair: ModelPair = { model: { provider: "codex", model_id: "a" }, reasoning_effort: "high" };
 
 function row(saved: ModelPair | null, write: (pair: ModelPair | null) => Promise<void>, inherit = false) {
   return h(ModelDefaultRow, { label: "Diagram repair", saved, models, discovering: false, write, inherit });
@@ -36,23 +36,23 @@ describe("a model default row", () => {
     const write = vi.fn<(pair: ModelPair | null) => Promise<void>>().mockResolvedValue(undefined);
     const view = mount(row(savedPair, write));
     const select = queryOf(view.container, "select[aria-label='Diagram repair model']", HTMLSelectElement);
-    select.value = "Codex:b";
+    select.value = "codex:b";
     fire(select, "change");
     await act(async () => {
       await Promise.resolve();
     });
     expect(write).toHaveBeenCalledExactlyOnceWith({
-      model: { provider: "Codex", model_id: "b" },
+      model: { provider: "codex", model_id: "b" },
       reasoning_effort: "medium",
     });
     view.unmount();
   });
 
   it("excludes a hidden saved model from options and locks its effort", () => {
-    const gone: ModelPair = { model: { provider: "Codex", model_id: "old" }, reasoning_effort: "high" };
+    const gone: ModelPair = { model: { provider: "codex", model_id: "old" }, reasoning_effort: "high" };
     const view = mount(row(gone, () => Promise.resolve()));
     const select = queryOf(view.container, "select[aria-label='Diagram repair model']", HTMLSelectElement);
-    expect([...select.options].some((option) => option.value === "Codex:old")).toBe(false);
+    expect([...select.options].some((option) => option.value === "codex:old")).toBe(false);
     expect(
       queryOf(view.container, "select[aria-label='Diagram repair reasoning']", HTMLSelectElement).disabled,
     ).toBe(true);
@@ -72,13 +72,13 @@ describe("a model default row", () => {
     expect(
       queryOf(unset.container, "select[aria-label='Diagram repair reasoning']", HTMLSelectElement).disabled,
     ).toBe(true);
-    inherited.value = "Codex:b";
+    inherited.value = "codex:b";
     fire(inherited, "change");
     await act(async () => {
       await Promise.resolve();
     });
     expect(write).toHaveBeenCalledExactlyOnceWith({
-      model: { provider: "Codex", model_id: "b" },
+      model: { provider: "codex", model_id: "b" },
       reasoning_effort: "medium",
     });
     unset.unmount();
@@ -135,7 +135,7 @@ describe("a model default row", () => {
 
   it("shows a sole selected level as text while retaining model and inheritance choices", () => {
     const view = mount(
-      row({ model: { provider: "Codex", model_id: "b" }, reasoning_effort: "medium" }, vi.fn(), true),
+      row({ model: { provider: "codex", model_id: "b" }, reasoning_effort: "medium" }, vi.fn(), true),
     );
     expect(view.container.querySelector("select[aria-label='Diagram repair reasoning']")).toBeNull();
     expect(view.container.textContent).toContain("Medium");
@@ -161,7 +161,7 @@ describe("a model default row", () => {
     const select = queryOf(view.container, "select[aria-label='Discussions model']", HTMLSelectElement);
     expect(select.value).toBe("");
     expect(select.disabled).toBe(false);
-    expect(select.options[1]?.value).toBe("Codex:b");
+    expect(select.options[1]?.value).toBe("codex:b");
     view.unmount();
   });
 });

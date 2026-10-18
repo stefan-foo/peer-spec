@@ -37,7 +37,7 @@ fn submit_json() -> Value {
         "to": {"kind": "own_agent"},
         "answer_only": false,
         "choice": {
-            "model": {"provider": "Codex", "model_id": "m"},
+            "model": {"provider": "codex", "model_id": "m"},
             "reasoning_effort": "high",
             "integrations": {"mcp_servers_enabled": false, "plugins_enabled": true, "skills_enabled": true}
         },
@@ -72,7 +72,7 @@ fn change_notices_have_a_pinned_shape() {
         ChangeKind::ProviderLimitsChanged {
             provider: crate::agent::ProviderKind::Codex,
         },
-        json!({"ProviderLimitsChanged": {"provider": "Codex"}}),
+        json!({"ProviderLimitsChanged": {"provider": "codex"}}),
     );
     pinned(
         ChangeKind::OperationSettled {
