@@ -11,12 +11,12 @@ export interface InstallStateView {
 
 /** The providers Settings lists, in selector order, with the names people read. */
 export const providerNames: Readonly<Record<ProviderKind, string>> = {
-  Codex: "Codex",
-  ClaudeCode: "Claude Code",
+  codex: "Codex",
+  claude: "Claude Code",
 };
 
 /** The command that starts a provider's own program, for guidance texts. */
-const programNames: Readonly<Record<ProviderKind, string>> = { Codex: "codex", ClaudeCode: "claude" };
+const programNames: Readonly<Record<ProviderKind, string>> = { codex: "codex", claude: "claude" };
 
 /** Sentence-case text for the core's typed installation state (SPEC-010 REQ-063.2). */
 export function installStateView(provider: ProviderKind, state: InstallState): InstallStateView {

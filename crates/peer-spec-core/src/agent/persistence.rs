@@ -1080,7 +1080,7 @@ mod tests {
     #[test]
     fn saved_json_before_capability_switches_keeps_all_capabilities_enabled() {
         let configuration: AgentConfiguration = serde_json::from_str(
-            r#"{"executable_path":"/fixture/provider","model":{"provider":"Codex","model_id":"fixture"},"reasoning_effort":"high"}"#,
+            r#"{"executable_path":"/fixture/provider","model":{"provider":"codex","model_id":"fixture"},"reasoning_effort":"high"}"#,
         ).unwrap();
         assert!(configuration.mcp_servers_enabled);
         assert!(configuration.plugins_enabled);

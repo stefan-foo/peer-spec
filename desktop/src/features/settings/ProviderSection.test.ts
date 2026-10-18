@@ -10,7 +10,7 @@ vi.mock("../../ipc/agentSettings", () => ({ chooseProgramFile: () => Promise.res
 vi.mock("../../ipc/host", () => ({ describeFailure: (error: unknown) => String(error) }));
 
 const missing: ProviderStatus = {
-  provider: "ClaudeCode",
+  provider: "claude",
   enabled: true,
   executable_path: null,
   version: null,
@@ -22,7 +22,7 @@ const missing: ProviderStatus = {
 
 function section(overrides: Partial<ProviderSectionProps>) {
   return h(ProviderSection, {
-    provider: "ClaudeCode",
+    provider: "claude",
     settings: { enabled: true, executable_path: null },
     status: missing,
     checking: false,

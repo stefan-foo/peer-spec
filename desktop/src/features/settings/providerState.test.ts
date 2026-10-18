@@ -5,30 +5,30 @@ import { installStateView, stateLine } from "./providerState";
 
 describe("installStateView", () => {
   it("names each state and guides only the ones that block turns", () => {
-    expect(installStateView("ClaudeCode", "Ready")).toEqual({
+    expect(installStateView("claude", "Ready")).toEqual({
       label: "Ready",
       unavailable: false,
       guidance: null,
     });
-    expect(installStateView("Codex", "Disabled").label).toBe("Off");
-    expect(installStateView("Codex", "NotInstalled")).toMatchObject({
+    expect(installStateView("codex", "Disabled").label).toBe("Off");
+    expect(installStateView("codex", "NotInstalled")).toMatchObject({
       label: "Not installed",
       unavailable: true,
     });
-    expect(installStateView("ClaudeCode", "NotSignedIn").guidance).toContain(
+    expect(installStateView("claude", "NotSignedIn").guidance).toContain(
       "Sign in through Claude Code itself",
     );
-    expect(installStateView("ClaudeCode", { TooOld: { minimum: "2.1.293" } })).toMatchObject({
+    expect(installStateView("claude", { TooOld: { minimum: "2.1.293" } })).toMatchObject({
       label: "Too old",
       guidance: "Update Claude Code to 2.1.293 or newer, then check again.",
     });
-    expect(installStateView("Codex", { Unavailable: { reason: "timed out" } }).guidance).toBe("timed out");
+    expect(installStateView("codex", { Unavailable: { reason: "timed out" } }).guidance).toBe("timed out");
   });
 });
 
 describe("stateLine", () => {
   const ready: ProviderStatus = {
-    provider: "Codex",
+    provider: "codex",
     enabled: true,
     executable_path: "C:\\codex.exe",
     version: "0.130.0",
