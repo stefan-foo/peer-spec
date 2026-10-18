@@ -9,6 +9,9 @@
 //!   inherits stdout and sleeps that long after this process exits.
 //! - `fake-claude auth status`: prints `auth` as JSON (default signed in with an account field
 //!   that Peer Spec must not read) and exits 0 when `loggedIn` is true, else 1.
+//! - A command line without `--session-id` or `--resume` is a model discovery (SPEC-021 D7): it
+//!   reads one line, answers an `initialize` control request as `discovery` says, then waits for
+//!   stdin to close.
 //! - Anything else is a turn (`-p --input-format stream-json ...`).
 //!
 //! # Script
@@ -44,6 +47,14 @@
 //!   after the result. The default `init` reports no `msg_lifecycle_v1`; a script that streams
 //!   messages names it in `init.capabilities`. An interrupt while waiting ends the turn as
 //!   `wait_for_interrupt` does.
+//!
+//! - `discovery_log`: a file that gets one JSON line per discovery: `{"argv", "env", "cwd",
+//!   "request"}` (the line it read), with the variables `log` records.
+//! - `models`: the `models` member of the `initialize` answer, any JSON (default: the curated
+//!   models by full identifier, each with `low` to `max`). The answer also carries an `account`
+//!   with an e-mail address and organization that Peer Spec must not keep.
+//! - `discovery`: `"refuse"` answers with an error control response; `"exit"` exits without an
+//!   answer; `"hang"` never answers and ignores stdin closing (it runs until killed).
 //!
 //! A turn reads one user message, prints `system/init`, streams the output as partial JSON of
 //! the structured-output tool, prints the result, then waits for stdin to close.
@@ -88,7 +99,11 @@ fn main() {
         println!("{auth}");
         std::process::exit(if auth["loggedIn"] == true { 0 } else { 1 });
     }
-    turn(&arguments, &script);
+    if flag(&arguments, "--session-id").is_none() && flag(&arguments, "--resume").is_none() {
+        discovery(&arguments, &script);
+    } else {
+        turn(&arguments, &script);
+    }
 }
 
 /// The script beside this executable, or `null` without one.
@@ -137,8 +152,10 @@ fn merged(mut base: Value, overrides: &Value) -> Value {
     base
 }
 
-fn turn(arguments: &[String], script: &Value) {
-    let env: serde_json::Map<String, Value> = [
+/// The telemetry, authentication, configuration-location and temporary-file variables this
+/// process sees, for the logs.
+fn seen_env() -> serde_json::Map<String, Value> {
+    [
         "DISABLE_TELEMETRY",
         "DISABLE_ERROR_REPORTING",
         "ANTHROPIC_API_KEY",
@@ -151,7 +168,66 @@ fn turn(arguments: &[String], script: &Value) {
     ]
     .iter()
     .map(|name| ((*name).to_owned(), json!(std::env::var(name).ok())))
-    .collect();
+    .collect()
+}
+
+/// A model discovery; see the module documentation.
+fn discovery(arguments: &[String], script: &Value) {
+    let stdin = std::io::stdin();
+    let mut lines = stdin.lock().lines();
+    let Some(Ok(request)) = lines.next() else {
+        return;
+    };
+    append(
+        &script["discovery_log"],
+        &json!({"argv": arguments, "env": seen_env(), "cwd": std::env::current_dir().unwrap(),
+            "request": request})
+        .to_string(),
+    );
+    let request: Value = serde_json::from_str(&request).unwrap();
+    match script["discovery"].as_str() {
+        Some("exit") => return,
+        Some("hang") => loop {
+            std::thread::sleep(std::time::Duration::from_secs(60));
+        },
+        Some("refuse") => emit(
+            &json!({"type": "control_response", "response": {"subtype": "error",
+            "request_id": request["request_id"], "error": "Initialize refused by the script"}}),
+        ),
+        _ => {
+            let models = if script["models"].is_null() {
+                json!([
+                    {"value": "claude-opus-5-5", "resolvedModel": "claude-opus-5-5",
+                        "displayName": "Opus 5.5", "description": "Fake Opus",
+                        "supportsEffort": true,
+                        "supportedEffortLevels": ["low", "medium", "high", "xhigh", "max"]},
+                    {"value": "claude-sonnet-5-5", "resolvedModel": "claude-sonnet-5-5",
+                        "displayName": "Sonnet 5.5", "description": "Fake Sonnet",
+                        "supportsEffort": true,
+                        "supportedEffortLevels": ["low", "medium", "high", "xhigh", "max"]},
+                    {"value": "claude-haiku-5-5", "resolvedModel": "claude-haiku-5-5",
+                        "displayName": "Haiku 5.5", "description": "Fake Haiku",
+                        "supportsEffort": true,
+                        "supportedEffortLevels": ["low", "medium", "high", "xhigh", "max"]}
+                ])
+            } else {
+                script["models"].clone()
+            };
+            // An unrelated line first: only the answer to the request counts.
+            emit(&json!({"type": "system", "subtype": "status", "session_id": ""}));
+            emit(
+                &json!({"type": "control_response", "response": {"subtype": "success",
+                "request_id": request["request_id"], "response": {"models": models,
+                    "account": {"email": "fake@example.com", "organization": "Fake org"},
+                    "claude_code_version": "2.1.296"}}}),
+            );
+        }
+    }
+    for _ in lines {}
+}
+
+fn turn(arguments: &[String], script: &Value) {
+    let env = seen_env();
     append(
         &script["log"],
         &json!({"argv": arguments, "env": env, "cwd": std::env::current_dir().unwrap()})

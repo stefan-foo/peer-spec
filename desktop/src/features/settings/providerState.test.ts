@@ -12,6 +12,7 @@ const ready: ProviderStatus = {
   sign_in: { SignedIn: { method: { Subscription: { plan: "plus" } }, account: null } },
   sign_in_support: { in_app: true, command: null },
   protection: { Sandboxed: { check: "OnRequest" } },
+  model_source: "Program",
 };
 
 describe("installStateView", () => {

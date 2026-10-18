@@ -2428,6 +2428,21 @@ export type ModelRef = {
 };
 
 /**
+ *  Where a provider's listed models came from (SPEC-021 D7, REQ-140.2), so the Models page and the
+ *  provider's details can say so without knowing the provider.
+ */
+export type ModelSource = 
+/**  Read from the installed program. */
+"Program" | 
+/**
+ *  Peer Spec's curated list, because the program's own list could not be read; `reason` is
+ *  the failure, for the provider's details.
+ */
+{ Curated: {
+	reason: string,
+} };
+
+/**
  *  Personal picker choices in `model-visibility.json`. An absent model list offers newly
  *  discovered models too. Reasoning restrictions belong to individual models, never providers.
  */
@@ -3151,6 +3166,12 @@ export type ProviderStatus = {
 	sign_in_support: SignInSupport,
 	/**  What confines this provider's commands on this computer; known without starting anything. */
 	protection: ProviderProtection,
+	/**
+	 *  Where the models this status's discovery listed came from (SPEC-021 REQ-140.2): Codex
+	 *  lists only what its program advertises; Claude Code falls back to Peer Spec's curated list
+	 *  when its program's list cannot be read, and says why.
+	 */
+	model_source: ModelSource,
 };
 
 /**  The jobs that hold a paused ordered queue, and why. */

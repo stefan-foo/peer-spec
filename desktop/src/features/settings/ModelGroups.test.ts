@@ -54,6 +54,7 @@ function status(provider: ProviderKind, overrides: Partial<ProviderStatus> = {})
     sign_in: "NotRequired",
     sign_in_support: { in_app: false, command: null },
     protection: "Unconfined",
+    model_source: "Program",
     ...overrides,
   };
 }
