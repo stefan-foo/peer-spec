@@ -4,11 +4,11 @@
 // command; an API key visible on the row; the details beside the list in a wide window and under
 // it at 900 px; protection and the terms info per provider. Light and dark screenshots.
 
-import { copyFileSync, existsSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { StepFailure } from "../window.mjs";
-import { installFakeProvider, invoke } from "./fake-provider.mjs";
+import { installFakeClaude, installFakeProvider } from "./fake-provider.mjs";
 
 export const name = "providers-page";
 export const description =
@@ -26,17 +26,6 @@ const SIGNED_OUT = { loggedIn: false, authMethod: "none" };
 const SUBSCRIPTION = { loggedIn: true, authMethod: "claude.ai", subscriptionType: "max" };
 const API_KEY = { loggedIn: true, authMethod: "api_key" };
 
-/** Emulates a window of `width` x `height` CSS pixels, or the real window again when `width` is null. */
-async function viewport(window, width, height) {
-  if (width === null) {
-    await window.send("Emulation.clearDeviceMetricsOverride");
-    return;
-  }
-  await window.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 0, mobile: false });
-  await window.waitUntil(`the window to lay out at ${String(width)} px`, async () => (await window.evaluate("innerWidth")) === width);
-  await window.evaluate(`new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))`);
-}
-
 const text = (window, selector) =>
   window.evaluate(`document.querySelector(${JSON.stringify(selector)})?.textContent ?? null`);
 
@@ -53,16 +42,6 @@ function claudeAnswers(app, auth) {
   writeFileSync(join(app.runDirectory, "claude.json"), JSON.stringify({ auth }));
 }
 
-/** Installs the fake Claude Code, turned off, and signed out. */
-function installFakeClaude(app) {
-  const fake = join(process.env.LOCALAPPDATA, "peerspec-target", "debug", "fake-claude.exe");
-  if (!existsSync(fake)) throw new StepFailure("Build the repository's fake-claude binary first.");
-  const executable = join(app.runDirectory, "claude.exe");
-  copyFileSync(fake, executable);
-  claudeAnswers(app, SIGNED_OUT);
-  return executable;
-}
-
 async function openProviders(window) {
   await window.press(",", { ctrl: true });
   await window.waitForSelector(VIEW);
@@ -71,12 +50,7 @@ async function openProviders(window) {
 }
 
 async function chooseAppearance(window, appearance) {
-  await window.clickByName("General", { role: "option" });
-  await window.clickByName(appearance, { role: "radio" });
-  const theme = appearance.toLowerCase();
-  await window.waitUntil(`the window theme to be ${theme}`, () =>
-    window.evaluate(`document.documentElement.dataset.theme === ${JSON.stringify(theme)}`),
-  );
+  await window.chooseAppearance(appearance);
   await window.clickByName("Providers", { role: "option" });
   await window.waitForSelector(ROWS);
 }
@@ -110,8 +84,7 @@ export async function run(app) {
       weeklyPercent: 12, weeklyResetsAt: Math.floor(Date.now() / 1000) + 200_000,
     },
   });
-  const claude = installFakeClaude(app);
-  await invoke(window, "save_provider_program", { provider: "claude", program: { enabled: false, executable_path: claude } });
+  await installFakeClaude(app, { auth: SIGNED_OUT }, { enabled: false });
 
   await openProviders(window);
   // The window found no Codex at launch; Check again on the selected provider (Codex) reads the
@@ -178,20 +151,20 @@ export async function run(app) {
 
   // SCN-407: stacked at 900 px, side by side at 1400 px; light and dark.
   try {
-    await viewport(window, 900, 760);
+    await window.emulateViewport(900, 760);
     await checkLayout(window, false);
     await window.screenshot("05-providers-900-light");
-    await viewport(window, 1400, 900);
+    await window.emulateViewport(1400, 900);
     await checkLayout(window, true);
     await window.screenshot("06-providers-1400-light");
     await chooseAppearance(window, "Dark");
     await checkLayout(window, true);
     await window.screenshot("07-providers-1400-dark");
-    await viewport(window, 900, 760);
+    await window.emulateViewport(900, 760);
     await checkLayout(window, false);
     await window.screenshot("08-providers-900-dark");
   } finally {
-    await viewport(window, null);
+    await window.emulateViewport(null);
   }
   await window.press("Escape");
   await window.waitUntil("Settings to close", () => window.evaluate(`document.querySelector(${JSON.stringify(VIEW)}) === null`));

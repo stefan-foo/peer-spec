@@ -2,22 +2,8 @@ import type { ReactElement } from "react";
 
 import { InfoButton } from "../../components";
 import type { ProviderStatus } from "../../generated/bindings";
-import { currentPlatform } from "../../theme/platform";
+import { currentPlatform, platformLabel } from "../../theme/platform";
 import { ProtectionStatus } from "./ProtectionStatus";
-
-/** The operating system as people name it, for the protection texts; "this computer" when unknown. */
-function computerName(): string {
-  switch (currentPlatform) {
-    case "windows":
-      return "Windows";
-    case "macos":
-      return "macOS";
-    case "linux":
-      return "Linux";
-    case undefined:
-      return "this computer";
-  }
-}
 
 /**
  * The Protection block of a provider's details (SPEC-021 D10, REQ-142): what confines the
@@ -33,7 +19,7 @@ export function ProviderProtection({ status }: { status: ProviderStatus }): Reac
   if (protection === "Unconfined") {
     return (
       <div className="settings-protection-line">
-        <span>{`No command sandbox on ${computerName()}`}</span>
+        <span>{`No command sandbox on ${platformLabel(currentPlatform)}`}</span>
         <span className="settings-spacer" />
         <span className="settings-secondary">Commands run unconfined</span>
       </div>
@@ -42,10 +28,10 @@ export function ProviderProtection({ status }: { status: ProviderStatus }): Reac
   if (protection === "Unsupported") {
     return (
       <div className="settings-protection-line">
-        <span>{`${name} is not supported on ${computerName()}`}</span>
+        <span>{`${name} is not supported on ${platformLabel(currentPlatform)}`}</span>
         <InfoButton
           title={`Why ${name} is not supported`}
-          details={`Peer Spec refuses ${name} turns on ${computerName()} because its sandbox is not verified here.`}
+          details={`Peer Spec refuses ${name} turns on ${platformLabel(currentPlatform)} because its sandbox is not verified here.`}
         />
       </div>
     );

@@ -3,11 +3,11 @@
 // Claude Code session without message delivery, whose Steer now is disabled with the core's reason.
 // Captures each state in light and dark.
 import { randomUUID } from "node:crypto";
-import { copyFileSync, existsSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { StepFailure } from "../window.mjs";
-import { installFakeProvider, invoke } from "./fake-provider.mjs";
+import { installFakeClaude, installFakeProvider, invoke } from "./fake-provider.mjs";
 import {
   addFixtureProject,
   FIXTURE_SPECIFICATION,
@@ -267,24 +267,7 @@ export async function run(app) {
   await window.screenshot("03-steered-message-posted");
 
   // Claude Code without message lifecycle events: Steer now is disabled with the core's reason.
-  const fake = join(
-    process.env.LOCALAPPDATA,
-    "peerspec-target",
-    "debug",
-    "fake-claude.exe",
-  );
-  if (!existsSync(fake))
-    throw new StepFailure("Build the repository's fake-claude binary first.");
-  const claude = join(app.runDirectory, "claude.exe");
-  copyFileSync(fake, claude);
-  writeFileSync(
-    join(app.runDirectory, "claude.json"),
-    JSON.stringify({ wait_for_interrupt: true }),
-  );
-  await invoke(window, "save_provider_program", {
-    provider: "claude",
-    program: { enabled: true, executable_path: claude },
-  });
+  await installFakeClaude(app, { wait_for_interrupt: true });
   const claudeTurn = await ask(
     window,
     specification.id,

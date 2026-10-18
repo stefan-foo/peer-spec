@@ -1,6 +1,7 @@
-import { type ReactElement, useRef } from "react";
+import type { ReactElement } from "react";
 
-import { Button, type ButtonProps, useTooltip } from "../../components";
+import { Button, type ButtonProps } from "../../components";
+import { useRefusal } from "./useRefusal";
 
 /** Props of {@link GuardedButton}. */
 export type GuardedButtonProps = ButtonProps & {
@@ -15,12 +16,11 @@ export type GuardedButtonProps = ButtonProps & {
  * disabled only because it is busy takes `disabled` as usual.
  */
 export function GuardedButton({ refusal, onClick, ...rest }: GuardedButtonProps): ReactElement {
-  const button = useRef<HTMLButtonElement>(null);
-  const { describedBy, bubble } = useTooltip(button, refusal === null ? undefined : { label: refusal });
+  const { ref, describedBy, bubble } = useRefusal(refusal);
   return (
     <>
       <Button
-        ref={button}
+        ref={ref}
         aria-disabled={refusal === null ? undefined : true}
         aria-describedby={describedBy}
         onClick={(event) => {

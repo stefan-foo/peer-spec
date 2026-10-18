@@ -4,7 +4,8 @@ import { describe, expect, it, vi } from "vitest";
 
 import { click, mount } from "../../components/mountForTest";
 import type { ProviderStatus } from "../../generated/bindings";
-import { ProviderSignIn, type SignInActions } from "./ProviderSignIn";
+import { ProviderSignIn } from "./ProviderSignIn";
+import type { ProviderSignInControl } from "./useProviderSignIn";
 
 vi.mock("../../ipc/clipboard", () => ({ writeClipboardText: vi.fn() }));
 
@@ -21,8 +22,15 @@ const signedOut: ProviderStatus = {
   model_source: "Program",
 };
 
-function actions(overrides: Partial<SignInActions> = {}): SignInActions {
-  return { inProgress: false, signIn: vi.fn(), signOut: vi.fn(), cancel: vi.fn(), ...overrides };
+function actions(overrides: Partial<ProviderSignInControl> = {}): ProviderSignInControl {
+  return {
+    inProgress: false,
+    failure: undefined,
+    signIn: vi.fn(),
+    signOut: vi.fn(),
+    cancel: vi.fn(),
+    ...overrides,
+  };
 }
 
 function labels(container: HTMLElement): string[] {
@@ -32,7 +40,7 @@ function labels(container: HTMLElement): string[] {
 describe("ProviderSignIn", () => {
   it("offers Sign in to a signed-out provider the program can sign in, and Sign out once signed in", () => {
     const calls = actions();
-    const view = mount(h(ProviderSignIn, { status: signedOut, actions: calls }));
+    const view = mount(h(ProviderSignIn, { status: signedOut, signIn: calls }));
     expect(labels(view.container)).toEqual(["Sign in"]);
     click([...view.container.querySelectorAll("button")][0] as HTMLElement);
     expect(calls.signIn).toHaveBeenCalledOnce();
@@ -43,7 +51,7 @@ describe("ProviderSignIn", () => {
           state: "Ready",
           sign_in: { SignedIn: { method: { Subscription: { plan: "plus" } } } },
         },
-        actions: calls,
+        signIn: calls,
       }),
     );
     expect(labels(view.container)).toEqual(["Sign out"]);
@@ -53,7 +61,7 @@ describe("ProviderSignIn", () => {
 
   it("shows the browser wait with Cancel while the program's sign-in is open", () => {
     const calls = actions({ inProgress: true });
-    const view = mount(h(ProviderSignIn, { status: signedOut, actions: calls }));
+    const view = mount(h(ProviderSignIn, { status: signedOut, signIn: calls }));
     expect(view.container.textContent).toContain("Waiting for the browser…");
     expect(labels(view.container)).toEqual(["Cancel"]);
     view.unmount();
@@ -66,7 +74,7 @@ describe("ProviderSignIn", () => {
       display_name: "Claude Code",
       sign_in_support: { in_app: false, command: "claude auth login" },
     };
-    const view = mount(h(ProviderSignIn, { status, actions: actions() }));
+    const view = mount(h(ProviderSignIn, { status, signIn: actions() }));
     expect(labels(view.container)).not.toContain("Sign in");
     expect(view.container.querySelector(".provider-command code")?.textContent).toBe("claude auth login");
     view.unmount();
@@ -78,7 +86,7 @@ describe("ProviderSignIn", () => {
       state: "Ready",
       sign_in: { Unknown: { reason: "the program did not answer" } },
     };
-    const view = mount(h(ProviderSignIn, { status }));
+    const view = mount(h(ProviderSignIn, { status, signIn: actions() }));
     expect(view.container.textContent).toContain("Unknown");
     expect(view.container.querySelector(".ps-info-description")?.textContent).toBe(
       "the program did not answer",
