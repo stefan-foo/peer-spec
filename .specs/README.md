@@ -20,11 +20,11 @@ What is waiting on you, in a suggested order. Each line names the decision, not 
 | 2 | [SPEC-022](SPEC-022-extensions/requirements.md) Extensions | Answer Q1–Q5 (catalog hosting, package format, versions, updates, per-project). Then design and tasks. |
 | 3 | [SPEC-017](SPEC-017-code-review/proposal.md) GitLab review | First extension. Answer its section 9 decisions after SPEC-022; then requirements. |
 | 4 | [SPEC-020](SPEC-020-agent-conversation-model/requirements.md) T6 | Approve or reject Q1 (merge at apply time, conflict card, retire Agent mode). |
-| 5 | [SPEC-024](SPEC-024-design-canvas/proposal.md) Design canvas | Answer Q1–Q5, including built in or extension. |
-| 6 | [SPEC-023](SPEC-023-agent-provider-plugins/requirements.md) ACP providers | Answer Q1–Q5; after SPEC-022. |
-| 7 | [SPEC-019](SPEC-019-guest-change-cards/requirements.md) Guest change cards | Re-specify on SPEC-020's card format, or drop. |
-| 8 | [SPEC-013](SPEC-013-desktop-updater/requirements.md) Updater | Hosting decision (also gates the SPEC-022 catalog). |
-| 9 | [SPEC-011](SPEC-011-macos-interface-alignment/requirements.md) macOS alignment | Re-scope for Tauri or drop. |
+| 6 | [SPEC-024](SPEC-024-design-canvas/proposal.md) Design canvas | D1–D4 settled; answer Q5 (order of work), then requirements. |
+| 7 | [SPEC-023](SPEC-023-agent-provider-plugins/requirements.md) ACP providers | Answer Q1–Q5; after SPEC-022. |
+| 8 | [SPEC-019](SPEC-019-guest-change-cards/requirements.md) Guest change cards | Re-specify on SPEC-020's card format, or drop. |
+| 9 | [SPEC-013](SPEC-013-desktop-updater/requirements.md) Updater | Hosting decision (also gates the SPEC-022 catalog). |
+| 10 | [SPEC-011](SPEC-011-macos-interface-alignment/requirements.md) macOS alignment | Re-scope for Tauri or drop. |
 
 ## In progress
 
@@ -44,7 +44,7 @@ What is waiting on you, in a suggested order. Each line names the decision, not 
 | [SPEC-022](SPEC-022-extensions/requirements.md) | Extensions | One plugin system: program plugins and view plugins, official catalog and install from file, an Extensions page; only edge features are extensions. | Draft, Q1–Q5 open. |
 | [SPEC-023](SPEC-023-agent-provider-plugins/requirements.md) | Agent providers as plugins | Any ACP agent (OpenCode, Goose, Gemini CLI, local models through them) as a provider; "Less protected" where no OS sandbox exists. | Draft, Q1–Q5 open. |
 | [SPEC-017](SPEC-017-code-review/proposal.md) | Code review via plugins | Pull and merge request review through code-host plugins, GitLab first. | Proposal; first SPEC-022 extension. |
-| [SPEC-024](SPEC-024-design-canvas/proposal.md) | Design canvas | HTML designs in the reader: point, move, retype, draw and tweak, then review rendered before and after. Interactive proposal: [design/proposal.html](SPEC-024-design-canvas/design/proposal.html). | Proposal, Q1–Q5 open. |
+| [SPEC-024](SPEC-024-design-canvas/proposal.md) | Design canvas | HTML designs in the reader: point, move, retype, draw and tweak, then review rendered before and after. Interactive proposal: [design/proposal.html](SPEC-024-design-canvas/design/proposal.html). | Proposal; D1–D4 settled 2026-10-18 (named device sizes, Claude Design-like network rules). |
 | [SPEC-019](SPEC-019-guest-change-cards/requirements.md) | Guest change cards | Guests see the host's change cards read-only. | Draft; predates SPEC-020's card format. |
 | [SPEC-013](SPEC-013-desktop-updater/requirements.md) | Desktop updater | Signed in-app updates from a pinned release origin, with postpone and disable. | Draft; waits on hosting. |
 | [SPEC-011](SPEC-011-macos-interface-alignment/requirements.md) | macOS interface alignment | Toolbar, menu bar, Settings navigation, VoiceOver for the Swift app. | Draft; targets the frozen Swift app. |
@@ -80,7 +80,6 @@ What is waiting on you, in a suggested order. Each line names the decision, not 
 
 | Idea | Source | Notes |
 |---|---|---|
-| Paid Peer Spec agent with credits | User, 2026-10-18 | Beside bring-your-own agents, a hosted Peer Spec provider people buy credits for. Changes the terms posture of the built-in providers if the app is sold; see the product discussion before specifying. |
 | C4 and other diagram viewers | User, 2026-10-18 | A view plugin (SPEC-022 kind); API not specified yet. |
 | Provider instances and multiple accounts, per-project provider switches, provider environment editor, favourites and recents in the model menu | SPEC-021 research | Deferred from SPEC-021. |
 | "Implement this specification" in a Git worktree | SPEC-016 D9 | Later specification. |
