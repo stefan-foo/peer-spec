@@ -12,6 +12,7 @@ import { installStateView, providerNames, termsText } from "./providerState";
 import type { ProviderSettingsValue } from "./providerSettings";
 import { Searchable } from "./Searchable";
 import type { CheckOutcome } from "./useProviderChecks";
+import type { SignInFailure } from "./useProviderSignIn";
 
 /** Props of {@link ProviderDetails}. */
 export interface ProviderDetailsProps {
@@ -26,6 +27,8 @@ export interface ProviderDetailsProps {
   onSave: (next: ProviderSettingsValue) => Promise<void>;
   /** The sign-in buttons' calls for a provider whose program Peer Spec can sign in. */
   signInActions?: SignInActions;
+  /** How the last Sign in or Sign out failed; `undefined` when it did not, or was cancelled. */
+  signInFailure: SignInFailure | undefined;
 }
 
 /** "Checked 14:02": when the last check of this provider finished, in the person's locale. */
@@ -57,6 +60,7 @@ export function ProviderDetails({
   onCheck,
   onSave,
   signInActions,
+  signInFailure,
 }: ProviderDetailsProps): ReactElement {
   const { provider, enabled } = status;
   const name = providerNames[provider];
@@ -80,6 +84,13 @@ export function ProviderDetails({
       </div>
       {outcome?.kind === "failed" && (
         <InlineNotice title={`${name} could not be checked`}>{outcome.message}</InlineNotice>
+      )}
+      {signInFailure !== undefined && (
+        <InlineNotice
+          title={`${name} could not be ${signInFailure.action === "sign-in" ? "signed in" : "signed out"}`}
+        >
+          {signInFailure.message}
+        </InlineNotice>
       )}
       {enabled && view.guidance !== null && (
         <InlineNotice severity="warning" title={`${name}: ${view.label.toLowerCase()}`}>

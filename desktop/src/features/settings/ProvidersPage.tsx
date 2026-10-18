@@ -12,6 +12,7 @@ import { useProviderSettings } from "./providerSettings";
 import { SettingsPage } from "./SettingsPage";
 import { SettingsSearchContext, matchesQuery } from "./settingsSearch";
 import { useProviderChecks } from "./useProviderChecks";
+import { useProviderSignIn } from "./useProviderSignIn";
 
 /** What the Settings search matches the Providers section by, besides its title. */
 export const providersSearchTerms: readonly string[] = [
@@ -62,7 +63,8 @@ function RowSummary({ status, checking }: { status: ProviderStatus; checking: bo
  * the page, never a window width). Turning a provider on or off saves its section and checks that
  * provider only, so it is discovered without a restart. Check again reads one provider; the window
  * regaining focus checks the providers whose sign-in happens outside Peer Spec (a command in a
- * terminal), once per focus. Rendering starts nothing beyond the limits of the selected provider
+ * terminal), once per focus. A provider Peer Spec can sign in gets Sign in, Cancel and Sign out; the
+ * program opens its own browser flow and the page adopts the status the core returns. Rendering starts nothing beyond the limits of the selected provider
  * when it is on.
  */
 export function ProvidersPage(): ReactElement {
@@ -72,6 +74,7 @@ export function ProvidersPage(): ReactElement {
   const kinds = (providers ?? []).map((status) => status.provider);
   const { settings, failure: readFailure, save } = useProviderSettings(kinds);
   const checks = useProviderChecks(adoptLatestSetup);
+  const signIns = useProviderSignIn(adoptLatestSetup);
   const [chosen, setChosen] = useState<ProviderKind | undefined>(undefined);
   const [saving, setSaving] = useState<ProviderKind | null>(null);
   const [saveFailure, setSaveFailure] = useState<string | null>(null);
@@ -192,6 +195,23 @@ export function ProvidersPage(): ReactElement {
                 checks.check(selected.provider);
               }}
               onSave={(next) => saveProgram(selected, next)}
+              signInFailure={signIns.failures.get(selected.provider)}
+              {...(selected.sign_in_support.in_app
+                ? {
+                    signInActions: {
+                      inProgress: signIns.waiting.has(selected.provider),
+                      signIn: () => {
+                        signIns.signIn(selected.provider);
+                      },
+                      signOut: () => {
+                        signIns.signOut(selected.provider);
+                      },
+                      cancel: () => {
+                        signIns.cancel(selected.provider);
+                      },
+                    },
+                  }
+                : {})}
             />
           )}
         </div>

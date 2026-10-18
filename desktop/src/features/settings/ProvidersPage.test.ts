@@ -5,10 +5,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { click, mount, query } from "../../components/mountForTest";
 import type { AgentSetup, ProviderStatus } from "../../generated/bindings";
 import {
+  cancelSignIn,
   checkProvider,
   claudeCodeSettings,
   codexSettings,
   saveClaudeCodeSettings,
+  signInProvider,
+  signOutProvider,
 } from "../../ipc/agentSettings";
 import { writeClipboardText } from "../../ipc/clipboard";
 import { ProvidersPage } from "./ProvidersPage";
@@ -21,7 +24,10 @@ const models = vi.hoisted(() => {
 vi.mock("../../app/useSettingsChanged", () => ({ useSettingsRevision: () => 0 }));
 vi.mock("../composer/AgentModels", () => ({ useAgentModels: () => models.state }));
 vi.mock("../../ipc/agentSettings", () => ({
+  cancelSignIn: vi.fn(),
   checkProvider: vi.fn(),
+  signInProvider: vi.fn(),
+  signOutProvider: vi.fn(),
   claudeCodeSettings: vi.fn(),
   codexSettings: vi.fn(),
   saveClaudeCodeSettings: vi.fn(),
@@ -32,7 +38,8 @@ vi.mock("../../ipc/clipboard", () => ({ writeClipboardText: vi.fn() }));
 vi.mock("../../ipc/host", () => ({
   hasHost: () => true,
   describeFailure: (error: unknown) => String(error),
-  failureCode: () => undefined,
+  failureCode: (error: unknown) =>
+    error instanceof Error && error.message === "cancelled" ? "cancelled" : undefined,
 }));
 vi.mock("../../ipc/projects", () => ({
   newOperationId: () => "operation",
@@ -305,6 +312,101 @@ describe("Providers page checks", () => {
     expect(view.container.textContent).toContain("Codex could not be checked");
     expect(view.container.textContent).toContain("the program failed");
     expect(adoptLatestSetup).not.toHaveBeenCalled();
+    view.unmount();
+  });
+});
+
+describe("Providers page sign-in", () => {
+  const signedOut: ProviderStatus = {
+    ...codex,
+    state: "NotSignedIn",
+    sign_in: "NotSignedIn",
+    sign_in_support: { in_app: true, command: null },
+  };
+  const signedIn: ProviderStatus = { ...signedOut, state: "Ready", sign_in: codex.sign_in };
+
+  it("waits for the browser with Cancel, then adopts the status the sign-in returned", async () => {
+    show(signedOut, claude);
+    let finish: (status: ProviderStatus) => void = () => undefined;
+    vi.mocked(signInProvider).mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    adoptLatestSetup.mockImplementation(() => {
+      show(signedIn, claude);
+      return Promise.resolve();
+    });
+    const view = mount(h(ProvidersPage));
+    await settle();
+    click(button(view.container, "Sign in"));
+    await settle();
+    expect(signInProvider).toHaveBeenCalledExactlyOnceWith("codex", "operation");
+    expect(view.container.textContent).toContain("Waiting for the browser…");
+    expect(button(view.container, "Cancel")).toBeDefined();
+    finish(signedIn);
+    await settle();
+    expect(adoptLatestSetup).toHaveBeenCalledOnce();
+    expect(view.container.textContent).not.toContain("Waiting for the browser…");
+    expect(button(view.container, "Sign out")).toBeDefined();
+    view.unmount();
+  });
+
+  it("cancels the running sign-in and returns to the previous state without a message", async () => {
+    show(signedOut, claude);
+    let fail: (error: Error) => void = () => undefined;
+    vi.mocked(signInProvider).mockReturnValue(new Promise((_, reject) => (fail = reject)));
+    vi.mocked(cancelSignIn).mockResolvedValue(null);
+    const view = mount(h(ProvidersPage));
+    await settle();
+    click(button(view.container, "Sign in"));
+    await settle();
+    click(button(view.container, "Cancel"));
+    expect(cancelSignIn).toHaveBeenCalledExactlyOnceWith("codex");
+    fail(new Error("cancelled"));
+    await settle();
+    expect(button(view.container, "Sign in")).toBeDefined();
+    expect(view.container.textContent).not.toContain("could not be signed in");
+    expect(adoptLatestSetup).not.toHaveBeenCalled();
+    view.unmount();
+  });
+
+  it("signs out and adopts the status that is not signed in", async () => {
+    show(signedIn, claude);
+    vi.mocked(signOutProvider).mockResolvedValue(signedOut);
+    adoptLatestSetup.mockImplementation(() => {
+      show(signedOut, claude);
+      return Promise.resolve();
+    });
+    const view = mount(h(ProvidersPage));
+    await settle();
+    click(button(view.container, "Sign out"));
+    await settle();
+    expect(signOutProvider).toHaveBeenCalledExactlyOnceWith("codex", "operation");
+    expect(adoptLatestSetup).toHaveBeenCalledOnce();
+    expect(button(view.container, "Sign in")).toBeDefined();
+    expect(query(view.container, ".provider-details").textContent).toContain("Not signed in");
+    view.unmount();
+  });
+
+  it("shows why a sign-in failed and offers Sign in again", async () => {
+    show(signedOut, claude);
+    vi.mocked(signInProvider).mockRejectedValue(new Error("the sign-in timed out"));
+    const view = mount(h(ProvidersPage));
+    await settle();
+    click(button(view.container, "Sign in"));
+    await settle();
+    expect(view.container.textContent).toContain("Codex could not be signed in");
+    expect(view.container.textContent).toContain("the sign-in timed out");
+    expect(button(view.container, "Sign in")).toBeDefined();
+    expect(adoptLatestSetup).not.toHaveBeenCalled();
+    view.unmount();
+  });
+
+  it("offers no in-app buttons for a provider that signs in elsewhere", async () => {
+    show(codex, { ...claude, state: "NotSignedIn", sign_in: "NotSignedIn" });
+    const view = mount(h(ProvidersPage));
+    await settle();
+    click(row(view.container, "Claude Code"));
+    expect(
+      [...view.container.querySelectorAll("button")].map((entry) => entry.textContent.trim()),
+    ).not.toContain("Sign in");
     view.unmount();
   });
 });
