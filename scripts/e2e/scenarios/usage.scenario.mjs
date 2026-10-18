@@ -3,7 +3,7 @@
 // the used share; rendering alone refreshes no limits; opening its popover shows tokens of the
 // window, the model and report time (and no Compact now button), and the account
 // limits read from the fake (5-hour and weekly shares, resets); Refresh limits reads again; and
-// Settings > Agent lists the same limits for the turned-on provider.
+// Settings > Providers lists the same limits in the provider's details.
 
 import { StepFailure } from "../window.mjs";
 import { ask, installFakeProvider, invoke } from "./fake-provider.mjs";
@@ -19,7 +19,7 @@ import {
 
 export const name = "usage";
 export const description =
-  "after a scripted turn reports token usage, the composer's pie reads 24%; opening the popover shows 65k of 272k tokens, no Compact now button and the 5-hour and weekly limits; Refresh limits reads again; Settings > Agent lists the same limits";
+  "after a scripted turn reports token usage, the composer's pie reads 24%; opening the popover shows 65k of 272k tokens, no Compact now button and the 5-hour and weekly limits; Refresh limits reads again; Settings > Providers lists the same limits in the details";
 
 const QUESTION = "Question about usage";
 const POPOVER = ".usage-popover";
@@ -127,21 +127,21 @@ export async function run(app) {
     throw new StepFailure("Closing the popover did not return focus to the pie.");
   }
 
-  // Settings > Agent lists the same limits.
+  // Settings > Providers lists the same limits in the details of the selected provider (Codex, the first).
   await window.focusApplicationPage();
   await window.evaluate(`document.querySelector('.shell .sidebar-footer button[aria-label="Settings"]').focus()`);
   await window.press("Enter");
   await window.waitForSelector(".settings-view");
-  await window.clickByName("Agent", { role: "option" });
-  await window.waitUntil("the usage limits section", () =>
-    window.evaluate(`[...document.querySelectorAll(".settings-view .settings-section-header h3")].some((heading) => heading.textContent === "Usage limits")`),
+  await window.clickByName("Providers", { role: "option" });
+  await window.waitUntil("the usage limits of the selected provider", () =>
+    window.evaluate(`[...document.querySelectorAll(".settings-view .provider-details .provider-detail-heading h4")].some((heading) => heading.textContent === "Usage limits")`),
   { timeout: 30_000 });
   await window.waitUntil("the Codex limits", () =>
     window.evaluate(`(() => {
-      const section = [...document.querySelectorAll(".settings-view .settings-section")].find((entry) => entry.querySelector("h3")?.textContent === "Usage limits");
-      return section?.innerText.includes("5-hour") && section.innerText.includes("34%") && section.innerText.includes("Weekly");
+      const details = document.querySelector(".settings-view .provider-details");
+      return details?.innerText.includes("5-hour") && details.innerText.includes("34%") && details.innerText.includes("Weekly");
     })()`),
   { timeout: 30_000 });
-  await window.evaluate(`[...document.querySelectorAll(".settings-view .settings-section")].find((entry) => entry.querySelector("h3")?.textContent === "Usage limits").scrollIntoView({ block: "start" })`);
+  await window.evaluate(`[...document.querySelectorAll(".settings-view .provider-detail-heading")].find((entry) => entry.querySelector("h4")?.textContent === "Usage limits").scrollIntoView({ block: "start" })`);
   await window.screenshot("03-settings-limits");
 }

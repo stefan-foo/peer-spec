@@ -13,11 +13,10 @@ import { AgentPage } from "./AgentPage";
 import { useDirtyGuard } from "./DirtyGuard";
 import { DraftRegistryContext, useDraftRegistry } from "./drafts";
 import { GeneralSettings } from "./GeneralSettings";
-import { limitsSearchTerms } from "./AgentLimitsSettings";
-import { providersSearchTerms } from "./AgentSettings";
+import { ModelsPage, modelsPageSearchTerms } from "./ModelsPage";
 import { PromptsSettings } from "./PromptsSettings";
+import { ProvidersPage, providersSearchTerms } from "./ProvidersPage";
 import { SettingsSearchContext, matchesQuery, normalizedQuery, sectionMatches } from "./settingsSearch";
-import { protectionSearchTerms } from "./ProtectionStatus";
 import { StorageSettings } from "./StorageSettings";
 
 import "./settings.css";
@@ -35,12 +34,14 @@ interface SectionDefinition {
   title: string;
   /** Draws a separator above this section in the list. */
   startsGroup?: boolean;
+  /** Listed indented under the section before it, for a page that belongs to that section. */
+  nested?: boolean;
   /** The names of its settings, which the search matches besides the title. */
   names: readonly string[];
   content: (context: SectionContext) => ReactElement;
 }
 
-/** The sections in list order (REQ-094.2). */
+/** The sections in list order (REQ-094.2, SPEC-021 D1). */
 const sections: ReadonlyArray<SectionDefinition> = [
   {
     id: "general",
@@ -63,19 +64,22 @@ const sections: ReadonlyArray<SectionDefinition> = [
     content: ({ appearance }) => <GeneralSettings appearance={appearance} />,
   },
   {
+    id: "providers",
+    title: "Providers",
+    startsGroup: true,
+    names: providersSearchTerms,
+    content: () => <ProvidersPage />,
+  },
+  {
+    id: "models",
+    title: "Models",
+    names: modelsPageSearchTerms,
+    content: () => <ModelsPage />,
+  },
+  {
     id: "agent",
     title: "Agent",
-    startsGroup: true,
     names: [
-      ...providersSearchTerms,
-      ...limitsSearchTerms,
-      "Models",
-      "Discussions",
-      "Prompt refiner",
-      "Diagram repair",
-      "Default models",
-      "Reasoning levels",
-      "Pickers",
       "Edits",
       "Auto-accept agent changes",
       "Conflict handling",
@@ -85,18 +89,13 @@ const sections: ReadonlyArray<SectionDefinition> = [
       "Let others talk to my agent",
       "Ask me each time",
       "Without asking",
-      "Safety",
-      "MCP servers",
-      "Plugins",
-      "Skills",
-      "Web search",
-      ...protectionSearchTerms,
     ],
     content: () => <AgentPage />,
   },
   {
     id: "prompts",
     title: "Prompts",
+    nested: true,
     names: [
       "Comment prompts",
       "/ask messages",
@@ -242,7 +241,10 @@ export function SettingsView({ appearance, host, onClose }: SettingsViewProps): 
             startsGroup={(item) => item.startsGroup === true && query === ""}
             onSelect={setPageId}
             renderItem={(item) => (
-              <span className="settings-nav-row">
+              <span
+                className="settings-nav-row"
+                data-nested={(item.nested === true && query === "") || undefined}
+              >
                 <span className="settings-nav-title" title={item.title}>
                   {item.title}
                 </span>
