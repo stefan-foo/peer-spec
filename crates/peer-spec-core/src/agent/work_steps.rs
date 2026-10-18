@@ -25,7 +25,7 @@ pub enum RunWorkStepKind {
     Truncated,
 }
 
-/// Provider-reported work metadata; no raw reasoning, tool output or file contents are retained.
+/// Provider-reported work metadata: reasoning summaries and streamed thinking, but no raw reasoning, tool output or file contents.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct RunWorkStep {

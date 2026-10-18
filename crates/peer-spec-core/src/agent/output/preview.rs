@@ -29,6 +29,30 @@ pub(in crate::agent) fn answer(text: &str) -> Option<String> {
     }
 }
 
+/// What opens a reply's trailer, which readers never see.
+const TRAILER_MARKER: &str = "<!-- peer-spec";
+
+/// A streaming reply without its trailer, for display: a complete or unfinished trailer at the end
+/// is removed from its `<!-- peer-spec` on, and so is a marker that has only begun to arrive
+/// (down to a lone `<` at the very end), with the whitespace before it. A marker followed by
+/// other content after its closing `-->` is not a trailer and stays. This does not validate a
+/// trailer; the finished reply's parser owns that.
+pub(crate) fn without_trailer(text: &str) -> &str {
+    if let Some(start) = text.rfind(TRAILER_MARKER) {
+        let after = &text[start + TRAILER_MARKER.len()..];
+        let followed = after
+            .find("-->")
+            .is_some_and(|end| !after[end + 3..].trim().is_empty());
+        if !followed {
+            return text[..start].trim_end();
+        }
+    }
+    (1..TRAILER_MARKER.len())
+        .rev()
+        .find(|length| text.ends_with(&TRAILER_MARKER[..*length]))
+        .map_or(text, |length| text[..text.len() - length].trim_end())
+}
+
 fn string_prefix(text: &str) -> Option<String> {
     let mut remaining = text.strip_prefix('"')?;
     let mut answer = String::new();
@@ -76,6 +100,27 @@ fn string_prefix(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn without_trailer_hides_complete_unfinished_and_beginning_trailers() {
+        let reply = "Done.\n\n- one\n";
+        let shown = "Done.\n\n- one";
+        let trailer = "<!-- peer-spec\ntitle: Retry rules\n-->";
+        assert_eq!(without_trailer(&format!("{reply}\n{trailer}")), shown);
+        assert_eq!(without_trailer(&format!("{reply}\n{trailer}\n")), shown);
+        assert_eq!(
+            without_trailer(&format!("{reply}\n<!-- peer-spec\ntitle: Ret")),
+            shown
+        );
+        for length in 1..TRAILER_MARKER.len() {
+            let text = format!("{reply}\n{}", &TRAILER_MARKER[..length]);
+            assert_eq!(without_trailer(&text), shown, "{length}");
+        }
+        assert_eq!(without_trailer(reply), reply);
+        let kept = "Use <!-- peer-spec\ntitle: x\n--> in a note, then more.";
+        assert_eq!(without_trailer(kept), kept);
+        assert_eq!(without_trailer("Café <"), "Café");
+    }
 
     #[test]
     fn every_chunk_boundary_preserves_text_and_waits_for_complete_escapes() {

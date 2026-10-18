@@ -395,3 +395,37 @@ fn close_releases_the_directory_and_wakes_pending_waits_while_references_remain(
     drop(reopened);
     drop(app);
 }
+
+#[test]
+fn a_running_turn_reads_with_its_preview_rendered_as_markdown_and_never_stores_it() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let mut run = app.agent_run(&fixture.run_id).unwrap();
+    assert_eq!(run.provisional_html, None, "a settled run has no preview");
+    run.status = AgentRunStatus::Running;
+    run.provisional_text = "## Findings\n\n- one\n- two\n\n<!-- peer-spec\ntitle: Retry rules".into();
+    persistence::save(&app.writer().unwrap().store.connection, &run).unwrap();
+
+    let read = app.agent_run(&fixture.run_id).unwrap();
+    let html = read.provisional_html.as_deref().unwrap();
+    assert!(html.contains("<h2>Findings</h2>"), "{html}");
+    assert!(html.contains("<li>two</li>"), "{html}");
+    assert!(!html.contains("peer-spec") && !html.contains("Retry rules"), "{html}");
+    assert_eq!(app.find_agent_run(&fixture.run_id).unwrap().unwrap().provisional_html, read.provisional_html);
+
+    // Saving what was read keeps the preview out of the stored snapshot.
+    persistence::save(&app.writer().unwrap().store.connection, &read).unwrap();
+    let stored: String = app
+        .writer()
+        .unwrap()
+        .store
+        .connection
+        .query_row(
+            "SELECT json_extract(snapshot,'$.provisional_html') FROM agent_runs WHERE id=?1",
+            [&fixture.run_id],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .unwrap()
+        .unwrap_or_default();
+    assert_eq!(stored, "");
+}

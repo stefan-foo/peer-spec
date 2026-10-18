@@ -53,6 +53,7 @@ impl Fixture {
             effective_model: None,
             effective_reasoning_effort: None,
             provisional_text: String::new(),
+            provisional_html: None,
             error: None,
             question_request: Some(AgentQuestionRequest {
                 request_id: "request-1".into(),

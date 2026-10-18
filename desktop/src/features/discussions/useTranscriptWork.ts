@@ -142,7 +142,14 @@ export function useTranscriptWork(
         ? {
             runId: followedRunId,
             status,
-            work: workLineModel(status, evidence?.steps ?? null, Date.now(), ownRun?.provisional_text, error),
+            work: workLineModel(
+              status,
+              evidence?.steps ?? null,
+              Date.now(),
+              ownRun?.provisional_text,
+              error,
+              ownRun?.provisional_html,
+            ),
           }
         : null;
     if (current === null && working === null && failure === null) return null;
