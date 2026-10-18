@@ -13,6 +13,8 @@
   top: 0;
   left: 0;
   box-sizing: border-box;
+  /* The width comes from the content, so a menu does not resize with the entry it was opened on. */
+  width: max-content;
   min-width: min(260px, calc(100vw - 16px));
   max-width: min(360px, calc(100vw - 16px));
   max-height: calc(100vh - 16px);
@@ -66,6 +68,10 @@
   flex: none;
   color: var(--accent);
 }
+/* Unchecked choices keep the room of the mark, so the menu is as wide whichever is checked. */
+.ps-menu-check:not([data-checked]) {
+  visibility: hidden;
+}
 .ps-menu-label {
   flex: 1;
   display: grid;
@@ -104,8 +110,34 @@
   font-size: 11.5px;
   font-weight: 600;
 }
+.ps-menu-group {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
 .ps-menu-control {
   padding: 4px 12px 6px;
+}
+/*
+ * An inline control that keeps the room of its widest alternative: the real control and an
+ * aria-hidden copy of the widest alternative share one grid cell, so the cell is as wide and as
+ * tall as the larger of the two whichever alternative is shown (the copy only reserves room).
+ */
+.ps-menu-reserve {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.ps-menu-reserve > * {
+  grid-area: 1 / 1;
+  align-self: start;
+}
+.ps-menu-reserve > [aria-hidden="true"] {
+  visibility: hidden;
+  pointer-events: none;
+}
+/* A control with one alternative shows it selected and quiet, not greyed out as unavailable. */
+.ps-menu-reserve[data-single] .ps-segment:disabled {
+  color: var(--text-2);
 }
 /* Reasoning choices can exceed a narrow menu; retain whole, reachable labels on another row. */
 .ps-menu-control .ps-segmented {
