@@ -1,0 +1,771 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Provider settings proposal</title>
+<style>
+/* Layout: summary and decisions, the page today, then each new page as a live-looking Peer Spec mock. */
+/* Tokens mirror desktop/src/theme/tokens.css (one light-dark() pair each); data-theme forces an appearance. */
+:root{
+  color-scheme:light dark;
+  --paper:light-dark(#ffffff,#1b1c1f); --chrome:light-dark(#f5f6f8,#222327); --raised:light-dark(#ffffff,#2b2d32);
+  --hover:light-dark(rgba(20,30,50,.05),rgba(255,255,255,.06)); --selected:light-dark(rgba(20,30,50,.12),rgba(255,255,255,.09));
+  --line:light-dark(#e2e4e9,#33353b); --text:light-dark(#1c1e22,#e7e8eb); --text-2:light-dark(#565b64,#a9adb5); --text-3:light-dark(#656a74,#979ca5);
+  --accent:light-dark(#0b62d6,#4a9bff); --accent-on:light-dark(#ffffff,#08162b); --accent-soft:light-dark(#e6effc,#1f3350);
+  --attention:light-dark(#a55a00,#f0a845); --attention-soft:light-dark(#fbf0dc,#3a2f1a);
+  --good:light-dark(#17663a,#86dca8); --good-soft:light-dark(#e4f3ea,#1b3326); --bad:light-dark(#9e403d,#e0918c); --bad-soft:light-dark(#f8e8e7,#3b2524);
+  --warn:light-dark(#885e29,#d9b06e); --code:light-dark(#eef0f3,#2a2c31);
+  --segtrack:light-dark(rgba(0,0,0,.07),rgba(255,255,255,.08)); --segsel:light-dark(#ffffff,rgba(255,255,255,.18));
+  --fieldb:light-dark(rgba(0,0,0,.14),rgba(255,255,255,.14));
+  --shadow:light-dark(0 0 0 .5px rgba(0,0,0,.12),0 0 0 .5px rgba(0,0,0,.6)),light-dark(0 8px 24px rgba(0,0,0,.16),0 8px 24px rgba(0,0,0,.45));
+  --font:"Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,sans-serif;
+  --mono:ui-monospace,"Cascadia Mono",Consolas,monospace;
+}
+:root[data-theme="light"]{color-scheme:light}
+:root[data-theme="dark"]{color-scheme:dark}
+
+*{box-sizing:border-box}
+body{margin:0;background:var(--chrome);color:var(--text);font-family:var(--font);font-size:15px;line-height:1.55;padding-inline:16px;padding-block:0 90px}
+.wrap{max-width:1120px;margin:0 auto}
+header.top{padding-block:40px 8px}
+h1{font-size:30px;line-height:1.2;margin:0 0 10px;letter-spacing:-.01em;text-wrap:balance}
+h2{font-size:22px;line-height:1.3;margin:0 0 6px;text-wrap:balance}
+h3{font-size:15px;margin:22px 0 6px}
+p{margin:0 0 12px;max-width:70ch}
+.lede{font-size:17px;color:var(--text-2);max-width:66ch}
+nav.toc{position:sticky;top:0;z-index:5;background:var(--chrome);border-bottom:1px solid var(--line);margin-inline:-16px;padding:8px 16px;display:flex;gap:4px;flex-wrap:wrap;align-items:center}
+@media(max-width:640px){nav.toc{position:static}}
+nav.toc a{color:var(--text-2);text-decoration:none;padding:4px 10px;border-radius:6px;font-size:13px}
+nav.toc a:hover{background:var(--hover);color:var(--text)}
+nav.toc .themebtn{margin-left:auto;font:inherit;font-size:12px;color:var(--text-2);background:var(--raised);border:1px solid var(--line);border-radius:6px;padding:3px 10px;cursor:default}
+section{padding-block:36px 8px;border-top:1px solid var(--line);margin-top:28px}
+.eyebrow{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--text-3);margin-bottom:6px;font-weight:600}
+.cols{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);gap:28px;align-items:start}
+@media(max-width:860px){.cols{grid-template-columns:minmax(0,1fr)}}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr));gap:20px;align-items:start}
+.cell{min-width:0}
+.cell .label{font-size:12.5px;font-weight:600;color:var(--text-2);margin:0 0 6px}
+.cell .cap,.cap{font-size:12px;color:var(--text-3);margin:6px 2px 0;max-width:80ch}
+code,.k{font-family:var(--mono);font-size:.88em;background:var(--code);padding:1px 5px;border-radius:4px}
+a{color:var(--accent)}
+ul.plain{margin:0 0 12px;padding-left:18px;max-width:70ch}
+ul.plain li{margin-bottom:5px}
+.tablewrap{overflow-x:auto;border:1px solid var(--line);border-radius:8px;background:var(--paper)}
+table.doc{border-collapse:collapse;width:100%;min-width:640px;font-size:13.5px}
+.doc th,.doc td{text-align:left;vertical-align:top;padding:9px 12px;border-bottom:1px solid var(--line)}
+.doc th{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--text-3);background:var(--chrome)}
+.doc tr:last-child td{border-bottom:0}
+.doc td:first-child{font-weight:600;white-space:nowrap}
+.v{display:inline-block;font-size:11.5px;font-weight:600;padding:1px 8px;border-radius:99px;white-space:nowrap}
+.v.adopt{color:var(--good);background:var(--good-soft)} .v.keep{color:var(--accent);background:var(--accent-soft)}
+.v.later{color:var(--attention);background:var(--attention-soft)} .v.drop{color:var(--bad);background:var(--bad-soft)}
+.q{background:var(--attention-soft);border:1px solid color-mix(in srgb,var(--attention) 35%,var(--line));border-radius:8px;padding:11px 14px;margin:0;min-width:0}
+.q .qid{font-size:11px;font-weight:700;letter-spacing:.06em;color:var(--attention)}
+.q b{display:block}
+.q .ans{display:block;margin-top:4px;font-size:13.5px;color:var(--text-2)}
+.q .ans strong{color:var(--text)}
+.qgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));gap:10px;margin-top:10px}
+.note{border:1px solid var(--line);border-left:3px solid var(--attention);background:var(--paper);border-radius:6px;padding:10px 14px;max-width:76ch;font-size:13.5px;margin:12px 0}
+.dlist{display:grid;grid-template-columns:auto minmax(0,1fr);gap:0;border:1px solid var(--line);border-radius:8px;background:var(--paper);overflow:hidden}
+.dlist dt{padding:9px 12px;font-weight:700;font-size:12px;color:var(--text-3);border-bottom:1px solid var(--line);white-space:nowrap}
+.dlist dd{margin:0;padding:8px 12px;font-size:13.5px;border-bottom:1px solid var(--line)}
+.dlist dt:nth-last-of-type(1),.dlist dd:last-child{border-bottom:0}
+.dlist dd b{font-weight:600}
+.dlist dd span{color:var(--text-2)}
+.rules{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px}
+.rules .rule{background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:11px 14px}
+.rules .rule b{display:block;margin-bottom:2px}
+.rules .rule ul{margin:0;padding-left:18px;font-size:13.5px}
+.stagebox{display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin:6px 0 10px}
+:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+
+/* ---------- Mock app: compact density of desktop/src (13px body, 24px controls, 28px combo and rows) ---------- */
+.app{font-size:13px;line-height:1.3;color:var(--text);cursor:default}
+.app *{cursor:default}
+.app button{font:inherit;color:inherit}
+.app a{cursor:pointer}
+.app svg.i{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-height:24px;padding:0 10px;font-weight:500;line-height:1.15;background:var(--raised);border:1px solid var(--line);border-radius:6px;white-space:nowrap}
+.btn.pri{background:var(--accent);border-color:var(--accent);color:var(--accent-on)}
+.btn.q2{background:transparent;border-color:transparent;color:var(--text-2)}
+.btn.sm{font-size:12px;padding:0 8px}
+.btn[aria-disabled="true"]{opacity:.5}
+.sw{position:relative;display:inline-block;flex:none;width:36px;height:20px;padding:0;border:.5px solid var(--fieldb);border-radius:99px;background:var(--segtrack)}
+.sw i{position:absolute;top:1.5px;left:1.5px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 .5px 2px rgba(0,0,0,.35)}
+.sw.on{background:var(--accent);border-color:transparent}.sw.on i{transform:translateX(16px)}
+.sw[aria-disabled="true"]{opacity:.5}
+.pu{position:relative;display:inline-flex;align-items:center;min-width:0;max-width:100%;height:28px;padding:0 26px 0 10px;background:var(--raised);border:1px solid var(--line);border-radius:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pu:after{content:"";position:absolute;right:10px;top:50%;width:5px;height:5px;border:solid var(--text-3);border-width:0 1.5px 1.5px 0;transform:translateY(-70%) rotate(45deg)}
+.pu.sm{height:24px;font-size:12px}
+.info{display:inline-grid;place-items:center;flex:none;width:16px;height:16px;padding:0;font:italic 700 10.5px/1 Georgia,serif;color:var(--text-3);background:transparent;border:1px solid var(--text-3);border-radius:50%}
+.dot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--text-3)}
+.dot.ready{background:var(--good)}.dot.warn{background:var(--warn)}
+.search{display:flex;align-items:center;gap:4px;height:28px;padding:0 6px;color:var(--text-3);background:var(--paper);border:.5px solid var(--fieldb);border-radius:6px;box-shadow:inset 0 .5px 1px light-dark(rgba(0,0,0,.06),rgba(0,0,0,.3))}
+.badge{display:inline-block;padding:0 7px;font-size:12px;line-height:18px;border:1px solid var(--line);border-radius:4px;color:var(--text-2);white-space:nowrap}
+.badge.warn{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 40%,transparent)}
+.cap2{font-size:12px;color:var(--text-2)}
+.mut{color:var(--text-3)}
+.warnt{color:var(--warn)}
+.sp{flex:1 1 auto}
+.spin{flex:none;width:12px;height:12px;border:1.5px solid var(--text-3);border-top-color:var(--text-2);border-radius:50%;animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.spin{animation:none}}
+.cmd{display:flex;align-items:center;gap:8px;min-width:0;padding:3px 3px 3px 10px;background:var(--code);border-radius:6px}
+.cmd code{background:none;padding:0;font-size:12px;flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* Settings window: title bar, 220 px navigation, content; both containers reflow the mock when the browser is resized */
+.win{container:win/inline-size;background:var(--paper);border:1px solid var(--line);border-radius:10px;overflow:hidden;box-shadow:0 1px 2px rgba(20,30,50,.05)}
+.win-title{display:flex;align-items:center;height:40px;padding:0 12px;background:var(--chrome);border-bottom:1px solid var(--line);font-weight:500}
+.win-body{display:flex;min-height:0}
+.nav{flex:0 0 clamp(120px,24cqw,220px);min-width:0;display:flex;flex-direction:column;background:var(--chrome);border-right:1px solid var(--line)}
+.nav .search{margin:10px 8px 0}
+.nav ul{list-style:none;margin:0;padding:12px 0}
+.nav li{display:flex;align-items:center;height:28px;padding:0 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nav li.sel{background:var(--selected)}
+.nav li.new:after{content:"";width:5px;height:5px;margin-left:6px;border-radius:50%;background:var(--accent);flex:none}
+.content,.pg{container:pane/inline-size;flex:1 1 auto;min-width:0}
+.pg{background:var(--paper);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.pane-h{padding:26px clamp(16px,6cqw,40px) 16px}
+.pane-h h2{margin:0;font-size:20px;line-height:26px;font-weight:600}
+.pane-b{padding:0 clamp(16px,6cqw,40px) 36px;display:flex;flex-direction:column;gap:32px}
+.pane-b.col720{max-width:calc(720px + 2 * clamp(16px,6cqw,40px))}
+.pane-b.col1040{max-width:calc(1040px + 2 * clamp(16px,6cqw,40px))}
+.sec{display:flex;flex-direction:column;min-width:0}
+.sec>h3{margin:0;font-size:15px;line-height:24px;font-weight:600}
+.sec>.desc{margin:1px 0 8px;font-size:12px;line-height:16px;color:var(--text-2);max-width:none}
+.hd4{margin:16px 0 0;font-size:13px;font-weight:600;min-height:24px;display:flex;align-items:center;gap:8px}
+.row{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:12px;align-items:center;min-height:28px;padding:10px 0;border-bottom:1px solid var(--line)}
+.row .lab{display:flex;align-items:center;gap:4px;min-width:0}
+.row .ctl{display:flex;gap:8px;align-items:center;justify-content:flex-end;min-width:0}
+.kv{display:grid;grid-template-columns:72px minmax(0,1fr) auto;column-gap:8px;align-items:center;min-height:28px;padding:5px 0;border-bottom:1px solid var(--line)}
+.kv .k2{color:var(--text-2)}
+.kv .val{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.kv .acts{display:flex;gap:6px;align-items:center}
+.kv.wide .val{grid-column:2/-1}
+details.chg{border-bottom:1px solid var(--line);padding:3px 0 6px 80px}
+details.chg>summary{width:fit-content;font-size:12px;color:var(--text-2);padding:1px 0}
+details.chg .acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.lim{display:grid;grid-template-columns:72px minmax(60px,1fr) auto;gap:8px;align-items:center;min-height:28px;padding:5px 0;border-bottom:1px solid var(--line)}
+.bar{height:6px;border-radius:3px;background:var(--segtrack);overflow:hidden}.bar i{display:block;height:100%;background:var(--accent);border-radius:3px}
+.bar.hot i{background:var(--warn)}
+@container pane (max-width:520px){.lim{grid-template-columns:72px minmax(0,1fr)}.lim .cap2{grid-column:2}}
+
+/* Providers: list and details side by side when the content has room, stacked otherwise */
+.pv{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;align-items:start}
+@container pane (min-width:700px){.pv{grid-template-columns:minmax(220px,300px) minmax(0,1fr)}}
+.plist{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:7px;overflow:hidden;background:var(--paper)}
+.prow{display:flex;align-items:center;gap:10px;min-height:36px;padding:6px 10px;border-bottom:1px solid var(--line)}
+.prow:last-child{border-bottom:0}
+.prow.sel{background:var(--selected)}
+.prow .tx{flex:1 1 auto;min-width:0;display:flex;flex-direction:column}
+.prow .tx b{font-weight:600}
+.prow .tx small{font-size:12px;line-height:16px;color:var(--text-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.prow.off .tx b,.prow.off .tx small{color:var(--text-3)}
+.det{min-width:0;border:1px solid var(--line);border-radius:7px;padding:10px 14px 12px;background:var(--paper)}
+.det-h{display:flex;align-items:center;gap:8px;min-height:28px}
+.det-h h3{margin:0;font-size:15px;font-weight:600}
+.det.dim .kv,.det.dim .row{color:var(--text-3)}
+.popover{background:var(--raised);border-radius:10px;box-shadow:var(--shadow);padding:10px 12px;max-width:260px;font-size:12px;line-height:16px}
+.popover b{display:block;font-size:13px;margin-bottom:2px}
+.tipbub{display:inline-block;padding:3px 8px;font-size:12px;color:var(--paper);background:var(--text);border-radius:5px}
+
+/* Models page */
+.tbl{display:flex;flex-direction:column}
+.dr{display:grid;grid-template-columns:minmax(70px,1fr) minmax(0,1.5fr) minmax(0,1fr);column-gap:8px;align-items:center;min-height:36px;padding-inline:8px;border-radius:6px}
+.dr:hover,.mr:hover{background:var(--hover)}
+.th{min-height:28px;font-size:12px;font-weight:600;color:var(--text-2);border-bottom:1px solid var(--line);display:grid;column-gap:8px;align-items:center;padding-inline:8px}
+.th.d{grid-template-columns:minmax(70px,1fr) minmax(0,1.5fr) minmax(0,1fr)}
+.grp{margin-top:6px}
+.gh{display:flex;align-items:center;gap:6px;min-height:32px;padding-inline:4px 8px;border-bottom:1px solid var(--line)}
+.gh .chv{display:inline-grid;place-items:center;width:24px;height:24px;padding:0;color:var(--text-3);background:transparent;border:0;border-radius:6px}
+.gh .chv svg{transition:transform .12s}.gh .chv.closed svg{transform:rotate(-90deg)}
+.gh b{font-weight:600}.gh .cnt{color:var(--text-2)}
+.gh .gacts{margin-left:auto;display:flex;gap:2px}
+.gnote{display:flex;align-items:center;gap:6px;min-height:36px;padding:0 8px 0 36px;color:var(--text-2);border-bottom:1px solid var(--line)}
+.mr{display:grid;grid-template-columns:28px minmax(0,1fr) minmax(0,1.4fr);column-gap:8px;align-items:center;min-height:36px;padding-inline:8px;border-radius:6px}
+.mr .nm{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mr.hid .nm{color:var(--text-3)}
+.eye{display:inline-grid;place-items:center;width:24px;height:24px;padding:0;color:var(--text-3);background:transparent;border:0;border-radius:6px}
+.eye[aria-pressed="true"]{color:var(--accent)}.eye[aria-disabled="true"]{opacity:.5}
+.chips{display:flex;flex-wrap:wrap;gap:4px;min-width:0}
+.chip{padding:1px 8px;font-size:12px;line-height:18px;color:var(--text-3);background:transparent;border:1px solid var(--line);border-radius:4px}
+.chip[aria-pressed="true"]{color:var(--accent);background:var(--accent-soft);border-color:transparent}
+.chip[aria-disabled="true"]{opacity:.5}
+@container pane (max-width:560px){
+  .mr{grid-template-columns:28px minmax(0,1fr);row-gap:0;padding-block:4px}.mr .chips{grid-column:2;padding-bottom:4px}
+  .dr{grid-template-columns:minmax(0,1fr) minmax(0,1fr);row-gap:2px;padding-block:6px}.dr>:first-child{grid-column:1/-1}
+  .th.d{display:none}
+}
+
+/* Model menu (em-based so a larger text size scales it): .mm.sizer adds the invisible sizer row of the proposal */
+.stage{display:flex;flex-direction:column;justify-content:flex-end;align-items:flex-end;gap:6px;min-height:392px;padding:8px;background:var(--chrome);border:1px solid var(--line);border-radius:8px}
+.stage .compchip{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 8px;font-size:12px;color:var(--text-2);background:var(--paper);border:1px solid var(--line);border-radius:6px}
+.mm{box-sizing:border-box;width:max-content;min-width:min(260px,100%);max-width:min(360px,100%);padding:.46em 0;font-size:13px;line-height:1.38;color:var(--text);background:var(--raised);border-radius:10px;box-shadow:var(--shadow);overflow:hidden}
+.mm.big{font-size:19.5px}
+.mm .it{display:flex;align-items:center;gap:.6em;min-height:2.3em;padding:.46em .92em}
+.mm .it.sep,.mm .hd.sep{margin-top:.3em;padding-top:.3em;border-top:1px solid var(--line)}
+.mm .it.hl{background:var(--hover)}
+.mm .it .lb{flex:1 1 auto;min-width:0;overflow-wrap:anywhere}
+.mm .ck{flex:none;width:1em;color:var(--accent);visibility:hidden}.mm .it.on .ck{visibility:visible}
+.mm .ck svg{width:1em;height:1em;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.mm .hd{padding:.46em .92em .3em;color:var(--text-3);font-size:.885em;font-weight:600}
+.mm .hd.prov{margin-top:.15em}
+.mm .ctl2{padding:.3em .92em .46em}
+.rz{position:relative}
+.rz .seg{display:flex;flex-wrap:wrap;gap:1px;padding:2px;background:var(--segtrack);border-radius:7px}
+.rz .s{flex:1 0 auto;min-height:1.85em;padding:0 .67em;display:inline-flex;align-items:center;justify-content:center;font-size:.92em;line-height:1;white-space:nowrap;color:var(--text);background:transparent;border:0;border-radius:5px}
+.rz .s.on{background:var(--segsel);box-shadow:0 .5px 1.5px light-dark(rgba(0,0,0,.25),rgba(0,0,0,.35))}
+.rz .s.only{box-shadow:none;color:var(--text-2)}
+.rz .sizer{display:flex;gap:1px;padding:2px;height:0;overflow:hidden;visibility:hidden;white-space:nowrap}
+.rz .sizer .s{flex:none}
+.meas{font-size:12px;color:var(--text-2);font-variant-numeric:tabular-nums;margin:6px 2px 0}
+.meas b{color:var(--text)}
+.dw{width:420px;max-width:100%;background:var(--paper);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.dw .dt{display:flex;align-items:center;height:36px;padding:0 12px;background:var(--chrome);border-bottom:1px solid var(--line);font-weight:500;font-size:13px}
+.dw .stage{border:0;border-radius:0;min-height:430px}
+.dw .stage.tall{min-height:520px}
+.tg{display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 10px}
+.tg button{font:inherit;font-size:12px;padding:3px 10px;color:var(--text);background:var(--raised);border:1px solid var(--line);border-radius:6px;cursor:default}
+.tg button[aria-pressed="true"]{color:var(--accent);background:var(--accent-soft);border-color:transparent}
+.stp{display:flex;flex-direction:column;gap:0}
+.stp .det{padding-bottom:8px}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="chev" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></symbol>
+  <symbol id="eye" viewBox="0 0 16 16"><path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/></symbol>
+  <symbol id="eyeoff" viewBox="0 0 16 16"><path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/><path d="M2.5 13.5l11-11"/></symbol>
+  <symbol id="search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.2"/><path d="M10.2 10.2L14 14"/></symbol>
+  <symbol id="ck" viewBox="0 0 16 16"><path d="M3 8.5l3.2 3.2L13 4.8"/></symbol>
+</svg>
+
+<div class="wrap">
+<header class="top">
+  <div class="eyebrow">Peer Spec · SPEC-021 · draft proposal, nothing built</div>
+  <h1>Providers, models and the model menu, each in its own place</h1>
+  <p class="lede">Settings › Agent holds nine unrelated topics today, and the composer's model menu changes size as you switch models. This page proposes three Settings pages (Providers, Models, Agent), one stable model menu, and a single status shape for every provider. Structure and density follow the running app; <code>requirements.md</code> wins where they differ.</p>
+</header>
+<nav class="toc" aria-label="Sections">
+  <a href="#changes">What changes</a><a href="#before">Before</a><a href="#shell">Settings shell</a><a href="#providers">Providers</a><a href="#narrow">Narrow window</a><a href="#states">Sign-in states</a><a href="#models">Models</a><a href="#menu">Model menu</a><a href="#rules">Responsive rules</a>
+  <button class="themebtn" id="themebtn" type="button">Theme: system</button>
+</nav>
+
+<!-- 1 WHAT CHANGES -->
+<section id="changes">
+  <div class="eyebrow">Summary</div>
+  <h2>What changes</h2>
+  <p>Effect first, in the order you meet it. Decision numbers refer to <code>requirements.md</code>.</p>
+  <dl class="dlist">
+    <dt>D1</dt><dd><b>Settings gets two new pages.</b> General, <b>Providers</b>, <b>Models</b>, Agent, Prompts, Storage and diagnostics, About. Agent keeps only what is shared by every provider.</dd>
+    <dt>D2</dt><dd><b>One row per provider, details beside it.</b> You see at a glance which program is ready, its version and how it is signed in, and turn it on or off. Selecting a row shows program, sign-in, usage limits and that provider's own options. Nothing provider-specific is left on other pages.</dd>
+    <dt>D3</dt><dd><b>Sign-in stays with the program.</b> Peer Spec shows what the program says ("ChatGPT plan", "Claude subscription", "API key") and never holds a credential. Codex has Sign in and Sign out; Claude Code shows <code>claude auth login</code> with Copy. An API key is visible on the row so a bill never surprises you.</dd>
+    <dt>D4</dt><dd><b>The model table is grouped by provider.</b> Same eye and level chips as today, now under "Codex · 3 of 7 shown" headings that collapse, with Show all and Hide all. The default models move to the top. A provider that is off shows why, with a link to Providers.</dd>
+    <dt>D5</dt><dd><b>The composer menu stops resizing.</b> It keeps one width and height while you switch between a five-level, a three-level and a one-level model. The Reasoning row is always there; a one-level model shows its level as the only, selected choice. A saved level the model no longer offers is replaced by the model's default, visibly.</dd>
+    <dt>D6</dt><dd><b>Provider headings in the menu</b> when models of two providers are shown; a plain list otherwise.</dd>
+    <dt>D7</dt><dd><b>Claude Code models come from the program</b>, cached like Codex's, with the built-in list as a labelled fallback (if the probe in Q3 holds).</dd>
+    <dt>D8</dt><dd><b>Every provider reports the same status</b> (enabled, program, version, install state, sign-in with method, models). Interface code branches on that, not on provider names. Provider switches move into <code>[provider.&lt;id&gt;]</code>.</dd>
+    <dt>D9</dt><dd><b>Terms posture is stated in the product.</b> An info popover on each provider ("Uses your own Claude Code sign-in. Anthropic's terms apply."). Provider names are plain text, never logos.</dd>
+  </dl>
+  <h3>Open questions, with the proposed answer</h3>
+  <div class="qgrid">
+    <div class="q"><span class="qid">Q1</span><b>Split Settings › Agent into Providers, Models and Agent?</b><span class="ans"><strong>Yes.</strong> It matches OpenCode and VS Code, and removes the scroll through nine topics.</span></div>
+    <div class="q"><span class="qid">Q2</span><b>Claude Code sign-in: copy the command only, or also "Open terminal"?</b><span class="ans"><strong>Copy only.</strong> Keeps Anthropic's own flow in your hands; a launched terminal is closer to offering Claude login in the app.</span></div>
+    <div class="q"><span class="qid">Q3</span><b>Discover Claude Code models from the program?</b><span class="ans"><strong>Yes, if the probe passes</strong> (the <code>initialize</code> response lists models and levels with no model call or cost). Otherwise keep the list and only fix the cache.</span></div>
+    <div class="q"><span class="qid">Q4</span><b>Provider headings in the model menu (overrides SPEC-010 E5)?</b><span class="ans"><strong>Yes, only when two providers have shown models.</strong></span></div>
+    <div class="q"><span class="qid">Q5</span><b>Usage limits inside provider details instead of their own Agent card?</b><span class="ans"><strong>Yes.</strong> The composer usage popover is unchanged.</span></div>
+    <div class="q"><span class="qid">Q6</span><b>Next increment: "Add provider" with a local ACP command, or favourites and recents?</b><span class="ans"><strong>ACP command first</strong>, as its own specification.</span></div>
+  </div>
+</section>
+
+<!-- 2 BEFORE -->
+<section id="before">
+  <div class="eyebrow">Today</div>
+  <h2>One Agent page carries everything</h2>
+  <p>Provider connection, limits, defaults, the flat model table, edit behaviour and safety share one scrolling column. Provider things sit in four places (Providers, Usage limits, Models, Safety); the model table mixes both providers with no grouping. Scroll the mock.</p>
+  <div class="pg app" style="max-width:760px">
+    <div class="pane-h"><h2>Agent</h2></div>
+    <div class="pane-b col720" style="max-height:520px;overflow:auto;padding-bottom:24px" tabindex="0" role="region" aria-label="Today's Agent page">
+      <div class="sec"><h3>Providers</h3><p class="desc">Every provider is optional.</p>
+        <div style="display:flex;flex-direction:column;gap:8px">
+          <div class="det" style="padding:8px 12px"><div class="det-h"><span class="dot ready"></span><b>Codex</b><span class="mut">· Ready</span><span class="sp"></span><span class="btn sm">Check</span><span class="sw on"><i></i></span></div>
+            <div class="kv" style="border:0;grid-template-columns:56px minmax(0,1fr) auto"><span class="k2">Program</span><span class="val mut">C:\Users\alex\AppData\Roaming\npm\codex.cmd</span><span class="acts"><span class="btn sm">Find</span><span class="btn sm">Choose…</span><span class="btn sm">Reset</span></span></div>
+            <div class="kv" style="border:0;grid-template-columns:56px minmax(0,1fr) auto"><span class="k2">Models</span><span class="val">7 models</span><span class="acts"><span class="btn sm">Refresh models</span></span></div></div>
+          <div class="det" style="padding:8px 12px"><div class="det-h"><span class="dot ready"></span><b>Claude Code</b><span class="mut">· Ready</span><span class="sp"></span><span class="btn sm">Check</span><span class="sw on"><i></i></span></div>
+            <div class="kv" style="border:0;grid-template-columns:56px minmax(0,1fr) auto"><span class="k2">Program</span><span class="val mut">C:\Users\alex\.local\bin\claude.exe</span><span class="acts"><span class="btn sm">Find</span><span class="btn sm">Choose…</span><span class="btn sm">Reset</span></span></div></div>
+        </div></div>
+      <div class="sec"><h3>Usage limits</h3><p class="desc">What each provider reports for your account.</p>
+        <div class="lim" style="grid-template-columns:96px minmax(60px,1fr) auto"><b>Codex</b><span class="bar"><i style="width:38%"></i></span><span class="cap2">5-hour 38% · weekly 12%</span></div>
+        <div class="lim" style="grid-template-columns:96px minmax(60px,1fr) auto"><b>Claude Code</b><span class="bar"><i style="width:21%"></i></span><span class="cap2">5-hour 21% · weekly 44%</span></div></div>
+      <div class="sec"><h3>Default models</h3>
+        <div class="tbl"><div class="th d"><span>Used for</span><span>Model</span><span>Reasoning</span></div>
+          <div class="dr"><span>Discussions</span><span class="pu sm">GPT-6.1 Sol</span><span class="pu sm">Medium</span></div>
+          <div class="dr"><span>Prompt refiner</span><span class="pu sm">Same as Discussions</span><span class="pu sm">Same</span></div>
+          <div class="dr"><span>Diagram repair</span><span class="pu sm">Sonnet 5.5</span><span class="pu sm">High</span></div></div></div>
+      <div class="sec"><h3>Models</h3><p class="desc">Choose the models and reasoning levels that pickers offer.</p>
+        <div class="search" style="margin-bottom:4px"><svg class="i"><use href="#search"/></svg><span class="mut">Search models</span></div>
+        <div class="tbl"><div class="th" style="grid-template-columns:28px minmax(0,1fr) minmax(0,1.4fr)"><span></span><span>Name</span><span>Reasoning</span></div>
+          <div class="mr"><span class="eye" aria-pressed="true"><svg class="i"><use href="#eye"/></svg></span><span class="nm">GPT-6.1 Sol</span><span class="chips"><span class="chip" aria-pressed="true">Medium</span><span class="chip" aria-pressed="true">High</span><span class="chip" aria-pressed="true">Very high</span></span></div>
+          <div class="mr"><span class="eye" aria-pressed="true"><svg class="i"><use href="#eye"/></svg></span><span class="nm">GPT-6.1 mini</span><span class="chips"><span class="chip" aria-pressed="true">Medium</span></span></div>
+          <div class="mr hid"><span class="eye"><svg class="i"><use href="#eyeoff"/></svg></span><span class="nm">GPT-6</span><span class="chips"><span class="chip">Low</span><span class="chip">Medium</span><span class="chip">High</span></span></div>
+          <div class="mr"><span class="eye" aria-pressed="true"><svg class="i"><use href="#eye"/></svg></span><span class="nm">Opus 5.5</span><span class="chips"><span class="chip" aria-pressed="true">Low</span><span class="chip" aria-pressed="true">Medium</span><span class="chip" aria-pressed="true">High</span><span class="chip" aria-pressed="true">Very high</span><span class="chip" aria-pressed="true">Max</span></span></div>
+          <div class="mr"><span class="eye" aria-pressed="true"><svg class="i"><use href="#eye"/></svg></span><span class="nm">Sonnet 5.5</span><span class="chips"><span class="chip" aria-pressed="true">Low</span><span class="chip" aria-pressed="true">Medium</span><span class="chip" aria-pressed="true">High</span></span></div>
+          <div class="mr hid"><span class="eye"><svg class="i"><use href="#eyeoff"/></svg></span><span class="nm">Haiku 5.5</span><span class="chips"><span class="chip">Low</span><span class="chip">Medium</span></span></div></div></div>
+      <div class="sec"><h3>Edits</h3><p class="desc">How agent changes are approved and applied.</p>
+        <div class="row"><span class="lab">Auto-accept agent changes</span><span class="ctl"><span class="sw on"><i></i></span></span></div>
+        <div class="row"><span class="lab">Conflict handling</span><span class="ctl"><span class="pu">Ask me</span></span></div></div>
+      <div class="sec"><h3>Other people</h3>
+        <div class="row"><span class="lab">Let others talk to my agent</span><span class="ctl"><span class="pu">Ask each time</span></span></div></div>
+      <div class="sec"><h3>Safety</h3><p class="desc">What the agent may use beyond reading and proposing.</p>
+        <div class="row"><span class="lab">MCP servers <span class="info">i</span></span><span class="ctl"><span class="sw"><i></i></span></span></div>
+        <div class="row"><span class="lab">Plugins <span class="info">i</span></span><span class="ctl"><span class="sw"><i></i></span></span></div>
+        <div class="row"><span class="lab">Skills <span class="info">i</span></span><span class="ctl"><span class="sw on"><i></i></span></span></div>
+        <div class="row"><span class="lab">Allow Claude Code to run commands</span><span class="ctl"><span class="sw"><i></i></span></span></div>
+        <div class="row"><span class="lab">Web search <span class="info">i</span></span><span class="ctl cap2">Follows your Codex configuration</span></div></div>
+    </div>
+  </div>
+  <p class="cap">Sketch of today's page after <code>AgentSettings</code>, <code>AgentEditsSettings</code>, <code>AgentTalkSettings</code> and <code>AgentSafetySettings</code>. MCP servers, Plugins and Skills are Codex-only today but sit under Safety next to a Claude-only row. The Protection block follows Safety.</p>
+</section>
+
+<!-- 3 SHELL -->
+<section id="shell">
+  <div class="eyebrow">Proposed</div>
+  <h2>Settings shell with the new navigation</h2>
+  <div class="cols">
+    <div>
+      <p>The 220 px navigation gains two entries between General and Agent. Order follows what you do: connect a provider, choose models, tune the agent. The settings search finds every control on exactly one page (REQ-133.1).</p>
+      <ul class="plain">
+        <li><b>Providers</b>: connection (program, sign-in, usage limits, provider options).</li>
+        <li><b>Models</b>: default models and which models and levels the pickers show.</li>
+        <li><b>Agent</b>: only what is shared by every provider: Edits and Other people. The Safety section goes away.</li>
+      </ul>
+      <p class="cap">Every Safety row was provider-specific: MCP servers, Plugins, Skills, Web search ("Follows your Codex configuration") and the Protection check (it asks Codex's sandbox) move to Codex's details; Allow Claude Code to run commands moves to Claude Code's.</p>
+    </div>
+    <div class="cell">
+      <div class="win app">
+        <div class="win-title">Settings</div>
+        <div class="win-body">
+          <div class="nav"><div class="search"><svg class="i"><use href="#search"/></svg><span class="mut">Search</span></div>
+            <ul><li>General</li><li class="new">Providers</li><li class="new">Models</li><li class="sel">Agent</li><li>Prompts</li><li>Storage and diagnostics</li><li>About</li></ul></div>
+          <div class="content">
+            <div class="pane-h"><h2>Agent</h2></div>
+            <div class="pane-b col720" style="gap:24px">
+              <div class="sec"><h3>Edits</h3><p class="desc">How agent changes are approved and applied.</p>
+                <div class="row"><span class="lab">Auto-accept agent changes</span><span class="ctl"><span class="sw on"><i></i></span></span></div>
+                <div class="row"><span class="lab">Conflict handling</span><span class="ctl"><span class="pu">Ask me</span></span></div></div>
+              <div class="sec"><h3>Other people</h3>
+                <div class="row"><span class="lab">Let others talk to my agent</span><span class="ctl"><span class="pu">Ask each time</span></span></div></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 4 PROVIDERS WIDE -->
+<section id="providers">
+  <div class="eyebrow">Proposed · wide window</div>
+  <h2>Providers: list on the left, details on the right</h2>
+  <p>Each row shows the status dot, name and one line: state, version, sign-in method. The Use switch turns the provider on or off. The selected row's details sit beside the list while the page content is at least 700 px wide (container query, not a window breakpoint).</p>
+  <div class="win app" id="winwide">
+    <div class="win-title">Settings</div>
+    <div class="win-body">
+      <div class="nav"><div class="search"><svg class="i"><use href="#search"/></svg><span class="mut">Search</span></div>
+        <ul><li>General</li><li class="sel">Providers</li><li>Models</li><li>Agent</li><li>Prompts</li><li>Storage and diagnostics</li><li>About</li></ul></div>
+      <div class="content">
+        <div class="pane-h"><h2>Providers</h2></div>
+        <div class="pane-b col1040">
+          <div class="pv">
+            <div class="plist" role="listbox" aria-label="Providers">
+              <div class="prow sel" role="option" aria-selected="true"><span class="dot ready"></span><span class="tx"><b>Codex</b><small>Ready · 0.143.0 · ChatGPT plan</small></span><span class="sw on" role="switch" aria-checked="true" aria-label="Use Codex"><i></i></span></div>
+              <div class="prow" role="option" aria-selected="false"><span class="dot ready"></span><span class="tx"><b>Claude Code</b><small>Ready · 2.1.296 · Claude subscription</small></span><span class="sw on" role="switch" aria-checked="true" aria-label="Use Claude Code"><i></i></span></div>
+            </div>
+            <div class="det">
+              <div class="det-h"><h3>Codex</h3><button class="info" type="button" aria-label="About Codex and terms">i</button><span class="sp"></span><span class="btn">Check again</span></div>
+              <h4 class="hd4">Status</h4>
+              <div class="kv"><span class="k2">Program</span><span class="val" title="C:\Users\alex\AppData\Roaming\npm\node_modules\@openai\codex\bin\codex.exe">C:\Users\alex\AppData\Roaming\npm\…\codex.exe</span><span class="acts mut cap2">Automatic</span></div>
+              <details class="chg" open><summary>Change program</summary><div class="acts"><span class="btn sm">Find</span><span class="btn sm">Choose…</span><span class="btn sm" aria-disabled="true">Reset to automatic</span></div></details>
+              <div class="kv"><span class="k2">Version</span><span class="val">0.143.0</span><span></span></div>
+              <div class="kv"><span class="k2">Sign-in</span><span class="val">Signed in · ChatGPT plan</span><span class="acts"><span class="btn sm">Sign out</span></span></div>
+              <h4 class="hd4">Usage limits</h4>
+              <div class="lim"><span class="k2">5-hour</span><span class="bar"><i style="width:38%"></i></span><span class="cap2">38% used · resets in 2 h 10 min</span></div>
+              <div class="lim"><span class="k2">Weekly</span><span class="bar"><i style="width:12%"></i></span><span class="cap2">12% used · resets on Friday</span></div>
+              <h4 class="hd4">Options</h4>
+              <div class="row"><span class="lab">MCP servers <span class="info">i</span></span><span class="ctl"><span class="sw"><i></i></span></span></div>
+              <div class="row"><span class="lab">Plugins <span class="info">i</span></span><span class="ctl"><span class="sw"><i></i></span></span></div>
+              <div class="row"><span class="lab">Skills <span class="info">i</span></span><span class="ctl"><span class="sw on"><i></i></span></span></div>
+              <div class="row"><span class="lab">Web search <span class="info">i</span></span><span class="ctl cap2">Follows your Codex configuration</span></div>
+              <h4 class="hd4">Protection</h4>
+              <div class="row"><span class="lab">Sandbox for new agent contexts <span class="info">i</span></span><span class="ctl"><span class="btn sm">Check</span></span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <p class="cap">Resize the browser: below roughly 1000 px the details drop under the list (next section). "Change program" is a disclosure; Reset to automatic is disabled while the path is already automatic (its tooltip says so). The page column goes to 1040 px for Providers; Models and Agent keep today's 720 px.</p>
+  <div class="grid" style="margin-top:14px">
+    <div class="cell app"><div class="label">Info popover, Codex</div><div class="popover"><b>Codex</b>Uses your own Codex sign-in. OpenAI's terms apply.</div></div>
+    <div class="cell app"><div class="label">Info popover, Claude Code</div><div class="popover"><b>Claude Code</b>Uses your own Claude Code sign-in. Anthropic's terms apply.</div></div>
+    <div class="cell app"><div class="label">Claude Code options</div>
+      <div class="det"><div class="row" style="padding:6px 0;border:0"><span class="lab">Allow Claude Code to run commands <span class="info">i</span></span><span class="ctl"><span class="sw"><i></i></span></span></div>
+        <h4 class="hd4">Protection</h4>
+        <div class="row" style="padding:6px 0;border:0"><span class="lab">macOS: commands run in Claude Code's sandbox <span class="info">i</span></span><span class="ctl"><span class="btn sm">Check</span></span></div>
+        <div class="row" style="padding:6px 0;border:0"><span class="lab">Windows: no command sandbox</span><span class="ctl cap2">Commands run unconfined</span></div></div>
+      <div class="cap">Moves here from Safety. Codex's MCP servers, Plugins, Skills, Web search and Protection are in the panel above.</div></div>
+  </div>
+</section>
+
+<!-- 5 NARROW -->
+<section id="narrow">
+  <div class="eyebrow">Proposed · narrowest main window</div>
+  <h2>Providers at 900 px: details stacked under the list</h2>
+  <p>Same markup as the wide window. The main window's minimum is 900 px, which leaves 680 px beside the navigation, under the 700 px threshold, so the details stack. Drag the lower-right corner of the frame to see the switch.</p>
+  <div style="resize:horizontal;overflow:hidden;width:900px;max-width:100%;min-width:300px;border-radius:10px;padding-bottom:4px">
+  <div class="win app">
+    <div class="win-title">Settings</div>
+    <div class="win-body">
+      <div class="nav"><div class="search"><svg class="i"><use href="#search"/></svg><span class="mut">Search</span></div>
+        <ul><li>General</li><li class="sel">Providers</li><li>Models</li><li>Agent</li><li>Prompts</li><li>Storage and diagnostics</li><li>About</li></ul></div>
+      <div class="content">
+        <div class="pane-h"><h2>Providers</h2></div>
+        <div class="pane-b col1040">
+          <div class="pv">
+            <div class="plist">
+              <div class="prow"><span class="dot ready"></span><span class="tx"><b>Codex</b><small>Ready · 0.143.0 · ChatGPT plan</small></span><span class="sw on"><i></i></span></div>
+              <div class="prow sel"><span class="dot ready"></span><span class="tx"><b>Claude Code</b><small>Ready · 2.1.296 · Claude subscription</small></span><span class="sw on"><i></i></span></div>
+            </div>
+            <div class="det">
+              <div class="det-h"><h3>Claude Code</h3><button class="info" type="button" aria-label="About Claude Code and terms">i</button><span class="sp"></span><span class="btn">Check again</span></div>
+              <h4 class="hd4">Status</h4>
+              <div class="kv"><span class="k2">Program</span><span class="val" title="C:\Users\alex\.local\bin\claude.exe">C:\Users\alex\.local\bin\claude.exe</span><span class="acts mut cap2">Automatic</span></div>
+              <details class="chg"><summary>Change program</summary><div class="acts"><span class="btn sm">Find</span><span class="btn sm">Choose…</span><span class="btn sm" aria-disabled="true">Reset to automatic</span></div></details>
+              <div class="kv"><span class="k2">Version</span><span class="val">2.1.296</span><span></span></div>
+              <div class="kv"><span class="k2">Sign-in</span><span class="val">Signed in · Claude subscription</span><span></span></div>
+              <h4 class="hd4">Usage limits</h4>
+              <div class="lim"><span class="k2">5-hour</span><span class="bar"><i style="width:21%"></i></span><span class="cap2">21% used · resets in 3 h 40 min</span></div>
+              <div class="lim"><span class="k2">Weekly</span><span class="bar hot"><i style="width:84%"></i></span><span class="cap2">84% used · resets on Sunday</span></div>
+              <h4 class="hd4">Options</h4>
+              <div class="row"><span class="lab">Allow Claude Code to run commands <span class="info">i</span></span><span class="ctl"><span class="sw"><i></i></span></span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  </div>
+  <p class="cap">No fixed content width: the navigation is <code>clamp(120px, 24cqw, 220px)</code> of the window, page padding is <code>clamp(16px, 6cqw, 40px)</code>, the two-column grid is <code>minmax(220px, 300px) minmax(0, 1fr)</code> behind <code>@container (min-width: 700px)</code>.</p>
+</section>
+
+<!-- 6 STATES -->
+<section id="states">
+  <div class="eyebrow">Proposed · states</div>
+  <h2>Sign-in and readiness states</h2>
+  <p>The row's state word comes from one field set (REQ-139): Ready, Not signed in, Not installed, Too old, Off, and sign-in Unknown. Unknown is never shown as signed in.</p>
+  <div class="grid app" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr))">
+    <div class="cell"><div class="label">Claude Code, not signed in</div><div class="det">
+      <div class="prow" style="padding-inline:0;border:0"><span class="dot warn"></span><span class="tx"><b>Claude Code</b><small>Not signed in · 2.1.296</small></span><span class="sw on"><i></i></span></div>
+      <div class="kv" style="border-top:1px solid var(--line)"><span class="k2">Sign-in</span><span class="val warnt">Not signed in</span><span></span></div>
+      <div class="cmd" style="margin:6px 0 2px"><code>claude auth login</code><span class="btn sm">Copy</span><button class="info" type="button" aria-label="How to sign in">i</button></div></div>
+      <div class="cap">Refreshes on Check again and when the window regains focus (REQ-135.3). The explanation lives in the info popover.</div></div>
+    <div class="cell"><div class="label">Claude Code, API key</div><div class="det">
+      <div class="prow" style="padding-inline:0;border:0"><span class="dot ready"></span><span class="tx"><b>Claude Code</b><small>Ready · 2.1.296 · <span class="badge warn">API key</span></small></span><span class="sw on"><i></i></span></div>
+      <div class="kv" style="border-top:1px solid var(--line)"><span class="k2">Sign-in</span><span class="val">Signed in · <span class="badge warn">API key</span></span><span></span></div></div>
+      <div class="cap">The badge is the only change: usage bills an API account, not a subscription.</div></div>
+    <div class="cell"><div class="label">Codex, not signed in</div><div class="det">
+      <div class="prow" style="padding-inline:0;border:0"><span class="dot warn"></span><span class="tx"><b>Codex</b><small>Not signed in · 0.143.0</small></span><span class="sw on"><i></i></span></div>
+      <div class="kv" style="border-top:1px solid var(--line)"><span class="k2">Sign-in</span><span class="val warnt">Not signed in</span><span class="acts"><span class="btn sm pri">Sign in</span></span></div></div>
+      <div class="cap">Sign in opens Codex's own browser login. Peer Spec never sees the token.</div></div>
+    <div class="cell"><div class="label">Codex, sign-in in progress</div><div class="det">
+      <div class="prow" style="padding-inline:0;border:0"><span class="dot warn"></span><span class="tx"><b>Codex</b><small>Signing in · 0.143.0</small></span><span class="sw on"><i></i></span></div>
+      <div class="kv" style="border-top:1px solid var(--line)"><span class="k2">Sign-in</span><span class="val" style="display:flex;gap:8px;align-items:center;white-space:normal"><span class="spin"></span>Waiting for the browser…</span><span class="acts"><span class="btn sm">Cancel</span></span></div></div></div>
+    <div class="cell"><div class="label">Not installed</div><div class="det">
+      <div class="prow" style="padding-inline:0;border:0"><span class="dot"></span><span class="tx"><b>Claude Code</b><small>Not installed</small></span><span class="sw on"><i></i></span></div>
+      <div class="kv" style="border-top:1px solid var(--line)"><span class="k2">Program</span><span class="val mut">Not found</span><span class="acts"><span class="btn sm">Find</span><span class="btn sm">Choose…</span></span></div>
+      <div class="kv"><span class="k2">Version</span><span class="val mut">None</span><span></span></div>
+      <div class="kv"><span class="k2">Sign-in</span><span class="val mut">Needs the program first</span><span></span></div></div></div>
+    <div class="cell"><div class="label">Too old</div><div class="det">
+      <div class="prow" style="padding-inline:0;border:0"><span class="dot warn"></span><span class="tx"><b>Claude Code</b><small>Too old (needs 2.1.296) · 2.1.150</small></span><span class="sw on"><i></i></span></div>
+      <div class="kv" style="border-top:1px solid var(--line)"><span class="k2">Version</span><span class="val warnt">2.1.150 (needs 2.1.296)</span><span class="acts"><span class="btn sm">Check again</span></span></div></div>
+      <div class="cap">Update the program yourself, then Check again.</div></div>
+    <div class="cell"><div class="label">Off</div><div class="det dim">
+      <div class="prow off" style="padding-inline:0;border:0"><span class="dot"></span><span class="tx"><b>Claude Code</b><small>Off</small></span><span class="sw" aria-disabled="false"><i></i></span></div>
+      <div class="kv" style="border-top:1px solid var(--line)"><span class="k2">Program</span><span class="val">Not checked while off</span><span></span></div></div>
+      <div class="cap">Off starts no program and offers no models. Turning it on discovers it without a restart.</div></div>
+    <div class="cell"><div class="label">Sign-in unknown</div><div class="det">
+      <div class="prow" style="padding-inline:0;border:0"><span class="dot warn"></span><span class="tx"><b>Claude Code</b><small>Ready · 2.1.296 · Sign-in unknown</small></span><span class="sw on"><i></i></span></div>
+      <div class="kv" style="border-top:1px solid var(--line)"><span class="k2">Sign-in</span><span class="val warnt" style="display:flex;gap:6px;align-items:center">Unknown <button class="info" type="button" aria-label="Why it is unknown">i</button></span><span class="acts"><span class="btn sm">Check again</span></span></div></div>
+      <div class="cap">The popover gives the reason ("the program did not answer"). An unmapped method is shown verbatim, never guessed.</div></div>
+  </div>
+</section>
+
+<!-- 7 MODELS -->
+<section id="models">
+  <div class="eyebrow">Proposed</div>
+  <h2>Models: defaults on top, then the table grouped by provider</h2>
+  <p>The table keeps today's columns and chips. Groups collapse (remembered per person), show "‹n› of ‹m› shown" and have Show all or Hide all. The core still refuses hiding the last shown model or a model's last level; the control is drawn disabled with the reason in its tooltip.</p>
+    <div class="cell" style="max-width:800px"><div class="label">Both providers on</div>
+      <div class="pg app">
+        <div class="pane-h"><h2>Models</h2></div>
+        <div class="pane-b col720" style="gap:20px">
+          <div class="sec"><h3>Default models</h3>
+            <div class="tbl"><div class="th d"><span>Used for</span><span>Model</span><span>Reasoning</span></div>
+              <div class="dr"><span>Discussions</span><span class="pu">GPT-6.1 Sol</span><span class="pu">Medium</span></div>
+              <div class="dr"><span>Prompt refiner</span><span class="pu">Same as Discussions</span><span class="pu">Same</span></div>
+              <div class="dr"><span>Diagram repair</span><span class="pu">Sonnet 5.5</span><span class="pu">High</span></div></div></div>
+          <div class="sec"><h3>Models shown in pickers</h3>
+            <div class="search" style="margin:6px 0 4px"><svg class="i"><use href="#search"/></svg><span class="mut">Search models</span></div>
+            <div class="grp"><div class="gh"><span class="chv"><svg class="i"><use href="#chev"/></svg></span><b>Codex</b><span class="cnt">· 3 of 7 shown</span><span class="gacts"><span class="btn q2 sm">Show all</span><span class="btn q2 sm">Hide all</span></span></div>
+              <div class="mr"><span class="eye" aria-pressed="true"><svg class="i"><use href="#eye"/></svg></span><span class="nm">GPT-6.1 Sol</span><span class="chips"><span class="chip">Low</span><span class="chip" aria-pressed="true">Medium</span><span class="chip" aria-pressed="true">High</span><span class="chip" aria-pressed="true">Very high</span></span></div>
+              <div class="mr"><span class="eye" aria-pressed="true"><svg class="i"><use href="#eye"/></svg></span><span class="nm">GPT-6.1</span><span class="chips"><span class="chip" aria-pressed="true">Low</span><span class="chip" aria-pressed="true">Medium</span><span class="chip" aria-pressed="true">High</span></span></div>
+              <div class="mr"><span class="eye" aria-pressed="true"><svg class="i"><use href="#eye"/></svg></span><span class="nm">GPT-6.1 mini</span><span class="chips"><span class="chip" aria-pressed="true" aria-disabled="true">Medium</span></span></div>
+              <div class="mr hid"><span class="eye"><svg class="i"><use href="#eyeoff"/></svg></span><span class="nm">GPT-6</span><span class="chips"><span class="chip" aria-disabled="true">Low</span><span class="chip" aria-disabled="true">Medium</span><span class="chip" aria-disabled="true">High</span></span></div>
+              <div class="mr hid"><span class="eye"><svg class="i"><use href="#eyeoff"/></svg></span><span class="nm">GPT-6 mini</span><span class="chips"><span class="chip" aria-disabled="true">Medium</span></span></div>
+              <div class="mr hid"><span class="eye"><svg class="i"><use href="#eyeoff"/></svg></span><span class="nm">GPT-5.5 Codex</span><span class="chips"><span class="chip" aria-disabled="true">Low</span><span class="chip" aria-disabled="true">Medium</span><span class="chip" aria-disabled="true">High</span></span></div>
+              <div class="mr hid"><span class="eye"><svg class="i"><use href="#eyeoff"/></svg></span><span class="nm">GPT-5.5</span><span class="chips"><span class="chip" aria-disabled="true">Medium</span><span class="chip" aria-disabled="true">High</span></span></div></div>
+            <div class="grp"><div class="gh"><span class="chv closed"><svg class="i"><use href="#chev"/></svg></span><b>Claude Code</b><span class="cnt">· 3 of 3 shown</span><span class="gacts"><span class="btn q2 sm">Show all</span><span class="btn q2 sm">Hide all</span></span></div></div>
+          </div>
+        </div>
+      </div>
+      <div class="cap">Codex expanded, Claude Code collapsed. A hidden model's chips are disabled until it is shown. Below 560 px of content the chips wrap under the name and the defaults stack (the panels below).</div></div>
+  <div class="grid" style="margin-top:20px;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr))">
+    <div class="cell"><div class="label">Claude Code off, one model left</div>
+      <div class="pg app">
+        <div class="pane-h"><h2>Models</h2></div>
+        <div class="pane-b col720" style="gap:20px">
+          <div class="sec"><h3>Models shown in pickers</h3>
+            <div class="grp"><div class="gh"><span class="chv"><svg class="i"><use href="#chev"/></svg></span><b>Codex</b><span class="cnt">· 1 of 7 shown</span><span class="gacts"><span class="btn q2 sm">Show all</span><span class="btn q2 sm" aria-disabled="true">Hide all</span></span></div>
+              <div class="mr"><span class="eye" aria-pressed="true" aria-disabled="true"><svg class="i"><use href="#eye"/></svg></span><span class="nm">GPT-6.1 Sol</span><span class="chips"><span class="chip">Low</span><span class="chip" aria-pressed="true">Medium</span><span class="chip">High</span><span class="chip">Very high</span></span></div>
+              <div class="mr hid"><span class="eye"><svg class="i"><use href="#eyeoff"/></svg></span><span class="nm">GPT-6.1</span><span class="chips"><span class="chip" aria-disabled="true">Low</span><span class="chip" aria-disabled="true">Medium</span><span class="chip" aria-disabled="true">High</span></span></div>
+              <div class="mr hid"><span class="eye"><svg class="i"><use href="#eyeoff"/></svg></span><span class="nm">GPT-6.1 mini</span><span class="chips"><span class="chip" aria-disabled="true">Medium</span></span></div></div>
+            <div class="grp"><div class="gh"><span class="chv" style="visibility:hidden"></span><b class="mut">Claude Code</b><span class="cnt">· Off</span></div>
+              <div class="gnote">Claude Code is off · <a href="#narrow">Turn on in Providers</a></div></div>
+          </div>
+        </div>
+      </div>
+      <div class="cap">The last shown model's eye and Hide all are disabled; hovering says "Keep at least one model shown" (tooltip, no hint text). The off group keeps its heading so the reason is findable; "Not signed in" and "Too old" use the same line with that reason.</div>
+      <div class="label" style="margin-top:14px">Claude Code, built-in list (discovery failed)</div>
+      <div class="pg app">
+        <div class="pane-b col720" style="gap:0;padding-block:8px 12px">
+          <div class="grp" style="margin:0"><div class="gh"><span class="chv"><svg class="i"><use href="#chev"/></svg></span><b>Claude Code</b><span class="cnt">· 3 of 3 shown</span><span class="badge">Built-in list</span><button class="info" type="button" aria-label="Why the list is built in">i</button><span class="gacts"><span class="btn q2 sm">Show all</span><span class="btn q2 sm">Hide all</span></span></div>
+            <div class="mr"><span class="eye" aria-pressed="true"><svg class="i"><use href="#eye"/></svg></span><span class="nm">Opus 5.5</span><span class="chips"><span class="chip" aria-pressed="true">Low</span><span class="chip" aria-pressed="true">Medium</span><span class="chip" aria-pressed="true">High</span><span class="chip" aria-pressed="true">Very high</span><span class="chip" aria-pressed="true">Max</span></span></div>
+            <div class="mr"><span class="eye" aria-pressed="true"><svg class="i"><use href="#eye"/></svg></span><span class="nm">Sonnet 5.5</span><span class="chips"><span class="chip" aria-pressed="true">Low</span><span class="chip" aria-pressed="true">Medium</span><span class="chip" aria-pressed="true">High</span></span></div></div>
+        </div>
+      </div>
+      <div class="cap">SCN-408: the badge says the list is not from the program; the reason is in the provider's details.</div></div>
+  </div>
+</section>
+
+<!-- 8 MENU -->
+<section id="menu">
+  <div class="eyebrow">Proposed · composer</div>
+  <h2>The model menu keeps one size</h2>
+  <p>Three cases: a five-level, a three-level and a one-level model. Level names: Low, Medium, High, Very high, Max. The box sizes under each panel are measured live in your browser.</p>
+  <h3>Today: the menu grows and shrinks, and the left edge moves</h3>
+  <div class="grid app" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr))">
+    <div class="cell"><div class="label">Opus 5.5, five levels</div><div class="stage">
+      <div class="mm" data-m>
+        <div class="hd">Model</div>
+        <div class="it"><span class="lb">GPT-6.1 Sol</span><span class="ck"><svg><use href="#ck"/></svg></span></div>
+        <div class="it"><span class="lb">GPT-6.1 mini</span><span class="ck"><svg><use href="#ck"/></svg></span></div>
+        <div class="it on"><span class="lb">Opus 5.5</span><span class="ck"><svg><use href="#ck"/></svg></span></div>
+        <div class="it"><span class="lb">Sonnet 5.5</span><span class="ck"><svg><use href="#ck"/></svg></span></div>
+        <div class="hd sep">Reasoning</div>
+        <div class="ctl2"><div class="rz"><div class="seg"><span class="s">Low</span><span class="s">Medium</span><span class="s">High</span><span class="s on">Very high</span><span class="s">Max</span></div></div></div>
+        <div class="it sep"><span class="lb">Refresh models</span></div><div class="it"><span class="lb">Refine prompt</span></div>
+      </div><span class="compchip">Opus 5.5 · Very high</span></div><div class="meas" data-size></div></div>
+    <div class="cell"><div class="label">Sonnet 5.5, three levels</div><div class="stage">
+      <div class="mm" data-m>
+        <div class="hd">Model</div>
+        <div class="it"><span class="lb">GPT-6.1 Sol</span><span class="ck"><svg><use href="#ck"/></svg></span></div>
+        <div class="it"><span class="lb">GPT-6.1 mini</span><span class="ck"><svg><use href="#ck"/></svg></span></div>
+        <div class="it"><span class="lb">Opus 5.5</span><span class="ck"><svg><use href="#ck"/></svg></span></div>
+        <div class="it on"><span class="lb">Sonnet 5.5</span><span class="ck"><svg><use href="#ck"/></svg></span></div>
+        <div class="hd sep">Reasoning</div>
+        <div class="ctl2"><div class="rz"><div class="seg"><span class="s">Low</span><span class="s on">Medium</span><span class="s">High</span></div></div></div>
+        <div class="it sep"><span class="lb">Refresh models</span></div><div class="it"><span class="lb">Refine prompt</span></div>
+      </div><span class="compchip">Sonnet 5.5 · Medium</span></div><div class="meas" data-size></div></div>
+    <div class="cell"><div class="label">GPT-6.1 mini, one level</div><div class="stage">
+      <div class="mm" data-m>
+        <div class="hd">Model</div>
+        <div class="it"><span class="lb">GPT-6.1 Sol</span><span class="ck"><svg><use href="#ck"/></svg></span></div>
+        <div class="it on"><span class="lb">GPT-6.1 mini</span><span class="ck"><svg><use href="#ck"/></svg></span></div>
+        <div class="it"><span class="lb">Opus 5.5</span><span class="ck"><svg><use href="#ck"/></svg></span></div>
+        <div class="it"><span class="lb">Sonnet 5.5</span><span class="ck"><svg><use href="#ck"/></svg></span></div>
+        <div class="it sep"><span class="lb">Refresh models</span></div><div class="it"><span class="lb">Refine prompt</span></div>
+      </div><span class="compchip">GPT-6.1 mini</span></div><div class="meas" data-size></div></div>
+  </div>
+  <p class="cap">The Reasoning row disappears for the one-level model (height drops from 283 to 220 px) and the width follows the longest segment set (274 or 260 px), so with the menu anchored at its end the top and left edges move. Providers are not named.</p>
+
+  <h3>Proposed: identical size, provider headings, Reasoning always present</h3>
+  <div class="grid app" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr))">
+    <div class="cell"><div class="label">Opus 5.5, five levels</div><div class="stage">
+      <div class="mm" data-m>
+        <div class="hd prov">Codex</div>
+        <div class="it"><span class="lb">GPT-6.1 Sol</span><span class="ck"><svg><use href="#ck"/></svg></span></div>
+        <div class="it"><span class="lb">GPT-6.1 mini</span><span class="ck"><svg><use href="#ck"/></svg></span></div>
+        <div class="hd prov sep">Claude Code</div>
+        <div class="it on"><span class="lb">Opus 5.5</span><span class="ck"><svg><use href="#ck"/></svg></span></div>
+        <div class="it"><span class="lb">Sonnet 5.5</span><span class="ck"><svg><use href="#ck"/></svg></span></div>
+        <div class="hd sep">Reasoning</div>
+        <div class="ctl2"><div class="rz"><div class="sizer" aria-hidden="true"><span class="s">Low</span><span class="s">Medium</span><span class="s">High</span><span class="s">Very high</span><span class="s">Max</span></div><div class="seg"><span class="s">Low</span><span class="s">Medium</span><span class="s">High</span><span class="s on">Very high</span><span class="s">Max</span></div></div></div>
+        <div class="it sep"><span class="lb">Refresh models</span></div><div class="it"><span class="lb">Refine prompt</span></div>
+      </div><span class="compchip">Opus 5.5 · Very high</span></div><div class="meas" data-size></div></div>
+    <div class="cell"><div class="label">Sonnet 5.5, three levels</div><div class="stage">
+      <div class="mm" data-m>
+        <div class="hd prov">Codex</div>
+        <div class="it"><span class="lb">GPT-6.1 Sol</span><span class="ck"><svg><use href="#ck"/></svg></span></div>
+        <div class="it"><span class="lb">GPT-6.1 mini</span><span class="ck"><svg><use href="#ck"/></svg></span></div>
+        <div class="hd prov sep">Claude Code</div>
+        <div class="it"><span class="lb">Opus 5.5</span><span class="ck"><svg><use href="#ck"/></svg></span></div>
+        <div class="it on"><span class="lb">Sonnet 5.5</span><span class="ck"><svg><use href="#ck"/></svg></span></div>
+        <div class="hd sep">Reasoning</div>
+        <div class="ctl2"><div class="rz"><div class="sizer" aria-hidden="true"><span class="s">Low</span><span class="s">Medium</span><span class="s">High</span><span class="s">Very high</span><span class="s">Max</span></div><div class="seg"><span class="s">Low</span><span class="s on">Medium</span><span class="s">High</span></div></div></div>
+        <div class="it sep"><span class="lb">Refresh models</span></div><div class="it"><span class="lb">Refine prompt</span></div>
+      </div><span class="compchip">Sonnet 5.5 · Medium</span></div><div class="meas" data-size></div></div>
+    <div class="cell"><div class="label">GPT-6.1 mini, one level</div><div class="stage">
+      <div class="mm" data-m>
+        <div class="hd prov">Codex</div>
+        <div class="it"><span class="lb">GPT-6.1 Sol</span><span class="ck"><svg><use href="#ck"/></svg></span></div>
+        <div class="it on"><span class="lb">GPT-6.1 mini</span><span class="ck"><svg><use href="#ck"/></svg></span></div>
+        <div class="hd prov sep">Claude Code</div>
+        <div class="it"><span class="lb">Opus 5.5</span><span class="ck"><svg><use href="#ck"/></svg></span></div>
+        <div class="it"><span class="lb">Sonnet 5.5</span><span class="ck"><svg><use href="#ck"/></svg></span></div>
+        <div class="hd sep">Reasoning</div>
+        <div class="ctl2"><div class="rz"><div class="sizer" aria-hidden="true"><span class="s">Low</span><span class="s">Medium</span><span class="s">High</span><span class="s">Very high</span><span class="s">Max</span></div><div class="seg" aria-label="Reasoning"><span class="s on only" aria-disabled="true">Medium</span></div></div></div>
+        <div class="it sep"><span class="lb">Refresh models</span></div><div class="it"><span class="lb">Refine prompt</span></div>
+      </div><span class="compchip">GPT-6.1 mini · Medium</span></div><div class="meas" data-size></div></div>
+  </div>
+  <p class="cap">The one-level model shows Medium as the single selected, non-interactive segment, stretched to the row. The three menus have the same width and height, so the chip and the menu edges do not move.</p>
+
+  <h3>Try it: switch the selected model</h3>
+  <div class="app">
+    <div class="tg" id="tg" role="group" aria-label="Selected model">
+      <button type="button" data-i="2" aria-pressed="true">Opus 5.5 (5 levels)</button><button type="button" data-i="3" aria-pressed="false">Sonnet 5.5 (3)</button><button type="button" data-i="1" aria-pressed="false">GPT-6.1 mini (1)</button><button type="button" data-i="0" aria-pressed="false">GPT-6.1 Sol (3)</button>
+      <button type="button" id="savedbtn" aria-pressed="false">Saved level: Very high</button>
+    </div>
+    <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr))">
+      <div class="cell"><div class="stage" id="livestage"></div><div class="meas" id="livemeas"></div></div>
+      <div class="cell"><p class="cap" style="font-size:13px;margin-top:0">Click a model row or a button. The segments are rebuilt from the selected model each time. With "Saved level: Very high" on, a model that does not offer it falls back to its default, and the chip shows that level (SCN-405). The box measurement stays the same.</p></div>
+    </div>
+  </div>
+
+  <h3>Narrow: a 420 px discussion window</h3>
+  <div class="grid app" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),max-content));justify-content:start">
+    <div class="cell"><div class="label">Text size 100%</div><div class="dw"><div class="dt">Discussion</div><div class="stage"><div class="mm" data-m>
+        <div class="hd prov">Codex</div>
+        <div class="it"><span class="lb">GPT-6.1 Sol</span><span class="ck"><svg><use href="#ck"/></svg></span></div>
+        <div class="it"><span class="lb">GPT-6.1 mini</span><span class="ck"><svg><use href="#ck"/></svg></span></div>
+        <div class="hd prov sep">Claude Code</div>
+        <div class="it on"><span class="lb">Opus 5.5</span><span class="ck"><svg><use href="#ck"/></svg></span></div>
+        <div class="it"><span class="lb">Sonnet 5.5</span><span class="ck"><svg><use href="#ck"/></svg></span></div>
+        <div class="hd sep">Reasoning</div>
+        <div class="ctl2"><div class="rz"><div class="sizer" aria-hidden="true"><span class="s">Low</span><span class="s">Medium</span><span class="s">High</span><span class="s">Very high</span><span class="s">Max</span></div><div class="seg"><span class="s">Low</span><span class="s">Medium</span><span class="s">High</span><span class="s on">Very high</span><span class="s">Max</span></div></div></div>
+        <div class="it sep"><span class="lb">Refresh models</span></div><div class="it"><span class="lb">Refine prompt</span></div>
+      </div><span class="compchip">Opus 5.5 · Very high</span></div></div>
+      <div class="meas" data-size-of=".dw .mm"></div></div>
+    <div class="cell"><div class="label">Text size 150%</div><div class="dw"><div class="dt">Discussion</div><div class="stage tall"><div class="mm big" data-m>
+        <div class="hd prov">Codex</div>
+        <div class="it"><span class="lb">GPT-6.1 Sol</span><span class="ck"><svg><use href="#ck"/></svg></span></div>
+        <div class="it"><span class="lb">GPT-6.1 mini</span><span class="ck"><svg><use href="#ck"/></svg></span></div>
+        <div class="hd prov sep">Claude Code</div>
+        <div class="it on"><span class="lb">Opus 5.5</span><span class="ck"><svg><use href="#ck"/></svg></span></div>
+        <div class="it"><span class="lb">Sonnet 5.5</span><span class="ck"><svg><use href="#ck"/></svg></span></div>
+        <div class="hd sep">Reasoning</div>
+        <div class="ctl2"><div class="rz"><div class="sizer" aria-hidden="true"><span class="s">Low</span><span class="s">Medium</span><span class="s">High</span><span class="s">Very high</span><span class="s">Max</span></div><div class="seg"><span class="s">Low</span><span class="s">Medium</span><span class="s">High</span><span class="s on">Very high</span><span class="s">Max</span></div></div></div>
+        <div class="it sep"><span class="lb">Refresh models</span></div><div class="it"><span class="lb">Refine prompt</span></div>
+      </div><span class="compchip" style="font-size:18px;height:36px">Opus 5.5 · Very high</span></div></div></div>
+  </div>
+  <p class="cap">At 100% the five levels fit one row even at 420 px, so nothing wraps. With larger text (the menu is sized in <code>em</code>, as the app's type tokens are in <code>rem</code>) the menu stops at its 360 px cap (or the window edge minus 8 px, if that is smaller) and the levels wrap onto a second row, each whole, none clipped. The menu stays inside the window; its own height scrolls if the window is short.</p>
+  <div class="note"><b>The technique.</b> The menu is <code>width: max-content</code> inside today's clamp (<code>min(260px, 100%)</code> to <code>min(360px, 100%)</code>). An invisible, zero-height <em>sizer</em> row renders the longest level set among the offered models on one line, so the menu's intrinsic width never depends on the selected model. The visible control is a wrapping flex row with <code>flex: 1 0 auto</code> segments, so any number of levels fills the row and wraps whole labels only when the window is narrower than the set. Proposed code uses no pixel width.</div>
+</section>
+
+<!-- 9 RULES -->
+<section id="rules">
+  <div class="eyebrow">Constraints</div>
+  <h2>Responsive rules, and what is deferred</h2>
+  <div class="rules">
+    <div class="rule"><b>Fluid rules (REQ-141)</b><ul>
+      <li>Main window minimum 900 px; discussion window minimum 420 px.</li>
+      <li>Navigation <code>clamp(120px, 24cqw, 220px)</code>; page padding <code>clamp(16px, 6cqw, 40px)</code>.</li>
+      <li>Providers: two columns at <code>@container (min-width: 700px)</code>, list <code>minmax(220px, 300px)</code>; content cap 1040 px. Models and Agent keep the 720 px column.</li>
+      <li>Models rows and defaults rebuild into two lines under 560 px of content; chips wrap, never scroll.</li>
+      <li>Model menu: <code>width: max-content</code> in <code>min(260px, 100%)</code> to <code>min(360px, 100%)</code>, sized in <code>em</code>; levels wrap whole.</li>
+      <li>No horizontal page scroll at 900 px; only the documentation tables scroll.</li>
+    </ul></div>
+    <div class="rule"><b>Deferred (recorded, not drawn)</b><ul>
+      <li>Add provider with a local ACP command (own specification, Q6).</li>
+      <li>Several accounts or instances per provider.</li>
+      <li>Per-project provider switches.</li>
+      <li>A per-provider environment editor.</li>
+      <li>Favourites and recents in the model picker.</li>
+      <li>Raw model API catalogs (models.dev) and API-key model providers.</li>
+    </ul></div>
+    <div class="rule"><b>Stays as it is</b><ul>
+      <li>The one-choice rule: a single model at a single level is plain text, no menu.</li>
+      <li>At least one model shown and one level per shown model; the core repairs hidden defaults.</li>
+      <li>Rendering Settings never starts an agent or a login.</li>
+      <li>Sentence case, arrow cursor on buttons, disabled control plus tooltip instead of hint text.</li>
+    </ul></div>
+  </div>
+</section>
+</div>
+
+<script>
+/* Appearance toggle, live size readouts and the model switcher. All optional: the page reads without it. */
+(function(){
+  var root=document.documentElement,btn=document.getElementById('themebtn'),modes=['system','light','dark'],mi=0;
+  btn.addEventListener('click',function(){mi=(mi+1)%3;var m=modes[mi];if(m==='system')root.removeAttribute('data-theme');else root.setAttribute('data-theme',m);btn.textContent='Theme: '+m;});
+
+  var M=[
+    {p:'Codex',n:'GPT-6.1 Sol',l:['Low','Medium','High'],d:'Medium'},
+    {p:'Codex',n:'GPT-6.1 mini',l:['Medium'],d:'Medium'},
+    {p:'Claude Code',n:'Opus 5.5',l:['Low','Medium','High','Very high','Max'],d:'High'},
+    {p:'Claude Code',n:'Sonnet 5.5',l:['Low','Medium','High'],d:'Medium'}
+  ];
+  var longest=M.reduce(function(a,m){return m.l.length>a.length?m.l:a;},[]);
+  var sel=2,saved=null,effort='Very high';
+  var stage=document.getElementById('livestage'),meas=document.getElementById('livemeas');
+  function el(t,c,x){var e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e;}
+  function seg(levels,on,only){var d=el('div','seg');levels.forEach(function(v){var s=el('span','s'+(v===on?' on':'')+(only?' only':''),v);if(only)s.setAttribute('aria-disabled','true');d.appendChild(s);});return d;}
+  function render(){
+    var m=M[sel];
+    if(saved!==null)effort=m.l.indexOf(saved)>=0?saved:m.d;else effort=m.l.indexOf(effort)>=0?effort:m.d;
+    stage.textContent='';
+    var mm=el('div','mm');mm.id='livemm';
+    var lastP=null;
+    M.forEach(function(x,i){
+      if(x.p!==lastP){mm.appendChild(el('div','hd prov'+(lastP?' sep':''),x.p));lastP=x.p;}
+      var it=el('div','it'+(i===sel?' on':''));it.setAttribute('role','menuitemradio');it.setAttribute('aria-checked',i===sel);
+      it.appendChild(el('span','lb',x.n));var ck=el('span','ck');ck.innerHTML='<svg><use href="#ck"/></svg>';it.appendChild(ck);
+      it.addEventListener('click',function(){sel=i;render();syncButtons();});mm.appendChild(it);
+    });
+    mm.appendChild(el('div','hd sep','Reasoning'));
+    var c=el('div','ctl2'),rz=el('div','rz'),sz=el('div','sizer');sz.setAttribute('aria-hidden','true');
+    longest.forEach(function(v){sz.appendChild(el('span','s',v));});
+    rz.appendChild(sz);var only=m.l.length===1;rz.appendChild(seg(m.l,effort,only));c.appendChild(rz);mm.appendChild(c);
+    mm.appendChild(el('div','it sep')).appendChild(el('span','lb','Refresh models'));
+    mm.appendChild(el('div','it')).appendChild(el('span','lb','Refine prompt'));
+    stage.appendChild(mm);
+    stage.appendChild(el('span','compchip',m.n+' · '+effort));
+    measure();
+  }
+  var first=null;
+  function measure(){
+    var r=document.getElementById('livemm').getBoundingClientRect(),w=Math.round(r.width),h=Math.round(r.height);
+    if(first===null||first.w===0)first={w:w,h:h};
+    meas.innerHTML='Menu box: <b>'+w+' × '+h+' px</b> '+(w===first.w&&h===first.h?'(unchanged since first render)':'(differs from first render: '+first.w+' × '+first.h+')')+(saved!==null&&M[sel].l.indexOf(saved)<0?' · "'+saved+'" not offered, default shown':'');
+  }
+  function syncButtons(){document.querySelectorAll('#tg button[data-i]').forEach(function(b){b.setAttribute('aria-pressed',String(+b.dataset.i===sel));});}
+  document.querySelectorAll('#tg button[data-i]').forEach(function(b){b.addEventListener('click',function(){sel=+b.dataset.i;render();syncButtons();});});
+  var sb=document.getElementById('savedbtn');
+  sb.addEventListener('click',function(){saved=saved===null?'Very high':null;sb.setAttribute('aria-pressed',String(saved!==null));if(saved===null)effort='Very high';render();});
+  render();
+
+  function readouts(){
+    document.querySelectorAll('[data-size]').forEach(function(n){var m=n.parentNode.querySelector('.mm');if(!m)return;var r=m.getBoundingClientRect();n.innerHTML='Menu box: <b>'+Math.round(r.width)+' × '+Math.round(r.height)+' px</b>';});
+    document.querySelectorAll('[data-size-of]').forEach(function(n){var m=document.querySelector(n.getAttribute('data-size-of'));if(!m)return;var r=m.getBoundingClientRect();n.innerHTML='Menu box: <b>'+Math.round(r.width)+' × '+Math.round(r.height)+' px</b>';});
+  }
+  readouts();window.addEventListener('resize',function(){readouts();first=null;measure();});
+})();
+</script>
+</body></html>
