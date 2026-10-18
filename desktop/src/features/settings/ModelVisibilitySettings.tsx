@@ -1,6 +1,6 @@
-import { type ReactElement, type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactElement, type ReactNode, useEffect, useState } from "react";
 
-import { Button, Icon, InlineNotice, useTooltip } from "../../components";
+import { Button, Icon, InlineNotice } from "../../components";
 import type { ModelPickerState, ModelRef, ProviderKind, ProviderStatus } from "../../generated/bindings";
 import { setProviderModelsShown, toggleModelVisibility } from "../../ipc/agentSettings";
 import { agentModelKey, reasoningLabel } from "./agentChoice";
@@ -11,6 +11,7 @@ import { providerNames, providerNotReadyReason } from "./providerState";
 import { useSavedChoice } from "./savedChoice";
 import { RowStatusView } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
+import { useRefusal } from "./useRefusal";
 
 /** One change to the picker choices: a model or one of its levels, or every model of a provider. */
 type VisibilityEdit =
@@ -51,13 +52,12 @@ function GuardedToggle({
   onToggle: () => void;
   children: ReactNode;
 }): ReactElement {
-  const button = useRef<HTMLButtonElement>(null);
-  const { describedBy, bubble } = useTooltip(button, refusal === null ? undefined : { label: refusal });
+  const { ref, describedBy, bubble } = useRefusal(refusal);
   const unavailable = refusal !== null || busy;
   return (
     <>
       <button
-        ref={button}
+        ref={ref}
         type="button"
         className={className}
         aria-label={label}

@@ -6,11 +6,8 @@
 // directory) and survives a restart. Light and dark screenshots.
 // Needs fake-codex and fake-claude.
 
-import { copyFileSync, existsSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-
 import { StepFailure } from "../window.mjs";
-import { installFakeProvider, invoke } from "./fake-provider.mjs";
+import { installFakeClaude, installFakeProvider } from "./fake-provider.mjs";
 
 export const name = "models-page";
 export const description =
@@ -76,12 +73,7 @@ async function closeSettings(window) {
 }
 
 async function chooseAppearance(window, appearance) {
-  await window.clickByName("General", { role: "option" });
-  await window.clickByName(appearance, { role: "radio" });
-  const theme = appearance.toLowerCase();
-  await window.waitUntil(`the window theme to be ${theme}`, () =>
-    window.evaluate(`document.documentElement.dataset.theme === ${JSON.stringify(theme)}`),
-  );
+  await window.chooseAppearance(appearance);
   await window.clickByName("Models", { role: "option" });
   await window.waitForSelector(`${TABLE} .settings-model-group-head`);
 }
@@ -90,12 +82,7 @@ export async function run(app) {
   const { window } = app;
   await window.waitForText("No projects", { timeout: 20_000 });
   await installFakeProvider(app, "{}", { models: CODEX_MODELS });
-  const fakeClaude = join(process.env.LOCALAPPDATA, "peerspec-target", "debug", "fake-claude.exe");
-  if (!existsSync(fakeClaude)) throw new StepFailure("Build the repository's fake-claude binary first.");
-  const claude = join(app.runDirectory, "claude.exe");
-  copyFileSync(fakeClaude, claude);
-  writeFileSync(join(app.runDirectory, "claude.json"), JSON.stringify({ auth: { loggedIn: true, authMethod: "claude.ai", subscriptionType: "max" } }));
-  await invoke(window, "save_provider_program", { provider: "claude", program: { enabled: true, executable_path: claude } });
+  await installFakeClaude(app, { auth: { loggedIn: true, authMethod: "claude.ai", subscriptionType: "max" } });
   // The launch discovers the models of both providers.
   await app.restart();
   await app.window.waitForText("No projects", { timeout: 20_000 });

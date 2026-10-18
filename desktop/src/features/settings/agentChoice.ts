@@ -1,4 +1,5 @@
 import type { PopUpOption } from "../../components";
+import { capitalize } from "../../components/capitalize";
 import type { AgentModel, ModelRef } from "../../generated/bindings";
 
 /** A model and its reasoning effort: one choice, always saved together (the proposal's save rules). */
@@ -27,7 +28,7 @@ export function agentModelKey(model: AgentModel): string {
  */
 export function reasoningLabel(effort: string): string {
   if (effort === "xhigh") return "Very high";
-  return effort === "" ? effort : `${effort.charAt(0).toUpperCase()}${effort.slice(1)}`;
+  return capitalize(effort);
 }
 
 /** The two pop-ups of a model choice: what they list and show. */

@@ -262,6 +262,40 @@ export class AppWindow {
     await this.send("Input.dispatchKeyEvent", { type: "keyUp", ...common });
   }
 
+  /** Chooses the Light or Dark appearance in Settings > General, which is open. */
+  async chooseAppearance(appearance) {
+    await this.clickByName("General", { role: "option" });
+    await this.clickByName(appearance, { role: "radio" });
+    const theme = appearance.toLowerCase();
+    await this.waitUntil(`the window theme to be ${theme}`, () =>
+      this.evaluate(`document.documentElement.dataset.theme === ${JSON.stringify(theme)}`),
+    );
+  }
+
+  /** Opens Settings, chooses the appearance (the focus may be inside a frame) and closes Settings again. */
+  async setAppearance(appearance) {
+    await this.focusApplicationPage();
+    await this.press(",", { ctrl: true });
+    await this.waitForSelector(".settings-view");
+    await this.chooseAppearance(appearance);
+    await this.press("Escape");
+    await this.waitUntil("Settings to close", () => this.evaluate(`document.querySelector(".settings-view") === null`));
+  }
+
+  /**
+   * Emulates a window of `width` x `height` CSS pixels once its layout settled, or the real window
+   * again when `width` is null (restore it when the scenario is done).
+   */
+  async emulateViewport(width, height = 800) {
+    if (width === null) {
+      await this.send("Emulation.clearDeviceMetricsOverride");
+      return;
+    }
+    await this.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 0, mobile: false });
+    await this.waitUntil(`the window to lay out at ${String(width)} px`, async () => (await this.evaluate("innerWidth")) === width);
+    await this.evaluate("new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
+  }
+
   /** The text of each visible element matching `selector` that its box cuts off (an ellipsis). */
   async truncatedTexts(selector) {
     return this.evaluate(`[...document.querySelectorAll(${JSON.stringify(selector)})]

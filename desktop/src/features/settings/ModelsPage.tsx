@@ -4,7 +4,7 @@ import { entityKeys } from "../../app/entityCache";
 import { useEntityRevision } from "../../app/useEntityRevision";
 import { useSettingsRevision } from "../../app/useSettingsChanged";
 import { Button, InlineNotice } from "../../components";
-import type { ModelDefault, ProviderKind } from "../../generated/bindings";
+import type { DefaultModels, ModelDefault, ProviderKind } from "../../generated/bindings";
 import {
   configureAgent,
   defaultModels,
@@ -53,6 +53,16 @@ const modelsSearchTerms = ["Models", "Reasoning", "Pickers"] as const;
 /** What the Settings search matches the Models section by, besides its title. */
 export const modelsPageSearchTerms: readonly string[] = [...defaultModelsSearchTerms, ...modelsSearchTerms];
 
+/** The saved preference of a helper that follows the Discussions model (`null`) or names its own. */
+function preferenceOf(pair: ModelPair | null): ModelDefault {
+  return pair === null ? { kind: "inherit" } : { kind: "explicit", selection: pair };
+}
+
+/** The pair a preference names; `null` when it follows Discussions, `undefined` before it was read. */
+function pairOf(preference: ModelDefault | undefined): ModelPair | null | undefined {
+  return preference === undefined ? undefined : preference.kind === "inherit" ? null : preference.selection;
+}
+
 /** Props of {@link ModelsPage}. */
 export interface ModelsPageProps {
   /** Opens the Providers page with that provider selected (the link of a provider that is off or not ready). */
@@ -83,15 +93,18 @@ export function ModelsPage({ onOpenProvider }: ModelsPageProps): ReactElement {
   // A discovery can change the level a saved choice runs at, which the core reports.
   const setupRevision = useEntityRevision(entityKeys.agentSetup);
 
+  const adoptDefaults = useCallback((defaults: DefaultModels): void => {
+    setDiscussion(defaults.discussions);
+    setRefiner(defaults.prompt_refiner);
+    setDiagram(defaults.diagram_repair);
+  }, []);
+
   useEffect(() => {
     if (!hasHost()) return;
     let current = true;
     defaultModels().then(
       (defaults) => {
-        if (!current) return;
-        setDiscussion(defaults.discussions);
-        setRefiner(defaults.prompt_refiner);
-        setDiagram(defaults.diagram_repair);
+        if (current) adoptDefaults(defaults);
       },
       (error: unknown) => {
         if (current) setLoadFailure(`The saved models could not be read: ${describeFailure(error)}`);
@@ -100,9 +113,7 @@ export function ModelsPage({ onOpenProvider }: ModelsPageProps): ReactElement {
     return () => {
       current = false;
     };
-  }, [settingsRevision, setupRevision]);
-
-  const discussionPair = discussion;
+  }, [settingsRevision, setupRevision, adoptDefaults]);
 
   const writeDiscussion = useCallback(
     async (pair: ModelPair): Promise<void> => {
@@ -121,15 +132,13 @@ export function ModelsPage({ onOpenProvider }: ModelsPageProps): ReactElement {
   );
 
   const writeRefiner = useCallback(async (pair: ModelPair | null): Promise<void> => {
-    const preference: ModelDefault =
-      pair === null ? { kind: "inherit" } : { kind: "explicit", selection: pair };
+    const preference = preferenceOf(pair);
     await updatePromptRefinementModel(preference);
     setRefiner(preference);
   }, []);
 
   const writeDiagram = useCallback(async (pair: ModelPair | null): Promise<void> => {
-    const preference: ModelDefault =
-      pair === null ? { kind: "inherit" } : { kind: "explicit", selection: pair };
+    const preference = preferenceOf(pair);
     await saveDiagramRepairDefaults(preference);
     setDiagram(preference);
   }, []);
@@ -141,13 +150,8 @@ export function ModelsPage({ onOpenProvider }: ModelsPageProps): ReactElement {
 
   const visibilitySaved = async (): Promise<void> => {
     const [defaults] = await Promise.all([defaultModels(), models.refreshPickable()]);
-    setDiscussion(defaults.discussions);
-    setRefiner(defaults.prompt_refiner);
-    setDiagram(defaults.diagram_repair);
+    adoptDefaults(defaults);
   };
-
-  const explicitPair = (preference: ModelDefault | undefined): ModelPair | null | undefined =>
-    preference === undefined ? undefined : preference.kind === "inherit" ? null : preference.selection;
 
   return (
     <SettingsPage title="Models">
@@ -183,7 +187,7 @@ export function ModelsPage({ onOpenProvider }: ModelsPageProps): ReactElement {
             <ModelDefaultRow
               label="Discussions"
               info={discussionInfo}
-              saved={discussionPair}
+              saved={discussion}
               models={shownModels}
               discovering={models.discovering}
               write={async (pair) => {
@@ -194,7 +198,7 @@ export function ModelsPage({ onOpenProvider }: ModelsPageProps): ReactElement {
             <ModelDefaultRow
               label="Prompt refiner"
               info={refinerInfo}
-              saved={explicitPair(refiner)}
+              saved={pairOf(refiner)}
               models={shownModels}
               discovering={models.discovering}
               write={writeRefiner}
@@ -203,7 +207,7 @@ export function ModelsPage({ onOpenProvider }: ModelsPageProps): ReactElement {
             <ModelDefaultRow
               label="Diagram repair"
               info={diagramInfo}
-              saved={explicitPair(diagram)}
+              saved={pairOf(diagram)}
               models={shownModels}
               discovering={models.discovering}
               write={writeDiagram}

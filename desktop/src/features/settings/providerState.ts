@@ -1,3 +1,4 @@
+import { capitalize } from "../../components/capitalize";
 import type { ModelSource, ProviderKind, ProviderStatus, SignInState } from "../../generated/bindings";
 
 /** What a provider row shows: a short state and, when it cannot run turns, what resolves it. */
@@ -91,11 +92,6 @@ export interface SignInLabel {
   tone: "plain" | "billing" | "unknown";
 }
 
-/** `plus` becomes "Plus", the way the plan is worded beside the subscription's name. */
-function planLabel(plan: string): string {
-  return `${plan.charAt(0).toUpperCase()}${plan.slice(1)}`;
-}
-
 /**
  * The sign-in as a row and the details word it (SPEC-021 D2, D3): the method the program reported,
  * "Sign-in unknown" when it was not read (never "signed in"), and an API key marked as billing so a
@@ -112,7 +108,7 @@ export function signInLabel(provider: ProviderKind, signIn: SignInState): SignIn
   if ("Other" in method) return { text: method.Other.label, tone: "plain" };
   const plan = method.Subscription.plan;
   const base = subscriptionNames[provider];
-  return { text: plan === null ? base : `${base} (${planLabel(plan)})`, tone: "plain" };
+  return { text: plan === null ? base : `${base} (${capitalize(plan)})`, tone: "plain" };
 }
 
 /** What a provider's row says: the state, the version and the sign-in, each only when it is known. */
@@ -148,9 +144,9 @@ export function providerRowSummary(status: ProviderStatus, checking: boolean): P
  */
 export function providerNotReadyReason(status: ProviderStatus): string | null {
   if (!status.enabled) return "Off";
-  const view = installStateView(status);
   if (status.state === "Ready") return null;
-  return typeof status.state === "object" && "Unavailable" in status.state && view.guidance !== null
-    ? `${view.label}: ${view.guidance}`
-    : view.label;
+  const { label } = installStateView(status);
+  return typeof status.state === "object" && "Unavailable" in status.state
+    ? `${label}: ${status.state.Unavailable.reason}`
+    : label;
 }
