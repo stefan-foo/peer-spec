@@ -73,6 +73,8 @@ pub use policy::{
     IntegrationRecord, IntegrationState, OperatingSystem, PropertyRecord, ProviderState,
     ResidualRisk, RunContainment, SandboxState, ToolClass,
 };
+pub(crate) use providers::claude::model_cache::ClaudeModelCache;
+use providers::claude::model_cache::Freshness;
 pub(crate) use providers::codex::provider_cache::ProviderCache;
 pub(crate) use providers::legacy_model;
 pub use providers::{
@@ -492,7 +494,9 @@ impl Workbench {
     ///
     /// `available`, `diagnostic` and `executable_path` describe Codex discovery; `models` lists
     /// the models of every registered provider in one selector (D22, SCN-235); `providers`
-    /// reports every provider's installation and sign-in (SPEC-021 REQ-139). A provider that is
+    /// reports every provider's installation, sign-in and where its models came from (SPEC-021
+    /// REQ-139, REQ-140.2). Claude Code's models are discovered from its program again and
+    /// cached; when that fails they are its curated list (SPEC-021 D7). A provider that is
     /// turned off in Settings is not started, discovered or checked: it reports `Disabled` and
     /// lists no models (SPEC-010 E14).
     pub fn discover_agent_with_cancellation(
@@ -506,10 +510,17 @@ impl Workbench {
         let configuration = settings.configuration()?;
         let codex =
             self.discover_codex(&settings, configuration.as_ref(), &directory, cancellation)?;
-        let claude =
+        let mut claude =
             providers::claude::executable::status(&settings.claude, &directory, cancellation)?;
         let mut models = codex.models;
-        models.extend(providers::listed_models(&settings.claude));
+        models.extend(self.core.claude_models().for_status(
+            &mut claude,
+            &directory,
+            Freshness::Refresh,
+            cancellation,
+        )?);
+        #[cfg(test)]
+        models.extend(providers::fake::models());
         let setup = AgentSetup {
             executable_path: codex.executable_path,
             available: codex.available,
@@ -524,7 +535,8 @@ impl Workbench {
 
     /// Check again (SPEC-021 REQ-134.3): reads one provider's program, version, sign-in and
     /// models again and returns its status. Starts only that provider's checks (Codex's
-    /// metadata app-server, Claude Code's `--version` and `auth status`), never a turn, and nothing
+    /// metadata app-server, Claude Code's `--version`, `auth status` and model discovery), never a
+    /// turn, and nothing
     /// while it is turned off. The latest setup windows adopt gets the new facts in place of that
     /// provider's earlier ones; the other providers' are kept. Cancellable through `cancellation`.
     pub fn check_provider(
@@ -552,15 +564,18 @@ impl Workbench {
                 Ok(codex.status)
             }
             ProviderKind::ClaudeCode => {
-                let status = providers::claude::executable::status(
+                let _temporary_files = self.temporary_files_lease()?;
+                let mut status = providers::claude::executable::status(
                     &settings.claude,
                     &directory,
                     cancellation,
                 )?;
-                let models: Vec<AgentModel> = providers::listed_models(&settings.claude)
-                    .into_iter()
-                    .filter(|model| model.provider == ProviderKind::ClaudeCode)
-                    .collect();
+                let models = self.core.claude_models().for_status(
+                    &mut status,
+                    &directory,
+                    Freshness::Refresh,
+                    cancellation,
+                )?;
                 self.agents
                     .latest_discovery
                     .update(|setup| replace_provider(setup, &status, &models));
@@ -701,11 +716,27 @@ impl Workbench {
                         &InstallState::Disabled,
                     ));
                 }
-                choice::validate_selection(
-                    &defaults.model,
-                    &defaults.reasoning_effort,
-                    &providers::claude::models::models(),
-                )?;
+                let cache = self.core.claude_models();
+                let models = match cache.known(&settings.claude) {
+                    Some(known) => known.models(),
+                    None => {
+                        let _temporary_files = self.temporary_files_lease()?;
+                        let directory = self.agent_setup_directory()?;
+                        let cancellation = Cancellation::new();
+                        let mut status = providers::claude::executable::status(
+                            &settings.claude,
+                            &directory,
+                            &cancellation,
+                        )?;
+                        cache.for_status(
+                            &mut status,
+                            &directory,
+                            Freshness::Cached,
+                            &cancellation,
+                        )?
+                    }
+                };
+                choice::validate_selection(&defaults.model, &defaults.reasoning_effort, &models)?;
                 self.save_default_model(&defaults)?;
             }
             #[cfg(test)]

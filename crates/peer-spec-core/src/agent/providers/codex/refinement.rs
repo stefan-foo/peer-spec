@@ -62,6 +62,7 @@ pub(in crate::agent) fn execute(
         },
         &stop,
     )?;
+    let configuration = &opened.configuration;
     let mut transport = opened.transport;
     repository.verify()?;
     let response = transport.request("thread/start", json!({

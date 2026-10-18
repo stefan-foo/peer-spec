@@ -17,8 +17,9 @@ pub(super) mod codex;
 #[cfg(test)]
 pub(super) mod fake;
 pub(super) mod process;
+pub(super) mod program_identity;
 
-use super::{AgentModel, ClaudeCodeSettings, ProtectionCheck, ProviderProtection, SignInSupport};
+use super::{ProtectionCheck, ProviderProtection, SignInSupport};
 use crate::platform;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -299,22 +300,6 @@ pub(super) enum EditingMeans {
     /// Edit tools, and commands that no sandbox confines (Claude Code on an OS without its
     /// command sandbox): only the instructions keep them inside the workspace and scratch.
     UnconfinedCommands,
-}
-
-/// The models of providers that list them without discovery, for the shared selector: Claude
-/// Code's curated allowlist while it is turned on (E9, E12). Codex models come from its discovery
-/// (`codex::policy::discover`).
-pub(super) fn listed_models(claude: &ClaudeCodeSettings) -> Vec<AgentModel> {
-    ProviderKind::all()
-        .iter()
-        .flat_map(|kind| match kind {
-            ProviderKind::Codex => Vec::new(),
-            ProviderKind::ClaudeCode if claude.enabled => claude::models::models(),
-            ProviderKind::ClaudeCode => Vec::new(),
-            #[cfg(test)]
-            ProviderKind::Fake => fake::models(),
-        })
-        .collect()
 }
 
 /// One model of one provider: what a choice, a configuration, a run and a worker override name.
