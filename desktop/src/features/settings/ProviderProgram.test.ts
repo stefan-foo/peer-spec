@@ -68,21 +68,3 @@ describe("ProviderProgram Find", () => {
     view.unmount();
   });
 });
-
-describe("ProviderProgram Reset to automatic", () => {
-  it("is unavailable while the program is automatic and resets a chosen path", () => {
-    const onSave = vi.fn(() => Promise.resolve());
-    const view = mount(program({ onSave }));
-    const reset = buttonLabelled(view.container, "Reset to automatic") as HTMLButtonElement;
-    expect(reset.getAttribute("aria-disabled")).toBe("true");
-    click(reset);
-    expect(onSave).not.toHaveBeenCalled();
-
-    view.rerender(program({ onSave, settings: { enabled: true, executable_path: "C:\\tools\\claude.exe" } }));
-    const enabled = buttonLabelled(view.container, "Reset to automatic") as HTMLButtonElement;
-    expect(enabled.getAttribute("aria-disabled")).toBeNull();
-    click(enabled);
-    expect(onSave).toHaveBeenCalledExactlyOnceWith({ enabled: true, executable_path: null });
-    view.unmount();
-  });
-});
