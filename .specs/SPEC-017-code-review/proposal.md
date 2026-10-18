@@ -1,6 +1,8 @@
 # SPEC-017 — Pull and merge request review through code host plugins: design proposal
 
-Status: **Draft design proposal, 2026-10-13; unchanged and not implemented as of 2026-10-16.** Not reviewed by the user, not authorized, no code exists. No requirements, design or tasks
+Status: **Draft design proposal, 2026-10-13; unchanged and not implemented as of 2026-10-16.** (2026-10-18: the plugin
+host of section 3 is generalised for every extension in [SPEC-022](../SPEC-022-extensions/requirements.md), and GitLab
+review is the first extension built on it.) Not reviewed by the user, not authorized, no code exists. No requirements, design or tasks
 exist yet; they follow once the user has answered the decisions in section 9.
 
 ## 1. Goal

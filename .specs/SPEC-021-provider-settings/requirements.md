@@ -1,10 +1,12 @@
 # SPEC-021 — Provider settings and provider organisation
 
-Status: **Draft (2026-10-18). Not authorized; nothing built.** Decisions D1–D11 are proposals (D10 from the user) from the research in
-[evidence/research.md](evidence/research.md) and need the user's review (open questions Q1–Q8). Design notes:
-[design.md](design.md). Tasks: [tasks.md](tasks.md). Visual proposal (open in a browser):
+Status: **Draft (2026-10-18). Not authorized; nothing built.** Decisions D1–D10 are settled with the user
+(2026-10-18 review); Q3 and D7 wait on a probe (T5). Research: [evidence/research.md](evidence/research.md). Design
+notes: [design.md](design.md). Tasks: [tasks.md](tasks.md). Visual proposal (open in a browser):
 [design/proposal.html](design/proposal.html). It is the reference for structure and density; this document wins
-where they differ.
+where they differ. Split on 2026-10-18: the plugin system is [SPEC-022](../SPEC-022-extensions/requirements.md) and
+providers added through ACP are [SPEC-023](../SPEC-023-agent-provider-plugins/requirements.md); this specification
+covers only settings and the two built-in providers.
 
 ## Outcome and scope
 
@@ -25,7 +27,7 @@ status, settings file and Claude Code model discovery (`crates/peer-spec-core/sr
 bindings, feature docs and e2e scenarios. macOS: core best-effort, no Swift screens (FFI is not maintained).
 
 Out of scope (recorded as later, see [research §6](evidence/research.md#6-patterns-adopted-deferred-or-rejected)):
-adding providers through a local ACP command, several accounts or instances per provider, per-project provider
+adding providers through ACP (SPEC-023), plugins and the Extensions page (SPEC-022), several accounts or instances per provider, per-project provider
 switches, a per-provider environment editor, favourites and recents in the picker, catalogs of raw model APIs
 (models.dev) and API-key model providers that are not agent programs.
 
@@ -33,7 +35,7 @@ switches, a per-provider environment editor, favourites and recents in the picke
 
 | Document | Relationship |
 |---|---|
-| SPEC-010 | Optional providers, the user's own installation and sign-in (E1), `[provider.*]` sections (E12, E14) stay. **Override:** E5 "one selector lists visible models without showing providers" — the menu shows provider headings when visible models come from more than one provider (D6, Q4). E9 curated allowlist is replaced by discovery (D7) if Q3 holds. REQ-069.1 (cache by binary identity) is delivered for Claude Code by D7. |
+| SPEC-010 | Optional providers, the user's own installation and sign-in (E1), `[provider.*]` sections (E12, E14) stay. **Override:** E5 "one selector lists visible models without showing providers" — the menu shows provider headings when visible models come from more than one provider (D6). E9 curated allowlist is replaced by discovery (D7) if the probe passes. REQ-069.1 (cache by binary identity) is delivered for Claude Code by D7. |
 | SPEC-012 | Usage limits move from Settings › Agent into each provider's details (D2). Capabilities and refresh rules are unchanged. |
 | SPEC-015 | REQ-094 (Agent section with provider, default models, models, edits, safety) is restructured by D1. The one-choice rule (D12: a single choice renders as plain text) stays. |
 | SPEC-016 | "Allow Claude Code to run commands" stays; it moves from Safety into Claude Code's details (D2). |
@@ -42,35 +44,31 @@ Frozen specifications are not edited; this one wins where it conflicts.
 
 ## Decisions
 
-### Proposed (need the user)
+### Recorded with the user (2026-10-18)
 
 | ID | Decision |
 |---|---|
-| D1 | Settings navigation becomes General, **Providers**, **Models**, Agent, Prompts, Storage and diagnostics, About. Providers holds connection; Models holds visibility and defaults; Agent keeps only behaviour shared by all providers (Edits, Other people). The Safety section is removed: all its rows are provider-specific and move per D2. |
-| D2 | **Providers** lists every provider Peer Spec supports as one row: name, state ("Ready", "Not signed in", "Not installed", "Too old", "Off"), version, how it is signed in, and the Use switch. Selecting a row shows its details beside the list on wide windows and below it on narrow ones: Program (path, Find, Choose…, Reset to automatic), Sign-in, Usage limits, Check again, and that provider's own options (Codex: MCP servers, plugins, skills, web search "Follows your Codex configuration", and the Protection check, which asks Codex's sandbox; Claude Code: Allow commands). Nothing per provider remains on other pages. |
-| D3 | Sign-in belongs to the agent program. Peer Spec shows the program's own sign-in state and method (for example "ChatGPT plan", "Claude subscription", "API key", "Cloud provider") and never reads, stores or passes credentials. Codex: "Sign in" and "Sign out" use the app-server's own ChatGPT login (Codex owns the browser flow). Claude Code: no in-app sign-in; the details show the `claude auth login` command with Copy (Q2). When Claude Code is signed in with an API key, the row says so, so usage that bills an API account is never a surprise. |
+| D1 | Settings navigation becomes General, **Providers**, **Models**, **Agent**, Storage and diagnostics, About (and Extensions from SPEC-022). Providers holds connection; Models holds visibility and defaults; Agent keeps only behaviour shared by all providers: Edits, Other people and **Prompts** (moved in as a section, or a nested item if its editor needs its own page). The name stays "Agent", not "Harness": the harness is the provider program. The Safety section is removed: all its rows are provider-specific and move per D2. |
+| D2 | **Providers** lists every provider the core reports as one row: name, state ("Ready", "Not signed in", "Not installed", "Too old", "Off"), version, how it is signed in, and the Use switch. Selecting a row shows its details beside the list on wide windows and below it on narrow ones: Program (path, Find, Choose…, Reset to automatic), Sign-in, Usage limits (moved here from their own card; the composer usage popover is unchanged), Protection (D10), Check again, and that provider's own options (Codex: MCP servers, plugins, skills, web search "Follows your Codex configuration"; Claude Code: Allow commands). Nothing per provider remains on other pages. |
+| D3 | Sign-in belongs to the agent program. Peer Spec shows the program's own sign-in state and method (for example "ChatGPT plan", "Claude subscription", "API key", "Cloud provider") and never reads, stores or passes credentials. Codex: "Sign in" and "Sign out" use the app-server's own ChatGPT login (Codex owns the browser flow). Claude Code: no in-app sign-in and no "Open terminal"; the details show the `claude auth login` command with Copy. When Claude Code is signed in with an API key, the row says so, so usage that bills an API account is never a surprise. |
 | D4 | **Models** keeps today's table (show toggle per model, a chip per reasoning level, search, at least one of each) and groups it by provider: a heading per provider with "‹n› of ‹m› shown", collapse, and Show all or Hide all for the group (the last shown model of all providers cannot be hidden). Default models (Discussions, Prompt refiner, Diagram repair) move to the top of this page. A provider that is off or not ready shows its heading with the reason and a link to Providers instead of an empty group. |
 | D5 | The composer model menu keeps one width and height while you switch models: its width fits the longest reasoning set among the models it offers (not a fixed pixel width, clamped to the window), the Reasoning row stays for every model, and a model with one level shows that level as the only, selected choice. The level list is rebuilt from the selected model each time; a saved level the model does not offer is replaced by the model's default and the chip shows it. |
-| D6 | The model menu shows a small provider heading over each group when visible models come from more than one provider; with one provider it stays a plain list (Q4). |
-| D7 | Claude Code's models and levels are discovered from the installed program (its `initialize` response), cached by program identity like Codex's, and refreshed by Refresh models. The curated allowlist remains only as the fallback when discovery fails, labelled as such (Q3). |
-| D8 | The core describes each provider with one status shape (enabled, program, version, install state, sign-in state with method, models, capabilities). Provider-specific settings live in that provider's `[provider.<id>]` section, including the switches now in `[provider]` that only Codex uses. `ProviderKind` stays a closed enum; no plugin mechanism is added for hypothetical providers. |
+| D6 | The model menu shows a small provider heading over each group when visible models come from two or more providers; with one provider it stays a plain list. This overrides SPEC-010 E5. |
+| D7 | Claude Code's models and levels are discovered from the installed program (its `initialize` response), cached by program identity like Codex's, and refreshed by Refresh models, **if the probe (T5) shows the handshake makes no model call and costs nothing**; otherwise the curated list stays. When discovery fails, the curated list is the labelled fallback. |
+| D8 | The core describes each provider with one status shape (enabled, program, version, install state, sign-in state with method, models, capabilities). Provider-specific settings live in that provider's `[provider.<id>]` section, including the switches now in `[provider]` that only Codex uses. Codex and Claude Code stay built in with native adapters; providers added later come through SPEC-023 and use the same status shape. |
 | D9 | Peer Spec states its terms posture in the product: Claude Code's details carry an info popover ("Uses your own Claude Code sign-in. Anthropic's terms apply.") and Codex's the equivalent for OpenAI. The provider is named in plain text ("Claude Code", "Codex"), never with its logo, and Peer Spec keeps its own name. |
+| D10 | Each provider's details show its own **Protection**. Codex: today's check of Codex's sandbox. Claude Code: on macOS, commands run in Claude Code's own sandbox (Seatbelt), which Peer Spec already requires and refuses to run without (`failIfUnavailable`); the details say so and Check confirms it. On Windows, where Claude Code has no command sandbox, the details say commands run unconfined, and the Allow commands switch's tooltip says the same. Where a provider's protection exists on a platform, Peer Spec uses it. |
 
-| D10 | (User, 2026-10-18) Each provider's details show its own **Protection**. Codex: today's check of Codex's sandbox. Claude Code: on macOS, commands run in Claude Code's own sandbox (Seatbelt), which Peer Spec already requires and refuses to run without (`failIfUnavailable`); the details say so and Check confirms it. On Windows, where Claude Code has no command sandbox, the details say commands run unconfined, and the Allow commands switch's tooltip says the same. Where a provider's protection exists on a platform, Peer Spec uses it. |
-| D11 | Codex and Claude Code stay **built in** with native adapters. Other agent programs are added later through one generic adapter for the Agent Client Protocol (ACP), not through code per provider and not through code plugins loaded into Peer Spec: "Add provider" takes a local command (or an entry from the public ACP registry), and models, levels and modes come from what the agent reports. Local models (for example through Ollama) arrive through an agent that supports them (such as OpenCode or Goose), not through Peer Spec calling model APIs. This specification only keeps the door open (REQ-143); ACP itself is its own specification (Q6). See [design.md, Extensibility](design.md#extensibility). |
+### Open question
 
-### Open questions
-
-| ID | Question | Proposed answer |
+| ID | Question | Status |
 |---|---|---|
-| Q1 | Split Settings › Agent into Providers, Models and Agent (D1)? | Yes. |
-| Q2 | Claude Code sign-in: copyable `claude auth login` only, or also "Open terminal" that runs it? | Copy only. It keeps Anthropic's own flow in the user's hands; a launched terminal is closer to "offering Claude login" in the app. |
-| Q3 | Discover Claude Code models from the program? Needs a probe that `initialize` lists models and levels without a model call or cost. | Yes if the probe passes; otherwise keep the allowlist and only fix the cache. |
-| Q4 | Provider headings in the model menu (overrides SPEC-010 E5)? | Yes, only when two providers have visible models. |
-| Q5 | Usage limits in the provider details instead of their own Agent card? | Yes; the composer usage popover is unchanged. |
-| Q6 | Next increment after this one: "Add provider" with a local ACP command (D11), or favourites and recents in the picker? | ACP command first, as its own specification. |
-| Q8 | (User, 2026-10-18) Rename Agent to "Harness" and make Prompts its subsection? | Keep the name **Agent**: the harness is the provider program (Codex, Claude Code), which lives on Providers, and "harness" is jargon. Do move **Prompts** under Agent (a section of the page, or a nested navigation item if its editor is too large for one page), so navigation becomes General, Providers, Models, Agent, Storage and diagnostics, About. |
-| Q7 | ACP agents get weaker protection than built-in providers (Peer Spec can deny their permission requests and run them in the private copy, but cannot confine tools the agent runs itself, except by an OS sandbox around the whole process). Accept a visibly "less protected" tier for added providers? | Yes, labelled on the provider row and in its Protection, decided in the ACP specification. |
+| Q3 | Does Claude Code's `initialize` list models and levels without a model call or cost? | Open until T5's probe; decides D7. |
+
+Answered 2026-10-18 (kept for the record): Q1 split Settings (yes), Q2 Claude sign-in by copied command only, Q4
+provider headings with two or more providers, Q5 limits in provider details, Q6 the first plugin work is GitLab
+review (SPEC-022, SPEC-017), Q7 protection tier for added providers (moved to SPEC-023), Q8 keep "Agent" and move
+Prompts into it.
 
 ## Terms
 
@@ -100,7 +98,7 @@ Frozen specifications are not edited; this one wins where it conflicts.
    a program's own sign-in (`--bare`) or remove a sign-in method.
 2. Codex sign-in and sign-out SHALL use the app-server's own login methods in which Codex owns the browser flow; the
    host-held token login (`chatgptAuthTokens`) SHALL NOT be used.
-3. Claude Code SHALL offer no in-app login (Q2); its details SHALL show the command to run and refresh the state on
+3. Claude Code SHALL offer no in-app login (D3); its details SHALL show the command to run and refresh the state on
    Check again and when the window regains focus.
 4. A Claude Code sign-in through an API key SHALL be visible on the provider row.
 
@@ -141,7 +139,7 @@ Frozen specifications are not edited; this one wins where it conflicts.
    stay typed errors, not silent defaults.
 3. Codex status SHALL include its sign-in state (today read only with limits).
 
-### REQ-140: Claude Code model discovery (if Q3 holds)
+### REQ-140: Claude Code model discovery (if T5's probe passes)
 
 1. Models and levels SHALL come from the installed program, cached by program identity (path, size, modification
    time, digest) and the configuration digest, and SHALL never be inferred from timing.
@@ -171,9 +169,7 @@ Frozen specifications are not edited; this one wins where it conflicts.
 1. The Providers page, the Models groups and the model menu SHALL render the providers the core reports, in the
    core's order; no interface code SHALL assume exactly two providers.
 2. Provider identity in stored settings, model references and status SHALL be the provider's id string, so a later
-   provider kind (an ACP entry) needs no change to these formats' shape.
-3. No mechanism that loads third-party code into Peer Spec's process SHALL be added; later providers are separate
-   programs (D11).
+   provider kind (a SPEC-023 provider) needs no change to these formats' shape.
 
 ## Scenarios
 
