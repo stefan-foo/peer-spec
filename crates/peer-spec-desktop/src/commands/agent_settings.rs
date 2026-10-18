@@ -12,7 +12,7 @@ use peer_spec_core::agent::{
 };
 use peer_spec_core::conversations::{AgentTalkPolicy, AgentTalkSettings};
 use peer_spec_core::preferences::{
-    InlineChatDefaults, ModelDefault, ModelPickerState, ModelVisibility,
+    InlineChatDefaults, ModelDefault, ModelPickerState,
 };
 use peer_spec_core::renderer_protocol::checked_external_url;
 use peer_spec_core::{Lane, WorkbenchError, WorkbenchFailure};
@@ -102,16 +102,6 @@ pub async fn set_agent_talk_override(
     .await
 }
 
-/// Which models and reasoning levels the pickers offer; nothing is discovered.
-#[tauri::command(rename_all = "snake_case")]
-pub async fn model_visibility(
-    launched: State<'_, LaunchedWorkbench>,
-) -> Result<ModelVisibility, WorkbenchFailure> {
-    let workbench = workbench(&launched)?;
-    workbench.latest_agent_setup().await;
-    submit(Lane::Interactive, move |_| workbench.model_visibility()).await
-}
-
 /// Filtered picker choices and Advanced toggle eligibility, from settled provider metadata.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn model_picker_state(
@@ -137,15 +127,17 @@ pub async fn toggle_model_visibility(
     .await
 }
 
-/// Saves which models and reasoning levels the pickers offer; the core refuses hiding every one.
+/// Shows or hides every listed model of `provider` (the Models table's group toggle) in one write;
+/// the core refuses hiding the last shown models and repairs hidden defaults.
 #[tauri::command(rename_all = "snake_case")]
-pub async fn save_model_visibility(
+pub async fn set_provider_models_shown(
     launched: State<'_, LaunchedWorkbench>,
-    visibility: ModelVisibility,
+    provider: ProviderKind,
+    shown: bool,
 ) -> Result<(), WorkbenchFailure> {
     let workbench = workbench(&launched)?;
     submit(Lane::Mutation, move |_| {
-        workbench.save_model_visibility(visibility)
+        workbench.set_provider_models_shown(provider, shown)
     })
     .await
 }

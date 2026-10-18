@@ -2,10 +2,10 @@ import { type ReactElement, type ReactNode, useEffect, useRef, useState } from "
 
 import { Button, Icon, InlineNotice, useTooltip } from "../../components";
 import type { ModelPickerState, ModelRef, ProviderKind, ProviderStatus } from "../../generated/bindings";
-import { modelVisibility, saveModelVisibility, toggleModelVisibility } from "../../ipc/agentSettings";
+import { setProviderModelsShown, toggleModelVisibility } from "../../ipc/agentSettings";
 import { agentModelKey, reasoningLabel } from "./agentChoice";
 import { useCollapsedModelGroups } from "./collapsedModelGroups";
-import { modelGroups, visibilityWithProviderShown } from "./modelGroups";
+import { modelGroups } from "./modelGroups";
 import { ModelProviderGroup } from "./ModelProviderGroup";
 import { providerNames, providerNotReadyReason } from "./providerState";
 import { useSavedChoice } from "./savedChoice";
@@ -104,9 +104,7 @@ export function ModelVisibilitySettings({
     if (edit.kind === "model") {
       await toggleModelVisibility(edit.model, edit.effort, edit.shown);
     } else {
-      await saveModelVisibility(
-        visibilityWithProviderShown(await modelVisibility(), allRows ?? [], edit.provider, edit.shown),
-      );
+      await setProviderModelsShown(edit.provider, edit.shown);
     }
     await onSaved();
   });
@@ -123,8 +121,7 @@ export function ModelVisibilitySettings({
   }, [picker, load]);
 
   const searching = query.trim() !== "";
-  const groups = modelGroups(allRows ?? [], providers ?? []);
-  const totalShown = groups.reduce((count, group) => count + group.shown, 0);
+  const groups = modelGroups(allRows ?? [], picker?.groups ?? [], providers ?? []);
   const found = groups.map((group) => ({
     group,
     rows: group.rows.filter((row) => matches(row.model.display_name, row.model.id, query)),
@@ -159,15 +156,17 @@ export function ModelVisibilitySettings({
       <div role="group" aria-label="Models shown in pickers" className="settings-model-groups">
         {found.map(({ group, rows }) => {
           if (searching && rows.length === 0) return null;
-          const { provider, status } = group;
+          const { provider, status, counts } = group;
           const reason = status === undefined ? null : providerNotReadyReason(status);
-          const allShown = group.shown === group.rows.length;
+          const shown = counts?.shown ?? 0;
+          const total = counts?.total ?? 0;
+          const allShown = shown === total;
           return (
             <ModelProviderGroup
               key={provider}
               provider={provider}
-              shown={group.shown}
-              total={group.rows.length}
+              shown={shown}
+              total={total}
               // A search lists its matches whatever was collapsed; the choice is kept for afterwards.
               expanded={searching || !collapsedGroups.collapsed.has(provider)}
               onExpandedChange={(expanded) => {
@@ -177,8 +176,7 @@ export function ModelVisibilitySettings({
               modelSource={status?.model_source ?? null}
               toggle={{
                 allShown,
-                // Hiding the group would hide every shown model; the core refuses an empty list.
-                refusal: allShown && group.shown === totalShown ? "Keep at least one model shown" : null,
+                refusal: allShown && counts?.can_hide_all === false ? "Keep at least one model shown" : null,
                 onToggle: () => {
                   choice.choose({ kind: "provider", provider, shown: !allShown });
                 },

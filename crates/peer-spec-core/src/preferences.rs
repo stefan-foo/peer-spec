@@ -5,7 +5,9 @@ use crate::{SettingsArea, Workbench, WorkbenchError};
 use serde::{Deserialize, Serialize};
 
 mod model_visibility;
-pub use model_visibility::{ModelPickerState, ModelReasoningVisibility, ModelVisibility};
+pub use model_visibility::{
+    ModelPickerState, ModelReasoningVisibility, ModelVisibility, ProviderModelGroup,
+};
 
 /// An auxiliary action either follows Discussions at admission or keeps its explicit selection.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]

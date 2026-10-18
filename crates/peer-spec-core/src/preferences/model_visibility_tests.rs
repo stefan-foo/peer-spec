@@ -717,3 +717,83 @@ fn late_metadata_repairs_defaults_even_when_visibility_needs_no_further_upgrade(
         Some(pair("a", "low"))
     );
 }
+
+/// SPEC-021 D4: each provider's group reports its counts and whether hiding all of it is allowed;
+/// the group toggle shows or hides every model of one provider in one write, keeps saved models
+/// that are not listed now, and refuses hiding the last shown models.
+#[test]
+fn provider_groups_report_counts_and_toggle_all_of_one_provider() {
+    let fixture = Fixture::new();
+    let claude = |id: &str| AgentModel {
+        provider: crate::agent::ProviderKind::ClaudeCode,
+        ..model(id, &["high"])
+    };
+    fixture
+        .app
+        .record_test_models(vec![models()[0].clone(), models()[1].clone(), claude("c")]);
+    let group = |provider| {
+        fixture
+            .app
+            .model_picker_state()
+            .unwrap()
+            .groups
+            .into_iter()
+            .find(|group| group.provider == provider)
+            .unwrap()
+    };
+    let codex = crate::agent::ProviderKind::Codex;
+    let claude_code = crate::agent::ProviderKind::ClaudeCode;
+    assert_eq!(
+        fixture
+            .app
+            .model_picker_state()
+            .unwrap()
+            .groups
+            .iter()
+            .map(|group| group.provider)
+            .collect::<Vec<_>>(),
+        [codex, claude_code],
+        "groups follow the listed models' order"
+    );
+    assert_eq!(
+        group(codex),
+        ProviderModelGroup {
+            provider: codex,
+            shown: 2,
+            total: 2,
+            can_hide_all: true,
+        }
+    );
+
+    fixture.app.set_provider_models_shown(codex, false).unwrap();
+    assert_eq!(group(codex).shown, 0);
+    assert_eq!(
+        fixture.app.model_visibility().unwrap().shown_models,
+        Some(vec![ModelRef {
+            provider: claude_code,
+            model_id: "c".into(),
+        }])
+    );
+    assert!(
+        !group(claude_code).can_hide_all,
+        "Claude Code holds the last shown model"
+    );
+    assert!(matches!(
+        fixture.app.set_provider_models_shown(claude_code, false),
+        Err(WorkbenchError::InvalidInput(_))
+    ));
+
+    fixture.app.set_provider_models_shown(codex, true).unwrap();
+    assert_eq!(group(codex).shown, 2);
+    assert_eq!(
+        fixture.app.model_visibility().unwrap().shown_models,
+        None,
+        "every listed model shown is saved as the absent list"
+    );
+    assert!(matches!(
+        fixture
+            .app
+            .set_provider_models_shown(crate::agent::ProviderKind::Fake, true),
+        Err(WorkbenchError::InvalidInput(_))
+    ));
+}
