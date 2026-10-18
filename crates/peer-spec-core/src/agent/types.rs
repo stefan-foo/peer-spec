@@ -194,10 +194,28 @@ pub struct ProviderStatus {
     pub sign_in_support: SignInSupport,
     /// What confines this provider's commands on this computer; known without starting anything.
     pub protection: ProviderProtection,
+    /// Where the models this status's discovery listed came from (SPEC-021 REQ-140.2): Codex
+    /// lists only what its program advertises; Claude Code falls back to Peer Spec's curated list
+    /// when its program's list cannot be read, and says why.
+    pub model_source: ModelSource,
+}
+
+/// Where a provider's listed models came from (SPEC-021 D7, REQ-140.2), so the Models page and the
+/// provider's details can say so without knowing the provider.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum ModelSource {
+    /// Read from the installed program.
+    Program,
+    /// Peer Spec's curated list, because the program's own list could not be read; `reason` is
+    /// the failure, for the provider's details.
+    Curated { reason: String },
 }
 
 impl ProviderStatus {
     /// The status of `provider` with its static facts ([`SignInSupport`], [`ProviderProtection`]).
+    /// Its models count as the program's ([`ModelSource::Program`]); a provider whose discovery
+    /// fell back to a curated list replaces [`Self::model_source`].
     pub(crate) fn new(
         provider: ProviderKind,
         enabled: bool,
@@ -215,6 +233,7 @@ impl ProviderStatus {
             sign_in,
             sign_in_support: provider.sign_in_support(),
             protection: provider.protection(),
+            model_source: ModelSource::Program,
         }
     }
 
@@ -338,7 +357,7 @@ fn enabled_by_default() -> bool {
 }
 /// One supported model of one provider and its exact advertised reasoning choices. Models of
 /// every registered provider share one selector (SCN-235).
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct AgentModel {
     pub provider: ProviderKind,

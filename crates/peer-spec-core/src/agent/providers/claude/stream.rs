@@ -98,7 +98,9 @@ pub(super) struct Finished {
 /// What `system/init` must report for this turn.
 pub(super) struct Expected<'a> {
     pub session_id: &'a str,
-    pub model: &'a str,
+    /// What `system/init` may report as the model: the chosen identifier and, for a discovered
+    /// alias or context variant, the full identifier it resolves to (`discovery`).
+    pub models: &'a [&'a str],
     pub minimum_version: &'a str,
     /// The exact tools the turn's grant names (`invocation::Grant::tools`).
     pub tools: &'a [&'a str],
@@ -437,10 +439,10 @@ pub(super) fn verify_init(value: &Value, expected: &Expected<'_>) -> Result<Init
         return refuse("it reported another session".into());
     }
     let model = value["model"].as_str().unwrap_or_default();
-    if model != expected.model {
+    if !expected.models.contains(&model) {
         return refuse(format!(
             "it runs the model {model:?} instead of the chosen {:?}; no other model is used",
-            expected.model
+            expected.models.first().copied().unwrap_or_default()
         ));
     }
     if value["permissionMode"].as_str() != Some(PERMISSION_MODE) {
@@ -566,7 +568,7 @@ mod tests {
     fn expected() -> Expected<'static> {
         Expected {
             session_id: "s1",
-            model: "claude-haiku-5-5",
+            models: &["claude-haiku-5-5"],
             minimum_version: "2.1.293",
             tools: &["Read", "Grep", "Glob"],
         }

@@ -31,8 +31,9 @@
 //! opening a discussion never points at an agent out of reach; a written message keeps To and is
 //! refused with the reason (`to_unavailable`).
 //!
-//! **No process starts.** Provider readiness comes from the discovery cache
-//! ([`ProviderCache::advertised_models`](super::provider_cache::ProviderCache::advertised_models)
+//! **No process starts.** Provider readiness comes from the discovery caches (Claude Code's
+//! [`ClaudeModelCache::known`](super::ClaudeModelCache::known); for Codex
+//! [`ProviderCache::advertised_models`](super::provider_cache::ProviderCache::advertised_models)
 //! for the specification's working directory, which a project-level Codex configuration can make
 //! differ, else [`ProviderCache::known_models`](super::provider_cache::ProviderCache::known_models)
 //! for the current executable and configuration wherever it was discovered, Settings discovery
@@ -664,8 +665,9 @@ impl Workbench {
     /// working directory (the specification's folder, or a project's repository root), which is
     /// what its admission validates against (a project-level Codex configuration can change the
     /// models), else any discovery for the same executable and configuration. For Claude Code:
-    /// its allowlist while it is turned on; installation and sign-in are checked when a turn
-    /// starts, because checking them here would start a process.
+    /// the cached discovery of its program while it is turned on (its curated list when that
+    /// discovery fell back); installation and sign-in are checked when a turn starts, because
+    /// checking them here would start a process.
     fn readiness(
         &self,
         provider: ProviderKind,
@@ -698,9 +700,12 @@ impl Workbench {
                     }
                 }
             }
-            ProviderKind::ClaudeCode if claude.enabled => Ok(Readiness::Discovered(
-                super::providers::claude::models::models(),
-            )),
+            ProviderKind::ClaudeCode if claude.enabled => {
+                Ok(match self.core.claude_models().known(claude) {
+                    Some(known) => Readiness::Discovered(known.models()),
+                    None => Readiness::Undiscovered,
+                })
+            }
             ProviderKind::ClaudeCode => Ok(Readiness::Unavailable(
                 "Claude Code is turned off. Turn it on in Settings, or choose another model."
                     .into(),

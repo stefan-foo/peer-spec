@@ -24,6 +24,8 @@
 //!   background refreshes they call for.
 //! - the [`ProviderCache`] keeps provider discovery and compatibility results per executable and
 //!   configuration (a leaf lock, never held across provider work).
+//! - the [`ClaudeModelCache`] keeps Claude Code's discovered models per program and discovery
+//!   invocation (a leaf lock, never held across provider work).
 //! - the [`ProviderLimitsStore`] keeps each provider's account limits in memory (SPEC-012 D4; a
 //!   leaf lock, never held across provider work or while publishing).
 //!
@@ -51,7 +53,7 @@
 //! published catalog, slow work runs with no lock, and a short `BEGIN IMMEDIATE` transaction on the
 //! writer revalidates generations, revisions and identities before it commits.
 use crate::agent::scheduling::QueueWakeups;
-use crate::agent::{ProviderCache, ProviderLimitsStore};
+use crate::agent::{ClaudeModelCache, ProviderCache, ProviderLimitsStore};
 use crate::change_feed::{ChangeFeed, ChangeKind, SettingsArea};
 use crate::diagnostics_log::Attachment;
 use crate::instrumentation::{Histogram, HistogramSnapshot};
@@ -95,6 +97,7 @@ pub(crate) struct CoreState {
     watch: Arc<ProjectWatchSet>,
     recovery: RecoveryRegistry,
     provider_cache: ProviderCache,
+    claude_models: ClaudeModelCache,
     provider_limits: ProviderLimitsStore,
     writer_hold: Histogram,
     directory: PathBuf,
@@ -227,6 +230,7 @@ impl CoreState {
             watch: Arc::new(ProjectWatchSet::new()),
             recovery,
             provider_cache: ProviderCache::default(),
+            claude_models: ClaudeModelCache::default(),
             provider_limits: ProviderLimitsStore::default(),
             writer_hold: Histogram::new(),
             directory,
@@ -308,6 +312,11 @@ impl CoreState {
     /// Cached provider discovery and compatibility results.
     pub(crate) fn provider_cache(&self) -> &ProviderCache {
         &self.provider_cache
+    }
+
+    /// Claude Code's discovered models by program identity (SPEC-021 REQ-140.1).
+    pub(crate) fn claude_models(&self) -> &ClaudeModelCache {
+        &self.claude_models
     }
 
     /// Account limits held in memory for every provider.
