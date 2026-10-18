@@ -2,13 +2,14 @@ import type { ReactElement } from "react";
 
 import { InfoButton, InlineNotice } from "../../components";
 import type { ProviderStatus } from "../../generated/bindings";
+import { DetailRow } from "./DetailRow";
 import { GuardedButton } from "./GuardedButton";
 import { ProviderLimits } from "./ProviderLimits";
 import { ProviderOptions } from "./ProviderOptions";
 import { ProviderProgram } from "./ProviderProgram";
 import { ProviderProtection } from "./ProviderProtection";
 import { ProviderSignIn, type SignInActions } from "./ProviderSignIn";
-import { installStateView, providerNames, termsText } from "./providerState";
+import { installStateView, modelSourceView, providerNames, termsText } from "./providerState";
 import type { ProviderSettingsValue } from "./providerSettings";
 import { Searchable } from "./Searchable";
 import type { CheckOutcome } from "./useProviderChecks";
@@ -65,6 +66,7 @@ export function ProviderDetails({
   const { provider, enabled } = status;
   const name = providerNames[provider];
   const view = installStateView(provider, status.state);
+  const modelSource = modelSourceView(provider, status.model_source);
   return (
     <section className="provider-details" aria-label={`${name} details`}>
       <div className="provider-detail-header">
@@ -109,6 +111,17 @@ export function ProviderDetails({
         <ProviderSignIn
           status={status}
           {...(signInActions === undefined ? {} : { actions: signInActions })}
+        />
+      )}
+      {enabled && (
+        <DetailRow
+          label="Models"
+          value={<span>{modelSource.label}</span>}
+          actions={
+            modelSource.explanation === null ? undefined : (
+              <InfoButton title={`About the ${name} model list`} details={modelSource.explanation} />
+            )
+          }
         />
       )}
       {enabled && <ProviderLimits provider={provider} />}

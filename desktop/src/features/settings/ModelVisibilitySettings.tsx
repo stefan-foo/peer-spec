@@ -85,7 +85,7 @@ function matches(name: string, id: string, query: string): boolean {
  * The Models section (VS Code's Language Models table): a search field over compact tables of each
  * provider's models, grouped by provider (SPEC-021 D4). Each model has a show toggle, its name and
  * its reasoning levels as chips that show or hide that level. Shown choices are filled, hidden
- * ones muted. A group collapses (kept per person) and has a toggle for all of its models, saved
+ * ones muted. A group collapses (kept per person in the presentation preferences) and has a toggle for all of its models, saved
  * as one write. The core owns eligibility and the repair of defaults that become hidden, so a
  * refused toggle is drawn disabled with its reason in a tooltip. The provider reports no context
  * size, so the table has no such column.
@@ -97,7 +97,8 @@ export function ModelVisibilitySettings({
   onOpenProvider,
 }: ModelVisibilitySettingsProps): ReactElement {
   const [query, setQuery] = useState("");
-  const collapsedGroups = useCollapsedModelGroups();
+  const [collapseFailure, setCollapseFailure] = useState<string | null>(null);
+  const collapsedGroups = useCollapsedModelGroups(setCollapseFailure);
   const allRows = picker?.rows;
   const choice = useSavedChoice<VisibilityEdit>(async (edit) => {
     if (edit.kind === "model") {
@@ -170,8 +171,10 @@ export function ModelVisibilitySettings({
               // A search lists its matches whatever was collapsed; the choice is kept for afterwards.
               expanded={searching || !collapsedGroups.collapsed.has(provider)}
               onExpandedChange={(expanded) => {
+                setCollapseFailure(null);
                 collapsedGroups.setCollapsed(provider, !expanded);
               }}
+              modelSource={status?.model_source ?? null}
               toggle={{
                 allShown,
                 // Hiding the group would hide every shown model; the core refuses an empty list.
@@ -273,6 +276,7 @@ export function ModelVisibilitySettings({
       {searching && found.every(({ rows }) => rows.length === 0) && (
         <p className="settings-caption">No model matches “{query.trim()}”.</p>
       )}
+      {collapseFailure !== null && <InlineNotice>{collapseFailure}</InlineNotice>}
       {choice.status.kind === "failed" && (
         <div className="settings-row-notice">
           <InlineNotice>{choice.status.message}</InlineNotice>
