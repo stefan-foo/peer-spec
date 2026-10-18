@@ -408,7 +408,7 @@ commands = true
         crate::agent::saved_default_model(&fixture.app.writer().unwrap().store).unwrap(),
         Some(pair("a", "low"))
     );
-    assert!(!fixture.app.codex_settings().unwrap().skills_enabled);
+    assert!(!fixture.app.session_switches().unwrap().skills_enabled);
     fixture
         .app
         .save_inline_chat_defaults(pair("b", "medium"))

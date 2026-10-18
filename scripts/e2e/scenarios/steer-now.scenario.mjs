@@ -281,8 +281,9 @@ export async function run(app) {
     join(app.runDirectory, "claude.json"),
     JSON.stringify({ wait_for_interrupt: true }),
   );
-  await invoke(window, "save_claude_code_settings", {
-    settings: { enabled: true, executable_path: claude },
+  await invoke(window, "save_provider_program", {
+    provider: "claude",
+    program: { enabled: true, executable_path: claude },
   });
   const claudeTurn = await ask(
     window,

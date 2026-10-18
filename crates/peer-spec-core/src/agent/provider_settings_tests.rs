@@ -7,10 +7,13 @@ use crate::review::test_support::ProposalFixture;
 
 /// Settings whose default model is the test provider's and whose saved Codex is `executable`.
 fn configure(app: &Workbench, executable: String) {
-    app.save_codex_settings(CodexSettings {
-        executable_path: Some(executable),
-        ..CodexSettings::default()
-    })
+    app.save_provider_program(
+        ProviderKind::Codex,
+        ProviderProgram {
+            enabled: true,
+            executable_path: Some(executable),
+        },
+    )
     .unwrap();
     app.configure_agent(InlineChatDefaults {
         model: ModelRef {
@@ -43,12 +46,15 @@ fn a_turned_off_codex_starts_nothing_and_offers_no_models() {
         &serde_json::json!({"start": [{"touch": started.to_str().unwrap()}, {"exit": 1}]}),
     );
     configure(&app, executable.to_string_lossy().into_owned());
-    assert_eq!(app.codex_settings().unwrap().enabled, true);
+    assert!(app.provider_program(ProviderKind::Codex).unwrap().enabled);
 
-    app.save_codex_settings(CodexSettings {
-        enabled: false,
-        ..app.codex_settings().unwrap()
-    })
+    app.save_provider_program(
+        ProviderKind::Codex,
+        ProviderProgram {
+            enabled: false,
+            ..app.provider_program(ProviderKind::Codex).unwrap()
+        },
+    )
     .unwrap();
     let setup = app.discover_agent().unwrap();
     let codex = status(&setup, ProviderKind::Codex);
@@ -118,57 +124,81 @@ fn a_turned_off_codex_starts_nothing_and_offers_no_models() {
     );
 
     // Turning it on starts it again; the saved executable is unchanged by the round trip.
-    app.save_codex_settings(CodexSettings {
-        enabled: true,
-        ..app.codex_settings().unwrap()
-    })
+    app.save_provider_program(
+        ProviderKind::Codex,
+        ProviderProgram {
+            enabled: true,
+            ..app.provider_program(ProviderKind::Codex).unwrap()
+        },
+    )
     .unwrap();
     let setup = app.discover_agent().unwrap();
     assert!(started.exists());
     assert!(status(&setup, ProviderKind::Codex).enabled);
 }
 
-/// Codex settings and Claude Code's section are saved and read back through a restart, and saving
-/// either keeps the other, the model selection and the switches.
+/// SPEC-021 REQ-139.2: each provider's program and each switch are saved on their own and read
+/// back through a restart; a save keeps the other provider, the other switches, the model
+/// selection and its own section's other values.
 #[test]
 fn provider_settings_survive_a_restart_and_each_other() {
     let fixture = ProposalFixture::new();
     let app = fixture.app();
-    // Nothing saved: Codex on and detected, Claude Code off.
-    assert_eq!(app.codex_settings().unwrap(), CodexSettings::default());
-    assert_eq!(
-        app.claude_code_settings().unwrap(),
-        ClaudeCodeSettings::default()
-    );
-
-    let claude = ClaudeCodeSettings {
-        enabled: true,
+    // Nothing saved: Codex on and detected, Claude Code off, integrations on, diagnostics off.
+    let detected = |enabled| ProviderProgram {
+        enabled,
         executable_path: None,
     };
-    app.save_claude_code_settings(claude.clone()).unwrap();
+    assert_eq!(
+        app.provider_program(ProviderKind::Codex).unwrap(),
+        detected(true)
+    );
+    assert_eq!(
+        app.provider_program(ProviderKind::ClaudeCode).unwrap(),
+        detected(false)
+    );
+    assert_eq!(app.session_switches().unwrap(), SessionSwitches::default());
+
+    let claude = app
+        .save_provider_program(ProviderKind::ClaudeCode, detected(true))
+        .unwrap();
     configure(
         &app,
         crate::test_support::absolute("/missing/peer-spec-codex"),
     );
-    app.save_agent_switches(AgentSwitches {
-        debug_diagnostics: true,
-    })
-    .unwrap();
-    let codex = CodexSettings {
-        enabled: false,
-        executable_path: Some(crate::test_support::absolute("/missing/peer-spec-codex")),
-        mcp_servers_enabled: false,
-        ..CodexSettings::default()
-    };
-    app.save_codex_settings(codex.clone()).unwrap();
+    app.save_session_switch(SessionSwitch::DebugDiagnostics, true)
+        .unwrap();
+    let switches = app
+        .save_session_switch(SessionSwitch::McpServersEnabled, false)
+        .unwrap();
+    assert_eq!(
+        switches,
+        SessionSwitches {
+            mcp_servers_enabled: false,
+            debug_diagnostics: true,
+            ..SessionSwitches::default()
+        }
+    );
+    let codex = app
+        .save_provider_program(
+            ProviderKind::Codex,
+            ProviderProgram {
+                enabled: false,
+                executable_path: Some(crate::test_support::absolute("/missing/peer-spec-codex")),
+            },
+        )
+        .unwrap();
     let selection = app.agent_configuration().unwrap().unwrap();
     drop(app);
 
     let app = fixture.app();
-    assert_eq!(app.claude_code_settings().unwrap(), claude);
-    assert_eq!(app.codex_settings().unwrap(), codex);
+    assert_eq!(
+        app.provider_program(ProviderKind::ClaudeCode).unwrap(),
+        claude
+    );
+    assert_eq!(app.provider_program(ProviderKind::Codex).unwrap(), codex);
+    assert_eq!(app.session_switches().unwrap(), switches);
     assert_eq!(app.agent_configuration().unwrap(), Some(selection));
-    assert!(app.agent_switches().unwrap().debug_diagnostics);
     assert!(
         !app.agent_configuration()
             .unwrap()
@@ -176,10 +206,18 @@ fn provider_settings_survive_a_restart_and_each_other() {
             .mcp_servers_enabled
     );
 
-    // Back to automatic detection.
-    app.save_codex_settings(CodexSettings::default()).unwrap();
-    assert_eq!(app.codex_settings().unwrap(), CodexSettings::default());
-    assert_eq!(app.claude_code_settings().unwrap(), claude);
+    // Back to automatic detection; the switches and the other provider are kept.
+    app.save_provider_program(ProviderKind::Codex, detected(true))
+        .unwrap();
+    assert_eq!(
+        app.provider_program(ProviderKind::Codex).unwrap(),
+        detected(true)
+    );
+    assert_eq!(
+        app.provider_program(ProviderKind::ClaudeCode).unwrap(),
+        claude
+    );
+    assert_eq!(app.session_switches().unwrap(), switches);
 }
 
 #[test]
@@ -187,16 +225,25 @@ fn a_relative_codex_path_is_refused() {
     let fixture = ProposalFixture::new();
     let app = fixture.app();
     let error = app
-        .save_codex_settings(CodexSettings {
-            executable_path: Some("codex".into()),
-            ..CodexSettings::default()
-        })
+        .save_provider_program(
+            ProviderKind::Codex,
+            ProviderProgram {
+                enabled: true,
+                executable_path: Some("codex".into()),
+            },
+        )
         .unwrap_err();
     assert!(
         matches!(error, WorkbenchError::InvalidInput(_)),
         "{error:?}"
     );
-    assert_eq!(app.codex_settings().unwrap(), CodexSettings::default());
+    assert_eq!(
+        app.provider_program(ProviderKind::Codex).unwrap(),
+        ProviderProgram {
+            enabled: true,
+            executable_path: None,
+        }
+    );
 }
 
 /// SPEC-021 REQ-142.1: the protection read on request follows the provider's protection; a
@@ -254,7 +301,6 @@ fn discovery_reports_codex_sign_in_from_its_app_server() {
                 method: SignInMethod::Subscription {
                     plan: Some("pro".into()),
                 },
-                account: None,
             },
         ),
         (
@@ -262,7 +308,6 @@ fn discovery_reports_codex_sign_in_from_its_app_server() {
             InstallState::Ready,
             SignInState::SignedIn {
                 method: SignInMethod::ApiKey,
-                account: None,
             },
         ),
         (
@@ -277,7 +322,6 @@ fn discovery_reports_codex_sign_in_from_its_app_server() {
                 method: SignInMethod::Other {
                     label: "somethingNew".into(),
                 },
-                account: None,
             },
         ),
     ];
@@ -337,10 +381,13 @@ fn check_provider_reads_one_provider_again() {
         &claude_folder,
         &serde_json::json!({"auth": {"loggedIn": true, "authMethod": "api_key"}}),
     );
-    app.save_claude_code_settings(ClaudeCodeSettings {
-        enabled: true,
-        executable_path: Some(claude.to_string_lossy().into_owned()),
-    })
+    app.save_provider_program(
+        ProviderKind::ClaudeCode,
+        ProviderProgram {
+            enabled: true,
+            executable_path: Some(claude.to_string_lossy().into_owned()),
+        },
+    )
     .unwrap();
     let before = app.discover_agent().unwrap();
     assert_eq!(
@@ -372,7 +419,6 @@ fn check_provider_reads_one_provider_again() {
         claude_status.sign_in,
         SignInState::SignedIn {
             method: SignInMethod::ApiKey,
-            account: None,
         }
     );
     assert_eq!(
@@ -407,10 +453,13 @@ fn check_provider_reads_one_provider_again() {
     );
 
     // A turned-off provider is checked without starting anything.
-    app.save_codex_settings(CodexSettings {
-        enabled: false,
-        ..app.codex_settings().unwrap()
-    })
+    app.save_provider_program(
+        ProviderKind::Codex,
+        ProviderProgram {
+            enabled: false,
+            ..app.provider_program(ProviderKind::Codex).unwrap()
+        },
+    )
     .unwrap();
     let off = app
         .check_provider(ProviderKind::Codex, &Cancellation::new())
@@ -437,12 +486,15 @@ fn refresh_sign_in_keeps_the_discovered_models() {
     let log = folder.join("discovery.jsonl");
     let claude = crate::test_support::fake_provider::install_claude(
         &folder,
-        &serde_json::json!({"auth": {"loggedIn": false}, "discovery_log": log}),
+        &serde_json::json!({"auth": {"loggedIn": false, "authMethod": "none"}, "discovery_log": log}),
     );
-    app.save_claude_code_settings(ClaudeCodeSettings {
-        enabled: true,
-        executable_path: Some(claude.to_string_lossy().into_owned()),
-    })
+    app.save_provider_program(
+        ProviderKind::ClaudeCode,
+        ProviderProgram {
+            enabled: true,
+            executable_path: Some(claude.to_string_lossy().into_owned()),
+        },
+    )
     .unwrap();
     let discoveries = || {
         std::fs::read_to_string(&log)
@@ -615,7 +667,6 @@ fn codex_sign_in_completes_on_codex_notification_and_reads_status_again() {
             method: SignInMethod::Subscription {
                 plan: Some("plus".into())
             },
-            account: None,
         }
     );
     let latest = crate::execution::tests::block_on(app.latest_agent_setup()).unwrap();

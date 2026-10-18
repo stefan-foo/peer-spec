@@ -119,8 +119,10 @@ export async function installFakeProvider(app, finalText, { models = FIXTURE_MOD
   const executable = join(app.runDirectory, `${fileName}.exe`);
   copyFileSync(fake, executable);
   writeFileSync(join(app.runDirectory, `${fileName}.json`), JSON.stringify(providerScript(finalText, { models, workSteps, releaseFile, usage, workspaceSteps })));
-  await invoke(app.window, "save_codex_settings", { settings: { enabled: true, executable_path: executable,
-    mcp_servers_enabled: false, plugins_enabled: false, skills_enabled: false } });
+  await invoke(app.window, "save_provider_program", { provider: "codex", program: { enabled: true, executable_path: executable } });
+  for (const name of ["mcp_servers_enabled", "plugins_enabled", "skills_enabled"]) {
+    await invoke(app.window, "save_session_switch", { switch: name, enabled: false });
+  }
   await invoke(app.window, "configure_agent", { defaults: {
     model: { provider: "codex", model_id: models[0].id }, reasoning_effort: models[0].defaultEffort } });
 }

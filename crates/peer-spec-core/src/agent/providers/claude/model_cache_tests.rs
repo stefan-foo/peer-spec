@@ -117,7 +117,7 @@ fn discovery_is_cached_by_the_discovery_invocation() {
     cache.lock().insert(
         CacheKey {
             program,
-            configuration: "another invocation".into(),
+            configuration: "another invocation",
         },
         ClaudeModels::curated("stale".into()),
     );
@@ -130,13 +130,18 @@ fn discovery_is_cached_by_the_discovery_invocation() {
     telemetry_on.env_remove("DISABLE_TELEMETRY");
     let mut another_argument = invocation::discovery_command(&fixture.executable);
     another_argument.arg("--verbose");
-    let digest = configuration_digest(&invocation);
+    let digest = command_digest(&invocation);
     assert_eq!(
         digest,
-        configuration_digest(&invocation::discovery_command(&fixture.executable))
+        command_digest(&invocation::discovery_command(&fixture.executable))
     );
-    assert_ne!(digest, configuration_digest(&telemetry_on));
-    assert_ne!(digest, configuration_digest(&another_argument));
+    assert_eq!(
+        digest,
+        configuration_digest(),
+        "the executable is not part of it"
+    );
+    assert_ne!(digest, command_digest(&telemetry_on));
+    assert_ne!(digest, command_digest(&another_argument));
 }
 
 /// SCN-408: a failed discovery's fallback is kept with its reason, so turns use what the status

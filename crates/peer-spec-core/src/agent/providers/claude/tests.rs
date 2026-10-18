@@ -5,10 +5,9 @@
 use super::models::TESTED_VERSION;
 use crate::agent::{
     AgentActionIntent, AgentChoice, AgentConfiguration, AgentModel, AgentRun, AgentRunStatus,
-    AgentSteeringStatus, ClaudeCodeSettings, CodexSettings, ContextState, Enforcement,
-    FollowUpHoldReason, FollowUpReceipt, FollowUpRequest, FollowUpState, InstallState, LimitStatus,
-    LimitsRefresh, LimitsSource, LimitsState, ModelRef, ModelSource, ProviderKind, SignInState,
-    UsageGap,
+    AgentSteeringStatus, ClaudeCodeSettings, ContextState, Enforcement, FollowUpHoldReason,
+    FollowUpReceipt, FollowUpRequest, FollowUpState, InstallState, LimitStatus, LimitsRefresh,
+    LimitsSource, LimitsState, ModelRef, ModelSource, ProviderKind, SignInState, UsageGap,
 };
 use crate::preferences::InlineChatDefaults;
 use crate::review::test_support::ProposalFixture;
@@ -63,17 +62,23 @@ impl Claude {
         script["log"] = json!(log);
         script["requests"] = json!(requests);
         let executable = fake_provider::install_claude(&folder, &script);
-        app.save_claude_code_settings(ClaudeCodeSettings {
-            enabled: true,
-            executable_path: Some(executable.to_string_lossy().into_owned()),
-        })
+        app.save_provider_program(
+            crate::agent::ProviderKind::ClaudeCode,
+            crate::agent::ProviderProgram {
+                enabled: true,
+                executable_path: Some(executable.to_string_lossy().into_owned()),
+            },
+        )
         .unwrap();
-        app.save_codex_settings(CodexSettings {
-            executable_path: Some(crate::test_support::absolute(
-                "/missing/peer-spec-claude-tests-codex",
-            )),
-            ..CodexSettings::default()
-        })
+        app.save_provider_program(
+            crate::agent::ProviderKind::Codex,
+            crate::agent::ProviderProgram {
+                enabled: true,
+                executable_path: Some(crate::test_support::absolute(
+                    "/missing/peer-spec-claude-tests-codex",
+                )),
+            },
+        )
         .unwrap();
         app.configure_agent(InlineChatDefaults {
             model: claude_model(),
@@ -559,10 +564,13 @@ fn turned_off_or_too_old_claude_code_starts_nothing() {
 
     claude
         .app
-        .save_claude_code_settings(ClaudeCodeSettings {
-            enabled: false,
-            executable_path: None,
-        })
+        .save_provider_program(
+            crate::agent::ProviderKind::ClaudeCode,
+            crate::agent::ProviderProgram {
+                enabled: false,
+                executable_path: None,
+            },
+        )
         .unwrap();
     assert_eq!(
         claude

@@ -1,24 +1,23 @@
 import { type ReactElement, useState } from "react";
 
 import { Button, InfoButton, InlineNotice } from "../../components";
-import type { ProviderStatus } from "../../generated/bindings";
+import type { ProviderProgram as ProgramSettings, ProviderStatus } from "../../generated/bindings";
 import { chooseProgramFile } from "../../ipc/agentSettings";
 import { describeFailure } from "../../ipc/host";
 import { DetailRow } from "./DetailRow";
 import { GuardedButton } from "./GuardedButton";
 import { PathText } from "./PathText";
-import type { ProviderSettingsValue } from "./providerSettings";
 import { executableInfo } from "./providerState";
 
 /** Props of {@link ProviderProgram}. */
 export interface ProviderProgramProps {
   status: ProviderStatus;
   /** The saved settings; `undefined` while they are read. */
-  settings: ProviderSettingsValue | undefined;
+  settings: ProgramSettings | undefined;
   /** This provider is being checked, so the program is being looked for. */
   checking: boolean;
   /** Saves the settings; rejects when the save fails. */
-  onSave: (next: ProviderSettingsValue) => Promise<void>;
+  onSave: (next: ProgramSettings) => Promise<void>;
   /** Checks this provider again, which is how Find looks for the program. */
   onFind: () => void;
 }
@@ -42,7 +41,7 @@ export function ProviderProgram({
   const [saving, setSaving] = useState(false);
   const [findAsked, setFindAsked] = useState(false);
 
-  const save = async (next: ProviderSettingsValue): Promise<void> => {
+  const save = async (next: ProgramSettings): Promise<void> => {
     setFailure(null);
     setSaving(true);
     try {

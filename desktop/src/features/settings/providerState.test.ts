@@ -10,7 +10,7 @@ const ready: ProviderStatus = {
   executable_path: "C:\\codex.exe",
   version: "0.130.0",
   state: "Ready",
-  sign_in: { SignedIn: { method: { Subscription: { plan: "plus" } }, account: null } },
+  sign_in: { SignedIn: { method: { Subscription: { plan: "plus" } } } },
   sign_in_support: { in_app: true, command: null },
   protection: { Sandboxed: { check: "OnRequest" } },
   model_source: "Program",
@@ -52,20 +52,16 @@ describe("signInLabel", () => {
   it("words each method the way the program reported it", () => {
     expect(signInLabel("codex", ready.sign_in)).toEqual({ text: "ChatGPT plan (Plus)", tone: "plain" });
     const claude = (method: SignInState): string => signInLabel("claude", method).text;
-    expect(claude({ SignedIn: { method: { Subscription: { plan: null } }, account: null } })).toBe(
-      "Claude subscription",
+    expect(claude({ SignedIn: { method: { Subscription: { plan: null } } } })).toBe("Claude subscription");
+    expect(claude({ SignedIn: { method: { CloudProvider: { name: "Amazon Bedrock" } } } })).toBe(
+      "Amazon Bedrock",
     );
-    expect(
-      claude({ SignedIn: { method: { CloudProvider: { name: "Amazon Bedrock" } }, account: null } }),
-    ).toBe("Amazon Bedrock");
-    expect(claude({ SignedIn: { method: { Other: { label: "Corporate SSO" } }, account: null } })).toBe(
-      "Corporate SSO",
-    );
+    expect(claude({ SignedIn: { method: { Other: { label: "Corporate SSO" } } } })).toBe("Corporate SSO");
     expect(claude("NotRequired")).toBe("No sign-in needed");
   });
 
   it("marks an API key as billing and an unread sign-in as unknown, never as signed in", () => {
-    expect(signInLabel("claude", { SignedIn: { method: "ApiKey", account: null } })).toEqual({
+    expect(signInLabel("claude", { SignedIn: { method: "ApiKey" } })).toEqual({
       text: "API key",
       tone: "billing",
     });

@@ -41,7 +41,7 @@ describe("ProviderSignIn", () => {
         status: {
           ...signedOut,
           state: "Ready",
-          sign_in: { SignedIn: { method: { Subscription: { plan: "plus" } }, account: null } },
+          sign_in: { SignedIn: { method: { Subscription: { plan: "plus" } } } },
         },
         actions: calls,
       }),

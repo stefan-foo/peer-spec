@@ -63,10 +63,11 @@ impl AgentConfiguration {
 
 /// The switches every provider spawn applies (turns, refinement, discovery, skill listing),
 /// resolved from Codex's integration switches ([`CodexSettings`]) and the shared diagnostics
-/// switch ([`AgentSwitches`]), or taken from a turn's frozen [`AgentConfiguration`]. Not a
-/// settings or interface shape.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct SessionSwitches {
+/// switch ([`AgentSwitches`]), or taken from a turn's frozen [`AgentConfiguration`]. Settings
+/// shows them and saves one at a time ([`crate::Workbench::save_session_switch`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct SessionSwitches {
     /// Allows configured direct MCP servers in provider sessions.
     pub mcp_servers_enabled: bool,
     /// Allows installed Codex plugins and their bundled capabilities in provider sessions.
@@ -97,8 +98,33 @@ impl Default for SessionSwitches {
     }
 }
 
+/// One of the [`SessionSwitches`], named as its field, so Settings saves a switch without
+/// knowing which section of `settings.toml` holds it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum SessionSwitch {
+    McpServersEnabled,
+    PluginsEnabled,
+    SkillsEnabled,
+    DebugDiagnostics,
+}
+
+/// The part of every provider's section that says whether it runs and which program
+/// (SPEC-021 REQ-139.2), read and saved on its own ([`crate::Workbench::save_provider_program`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct ProviderProgram {
+    /// Whether the provider's models are offered and its processes may start (REQ-063.1).
+    pub enabled: bool,
+    /// An absolute path to the provider's native executable chosen by the person; `None` uses
+    /// detection.
+    pub executable_path: Option<String>,
+}
+
 /// The switches of `settings.toml`'s `[provider]` section that belong to no single provider and
-/// need no default model; saved on their own ([`crate::Workbench::save_agent_switches`]).
+/// need no default model; saved a switch at a time ([`crate::Workbench::save_session_switch`]).
 /// Provider-specific switches live in that provider's section (Codex's in [`CodexSettings`]).
 ///
 /// [`Default`] is the state of a store without settings: diagnostics off.
@@ -305,13 +331,8 @@ pub enum InstallState {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum SignInState {
-    /// The program reports a sign-in with `method`. `account` is a display label the program
-    /// shows the person, never a credential; Peer Spec fills none today (it does not read
-    /// e-mail addresses).
-    SignedIn {
-        method: SignInMethod,
-        account: Option<String>,
-    },
+    /// The program reports a sign-in with `method`; the account itself is never read.
+    SignedIn { method: SignInMethod },
     /// The program reports that it is not signed in.
     NotSignedIn,
     /// The program needs no sign-in for its configured model provider (Codex reporting

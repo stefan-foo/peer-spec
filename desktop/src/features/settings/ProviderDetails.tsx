@@ -1,7 +1,7 @@
 import type { ReactElement } from "react";
 
 import { InfoButton, InlineNotice } from "../../components";
-import type { ProviderStatus } from "../../generated/bindings";
+import type { ProviderProgram as ProgramSettings, ProviderStatus } from "../../generated/bindings";
 import { DetailRow } from "./DetailRow";
 import { GuardedButton } from "./GuardedButton";
 import { ProviderLimits } from "./ProviderLimits";
@@ -10,7 +10,6 @@ import { ProviderProgram } from "./ProviderProgram";
 import { ProviderProtection } from "./ProviderProtection";
 import { ProviderSignIn, type SignInActions } from "./ProviderSignIn";
 import { installStateView, modelSourceView, termsText } from "./providerState";
-import type { ProviderSettingsValue } from "./providerSettings";
 import { Searchable } from "./Searchable";
 import type { CheckOutcome } from "./useProviderChecks";
 import type { SignInFailure } from "./useProviderSignIn";
@@ -19,13 +18,13 @@ import type { SignInFailure } from "./useProviderSignIn";
 export interface ProviderDetailsProps {
   status: ProviderStatus;
   /** The saved program settings; `undefined` while they are read. */
-  settings: ProviderSettingsValue | undefined;
+  settings: ProgramSettings | undefined;
   /** This provider is being checked. */
   checking: boolean;
   /** How the last check ended; `undefined` before one. */
   outcome: CheckOutcome | undefined;
   onCheck: () => void;
-  onSave: (next: ProviderSettingsValue) => Promise<void>;
+  onSave: (next: ProgramSettings) => Promise<void>;
   /** The sign-in buttons' calls for a provider whose program Peer Spec can sign in. */
   signInActions?: SignInActions;
   /** How the last Sign in or Sign out failed; `undefined` when it did not, or was cancelled. */
