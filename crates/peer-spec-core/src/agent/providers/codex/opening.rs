@@ -2,11 +2,12 @@
 //! REQ-054.4, design §5.1).
 //!
 //! The sequence is: discovery with the turn's integration switches (cached), model and effort
-//! validation against the advertised list, the prompt-protocol contract (cached), the enforcement
-//! probe of the session's containment policy with the shipped `peer-spec-probe` (cached, giving
-//! the enforcement matrix), the policy's overrides, the
-//! provider process with its `initialize` handshake, and the integration settings read on that
-//! process. Every phase observes one [`StopCheckpoint`].
+//! validation against the advertised list (a level the model no longer offers becomes its
+//! default first, SPEC-021 REQ-137.2, so this holds without a cached discovery at admission), the
+//! prompt-protocol contract (cached), the enforcement probe of the session's containment policy
+//! with the shipped `peer-spec-probe` (cached, giving the enforcement matrix), the policy's
+//! overrides, the provider process with its `initialize` handshake, and the integration settings
+//! read on that process. Every phase observes one [`StopCheckpoint`].
 //!
 //! Callers keep their differences: a turn then resumes or starts a persistent thread under
 //! continuity (`thread::open_thread`); a refinement starts an ephemeral thread without continuity.
@@ -46,6 +47,8 @@ pub(in crate::agent) struct SessionTarget<'a> {
 /// A provider process that passed every setup check, ready for `thread/start` or
 /// `thread/resume`.
 pub(in crate::agent) struct OpenedSession {
+    /// The configuration the session runs with: the target's, with the level the model offers.
+    pub configuration: AgentConfiguration,
     pub transport: Transport,
     /// The exact `-c` overrides the process was started with (continuity records them).
     pub overrides: Vec<(String, String)>,
@@ -64,17 +67,16 @@ pub(in crate::agent) fn open(
     target: &SessionTarget<'_>,
     stop: &StopCheckpoint,
 ) -> Result<OpenedSession, WorkbenchError> {
-    let configuration = target.configuration;
-    let executable = Path::new(&configuration.executable_path);
+    let executable = Path::new(&target.configuration.executable_path);
     stop.check()?;
     let models = cache.discovery(
-        configuration,
+        target.configuration,
         target.working_directory,
         target.scratch,
         stop,
     )?;
     stop.check()?;
-    choice::validate_selection(configuration, &models)?;
+    let configuration = &choice::with_offered_effort(target.configuration.clone(), &models)?;
     cache.protocol(configuration, target.contract, target.scratch, stop)?;
     stop.check()?;
     let properties = cache.runtime(
@@ -104,6 +106,7 @@ pub(in crate::agent) fn open(
     )?;
     let settings = policy::verify_integrations(&mut transport, target.working_directory)?;
     Ok(OpenedSession {
+        configuration: configuration.clone(),
         transport,
         overrides,
         integration_settings: settings.boundary,

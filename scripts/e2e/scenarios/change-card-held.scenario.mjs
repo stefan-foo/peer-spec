@@ -1,9 +1,6 @@
-// SPEC-020 SCN-397 (held part) and D9: with auto-accept on, a change to a design document is not
-// applied. Its card says why ("Held: design document"), still offers Accept and Reject, and stays open
+// SPEC-020 SCN-397 (held part) and D9: with auto-accept on, a change that deletes a file (design.md) is
+// not applied (a modified design document is, since a74ef66d). Its card says why ("Held: deletes a file"), still offers Accept and Reject, and stays open
 // after a later message, because a card that needs a decision never folds.
-
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 
 import { StepFailure } from "../window.mjs";
 import { fixtureSpecification } from "./agent-edit.mjs";
@@ -11,7 +8,6 @@ import { enableAutoAccept, sendMessage, startDiscussion, transcriptShows, waitFo
 import { installFakeProvider } from "./fake-provider.mjs";
 import {
   addFixtureProject,
-  FIXTURE_SPECIFICATION,
   openFixtureDocument,
   PANEL_THREAD,
   pinDiscussionsPanel,
@@ -21,7 +17,7 @@ import {
 
 export const name = "change-card-held";
 export const description =
-  "with auto-accept on, a change to design.md is held for review: its card says why, offers Accept and Reject, and stays open after a later message";
+  "with auto-accept on, deleting design.md is held for review: its card says why, offers Accept and Reject, and stays open after a later message";
 
 export async function run(app) {
   const { window } = app;
@@ -31,17 +27,16 @@ export async function run(app) {
   await pinDiscussionsPanel(window);
   const specification = await fixtureSpecification(window);
   await enableAutoAccept(window, specification.id);
-  const original = readFileSync(join(app.projectDirectory, ".specs", FIXTURE_SPECIFICATION, "design.md"), "utf8");
-  await installFakeProvider(app, JSON.stringify({ answer: "Added a note to the design.", proposal: { rationale: "Record the retry decision." } }), {
-    workspaceSteps: [{ write: { path: "design.md", contents: `${original}\n## Retries\n\nRetries stop on a hard failure.\n` } }],
+  await installFakeProvider(app, JSON.stringify({ answer: "Removed the design.", proposal: { rationale: "The design is obsolete." } }), {
+    workspaceSteps: [{ delete: "design.md" }],
   });
 
   await startDiscussion(window);
-  await sendMessage(window, "Record the retry decision in the design");
+  await sendMessage(window, "Remove the design document");
   const [held] = await waitForCards(window, 1, (cards) => cards[0].header.includes("Held"), "the held change card");
-  await transcriptShows(window, "Added a note to the design.");
-  if (!held.header.includes("Held: design document") || held.header.includes("Accepted")) {
-    throw new StepFailure(`The card reads ${JSON.stringify(held.header)}; expected "Held: design document" and not Accepted.`);
+  await transcriptShows(window, "Removed the design.");
+  if (!held.header.includes("Held: deletes a file") || held.header.includes("Accepted")) {
+    throw new StepFailure(`The card reads ${JSON.stringify(held.header)}; expected "Held: deletes a file" and not Accepted.`);
   }
   for (const label of ["Accept", "Reject"]) {
     if (!held.buttons.includes(label)) throw new StepFailure(`The held card offers ${JSON.stringify(held.buttons)}; expected ${label}.`);

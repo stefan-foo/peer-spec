@@ -5,6 +5,8 @@ import { randomUUID } from "node:crypto";
 import { copyFileSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { StepFailure } from "../window.mjs";
+
 /** Calls a host command in the window, as the interface does. */
 export const invoke = (window, command, args = {}) => window.evaluate(
   // A command's error is a plain value; rethrown as an Error so the failure names it.
@@ -21,7 +23,7 @@ export async function ask(window, specificationId, body) {
   const id = randomUUID();
   return invoke(window, "submit_and_act", { request: { draft_id: draft.id, draft_revision: draft.revision,
     submission_id: id, content_digest: id, to: { kind: "own_agent" }, answer_only: true,
-    choice: { model: { provider: "Codex", model_id: "fixture" }, reasoning_effort: "high", integrations: null },
+    choice: { model: { provider: "codex", model_id: "fixture" }, reasoning_effort: "high", integrations: null },
     refinement_id: null } });
 }
 
@@ -119,7 +121,25 @@ export async function installFakeProvider(app, finalText, { models = FIXTURE_MOD
   const executable = join(app.runDirectory, `${fileName}.exe`);
   copyFileSync(fake, executable);
   writeFileSync(join(app.runDirectory, `${fileName}.json`), JSON.stringify(providerScript(finalText, { models, workSteps, releaseFile, usage, workspaceSteps })));
-  await invoke(app.window, "configure_agent", { configuration: { executable_path: executable,
-    model: { provider: "Codex", model_id: models[0].id }, reasoning_effort: models[0].defaultEffort, mcp_servers_enabled: false,
-    plugins_enabled: false, skills_enabled: false, debug_diagnostics: false } });
+  await invoke(app.window, "save_provider_program", { provider: "codex", program: { enabled: true, executable_path: executable } });
+  for (const name of ["mcp_servers_enabled", "plugins_enabled", "skills_enabled"]) {
+    await invoke(app.window, "save_session_switch", { switch: name, enabled: false });
+  }
+  await invoke(app.window, "configure_agent", { defaults: {
+    model: { provider: "codex", model_id: models[0].id }, reasoning_effort: models[0].defaultEffort } });
+}
+
+/**
+ * Copies the repository's `fake-claude` into the run directory as `claude.exe`, writes its script
+ * (`claude.json`: `{ auth }` is the answer to `claude auth status`, `wait_for_interrupt` holds a
+ * turn) and saves it as the app's Claude Code, `enabled` or off. Returns the executable's path.
+ */
+export async function installFakeClaude(app, script, { enabled = true } = {}) {
+  const fake = join(process.env.LOCALAPPDATA, "peerspec-target", "debug", "fake-claude.exe");
+  if (!existsSync(fake)) throw new StepFailure("Build the repository's fake-claude binary first.");
+  const executable = join(app.runDirectory, "claude.exe");
+  copyFileSync(fake, executable);
+  writeFileSync(join(app.runDirectory, "claude.json"), JSON.stringify(script));
+  await invoke(app.window, "save_provider_program", { provider: "claude", program: { enabled, executable_path: executable } });
+  return executable;
 }

@@ -9,6 +9,14 @@ import { MenuButton } from "../../components";
 
 vi.mock("./GeneralSettings", () => ({ GeneralSettings: () => h(SettingsMenu) }));
 vi.mock("./AgentPage", () => ({ AgentPage: () => null }));
+vi.mock("./ModelsPage", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./ModelsPage")>()),
+  ModelsPage: () => null,
+}));
+vi.mock("./ProvidersPage", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./ProvidersPage")>()),
+  ProvidersPage: () => null,
+}));
 vi.mock("./PromptsSettings", () => ({ PromptsSettings: () => h(DraftPage) }));
 vi.mock("./StorageSettings", () => ({ StorageSettings: () => null }));
 vi.mock("./AboutSettings", () => ({ AboutSettings: () => null }));
@@ -76,7 +84,70 @@ function Harness() {
   );
 }
 
+const sectionTitles = (): (string | null)[] =>
+  [...document.querySelectorAll('[role="option"]')].map((entry) => entry.textContent);
+
 describe("full-window Settings", () => {
+  it("lists General, Providers, Models, Agent with Prompts under it, Storage and diagnostics, About", () => {
+    const view = mount(h(Harness));
+    click(query(view.container, "button"));
+    expect(sectionTitles()).toEqual([
+      "General",
+      "Providers",
+      "Models",
+      "Agent",
+      "Prompts",
+      "Storage and diagnostics",
+      "About",
+    ]);
+    expect(query(document.body, ".settings-nav-row[data-nested]").textContent).toBe("Prompts");
+    view.unmount();
+  });
+
+  it("finds every control where it lives now and no control twice (REQ-133.1)", () => {
+    const view = mount(h(Harness));
+    click(query(view.container, "button"));
+    const search = queryOf(document.body, 'input[aria-label="Search settings"]', HTMLInputElement);
+    const found = (text: string): (string | null)[] => {
+      enterText(search, text);
+      return sectionTitles();
+    };
+    for (const provider of [
+      "MCP servers",
+      "Plugins",
+      "Skills",
+      "Web search",
+      "Protection",
+      "Check protection",
+    ]) {
+      expect(found(provider)).toEqual(["Providers"]);
+    }
+    for (const provider of [
+      "Allow Claude Code to run commands",
+      "Usage limits",
+      "Refresh limits",
+      "Check again",
+      "Sign out",
+      "Program",
+      "Codex",
+      "Claude Code",
+    ]) {
+      expect(found(provider)).toEqual(["Providers"]);
+    }
+    for (const models of ["Default models", "Discussions", "Diagram repair", "Refresh models"]) {
+      expect(found(models)).toEqual(["Models"]);
+    }
+    for (const agent of ["Conflict handling", "Auto-accept agent changes", "Let others talk to my agent"]) {
+      expect(found(agent)).toEqual(["Agent"]);
+    }
+    // The refiner's model is a default model; its instructions are a prompt.
+    expect(found("Prompt refiner")).toEqual(["Models", "Prompts"]);
+    expect(found("Comment prompts")).toEqual(["Prompts"]);
+    expect(found("Debug diagnostics")).toEqual(["Storage and diagnostics"]);
+    expect(found("Safety")).toEqual([]);
+    view.unmount();
+  });
+
   it("keeps the workspace mounted and inert, and restores focus and the draft on Back", () => {
     const view = mount(h(Harness));
     const entry = query(view.container, "button");
@@ -99,9 +170,7 @@ describe("full-window Settings", () => {
     click(query(view.container, "button"));
     const search = queryOf(document.body, 'input[aria-label="Search settings"]', HTMLInputElement);
     enterText(search, "models");
-    expect([...document.querySelectorAll('[role="option"]')].map((entry) => entry.textContent)).toEqual([
-      "Agent",
-    ]);
+    expect(sectionTitles()).toEqual(["Models"]);
     pressKey(search, "Escape");
     expect(search.value).toBe("");
     expect(document.querySelector(".settings-view")).not.toBeNull();

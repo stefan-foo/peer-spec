@@ -9,13 +9,17 @@
 //! settled discovery, or waits for the running one without holding a lane thread, through
 //! [`Workbench::latest_agent_setup`]. Opening a composer therefore never starts a second provider
 //! process, and a window opened later reads the result. Every later discovery (Refresh models)
-//! replaces the latest result. Rendering a view starts nothing; the result also fills the provider
-//! cache, as any discovery does.
+//! replaces the latest result, and a per-provider read (Check again, sign-in) replaces that
+//! provider's facts in it; each change publishes [`ChangeKind::AgentSetupChanged`], so every
+//! window adopts it. Rendering a view starts nothing; the result also fills the provider cache, as
+//! any discovery does.
 //!
-//! Dependency direction: uses the execution lanes; used by the workbench's discovery and close.
+//! Dependency direction: uses the execution lanes and the change feed; used by the workbench's
+//! discovery, provider reads and close.
 use super::AgentSetup;
+use crate::change_feed::ChangeFeed;
 use crate::execution::{self, Lane, recover_lock};
-use crate::{Cancellation, Workbench, WorkbenchError};
+use crate::{Cancellation, ChangeKind, Workbench, WorkbenchError};
 use std::future::Future;
 use std::sync::{Arc, Condvar, Mutex};
 use std::task::{Context, Poll, Waker};
@@ -37,7 +41,13 @@ pub(crate) struct LatestDiscovery {
 struct Slot {
     state: State,
     waiters: Vec<Waker>,
+    /// Per-provider changes made while the launch discovery runs, applied to its setup when it
+    /// settles with one, in the order they were made.
+    queued: Vec<SetupChange>,
 }
+
+/// A change of the latest setup that replaces one provider's facts ([`LatestDiscovery::update`]).
+type SetupChange = Box<dyn FnOnce(&mut AgentSetup) + Send>;
 
 #[derive(Default)]
 enum State {
@@ -71,9 +81,35 @@ impl LatestDiscovery {
         Some(cancellation)
     }
 
-    /// Records the setup of a finished discovery as the latest one.
-    pub(super) fn record(&self, setup: &AgentSetup) {
+    /// Records the setup of a finished discovery as the latest one and announces it on `changes`.
+    pub(super) fn record(&self, setup: &AgentSetup, changes: &ChangeFeed) {
         self.settle(Some(setup.clone()), true);
+        changes.publish(ChangeKind::AgentSetupChanged {});
+    }
+
+    /// Changes the latest setup with `change` (Check again and sign-in replace one provider's
+    /// facts) and announces it on `changes`. While the launch discovery runs, the change waits and
+    /// applies to its setup when it settles, which may have read the provider before the change.
+    /// Returns `false`, changing nothing, when no discovery settled with a setup: a setup of one
+    /// provider alone would hide the others, so the caller discovers every provider instead.
+    pub(super) fn update(
+        &self,
+        change: impl FnOnce(&mut AgentSetup) + Send + 'static,
+        changes: &ChangeFeed,
+    ) -> bool {
+        {
+            let mut slot = recover_lock(&self.slot);
+            match &mut slot.state {
+                State::Running(_) => {
+                    slot.queued.push(Box::new(change));
+                    return true;
+                }
+                State::Settled(Some(setup)) => change(setup),
+                State::NotStarted | State::Settled(None) => return false,
+            }
+        }
+        changes.publish(ChangeKind::AgentSetupChanged {});
+        true
     }
 
     /// Cancels a running launch discovery (shutdown).
@@ -108,6 +144,15 @@ impl LatestDiscovery {
             if !replace && !matches!(slot.state, State::Running(_)) {
                 return;
             }
+            let queued = std::mem::take(&mut slot.queued);
+            // Without a setup the queued changes have nothing to apply to; their callers already
+            // returned the provider's status.
+            let setup = setup.map(|mut setup| {
+                for change in queued {
+                    change(&mut setup);
+                }
+                setup
+            });
             slot.state = State::Settled(setup);
             std::mem::take(&mut slot.waiters)
         };

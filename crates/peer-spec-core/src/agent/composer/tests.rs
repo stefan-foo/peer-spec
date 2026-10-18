@@ -308,11 +308,16 @@ fn provider_reasons_follow_the_native_order() {
             model: "retired-model".into()
         })
     );
+    // SPEC-021 SCN-405: a saved level the model no longer offers becomes the model's default,
+    // which the composer shows and the admission uses.
+    assert_eq!(reason(discovered(), saved("saved-model", "high")), None);
+    let mut facts = facts(OwnAgent, ParallelSessions);
+    facts.preferences.model = saved("saved-model", "high");
     assert_eq!(
-        reason(discovered(), saved("saved-model", "high")),
-        Some(SendUnavailableReason::EffortUnsupported {
-            model: "saved-model".into(),
-            effort: "high".into()
+        compose(&facts).selection,
+        Some(ComposerSelection {
+            model: ModelRef::codex("saved-model"),
+            reasoning_effort: "low".into()
         })
     );
 }
@@ -419,13 +424,14 @@ fn composer_state_reads_the_provider_from_settings_and_the_discovery_cache_only(
         "composer-provider",
         &serde_json::json!({"start": [{"exit": 1}]}),
     );
-    fixture
-        .database()
-        .execute(
-            "UPDATE agent_settings SET configuration=json_set(configuration,'$.executable_path',?1)",
-            [executable.to_str().unwrap()],
-        )
-        .unwrap();
+    app.save_provider_program(
+        crate::agent::ProviderKind::Codex,
+        crate::agent::ProviderProgram {
+            enabled: true,
+            executable_path: Some(executable.to_string_lossy().into_owned()),
+        },
+    )
+    .unwrap();
     let state = app.composer_state(conversation).unwrap();
     assert_eq!(state.send_unavailable, None);
     assert_eq!(
@@ -455,7 +461,7 @@ fn composer_state_reads_the_provider_from_settings_and_the_discovery_cache_only(
 
     set_composer_preferences(
         &fixture,
-        r#"{"to":{"kind":"own_agent"},"model":{"model":{"provider":"Codex","model_id":"retired"},"reasoning_effort":"high"}}"#,
+        r#"{"to":{"kind":"own_agent"},"model":{"model":{"provider":"codex","model_id":"retired"},"reasoning_effort":"high"}}"#,
     );
     assert_eq!(
         app.composer_state(conversation).unwrap().send_unavailable,
@@ -465,14 +471,14 @@ fn composer_state_reads_the_provider_from_settings_and_the_discovery_cache_only(
     );
     set_composer_preferences(
         &fixture,
-        r#"{"to":{"kind":"own_agent"},"model":{"model":{"provider":"Codex","model_id":"other"},"reasoning_effort":"high"}}"#,
+        r#"{"to":{"kind":"own_agent"},"model":{"model":{"provider":"codex","model_id":"other"},"reasoning_effort":"high"}}"#,
     );
+    let state = app.composer_state(conversation).unwrap();
+    assert_eq!(state.send_unavailable, None);
     assert_eq!(
-        app.composer_state(conversation).unwrap().send_unavailable,
-        Some(SendUnavailableReason::EffortUnsupported {
-            model: "other".into(),
-            effort: "high".into()
-        })
+        state.selection.map(|selection| selection.reasoning_effort),
+        Some("low".into()),
+        "a level the model does not offer is replaced by its default"
     );
 
     // A discovery from the specification's working directory, which its admission validates
@@ -501,7 +507,7 @@ fn composer_state_reads_the_provider_from_settings_and_the_discovery_cache_only(
         .unwrap();
     set_composer_preferences(
         &fixture,
-        r#"{"to":{"kind":"own_agent"},"model":{"model":{"provider":"Codex","model_id":"project-only"},"reasoning_effort":"high"}}"#,
+        r#"{"to":{"kind":"own_agent"},"model":{"model":{"provider":"codex","model_id":"project-only"},"reasoning_effort":"high"}}"#,
     );
     assert_eq!(
         app.composer_state(conversation).unwrap().send_unavailable,

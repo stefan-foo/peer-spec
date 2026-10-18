@@ -1,40 +1,81 @@
 import type {
-  AgentConfiguration,
-  AgentSwitches,
   AgentTalkPolicy,
   AgentTalkSettings,
   ClaudeCodeCommands,
-  ClaudeCodeSettings,
   ModelDefault,
   ModelPickerState,
   ModelRef,
-  CodexSettings,
   ContainmentStatusView,
+  DefaultModels,
   InlineChatDefaults,
+  ProviderKind,
+  ProviderProgram,
+  ProviderStatus,
+  SessionSwitch,
+  SessionSwitches,
 } from "../generated/bindings";
-import { agentConfiguration } from "./composer";
 import { call } from "./host";
 
 /**
- * `configure_agent`: validates the provider selection against the models its provider advertises
- * (a real discovery, never a turn) and saves it. `agent_configuration` and `discover_agent` are in
+ * `configure_agent`: validates the default model and reasoning effort against the models its
+ * provider advertises (a real discovery with the saved executable and switches, never a turn) and
+ * saves them; every other setting is kept. `agent_configuration` and `discover_agent` are in
  * `composer.ts`, shared with the composers.
  */
-export function configureAgent(configuration: AgentConfiguration): Promise<null> {
-  return call("configure_agent", { configuration });
-}
-
-/** `agent_switches`: the saved provider switches, which exist without a default model. */
-export function agentSwitches(): Promise<AgentSwitches> {
-  return call("agent_switches");
+export function configureAgent(defaults: InlineChatDefaults): Promise<null> {
+  return call("configure_agent", { defaults });
 }
 
 /**
- * `save_agent_switches`: saves the provider switches. It needs no default model and starts no
- * discovery; the saved model selection is kept.
+ * `check_provider` (Check again): reads one provider's program, version, sign-in and models again
+ * and returns its status; the other providers' facts are kept. Starts nothing for a provider that
+ * is off. Cancellable under `operationId`.
  */
-export function saveAgentSwitches(switches: AgentSwitches): Promise<null> {
-  return call("save_agent_switches", { switches });
+export function checkProvider(provider: ProviderKind, operationId: string): Promise<ProviderStatus> {
+  return call("check_provider", { provider, operation_id: operationId });
+}
+
+/**
+ * `refresh_sign_in`: what a window's return to the foreground reads again (SPEC-021 REQ-135.3): one
+ * provider's program, version and sign-in, keeping the models it already listed. Cancellable under
+ * `operationId`.
+ */
+export function refreshSignIn(provider: ProviderKind, operationId: string): Promise<ProviderStatus> {
+  return call("refresh_sign_in", { provider, operation_id: operationId });
+}
+
+/**
+ * `sign_in_provider` (Sign in, SPEC-021 REQ-135.2): the host opens the provider's own sign-in page
+ * in the browser and this resolves when the provider reports the sign-in finished, with its status
+ * read again. Only for a provider whose `sign_in_support.in_app` is true. Rejects with `Cancelled`
+ * after a cancel of `operationId`; rejects when the provider's login timeout passes.
+ */
+export function signInProvider(provider: ProviderKind, operationId: string): Promise<ProviderStatus> {
+  return call("sign_in_provider", { provider, operation_id: operationId });
+}
+
+/**
+ * `sign_out_provider` (Sign out): the provider's own program removes its stored sign-in; resolves
+ * with its status read again. Cancellable under `operationId`.
+ */
+export function signOutProvider(provider: ProviderKind, operationId: string): Promise<ProviderStatus> {
+  return call("sign_out_provider", { provider, operation_id: operationId });
+}
+
+/**
+ * `session_switches`: the switches newly started provider processes apply (Codex's integrations
+ * and the shared diagnostics switch), which exist without a default model. Reads a file only.
+ */
+export function sessionSwitches(): Promise<SessionSwitches> {
+  return call("session_switches");
+}
+
+/**
+ * `save_session_switch`: saves one switch, keeping every other setting, and resolves with the
+ * switches as saved. It needs no default model and starts no discovery.
+ */
+export function saveSessionSwitch(name: SessionSwitch, enabled: boolean): Promise<SessionSwitches> {
+  return call("save_session_switch", { switch: name, enabled });
 }
 
 /** `model_picker_state`: filtered choices and table toggle eligibility, owned by the core. */
@@ -48,22 +89,40 @@ export function toggleModelVisibility(model: ModelRef, effort: string | null, sh
 }
 
 /**
- * `containment_status`: the protection new agent contexts get, with what Codex reports about its
- * sandbox and integrations. It starts only Codex's metadata read (never a turn or the enforcement
- * probe), so the caller asks for it on a person's action. Cancellable under `operationId`.
+ * `set_provider_models_shown`: shows or hides every listed model of `provider` in one write. The
+ * core refuses hiding the last shown models (`can_hide_all`) and repairs defaults that become hidden.
  */
-export function containmentStatus(operationId: string): Promise<ContainmentStatusView> {
-  return call("containment_status", { operation_id: operationId });
+export function setProviderModelsShown(provider: ProviderKind, shown: boolean): Promise<null> {
+  return call("set_provider_models_shown", { provider, shown });
 }
 
-/** `claude_code_settings`: Claude Code's saved section (turned on, optional path). Reads a file only. */
-export function claudeCodeSettings(): Promise<ClaudeCodeSettings> {
-  return call("claude_code_settings");
+/**
+ * `containment_status`: the protection new agent contexts of `provider` get, with what the provider
+ * reports about its sandbox and integrations; only for a provider whose protection is checked on
+ * request (`OnRequest`). It starts only the provider's metadata read (never a turn or the
+ * enforcement probe), so the caller asks for it on a person's action. Cancellable under `operationId`.
+ */
+export function containmentStatus(
+  provider: ProviderKind,
+  operationId: string,
+): Promise<ContainmentStatusView> {
+  return call("containment_status", { provider, operation_id: operationId });
 }
 
-/** `save_claude_code_settings`: saves Claude Code's section; the Codex selection and switches are kept. */
-export function saveClaudeCodeSettings(settings: ClaudeCodeSettings): Promise<null> {
-  return call("save_claude_code_settings", { settings });
+/** `provider_program`: whether `provider` is turned on and its chosen program. Reads a file only. */
+export function providerProgram(provider: ProviderKind): Promise<ProviderProgram> {
+  return call("provider_program", { provider });
+}
+
+/**
+ * `save_provider_program`: saves whether `provider` is on and its program, keeping every other
+ * setting; resolves with what was saved.
+ */
+export function saveProviderProgram(
+  provider: ProviderKind,
+  program: ProviderProgram,
+): Promise<ProviderProgram> {
+  return call("save_provider_program", { provider, program });
 }
 
 /**
@@ -79,16 +138,6 @@ export function saveClaudeCodeCommands(enabled: boolean): Promise<null> {
   return call("save_claude_code_commands", { enabled });
 }
 
-/** `codex_settings`: Codex's saved settings (turned on, optional path). Reads a file only. */
-export function codexSettings(): Promise<CodexSettings> {
-  return call("codex_settings");
-}
-
-/** `save_codex_settings`: saves Codex's settings; the model selection, switches and Claude Code are kept. */
-export function saveCodexSettings(settings: CodexSettings): Promise<null> {
-  return call("save_codex_settings", { settings });
-}
-
 /**
  * `choose_program_file`: the native file dialog for a provider's executable (named by `title`);
  * the chosen absolute path, or `null` when cancelled.
@@ -97,61 +146,17 @@ export function chooseProgramFile(title?: string): Promise<string | null> {
   return call("choose_program_file", { title: title ?? null });
 }
 
-/** The tail of the queued {@link updateAgentConfiguration} and {@link updateAgentSwitches} calls. */
-let configurationUpdates: Promise<unknown> = Promise.resolve();
-
-/** Runs `task` after every update queued before it; its own failure goes to its caller only. */
-function serialized<T>(task: () => Promise<T>): Promise<T> {
-  const update = configurationUpdates.then(task);
-  // The queue only orders the updates; each caller still receives its own failure.
-  configurationUpdates = update.catch(() => undefined);
-  return update;
-}
-
 /**
- * Changes part of the saved provider selection: reads it (`null` when none is saved) with the
- * saved switches, applies `change` and saves the result with {@link configureAgent}, because the
- * core replaces the whole selection (including the switches). Updates run one at a time, so two
- * settings changed in quick succession cannot both read the same selection and the later save undo
- * the earlier one. Resolves with the saved selection.
+ * `default_models`: the Discussions, prompt refiner and diagram repair choices, each with the
+ * reasoning level its model offers in the latest discovery (SPEC-021 REQ-137.2). Starts no provider.
  */
-export function updateAgentConfiguration(
-  change: (saved: AgentConfiguration | null, switches: AgentSwitches) => AgentConfiguration,
-): Promise<AgentConfiguration> {
-  return serialized(async () => {
-    const [saved, switches] = await Promise.all([agentConfiguration(), agentSwitches()]);
-    const next = change(saved, switches);
-    await configureAgent(next);
-    return next;
-  });
-}
-
-/**
- * Changes the saved provider switches: reads them, applies `change` and saves them with
- * {@link saveAgentSwitches}, in the same queue as {@link updateAgentConfiguration}, so a switch
- * and a model saved together never undo each other. Resolves with the saved switches.
- */
-export function updateAgentSwitches(change: (saved: AgentSwitches) => AgentSwitches): Promise<AgentSwitches> {
-  return serialized(async () => {
-    const next = change(await agentSwitches());
-    await saveAgentSwitches(next);
-    return next;
-  });
-}
-
-/** `inline_chat_defaults`: the effective app Discussions default; `null` requires setup. */
-export function inlineChatDefaults(): Promise<InlineChatDefaults | null> {
-  return call("inline_chat_defaults");
+export function defaultModels(): Promise<DefaultModels> {
+  return call("default_models");
 }
 
 /** `save_inline_chat_defaults`: saves the default model and effort of new discussions. */
 export function saveInlineChatDefaults(defaults: InlineChatDefaults): Promise<null> {
   return call("save_inline_chat_defaults", { defaults });
-}
-
-/** `diagram_repair_defaults`: the inherit/explicit preference of diagram repair. */
-export function diagramRepairDefaults(): Promise<ModelDefault> {
-  return call("diagram_repair_defaults");
 }
 
 /** `save_diagram_repair_defaults`: saves the model and effort of diagram repair. */

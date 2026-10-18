@@ -1,4 +1,4 @@
-// Settings > Agent: one section per provider. Turning Claude Code on is saved (and survives
+// Settings > Providers: one row per provider. Turning Claude Code on is saved (and survives
 // closing Settings and a restart), turning Codex off is saved too, and the toolbar's icon toggles
 // and the composer's buttons are drawn.
 
@@ -19,10 +19,10 @@ const SWITCH = (label) => `button[role=switch][aria-label=${JSON.stringify(label
 const checked = (window, label) =>
   window.evaluate(`document.querySelector(${JSON.stringify(SWITCH(label))})?.getAttribute("aria-checked") ?? null`);
 
-async function openAgentSettings(window) {
+async function openProviderSettings(window) {
   await window.press(",", { ctrl: true });
   await window.waitForSelector(".settings-view");
-  await window.clickByName("Agent", { role: "option" });
+  await window.clickByName("Providers", { role: "option" });
   await window.waitForSelector(SWITCH("Use Claude Code"));
   // The switch is disabled until the saved settings are read.
   await window.waitUntil("the provider settings to be read", () =>
@@ -43,10 +43,12 @@ async function expectChecked(window, label, expected) {
 export async function run(app) {
   await addFixtureProject(app);
   let { window } = app;
-  await openAgentSettings(window);
+  await openProviderSettings(window);
   // Both providers are listed the same way.
-  for (const provider of ["Codex", "Claude Code"]) {
-    await window.waitForSelector(`section.agent-provider[aria-label=${JSON.stringify(provider)}]`);
+  for (const [index, provider] of ["Codex", "Claude Code"].entries()) {
+    await window.waitUntil(`the ${provider} row`, () =>
+      window.evaluate(`document.querySelector(".provider-layout [role=option]:nth-child(${String(index + 1)})")?.textContent.startsWith(${JSON.stringify(provider)}) === true`),
+    );
   }
   await expectChecked(window, "Use Claude Code", false);
   await window.screenshot("01-providers-claude-off");
@@ -59,7 +61,7 @@ export async function run(app) {
   { timeout: 60_000 });
   await window.screenshot("02-claude-on");
   await closeSettings(window);
-  await openAgentSettings(window);
+  await openProviderSettings(window);
   await expectChecked(window, "Use Claude Code", true);
 
   // Codex is optional too.
@@ -71,11 +73,15 @@ export async function run(app) {
   await window.screenshot("03-codex-off");
   await closeSettings(window);
 
-  // Both choices survive a restart.
+  // Both choices survive a restart. Opening Providers starts a sign-in read; quitting while it runs
+  // asks the person to confirm ("background operation will be cancelled"), so wait until it settled.
+  await window.waitUntil("no background operation to run", async () =>
+    (await window.evaluate(`window.__TAURI_INTERNALS__.invoke("prepare_shutdown", {})`)).idle === true,
+  );
   await app.restart();
   ({ window } = app);
   await window.waitForName(FIXTURE_PROJECT_NAME, { role: "treeitem", timeout: 30_000 });
-  await openAgentSettings(window);
+  await openProviderSettings(window);
   await expectChecked(window, "Use Claude Code", true);
   await expectChecked(window, "Use Codex", false);
   await closeSettings(window);

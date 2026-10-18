@@ -6,7 +6,7 @@ export const name = "settings";
 export const description = "open Settings with Ctrl+, and capture each section";
 
 /** The section titles of Settings, in order (`SettingsView.tsx`). */
-const PAGES = ["General", "Agent", "Prompts", "Storage and diagnostics", "About"];
+const PAGES = ["General", "Providers", "Models", "Agent", "Prompts", "Storage and diagnostics", "About"];
 
 /** The outline style of the navigation list: `none` or `solid`. */
 const navigationRing = `getComputedStyle(document.querySelector(".settings-nav .ps-list")).outlineStyle`;
@@ -30,8 +30,10 @@ async function checkNavigation(window) {
   if ((await window.evaluate(navigationRing)) !== "solid") throw new StepFailure("The keyboard focus ring is missing on the navigation.");
 }
 
-/** SPEC-016: "Allow Claude Code to run commands" is on by default, unsandboxed on Windows, and saves at once. */
+/** SPEC-016, SPEC-021 D2: "Allow Claude Code to run commands" is in Claude Code's details, on by default, unsandboxed on Windows, and saves at once. */
 async function checkCommandsSwitch(window) {
+  await window.waitForSelector(".settings-view .provider-layout [role=option]:nth-child(2)");
+  await window.click(".settings-view .provider-layout [role=option]:nth-child(2)");
   const switchSelector = '[role="switch"][aria-label="Allow Claude Code to run commands"]';
   const checked = () => window.evaluate(`document.querySelector(${JSON.stringify(switchSelector)})?.getAttribute("aria-checked")`);
   await window.waitUntil("the commands switch to be on by default", async () => (await checked()) === "true");
@@ -46,6 +48,8 @@ async function checkCommandsSwitch(window) {
   await window.screenshot("02b-agent-commands");
   await window.click(switchSelector);
   await window.waitUntil("the commands switch to be off", async () => (await checked()) === "false");
+  // The switch is disabled while its write runs; a click in that time is lost.
+  await window.waitUntil("the write to finish", () => window.evaluate(`!document.querySelector(${JSON.stringify(switchSelector)}).disabled`));
   await window.click(switchSelector);
   await window.waitUntil("the commands switch to be on again", async () => (await checked()) === "true");
 }
@@ -61,7 +65,7 @@ export async function run(app) {
     await window.waitUntil(`the Settings header to read ${JSON.stringify(page)}`, () =>
       window.evaluate(`document.querySelector(".settings-header h2")?.textContent === ${JSON.stringify(page)}`),
     );
-    if (page === "Agent") {
+    if (page === "Models") {
       await window.waitUntil("auxiliary default models to follow Discussions", () =>
         window.evaluate(`["Prompt refiner", "Diagram repair"].every((label) => {
           const model = document.querySelector('select[aria-label="' + label + ' model"]');
@@ -70,7 +74,7 @@ export async function run(app) {
         })`),
       );
     }
-    if (page === "Agent") await checkCommandsSwitch(window);
+    if (page === "Providers") await checkCommandsSwitch(window);
     const slug = page.toLowerCase().replaceAll(" ", "-");
     await window.screenshot(`${String(index + 1).padStart(2, "0")}-${slug}`);
   }

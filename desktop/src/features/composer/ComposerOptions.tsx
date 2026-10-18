@@ -1,8 +1,9 @@
 import { type ReactElement, useCallback, useLayoutEffect, useRef, useState } from "react";
 
-import { Icon, type MenuAction, MenuPopup, SegmentedControl } from "../../components";
+import { Icon, type MenuAction, type MenuItemAction, MenuPopup, SegmentedControl } from "../../components";
 import type { AgentModel } from "../../generated/bindings";
-import { agentModelKey, modelKey, reasoningLabel } from "../settings/agentChoice";
+import { agentModelKey, levelForChosenModel, modelKey, reasoningLabel } from "../settings/agentChoice";
+import { providerNames } from "../settings/providerState";
 import { useAgentModels } from "./AgentModels";
 import type { ComposerSession } from "./composerSession";
 import { useComposerSnapshot } from "./ComposerSessions";
@@ -10,9 +11,12 @@ import { useComposerSnapshot } from "./ComposerSessions";
 /**
  * The model and reasoning effort of this message as a text chip, and the menu behind it
  * (`conversations-review.md` §6.2, SPEC-015 prototype `.mmenu`). The one menu lists, under a "Model"
- * header, the models the provider advertises (hidden models and levels of Settings > Agent > Models
- * are not offered), then under "Reasoning" the chosen model's levels as an inline segmented control,
- * then Refresh models and Refine prompt; it carries no footnote. Choosing saves the
+ * header, the models the provider advertises (hidden models and levels of Settings > Models
+ * are not offered; the models of two or more providers sit under a heading each), then under
+ * "Reasoning" the chosen model's levels as an inline segmented control, then Refresh models and
+ * Refine prompt; it carries no footnote. The menu keeps its width and height while the choice
+ * changes: Reasoning is there for every model (a lone level is shown selected and quiet) and
+ * invisible copies of every level set reserve the room of the largest (SPEC-021 D5). Choosing saves the
  * discussion's own selection and leaves the Settings defaults alone. The launch discovers the
  * models (SPEC-014 D12); until a discovery settled with models the menu offers to load them.
  * Discovery never happens because a composer rendered. A composer without agent controls (a
@@ -46,22 +50,24 @@ export function ComposerOptions({
     }
   }, [open]);
 
-  if (!agentControls) return <></>;
-
   const modelsBusy =
     models.discovering ||
     snapshot.posting ||
     snapshot.activeRunId !== null ||
     snapshot.pendingAction?.admitting === true;
-  const explicit = snapshot.model;
+  // The core's answer describes the choices shown now, with the level the model offers in place of
+  // a saved one it does not (REQ-137.2); while a changed choice is read, the choice itself is shown.
   const selection = snapshot.state?.selection ?? null;
+  const explicit = snapshot.model;
   // Models of every provider share the picker, so a model is its provider and identifier.
-  const current = explicit?.model ?? selection?.model ?? models.configuration?.model ?? null;
+  const current = selection?.model ?? explicit?.model ?? models.configuration?.model ?? null;
   const modelValue = current === null ? "" : modelKey(current);
   const effort =
-    explicit?.reasoning_effort ?? selection?.reasoning_effort ?? models.configuration?.reasoning_effort ?? "";
+    selection?.reasoning_effort ?? explicit?.reasoning_effort ?? models.configuration?.reasoning_effort ?? "";
   const available = models.pickable?.models ?? null;
   const selected: AgentModel | undefined = available?.find((model) => agentModelKey(model) === modelValue);
+  if (!agentControls) return <></>;
+
   const name =
     selected?.display_name ??
     (current === null || current.model_id === "" ? "Choose model" : current.model_id);
@@ -106,34 +112,50 @@ export function ComposerOptions({
     });
   } else {
     // A sole shown model is not a choice: its name is the chip, and the menu starts at Reasoning.
-    if (!onlyModel) actions.push({ kind: "header", label: "Model" });
-    for (const model of onlyModel ? [] : available) {
-      actions.push({
-        id: `model:${agentModelKey(model)}`,
-        label: model.display_name,
-        checked: agentModelKey(model) === modelValue,
-        keepOpen: true,
-        disabled: modelsBusy,
-        onSelect: () => {
-          choose(model, model.reasoning_efforts.includes(effort) ? effort : model.default_reasoning_effort);
-        },
+    // Models of two or more providers sit under a heading each, in the order the core reports them.
+    const providers = [...new Set(available.map((model) => model.provider))];
+    const modelAction = (model: AgentModel): MenuItemAction => ({
+      id: `model:${agentModelKey(model)}`,
+      label: model.display_name,
+      checked: agentModelKey(model) === modelValue,
+      keepOpen: true,
+      disabled: modelsBusy,
+      onSelect: () => {
+        choose(model, levelForChosenModel(model, effort));
+      },
+    });
+    if (onlyModel) {
+      // The chip names it; the menu lists no models.
+    } else if (providers.length > 1) {
+      providers.forEach((provider, index) => {
+        actions.push({
+          kind: "group",
+          id: `provider:${provider}`,
+          label: providerNames[provider],
+          separated: index > 0,
+          items: available.filter((model) => model.provider === provider).map(modelAction),
+        });
       });
+    } else {
+      actions.push({ kind: "header", label: "Model" }, ...available.map(modelAction));
     }
     if (selected !== undefined) {
       const levels = selected.reasoning_efforts;
-      if (levels.length > 1 || !levels.includes(effort)) {
-        actions.push(
-          { id: "reasoning-header", kind: "header", label: "Reasoning", separated: !onlyModel },
-          {
-            id: "reasoning-control",
-            kind: "control",
-            label: "Reasoning",
-            content: (
+      actions.push(
+        { id: "reasoning-header", kind: "header", label: "Reasoning", separated: !onlyModel },
+        {
+          id: "reasoning-control",
+          kind: "control",
+          label: "Reasoning",
+          content: (
+            <div className="ps-menu-reserve">
               <SegmentedControl
                 label="Reasoning"
                 segments={levels.map((level) => ({ value: level, label: reasoningLabel(level) }))}
                 value={effort}
                 disabled={modelsBusy}
+                // A lone level is shown selected, not offered as a choice.
+                readOnly={levels.length === 1}
                 onChange={(level) => {
                   choose(selected, level);
                   // Restore focus after the segmented control finishes its arrow-key handling.
@@ -141,10 +163,11 @@ export function ComposerOptions({
                   close();
                 }}
               />
-            ),
-          },
-        );
-      }
+              <LevelSetReservations models={available} />
+            </div>
+          ),
+        },
+      );
     }
     actions.push({
       label: "Refresh models",
@@ -174,7 +197,7 @@ export function ComposerOptions({
         <span
           className="composer-chip"
           data-choice="none"
-          title="Only this model and reasoning level are shown (Settings › Agent › Models)"
+          title="Only this model and reasoning level are shown (Settings › Models)"
         >
           {chipLabel}
         </span>
@@ -219,5 +242,27 @@ export function ComposerOptions({
         />
       )}
     </span>
+  );
+}
+
+/**
+ * Invisible copies of every distinct level set among `models`, sharing the grid cell of the real
+ * control so the menu keeps the width and height of the largest set whichever model is selected
+ * (the browser lays each copy out with the menu's own wrapping).
+ */
+function LevelSetReservations({ models }: { models: readonly AgentModel[] }): ReactElement {
+  const sets = new Map(models.map((model) => [model.reasoning_efforts.join(","), model.reasoning_efforts]));
+  return (
+    <>
+      {[...sets].map(([key, levels]) => (
+        <div key={key} className="ps-segmented" aria-hidden="true">
+          {levels.map((level) => (
+            <span key={level} className="ps-segment">
+              {reasoningLabel(level)}
+            </span>
+          ))}
+        </div>
+      ))}
+    </>
   );
 }

@@ -9,7 +9,7 @@ export function job(id: string, overrides: Partial<EditingJob> = {}): EditingJob
     captured_message_version: 1,
     context_id: `context-${id}`,
     status: "Queued",
-    requested_model: { provider: "Codex", model_id: "model" },
+    requested_model: { provider: "codex", model_id: "model" },
     requested_reasoning_effort: "high",
     effective_model: null,
     effective_reasoning_effort: null,

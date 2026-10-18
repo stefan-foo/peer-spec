@@ -12,10 +12,8 @@
 //!   version and the OS enforcement fingerprint (the OS release; DR-07). A changed policy
 //!   version, probe or OS release reruns the probe.
 //!
-//! **Executable identity** is the configured path, size, modification time and a SHA-256 digest of
-//! the file's contents. The digest is computed once per file-system identity (device, inode, size,
-//! modification and change time) and memoized, so an unchanged executable is not re-read for each
-//! turn while a replaced one (new inode or change time) is hashed again.
+//! **Executable identity** is the program identity of `providers::program_identity`: path, size,
+//! modification time and a memoized content digest.
 //!
 //! **Configuration digest** covers what changes the provider's advertised capabilities: the
 //! integration switches (MCP servers, plugins, skills; F-03), the skill read roots granted to
@@ -38,14 +36,13 @@
 //! run the same check, and either result is kept.
 use super::{executable::verify_binary, policy, prompt_protocol};
 use crate::WorkbenchError;
+use crate::agent::providers::program_identity::{ProgramDigests, ProgramIdentity};
 use crate::agent::{
     AgentConfiguration, AgentModel,
     policy::{ContainmentPolicy, PropertyRecord},
     stop::StopCheckpoint,
-    unavailable,
 };
 use crate::platform;
-use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -60,20 +57,20 @@ const CONFIGURATION_LIMIT: u64 = 4 * 1024 * 1024;
 #[derive(Default)]
 pub(crate) struct ProviderCache {
     state: Mutex<CacheState>,
+    digests: ProgramDigests,
 }
 
 #[derive(Default)]
 struct CacheState {
-    contents: HashMap<FileStat, String>,
     discoveries: HashMap<DiscoveryKey, Vec<AgentModel>>,
-    protocols: HashSet<(ExecutableIdentity, ProtocolContract)>,
+    protocols: HashSet<(ProgramIdentity, ProtocolContract)>,
     probes: HashMap<ProbeKey, Vec<PropertyRecord>>,
 }
 
 /// What a passed enforcement probe depends on (DR-07).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct ProbeKey {
-    executable: ExecutableIdentity,
+    executable: ProgramIdentity,
     configuration: String,
     policy_version: i64,
     /// The digest of the policy's resolved rules (the credential catalog's denied reads).
@@ -94,32 +91,12 @@ pub(in crate::agent) enum ProtocolContract {
     Compaction,
 }
 
-/// The executable a cached result belongs to.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-struct ExecutableIdentity {
-    path: PathBuf,
-    size: u64,
-    modified_ns: i128,
-    content: String,
-}
-
 /// One cached discovery: the executable, the configuration digest and where the discovery ran.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct DiscoveryKey {
-    executable: ExecutableIdentity,
+    executable: ProgramIdentity,
     configuration: String,
     cwd: PathBuf,
-}
-
-/// File-system identity used to memoize the content digest.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-struct FileStat {
-    path: PathBuf,
-    device: u64,
-    inode: u128,
-    size: u64,
-    modified_ns: i128,
-    changed_ns: i128,
 }
 
 impl ProviderCache {
@@ -194,16 +171,10 @@ impl ProviderCache {
     fn cached_identity(
         &self,
         configuration: &AgentConfiguration,
-    ) -> Option<(ExecutableIdentity, String)> {
-        let stat = file_stat(Path::new(&configuration.executable_path)).ok()?;
-        let content = self.lock().contents.get(&stat).cloned()?;
+    ) -> Option<(ProgramIdentity, String)> {
         Some((
-            ExecutableIdentity {
-                path: stat.path,
-                size: stat.size,
-                modified_ns: stat.modified_ns,
-                content,
-            },
+            self.digests
+                .memoized(Path::new(&configuration.executable_path))?,
             configuration_digest(configuration).ok()?,
         ))
     }
@@ -297,71 +268,14 @@ impl ProviderCache {
         Ok(())
     }
 
-    fn executable_identity(&self, path: &Path) -> Result<ExecutableIdentity, WorkbenchError> {
-        let stat = file_stat(path)?;
-        let memoized = self.lock().contents.get(&stat).cloned();
-        let content = match memoized {
-            Some(content) => content,
-            None => {
-                let content = content_digest(path)?;
-                // The file changed while it was read: the digest belongs to neither identity.
-                if file_stat(path)? != stat {
-                    return Err(unavailable(
-                        "The Codex executable changed while it was verified. Try again.",
-                    ));
-                }
-                let mut state = self.lock();
-                if state.contents.len() >= ENTRY_LIMIT {
-                    state.contents.clear();
-                }
-                state.contents.insert(stat.clone(), content.clone());
-                content
-            }
-        };
-        Ok(ExecutableIdentity {
-            path: stat.path,
-            size: stat.size,
-            modified_ns: stat.modified_ns,
-            content,
-        })
+    fn executable_identity(&self, path: &Path) -> Result<ProgramIdentity, WorkbenchError> {
+        self.digests.identity(path, "Codex")
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, CacheState> {
         // Every entry is a completed check result; a panic cannot leave one half-written.
         crate::execution::recover_lock(&self.state)
     }
-}
-
-/// Follows symbolic links: the identity is that of the file the provider process executes.
-fn file_stat(path: &Path) -> Result<FileStat, WorkbenchError> {
-    // Read without opening the file's data, so an execute-only executable is checked too.
-    let stat = platform::path_stat(path)?;
-    Ok(FileStat {
-        path: path.to_owned(),
-        device: stat.index.device,
-        inode: stat.index.file,
-        size: stat.size,
-        modified_ns: stat.modified.as_nanoseconds(),
-        changed_ns: stat.changed.as_nanoseconds(),
-    })
-}
-
-fn content_digest(path: &Path) -> Result<String, WorkbenchError> {
-    let mut file = std::fs::File::open(path)?;
-    let mut hasher = Sha256::new();
-    let mut buffer = vec![0_u8; 1024 * 1024];
-    loop {
-        let read = file.read(&mut buffer)?;
-        if read == 0 {
-            break;
-        }
-        hasher.update(&buffer[..read]);
-    }
-    Ok(hasher
-        .finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect())
 }
 
 /// See the module documentation.

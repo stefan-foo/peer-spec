@@ -6,7 +6,9 @@
 //! with read-only file tools, streaming, session resumption and Stop:
 //!
 //! - `executable`: finding the installation, its version and sign-in state;
-//! - `models`: the curated model allowlist (E9);
+//! - `models`: the curated model list, the fallback of discovery (E9, SPEC-021 REQ-140.2);
+//! - `discovery`: the models and levels of the installed program (`initialize`, SPEC-021 D7);
+//! - `model_cache`: discovered models by program identity (REQ-140.1);
 //! - `invocation`: the versioned command line and environment of a turn (the contract);
 //! - `stream`: decoding the output lines and verifying the session-start report;
 //! - `usage`: the context usage and limit events of the user's runs (SPEC-012 D6);
@@ -19,8 +21,10 @@
 //! Dependency direction: uses the neutral `agent` modules (runs, captures, continuity, output,
 //! policy) and the shared process owner; they reach Claude Code only through `ProviderKind`
 //! dispatch.
+pub(in crate::agent) mod discovery;
 pub(in crate::agent) mod executable;
 pub(in crate::agent) mod invocation;
+pub(in crate::agent) mod model_cache;
 pub(in crate::agent) mod models;
 mod stream;
 pub(in crate::agent) mod turn;

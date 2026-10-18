@@ -12,8 +12,11 @@ const state = vi.hoisted(() => ({
     posting: false,
     activeRunId: null,
     pendingAction: null,
-    model: { model: { provider: "Codex", model_id: "astra" }, reasoning_effort: "low" },
-    state: null,
+    model: { model: { provider: "codex", model_id: "astra" }, reasoning_effort: "low" },
+    // The core's answer for the shown choices; only its selection is read here.
+    state: null as null | {
+      selection: { model: { provider: string; model_id: string }; reasoning_effort: string };
+    },
     refinement: { kind: "idle" },
   },
   models: { discovering: false, pickable: { models: [] as AgentModel[] }, configuration: null },
@@ -22,7 +25,7 @@ vi.mock("./AgentModels", () => ({ useAgentModels: () => state.models }));
 vi.mock("./ComposerSessions", () => ({ useComposerSnapshot: () => state.snapshot }));
 
 const astra: AgentModel = {
-  provider: "Codex",
+  provider: "codex",
   id: "astra",
   display_name: "Astra",
   description: "",
@@ -34,7 +37,8 @@ const setModel = vi.fn();
 const session = { setModel, refine: vi.fn() } as unknown as ComposerSession;
 let view: Mounted | undefined;
 beforeEach(() => {
-  state.snapshot.model = { model: { provider: "Codex", model_id: "astra" }, reasoning_effort: "low" };
+  state.snapshot.model = { model: { provider: "codex", model_id: "astra" }, reasoning_effort: "low" };
+  state.snapshot.state = null;
   state.models.pickable.models = [astra, borealis];
 });
 afterEach(() => {
@@ -106,7 +110,7 @@ describe("composer model control", () => {
     if (high === undefined) throw new Error("High reasoning level is missing");
     click(high);
     expect(setModel).toHaveBeenLastCalledWith({
-      model: { provider: "Codex", model_id: "borealis" },
+      model: { provider: "codex", model_id: "borealis" },
       reasoning_effort: "high",
     });
     expect(document.querySelector('[role="menu"]')).toBeNull();
@@ -121,7 +125,7 @@ describe("composer model control", () => {
     low.focus();
     pressKey(low, "ArrowRight");
     expect(setModel).toHaveBeenCalledWith({
-      model: { provider: "Codex", model_id: "astra" },
+      model: { provider: "codex", model_id: "astra" },
       reasoning_effort: "medium",
     });
     expect(document.querySelector('[role="menu"]')).toBeNull();
@@ -154,19 +158,98 @@ describe("composer model control", () => {
     expect(menu.textContent).toContain("Astra");
   });
 
-  it("can select the sole shown level when the saved level is hidden", () => {
+  it("shows a model's only level as the selected, quiet choice over a saved level it does not offer", () => {
     state.snapshot.model.reasoning_effort = "high";
+    state.snapshot.state = {
+      selection: { model: { provider: "codex", model_id: "astra" }, reasoning_effort: "low" },
+    };
     state.models.pickable.models = [
       { ...astra, reasoning_efforts: ["low"], default_reasoning_effort: "low" },
+      borealis,
     ];
     const container = render();
+    expect(query(container, "button.composer-chip").textContent).toBe("Astra · Low");
     click(query(container, "button.composer-chip"));
     const level = query(document.body, '.ps-menu-control [role="radio"]');
     expect(level.textContent).toBe("Low");
+    expect(level.getAttribute("aria-checked")).toBe("true");
+    // A read-only radio group, not a control that screen readers announce as unavailable.
+    expect((level as HTMLButtonElement).disabled).toBe(false);
+    expect(query(document.body, '.ps-menu-control [role="radiogroup"]').getAttribute("aria-readonly")).toBe(
+      "true",
+    );
     click(level);
-    expect(setModel).toHaveBeenCalledWith({
-      model: { provider: "Codex", model_id: "astra" },
-      reasoning_effort: "low",
-    });
+    expect(setModel).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("Reasoning");
+    expect(setModel).not.toHaveBeenCalled();
+  });
+
+  it("shows the level the core reports in place of a saved level the model does not offer (SCN-405)", () => {
+    state.snapshot.model.reasoning_effort = "xhigh";
+    state.snapshot.state = {
+      selection: { model: { provider: "codex", model_id: "astra" }, reasoning_effort: "medium" },
+    };
+    const container = render();
+    expect(query(container, "button.composer-chip").textContent).toBe("Astra · Medium");
+    // Displayed only: the core replaces the level when it resolves the turn's choice.
+    expect(setModel).not.toHaveBeenCalled();
+    click(query(container, "button.composer-chip"));
+    expect(query(document.body, '.ps-menu-control [role="radio"][aria-checked="true"]').textContent).toBe(
+      "Medium",
+    );
+  });
+
+  it("reserves every distinct level set in invisible copies so the menu does not resize with the model", () => {
+    const wide: AgentModel = {
+      ...borealis,
+      reasoning_efforts: ["low", "medium", "high", "xhigh", "max"],
+      default_reasoning_effort: "high",
+    };
+    const lone: AgentModel = {
+      ...astra,
+      id: "lone",
+      reasoning_efforts: ["low"],
+      default_reasoning_effort: "low",
+    };
+    state.models.pickable.models = [astra, wide, lone, { ...astra, id: "twin" }];
+    const container = render();
+    click(query(container, "button.composer-chip"));
+    const real = [...document.querySelectorAll('.ps-menu-control [role="radio"]')].map((n) => n.textContent);
+    const reserved = [...document.querySelectorAll('.ps-menu-reserve > [aria-hidden="true"]')].map((copy) =>
+      [...copy.querySelectorAll(".ps-segment")].map((n) => n.textContent),
+    );
+    expect(real).toEqual(["Low", "Medium", "High"]);
+    expect(reserved).toEqual([
+      ["Low", "Medium", "High"],
+      ["Low", "Medium", "High", "Very high", "Max"],
+      ["Low"],
+    ]);
+    expect(
+      document.querySelector(
+        '.ps-menu-reserve [aria-hidden="true"] [role], .ps-menu-reserve [aria-hidden="true"] button',
+      ),
+    ).toBeNull();
+  });
+
+  it("names provider groups only when models of two or more providers are shown (D6)", () => {
+    const sonata: AgentModel = { ...astra, provider: "claude", id: "sonata", display_name: "Sonata" };
+    state.models.pickable.models = [astra, borealis, sonata];
+    const container = render();
+    click(query(container, "button.composer-chip"));
+    const groups = [...document.querySelectorAll<HTMLElement>('li[role="group"]')];
+    expect(
+      groups.map(
+        (group) => document.getElementById(group.getAttribute("aria-labelledby") ?? "")?.textContent,
+      ),
+    ).toEqual(["Codex", "Claude Code"]);
+    expect(
+      [...(groups[0]?.querySelectorAll('[role="menuitemradio"]') ?? [])].map((n) => n.textContent),
+    ).toEqual(["Astra", "Borealis"]);
+    expect(document.body.textContent).not.toContain("Model");
+    view?.unmount();
+    state.models.pickable.models = [astra, borealis];
+    click(query(render(), "button.composer-chip"));
+    expect(document.querySelector('li[role="group"]')).toBeNull();
+    expect(query(document.body, ".ps-menu-header").textContent).toBe("Model");
   });
 });

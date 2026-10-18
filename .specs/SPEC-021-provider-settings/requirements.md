@@ -1,7 +1,8 @@
 # SPEC-021 — Provider settings and provider organisation
 
-Status: **Draft (2026-10-18). Not authorized; nothing built.** Decisions D1–D10 are settled with the user
-(2026-10-18 review); Q3 and D7 wait on a probe (T5). Research: [evidence/research.md](evidence/research.md). Design
+Status: **Implemented (2026-10-19) on Windows; macOS not validated.** Authorized 2026-10-18. Decisions D1–D10 are
+settled with the user (2026-10-18 review); Q3 was answered by the T5 probe, so D7 is adopted. What was validated is in
+[tasks.md](tasks.md); implementation notes are under [Implementation notes](#implementation-notes-2026-10-19). Research: [evidence/research.md](evidence/research.md). Design
 notes: [design.md](design.md). Tasks: [tasks.md](tasks.md). Visual proposal (open in a browser):
 [design/proposal.html](design/proposal.html). It is the reference for structure and density; this document wins
 where they differ. Split on 2026-10-18: the plugin system is [SPEC-022](../SPEC-022-extensions/requirements.md) and
@@ -63,7 +64,7 @@ Frozen specifications are not edited; this one wins where it conflicts.
 
 | ID | Question | Status |
 |---|---|---|
-| Q3 | Does Claude Code's `initialize` list models and levels without a model call or cost? | Open until T5's probe; decides D7. |
+| Q3 | Does Claude Code's `initialize` list models and levels without a model call or cost? | Answered 2026-10-18 by T5: yes, no model request and no usage ([evidence](evidence/t5-claude-initialize-probe.md)); D7 adopted. |
 
 Answered 2026-10-18 (kept for the record): Q1 split Settings (yes), Q2 Claude sign-in by copied command only, Q4
 provider headings with two or more providers, Q5 limits in provider details, Q6 the first plugin work is GitLab
@@ -187,3 +188,49 @@ Prompts into it.
 | SCN-408 | Claude Code model discovery fails: the curated list is used and labelled, and the reason is in the provider's details. |
 | SCN-410 | On macOS, Claude Code's Protection reads "Commands run in Claude Code's sandbox"; with the sandbox unavailable a command turn is refused with that reason. On Windows it reads "No command sandbox on Windows". |
 | SCN-409 | No run passes credentials or `--bare`; the run's effective input shows the unmodified program and the user's own environment (REQ-135.1, REQ-138.1). |
+
+## Implementation notes (2026-10-19)
+
+Choices made while implementing, within the decisions above. Where they differ from [design.md](design.md) or the
+proposal, these win.
+
+- **Provider identity (REQ-143.2).** Provider ids are the stored and wire values everywhere: `"codex"`, `"claude"`
+  (previously `"Codex"`/`"ClaudeCode"` outside `settings.toml`). Data saved by earlier builds with the old values does
+  not load (no compatibility, the app has no users); a development data directory may need Start fresh.
+- **Settings file (REQ-139.2).** `[provider]` holds the default model, its reasoning effort and `debug_diagnostics`;
+  `[provider.codex]` holds `enabled`, the optional `executable_path` and the MCP servers, plugins and skills switches;
+  `[provider.claude]` holds `enabled`, `executable_path` and the commands switch. Saves are per field on the core's
+  writer (`save_provider_program`, `save_session_switch`), not whole sections from the interface.
+- **Status shape (REQ-139.1, D8).** `ProviderStatus` carries `display_name`, `sign_in` (`SignedIn { method }`,
+  `NotSignedIn`, `NotRequired` — a provider that reports no sign-in is needed — and `Unknown { reason }`),
+  `sign_in_support` (`in_app`, a command to copy), `protection` (`Sandboxed { check: OnRequest | AtTurnStart }`,
+  `Unconfined`, `Unsupported`) and `model_source` (`Program`, or `Curated { reason }`). The proposed `account` field
+  was dropped: nothing fills it and Peer Spec never reads the account.
+- **Every window follows provider changes.** Check again, sign-in and sign-out update the latest setup and publish
+  `AgentSetupChanged`; a read made while the launch discovery runs is applied to its result; without any settled
+  setup a provider read discovers every provider instead of recording one alone. The window-focus refresh
+  (REQ-135.3) re-reads program, version and sign-in and keeps the models already discovered.
+- **Codex sign-in (REQ-135.2).** One cancellable long operation: the core starts `account/login/start
+  {type: "chatgpt"}`, the host opens Codex's page in the browser, completion is only Codex's
+  `account/login/completed`, the login is cancelled after 10 minutes, and the account is read on the same process.
+  Cancel is the operation's cancellation (no separate command).
+- **Claude Code models (D7, REQ-140).** Discovered with the turn's own argv and environment (the list depends on it,
+  see the probe) and cached by program identity and the discovery invocation's digest. A model's id is the program's
+  `value` (aliases such as `opus`, variants such as `claude-fable-5-1[1m]`), passed to `--model` as listed; rows that
+  resolve to the same model are one; a row without effort levels is not offered; the default level is the curated
+  default when offered, else `medium`, else the first. Discussions that saved a full curated id
+  (`claude-opus-5-5`) are refused until a model is chosen again; defaults are repaired by the core.
+- **Reasoning level replacement (REQ-137.2).** The core replaces a saved level the model does not offer with the
+  model's default when it resolves a turn, opens a Codex session and reports composer selections and Settings
+  defaults; the interface shows what the core reports.
+- **Model menu (D5).** The menu keeps today's maximum of `min(360px, 100vw − 16px)` rather than 420 px (five levels
+  fit; a larger maximum would widen every menu). Its size is reserved by invisible copies of every level set among the
+  offered models in one grid cell. A lone level is a read-only radio group with its one level checked.
+- **Models page (D4).** The group toggle is one button that reads **Show all** or **Hide all**; the core owns the
+  group counts and the refusal (`set_provider_models_shown`, `ProviderModelGroup.can_hide_all`). Collapsed groups are
+  kept in `presentation.json` (`collapsed_model_providers`).
+- **Settings structure (D1).** Prompts is a nested item under Agent (its editor keeps a draft footer). The Providers
+  column is left-aligned with the page title like the other Settings pages, fluid up to 1040 px.
+- **Terms posture (REQ-138.1).** Claude Code runs unmodified with the user's own environment plus two telemetry
+  opt-outs (`DISABLE_TELEMETRY`, `DISABLE_ERROR_REPORTING`), which are not sign-in settings. The T10 re-check found the
+  posture unchanged ([evidence](evidence/t10-policy-recheck.md)).

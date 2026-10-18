@@ -97,6 +97,7 @@ pub(in crate::agent) fn turn(
             ),
         )?;
     }
+    let configuration = &opened.configuration;
     let mut transport = opened.transport;
     capture.repository.verify()?;
     stop.check()?;
