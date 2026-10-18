@@ -212,17 +212,26 @@ pub(super) fn compose(facts: &ComposerFacts) -> ComposerState {
     let is_worker_submission = agent && facts.effective_mode == EditingMode::SingleWorker;
     let selection = match &facts.provider {
         Provider::NoneEnabled | Provider::NotConfigured => None,
-        Provider::Configured { configuration, .. } => {
+        Provider::Configured {
+            configuration,
+            readiness,
+        } => {
             let worker = is_worker_submission
                 .then_some(facts.worker_override.as_ref())
                 .flatten()
                 .map(|(model, effort)| (model, effort.as_str()));
-            let (model, reasoning_effort) = choice::select_model(
+            let (model, mut reasoning_effort) = choice::select_model(
                 None,
                 facts.preferences.model.as_ref(),
                 worker,
                 configuration,
             );
+            // The admission replaces a level the model no longer offers; show what it will use.
+            if let Some((_, Readiness::Discovered(models))) =
+                readiness.iter().find(|(kind, _)| *kind == model.provider)
+            {
+                reasoning_effort = choice::offered_effort(&model, reasoning_effort, models);
+            }
             Some(ComposerSelection {
                 model,
                 reasoning_effort,
