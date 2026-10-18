@@ -183,7 +183,7 @@ mod tests {
                 &executable,
                 &cwd,
                 &root.join("scratch"),
-                &crate::agent::AgentSwitches {
+                &crate::agent::SessionSwitches {
                     debug_diagnostics: true,
                     ..configuration.switches()
                 },

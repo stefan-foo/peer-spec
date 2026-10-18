@@ -33,6 +33,9 @@ describe("stateLine", () => {
     executable_path: "C:\\codex.exe",
     version: "0.130.0",
     state: "Ready",
+    sign_in: { SignedIn: { method: "ApiKey", account: null } },
+    sign_in_support: { in_app: false, command: null },
+    protection: { Sandboxed: { check: "OnRequest" } },
   };
 
   it("shows Checking… until the discovery settles, whatever was known before", () => {

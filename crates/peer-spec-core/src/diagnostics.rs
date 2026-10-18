@@ -198,7 +198,7 @@ impl Workbench {
                 "shown_models_length": v.shown_models.as_ref().map(Vec::len),
                 "model_reasoning_length": v.model_reasoning.len(),
             })),
-            "provider_switches": section(self.agent_switches(), |s| json!({
+            "provider_switches": section(self.session_switches(), |s| json!({
                 "mcp_servers_enabled": s.mcp_servers_enabled,
                 "plugins_enabled": s.plugins_enabled,
                 "skills_enabled": s.skills_enabled,

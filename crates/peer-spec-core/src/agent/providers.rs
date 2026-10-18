@@ -18,7 +18,8 @@ pub(super) mod codex;
 pub(super) mod fake;
 pub(super) mod process;
 
-use super::{AgentModel, ClaudeCodeSettings};
+use super::{AgentModel, ClaudeCodeSettings, ProtectionCheck, ProviderProtection, SignInSupport};
+use crate::platform;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -219,6 +220,53 @@ impl ProviderKind {
                     reason: NotOfferedByProvider,
                 },
             },
+        }
+    }
+
+    /// How a person signs in to this provider (SPEC-021 D3): Claude Code offers no in-app login,
+    /// only its own command to copy (REQ-135.3). Codex's in-app sign-in through the app-server
+    /// (REQ-135.2) is not offered until its commands exist.
+    pub fn sign_in_support(self) -> SignInSupport {
+        match self {
+            Self::Codex => SignInSupport {
+                in_app: false,
+                command: None,
+            },
+            Self::ClaudeCode => SignInSupport {
+                in_app: false,
+                command: Some("claude auth login".into()),
+            },
+            #[cfg(test)]
+            Self::Fake => SignInSupport {
+                in_app: false,
+                command: None,
+            },
+        }
+    }
+
+    /// What confines this provider's commands on this OS (SPEC-021 D10, REQ-142), from what the
+    /// core enforces: Codex's turns require Codex's sandbox, checked on request
+    /// (`containment_status`) and refused on Linux, where it is not verified; Claude Code's
+    /// command turns require its sandbox where the OS has one (`platform::command_sandbox`,
+    /// `failIfUnavailable`), and elsewhere its commands are unconfined.
+    pub fn protection(self) -> ProviderProtection {
+        match self {
+            Self::Codex => match platform::HOST_OS {
+                platform::HostOs::Linux => ProviderProtection::Unsupported,
+                platform::HostOs::Macos | platform::HostOs::Windows => {
+                    ProviderProtection::Sandboxed {
+                        check: ProtectionCheck::OnRequest,
+                    }
+                }
+            },
+            Self::ClaudeCode => match platform::command_sandbox() {
+                Some(_) => ProviderProtection::Sandboxed {
+                    check: ProtectionCheck::AtTurnStart,
+                },
+                None => ProviderProtection::Unconfined,
+            },
+            #[cfg(test)]
+            Self::Fake => ProviderProtection::Unconfined,
         }
     }
 

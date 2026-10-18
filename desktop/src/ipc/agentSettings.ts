@@ -1,5 +1,4 @@
 import type {
-  AgentConfiguration,
   AgentSwitches,
   AgentTalkPolicy,
   AgentTalkSettings,
@@ -11,27 +10,38 @@ import type {
   CodexSettings,
   ContainmentStatusView,
   InlineChatDefaults,
+  ProviderKind,
+  ProviderStatus,
 } from "../generated/bindings";
-import { agentConfiguration } from "./composer";
 import { call } from "./host";
 
 /**
- * `configure_agent`: validates the provider selection against the models its provider advertises
- * (a real discovery, never a turn) and saves it. `agent_configuration` and `discover_agent` are in
+ * `configure_agent`: validates the default model and reasoning effort against the models its
+ * provider advertises (a real discovery with the saved executable and switches, never a turn) and
+ * saves them; every other setting is kept. `agent_configuration` and `discover_agent` are in
  * `composer.ts`, shared with the composers.
  */
-export function configureAgent(configuration: AgentConfiguration): Promise<null> {
-  return call("configure_agent", { configuration });
+export function configureAgent(defaults: InlineChatDefaults): Promise<null> {
+  return call("configure_agent", { defaults });
 }
 
-/** `agent_switches`: the saved provider switches, which exist without a default model. */
+/**
+ * `check_provider` (Check again): reads one provider's program, version, sign-in and models again
+ * and returns its status; the other providers' facts are kept. Starts nothing for a provider that
+ * is off. Cancellable under `operationId`.
+ */
+export function checkProvider(provider: ProviderKind, operationId: string): Promise<ProviderStatus> {
+  return call("check_provider", { provider, operation_id: operationId });
+}
+
+/** `agent_switches`: the saved shared switches (`[provider]`), which exist without a default model. */
 export function agentSwitches(): Promise<AgentSwitches> {
   return call("agent_switches");
 }
 
 /**
- * `save_agent_switches`: saves the provider switches. It needs no default model and starts no
- * discovery; the saved model selection is kept.
+ * `save_agent_switches`: saves the shared switches. It needs no default model and starts no
+ * discovery; every other setting is kept.
  */
 export function saveAgentSwitches(switches: AgentSwitches): Promise<null> {
   return call("save_agent_switches", { switches });
@@ -61,7 +71,7 @@ export function claudeCodeSettings(): Promise<ClaudeCodeSettings> {
   return call("claude_code_settings");
 }
 
-/** `save_claude_code_settings`: saves Claude Code's section; the Codex selection and switches are kept. */
+/** `save_claude_code_settings`: saves Claude Code's section; every other setting is kept. */
 export function saveClaudeCodeSettings(settings: ClaudeCodeSettings): Promise<null> {
   return call("save_claude_code_settings", { settings });
 }
@@ -79,12 +89,15 @@ export function saveClaudeCodeCommands(enabled: boolean): Promise<null> {
   return call("save_claude_code_commands", { enabled });
 }
 
-/** `codex_settings`: Codex's saved settings (turned on, optional path). Reads a file only. */
+/**
+ * `codex_settings`: Codex's saved settings (turned on, optional path, integration switches). Reads a
+ * file only.
+ */
 export function codexSettings(): Promise<CodexSettings> {
   return call("codex_settings");
 }
 
-/** `save_codex_settings`: saves Codex's settings; the model selection, switches and Claude Code are kept. */
+/** `save_codex_settings`: saves Codex's section; every other setting is kept. */
 export function saveCodexSettings(settings: CodexSettings): Promise<null> {
   return call("save_codex_settings", { settings });
 }
@@ -97,7 +110,7 @@ export function chooseProgramFile(title?: string): Promise<string | null> {
   return call("choose_program_file", { title: title ?? null });
 }
 
-/** The tail of the queued {@link updateAgentConfiguration} and {@link updateAgentSwitches} calls. */
+/** The tail of the queued {@link updateCodexSettings} and {@link updateAgentSwitches} calls. */
 let configurationUpdates: Promise<unknown> = Promise.resolve();
 
 /** Runs `task` after every update queued before it; its own failure goes to its caller only. */
@@ -109,27 +122,23 @@ function serialized<T>(task: () => Promise<T>): Promise<T> {
 }
 
 /**
- * Changes part of the saved provider selection: reads it (`null` when none is saved) with the
- * saved switches, applies `change` and saves the result with {@link configureAgent}, because the
- * core replaces the whole selection (including the switches). Updates run one at a time, so two
- * settings changed in quick succession cannot both read the same selection and the later save undo
- * the earlier one. Resolves with the saved selection.
+ * Changes part of Codex's saved section: reads it, applies `change` and saves the result with
+ * {@link saveCodexSettings}, because the core replaces the whole section. Updates run one at a
+ * time, so two Codex settings changed in quick succession (the program and a switch) cannot both
+ * read the same section and the later save undo the earlier one. Resolves with the saved section.
  */
-export function updateAgentConfiguration(
-  change: (saved: AgentConfiguration | null, switches: AgentSwitches) => AgentConfiguration,
-): Promise<AgentConfiguration> {
+export function updateCodexSettings(change: (saved: CodexSettings) => CodexSettings): Promise<CodexSettings> {
   return serialized(async () => {
-    const [saved, switches] = await Promise.all([agentConfiguration(), agentSwitches()]);
-    const next = change(saved, switches);
-    await configureAgent(next);
+    const next = change(await codexSettings());
+    await saveCodexSettings(next);
     return next;
   });
 }
 
 /**
- * Changes the saved provider switches: reads them, applies `change` and saves them with
- * {@link saveAgentSwitches}, in the same queue as {@link updateAgentConfiguration}, so a switch
- * and a model saved together never undo each other. Resolves with the saved switches.
+ * Changes the saved shared switches: reads them, applies `change` and saves them with
+ * {@link saveAgentSwitches}, in the same queue as {@link updateCodexSettings}. Resolves with the
+ * saved switches.
  */
 export function updateAgentSwitches(change: (saved: AgentSwitches) => AgentSwitches): Promise<AgentSwitches> {
   return serialized(async () => {
