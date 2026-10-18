@@ -1,7 +1,7 @@
 //! The provider settings the Settings pages edit: the default model, the shared switches, each
 //! provider's own section (Codex: executable and integration switches; Claude Code: executable and
-//! commands), Check again per provider, and the model choices of inline discussions and diagram
-//! repair. Reading the saved selection and discovering models are
+//! commands), Check again, sign-in and sign-out per provider, and the model choices of inline
+//! discussions and diagram repair. Reading the saved selection and discovering models are
 //! `composer.rs` commands, shared with the composers. The core validates every value and owns the
 //! files; these commands only forward its calls on the lane the native app's FFI uses.
 
@@ -14,12 +14,14 @@ use peer_spec_core::conversations::{AgentTalkPolicy, AgentTalkSettings};
 use peer_spec_core::preferences::{
     InlineChatDefaults, ModelDefault, ModelPickerState, ModelVisibility,
 };
-use peer_spec_core::{Lane, WorkbenchFailure};
+use peer_spec_core::renderer_protocol::checked_external_url;
+use peer_spec_core::{Lane, WorkbenchError, WorkbenchFailure};
 use serde::Serialize;
 use tauri::State;
 
 use super::agent_runs::RunContainmentView;
 use super::{run_operation, submit, workbench};
+use crate::external_launch::ShellAction;
 use crate::state::LaunchedWorkbench;
 
 /// The protection new agent contexts get on this computer: the expected matrix as a run's record,
@@ -267,6 +269,72 @@ pub async fn check_provider(
         move |workbench, cancellation| workbench.check_provider(provider, &cancellation),
     )
     .await
+}
+
+/// Sign in (SPEC-021 REQ-135.2, SCN-402): starts the provider's own browser login, opens its page
+/// in the default browser and waits until the provider reports the sign-in finished, then returns
+/// the provider's status read again (with its plan). Only a provider whose status says `in_app`
+/// signs in here; others are refused with their own command. The wait is bounded by the
+/// provider's login timeout and ends with `Cancelled` after `cancel_sign_in` or a cancel of
+/// `operation_id`. At most one sign-in runs at a time.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn sign_in_provider(
+    launched: State<'_, LaunchedWorkbench>,
+    provider: ProviderKind,
+    operation_id: String,
+) -> Result<ProviderStatus, WorkbenchFailure> {
+    run_operation(
+        workbench(&launched)?,
+        Lane::External,
+        operation_id,
+        move |workbench, cancellation| {
+            workbench.sign_in_provider(provider, &mut open_sign_in_page, &cancellation)
+        },
+    )
+    .await
+}
+
+/// Cancels the running sign-in of `provider`; its `sign_in_provider` call ends with `Cancelled`.
+/// Nothing happens when none runs.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn cancel_sign_in(
+    launched: State<'_, LaunchedWorkbench>,
+    provider: ProviderKind,
+) -> Result<(), WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Control, move |_| workbench.cancel_sign_in(provider)).await
+}
+
+/// Sign out: the provider's own program removes its stored sign-in; returns the provider's
+/// status read again. Refused like `sign_in_provider`. Cancellable under `operation_id`.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn sign_out_provider(
+    launched: State<'_, LaunchedWorkbench>,
+    provider: ProviderKind,
+    operation_id: String,
+) -> Result<ProviderStatus, WorkbenchFailure> {
+    run_operation(
+        workbench(&launched)?,
+        Lane::External,
+        operation_id,
+        move |workbench, cancellation| workbench.sign_out_provider(provider, &cancellation),
+    )
+    .await
+}
+
+/// Opens a provider's sign-in page in the default browser, as a followed web link is opened. The
+/// page's address carries the login's state, so it is never put in an error or a log.
+fn open_sign_in_page(url: &str) -> Result<(), WorkbenchError> {
+    let url = checked_external_url(url).map_err(|reason| {
+        WorkbenchError::Unavailable(format!("The sign-in page cannot be opened: {reason}."))
+    })?;
+    ShellAction::OpenUrl(url.to_owned())
+        .perform()
+        .map_err(|error| {
+            WorkbenchError::Unavailable(format!(
+                "The sign-in page could not be opened in the browser: {error}"
+            ))
+        })
 }
 
 /// The current Discussions default, including a legacy provider selection; `null` requires setup.
