@@ -226,13 +226,13 @@ impl ProviderKind {
         }
     }
 
-    /// How a person signs in to this provider (SPEC-021 D3): Claude Code offers no in-app login,
-    /// only its own command to copy (REQ-135.3). Codex's in-app sign-in through the app-server
-    /// (REQ-135.2) is not offered until its commands exist.
+    /// How a person signs in to this provider (SPEC-021 D3): Codex in the app, through its
+    /// app-server's own browser login (REQ-135.2, `Workbench::sign_in_provider`); Claude Code
+    /// offers no in-app login, only its own command to copy (REQ-135.3).
     pub fn sign_in_support(self) -> SignInSupport {
         match self {
             Self::Codex => SignInSupport {
-                in_app: false,
+                in_app: true,
                 command: None,
             },
             Self::ClaudeCode => SignInSupport {
