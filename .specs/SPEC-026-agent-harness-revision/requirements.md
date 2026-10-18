@@ -1,106 +1,115 @@
 # SPEC-026 — Agent harness revision
 
-Status: **Draft (2026-10-18). Not authorized; nothing built.** Decisions D1–D8 are proposed and wait on the user
-(Q1–Q8). Evidence: [evidence/research.md](evidence/research.md) (real Claude Code sessions, Claude Code documentation,
-eight open-source apps that drive Claude Code, an independent second review). Builds on SPEC-020 REQ-132, whose aims
-(freer agents, facts not procedures, short stable prefix, no repeated per-turn text) stay the acceptance criteria;
-SPEC-020 is implemented and not edited.
+Status: **Draft (2026-10-18). Decisions D1–D11 settled with the user on 2026-10-18; not authorized; nothing built.**
+Next: design and tasks. Evidence: [evidence/research.md](evidence/research.md) (real Claude Code sessions, Claude Code
+documentation, eight open-source apps that drive Claude Code, how apps and both providers handle instruction
+updates, two independent reviews). Builds on SPEC-020 REQ-132, whose aims (freer agents, facts not procedures, short
+stable prefix, no repeated per-turn text) stay the acceptance criteria; SPEC-020 is implemented and not edited.
 
 ## Outcome and scope
 
 Agents in Peer Spec behave like good collaborators instead of form-fillers: they answer in plain Markdown, ask when a
-decision blocks them, use the web when the user allows it, and are told only what is true for the turn. A turn is
-never thrown away because the reply missed a JSON shape. The instructions can be improved in an app update without
-users restarting their agent contexts, and an update reaches Claude Code sessions as well as Codex.
+decision blocks them, use the web, and are told only what is true for the turn. A turn is never thrown away because
+the reply missed a JSON shape. New specifications are written as files, not pasted into replies. Instruction
+updates reach running conversations with both providers without restarts. Per-turn input carries only what changed.
+Claude Code keeps one process per conversation.
 
-In scope: what Peer Spec tells agents (stable instructions, per-turn context), the reply contract, how Claude Code
-is started per turn, questions and web access, the instruction/grant mismatches, and the Windows Claude Code
-command default.
+In scope: what Peer Spec tells agents (stable instructions, per-turn context), the reply contract, the new-specification
+folder, instruction updates, questions, web access, the instruction/grant mismatches, the Windows Claude Code
+command default, message delivery in shared discussions, and a long-lived Claude Code process.
 
-Out of scope: provider settings screens (SPEC-021), ACP providers (SPEC-023), sandboxing beyond the existing
-platform sandbox.
+Out of scope: provider settings screens (SPEC-021, which shows the switches added here), ACP providers (SPEC-023),
+letting agents edit the real specification files directly (considered and rejected, D2), sandboxing beyond the
+existing platform sandbox.
 
 ## Findings (2026-10-18, details in the evidence)
 
-| # | Finding | Evidence |
-|---|---|---|
-| F1 | Passing `--append-system-prompt` on every Claude Code turn costs nothing extra: Claude Code records the system prompt in the session on the first turn and reuses it; turn 2 of a real session read all 13,171 tokens of turn 1 from cache. | Session `7c8c5555…` usage; Claude Code CLI reference "System prompt flags in resumed conversations". |
-| F2 | **Side effect of F1:** a changed `--append-system-prompt` is silently ignored on resume. After an app update that rewords the instructions, existing Claude Code discussions keep the old text (Codex instead refuses the context). | CLI reference; `--system-prompt-snapshot`. |
-| F3 | The real per-turn cost is the user message: about 7,000 new tokens per turn in builds before SPEC-020, 14,000 characters of it the repository's `AGENTS.md` pasted every turn. SPEC-020 now sends it once and a reference afterwards; not yet measured on the current build. | Session sections; `capture.rs` `InstructionDelivery`. |
-| F4 | Every turn must return `{answer, proposal}` JSON (Codex output schema; Claude `--json-schema`, delivered as a `StructuredOutput` tool call). A mismatch discards the whole turn, including minutes of edits. The proposal is already derived from the private copy and the rationale already falls back to the answer. None of the eight surveyed apps forces JSON. | `output.rs`; survey table. |
-| F5 | The instructions say "no network unless the turn context says otherwise", but the turn context never says otherwise, even when the user enabled web search in Codex. Claude Code never gets web tools. | `continuity.rs`, `codex/policy.rs`, `claude/invocation.rs`. |
-| F6 | Codex may ask the user through a question form; Claude Code gets no question tool. The instructions require ending with exactly "Make this change?", which no screen uses. | `codex/session.rs`, `claude/turn.rs`, `continuity.rs`. |
-| F7 | Claude Code with edit tools only is told to put helper files in scratch, but scratch is neither an added directory nor allowed for Edit/Write, so the write is probably refused (unverified on the real binary). | `invocation.rs` grant and `--add-dir`. |
-| F8 | Any rewording of the stable instructions makes every Codex context refuse to continue ("Peer Spec's agent instructions changed. Start a new agent context"). | `codex/boundary.rs` `verify_requested`. |
-| F9 | Claude Code on Windows runs commands unsandboxed by default; containment rests on one sentence, while discussion messages from LAN peers flow into the same turn. | `invocation.rs` `Grant::Commands{sandbox:None}`; `docs/features/agent-and-proposals.md`. |
-| F10 | The project discussion's creation contract asks for staged files plus SHA-256 digests or inline sources: the edit-list style SPEC-016 removed for specifications. | `instructions.rs` `project_context`, `output.rs` `creation_schema`. |
-| F11 | Mature apps (Zed's adapter, t3code, happy) keep one long-lived Claude Code session with live interrupt, model and permission changes; simple ones (vibe-kanban, Crystal, opcode) start one process per turn with `--resume`, as Peer Spec does. vibe-kanban keeps the CLI but speaks its stdio control protocol (initialize, set permission mode, hooks) without the SDK. | Survey. |
+| # | Finding |
+|---|---|
+| F1 | Passing `--append-system-prompt` on every Claude Code turn costs nothing extra: Claude Code records the system prompt in the session on the first turn and reuses it; turn 2 of a real session read all 13,171 tokens of turn 1 from cache. Not measured for Codex. |
+| F2 | Neither provider applies changed session-level instructions to a running conversation: Claude Code ignores a changed `--append-system-prompt` on resume; Codex ignores `developerInstructions` on resume of a loaded thread and does not re-render it for a cold one. Peer Spec's Codex boundary therefore refuses the context after any rewording. |
+| F3 | The real per-turn cost is the user message: about 7,000 new tokens per turn in builds before SPEC-020, 14,000 characters of it `AGENTS.md` pasted every turn (now sent once). Still repeated every turn: five paths, an inline discussion's selected passage (up to 256 KiB), the review-comments note. |
+| F4 | Every turn must return `{answer, proposal}` JSON (Codex output schema; Claude `--json-schema` as a `StructuredOutput` tool call). A mismatch discards the whole turn, including minutes of edits. The proposal is already derived from the private copy. None of the eight surveyed apps forces JSON. |
+| F5 | Editing a specification is already cheap in output (agents edit the copy with their own tools; 150–260 output tokens per measured turn). Proposing a *new* specification is not: Claude Code has no writable folder in a project discussion and pastes every file into its reply, again in full for each revision; Codex writes files to the per-run scratch folder and must compute SHA-256 digests with commands. |
+| F6 | The instructions say "no network unless the turn context says otherwise", which it never does, even with Codex web search on. Claude Code never gets web tools. |
+| F7 | Codex can ask through a question form; Claude Code cannot. "End with exactly 'Make this change?'" is required, and no screen uses it. |
+| F8 | Claude Code with edit tools only is told to put helper files in scratch, which its grant does not allow (scratch is not an added directory; unverified on the real binary). |
+| F9 | Claude Code on Windows runs commands unsandboxed, on by default; containment rests on one sentence. Messages from other people reach the turn when the owner lets others talk to their agent. |
+| F10 | After an agent's first turn it receives only new messages from humans; answers by other people's agents in a shared discussion never reach it. |
+| F11 | Zed's adapter, t3code and happy keep one long-lived Claude Code session per conversation (live interrupt, model and permission changes); vibe-kanban does the same over the CLI's stdio control protocol without the SDK. Peer Spec starts one process per turn. |
 
-## Decisions (proposed; Q1–Q8 below)
+## Decisions (settled with the user, 2026-10-18)
 
 | ID | Decision |
 |---|---|
-| D1 | **Plain answers.** Ordinary and project-discussion turns reply in plain Markdown; no output schema and no `--json-schema`. The proposal is what changed in the private copy (as today); its one-line rationale is the answer's first sentence. Reconciliation keeps its small enum schema. |
-| D2 | **Creation from files.** A project discussion proposes a new specification by writing it under `scratch/proposals/<folder>`; the core derives the creation from those bytes like a workspace. No digests or inline sources in the reply. |
-| D3 | **Instruction updates without restarts.** Rewording the stable instructions no longer refuses a Codex context; only a security change (permissions, repository, policy version) does. Claude Code turns pass `--system-prompt-snapshot off` only when the recorded instructions differ from the current ones — or the text moves out of the system prompt (Q3). The run's details keep showing exactly what was sent. |
-| D4 | **Asking.** Both agents are told they may ask one question when a decision blocks them. Claude Code gets `AskUserQuestion`, shown in the same question form as Codex. The literal "Make this change?" rule is removed. |
-| D5 | **Web access by setting.** The network sentence states what is true for the turn. Claude Code gets `WebSearch` and `WebFetch` when the user turns on a "Web access" switch (mirroring Codex's own web search setting, SPEC-021); off by default. |
-| D6 | **Instructions match grants.** Every path the agent is told to write to is writable under its grant (scratch added for Claude Code edit tools, or the sentence removed); a test checks each grant against the turn context. |
-| D7 | **Paths once per context.** Constant paths (copy, specification, repository) are stated on a context's first turn and when they change; later turns carry only the people line, auto-accept, `/ask` and what changed. |
-| D8 | **Windows Claude Code commands.** Running commands without a sandbox stays possible but is off by default, and when on, the composer shows "Not sandboxed" before sending. |
+| D1 | **Plain answers.** Ordinary and project-discussion turns reply in plain Markdown; no output schema and no `--json-schema`. The proposal is what changed in the private copy (as today). Its one-line rationale is the answer's first line when that is a plain sentence, else its first paragraph, shortened. A reply with no text is a typed failure that keeps the copy's changes for the next turn. Reconciliation keeps its small enum schema. **Gate:** the SPEC-020 42-message replay is re-run without the schema first; adopted only if decisions stay at least 40 of 42 correct with no wrong edits. |
+| D2 | **Private copies stay; new specifications get a `new-specification` folder.** Agents keep editing private copies, never the real files: review, revert, collaboration and concurrent changes depend on it (the user asked; considered and rejected direct editing). Each project discussion's agent context gets a `new-specification` folder beside its other workspaces that survives across turns; both providers edit it with their own tools (Claude Code gets the edit-tools grant there, Codex a write entry). Files at `new-specification/<root>/<folder>/…` are the creation proposal: the root is one of the configured specification roots and the folder the new specification's folder, read from the path. A pending creation is restored into it before a revision, so a revision changes only what it edits. No digests or pasted sources. |
+| D3 | **Scratch is for scripts and temporary files only**, never part of a proposal. It is writable under every grant (Claude Code: added directory and allow rule) and remains where `TMPDIR`/`TEMP` point. |
+| D4 | **Instruction updates reach running conversations, without restarts.** Both providers keep the stable instructions as session instructions at session start. Peer Spec records the digest of the instructions each context last received. **Codex:** the instructions are sent with every turn through the turn's collaboration-mode developer instructions (as t3code does); Codex adds an update to the conversation only when they changed. **Claude Code:** when the digest differs, the next turn's message carries the current text once, in a marked application section stated as facts ("Peer Spec's instructions for this discussion are now: …"), and the delivered digest is recorded; after compaction the session picks up the new text from the system prompt. A rewording never refuses a context; only a security change (permissions, repository, policy version) does. Improvements over t3code: digest-gated so nothing is resent unchanged, recorded per run in "Instructions sent", and proven by a real two-turn probe for each provider before it is relied on. |
+| D5 | **Asking.** Both agents are told they may ask one question when a decision blocks them. Claude Code gets `AskUserQuestion`, shown in the same question form as Codex, the turn held open until answered. The "Make this change?" rule is removed. |
+| D6 | **Web access on by default.** Claude Code gets `WebSearch` and `WebFetch` (allowed explicitly under `dontAsk`); Codex web search is set by Peer Spec rather than inherited, and changing it is not a security change of the context. A switch per provider turns it off (SPEC-021 Providers details). The turn context states whether the web is available. Every search query and fetched URL is listed in the run's details. Shell commands get no network from this switch. |
+| D7 | **Per-turn input carries only what changed.** Constant paths (copy, specification, repository) are stated on a context's first turn, when they change and after the provider reports a compaction; the per-run turn-context path stays. An inline discussion's selected passage is sent when it is new or changed, like repository instructions. The review-comments note is sent once per context. |
+| D8 | **Shared discussions deliver every unseen message** the agent may read, including other people's agents' answers (marked untrusted), except its own. |
+| D9 | **Windows Claude Code commands are off by default.** When on, the composer shows "Not sandboxed" before sending. |
+| D10 | **Long-lived Claude Code process**, one per agent context, as a separate increment after D1–D9. A turn is one message on stdin; `result` ends it; the process stays. It restarts with `--resume` when the grant, the deny rules or Claude Code's version change, or after a failure; model and permission changes use the control protocol. The pending fence clears on the message's lifecycle evidence, not on process start. Idle processes stop after a few minutes and at most a few live at once (least recently used first). Stop interrupts the turn and keeps the process. Probed first (see Q-list in the evidence). |
+| D11 | **Real provider calls once**, deliberately, during implementation: the D1 replay and the probes listed in the evidence (instruction updates for both providers, `AskUserQuestion` and web tools under `dontAsk`, scratch writes, a two-turn stream-json process). |
 
-### Considered and not proposed
+### Considered and not chosen
 
-- **Long-lived Claude Code process** (F11). Faster follow-ups and live interrupt/model changes, but a long-lived
-  child per discussion, the control protocol to own, and a rewrite of the turn lifecycle (pending fence, stop,
-  recovery). Per-turn processes cost no extra tokens (F1). Revisit if start-up latency becomes a complaint.
-- **Replacing Claude Code's system prompt** (`--system-prompt`). Loses its tool guidance and safety text; the
-  documentation recommends append for coding agents.
-
-## Open questions
-
-| ID | Question | Proposed answer |
-|---|---|---|
-| Q1 | Drop the forced JSON reply (D1)? | Yes. Re-run the SPEC-020 42-message replay without the schema first; adopt only if decisions stay at least 40 of 42 correct with no wrong edits. |
-| Q2 | Creation from files (D2)? | Yes, with D1. |
-| Q3 | How do instruction updates reach resumed Claude Code sessions: `--system-prompt-snapshot off` when the text changed, or move the stable instructions into the first user message (as Crystal does) and a short "instructions changed" note when they do? | Snapshot off only when changed: keeps them as system instructions, one cache miss per update. |
-| Q4 | Give Claude Code a question tool and drop "Make this change?" (D4)? | Yes. |
-| Q5 | Web access for agents (D5)? | A switch per provider, off by default; Codex follows its own setting as today. |
-| Q6 | Windows Claude Code commands default (D8)? | Off by default; "Not sandboxed" shown in the composer when on. |
-| Q7 | Long-lived Claude Code process? | Not now (see above). |
-| Q8 | Real provider calls for validation (replay against Codex and Claude Code)? | Yes, once, deliberately: the replay for Q1 and a two-turn resume probe for Q3 and F7. |
+- **Agents editing the real specification files directly** (D2): changes would land without review, collaborators
+  and the reader would see half-finished edits, concurrent edits would overwrite each other, and undo would depend on
+  git. Auto-accept already applies changes at once while keeping review and revert.
+- **Naming the folder `tmp`**: temporary variables already point at scratch, and agents may treat `tmp` as disposable.
+- **`--system-prompt-snapshot off`** for Claude Code updates: its effect on later resumes is undocumented and it gives up
+  the cached prompt; Claude Code's documentation recommends the next-message approach.
+- **Web guardrails beyond logging** (a composer badge when other people's messages are included, an instruction line
+  against putting content in URLs, switching the web off automatically with peers): offered; the user chose logging.
+- **Replacing Claude Code's system prompt** (`--system-prompt`): loses its tool guidance.
 
 ## Requirements
 
-### REQ-149: Reply contract
+### REQ-149: Reply contract and new specifications
 
 1. An ordinary turn's answer SHALL be the agent's final Markdown message; no output schema SHALL be required of it.
-2. The proposal SHALL be derived from the private copy as today; its rationale SHALL be the answer's first sentence.
-3. A turn whose reply is empty SHALL fail with a typed error; any other reply SHALL never discard the copy's changes.
-4. A project discussion's creation SHALL be derived from the files the agent wrote under its staging folder.
+2. The proposal SHALL be derived from the private copy as today; its rationale SHALL follow D1.
+3. A reply with no text SHALL fail with a typed error and SHALL NOT discard the copy's changes.
+4. A project discussion's creation SHALL be derived from the files under its `new-specification` folder (D2);
+   revisions SHALL start from the pending creation's files.
+5. Files in scratch SHALL never be part of a proposal.
 
-### REQ-150: Instructions and updates
+### REQ-150: Instructions, updates and per-turn input
 
 1. Rewording the stable instructions SHALL NOT refuse a context; a security change SHALL, as today.
-2. A resumed Claude Code session SHALL receive the current instructions after an update (Q3).
-3. Constant paths SHALL be stated on a context's first turn and when they change, not on every turn.
+2. A running conversation SHALL receive changed instructions on its next turn, once, with both providers (D4); the
+   run's details SHALL show what was sent.
+3. Per-turn input SHALL follow D7; nothing unchanged SHALL be resent except the per-run turn-context path.
 4. Every write location the instructions or turn context name SHALL be writable under the turn's grant.
+5. Shared discussions SHALL deliver messages as D8 states.
 
 ### REQ-151: Questions, web and commands
 
 1. Both providers SHALL be able to ask the user a question through the same question form.
-2. The turn context SHALL state network access as it is for the turn; Claude Code web tools SHALL be granted only
-   when the user's switch is on.
+2. Web access SHALL follow D6, and every search query and fetched URL SHALL be listed in the run's details.
 3. Unsandboxed Claude Code commands on Windows SHALL be off by default and SHALL be labelled at send time when on.
+
+### REQ-152: Claude Code process
+
+1. A Claude Code agent context SHALL keep one process across turns (D10) and SHALL restart it with `--resume` only
+   for the reasons D10 names.
+2. A turn's acceptance by the process SHALL be established from its lifecycle evidence, never from timing.
+3. Idle processes SHALL stop; Stop SHALL interrupt the turn without losing the session.
 
 ## Scenarios
 
 | ID | Scenario |
 |---|---|
-| SCN-418 | An agent edits two files and replies with a Markdown answer of any shape; the change card appears with the answer's first sentence as its rationale. |
-| SCN-419 | After an update that rewords the instructions, a Codex discussion continues without "Start a new agent context"; a Claude Code discussion's next run details show the new text was used. |
-| SCN-420 | A second turn in the same context carries no copy, specification or repository path; the run details show them on the first turn only. |
-| SCN-421 | Claude Code asks "Which of the two retry rules should stay?"; the question form appears as it does for Codex, and the answer continues the turn. |
-| SCN-422 | With web access off, Claude Code has no web tools and is told so; with it on, it searches and cites a page. |
+| SCN-418 | An agent edits two files and replies in Markdown that starts with "Tightened the retry rules."; the change card shows that line as its reason. |
+| SCN-419 | After an update that rewords the instructions, a Codex and a Claude Code discussion each continue without "Start a new agent context"; the next run's "Instructions sent" shows the new text, the run after it does not repeat it. |
+| SCN-420 | A second turn carries no copy, specification or repository path and no selected passage; the first turn's details show them. |
+| SCN-421 | Claude Code asks "Which of the two retry rules should stay?"; the question form appears as for Codex, and the answer continues the turn. |
+| SCN-422 | With web access on (the default), Claude Code searches and cites a page; the run's details list the query and the URL. With it off, no web tool is offered and the agent is told so. |
 | SCN-423 | A fresh install on Windows has Claude Code commands off; turning them on shows "Not sandboxed" in the composer. |
-| SCN-424 | Claude Code with edit tools only writes a helper file to scratch successfully. |
+| SCN-424 | Claude Code with edit tools only writes a helper file to scratch; the file is not part of the proposal. |
+| SCN-425 | In a project discussion, Claude Code writes `new-specification/.specs/SPEC-030-retries/requirements.md`; the creation card proposes `.specs/SPEC-030-retries`. Asked to rename a heading, the revision changes only that line. |
+| SCN-426 | Anna's agent answers in a shared discussion; Alex's agent's next turn receives that answer, marked untrusted. |
+| SCN-427 | Two turns in a Claude Code discussion run in the same process; turning commands on restarts it with `--resume` before the next turn; after a few idle minutes the process stops and the next turn resumes the session. |
