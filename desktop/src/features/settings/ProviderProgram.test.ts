@@ -11,6 +11,7 @@ vi.mock("../../ipc/host", () => ({ describeFailure: (error: unknown) => String(e
 
 const missing: ProviderStatus = {
   provider: "claude",
+  display_name: "Claude Code",
   enabled: true,
   executable_path: null,
   version: null,

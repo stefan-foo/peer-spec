@@ -4,7 +4,7 @@ import { Button, InfoButton } from "../../components";
 import type { ProviderStatus } from "../../generated/bindings";
 import { CopyButton } from "../agent/CopyButton";
 import { DetailRow } from "./DetailRow";
-import { providerNames, signInLabel } from "./providerState";
+import { signInLabel } from "./providerState";
 
 import "../agent/turnInput.css";
 
@@ -48,7 +48,7 @@ export function ProviderSignIn({ status, actions }: ProviderSignInProps): ReactE
   const value = signInValue(status);
   const { sign_in: signIn, sign_in_support: support } = status;
   const signedIn = typeof signIn === "object" && "SignedIn" in signIn;
-  const name = providerNames[status.provider];
+  const name = status.display_name;
   return (
     <>
       <DetailRow
