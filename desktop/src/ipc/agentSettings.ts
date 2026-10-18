@@ -7,7 +7,6 @@ import type {
   ModelDefault,
   ModelPickerState,
   ModelRef,
-  ModelVisibility,
   CodexSettings,
   ContainmentStatusView,
   InlineChatDefaults,
@@ -80,22 +79,17 @@ export function modelPickerState(): Promise<ModelPickerState> {
   return call("model_picker_state");
 }
 
-/** `model_visibility`: the saved picker choices (`model-visibility.json`) that the table's rows derive from. */
-export function modelVisibility(): Promise<ModelVisibility> {
-  return call("model_visibility");
-}
-
-/**
- * `save_model_visibility`: saves the whole set of shown models and levels in one write. The core
- * refuses a set with nothing shown and repairs defaults that become hidden.
- */
-export function saveModelVisibility(visibility: ModelVisibility): Promise<null> {
-  return call("save_model_visibility", { visibility });
-}
-
 /** `toggle_model_visibility`: edits one model or its reasoning level and repairs hidden defaults. */
 export function toggleModelVisibility(model: ModelRef, effort: string | null, shown: boolean): Promise<null> {
   return call("toggle_model_visibility", { model, effort, shown });
+}
+
+/**
+ * `set_provider_models_shown`: shows or hides every listed model of `provider` in one write. The
+ * core refuses hiding the last shown models (`can_hide_all`) and repairs defaults that become hidden.
+ */
+export function setProviderModelsShown(provider: ProviderKind, shown: boolean): Promise<null> {
+  return call("set_provider_models_shown", { provider, shown });
 }
 
 /**
@@ -104,7 +98,10 @@ export function toggleModelVisibility(model: ModelRef, effort: string | null, sh
  * request (`OnRequest`). It starts only the provider's metadata read (never a turn or the
  * enforcement probe), so the caller asks for it on a person's action. Cancellable under `operationId`.
  */
-export function containmentStatus(provider: ProviderKind, operationId: string): Promise<ContainmentStatusView> {
+export function containmentStatus(
+  provider: ProviderKind,
+  operationId: string,
+): Promise<ContainmentStatusView> {
   return call("containment_status", { provider, operation_id: operationId });
 }
 

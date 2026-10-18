@@ -37,7 +37,7 @@ use peer_spec_core::discussions::{DiscussionAnchor, SpecificationDiscussionAncho
 use peer_spec_core::peer_tokens::{EncodedPeerToken, LocatedPeerToken};
 use peer_spec_core::preferences::{
     AgentEditPreferences, DocumentReading, InlineChatDefaults, ModelDefault, ModelPickerState,
-    ModelVisibility, PresentationPreferences, ReadingHistory,
+    PresentationPreferences, ReadingHistory,
 };
 use peer_spec_core::references::ReferenceTarget;
 use peer_spec_core::renderer_protocol::FrameMessage;
@@ -170,7 +170,6 @@ fn types() -> Types {
         .register::<AgentSetup>()
         .register::<peer_spec_core::agent::ProviderStatus>()
         .register::<AgentSwitches>()
-        .register::<ModelVisibility>()
         .register::<ModelPickerState>()
         .register::<ModelDefault>()
         .register::<ContainmentStatusView>()

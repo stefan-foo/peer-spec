@@ -10,14 +10,13 @@ import type {
   ProviderKind,
   ProviderStatus,
 } from "../../generated/bindings";
-import { modelVisibility, saveModelVisibility } from "../../ipc/agentSettings";
+import { setProviderModelsShown } from "../../ipc/agentSettings";
 import { presentationPreferences, updateLayoutPreferences } from "../../ipc/catalog";
 import { ModelVisibilitySettings } from "./ModelVisibilitySettings";
 
 vi.mock("../../ipc/agentSettings", () => ({
   toggleModelVisibility: vi.fn().mockResolvedValue(null),
-  modelVisibility: vi.fn(),
-  saveModelVisibility: vi.fn().mockResolvedValue(null),
+  setProviderModelsShown: vi.fn().mockResolvedValue(null),
 }));
 
 vi.mock("../../app/useSettingsChanged", () => ({ useSettingsRevision: () => 0 }));
@@ -50,7 +49,7 @@ function savedWithCollapsed(...collapsed: ProviderKind[]): PresentationPreferenc
 }
 
 beforeEach(() => {
-  vi.mocked(saveModelVisibility).mockClear();
+  vi.mocked(setProviderModelsShown).mockClear();
   savedPreferences = savedWithCollapsed();
   vi.mocked(presentationPreferences).mockReset();
   vi.mocked(presentationPreferences).mockImplementation(() => Promise.resolve(savedPreferences));
@@ -77,8 +76,20 @@ function row(provider: ProviderKind, id: string, name: string, shown: boolean): 
   };
 }
 
+/** The core's snapshot of `rows`, with each provider's group as the core reports it. */
 function pickerOf(...rows: ModelVisibilityRow[]): ModelPickerState {
-  return { models: [], unavailable: false, rows };
+  const providers = [...new Set(rows.map((entry) => entry.model.provider))];
+  const allShown = rows.filter((entry) => entry.shown).length;
+  return {
+    models: [],
+    unavailable: false,
+    rows,
+    groups: providers.map((provider) => {
+      const own = rows.filter((entry) => entry.model.provider === provider);
+      const shown = own.filter((entry) => entry.shown).length;
+      return { provider, shown, total: own.length, can_hide_all: shown === 0 || shown < allShown };
+    }),
+  };
 }
 
 function status(provider: ProviderKind, overrides: Partial<ProviderStatus> = {}): ProviderStatus {
@@ -134,14 +145,14 @@ function disclosure(container: HTMLElement, name: string): HTMLElement {
 }
 
 describe("Models table groups", () => {
-  it("orders groups Codex then Claude Code whatever order the rows come in, with shown counts", () => {
-    const view = mountTable(pickerOf(opus(true), sonnet(true), astra(true), borealis(false)), [
+  it("orders groups as the core reports the providers, with the core's shown counts", () => {
+    const view = mountTable(pickerOf(astra(true), borealis(false), opus(true), sonnet(true)), [
       status("claude"),
       status("codex"),
     ]);
     expect(headings(view.container)).toEqual([
-      "Codex 1 of 2 shown Show all",
       "Claude Code 2 of 2 shown Hide all",
+      "Codex 1 of 2 shown Show all",
     ]);
     view.unmount();
   });
@@ -168,14 +179,7 @@ describe("Models table groups", () => {
     again.unmount();
   });
 
-  it("shows every model of a group with one save, as the absent list once all are shown", async () => {
-    vi.mocked(modelVisibility).mockResolvedValue({
-      shown_models: [
-        { provider: "codex", model_id: "a" },
-        { provider: "claude", model_id: "o" },
-      ],
-      model_reasoning: [],
-    });
+  it("shows every model of a group with one core command", async () => {
     const onSaved = vi.fn().mockResolvedValue(undefined);
     const view = mountTable(
       pickerOf(astra(true), borealis(false), opus(true)),
@@ -185,32 +189,23 @@ describe("Models table groups", () => {
     );
     click(query(view.container, 'button[aria-label="Show all Codex models"]'));
     await settle();
-    expect(saveModelVisibility).toHaveBeenCalledOnce();
-    // Astra, Borealis and Opus are every discovered model, so the saved list is the absent one.
-    expect(vi.mocked(saveModelVisibility).mock.calls[0]?.[0]).toEqual({
-      shown_models: null,
-      model_reasoning: [],
-    });
+    expect(setProviderModelsShown).toHaveBeenCalledExactlyOnceWith("codex", true);
     expect(onSaved).toHaveBeenCalledOnce();
     view.unmount();
   });
 
-  it("hides every model of a group, keeping the other providers' shown models", async () => {
-    vi.mocked(modelVisibility).mockResolvedValue({ shown_models: null, model_reasoning: [] });
+  it("hides every model of a group", async () => {
     const view = mountTable(pickerOf(astra(true), opus(true), sonnet(true)), [
       status("codex"),
       status("claude"),
     ]);
     click(query(view.container, 'button[aria-label="Hide all Claude Code models"]'));
     await settle();
-    expect(vi.mocked(saveModelVisibility).mock.calls[0]?.[0]).toEqual({
-      shown_models: [{ provider: "codex", model_id: "a" }],
-      model_reasoning: [],
-    });
+    expect(setProviderModelsShown).toHaveBeenCalledExactlyOnceWith("claude", false);
     view.unmount();
   });
 
-  it("refuses to hide the group that holds the last shown models, and says why", async () => {
+  it("refuses to hide the group the core says holds the last shown models, and says why", async () => {
     vi.useFakeTimers();
     const view = mountTable(pickerOf(astra(false), borealis(false), opus(true), sonnet(true)), [
       status("codex"),
@@ -222,7 +217,7 @@ describe("Models table groups", () => {
     await act(async () => {
       await Promise.resolve();
     });
-    expect(saveModelVisibility).not.toHaveBeenCalled();
+    expect(setProviderModelsShown).not.toHaveBeenCalled();
     act(() => {
       hide.dispatchEvent(new PointerEvent("pointerenter", { pointerType: "mouse" }));
       vi.advanceTimersByTime(5_000);
