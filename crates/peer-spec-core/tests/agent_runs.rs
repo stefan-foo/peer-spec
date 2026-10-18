@@ -1,10 +1,7 @@
 //! Provider durability and explicit real-account acceptance through the production command boundary.
 use peer_spec_core::{
     Workbench,
-    agent::{
-        AgentActionIntent, AgentCaptureState, AgentConfiguration, AgentRun, AgentRunStatus,
-        ModelRef,
-    },
+    agent::{AgentActionIntent, AgentCaptureState, AgentRun, AgentRunStatus, ModelRef},
 };
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -74,19 +71,11 @@ impl Fixture {
             .conversation_id
     }
     fn inject_configuration(&self) {
-        let db = rusqlite::Connection::open(self.state.join("workbench.sqlite")).unwrap();
-        db.execute(
-            "INSERT INTO agent_settings(id,configuration) VALUES(1,?1)",
-            [serde_json::to_string(&AgentConfiguration {
-                executable_path: "/missing/codex".into(),
-                model: ModelRef::codex("gpt-6-astra"),
-                reasoning_effort: "low".into(),
-                mcp_servers_enabled: true,
-                plugins_enabled: true,
-                skills_enabled: true,
-                debug_diagnostics: false,
-            })
-            .unwrap()],
+        std::fs::write(
+            self.state.join("settings.toml"),
+            "[provider]\nmodel_provider = \"codex\"\nmodel = \"gpt-6-astra\"\nreasoning_effort = \"low\"\ndebug_diagnostics = false\n\n\
+             [provider.codex]\nenabled = true\nexecutable_path = \"/missing/codex\"\nmcp_servers_enabled = true\nplugins_enabled = true\nskills_enabled = true\n\n\
+             [provider.claude]\nenabled = false\ncommands = true\n",
         )
         .unwrap();
     }
@@ -335,14 +324,9 @@ fn real_codex_ask_and_followup_keep_conversation_capture_and_authorship() {
     let setup = f.app().discover_agent().unwrap();
     assert!(setup.available, "{:?}", setup.diagnostic);
     f.app()
-        .configure_agent(AgentConfiguration {
-            executable_path: setup.executable_path,
+        .configure_agent(peer_spec_core::preferences::InlineChatDefaults {
             model: ModelRef::codex("gpt-6-astra"),
             reasoning_effort: "low".into(),
-            mcp_servers_enabled: true,
-            plugins_enabled: true,
-            skills_enabled: true,
-            debug_diagnostics: false,
         })
         .unwrap();
     let conversation=f.submit(None,"Read the captured README.md using Python through your sandboxed shell. Reply with its exact fixture sentinel and the number of letters in APRICOT. Make no changes.");
@@ -447,14 +431,9 @@ fn real_luna_max_ask_completes_after_provider_setup() {
     let setup = f.app().discover_agent().unwrap();
     assert!(setup.available, "{:?}", setup.diagnostic);
     f.app()
-        .configure_agent(AgentConfiguration {
-            executable_path: setup.executable_path,
+        .configure_agent(peer_spec_core::preferences::InlineChatDefaults {
             model: ModelRef::codex("gpt-5.6-luna"),
             reasoning_effort: "max".into(),
-            mcp_servers_enabled: true,
-            plugins_enabled: true,
-            skills_enabled: true,
-            debug_diagnostics: false,
         })
         .unwrap();
     let before = std::fs::read(f.root.join("spec/README.md")).unwrap();
@@ -549,14 +528,9 @@ fn real_codex_inline_proposal_accept_and_revised_proposal_reject() {
     let setup = f.app().discover_agent().unwrap();
     assert!(setup.available, "{:?}", setup.diagnostic);
     f.app()
-        .configure_agent(AgentConfiguration {
-            executable_path: setup.executable_path,
+        .configure_agent(peer_spec_core::preferences::InlineChatDefaults {
             model: ModelRef::codex("gpt-6-astra"),
             reasoning_effort: "low".into(),
-            mcp_servers_enabled: true,
-            plugins_enabled: true,
-            skills_enabled: true,
-            debug_diagnostics: false,
         })
         .unwrap();
 
@@ -810,14 +784,9 @@ fn real_codex_reads_repository_and_loads_nested_instructions() {
     let setup = f.app().discover_agent().unwrap();
     assert!(setup.available, "{:?}", setup.diagnostic);
     f.app()
-        .configure_agent(AgentConfiguration {
-            executable_path: setup.executable_path,
+        .configure_agent(peer_spec_core::preferences::InlineChatDefaults {
             model: ModelRef::codex("gpt-6-astra"),
             reasoning_effort: "low".into(),
-            mcp_servers_enabled: true,
-            plugins_enabled: true,
-            skills_enabled: true,
-            debug_diagnostics: false,
         })
         .unwrap();
     let conversation = f.submit(None, "Repository verification: inspect ../src/uncommitted.txt with Python through the sandboxed shell and report its exact contents and the root and nested instruction markers. Do not modify any files or run an implementation skill.");
@@ -853,14 +822,9 @@ fn real_codex_questions_and_explicit_steering() {
     let setup = f.app().discover_agent().unwrap();
     assert!(setup.available, "{:?}", setup.diagnostic);
     f.app()
-        .configure_agent(AgentConfiguration {
-            executable_path: setup.executable_path,
+        .configure_agent(peer_spec_core::preferences::InlineChatDefaults {
             model: ModelRef::codex("gpt-6-astra"),
             reasoning_effort: "low".into(),
-            mcp_servers_enabled: true,
-            plugins_enabled: true,
-            skills_enabled: true,
-            debug_diagnostics: false,
         })
         .unwrap();
     let conversation = f.submit(None, "This is an explicit acceptance test of your native question tools. Make no file changes. First call request_user_input (the regular question tool; its blocking behavior is determined by the current mode) with one question id sync_choice and options SYNC-APRICOT and SYNC-PEAR. After the user answers, call request_user_input_async (nonblocking) with one question id async_choice and options ASYNC-PLUM and ASYNC-PEACH. Do not emulate either call in prose. While the asynchronous question is pending continue independent work: read the fixture README and wait briefly using a shell sleep of 15 seconds, so the test client can answer and send steering. Once you receive the explicit steering message, finish with the selected sync and async answer strings, the fixture sentinel, and the exact steering marker. If either native tool is unavailable, state that honestly and finish; do not imitate a tool call.");
@@ -1029,16 +993,11 @@ fn real_global_refinement_reads_unresolved_comments_on_demand() {
     let setup = f.app().discover_agent().unwrap();
     assert!(setup.available, "{:?}", setup.diagnostic);
     f.app()
-        .configure_agent(AgentConfiguration {
-            executable_path: setup.executable_path,
+        .configure_agent(peer_spec_core::preferences::InlineChatDefaults {
             model: ModelRef::codex(
                 std::env::var("PEER_SPEC_TEST_MODEL").unwrap_or_else(|_| "gpt-5.6-sol".into()),
             ),
             reasoning_effort: "low".into(),
-            mcp_servers_enabled: true,
-            plugins_enabled: true,
-            skills_enabled: true,
-            debug_diagnostics: false,
         })
         .unwrap();
     let source = f

@@ -1441,7 +1441,13 @@ fn scheduling_run_now_retains_frozen_input_and_replays_while_another_edit_is_act
         &other,
         "Later text must not replace the frozen instruction",
     );
-    fixture.database().execute("UPDATE agent_settings SET configuration=json_set(configuration,'$.model.model_id','changed-after-queueing')",[]).unwrap();
+    let settings = fixture.root.join("state/settings.toml");
+    let saved = std::fs::read_to_string(&settings).unwrap();
+    std::fs::write(
+        &settings,
+        saved.replace("model = \"fixture\"", "model = \"changed-after-queueing\""),
+    )
+    .unwrap();
     assert!(app.run_queued_edit_now(&second.run_id, 1).is_err());
     let admitted = app.run_queued_edit_now(&second.run_id, 0).unwrap();
     assert_eq!(admitted.run_id, second.run_id);

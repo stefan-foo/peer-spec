@@ -366,21 +366,28 @@ fn hidden_choices_do_not_reappear_when_shown_models_are_unavailable() {
 #[test]
 fn discussions_resolution_uses_saved_provider_defaults_and_repairs_them_without_starting_it() {
     let fixture = Fixture::new();
-    let configuration = serde_json::json!({
-        "executable_path": "unused-codex.exe", "model": ModelRef::codex("a"), "reasoning_effort": "high",
-        "skills_enabled": false,
-    });
-    fixture
-        .app
-        .writer()
-        .unwrap()
-        .store
-        .connection
-        .execute(
-            "INSERT INTO agent_settings(id,configuration) VALUES(1,?1)",
-            [configuration.to_string()],
-        )
-        .unwrap();
+    let directory = fixture.app.writer().unwrap().store.directory.clone();
+    std::fs::write(
+        directory.join("settings.toml"),
+        r#"[provider]
+model_provider = "codex"
+model = "a"
+reasoning_effort = "high"
+debug_diagnostics = false
+
+[provider.codex]
+enabled = true
+executable_path = "unused-codex.exe"
+mcp_servers_enabled = true
+plugins_enabled = true
+skills_enabled = false
+
+[provider.claude]
+enabled = false
+commands = true
+"#,
+    )
+    .unwrap();
     assert_eq!(
         fixture.app.discussion_model_defaults().unwrap(),
         Some(pair("a", "high"))
@@ -401,7 +408,7 @@ fn discussions_resolution_uses_saved_provider_defaults_and_repairs_them_without_
         crate::agent::saved_default_model(&fixture.app.writer().unwrap().store).unwrap(),
         Some(pair("a", "low"))
     );
-    assert!(!fixture.app.agent_switches().unwrap().skills_enabled);
+    assert!(!fixture.app.codex_settings().unwrap().skills_enabled);
     fixture
         .app
         .save_inline_chat_defaults(pair("b", "medium"))
@@ -639,10 +646,27 @@ fn invalid_saved_defaults_are_typed_errors_without_upgrade_or_fallback() {
         ));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), invalid);
     }
-    fixture.app.writer().unwrap().store.connection.execute(
-        "INSERT INTO agent_settings(id,configuration) VALUES(1,?1)",
-        [serde_json::json!({"executable_path":"unused-codex.exe", "model": ModelRef::codex(""), "reasoning_effort":"high"}).to_string()],
-    ).unwrap();
+    let directory = fixture.app.writer().unwrap().store.directory.clone();
+    std::fs::write(
+        directory.join("settings.toml"),
+        r#"[provider]
+model_provider = "codex"
+model = ""
+reasoning_effort = "high"
+debug_diagnostics = false
+
+[provider.codex]
+enabled = true
+mcp_servers_enabled = true
+plugins_enabled = true
+skills_enabled = true
+
+[provider.claude]
+enabled = false
+commands = true
+"#,
+    )
+    .unwrap();
     assert!(matches!(
         fixture.app.discussion_model_defaults(),
         Err(WorkbenchError::InvalidInput(_))

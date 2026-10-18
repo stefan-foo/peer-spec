@@ -1,11 +1,5 @@
 import type { PopUpOption } from "../../components";
-import type {
-  AgentConfiguration,
-  AgentModel,
-  AgentSetup,
-  AgentSwitches,
-  ModelRef,
-} from "../../generated/bindings";
+import type { AgentModel, AgentSwitches, CodexSettings, ModelRef } from "../../generated/bindings";
 
 /** A model and its reasoning effort: one choice, always saved together (the proposal's save rules). */
 export interface ModelPair {
@@ -111,31 +105,36 @@ export function pairForModel(models: readonly AgentModel[], key: string): ModelP
   };
 }
 
-/** The provider switches: the integrations a session may use and the diagnostics output. */
-export type SwitchField = keyof AgentSwitches;
-
-/** `switches` with one switch set. */
-export function withSwitch(switches: AgentSwitches, field: SwitchField, value: boolean): AgentSwitches {
-  return { ...switches, [field]: value };
-}
+/** Codex's integration switches, saved in its own section (`[provider.codex]`). */
+export type CodexSwitchField = "mcp_servers_enabled" | "plugins_enabled" | "skills_enabled";
 
 /**
- * The provider selection that saves `pair` as the default model. An existing selection keeps its
- * executable path; the first one starts from the resolved executable of the last discovery. Both
- * carry the saved `switches`, which exist without a model, so choosing a model never resets them.
+ * The switches the Safety section shows together: the shared ones (`[provider]`, diagnostics) and
+ * Codex's integration switches.
  */
-export function selectionWithDefault(
-  saved: AgentConfiguration | null,
-  switches: AgentSwitches,
-  setup: AgentSetup,
-  pair: ModelPair,
-): AgentConfiguration {
-  const base: AgentConfiguration = saved ?? {
-    executable_path: setup.executable_path,
-    model: pair.model,
-    reasoning_effort: pair.reasoning_effort,
+export type ProviderSwitches = AgentSwitches & Pick<CodexSettings, CodexSwitchField>;
+
+/** One switch of {@link ProviderSwitches}. */
+export type SwitchField = keyof ProviderSwitches;
+
+/** The switches the Safety section shows, from the saved shared switches and Codex's section. */
+export function providerSwitches(shared: AgentSwitches, codex: CodexSettings): ProviderSwitches {
+  return {
+    debug_diagnostics: shared.debug_diagnostics,
+    mcp_servers_enabled: codex.mcp_servers_enabled,
+    plugins_enabled: codex.plugins_enabled,
+    skills_enabled: codex.skills_enabled,
   };
-  return { ...base, ...switches, model: pair.model, reasoning_effort: pair.reasoning_effort };
+}
+
+/** Whether `field` is saved in Codex's section rather than with the shared switches. */
+export function isCodexSwitch(field: SwitchField): field is CodexSwitchField {
+  return field !== "debug_diagnostics";
+}
+
+/** `switches` with one switch set. */
+export function withSwitch<T extends object>(switches: T, field: keyof T, value: boolean): T {
+  return { ...switches, [field]: value };
 }
 
 /** "Updated 14:02": when the models were last loaded, in the person's locale. */

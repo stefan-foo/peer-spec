@@ -5,15 +5,16 @@
 //! (`model/list`, `config/read` and `skills/list`) with its cache (`provider_cache`), the runtime
 //! containment proof (`command/exec`) and the translation of the containment policy into Codex
 //! configuration (`policy`), prompt-protocol schema generation (`prompt_protocol`), thread and
-//! turn methods (`thread`, `session`), compaction (`compaction`), context usage reports (`usage`)
-//! and the account limits read (`limits`, SPEC-012), the output item phases the turn
-//! loop routes, the continuity boundary fields (`boundary`) and Codex executable resolution
-//! (`executable`, T1.25; the per-OS program lookup stays in `platform`).
+//! turn methods (`thread`, `session`), compaction (`compaction`), context usage reports (`usage`),
+//! the account limits read (`limits`, SPEC-012) and sign-in (`account`, SPEC-021), the output
+//! item phases the turn loop routes, the continuity boundary fields (`boundary`) and Codex
+//! executable resolution (`executable`, T1.25; the per-OS program lookup stays in `platform`).
 //!
 //! Dependency direction: this module uses the neutral `agent` modules (runs, captures, questions,
 //! steering, continuity, output); they reach Codex only through [`ProviderKind`] dispatch.
 //!
 //! [`ProviderKind`]: super::ProviderKind
+pub(in crate::agent) mod account;
 pub(in crate::agent) mod boundary;
 pub(in crate::agent) mod compaction;
 mod diagnostics;

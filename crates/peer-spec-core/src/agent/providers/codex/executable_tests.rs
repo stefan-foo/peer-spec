@@ -167,7 +167,7 @@ fn npm_only_install_resolves_the_native_binary_and_never_runs_a_shim() {
         &resolved,
         &work,
         &work,
-        &crate::agent::AgentSwitches::default(),
+        &crate::agent::SessionSwitches::default(),
         &stop(),
     )
     .unwrap();
@@ -334,7 +334,7 @@ fn discovery_with_an_unloadable_configuration_reports_update_guidance() {
         &executable,
         &scratch.0,
         &scratch.0,
-        &crate::agent::AgentSwitches::default(),
+        &crate::agent::SessionSwitches::default(),
         &stop(),
     )
     .err()
