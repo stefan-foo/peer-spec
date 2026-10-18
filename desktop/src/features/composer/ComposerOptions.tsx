@@ -1,4 +1,4 @@
-import { type ReactElement, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type ReactElement, useCallback, useLayoutEffect, useRef, useState } from "react";
 
 import { Icon, type MenuAction, type MenuItemAction, MenuPopup, SegmentedControl } from "../../components";
 import type { AgentModel } from "../../generated/bindings";
@@ -64,21 +64,12 @@ export function ComposerOptions({
     explicit?.reasoning_effort ?? selection?.reasoning_effort ?? models.configuration?.reasoning_effort ?? "";
   const available = models.pickable?.models ?? null;
   const selected: AgentModel | undefined = available?.find((model) => agentModelKey(model) === modelValue);
-  // A saved level the selected model does not offer is replaced by the model's default (D5).
+  // A saved level the selected model does not offer is replaced by the model's default (D5); the
+  // core makes the same replacement when it resolves the turn's choice, so nothing is saved here.
   const effort =
     selected === undefined || selected.reasoning_efforts.includes(savedEffort)
       ? savedEffort
       : selected.default_reasoning_effort;
-  // The core would refuse a turn at the unsupported level, so the shown replacement is saved as the
-  // discussion's choice too. Nothing changes while a message is being recorded or a run is active.
-  useEffect(() => {
-    if (!agentControls || modelsBusy || selected === undefined || effort === savedEffort) return;
-    session.setModel({
-      model: { provider: selected.provider, model_id: selected.id },
-      reasoning_effort: effort,
-    });
-  }, [agentControls, modelsBusy, selected, effort, savedEffort, session]);
-
   if (!agentControls) return <></>;
 
   const name =
