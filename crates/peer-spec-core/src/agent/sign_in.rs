@@ -148,9 +148,13 @@ impl Workbench {
         open_sign_in_page: &mut dyn FnMut(&str) -> Result<(), WorkbenchError>,
         cancellation: &Cancellation,
     ) -> Result<ProviderStatus, WorkbenchError> {
-        self.change_sign_in(provider, cancellation, |account, settings, directory, stop| {
-            account.sign_in(settings, directory, open_sign_in_page, stop)
-        })
+        self.change_sign_in(
+            provider,
+            cancellation,
+            |account, settings, directory, stop| {
+                account.sign_in(settings, directory, open_sign_in_page, stop)
+            },
+        )
     }
 
     /// Signs out of `provider` through its own program (Codex: `account/logout`, which removes
@@ -161,9 +165,11 @@ impl Workbench {
         provider: ProviderKind,
         cancellation: &Cancellation,
     ) -> Result<ProviderStatus, WorkbenchError> {
-        self.change_sign_in(provider, cancellation, |account, settings, directory, stop| {
-            account.sign_out(settings, directory, stop)
-        })
+        self.change_sign_in(
+            provider,
+            cancellation,
+            |account, settings, directory, stop| account.sign_out(settings, directory, stop),
+        )
     }
 
     /// Runs `change` with `provider`'s account adapter as the one sign-in in progress, with the

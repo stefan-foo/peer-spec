@@ -797,3 +797,31 @@ fn provider_groups_report_counts_and_toggle_all_of_one_provider() {
         Err(WorkbenchError::InvalidInput(_))
     ));
 }
+
+#[test]
+fn default_models_report_the_level_each_model_offers_and_keep_the_saved_files() {
+    let fixture = Fixture::new();
+    fixture
+        .app
+        .save_inline_chat_defaults(pair("a", "medium"))
+        .unwrap();
+    fixture
+        .app
+        .save_diagram_repair_defaults(ModelDefault::Explicit {
+            selection: pair("b", "medium"),
+        })
+        .unwrap();
+    let defaults = fixture.app.default_models().unwrap();
+    assert_eq!(defaults.discussions, Some(pair("a", "high")));
+    assert_eq!(defaults.prompt_refiner, ModelDefault::Inherit);
+    assert_eq!(
+        defaults.diagram_repair,
+        ModelDefault::Explicit {
+            selection: pair("b", "medium")
+        }
+    );
+    assert_eq!(
+        fixture.app.inline_chat_defaults().unwrap(),
+        Some(pair("a", "medium"))
+    );
+}

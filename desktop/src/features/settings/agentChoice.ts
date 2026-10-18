@@ -41,8 +41,9 @@ export interface ChoiceView {
 }
 
 /**
- * What the pop-ups show. Unlisted saved choices get a placeholder and warning, keeping hidden
- * models and levels out of the options. Before discovery the saved choice can still be displayed.
+ * What the pop-ups show. `saved` is the choice as the core reports it, with the level its model
+ * offers. An unlisted saved model gets a placeholder and warning, keeping hidden models out of the
+ * options. Before discovery the saved choice can still be displayed.
  */
 export function describeChoice(saved: ModelPair | null, models: readonly AgentModel[] | null): ChoiceView {
   const listed: PopUpOption<string>[] = (models ?? []).map((model) => ({
@@ -77,32 +78,25 @@ export function describeChoice(saved: ModelPair | null, models: readonly AgentMo
       unavailable,
     };
   }
-  const efforts: PopUpOption<string>[] = found.reasoning_efforts.map((effort) => ({
-    value: effort,
-    label: reasoningLabel(effort),
-  }));
-  if (!found.reasoning_efforts.includes(saved.reasoning_effort)) {
-    efforts.unshift({ value: unsetValue, label: "Choose…", disabled: true });
-  }
   return {
     modelOptions: listed,
     modelValue: key,
-    effortOptions: efforts,
-    effortValue: found.reasoning_efforts.includes(saved.reasoning_effort)
-      ? saved.reasoning_effort
-      : unsetValue,
+    effortOptions: found.reasoning_efforts.map((effort) => ({
+      value: effort,
+      label: reasoningLabel(effort),
+    })),
+    effortValue: saved.reasoning_effort,
     unavailable: false,
   };
 }
 
-/** Choosing a model resets the effort to that model's default, so the pair is always valid. */
-export function pairForModel(models: readonly AgentModel[], key: string): ModelPair | undefined {
-  const model = models.find((candidate) => agentModelKey(candidate) === key);
-  if (model === undefined) return undefined;
-  return {
-    model: { provider: model.provider, model_id: model.id },
-    reasoning_effort: model.default_reasoning_effort,
-  };
+/**
+ * The level a model chosen in a menu starts at: `current` when that model offers it, else the
+ * model's default (SPEC-021 REQ-137.2). The core reports the level a saved choice runs at; this is
+ * only the menu's choice of the next pair to save.
+ */
+export function levelForChosenModel(model: AgentModel, current: string): string {
+  return model.reasoning_efforts.includes(current) ? current : model.default_reasoning_effort;
 }
 
 /** Codex's integration switches, saved in its own section (`[provider.codex]`). */

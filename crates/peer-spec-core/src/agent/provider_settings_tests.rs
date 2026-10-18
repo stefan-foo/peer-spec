@@ -444,7 +444,12 @@ fn refresh_sign_in_keeps_the_discovered_models() {
         executable_path: Some(claude.to_string_lossy().into_owned()),
     })
     .unwrap();
-    let discoveries = || std::fs::read_to_string(&log).unwrap_or_default().lines().count();
+    let discoveries = || {
+        std::fs::read_to_string(&log)
+            .unwrap_or_default()
+            .lines()
+            .count()
+    };
     let before = app.discover_agent().unwrap();
     assert_eq!(
         status(&before, ProviderKind::ClaudeCode).state,
@@ -770,7 +775,11 @@ fn codex_sign_out_reads_status_again_and_claude_code_is_refused() {
     assert!(codex.requested("account/logout"));
     assert_eq!(signed_out.state, InstallState::NotSignedIn);
     assert_eq!(signed_out.sign_in, SignInState::NotSignedIn);
-    assert_eq!(codex.spawns(), 1, "the sign-in is read on the sign-out's own process");
+    assert_eq!(
+        codex.spawns(),
+        1,
+        "the sign-in is read on the sign-out's own process"
+    );
     let latest = crate::execution::tests::block_on(app.latest_agent_setup()).unwrap();
     assert_eq!(status(&latest, ProviderKind::Codex), &signed_out);
 

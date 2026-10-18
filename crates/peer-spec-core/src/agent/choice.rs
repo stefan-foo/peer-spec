@@ -198,7 +198,7 @@ pub(super) fn select_model(
 /// the advertised model offers it, else that model's default, so a saved level the model no
 /// longer offers does not refuse the turn. A model missing from `models` keeps `reasoning_effort`
 /// for [`validate_selection`] to refuse.
-pub(super) fn offered_effort(
+pub(crate) fn offered_effort(
     model: &ModelRef,
     reasoning_effort: String,
     models: &[AgentModel],

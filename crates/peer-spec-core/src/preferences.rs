@@ -173,6 +173,17 @@ pub(crate) fn collaboration_profile_at(
     Ok(profile)
 }
 
+/// The choices of the Settings default models table as they run: each explicit selection carries
+/// the level its model offers ([`Workbench::default_models`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct DefaultModels {
+    /// The Discussions default; `None` while none is configured (setup required).
+    pub discussions: Option<InlineChatDefaults>,
+    pub prompt_refiner: ModelDefault,
+    pub diagram_repair: ModelDefault,
+}
+
 /// Model and effort used for initial defaults or an explicit discussion selection.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -183,6 +194,16 @@ pub struct InlineChatDefaults {
 }
 
 impl InlineChatDefaults {
+    /// This choice with the level its model offers among `models` ([`offered_effort`](crate::agent::offered_effort)).
+    fn offered(self, models: &[crate::agent::AgentModel]) -> Self {
+        let reasoning_effort =
+            crate::agent::offered_effort(&self.model, self.reasoning_effort, models);
+        Self {
+            model: self.model,
+            reasoning_effort,
+        }
+    }
+
     /// Reads a saved selection file. A file written before schema 12 names a bare Codex model,
     /// which is read as that Codex model ([`legacy_model`](crate::agent::legacy_model)).
     fn read_stored(path: &std::path::Path) -> Result<Self, WorkbenchError> {
@@ -599,6 +620,27 @@ impl Workbench {
             ModelDefault::Inherit => self.discussion_model_defaults(),
             ModelDefault::Explicit { selection } => Ok(Some(selection)),
         }
+    }
+
+    /// The Settings default models table (SPEC-021 REQ-137.2): each saved choice with the reasoning
+    /// level its model offers in the latest discovery, so a saved level the model no longer offers
+    /// reads as that model's default, the level a turn runs at. Reads saved files and the latest
+    /// discovery only; nothing is saved or started.
+    pub fn default_models(&self) -> Result<DefaultModels, WorkbenchError> {
+        let models = self.discovered_models();
+        let explicit = |preference: ModelDefault| match preference {
+            ModelDefault::Inherit => ModelDefault::Inherit,
+            ModelDefault::Explicit { selection } => ModelDefault::Explicit {
+                selection: selection.offered(&models),
+            },
+        };
+        Ok(DefaultModels {
+            discussions: self
+                .discussion_model_defaults()?
+                .map(|selection| selection.offered(&models)),
+            prompt_refiner: explicit(self.prompt_refinement_settings()?.model),
+            diagram_repair: explicit(self.diagram_repair_defaults()?),
+        })
     }
 
     /// The app's Discussions choice: its dedicated defaults, then the saved provider selection.
@@ -1057,7 +1099,10 @@ mod tests {
         let saved: serde_json::Value =
             serde_json::from_slice(&std::fs::read(root.join("presentation.json")).unwrap())
                 .unwrap();
-        assert_eq!(saved["collapsed_model_providers"], serde_json::json!(["claude"]));
+        assert_eq!(
+            saved["collapsed_model_providers"],
+            serde_json::json!(["claude"])
+        );
         assert_eq!(saved["reader_font"], "charter");
         assert_eq!(saved["reader_line_spacing"], "compact");
         assert_eq!(saved["reader_measure"], "full");

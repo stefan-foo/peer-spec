@@ -1,18 +1,19 @@
 import { type ReactElement, useCallback, useEffect, useState } from "react";
 
+import { entityKeys } from "../../app/entityCache";
+import { useEntityRevision } from "../../app/useEntityRevision";
 import { useSettingsRevision } from "../../app/useSettingsChanged";
 import { Button, InlineNotice } from "../../components";
 import type { ModelDefault, ProviderKind } from "../../generated/bindings";
 import {
   configureAgent,
-  diagramRepairDefaults,
-  inlineChatDefaults,
+  defaultModels,
   saveDiagramRepairDefaults,
   saveInlineChatDefaults,
 } from "../../ipc/agentSettings";
 import { agentConfiguration } from "../../ipc/composer";
 import { describeFailure, hasHost } from "../../ipc/host";
-import { promptRefinementSettings, updatePromptRefinementModel } from "../../ipc/prompts";
+import { updatePromptRefinementModel } from "../../ipc/prompts";
 import { useAgentModels } from "../composer/AgentModels";
 import { type ModelPair, updatedText } from "./agentChoice";
 import { ModelDefaultRow } from "./ModelDefaultRow";
@@ -79,16 +80,18 @@ export function ModelsPage({ onOpenProvider }: ModelsPageProps): ReactElement {
     "PromptRefinement",
     "DiagramRepairDefaults",
   );
+  // A discovery can change the level a saved choice runs at, which the core reports.
+  const setupRevision = useEntityRevision(entityKeys.agentSetup);
 
   useEffect(() => {
     if (!hasHost()) return;
     let current = true;
-    Promise.all([inlineChatDefaults(), promptRefinementSettings(), diagramRepairDefaults()]).then(
-      ([inline, refinement, repair]) => {
+    defaultModels().then(
+      (defaults) => {
         if (!current) return;
-        setDiscussion(inline);
-        setRefiner(refinement.model);
-        setDiagram(repair);
+        setDiscussion(defaults.discussions);
+        setRefiner(defaults.prompt_refiner);
+        setDiagram(defaults.diagram_repair);
       },
       (error: unknown) => {
         if (current) setLoadFailure(`The saved models could not be read: ${describeFailure(error)}`);
@@ -97,7 +100,7 @@ export function ModelsPage({ onOpenProvider }: ModelsPageProps): ReactElement {
     return () => {
       current = false;
     };
-  }, [settingsRevision]);
+  }, [settingsRevision, setupRevision]);
 
   const discussionPair = discussion;
 
@@ -137,15 +140,10 @@ export function ModelsPage({ onOpenProvider }: ModelsPageProps): ReactElement {
   const shownModels = models.pickable?.models ?? null;
 
   const visibilitySaved = async (): Promise<void> => {
-    const [inline, refinement, repair] = await Promise.all([
-      inlineChatDefaults(),
-      promptRefinementSettings(),
-      diagramRepairDefaults(),
-      models.refreshPickable(),
-    ]);
-    setDiscussion(inline);
-    setRefiner(refinement.model);
-    setDiagram(repair);
+    const [defaults] = await Promise.all([defaultModels(), models.refreshPickable()]);
+    setDiscussion(defaults.discussions);
+    setRefiner(defaults.prompt_refiner);
+    setDiagram(defaults.diagram_repair);
   };
 
   const explicitPair = (preference: ModelDefault | undefined): ModelPair | null | undefined =>

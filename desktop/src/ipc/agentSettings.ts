@@ -9,6 +9,7 @@ import type {
   ModelRef,
   CodexSettings,
   ContainmentStatusView,
+  DefaultModels,
   InlineChatDefaults,
   ProviderKind,
   ProviderStatus,
@@ -187,19 +188,17 @@ export function updateAgentSwitches(change: (saved: AgentSwitches) => AgentSwitc
   });
 }
 
-/** `inline_chat_defaults`: the effective app Discussions default; `null` requires setup. */
-export function inlineChatDefaults(): Promise<InlineChatDefaults | null> {
-  return call("inline_chat_defaults");
+/**
+ * `default_models`: the Discussions, prompt refiner and diagram repair choices, each with the
+ * reasoning level its model offers in the latest discovery (SPEC-021 REQ-137.2). Starts no provider.
+ */
+export function defaultModels(): Promise<DefaultModels> {
+  return call("default_models");
 }
 
 /** `save_inline_chat_defaults`: saves the default model and effort of new discussions. */
 export function saveInlineChatDefaults(defaults: InlineChatDefaults): Promise<null> {
   return call("save_inline_chat_defaults", { defaults });
-}
-
-/** `diagram_repair_defaults`: the inherit/explicit preference of diagram repair. */
-export function diagramRepairDefaults(): Promise<ModelDefault> {
-  return call("diagram_repair_defaults");
 }
 
 /** `save_diagram_repair_defaults`: saves the model and effort of diagram repair. */

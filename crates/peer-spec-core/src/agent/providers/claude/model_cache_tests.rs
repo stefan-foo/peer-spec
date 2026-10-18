@@ -171,7 +171,12 @@ fn a_status_without_a_program_to_ask_reports_the_curated_list_and_why() {
     };
     let read = |status: ProviderStatus| {
         let (status, models) = cache
-            .for_status(status, &fixture.folder, Freshness::Cached, &Cancellation::new())
+            .for_status(
+                status,
+                &fixture.folder,
+                Freshness::Cached,
+                &Cancellation::new(),
+            )
             .unwrap();
         (status.model_source, models)
     };
