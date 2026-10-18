@@ -1,18 +1,18 @@
 import type {
-  AgentSwitches,
   AgentTalkPolicy,
   AgentTalkSettings,
   ClaudeCodeCommands,
-  ClaudeCodeSettings,
   ModelDefault,
   ModelPickerState,
   ModelRef,
-  CodexSettings,
   ContainmentStatusView,
   DefaultModels,
   InlineChatDefaults,
   ProviderKind,
+  ProviderProgram,
   ProviderStatus,
+  SessionSwitch,
+  SessionSwitches,
 } from "../generated/bindings";
 import { call } from "./host";
 
@@ -62,17 +62,20 @@ export function signOutProvider(provider: ProviderKind, operationId: string): Pr
   return call("sign_out_provider", { provider, operation_id: operationId });
 }
 
-/** `agent_switches`: the saved shared switches (`[provider]`), which exist without a default model. */
-export function agentSwitches(): Promise<AgentSwitches> {
-  return call("agent_switches");
+/**
+ * `session_switches`: the switches newly started provider processes apply (Codex's integrations
+ * and the shared diagnostics switch), which exist without a default model. Reads a file only.
+ */
+export function sessionSwitches(): Promise<SessionSwitches> {
+  return call("session_switches");
 }
 
 /**
- * `save_agent_switches`: saves the shared switches. It needs no default model and starts no
- * discovery; every other setting is kept.
+ * `save_session_switch`: saves one switch, keeping every other setting, and resolves with the
+ * switches as saved. It needs no default model and starts no discovery.
  */
-export function saveAgentSwitches(switches: AgentSwitches): Promise<null> {
-  return call("save_agent_switches", { switches });
+export function saveSessionSwitch(name: SessionSwitch, enabled: boolean): Promise<SessionSwitches> {
+  return call("save_session_switch", { switch: name, enabled });
 }
 
 /** `model_picker_state`: filtered choices and table toggle eligibility, owned by the core. */
@@ -106,14 +109,20 @@ export function containmentStatus(
   return call("containment_status", { provider, operation_id: operationId });
 }
 
-/** `claude_code_settings`: Claude Code's saved section (turned on, optional path). Reads a file only. */
-export function claudeCodeSettings(): Promise<ClaudeCodeSettings> {
-  return call("claude_code_settings");
+/** `provider_program`: whether `provider` is turned on and its chosen program. Reads a file only. */
+export function providerProgram(provider: ProviderKind): Promise<ProviderProgram> {
+  return call("provider_program", { provider });
 }
 
-/** `save_claude_code_settings`: saves Claude Code's section; every other setting is kept. */
-export function saveClaudeCodeSettings(settings: ClaudeCodeSettings): Promise<null> {
-  return call("save_claude_code_settings", { settings });
+/**
+ * `save_provider_program`: saves whether `provider` is on and its program, keeping every other
+ * setting; resolves with what was saved.
+ */
+export function saveProviderProgram(
+  provider: ProviderKind,
+  program: ProviderProgram,
+): Promise<ProviderProgram> {
+  return call("save_provider_program", { provider, program });
 }
 
 /**
@@ -130,62 +139,11 @@ export function saveClaudeCodeCommands(enabled: boolean): Promise<null> {
 }
 
 /**
- * `codex_settings`: Codex's saved settings (turned on, optional path, integration switches). Reads a
- * file only.
- */
-export function codexSettings(): Promise<CodexSettings> {
-  return call("codex_settings");
-}
-
-/** `save_codex_settings`: saves Codex's section; every other setting is kept. */
-export function saveCodexSettings(settings: CodexSettings): Promise<null> {
-  return call("save_codex_settings", { settings });
-}
-
-/**
  * `choose_program_file`: the native file dialog for a provider's executable (named by `title`);
  * the chosen absolute path, or `null` when cancelled.
  */
 export function chooseProgramFile(title?: string): Promise<string | null> {
   return call("choose_program_file", { title: title ?? null });
-}
-
-/** The tail of the queued {@link updateCodexSettings} and {@link updateAgentSwitches} calls. */
-let configurationUpdates: Promise<unknown> = Promise.resolve();
-
-/** Runs `task` after every update queued before it; its own failure goes to its caller only. */
-function serialized<T>(task: () => Promise<T>): Promise<T> {
-  const update = configurationUpdates.then(task);
-  // The queue only orders the updates; each caller still receives its own failure.
-  configurationUpdates = update.catch(() => undefined);
-  return update;
-}
-
-/**
- * Changes part of Codex's saved section: reads it, applies `change` and saves the result with
- * {@link saveCodexSettings}, because the core replaces the whole section. Updates run one at a
- * time, so two Codex settings changed in quick succession (the program and a switch) cannot both
- * read the same section and the later save undo the earlier one. Resolves with the saved section.
- */
-export function updateCodexSettings(change: (saved: CodexSettings) => CodexSettings): Promise<CodexSettings> {
-  return serialized(async () => {
-    const next = change(await codexSettings());
-    await saveCodexSettings(next);
-    return next;
-  });
-}
-
-/**
- * Changes the saved shared switches: reads them, applies `change` and saves them with
- * {@link saveAgentSwitches}, in the same queue as {@link updateCodexSettings}. Resolves with the
- * saved switches.
- */
-export function updateAgentSwitches(change: (saved: AgentSwitches) => AgentSwitches): Promise<AgentSwitches> {
-  return serialized(async () => {
-    const next = change(await agentSwitches());
-    await saveAgentSwitches(next);
-    return next;
-  });
 }
 
 /**

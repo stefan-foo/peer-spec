@@ -95,7 +95,7 @@ export async function run(app) {
   const claude = join(app.runDirectory, "claude.exe");
   copyFileSync(fakeClaude, claude);
   writeFileSync(join(app.runDirectory, "claude.json"), JSON.stringify({ auth: { loggedIn: true, authMethod: "claude.ai", subscriptionType: "max" } }));
-  await invoke(window, "save_claude_code_settings", { settings: { enabled: true, executable_path: claude } });
+  await invoke(window, "save_provider_program", { provider: "claude", program: { enabled: true, executable_path: claude } });
   // The launch discovers the models of both providers.
   await app.restart();
   await app.window.waitForText("No projects", { timeout: 20_000 });

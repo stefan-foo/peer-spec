@@ -141,22 +141,26 @@ fn draft_skill_selections_cannot_be_added_removed_changed_or_quoted_away() {
 fn admission_captures_the_effective_choice_without_requiring_a_provider_default() {
     let root = std::env::temp_dir().join(format!("peer-refinement-{}", uuid::Uuid::new_v4()));
     let app = Workbench::new(root.to_str().unwrap()).unwrap();
-    app.save_codex_settings(crate::agent::CodexSettings {
-        enabled: true,
-        executable_path: Some(
-            root.join("missing-codex.exe")
-                .to_string_lossy()
-                .into_owned(),
-        ),
-        mcp_servers_enabled: false,
-        plugins_enabled: false,
-        skills_enabled: false,
-    })
+    app.save_provider_program(
+        crate::agent::ProviderKind::Codex,
+        crate::agent::ProviderProgram {
+            enabled: true,
+            executable_path: Some(
+                root.join("missing-codex.exe")
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
+        },
+    )
     .unwrap();
-    app.save_agent_switches(crate::agent::AgentSwitches {
-        debug_diagnostics: true,
-    })
-    .unwrap();
+    for (switch, enabled) in [
+        (crate::agent::SessionSwitch::McpServersEnabled, false),
+        (crate::agent::SessionSwitch::PluginsEnabled, false),
+        (crate::agent::SessionSwitch::SkillsEnabled, false),
+        (crate::agent::SessionSwitch::DebugDiagnostics, true),
+    ] {
+        app.save_session_switch(switch, enabled).unwrap();
+    }
     let switches = crate::agent::SessionSwitches {
         mcp_servers_enabled: false,
         plugins_enabled: false,
@@ -236,11 +240,13 @@ fn run_admission_refuses_unsupported_inheritance_and_disabled_explicit_provider_
         matches!(&error, WorkbenchError::Unavailable(message) if message.contains("Claude Code cannot refine")),
         "{error}"
     );
-    app.save_codex_settings(crate::agent::CodexSettings {
-        enabled: false,
-        executable_path: None,
-        ..crate::agent::CodexSettings::default()
-    })
+    app.save_provider_program(
+        crate::agent::ProviderKind::Codex,
+        crate::agent::ProviderProgram {
+            enabled: false,
+            executable_path: None,
+        },
+    )
     .unwrap();
     app.save_prompt_refinement_settings(PromptRefinementSettings {
         instructions: "Rewrite.".into(),

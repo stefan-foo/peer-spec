@@ -55,12 +55,15 @@ impl ProjectRepository {
     /// Settings whose default model is the fake provider's.
     fn configure_fake(&self) {
         self.app()
-            .save_codex_settings(CodexSettings {
-                executable_path: Some(crate::test_support::absolute(
-                    "/missing/peer-spec-project-codex",
-                )),
-                ..CodexSettings::default()
-            })
+            .save_provider_program(
+                crate::agent::ProviderKind::Codex,
+                crate::agent::ProviderProgram {
+                    enabled: true,
+                    executable_path: Some(crate::test_support::absolute(
+                        "/missing/peer-spec-project-codex",
+                    )),
+                },
+            )
             .unwrap();
         self.app()
             .configure_agent(InlineChatDefaults {
@@ -538,14 +541,20 @@ fn project_skills_are_discovered_at_the_repository_root_and_mentions_validate() 
             "default": [{"respond": response}]
         }),
     );
-    app.save_codex_settings(CodexSettings {
-        enabled: true,
-        executable_path: Some(executable.to_string_lossy().into_owned()),
-        mcp_servers_enabled: false,
-        plugins_enabled: false,
-        skills_enabled: true,
-    })
+    app.save_provider_program(
+        crate::agent::ProviderKind::Codex,
+        crate::agent::ProviderProgram {
+            enabled: true,
+            executable_path: Some(executable.to_string_lossy().into_owned()),
+        },
+    )
     .unwrap();
+    for switch in [
+        crate::agent::SessionSwitch::McpServersEnabled,
+        crate::agent::SessionSwitch::PluginsEnabled,
+    ] {
+        app.save_session_switch(switch, false).unwrap();
+    }
 
     let catalog = app
         .discover_skills(&fixture.owner(), &Cancellation::new())

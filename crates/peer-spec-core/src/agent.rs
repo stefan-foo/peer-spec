@@ -474,26 +474,26 @@ impl Workbench {
         );
     }
 
-    /// Reads the saved shared provider switches (`[provider]`: debug diagnostics), which exist
-    /// whether or not a default model was saved. A store without settings reports
-    /// [`AgentSwitches::default`]. Codex's integration switches are in [`Self::codex_settings`].
-    pub fn agent_switches(&self) -> Result<AgentSwitches, WorkbenchError> {
-        Ok(persistence::settings(&self.writer()?.store)?.switches)
-    }
-
-    /// Saves the shared provider switches, keeping every other setting: they need no default
-    /// model and no discovery. Newly started provider processes use them; running ones keep
-    /// theirs. Publishes [`crate::ChangeKind::SettingsChanged`].
-    pub fn save_agent_switches(&self, switches: AgentSwitches) -> Result<(), WorkbenchError> {
-        let state = self.writer()?;
-        persistence::save_switches(&state.store, switches)?;
-        state.publish_settings_changed(SettingsArea::Agent)
-    }
-
     /// The switches a provider spawn applies now (Codex's integrations and the shared switches),
-    /// for diagnostics. Reads the settings file only.
-    pub(crate) fn session_switches(&self) -> Result<SessionSwitches, WorkbenchError> {
+    /// which Settings shows and diagnostics report; they exist whether or not a default model was
+    /// saved. Reads the settings file only.
+    pub fn session_switches(&self) -> Result<SessionSwitches, WorkbenchError> {
         Ok(persistence::settings(&self.writer()?.store)?.session_switches())
+    }
+
+    /// Saves one switch in the section that holds it, keeping every other setting, and returns the
+    /// switches as saved. It needs no default model and starts no discovery; newly started
+    /// provider processes use it and running ones keep theirs. Publishes
+    /// [`crate::ChangeKind::SettingsChanged`].
+    pub fn save_session_switch(
+        &self,
+        switch: SessionSwitch,
+        enabled: bool,
+    ) -> Result<SessionSwitches, WorkbenchError> {
+        let state = self.writer()?;
+        let saved = persistence::save_session_switch(&state.store, switch, enabled)?;
+        state.publish_settings_changed(SettingsArea::Agent)?;
+        Ok(saved)
     }
 
     /// Explicit setup discovers supported models without starting a model turn.
@@ -794,63 +794,40 @@ impl Workbench {
         Ok(())
     }
 
-    /// The saved Codex settings (SPEC-010 E14, SPEC-021 REQ-139.2): whether Codex is turned on,
-    /// the executable the person chose (`None` for detection) and its integration switches; the
-    /// defaults of a fresh store when none are saved. Reads the file only; nothing starts.
-    pub fn codex_settings(&self) -> Result<CodexSettings, WorkbenchError> {
-        Ok(persistence::settings_at(self.core.directory())?.codex)
-    }
-
-    /// Saves Codex's section, keeping every other setting. A saved path must be absolute; it is
-    /// checked when discovery or a turn starts. Turning Codex off does not change saved model
-    /// choices that name its models: their turns are refused until it is turned on again. New
-    /// provider processes use the integration switches; running contexts keep theirs. Publishes
-    /// [`crate::ChangeKind::SettingsChanged`], and marks held account limits stale with
-    /// [`crate::ChangeKind::ProviderLimitsChanged`].
-    pub fn save_codex_settings(&self, settings: CodexSettings) -> Result<(), WorkbenchError> {
-        if let Some(path) = &settings.executable_path
-            && (path.len() > 4096 || !Path::new(path).is_absolute())
-        {
-            return Err(WorkbenchError::InvalidInput(
-                "Choose an absolute path to the codex program, or leave the path empty to find it automatically.".into(),
-            ));
-        }
-        let state = self.writer()?;
-        persistence::save_codex(&state.store, &settings)?;
-        state.publish_settings_changed(SettingsArea::Agent)?;
-        drop(state);
-        self.limits_settings_changed(ProviderKind::Codex);
-        Ok(())
-    }
-
-    /// The saved Claude Code section of `settings.toml` (SPEC-010 E12); off when none is saved.
-    /// Reads the file only.
-    pub fn claude_code_settings(&self) -> Result<ClaudeCodeSettings, WorkbenchError> {
-        Ok(persistence::settings_at(self.core.directory())?.claude)
-    }
-
-    /// Saves Claude Code's section, keeping every other setting. A saved path must be absolute;
-    /// it is checked when Claude Code's status is read or a turn starts. Turning Claude Code off
-    /// does not change saved model choices that name its models: their turns are refused until it
-    /// is turned on again. Publishes [`crate::ChangeKind::SettingsChanged`], and marks held
-    /// run-reported limits stale with [`crate::ChangeKind::ProviderLimitsChanged`].
-    pub fn save_claude_code_settings(
+    /// `provider`'s saved program settings (SPEC-021 REQ-139.2): whether it is turned on and the
+    /// executable the person chose (`None` for detection). Reads the file only; nothing starts.
+    pub fn provider_program(
         &self,
-        settings: ClaudeCodeSettings,
-    ) -> Result<(), WorkbenchError> {
-        if let Some(path) = &settings.executable_path
+        provider: ProviderKind,
+    ) -> Result<ProviderProgram, WorkbenchError> {
+        persistence::settings_at(self.core.directory())?.program(provider)
+    }
+
+    /// Saves whether `provider` is on and its executable, keeping every other setting, and returns
+    /// what was saved. A saved path must be absolute; it is checked when the provider's status is
+    /// read or a turn starts. Turning a provider off does not change saved model choices that name
+    /// its models: their turns are refused until it is turned on again. Publishes
+    /// [`crate::ChangeKind::SettingsChanged`], and marks the provider's held account limits stale
+    /// with [`crate::ChangeKind::ProviderLimitsChanged`].
+    pub fn save_provider_program(
+        &self,
+        provider: ProviderKind,
+        program: ProviderProgram,
+    ) -> Result<ProviderProgram, WorkbenchError> {
+        if let Some(path) = &program.executable_path
             && (path.len() > 4096 || !Path::new(path).is_absolute())
         {
-            return Err(WorkbenchError::InvalidInput(
-                "Choose an absolute path to the claude program, or leave the path empty to find it automatically.".into(),
-            ));
+            return Err(WorkbenchError::InvalidInput(format!(
+                "Choose an absolute path to the {} program, or leave the path empty to find it automatically.",
+                provider.id()
+            )));
         }
         let state = self.writer()?;
-        persistence::save_claude(&state.store, &settings)?;
+        persistence::save_program(&state.store, provider, &program)?;
         state.publish_settings_changed(SettingsArea::Agent)?;
         drop(state);
-        self.limits_settings_changed(ProviderKind::ClaudeCode);
-        Ok(())
+        self.limits_settings_changed(provider);
+        Ok(program)
     }
 
     /// The "Allow Claude Code to run commands" setting (SPEC-016 DD-08): saved value (on unless

@@ -1,8 +1,8 @@
 //! Agent schema and transitions share the workbench's single serialized SQLite writer.
 use super::{
     AgentCaptureState, AgentConfiguration, AgentRun, AgentRunStatus, AgentSwitches,
-    ClaudeCodeSettings, CodexSettings, ModelRef, ProviderKind, SessionSwitches,
-    capture::FrozenInput, ownership::RunLease, policy::RunContainment,
+    ClaudeCodeSettings, CodexSettings, ModelRef, ProviderKind, ProviderProgram, SessionSwitch,
+    SessionSwitches, capture::FrozenInput, ownership::RunLease, policy::RunContainment,
     providers::codex::executable::configured_executable,
 };
 use crate::preferences::InlineChatDefaults;
@@ -214,6 +214,20 @@ impl ProviderSettings {
         SessionSwitches::resolve(&self.codex, self.switches)
     }
 
+    /// `provider`'s program settings: whether it is on and the executable the person chose.
+    pub fn program(&self, provider: ProviderKind) -> Result<ProviderProgram, WorkbenchError> {
+        let (enabled, executable_path) = match provider {
+            ProviderKind::Codex => (self.codex.enabled, &self.codex.executable_path),
+            ProviderKind::ClaudeCode => (self.claude.enabled, &self.claude.executable_path),
+            #[cfg(test)]
+            ProviderKind::Fake => return Err(no_program(provider)),
+        };
+        Ok(ProviderProgram {
+            enabled,
+            executable_path: executable_path.clone(),
+        })
+    }
+
     /// The saved default model as a turn configuration ([`Self::configuration_for`]); `None`
     /// until a default model is saved.
     pub fn configuration(&self) -> Result<Option<AgentConfiguration>, WorkbenchError> {
@@ -321,28 +335,53 @@ pub(crate) fn saved_default_model(
         .transpose()
 }
 
-/// Atomically saves the shared switches, keeping every other setting.
-pub(super) fn save_switches(store: &Store, switches: AgentSwitches) -> Result<(), WorkbenchError> {
-    let mut settings = settings(store)?;
-    settings.switches = switches;
-    write_settings(store, &settings)
-}
-
-/// Atomically saves Codex's section, keeping every other setting (SPEC-010 E14).
-pub(super) fn save_codex(store: &Store, codex: &CodexSettings) -> Result<(), WorkbenchError> {
-    let mut settings = settings(store)?;
-    settings.codex = codex.clone();
-    write_settings(store, &settings)
-}
-
-/// Atomically saves Claude Code's section, keeping every other setting (SPEC-010 E12).
-pub(super) fn save_claude(
+/// Atomically saves whether `provider` is on and its executable into its own section, keeping
+/// every other setting (SPEC-010 E12, E14).
+pub(super) fn save_program(
     store: &Store,
-    claude: &ClaudeCodeSettings,
+    provider: ProviderKind,
+    program: &ProviderProgram,
 ) -> Result<(), WorkbenchError> {
     let mut settings = settings(store)?;
-    settings.claude = claude.clone();
+    let (enabled, executable_path) = match provider {
+        ProviderKind::Codex => (
+            &mut settings.codex.enabled,
+            &mut settings.codex.executable_path,
+        ),
+        ProviderKind::ClaudeCode => (
+            &mut settings.claude.enabled,
+            &mut settings.claude.executable_path,
+        ),
+        #[cfg(test)]
+        ProviderKind::Fake => return Err(no_program(provider)),
+    };
+    *enabled = program.enabled;
+    executable_path.clone_from(&program.executable_path);
     write_settings(store, &settings)
+}
+
+/// The test provider has no section of `settings.toml`.
+#[cfg(test)]
+fn no_program(provider: ProviderKind) -> WorkbenchError {
+    WorkbenchError::InvalidInput(format!("{} has no saved program.", provider.display_name()))
+}
+
+/// Atomically saves one switch in the section that holds it (Codex's integrations, or the
+/// shared `[provider]` switches), keeping every other setting; returns the switches as saved.
+pub(super) fn save_session_switch(
+    store: &Store,
+    switch: SessionSwitch,
+    enabled: bool,
+) -> Result<SessionSwitches, WorkbenchError> {
+    let mut settings = settings(store)?;
+    *match switch {
+        SessionSwitch::McpServersEnabled => &mut settings.codex.mcp_servers_enabled,
+        SessionSwitch::PluginsEnabled => &mut settings.codex.plugins_enabled,
+        SessionSwitch::SkillsEnabled => &mut settings.codex.skills_enabled,
+        SessionSwitch::DebugDiagnostics => &mut settings.switches.debug_diagnostics,
+    } = enabled;
+    write_settings(store, &settings)?;
+    Ok(settings.session_switches())
 }
 
 /// Atomically saves whether Claude Code turns may run commands, keeping every other setting.
@@ -884,6 +923,18 @@ mod tests {
         }
     }
 
+    /// A provider turned on with `path` as its chosen executable.
+    fn program(path: &str) -> ProviderProgram {
+        ProviderProgram {
+            enabled: true,
+            executable_path: Some(path.into()),
+        }
+    }
+
+    fn saved_program(store: &Store, provider: ProviderKind) -> ProviderProgram {
+        settings(store).unwrap().program(provider).unwrap()
+    }
+
     fn default_model() -> InlineChatDefaults {
         InlineChatDefaults {
             model: ModelRef::codex("gpt-6-astra"),
@@ -915,10 +966,16 @@ mod tests {
         let switches = AgentSwitches {
             debug_diagnostics: true,
         };
-        save_codex(store, &codex).unwrap();
-        save_switches(store, switches).unwrap();
+        save_program(store, ProviderKind::Codex, &program("/fixture/codex")).unwrap();
+        for (switch, enabled) in [
+            (SessionSwitch::McpServersEnabled, false),
+            (SessionSwitch::SkillsEnabled, false),
+            (SessionSwitch::DebugDiagnostics, true),
+        ] {
+            save_session_switch(store, switch, enabled).unwrap();
+        }
         save_default_model(store, &default_model()).unwrap();
-        save_claude(store, &claude).unwrap();
+        save_program(store, ProviderKind::ClaudeCode, &program("/fixture/claude")).unwrap();
         save_claude_commands(store, false).unwrap();
         let expected = ProviderSettings {
             default_model: Some(default_model()),
@@ -956,8 +1013,14 @@ mod tests {
             executable_path: None,
             ..codex
         };
-        save_codex(store, &reset).unwrap();
-        save_switches(store, AgentSwitches::default()).unwrap();
+        let unchosen = ProviderProgram {
+            enabled: true,
+            executable_path: None,
+        };
+        save_program(store, ProviderKind::Codex, &unchosen).unwrap();
+        assert_eq!(saved_program(store, ProviderKind::Codex), unchosen);
+        let switches = save_session_switch(store, SessionSwitch::DebugDiagnostics, false).unwrap();
+        assert!(!switches.debug_diagnostics);
         let saved = settings(store).unwrap();
         assert_eq!(saved.codex, reset);
         assert_eq!(saved.switches, AgentSwitches::default());
@@ -1044,12 +1107,10 @@ mod tests {
             .join("app")
             .join("resources")
             .join("codex.exe");
-        save_codex(
+        save_program(
             store,
-            &CodexSettings {
-                executable_path: Some(moved.to_string_lossy().into_owned()),
-                ..CodexSettings::default()
-            },
+            ProviderKind::Codex,
+            &program(&moved.to_string_lossy()),
         )
         .unwrap();
         save_default_model(store, &default_model()).unwrap();
@@ -1069,7 +1130,7 @@ mod tests {
                 "every reader judges the executable discovery starts"
             );
         }
-        save_switches(store, AgentSwitches::default()).unwrap();
+        save_session_switch(store, SessionSwitch::DebugDiagnostics, false).unwrap();
         assert_eq!(
             settings(store).unwrap().codex.executable_path.as_deref(),
             Some(moved.to_string_lossy().as_ref()),

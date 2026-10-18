@@ -13,12 +13,16 @@ import { entityKeys } from "../../app/entityCache";
 import { useEntityRevision } from "../../app/useEntityRevision";
 import { useSettingsRevision } from "../../app/useSettingsChanged";
 import { useWorkbenchData } from "../../app/workbenchData";
-import type { AgentConfiguration, AgentSetup, ModelPickerState } from "../../generated/bindings";
-import { agentSwitches, codexSettings, modelPickerState } from "../../ipc/agentSettings";
+import type {
+  AgentConfiguration,
+  AgentSetup,
+  ModelPickerState,
+  SessionSwitches,
+} from "../../generated/bindings";
+import { modelPickerState, sessionSwitches } from "../../ipc/agentSettings";
 import { agentConfiguration, discoverAgent, latestAgentSetup } from "../../ipc/composer";
 import { describeFailure, failureCode } from "../../ipc/host";
 import { cancelOperation, newOperationId } from "../../ipc/projects";
-import { type ProviderSwitches, providerSwitches } from "../settings/agentChoice";
 
 /** The core's refusal to start agent turns, as an interface shows it. */
 export interface ProviderRefusal {
@@ -38,7 +42,7 @@ export interface AgentModelsState {
    * The saved switches (Codex's integrations and the shared diagnostics switch), which exist
    * without a saved model; `undefined` until read.
    */
-  switches: ProviderSwitches | undefined;
+  switches: SessionSwitches | undefined;
   /** The result of the last discovery; `null` until the launch's discovery (or one the person asked for) settled. */
   setup: AgentSetup | null;
   /**
@@ -65,8 +69,8 @@ export interface AgentModelsState {
   cancelDiscovery: () => void;
   /** Adopts the selection Settings saved, so every composer judges the new defaults. */
   configurationSaved: (saved: AgentConfiguration | null) => void;
-  /** Adopts the switches Settings saved; the others keep their value. */
-  switchesSaved: (saved: Partial<ProviderSwitches>) => void;
+  /** Adopts the switches as the core saved them. */
+  switchesSaved: (saved: SessionSwitches) => void;
   /** Records the typed refusal of a failed command, when it is one; any other failure is the caller's to show. */
   noteFailure: (error: unknown) => void;
 }
@@ -87,7 +91,7 @@ const AgentModelsContext = createContext<AgentModelsState | null>(null);
 export function AgentModelsProvider({ children }: { children: ReactNode }) {
   const { ready } = useWorkbenchData();
   const [configuration, setConfiguration] = useState<AgentConfiguration | null | undefined>(undefined);
-  const [switches, setSwitches] = useState<ProviderSwitches | undefined>(undefined);
+  const [switches, setSwitches] = useState<SessionSwitches | undefined>(undefined);
   const [pickable, setPickable] = useState<ModelPickerState | null>(null);
   // Another window saved the provider selection or the switches.
   const settingsRevision = useSettingsRevision("Agent");
@@ -110,11 +114,11 @@ export function AgentModelsProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!ready) return;
     let current = true;
-    Promise.all([agentConfiguration(), agentSwitches(), codexSettings()]).then(
-      ([saved, shared, codex]) => {
+    Promise.all([agentConfiguration(), sessionSwitches()]).then(
+      ([saved, savedSwitches]) => {
         if (!current) return;
         setConfiguration(saved);
-        setSwitches(providerSwitches(shared, codex));
+        setSwitches(savedSwitches);
         // Composers judge the selection again; the first read happens before any of them asks.
         if (settingsRevision > 0) setRevision((count) => count + 1);
       },
@@ -182,8 +186,8 @@ export function AgentModelsProvider({ children }: { children: ReactNode }) {
     setRevision((count) => count + 1);
   }, []);
 
-  const switchesSaved = useCallback((saved: Partial<ProviderSwitches>) => {
-    setSwitches((current) => (current === undefined ? current : { ...current, ...saved }));
+  const switchesSaved = useCallback((saved: SessionSwitches) => {
+    setSwitches(saved);
     setConfiguration((current) =>
       current === null || current === undefined ? current : { ...current, ...saved },
     );

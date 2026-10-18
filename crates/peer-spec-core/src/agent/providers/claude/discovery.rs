@@ -244,7 +244,15 @@ struct Row {
     resolved_model: String,
     display_name: String,
     description: String,
+    /// Absent or `null` when the model offers no reasoning levels.
     supported_effort_levels: Option<Vec<String>>,
+}
+
+impl Row {
+    /// The reasoning levels the row offers; none when the program lists none.
+    fn levels(&self) -> &[String] {
+        self.supported_effort_levels.as_deref().unwrap_or_default()
+    }
 }
 
 /// Applies the mapping rules of the module documentation to an `initialize` answer.
@@ -263,7 +271,7 @@ fn listed_models(answer: Initialize) -> Result<Vec<ListedModel>, WorkbenchError>
         .enumerate()
         .map(|(index, row)| {
             let row: Row = serde_json::from_value(row).map_err(|_| malformed(index))?;
-            let levels = row.supported_effort_levels.clone().unwrap_or_default();
+            let levels = row.levels();
             if row.value.trim().is_empty()
                 || row.resolved_model.trim().is_empty()
                 || levels.iter().any(|level| level.trim().is_empty())
@@ -274,12 +282,12 @@ fn listed_models(answer: Initialize) -> Result<Vec<ListedModel>, WorkbenchError>
             {
                 return Err(malformed(index));
             }
-            Ok((row, levels))
+            Ok(row)
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let offered: Vec<(Row, Vec<String>)> = rows
+    let offered: Vec<Row> = rows
         .into_iter()
-        .filter(|(_, levels)| !levels.is_empty())
+        .filter(|row| !row.levels().is_empty())
         .collect();
     // The row that stands for its model: the first that is not the `default` alias, else the
     // first.
@@ -287,16 +295,16 @@ fn listed_models(answer: Initialize) -> Result<Vec<ListedModel>, WorkbenchError>
         let same = |row: &Row| row.resolved_model == resolved;
         offered
             .iter()
-            .position(|(row, _)| same(row) && row.value != DEFAULT_ALIAS)
-            .or_else(|| offered.iter().position(|(row, _)| same(row)))
+            .position(|row| same(row) && row.value != DEFAULT_ALIAS)
+            .or_else(|| offered.iter().position(same))
     };
     let kept = offered
         .iter()
         .enumerate()
-        .filter(|(index, (row, _))| representative(&row.resolved_model) == Some(*index))
-        .map(|(_, entry)| entry);
+        .filter(|(index, row)| representative(&row.resolved_model) == Some(*index))
+        .map(|(_, row)| row);
     let mut listed: Vec<ListedModel> = Vec::new();
-    for (row, levels) in kept {
+    for row in kept {
         if listed.iter().any(|other| other.model.id == row.value) {
             return Err(unavailable(&format!(
                 "Claude Code lists the model {:?} twice.",
@@ -309,8 +317,8 @@ fn listed_models(answer: Initialize) -> Result<Vec<ListedModel>, WorkbenchError>
                 id: row.value.clone(),
                 display_name: row.display_name.clone(),
                 description: row.description.clone(),
-                reasoning_efforts: levels.clone(),
-                default_reasoning_effort: default_level(&row.resolved_model, levels),
+                reasoning_efforts: row.levels().to_vec(),
+                default_reasoning_effort: default_level(&row.resolved_model, row.levels()),
             },
             resolved: row.resolved_model.clone(),
         });

@@ -1,10 +1,4 @@
-import type {
-  InstallState,
-  ModelSource,
-  ProviderKind,
-  ProviderStatus,
-  SignInState,
-} from "../../generated/bindings";
+import type { ModelSource, ProviderKind, ProviderStatus, SignInState } from "../../generated/bindings";
 
 /** What a provider row shows: a short state and, when it cannot run turns, what resolves it. */
 export interface InstallStateView {

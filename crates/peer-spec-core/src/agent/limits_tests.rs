@@ -1,7 +1,6 @@
 //! Account limits: the store's merge, staleness and account rules, and Refresh limits against the
 //! scripted `fake-codex` (coalescing, throttling, the auth gate, failures and cancellation).
 use super::*;
-use crate::agent::CodexSettings;
 use crate::review::test_support::ProposalFixture;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -221,11 +220,13 @@ impl Codex {
             &format!("limits-codex-{}", uuid::Uuid::new_v4()),
             &json!({"log": log, "rules": rules}),
         );
-        app.save_codex_settings(CodexSettings {
-            enabled: true,
-            executable_path: Some(executable.to_string_lossy().into_owned()),
-            ..CodexSettings::default()
-        })
+        app.save_provider_program(
+            crate::agent::ProviderKind::Codex,
+            crate::agent::ProviderProgram {
+                enabled: true,
+                executable_path: Some(executable.to_string_lossy().into_owned()),
+            },
+        )
         .unwrap();
         Self {
             app,
@@ -430,11 +431,13 @@ fn failed_refreshes_keep_the_last_good_read_and_a_disabled_codex_starts_nothing(
     let spawns = codex.spawns();
     codex
         .app
-        .save_codex_settings(CodexSettings {
-            enabled: false,
-            executable_path: Some(codex.executable.to_string_lossy().into_owned()),
-            ..CodexSettings::default()
-        })
+        .save_provider_program(
+            crate::agent::ProviderKind::Codex,
+            crate::agent::ProviderProgram {
+                enabled: false,
+                executable_path: Some(codex.executable.to_string_lossy().into_owned()),
+            },
+        )
         .unwrap();
     let limits = codex.refresh(LimitsRefresh::Requested);
     assert_eq!(
@@ -447,11 +450,13 @@ fn failed_refreshes_keep_the_last_good_read_and_a_disabled_codex_starts_nothing(
     codex.script(signed_in_rules(55));
     codex
         .app
-        .save_codex_settings(CodexSettings {
-            enabled: true,
-            executable_path: Some(codex.executable.to_string_lossy().into_owned()),
-            ..CodexSettings::default()
-        })
+        .save_provider_program(
+            crate::agent::ProviderKind::Codex,
+            crate::agent::ProviderProgram {
+                enabled: true,
+                executable_path: Some(codex.executable.to_string_lossy().into_owned()),
+            },
+        )
         .unwrap();
     let limits = codex.refresh(LimitsRefresh::Opened);
     assert_eq!(codex.spawns(), spawns + 1);

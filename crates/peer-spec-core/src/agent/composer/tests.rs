@@ -424,10 +424,13 @@ fn composer_state_reads_the_provider_from_settings_and_the_discovery_cache_only(
         "composer-provider",
         &serde_json::json!({"start": [{"exit": 1}]}),
     );
-    app.save_codex_settings(crate::agent::CodexSettings {
-        executable_path: Some(executable.to_string_lossy().into_owned()),
-        ..crate::agent::CodexSettings::default()
-    })
+    app.save_provider_program(
+        crate::agent::ProviderKind::Codex,
+        crate::agent::ProviderProgram {
+            enabled: true,
+            executable_path: Some(executable.to_string_lossy().into_owned()),
+        },
+    )
     .unwrap();
     let state = app.composer_state(conversation).unwrap();
     assert_eq!(state.send_unavailable, None);
