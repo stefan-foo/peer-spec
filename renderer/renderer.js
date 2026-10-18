@@ -806,8 +806,29 @@
       if (steps) pendingWorkSteps.set(work, steps.cloneNode(true));
       updateWorkClock(work, previous);
       const interim = previous.nextElementSibling;
-      if (interim?.matches("p.discussion-work-interim") && !work.nextElementSibling?.matches("p.discussion-work-interim")) work.after(interim.cloneNode(true));
+      if (interim?.matches("div.discussion-work-interim") && !work.nextElementSibling?.matches("div.discussion-work-interim")) work.after(interim.cloneNode(true));
     });
+  }
+
+  function sameNode(current, next) {
+    if (current.nodeType !== next.nodeType) return false;
+    return current instanceof Element ? current.outerHTML === next.outerHTML : current.nodeValue === next.nodeValue;
+  }
+
+  // The streamed answer grows at its end: the longest equal prefix of top-level nodes stays as it is, so earlier
+  // blocks keep their DOM, and a selection in them survives. The block that is still growing is patched in place
+  // (its text is appended to), and the rest is replaced.
+  function patchInterim(preview, next) {
+    const incoming = Array.from(next.childNodes);
+    const current = Array.from(preview.childNodes);
+    let kept = 0;
+    while (kept < current.length && kept < incoming.length && sameNode(current[kept], incoming[kept])) kept++;
+    if (kept < current.length && kept < incoming.length && current[kept].nodeName === incoming[kept].nodeName) {
+      patchWorkNode(current[kept], incoming[kept]);
+      kept++;
+    }
+    current.slice(kept).forEach(node => node.remove());
+    incoming.slice(kept).forEach(node => preview.appendChild(node));
   }
 
   // Only the current own running turn can receive display-only work. Content is sanitized before
@@ -825,7 +846,7 @@
     if (!next?.matches("div.discussion-work.is-running") || next.id !== work.id
       || !next.querySelector(":scope > .discussion-work-summary > .discussion-work-toggle")
       || stage.children.length > (interim ? 2 : 1)
-      || (interim && !interim.matches("p.discussion-work-interim"))) return false;
+      || (interim && !interim.matches("div.discussion-work-interim"))) return false;
     const steps = next.querySelector(":scope > ol.discussion-work-steps");
     if (!steps || Array.from(steps.children).some(step => step.tagName !== "LI")) return false;
     const clock = next.querySelector(":scope > .discussion-work-summary > .discussion-work-toggle > time.discussion-work-clock");
@@ -841,15 +862,21 @@
     });
     pendingWorkSteps.set(work, steps);
     updateWorkClock(work, next);
-    const previousInterim = work.nextElementSibling?.matches("p.discussion-work-interim") ? work.nextElementSibling : null;
+    const previousInterim = work.nextElementSibling?.matches("div.discussion-work-interim") ? work.nextElementSibling : null;
     if (interim) {
-      const paragraph = previousInterim ?? document.createElement("p");
-      paragraph.className = "discussion-work-interim";
-      if (paragraph.textContent !== interim.textContent) {
-        if (paragraph.childNodes.length === 1 && paragraph.firstChild.nodeType === Node.TEXT_NODE) updateWorkText(paragraph.firstChild, interim.textContent);
-        else paragraph.textContent = interim.textContent;
-      }
-      if (!previousInterim) work.after(paragraph);
+      const preview = previousInterim ?? document.createElement("div");
+      preview.className = "discussion-work-interim";
+      if (!previousInterim) work.after(preview);
+      // The streamed answer is message Markdown, sanitized above like a posted message and decorated like one.
+      resolveHostReferences(interim);
+      interim.querySelectorAll("a").forEach(link => {
+        link.removeAttribute("target");
+        link.removeAttribute("download");
+        link.setAttribute("rel", "nofollow noreferrer");
+      });
+      highlightSwift(interim);
+      installCopyControls(interim);
+      patchInterim(preview, interim);
     } else previousInterim?.remove();
     const message = work.parentElement.parentElement.parentElement;
     installWorkToggle(message, work);
