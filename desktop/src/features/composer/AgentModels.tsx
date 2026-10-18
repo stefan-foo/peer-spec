@@ -9,6 +9,8 @@ import {
   useState,
 } from "react";
 
+import { entityKeys } from "../../app/entityCache";
+import { useEntityRevision } from "../../app/useEntityRevision";
 import { useSettingsRevision } from "../../app/useSettingsChanged";
 import { useWorkbenchData } from "../../app/workbenchData";
 import type { AgentConfiguration, AgentSetup, ModelPickerState } from "../../generated/bindings";
@@ -61,11 +63,6 @@ export interface AgentModelsState {
   discover: () => void;
   /** Stops a running discovery. */
   cancelDiscovery: () => void;
-  /**
-   * Adopts the latest setup the core holds, which a per-provider check updates in place of that
-   * provider's facts (SPEC-021 REQ-134.3). Starts nothing; resolves once adopted.
-   */
-  adoptLatestSetup: () => Promise<void>;
   /** Adopts the selection Settings saved, so every composer judges the new defaults. */
   configurationSaved: (saved: AgentConfiguration | null) => void;
   /** Adopts the switches Settings saved; the others keep their value. */
@@ -83,7 +80,9 @@ const AgentModelsContext = createContext<AgentModelsState | null>(null);
  * and never starts one because a view rendered; Refresh models (and Choose model, when the launch
  * produced nothing) asks again. The core caches every result and `composer_state` then judges the
  * selected model. Settings (S6, S7) shares this state: it shows the same models and saves the
- * same selection.
+ * same selection. Whenever the core announces a changed setup (a discovery, Check again or a
+ * sign-in in any window), every window adopts it; an unchanged setup is not adopted again, so
+ * composers do not judge their selection again for nothing.
  */
 export function AgentModelsProvider({ children }: { children: ReactNode }) {
   const { ready } = useWorkbenchData();
@@ -92,7 +91,11 @@ export function AgentModelsProvider({ children }: { children: ReactNode }) {
   const [pickable, setPickable] = useState<ModelPickerState | null>(null);
   // Another window saved the provider selection or the switches.
   const settingsRevision = useSettingsRevision("Agent");
+  // The core changed the latest setup (any window's discovery, Check again or sign-in).
+  const setupRevision = useEntityRevision(entityKeys.agentSetup);
   const [setup, setSetup] = useState<AgentSetup | null>(null);
+  // The setup this window shows, to leave an announced setup that equals it alone.
+  const held = useRef<AgentSetup | null>(null);
   const [discovering, setDiscovering] = useState(false);
   // The launch's discovery is being adopted (D12); composers show it as loading models.
   const [adopting, setAdopting] = useState(true);
@@ -135,6 +138,7 @@ export function AgentModelsProvider({ children }: { children: ReactNode }) {
   );
 
   const settled = useCallback((result: AgentSetup) => {
+    held.current = result;
     setSetup(result);
     setDiscoveredAt(new Date());
     // A turned-off Codex is not a failure: Settings says it is off and the composer explains.
@@ -217,10 +221,24 @@ export function AgentModelsProvider({ children }: { children: ReactNode }) {
     );
   }, [noteFailure, settled]);
 
-  const adoptLatestSetup = useCallback(async (): Promise<void> => {
-    const result = await latestAgentSetup();
-    if (result !== null) settled(result);
-  }, [settled]);
+  // Adopts a setup the core announced, unless it equals the one shown.
+  useEffect(() => {
+    if (!ready || setupRevision === 0) return;
+    let current = true;
+    latestAgentSetup().then(
+      (result) => {
+        if (!current || result === null) return;
+        if (held.current !== null && JSON.stringify(held.current) === JSON.stringify(result)) return;
+        settled(result);
+      },
+      (error: unknown) => {
+        if (current) setFailure(`Models could not be loaded: ${describeFailure(error)}`);
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [ready, setupRevision, settled]);
 
   const refreshPickable = useCallback(async (): Promise<void> => {
     try {
@@ -264,7 +282,6 @@ export function AgentModelsProvider({ children }: { children: ReactNode }) {
       refusal,
       discover,
       cancelDiscovery,
-      adoptLatestSetup,
       configurationSaved,
       switchesSaved,
       noteFailure,
@@ -284,7 +301,6 @@ export function AgentModelsProvider({ children }: { children: ReactNode }) {
       refusal,
       discover,
       cancelDiscovery,
-      adoptLatestSetup,
       configurationSaved,
       switchesSaved,
       noteFailure,

@@ -19,6 +19,7 @@ pub(super) mod fake;
 pub(super) mod process;
 pub(super) mod program_identity;
 
+use super::sign_in::AccountAdapter;
 use super::{ProtectionCheck, ProviderProtection, SignInSupport};
 use crate::platform;
 use serde::{Deserialize, Serialize};
@@ -227,23 +228,29 @@ impl ProviderKind {
         }
     }
 
-    /// How a person signs in to this provider (SPEC-021 D3): Codex in the app, through its
-    /// app-server's own browser login (REQ-135.2, `Workbench::sign_in_provider`); Claude Code
-    /// offers no in-app login, only its own command to copy (REQ-135.3).
-    pub fn sign_in_support(self) -> SignInSupport {
+    /// How Peer Spec signs this provider in and out in the app (SPEC-021 D3, REQ-135.2,
+    /// `Workbench::sign_in_provider`): Codex through its app-server's own browser login; `None`
+    /// for a provider that offers no in-app login.
+    pub(super) fn account_adapter(self) -> Option<AccountAdapter> {
         match self {
-            Self::Codex => SignInSupport {
-                in_app: true,
-                command: None,
-            },
-            Self::ClaudeCode => SignInSupport {
-                in_app: false,
-                command: Some("claude auth login".into()),
-            },
+            Self::Codex => Some(AccountAdapter::Codex),
+            Self::ClaudeCode => None,
             #[cfg(test)]
-            Self::Fake => SignInSupport {
-                in_app: false,
-                command: None,
+            Self::Fake => None,
+        }
+    }
+
+    /// How a person signs in to this provider (SPEC-021 D3): in the app when it has an
+    /// [account adapter](Self::account_adapter); Claude Code offers its own command to copy
+    /// (REQ-135.3).
+    pub fn sign_in_support(self) -> SignInSupport {
+        SignInSupport {
+            in_app: self.account_adapter().is_some(),
+            command: match self {
+                Self::ClaudeCode => Some("claude auth login".into()),
+                Self::Codex => None,
+                #[cfg(test)]
+                Self::Fake => None,
             },
         }
     }

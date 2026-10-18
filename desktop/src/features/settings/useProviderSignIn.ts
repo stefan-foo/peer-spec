@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { ProviderKind, ProviderStatus } from "../../generated/bindings";
-import { cancelSignIn, signInProvider, signOutProvider } from "../../ipc/agentSettings";
+import { signInProvider, signOutProvider } from "../../ipc/agentSettings";
 import { describeFailure, failureCode } from "../../ipc/host";
 import { cancelOperation, newOperationId } from "../../ipc/projects";
 
@@ -30,19 +30,15 @@ export interface ProviderSignInRuns {
 
 /**
  * Sign in and Sign out for providers Peer Spec can sign in (SPEC-021 REQ-135.2): one run at a
- * time per provider, each a cancellable operation. A finished run calls `onChanged`, which adopts
- * the core's updated setup (the core reads the provider's status again after it). A sign-in the
- * person cancelled returns to the previous state without a message. Runs still going when the page
- * goes are cancelled, so no provider login outlives it.
+ * time per provider, each a cancellable operation; Cancel cancels that operation. The core reads
+ * the provider's sign-in again after a run and announces the updated setup, which every window
+ * adopts. A sign-in the person cancelled returns to the previous state without a message. Runs
+ * still going when the page goes are cancelled, so no provider login outlives it.
  */
-export function useProviderSignIn(onChanged: () => Promise<void>): ProviderSignInRuns {
+export function useProviderSignIn(): ProviderSignInRuns {
   const [waiting, setWaiting] = useState<ReadonlySet<ProviderKind>>(new Set());
   const [failures, setFailures] = useState<ReadonlyMap<ProviderKind, SignInFailure>>(new Map());
   const operations = useRef(new Map<ProviderKind, string>());
-  const latest = useRef(onChanged);
-  useEffect(() => {
-    latest.current = onChanged;
-  });
 
   useEffect(() => {
     const running = operations.current;
@@ -80,16 +76,14 @@ export function useProviderSignIn(onChanged: () => Promise<void>): ProviderSignI
         });
         setFailure(provider, failure);
       };
-      call(provider, operationId)
-        .then(() => latest.current())
-        .then(
-          () => {
-            finish(null);
-          },
-          (error: unknown) => {
-            finish(failureCode(error) === "cancelled" ? null : { action, message: describeFailure(error) });
-          },
-        );
+      call(provider, operationId).then(
+        () => {
+          finish(null);
+        },
+        (error: unknown) => {
+          finish(failureCode(error) === "cancelled" ? null : { action, message: describeFailure(error) });
+        },
+      );
     },
     [setFailure],
   );
@@ -108,7 +102,9 @@ export function useProviderSignIn(onChanged: () => Promise<void>): ProviderSignI
   );
   const cancel = useCallback(
     (provider: ProviderKind): void => {
-      cancelSignIn(provider).catch((error: unknown) => {
+      const operationId = operations.current.get(provider);
+      if (operationId === undefined) return;
+      cancelOperation(operationId).catch((error: unknown) => {
         setFailure(provider, { action: "sign-in", message: describeFailure(error) });
       });
     },

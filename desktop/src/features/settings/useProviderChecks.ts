@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { ProviderKind } from "../../generated/bindings";
-import { checkProvider } from "../../ipc/agentSettings";
+import { checkProvider, refreshSignIn } from "../../ipc/agentSettings";
 import { describeFailure, failureCode } from "../../ipc/host";
 import { cancelOperation, newOperationId } from "../../ipc/projects";
 
@@ -16,22 +16,24 @@ export interface ProviderChecks {
   outcomes: ReadonlyMap<ProviderKind, CheckOutcome>;
   /** Checks one provider again; does nothing while that provider's check runs. */
   check: (provider: ProviderKind) => void;
+  /**
+   * Reads one provider's program and sign-in again, keeping its models (a window's return to the
+   * foreground); does nothing while that provider's check runs.
+   */
+  refresh: (provider: ProviderKind) => void;
 }
 
 /**
- * Check again (SPEC-021 REQ-134.3): `check_provider` for one provider at a time, so the others
- * keep their facts and a running check of one provider never blocks another. A finished check
- * calls `onChecked`, which adopts the core's updated setup. Checks still running when the page
- * goes are cancelled, so no provider child outlives it.
+ * Check again (SPEC-021 REQ-134.3): `check_provider` for one provider at a time, and the lighter
+ * `refresh_sign_in` a window's return to the foreground starts (REQ-135.3), so the others
+ * keep their facts and a running check of one provider never blocks another. The core announces
+ * the updated setup, which every window adopts. Checks still running when the page goes are
+ * cancelled, so no provider child outlives it.
  */
-export function useProviderChecks(onChecked: () => Promise<void>): ProviderChecks {
+export function useProviderChecks(): ProviderChecks {
   const [checking, setChecking] = useState<ReadonlySet<ProviderKind>>(new Set());
   const [outcomes, setOutcomes] = useState<ReadonlyMap<ProviderKind, CheckOutcome>>(new Map());
   const operations = useRef(new Map<ProviderKind, string>());
-  const latest = useRef(onChecked);
-  useEffect(() => {
-    latest.current = onChecked;
-  });
 
   useEffect(() => {
     const running = operations.current;
@@ -40,7 +42,7 @@ export function useProviderChecks(onChecked: () => Promise<void>): ProviderCheck
     };
   }, []);
 
-  const check = useCallback((provider: ProviderKind): void => {
+  const run = useCallback((provider: ProviderKind, read: typeof checkProvider): void => {
     if (operations.current.has(provider)) return;
     const operationId = newOperationId();
     operations.current.set(provider, operationId);
@@ -59,19 +61,29 @@ export function useProviderChecks(onChecked: () => Promise<void>): ProviderCheck
         return next;
       });
     };
-    checkProvider(provider, operationId)
-      .then(() => latest.current())
-      .then(
-        () => {
-          finish({ kind: "checked", at: new Date() });
-        },
-        (error: unknown) => {
-          finish(
-            failureCode(error) === "cancelled" ? null : { kind: "failed", message: describeFailure(error) },
-          );
-        },
-      );
+    read(provider, operationId).then(
+      () => {
+        finish({ kind: "checked", at: new Date() });
+      },
+      (error: unknown) => {
+        finish(
+          failureCode(error) === "cancelled" ? null : { kind: "failed", message: describeFailure(error) },
+        );
+      },
+    );
   }, []);
+  const check = useCallback(
+    (provider: ProviderKind): void => {
+      run(provider, checkProvider);
+    },
+    [run],
+  );
+  const refresh = useCallback(
+    (provider: ProviderKind): void => {
+      run(provider, refreshSignIn);
+    },
+    [run],
+  );
 
-  return { checking, outcomes, check };
+  return { checking, outcomes, check, refresh };
 }

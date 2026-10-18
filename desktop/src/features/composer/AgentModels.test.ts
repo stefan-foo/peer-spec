@@ -8,6 +8,22 @@ import { type AgentModelsState, AgentModelsProvider, useAgentModels } from "./Ag
 
 vi.mock("../../app/workbenchData", () => ({ useWorkbenchData: () => ({ ready: true }) }));
 vi.mock("../../app/useSettingsChanged", () => ({ useSettingsRevision: () => 0 }));
+// A setup-changed notice: `announce()` makes the window's setup revision grow.
+const notices = vi.hoisted(() => ({ announce: (): void => undefined }));
+vi.mock("../../app/useEntityRevision", async () => {
+  const { useEffect, useState } = await import("react");
+  return {
+    useEntityRevision: () => {
+      const [revision, setRevision] = useState(0);
+      useEffect(() => {
+        notices.announce = () => {
+          setRevision((count) => count + 1);
+        };
+      });
+      return revision;
+    },
+  };
+});
 vi.mock("../../ipc/agentSettings", () => ({
   agentSwitches: vi.fn().mockResolvedValue({ debug_diagnostics: false }),
   codexSettings: vi.fn().mockResolvedValue({
@@ -161,5 +177,29 @@ describe("AgentModelsProvider (SPEC-014 D12)", () => {
     await render();
     expect(latest()?.setup?.providers[0]?.enabled).toBe(false);
     expect(latest()?.failure).toBeNull();
+  });
+
+  it("adopts a setup the core announced, and leaves an unchanged one alone", async () => {
+    vi.mocked(latestAgentSetup).mockResolvedValue(setup);
+    await render();
+    const revision = latest()?.revision ?? -1;
+    const announce = async (): Promise<void> => {
+      await act(async () => {
+        notices.announce();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+    };
+
+    await announce();
+    expect(latest()?.revision).toBe(revision);
+
+    const checked: AgentSetup = { ...setup, available: false, diagnostic: "Codex did not start." };
+    vi.mocked(latestAgentSetup).mockResolvedValue(checked);
+    await announce();
+    expect(latest()?.setup).toEqual(checked);
+    expect(latest()?.failure).toBe("Codex did not start.");
+    expect(latest()?.revision).toBe(revision + 1);
+    expect(discoverAgent).not.toHaveBeenCalled();
   });
 });

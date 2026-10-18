@@ -28,7 +28,8 @@
 //!   The first rule that matches a received frame runs. `method` matches requests and
 //!   notifications; `reply: true` matches responses to the fake's own server requests, optionally
 //!   by `id`. `when` holds `{"pointer": "/params/x", "equals": <json>}`,
-//!   `{"pointer": ..., "contains": "<text>"}` or `{"pointer": ..., "absent": true}` conditions.
+//!   `{"pointer": ..., "contains": "<text>"}` or `{"pointer": ..., "absent": true}` conditions, and
+//!   `{"exists": "<path>"}`, which holds once that file exists (a state an earlier step `touch`ed).
 //! - `default`: steps for an unmatched request (default `[{"respond": {}}]`). Unmatched
 //!   notifications and replies are ignored.
 //! - `eof`: steps run when stdin closes (default: exit 0).
@@ -151,6 +152,9 @@ fn rule_for<'a>(script: &'a Value, frame: &Value) -> Option<&'a Value> {
 }
 
 fn holds(condition: &Value, frame: &Value) -> bool {
+    if let Some(path) = condition["exists"].as_str() {
+        return Path::new(path).exists();
+    }
     let pointer = condition["pointer"].as_str().unwrap_or("");
     let value = frame.pointer(pointer);
     if let Some(expected) = condition.get("equals") {
@@ -164,7 +168,7 @@ fn holds(condition: &Value, frame: &Value) -> bool {
     if condition["absent"].as_bool() == Some(true) {
         return value.is_none();
     }
-    fail("a rule condition needs equals, contains or absent")
+    fail("a rule condition needs equals, contains, absent or exists")
 }
 
 struct Server {

@@ -5,15 +5,16 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { click, mount, query } from "../../components/mountForTest";
 import type { AgentSetup, ProviderStatus } from "../../generated/bindings";
 import {
-  cancelSignIn,
   checkProvider,
   claudeCodeSettings,
+  refreshSignIn,
   codexSettings,
   saveClaudeCodeSettings,
   signInProvider,
   signOutProvider,
 } from "../../ipc/agentSettings";
 import { writeClipboardText } from "../../ipc/clipboard";
+import { cancelOperation } from "../../ipc/projects";
 import { ProvidersPage } from "./ProvidersPage";
 
 const models = vi.hoisted(() => {
@@ -24,8 +25,8 @@ const models = vi.hoisted(() => {
 vi.mock("../../app/useSettingsChanged", () => ({ useSettingsRevision: () => 0 }));
 vi.mock("../composer/AgentModels", () => ({ useAgentModels: () => models.state }));
 vi.mock("../../ipc/agentSettings", () => ({
-  cancelSignIn: vi.fn(),
   checkProvider: vi.fn(),
+  refreshSignIn: vi.fn(),
   signInProvider: vi.fn(),
   signOutProvider: vi.fn(),
   claudeCodeSettings: vi.fn(),
@@ -43,7 +44,7 @@ vi.mock("../../ipc/host", () => ({
 }));
 vi.mock("../../ipc/projects", () => ({
   newOperationId: () => "operation",
-  cancelOperation: () => Promise.resolve(null),
+  cancelOperation: vi.fn(),
 }));
 vi.mock("./ProviderLimits", () => ({
   limitsSearchTerms: ["Usage limits"],
@@ -91,12 +92,9 @@ function setup(...providers: ProviderStatus[]): AgentSetup {
   };
 }
 
-const adoptLatestSetup = vi.fn<() => Promise<void>>();
-
 function show(...providers: ProviderStatus[]): void {
   models.state = {
     setup: setup(...providers),
-    adoptLatestSetup,
     discover: vi.fn(),
     discovering: false,
     refusal: null,
@@ -125,7 +123,7 @@ function button(container: HTMLElement, label: string): HTMLButtonElement {
 
 beforeEach(() => {
   vi.resetAllMocks();
-  adoptLatestSetup.mockResolvedValue(undefined);
+  vi.mocked(cancelOperation).mockResolvedValue(null);
   vi.mocked(codexSettings).mockResolvedValue({
     enabled: true,
     executable_path: null,
@@ -288,7 +286,7 @@ describe("Providers page details", () => {
 });
 
 describe("Providers page checks", () => {
-  it("checks only the selected provider with Check again and then adopts the setup", async () => {
+  it("checks only the selected provider with Check again", async () => {
     show(codex, claude);
     const view = mount(h(ProvidersPage));
     await settle();
@@ -296,30 +294,30 @@ describe("Providers page checks", () => {
     click(button(view.container, "Check again"));
     await settle();
     expect(checkProvider).toHaveBeenCalledExactlyOnceWith("claude", "operation");
-    expect(adoptLatestSetup).toHaveBeenCalledOnce();
     expect(query(view.container, ".provider-details").textContent).toContain("Checked");
     view.unmount();
   });
 
-  it("checks the providers that sign in elsewhere when the window regains focus, once per focus", async () => {
+  it("reads the sign-in of the providers that sign in elsewhere when the window regains focus, once per focus", async () => {
     show(codex, claude);
     let finish: (status: ProviderStatus) => void = () => undefined;
-    vi.mocked(checkProvider).mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    vi.mocked(refreshSignIn).mockReturnValue(new Promise((resolve) => (finish = resolve)));
     const view = mount(h(ProvidersPage));
     await settle();
-    expect(checkProvider).not.toHaveBeenCalled();
+    expect(refreshSignIn).not.toHaveBeenCalled();
     act(() => {
       window.dispatchEvent(new Event("focus"));
       window.dispatchEvent(new Event("focus"));
     });
-    expect(checkProvider).toHaveBeenCalledExactlyOnceWith("claude", "operation");
+    expect(refreshSignIn).toHaveBeenCalledExactlyOnceWith("claude", "operation");
+    expect(checkProvider).not.toHaveBeenCalled();
     finish(claude);
     await settle();
     view.unmount();
     act(() => {
       window.dispatchEvent(new Event("focus"));
     });
-    expect(checkProvider).toHaveBeenCalledOnce();
+    expect(refreshSignIn).toHaveBeenCalledOnce();
   });
 
   it("turns a provider on, saves its section and checks that provider only", async () => {
@@ -345,7 +343,6 @@ describe("Providers page checks", () => {
     await settle();
     expect(view.container.textContent).toContain("Codex could not be checked");
     expect(view.container.textContent).toContain("the program failed");
-    expect(adoptLatestSetup).not.toHaveBeenCalled();
     view.unmount();
   });
 });
@@ -359,14 +356,10 @@ describe("Providers page sign-in", () => {
   };
   const signedIn: ProviderStatus = { ...signedOut, state: "Ready", sign_in: codex.sign_in };
 
-  it("waits for the browser with Cancel, then adopts the status the sign-in returned", async () => {
+  it("waits for the browser with Cancel, then shows the setup the core announced", async () => {
     show(signedOut, claude);
     let finish: (status: ProviderStatus) => void = () => undefined;
     vi.mocked(signInProvider).mockReturnValue(new Promise((resolve) => (finish = resolve)));
-    adoptLatestSetup.mockImplementation(() => {
-      show(signedIn, claude);
-      return Promise.resolve();
-    });
     const view = mount(h(ProvidersPage));
     await settle();
     click(button(view.container, "Sign in"));
@@ -374,46 +367,44 @@ describe("Providers page sign-in", () => {
     expect(signInProvider).toHaveBeenCalledExactlyOnceWith("codex", "operation");
     expect(view.container.textContent).toContain("Waiting for the browser…");
     expect(button(view.container, "Cancel")).toBeDefined();
+    // The window's models adopt the setup the core announced after the sign-in.
+    show(signedIn, claude);
     finish(signedIn);
     await settle();
-    expect(adoptLatestSetup).toHaveBeenCalledOnce();
     expect(view.container.textContent).not.toContain("Waiting for the browser…");
     expect(button(view.container, "Sign out")).toBeDefined();
     view.unmount();
   });
 
-  it("cancels the running sign-in and returns to the previous state without a message", async () => {
+  it("cancels the running sign-in's operation and returns to the previous state without a message", async () => {
     show(signedOut, claude);
     let fail: (error: Error) => void = () => undefined;
     vi.mocked(signInProvider).mockReturnValue(new Promise((_, reject) => (fail = reject)));
-    vi.mocked(cancelSignIn).mockResolvedValue(null);
     const view = mount(h(ProvidersPage));
     await settle();
     click(button(view.container, "Sign in"));
     await settle();
     click(button(view.container, "Cancel"));
-    expect(cancelSignIn).toHaveBeenCalledExactlyOnceWith("codex");
+    expect(cancelOperation).toHaveBeenCalledExactlyOnceWith("operation");
     fail(new Error("cancelled"));
     await settle();
     expect(button(view.container, "Sign in")).toBeDefined();
     expect(view.container.textContent).not.toContain("could not be signed in");
-    expect(adoptLatestSetup).not.toHaveBeenCalled();
     view.unmount();
   });
 
-  it("signs out and adopts the status that is not signed in", async () => {
+  it("signs out and shows the announced setup that is not signed in", async () => {
     show(signedIn, claude);
-    vi.mocked(signOutProvider).mockResolvedValue(signedOut);
-    adoptLatestSetup.mockImplementation(() => {
+    vi.mocked(signOutProvider).mockImplementation(() => {
+      // The window's models adopt the setup the core announced after the sign-out.
       show(signedOut, claude);
-      return Promise.resolve();
+      return Promise.resolve(signedOut);
     });
     const view = mount(h(ProvidersPage));
     await settle();
     click(button(view.container, "Sign out"));
     await settle();
     expect(signOutProvider).toHaveBeenCalledExactlyOnceWith("codex", "operation");
-    expect(adoptLatestSetup).toHaveBeenCalledOnce();
     expect(button(view.container, "Sign in")).toBeDefined();
     expect(query(view.container, ".provider-details").textContent).toContain("Not signed in");
     view.unmount();
@@ -429,7 +420,6 @@ describe("Providers page sign-in", () => {
     expect(view.container.textContent).toContain("Codex could not be signed in");
     expect(view.container.textContent).toContain("the sign-in timed out");
     expect(button(view.container, "Sign in")).toBeDefined();
-    expect(adoptLatestSetup).not.toHaveBeenCalled();
     view.unmount();
   });
 
