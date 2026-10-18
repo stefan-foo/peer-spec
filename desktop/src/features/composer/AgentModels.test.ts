@@ -33,7 +33,6 @@ import { modelPickerState } from "../../ipc/agentSettings";
 import { CommandError } from "../../ipc/host";
 
 const setup: AgentSetup = {
-  executable_path: "C:\\Codex\\codex.exe",
   available: true,
   diagnostic: null,
   models: [],
