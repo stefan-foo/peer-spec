@@ -1,10 +1,11 @@
-//! Claude Code's curated model allowlist (SPEC-010 E9, REQ-065.1, REQ-069.3).
+//! Claude Code's curated model list (SPEC-010 E9, REQ-065.1, REQ-069.3): the fallback when the
+//! installed program's own list cannot be read (SPEC-021 D7, REQ-140.2; see `discovery`), and the
+//! source of each listed model's default reasoning effort, which the program does not report.
 //!
-//! Claude Code has no discovery Peer Spec relies on: its `initialize` control response lists the
-//! short picker list with aliases and a synthetic `default`. Peer Spec therefore ships the full
-//! model identifiers it tested with [`TESTED_VERSION`], so a turn's `system/init` report can be
-//! compared with the admitted model exactly (REQ-065.5). The reasoning efforts are the levels
-//! that version reported for each model (`supportedEffortLevels`) on 2026-10-10.
+//! The entries are the full model identifiers Peer Spec tested with [`TESTED_VERSION`], so a
+//! turn's `system/init` report can be compared with the admitted model exactly (REQ-065.5). The
+//! reasoning efforts are the levels that version reported for each model
+//! (`supportedEffortLevels`) on 2026-10-10.
 use crate::agent::{AgentModel, ProviderKind};
 
 /// The Claude Code version invocation contract 2 was proven with (SPEC-016 T7); the allowlist
@@ -51,4 +52,13 @@ pub(in crate::agent) fn models() -> Vec<AgentModel> {
             default_reasoning_effort: (*effort).into(),
         })
         .collect()
+}
+
+/// The curated default reasoning effort of the model with the full identifier `model`; `None`
+/// for a model the curated list does not hold.
+pub(in crate::agent) fn default_effort(model: &str) -> Option<&'static str> {
+    LISTED
+        .iter()
+        .find(|(id, ..)| *id == model)
+        .map(|(.., effort)| *effort)
 }

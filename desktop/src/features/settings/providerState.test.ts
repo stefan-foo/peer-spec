@@ -36,6 +36,7 @@ describe("stateLine", () => {
     sign_in: { SignedIn: { method: "ApiKey", account: null } },
     sign_in_support: { in_app: false, command: null },
     protection: { Sandboxed: { check: "OnRequest" } },
+    model_source: "Program",
   };
 
   it("shows Checking… until the discovery settles, whatever was known before", () => {
