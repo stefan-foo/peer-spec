@@ -266,7 +266,7 @@ pub(in crate::agent) fn discover(
     switches: &SessionSwitches,
     stop: &StopCheckpoint,
 ) -> Result<Discovery, WorkbenchError> {
-    let mut transport = spawn_for_discovery(executable, cwd, scratch, switches, stop)?;
+    let mut transport = spawn_metadata_server(executable, cwd, scratch, switches, stop)?;
     let models = list_models(&mut transport)?;
     Ok(Discovery {
         models,
@@ -285,7 +285,7 @@ pub(in crate::agent) fn discover_with_sign_in(
     switches: &SessionSwitches,
     stop: &StopCheckpoint,
 ) -> Result<(Discovery, crate::agent::SignInState), WorkbenchError> {
-    let mut transport = spawn_for_discovery(executable, cwd, scratch, switches, stop)?;
+    let mut transport = spawn_metadata_server(executable, cwd, scratch, switches, stop)?;
     let models = list_models(&mut transport)?;
     let sign_in = super::account::read(&mut transport, stop)?;
     Ok((
@@ -297,8 +297,9 @@ pub(in crate::agent) fn discover_with_sign_in(
     ))
 }
 
-/// Starts a metadata-only app-server for discovery with `switches`.
-fn spawn_for_discovery(
+/// Starts a metadata-only app-server with `switches`: for discovery, and for sign-in and sign-out
+/// (`account`).
+pub(in crate::agent) fn spawn_metadata_server(
     executable: &Path,
     cwd: &Path,
     scratch: &Path,

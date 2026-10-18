@@ -18,7 +18,7 @@ const run: AgentRun = {
   captured_message_version: 1,
   context_id: "context-1",
   status: "Stopped",
-  requested_model: { provider: "Codex", model_id: "example-model" },
+  requested_model: { provider: "codex", model_id: "example-model" },
   requested_reasoning_effort: "high",
   effective_model: null,
   effective_reasoning_effort: null,

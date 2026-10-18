@@ -23,19 +23,22 @@ use crate::platform;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// A registered agent provider. Its wire and persisted form is the variant name (`"Codex"`,
-/// `"ClaudeCode"`); its [`id`](Self::id) is the lowercase prefix of a provider message's stored
-/// author.
+/// A registered agent provider. Its wire, stored-settings and persisted form is its
+/// [`id`](Self::id) (`"codex"`, `"claude"`; SPEC-021 REQ-143.2), which is also the prefix of a
+/// provider message's stored author, so a later provider adds a variant, not a new shape.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum ProviderKind {
+    #[serde(rename = "codex")]
     Codex,
     /// Anthropic's Claude Code CLI, installed and signed in by the user (SPEC-010). Off until the
     /// user turns it on in Settings (E12).
+    #[serde(rename = "claude")]
     ClaudeCode,
     /// A scripted in-process provider for core tests (SCN-235, SCN-252). It cannot compact
     /// context. Never part of a release build.
     #[cfg(test)]
+    #[serde(rename = "fake")]
     Fake,
 }
 
@@ -223,13 +226,13 @@ impl ProviderKind {
         }
     }
 
-    /// How a person signs in to this provider (SPEC-021 D3): Claude Code offers no in-app login,
-    /// only its own command to copy (REQ-135.3). Codex's in-app sign-in through the app-server
-    /// (REQ-135.2) is not offered until its commands exist.
+    /// How a person signs in to this provider (SPEC-021 D3): Codex in the app, through its
+    /// app-server's own browser login (REQ-135.2, `Workbench::sign_in_provider`); Claude Code
+    /// offers no in-app login, only its own command to copy (REQ-135.3).
     pub fn sign_in_support(self) -> SignInSupport {
         match self {
             Self::Codex => SignInSupport {
-                in_app: false,
+                in_app: true,
                 command: None,
             },
             Self::ClaudeCode => SignInSupport {
@@ -348,7 +351,7 @@ pub(crate) fn legacy_model(value: &mut Value, pointer: &str) {
     if let Some(slot) = value.pointer_mut(pointer)
         && let Some(model) = slot.as_str()
     {
-        *slot = serde_json::json!({"provider": "Codex", "model_id": model});
+        *slot = serde_json::json!({"provider": ProviderKind::Codex, "model_id": model});
     }
 }
 
@@ -376,7 +379,7 @@ pub(super) fn upgrade_to_12(
     ] {
         connection.execute(
             &format!(
-                "UPDATE {table} SET {column}=json_set({column},'{path}',json_object('provider','Codex','model_id',json_extract({column},'{path}'))) WHERE json_type({column},'{path}')='text'"
+                "UPDATE {table} SET {column}=json_set({column},'{path}',json_object('provider','codex','model_id',json_extract({column},'{path}'))) WHERE json_type({column},'{path}')='text'"
             ),
             [],
         )?;
@@ -396,15 +399,15 @@ mod tests {
         }
         assert_eq!(ProviderKind::from_id("other"), None);
         assert_eq!(ProviderKind::from_id("Codex"), None);
-        // SPEC-010 E11: the stored identifier and the wire form of Claude Code.
+        // SPEC-021 REQ-143.2: the wire form is the stored identifier, and no other form is read.
+        for kind in ProviderKind::all() {
+            assert_eq!(serde_json::to_value(kind).unwrap(), json!(kind.id()));
+        }
         assert_eq!(
-            ProviderKind::from_id("claude"),
-            Some(ProviderKind::ClaudeCode)
+            serde_json::from_value::<ProviderKind>(json!("claude")).unwrap(),
+            ProviderKind::ClaudeCode
         );
-        assert_eq!(
-            serde_json::to_value(ProviderKind::ClaudeCode).unwrap(),
-            json!("ClaudeCode")
-        );
+        assert!(serde_json::from_value::<ProviderKind>(json!("ClaudeCode")).is_err());
     }
 
     /// SPEC-012 D2: every provider answers; only Codex offers Refresh limits, no provider offers
@@ -448,7 +451,7 @@ mod tests {
         let model = ModelRef::codex("gpt-5.1-codex");
         assert_eq!(
             serde_json::to_value(&model).unwrap(),
-            json!({"provider": "Codex", "model_id": "gpt-5.1-codex"})
+            json!({"provider": "codex", "model_id": "gpt-5.1-codex"})
         );
         assert!(serde_json::from_value::<ModelRef>(json!("gpt-5.1-codex")).is_err());
         let mut stored = json!({"configuration": {"model": "gpt-5.1-codex"}, "other": null});

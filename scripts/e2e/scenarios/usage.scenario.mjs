@@ -90,7 +90,7 @@ export async function run(app) {
   if (!pie.before || !pie.sameRow) throw new StepFailure(`The pie is not beside the model chip: ${JSON.stringify(pie)}.`);
 
   // Rendering alone refreshed nothing: the core holds no limits until a usage view opens.
-  const unread = await invoke(window, "provider_limits", { provider: "Codex" });
+  const unread = await invoke(window, "provider_limits", { provider: "codex" });
   if (unread.state !== "Unread") throw new StepFailure(`Limits were read without opening a usage view: ${JSON.stringify(unread.state)}.`);
   await window.screenshot("01-composer-pie");
 
@@ -106,7 +106,7 @@ export async function run(app) {
   if (facts.refreshLabel !== "Refresh limits" || facts.refreshDisabled !== false) {
     throw new StepFailure(`Refresh limits is not offered: ${JSON.stringify(facts)}.`);
   }
-  const read = await invoke(window, "provider_limits", { provider: "Codex" });
+  const read = await invoke(window, "provider_limits", { provider: "codex" });
   if (typeof read.state !== "object" || !("Read" in read.state)) throw new StepFailure("Opening the popover did not read the limits.");
   await window.screenshot("02-popover");
   // The same card in the light appearance (the theme attribute the toolbar scenario also sets).
