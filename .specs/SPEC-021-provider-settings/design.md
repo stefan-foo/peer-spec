@@ -1,6 +1,6 @@
 # SPEC-021 design notes
 
-Status: **Draft (2026-10-18).** [Requirements](requirements.md) decide behaviour; this file records where the work
+Status: **Implemented (2026-10-19).** Where the implementation differs, [requirements.md § Implementation notes](requirements.md#implementation-notes-2026-10-19) wins. [Requirements](requirements.md) decide behaviour; this file records where the work
 lives, the facts that bound it and the proposed shapes. Research and sources: [evidence/research.md](evidence/research.md).
 
 ## Visual reference
@@ -21,7 +21,7 @@ with tokens copied from `desktop/src/theme/tokens.css`; measure against the runn
 | Codex sign-in | `agent/providers/codex/` (new `account.rs` beside `limits.rs`) | `account/read` at discovery; login start/cancel and logout through app-server (REQ-135.2). |
 | Claude sign-in and models | `agent/providers/claude/executable.rs`, `models.rs`, new cache beside it | Map `authMethod`; discovery from `initialize` (D7, gated by Q3). |
 | Settings file | `agent/persistence.rs` | Switches move to `[provider.codex]`; per-provider sections only (REQ-139.2). |
-| Host and bindings | `crates/peer-spec-desktop/src/commands/agent_settings.rs`, `desktop/src/ipc/agentSettings.ts`, `desktop/src/generated/bindings.ts` | `check_provider(provider)`, `sign_in_provider`, `sign_out_provider`, `cancel_sign_in`; status carries sign-in. |
+| Host and bindings | `crates/peer-spec-desktop/src/commands/agent_settings.rs`, `desktop/src/ipc/agentSettings.ts`, `desktop/src/generated/bindings.ts` | `check_provider`, `refresh_sign_in`, `sign_in_provider`, `sign_out_provider` (cancel through `cancel_operation`), `provider_program`/`save_provider_program`, `session_switches`/`save_session_switch`, `set_provider_models_shown`, `default_models`, `containment_status(provider)`; status carries sign-in, protection and model source. |
 | Docs | `docs/features/settings-and-storage.md`, `agent-and-proposals.md` | New structure, sign-in, menu behaviour. |
 
 ## Proposed shapes

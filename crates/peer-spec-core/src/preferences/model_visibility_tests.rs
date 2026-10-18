@@ -273,7 +273,7 @@ fn inheritance_resolves_current_discussions_explicit_choices_stay_and_unset_requ
         .unwrap();
     for legacy in [
         "null",
-        r#"{"model":{"provider":"Codex","model_id":"b"},"reasoning_effort":"medium"}"#,
+        r#"{"model":{"provider":"codex","model_id":"b"},"reasoning_effort":"medium"}"#,
     ] {
         std::fs::write(
             fixture.root.join("prompt-refinement.json"),
@@ -366,21 +366,28 @@ fn hidden_choices_do_not_reappear_when_shown_models_are_unavailable() {
 #[test]
 fn discussions_resolution_uses_saved_provider_defaults_and_repairs_them_without_starting_it() {
     let fixture = Fixture::new();
-    let configuration = serde_json::json!({
-        "executable_path": "unused-codex.exe", "model": ModelRef::codex("a"), "reasoning_effort": "high",
-        "skills_enabled": false,
-    });
-    fixture
-        .app
-        .writer()
-        .unwrap()
-        .store
-        .connection
-        .execute(
-            "INSERT INTO agent_settings(id,configuration) VALUES(1,?1)",
-            [configuration.to_string()],
-        )
-        .unwrap();
+    let directory = fixture.app.writer().unwrap().store.directory.clone();
+    std::fs::write(
+        directory.join("settings.toml"),
+        r#"[provider]
+model_provider = "codex"
+model = "a"
+reasoning_effort = "high"
+debug_diagnostics = false
+
+[provider.codex]
+enabled = true
+executable_path = "unused-codex.exe"
+mcp_servers_enabled = true
+plugins_enabled = true
+skills_enabled = false
+
+[provider.claude]
+enabled = false
+commands = true
+"#,
+    )
+    .unwrap();
     assert_eq!(
         fixture.app.discussion_model_defaults().unwrap(),
         Some(pair("a", "high"))
@@ -401,7 +408,7 @@ fn discussions_resolution_uses_saved_provider_defaults_and_repairs_them_without_
         crate::agent::saved_default_model(&fixture.app.writer().unwrap().store).unwrap(),
         Some(pair("a", "low"))
     );
-    assert!(!fixture.app.agent_switches().unwrap().skills_enabled);
+    assert!(!fixture.app.session_switches().unwrap().skills_enabled);
     fixture
         .app
         .save_inline_chat_defaults(pair("b", "medium"))
@@ -464,7 +471,7 @@ fn toggles_preserve_unavailable_shown_models_and_their_legacy_reasoning_restrict
     let fixture = Fixture::new();
     std::fs::write(
         fixture.root.join("model-visibility.json"),
-        r#"{"shown_models":[{"provider":"Codex","model_id":"a"},{"provider":"Codex","model_id":"b"},{"provider":"Codex","model_id":"missing"}],"shown_reasoning_efforts":["high"]}"#,
+        r#"{"shown_models":[{"provider":"codex","model_id":"a"},{"provider":"codex","model_id":"b"},{"provider":"codex","model_id":"missing"}],"shown_reasoning_efforts":["high"]}"#,
     ).unwrap();
     fixture
         .app
@@ -630,7 +637,7 @@ fn invalid_saved_defaults_are_typed_errors_without_upgrade_or_fallback() {
         r#"{"model":"a"}"#,
         r#"{"model":"a","reasoning_effort":"high","unknown":true}"#,
         r#"{"kind":"inherit","selection":{"model":"a","reasoning_effort":"high"}}"#,
-        r#"{"kind":"explicit","selection":{"model":{"provider":"Codex","model_id":"a","unknown":true},"reasoning_effort":"high"}}"#,
+        r#"{"kind":"explicit","selection":{"model":{"provider":"codex","model_id":"a","unknown":true},"reasoning_effort":"high"}}"#,
     ] {
         std::fs::write(&path, invalid).unwrap();
         assert!(matches!(
@@ -639,10 +646,27 @@ fn invalid_saved_defaults_are_typed_errors_without_upgrade_or_fallback() {
         ));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), invalid);
     }
-    fixture.app.writer().unwrap().store.connection.execute(
-        "INSERT INTO agent_settings(id,configuration) VALUES(1,?1)",
-        [serde_json::json!({"executable_path":"unused-codex.exe", "model": ModelRef::codex(""), "reasoning_effort":"high"}).to_string()],
-    ).unwrap();
+    let directory = fixture.app.writer().unwrap().store.directory.clone();
+    std::fs::write(
+        directory.join("settings.toml"),
+        r#"[provider]
+model_provider = "codex"
+model = ""
+reasoning_effort = "high"
+debug_diagnostics = false
+
+[provider.codex]
+enabled = true
+mcp_servers_enabled = true
+plugins_enabled = true
+skills_enabled = true
+
+[provider.claude]
+enabled = false
+commands = true
+"#,
+    )
+    .unwrap();
     assert!(matches!(
         fixture.app.discussion_model_defaults(),
         Err(WorkbenchError::InvalidInput(_))
@@ -657,7 +681,7 @@ fn late_metadata_repairs_defaults_even_when_visibility_needs_no_further_upgrade(
     let path = fixture.root.join("model-visibility.json");
     std::fs::write(
         &path,
-        r#"{"shown_models":[{"provider":"Codex","model_id":"a"}],"shown_reasoning_efforts":null}"#,
+        r#"{"shown_models":[{"provider":"codex","model_id":"a"}],"shown_reasoning_efforts":null}"#,
     )
     .unwrap();
     fixture
@@ -691,5 +715,113 @@ fn late_metadata_repairs_defaults_even_when_visibility_needs_no_further_upgrade(
     assert_eq!(
         fixture.app.discussion_model_defaults().unwrap(),
         Some(pair("a", "low"))
+    );
+}
+
+/// SPEC-021 D4: each provider's group reports its counts and whether hiding all of it is allowed;
+/// the group toggle shows or hides every model of one provider in one write, keeps saved models
+/// that are not listed now, and refuses hiding the last shown models.
+#[test]
+fn provider_groups_report_counts_and_toggle_all_of_one_provider() {
+    let fixture = Fixture::new();
+    let claude = |id: &str| AgentModel {
+        provider: crate::agent::ProviderKind::ClaudeCode,
+        ..model(id, &["high"])
+    };
+    fixture
+        .app
+        .record_test_models(vec![models()[0].clone(), models()[1].clone(), claude("c")]);
+    let group = |provider| {
+        fixture
+            .app
+            .model_picker_state()
+            .unwrap()
+            .groups
+            .into_iter()
+            .find(|group| group.provider == provider)
+            .unwrap()
+    };
+    let codex = crate::agent::ProviderKind::Codex;
+    let claude_code = crate::agent::ProviderKind::ClaudeCode;
+    assert_eq!(
+        fixture
+            .app
+            .model_picker_state()
+            .unwrap()
+            .groups
+            .iter()
+            .map(|group| group.provider)
+            .collect::<Vec<_>>(),
+        [codex, claude_code],
+        "groups follow the listed models' order"
+    );
+    assert_eq!(
+        group(codex),
+        ProviderModelGroup {
+            provider: codex,
+            shown: 2,
+            total: 2,
+            can_hide_all: true,
+        }
+    );
+
+    fixture.app.set_provider_models_shown(codex, false).unwrap();
+    assert_eq!(group(codex).shown, 0);
+    assert_eq!(
+        fixture.app.model_visibility().unwrap().shown_models,
+        Some(vec![ModelRef {
+            provider: claude_code,
+            model_id: "c".into(),
+        }])
+    );
+    assert!(
+        !group(claude_code).can_hide_all,
+        "Claude Code holds the last shown model"
+    );
+    assert!(matches!(
+        fixture.app.set_provider_models_shown(claude_code, false),
+        Err(WorkbenchError::InvalidInput(_))
+    ));
+
+    fixture.app.set_provider_models_shown(codex, true).unwrap();
+    assert_eq!(group(codex).shown, 2);
+    assert_eq!(
+        fixture.app.model_visibility().unwrap().shown_models,
+        None,
+        "every listed model shown is saved as the absent list"
+    );
+    assert!(matches!(
+        fixture
+            .app
+            .set_provider_models_shown(crate::agent::ProviderKind::Fake, true),
+        Err(WorkbenchError::InvalidInput(_))
+    ));
+}
+
+#[test]
+fn default_models_report_the_level_each_model_offers_and_keep_the_saved_files() {
+    let fixture = Fixture::new();
+    fixture
+        .app
+        .save_inline_chat_defaults(pair("a", "medium"))
+        .unwrap();
+    fixture
+        .app
+        .save_diagram_repair_defaults(ModelDefault::Explicit {
+            selection: pair("b", "medium"),
+        })
+        .unwrap();
+    let defaults = fixture.app.default_models().unwrap();
+    assert_eq!(defaults.discussions, Some(pair("a", "high")));
+    assert_eq!(defaults.prompt_refiner, ModelDefault::Inherit);
+    assert_eq!(
+        defaults.diagram_repair,
+        ModelDefault::Explicit {
+            selection: pair("b", "medium")
+        }
+    );
+    assert_eq!(
+        fixture.app.inline_chat_defaults().unwrap(),
+        Some(pair("a", "medium"))
     );
 }

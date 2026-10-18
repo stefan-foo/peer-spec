@@ -332,7 +332,7 @@ fn a_populated_schema_11_store_upgrades_to_current_preserving_data_with_projects
         .unwrap();
     assert_eq!(context, ("thread-1".into(), "[\"m1\"]".into(), 1));
     // D22: the bound context carries its provider, and stored bare models are Codex models.
-    let codex = |model: &str| serde_json::json!({"provider": "Codex", "model_id": model});
+    let codex = |model: &str| serde_json::json!({"provider": "codex", "model_id": model});
     let read = |sql: &str| -> serde_json::Value {
         serde_json::from_str(
             &store

@@ -1,28 +1,36 @@
 //! Explicit action tests use disposable capture/storage fixtures and typed synthetic final output.
 //! No test claims provider execution; the configured executable is deliberately unavailable.
 use super::*;
-use crate::agent::{AgentActionIntent, AgentConfiguration};
+use crate::agent::AgentActionIntent;
 use crate::{Workbench, review::test_support::ProposalFixture};
 
+/// Saves a default model whose Codex executable is missing, as `settings.toml` in the fixture's
+/// state directory (SPEC-021 layout).
 pub(crate) fn configure(fixture: &ProposalFixture) {
-    fixture
-        .database()
-        .execute(
-            "INSERT INTO agent_settings(id,configuration) VALUES(1,?1)",
-            [serde_json::to_string(&AgentConfiguration {
-                executable_path: crate::test_support::absolute(
-                    "/missing/peer-spec-action-test-codex",
-                ),
-                model: crate::agent::ModelRef::codex("fixture"),
-                reasoning_effort: "high".into(),
-                mcp_servers_enabled: true,
-                plugins_enabled: true,
-                skills_enabled: true,
-                debug_diagnostics: false,
-            })
-            .unwrap()],
-        )
-        .unwrap();
+    let executable = crate::test_support::absolute("/missing/peer-spec-action-test-codex");
+    std::fs::write(
+        fixture.root.join("state/settings.toml"),
+        format!(
+            r#"[provider]
+model_provider = "codex"
+model = "fixture"
+reasoning_effort = "high"
+debug_diagnostics = false
+
+[provider.codex]
+enabled = true
+executable_path = {executable:?}
+mcp_servers_enabled = true
+plugins_enabled = true
+skills_enabled = true
+
+[provider.claude]
+enabled = false
+commands = true
+"#
+        ),
+    )
+    .unwrap();
 }
 
 fn start_action(

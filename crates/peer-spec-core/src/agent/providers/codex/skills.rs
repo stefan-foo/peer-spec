@@ -1,7 +1,7 @@
 //! Codex skill discovery (`skills/list`): the catalog Codex reports for one working directory.
 //! Binding selections to verified package bytes is `agent::skills`.
 use super::{executable, policy, transport::Transport};
-use crate::agent::AgentSwitches;
+use crate::agent::SessionSwitches;
 use crate::platform;
 use crate::{Cancellation, WorkbenchError};
 use serde::Deserialize;
@@ -48,7 +48,7 @@ pub(in crate::agent) struct SkillResponse {
 /// Metadata discovery owns only its child process and scratch directory, independent of execution grants.
 pub(in crate::agent) fn discover_at(
     executable: Option<&Path>,
-    switches: &AgentSwitches,
+    switches: &SessionSwitches,
     working_directory: &Path,
     scratch: &Path,
     cancellation: &Cancellation,

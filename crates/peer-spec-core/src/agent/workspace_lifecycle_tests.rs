@@ -5,10 +5,10 @@ use super::*;
 use crate::Workbench;
 use crate::agent::providers::fake::{MODEL, QUESTION};
 use crate::agent::{
-    AgentActionIntent, AgentAnswer, AgentConfiguration, AgentRun, AgentRunStatus, ModelRef,
-    ProviderKind,
+    AgentActionIntent, AgentAnswer, AgentRun, AgentRunStatus, ModelRef, ProviderKind,
 };
 use crate::journal::{Phase, faults};
+use crate::preferences::InlineChatDefaults;
 use crate::review::test_support::{ProposalFixture, installed_completion};
 use crate::review::{ProposalStatus, SourceRecoveryAction};
 use std::time::{Duration, Instant};
@@ -19,17 +19,22 @@ fn id() -> String {
 
 /// Settings whose default model is the fake's.
 fn configure_fake(app: &Workbench) {
-    app.configure_agent(AgentConfiguration {
-        executable_path: crate::test_support::absolute("/missing/peer-spec-fake-provider-codex"),
+    app.save_provider_program(
+        crate::agent::ProviderKind::Codex,
+        crate::agent::ProviderProgram {
+            enabled: true,
+            executable_path: Some(crate::test_support::absolute(
+                "/missing/peer-spec-fake-provider-codex",
+            )),
+        },
+    )
+    .unwrap();
+    app.configure_agent(InlineChatDefaults {
         model: ModelRef {
             provider: ProviderKind::Fake,
             model_id: MODEL.into(),
         },
         reasoning_effort: "standard".into(),
-        mcp_servers_enabled: true,
-        plugins_enabled: true,
-        skills_enabled: true,
-        debug_diagnostics: false,
     })
     .unwrap();
 }

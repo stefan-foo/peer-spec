@@ -598,9 +598,9 @@ pub(super) fn worker_provider(
 ) -> Result<Option<super::super::ProviderKind>, WorkbenchError> {
     Ok(match &options.worker_model {
         Some(model) => Some(model.provider),
-        None => {
-            persistence::configuration(store)?.map(|configuration| configuration.model.provider)
-        }
+        None => persistence::settings(store)?
+            .default_model
+            .map(|defaults| defaults.model.provider),
     })
 }
 pub(super) fn source_receipt(

@@ -26,7 +26,7 @@ function observation(overrides: Partial<ContextObservation> = {}): ContextObserv
   return {
     context_id: "ctx",
     run_id: "run",
-    model: { provider: "Codex", model_id: "gpt-5.5" },
+    model: { provider: "codex", model_id: "gpt-5.5" },
     observed_at: at(10, 42),
     footprint_tokens: 65_000,
     window_tokens: 272_000,
@@ -42,7 +42,7 @@ function usage(overrides: Partial<ContextUsage> = {}): ContextUsage {
     conversation_id: "c1",
     scope: "Personal",
     context_id: "ctx",
-    provider: "Codex",
+    provider: "codex",
     capabilities: null,
     state: { Reported: observation() },
     percent_used: 24,
@@ -183,7 +183,7 @@ function limits(
   overrides: Partial<ProviderLimits> = {},
 ): ProviderLimits {
   return {
-    provider: "Codex",
+    provider: "codex",
     scope: "AccountWide",
     state:
       snapshot === null
@@ -208,7 +208,7 @@ function limits(
 
 describe("the account limits", () => {
   it("show each window's share, its reset in words, and the plan", () => {
-    const model = limitsModel("Codex", limits({}), now);
+    const model = limitsModel("codex", limits({}), now);
     const [row] = model.buckets;
     expect(row?.windows.map((w) => [w.label, w.percentText])).toEqual([
       ["5-hour", "34%"],
@@ -222,12 +222,12 @@ describe("the account limits", () => {
   });
 
   it("call a read past its fresh time last reported, and a failed refresh stale with the last good figures", () => {
-    const late = limitsModel("Codex", limits({ fresh_until: at(10, 49) }), now);
+    const late = limitsModel("codex", limits({ fresh_until: at(10, 49) }), now);
     expect(late.freshness).toMatch(/^Last reported /);
     expect(late.stale).toBe(true);
 
     const failed = limitsModel(
-      "Codex",
+      "codex",
       limits(
         { stale: "RefreshFailed" },
         { last_failure: { kind: "ProviderFailed", detail: "Codex did not answer in time.", at: at(10, 49) } },
@@ -243,7 +243,7 @@ describe("the account limits", () => {
 
   it("show an unreported figure as unavailable, never zero", () => {
     const model = limitsModel(
-      "Codex",
+      "codex",
       limits({
         buckets: [
           bucket({ windows: [window({ used_percent: null, resets_at: null, duration_minutes: null })] }),
@@ -260,7 +260,7 @@ describe("the account limits", () => {
 
   it("say a window already reset instead of counting down", () => {
     const model = limitsModel(
-      "Codex",
+      "codex",
       limits({ buckets: [bucket({ windows: [window({ resets_at: at(9, 0) })] })] }),
       now,
     );
@@ -288,9 +288,9 @@ describe("the account limits", () => {
           }),
         ],
       },
-      { provider: "ClaudeCode", refresh: { Unavailable: { reason: "NotOfferedByProvider" } } },
+      { provider: "claude", refresh: { Unavailable: { reason: "NotOfferedByProvider" } } },
     );
-    const model = limitsModel("ClaudeCode", claude, now);
+    const model = limitsModel("claude", claude, now);
     const row = model.buckets[0];
     expect(row?.heading).toBe("Five hour");
     expect(row?.statusText).toBe("Near the limit");
@@ -304,18 +304,18 @@ describe("the account limits", () => {
   });
 
   it("explain a missing snapshot by the provider's own state", () => {
-    expect(limitsModel("Codex", limits(null), now).absence).toBe("Unavailable");
+    expect(limitsModel("codex", limits(null), now).absence).toBe("Unavailable");
     expect(
       limitsModel(
-        "ClaudeCode",
+        "claude",
         limits(null, { refresh: { Unavailable: { reason: "NotOfferedByProvider" } } }),
         now,
       ).absence,
     ).toBe("Unavailable until a run reports them");
-    expect(limitsModel("Codex", limits(null, { state: "NotSignedIn" }), now).absence).toBe("Not signed in");
-    expect(limitsModel("Codex", limits(null, { state: { NotSubscription: "ApiKey" } }), now).absence).toBe(
+    expect(limitsModel("codex", limits(null, { state: "NotSignedIn" }), now).absence).toBe("Not signed in");
+    expect(limitsModel("codex", limits(null, { state: { NotSubscription: "ApiKey" } }), now).absence).toBe(
       "Signed in with an API key: no allowance to show",
     );
-    expect(limitsModel("Codex", null, now).absence).toBe("Unavailable");
+    expect(limitsModel("codex", null, now).absence).toBe("Unavailable");
   });
 });

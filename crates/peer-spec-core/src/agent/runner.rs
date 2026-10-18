@@ -102,7 +102,7 @@ fn turn(
         ProviderKind::Codex => {
             // A queued job can dispatch after Codex was turned off; nothing starts then.
             providers::codex::executable::require_enabled(
-                &persistence::saved_settings_at(state.directory(), || state.reads())?.codex,
+                &persistence::settings_at(state.directory())?.codex,
             )?;
             providers::codex::thread::turn(state, run, configuration, capture, stop, commands)
         }

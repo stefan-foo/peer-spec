@@ -8,7 +8,9 @@ import type {
   ProviderLimits,
   UsageGap,
 } from "../../generated/bindings";
+import { capitalize } from "../../components/capitalize";
 import { shortDate } from "../../components/localTime";
+import { providerNames } from "../settings/providerState";
 
 /**
  * What the context meter and the account limits show (SPEC-012 D9, SPEC-015 REQ-095), derived from
@@ -16,12 +18,6 @@ import { shortDate } from "../../components/localTime";
  * drawn as zero, estimated, or filled in from a model table. Time passing never edits a figure;
  * the interface only compares its clock with the core's `fresh_until` and the windows' `resets_at`.
  */
-
-/** Names the interface gives the providers. */
-const providerNames: Readonly<Record<ProviderKind, string>> = {
-  Codex: "Codex",
-  ClaudeCode: "Claude Code",
-};
 
 /** The word for a figure that is not reported. */
 export const unavailableText = "Unavailable";
@@ -277,7 +273,7 @@ function windowRow(window: LimitWindow, index: number, now: Date): WindowRow {
 /** A provider identifier (`five_hour`) as words ("Five hour"). */
 function spoken(identifier: string): string {
   const words = identifier.replace(/[_-]+/g, " ").trim();
-  return words.charAt(0).toUpperCase() + words.slice(1);
+  return capitalize(words);
 }
 
 function bucketRow(bucket: LimitBucket, index: number, now: Date): BucketRow {
@@ -285,10 +281,7 @@ function bucketRow(bucket: LimitBucket, index: number, now: Date): BucketRow {
   return {
     key: `${bucket.id ?? "bucket"}:${String(index)}`,
     heading: bucket.label ?? (bucket.id === null ? null : spoken(bucket.id)),
-    plan:
-      bucket.plan_type === null
-        ? null
-        : `${bucket.plan_type.charAt(0).toUpperCase()}${bucket.plan_type.slice(1)} plan`,
+    plan: bucket.plan_type === null ? null : `${capitalize(bucket.plan_type)} plan`,
     statusText:
       status === null || status === "Allowed"
         ? null

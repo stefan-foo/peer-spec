@@ -13,7 +13,8 @@ use crate::agent::policy::{
 };
 use crate::agent::probe::{ProbeFailure, ProbeFixture};
 use crate::agent::{
-    AgentConfiguration, AgentModel, AgentSwitches, ProviderKind, stop::StopCheckpoint, unavailable,
+    AgentConfiguration, AgentModel, ProviderKind, SessionSwitches, stop::StopCheckpoint,
+    unavailable,
 };
 use crate::platform::{self, HostOs};
 use serde::Deserialize;
@@ -240,7 +241,7 @@ const ELEVATED_SANDBOX_GUIDANCE: &str = "Codex's Windows sandbox is not set up i
 
 /// The overrides of a provider spawn that runs no agent command (discovery, `skills/list`,
 /// schema generation): the base overrides and the integration `switches` (DR-07).
-pub(in crate::agent) fn spawn_overrides(switches: &AgentSwitches) -> Vec<(String, String)> {
+pub(in crate::agent) fn spawn_overrides(switches: &SessionSwitches) -> Vec<(String, String)> {
     let mut overrides = base_overrides();
     overrides.extend(integration_overrides(switches));
     overrides
@@ -262,12 +263,52 @@ pub(in crate::agent) fn discover(
     executable: &Path,
     cwd: &Path,
     scratch: &Path,
-    switches: &AgentSwitches,
+    switches: &SessionSwitches,
     stop: &StopCheckpoint,
 ) -> Result<Discovery, WorkbenchError> {
+    let mut transport = spawn_metadata_server(executable, cwd, scratch, switches, stop)?;
+    let models = list_models(&mut transport)?;
+    Ok(Discovery {
+        models,
+        version: transport.version(),
+    })
+}
+
+/// [`discover`], and Codex's sign-in read on the same app-server process after the models
+/// (`account/read`, [`super::account`]); a failed sign-in read is an unknown sign-in, never a
+/// failed discovery. For the discoveries that report a provider's status (Settings, Check again);
+/// a turn's cache lookup uses [`discover`] and asks nothing more.
+pub(in crate::agent) fn discover_with_sign_in(
+    executable: &Path,
+    cwd: &Path,
+    scratch: &Path,
+    switches: &SessionSwitches,
+    stop: &StopCheckpoint,
+) -> Result<(Discovery, crate::agent::SignInState), WorkbenchError> {
+    let mut transport = spawn_metadata_server(executable, cwd, scratch, switches, stop)?;
+    let models = list_models(&mut transport)?;
+    let sign_in = super::account::read(&mut transport, stop)?;
+    Ok((
+        Discovery {
+            models,
+            version: transport.version(),
+        },
+        sign_in,
+    ))
+}
+
+/// Starts a metadata-only app-server with `switches`: for discovery, and for sign-in and sign-out
+/// (`account`).
+pub(in crate::agent) fn spawn_metadata_server(
+    executable: &Path,
+    cwd: &Path,
+    scratch: &Path,
+    switches: &SessionSwitches,
+    stop: &StopCheckpoint,
+) -> Result<Transport, WorkbenchError> {
     verify_binary(executable)?;
     let overrides = spawn_overrides(switches);
-    let mut transport = match Transport::spawn(
+    match Transport::spawn(
         executable,
         cwd,
         scratch,
@@ -275,14 +316,16 @@ pub(in crate::agent) fn discover(
         stop,
         switches.debug_diagnostics,
     ) {
-        Ok(transport) => transport,
+        Ok(transport) => Ok(transport),
         // A Codex that cannot load the user's configuration exits before it answers initialize.
         Err(error) => {
-            return Err(
-                executable::configuration_refusal(executable, scratch, stop)?.unwrap_or(error),
-            );
+            Err(executable::configuration_refusal(executable, scratch, stop)?.unwrap_or(error))
         }
-    };
+    }
+}
+
+/// The visible models `model/list` advertises, every page within the pagination bound.
+fn list_models(transport: &mut Transport) -> Result<Vec<AgentModel>, WorkbenchError> {
     let mut models = Vec::new();
     let mut cursor = None;
     for _ in 0..10 {
@@ -305,10 +348,7 @@ pub(in crate::agent) fn discover(
         }));
         cursor = page.next_cursor;
         if cursor.is_none() {
-            return Ok(Discovery {
-                models,
-                version: transport.version(),
-            });
+            return Ok(models);
         }
     }
     Err(unavailable(
@@ -388,7 +428,7 @@ pub(in crate::agent) fn run_overrides(
 /// runtime proof, discovery, `skills/list` and schema generation (F-03, DR-07). Web search, apps
 /// and image generation have no Peer Spec switch and follow the user's Codex configuration (D19);
 /// runs record them as not sandboxed when effective.
-pub(in crate::agent) fn integration_overrides(switches: &AgentSwitches) -> Vec<(String, String)> {
+pub(in crate::agent) fn integration_overrides(switches: &SessionSwitches) -> Vec<(String, String)> {
     let mut overrides = Vec::new();
     if !switches.mcp_servers_enabled {
         // An empty MCP table is the Codex-supported way to exclude all directly configured servers.
@@ -434,7 +474,7 @@ pub(in crate::agent) fn runtime_workspace_roots(
 /// plugins and the personal `.agents/skills` folder. A package elsewhere is refused.
 /// Discovery and explicit selection still control which skills are available or activated.
 pub(in crate::agent) fn skill_read_roots(
-    switches: &AgentSwitches,
+    switches: &SessionSwitches,
     repository: &Path,
 ) -> Result<Vec<PathBuf>, WorkbenchError> {
     let mut roots = vec![repository.to_owned()];
@@ -619,7 +659,7 @@ pub(in crate::agent) fn read_provider_state(
     executable: &Path,
     cwd: &Path,
     scratch: &Path,
-    switches: &AgentSwitches,
+    switches: &SessionSwitches,
     stop: &StopCheckpoint,
 ) -> Result<(SandboxState, Vec<IntegrationRecord>), WorkbenchError> {
     verify_binary(executable)?;

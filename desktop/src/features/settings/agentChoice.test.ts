@@ -1,18 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import type { AgentConfiguration, AgentModel, AgentSetup, AgentSwitches } from "../../generated/bindings";
-import {
-  describeChoice,
-  pairForModel,
-  reasoningLabel,
-  selectionWithDefault,
-  updatedText,
-  withSwitch,
-} from "./agentChoice";
+import type { AgentModel } from "../../generated/bindings";
+import { describeChoice, reasoningLabel, updatedText } from "./agentChoice";
 
 function model(id: string, efforts: string[], fallback: string): AgentModel {
   return {
-    provider: "Codex",
+    provider: "codex",
     id,
     display_name: `Model ${id}`,
     description: "",
@@ -22,31 +15,31 @@ function model(id: string, efforts: string[], fallback: string): AgentModel {
 }
 
 const advertised = [model("a", ["low", "high"], "low"), model("b", ["medium"], "medium")];
-const saved = { model: { provider: "Codex" as const, model_id: "a" }, reasoning_effort: "high" };
+const saved = { model: { provider: "codex" as const, model_id: "a" }, reasoning_effort: "high" };
 
 describe("the pop-ups of a model choice", () => {
   it("lists the advertised models and the efforts of the selected one", () => {
     const view = describeChoice(saved, advertised);
     expect(view.modelOptions.map((option) => option.label)).toEqual(["Model a", "Model b"]);
-    expect(view.modelValue).toBe("Codex:a");
+    expect(view.modelValue).toBe("codex:a");
     expect(view.effortOptions.map((option) => option.label)).toEqual(["Low", "High"]);
     expect(view.effortValue).toBe("high");
     expect(view.unavailable).toBe(false);
   });
 
   it("marks an unlisted saved model without offering it in a picker", () => {
-    const gone = { model: { provider: "Codex" as const, model_id: "old" }, reasoning_effort: "high" };
+    const gone = { model: { provider: "codex" as const, model_id: "old" }, reasoning_effort: "high" };
     const view = describeChoice(gone, advertised);
     expect(view.unavailable).toBe(true);
     expect(view.modelValue).toBe("");
-    expect(view.modelOptions.some((option) => option.value === "Codex:old")).toBe(false);
+    expect(view.modelOptions.some((option) => option.value === "codex:old")).toBe(false);
     expect(view.effortValue).toBe("");
   });
 
   it("does not call a saved model unavailable before any discovery", () => {
     const view = describeChoice(saved, null);
     expect(view.unavailable).toBe(false);
-    expect(view.modelOptions).toEqual([{ value: "Codex:a", label: "a" }]);
+    expect(view.modelOptions).toEqual([{ value: "codex:a", label: "a" }]);
   });
 
   it("shows an unset choice as a placeholder with no reasoning to choose", () => {
@@ -54,55 +47,6 @@ describe("the pop-ups of a model choice", () => {
     expect(view.modelValue).toBe("");
     expect(view.modelOptions[0]).toMatchObject({ label: "Choose a model", disabled: true });
     expect(view.effortOptions).toHaveLength(1);
-  });
-
-  it("resets the effort to the model's default when the model changes", () => {
-    expect(pairForModel(advertised, "Codex:b")).toEqual({
-      model: { provider: "Codex", model_id: "b" },
-      reasoning_effort: "medium",
-    });
-    expect(pairForModel(advertised, "Codex:missing")).toBeUndefined();
-  });
-});
-
-describe("saving a default model", () => {
-  const switches: AgentSwitches = {
-    mcp_servers_enabled: true,
-    plugins_enabled: false,
-    skills_enabled: true,
-    debug_diagnostics: false,
-  };
-  const setup: AgentSetup = {
-    executable_path: "C:/codex.exe",
-    available: true,
-    diagnostic: null,
-    models: advertised,
-    configuration: null,
-    providers: [],
-  };
-
-  it("starts the first selection from the resolved executable and the saved switches", () => {
-    expect(selectionWithDefault(null, switches, setup, saved)).toEqual({
-      executable_path: "C:/codex.exe",
-      model: saved.model,
-      reasoning_effort: "high",
-      ...switches,
-    });
-  });
-
-  it("keeps an existing selection's executable and never resets the switches", () => {
-    const existing: AgentConfiguration = {
-      executable_path: "D:/codex.exe",
-      model: { provider: "Codex", model_id: "a" },
-      reasoning_effort: "low",
-    };
-    expect(selectionWithDefault(existing, switches, setup, saved)).toEqual({
-      executable_path: "D:/codex.exe",
-      model: saved.model,
-      reasoning_effort: "high",
-      ...switches,
-    });
-    expect(withSwitch(switches, "skills_enabled", false)).toEqual({ ...switches, skills_enabled: false });
   });
 });
 

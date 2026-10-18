@@ -76,11 +76,8 @@ fn settings_saves_publish_their_area() {
     let start = app.latest_change_sequence();
     app.save_presentation_preferences(Default::default())
         .unwrap();
-    app.save_agent_switches(crate::agent::AgentSwitches {
-        mcp_servers_enabled: false,
-        ..Default::default()
-    })
-    .unwrap();
+    app.save_session_switch(crate::agent::SessionSwitch::DebugDiagnostics, true)
+        .unwrap();
     let mut invalid = crate::preferences::PresentationPreferences::default();
     invalid.appearance = "neon".into();
     assert!(app.save_presentation_preferences(invalid).is_err());
@@ -99,7 +96,7 @@ fn settings_saves_publish_their_area() {
             },
         ]
     );
-    assert!(!app.agent_switches().unwrap().mcp_servers_enabled);
+    assert!(app.session_switches().unwrap().debug_diagnostics);
     assert_eq!(app.agent_configuration().unwrap(), None);
 }
 

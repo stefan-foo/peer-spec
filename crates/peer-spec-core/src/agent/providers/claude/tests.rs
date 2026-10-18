@@ -4,11 +4,12 @@
 //! (REQ-063.1) and Steer now (SPEC-016 SCN-327, SCN-328, SCN-334).
 use super::models::TESTED_VERSION;
 use crate::agent::{
-    AgentActionIntent, AgentChoice, AgentConfiguration, AgentRun, AgentRunStatus,
+    AgentActionIntent, AgentChoice, AgentConfiguration, AgentModel, AgentRun, AgentRunStatus,
     AgentSteeringStatus, ClaudeCodeSettings, ContextState, Enforcement, FollowUpHoldReason,
     FollowUpReceipt, FollowUpRequest, FollowUpState, InstallState, LimitStatus, LimitsRefresh,
-    LimitsSource, LimitsState, ModelRef, ProviderKind, UsageGap,
+    LimitsSource, LimitsState, ModelRef, ModelSource, ProviderKind, SignInState, UsageGap,
 };
+use crate::preferences::InlineChatDefaults;
 use crate::review::test_support::ProposalFixture;
 use crate::test_support::fake_provider;
 use crate::{Cancellation, Workbench};
@@ -61,19 +62,27 @@ impl Claude {
         script["log"] = json!(log);
         script["requests"] = json!(requests);
         let executable = fake_provider::install_claude(&folder, &script);
-        app.save_claude_code_settings(ClaudeCodeSettings {
-            enabled: true,
-            executable_path: Some(executable.to_string_lossy().into_owned()),
-        })
+        app.save_provider_program(
+            crate::agent::ProviderKind::ClaudeCode,
+            crate::agent::ProviderProgram {
+                enabled: true,
+                executable_path: Some(executable.to_string_lossy().into_owned()),
+            },
+        )
         .unwrap();
-        app.configure_agent(AgentConfiguration {
-            executable_path: crate::test_support::absolute("/missing/peer-spec-claude-tests-codex"),
+        app.save_provider_program(
+            crate::agent::ProviderKind::Codex,
+            crate::agent::ProviderProgram {
+                enabled: true,
+                executable_path: Some(crate::test_support::absolute(
+                    "/missing/peer-spec-claude-tests-codex",
+                )),
+            },
+        )
+        .unwrap();
+        app.configure_agent(InlineChatDefaults {
             model: claude_model(),
             reasoning_effort: "low".into(),
-            mcp_servers_enabled: true,
-            plugins_enabled: true,
-            skills_enabled: true,
-            debug_diagnostics: false,
         })
         .unwrap();
         Self {
@@ -510,8 +519,12 @@ fn stop_interrupts_a_streaming_turn() {
 #[test]
 fn a_signed_out_claude_code_starts_no_turn() {
     let claude = Claude::new(json!({"auth": {"loggedIn": false, "authMethod": "none"}}));
-    let status = claude.app.claude_code_status(&Cancellation::new()).unwrap();
+    let status = claude
+        .app
+        .check_provider(ProviderKind::ClaudeCode, &Cancellation::new())
+        .unwrap();
     assert_eq!(status.state, InstallState::NotSignedIn);
+    assert_eq!(status.sign_in, SignInState::NotSignedIn);
     assert_eq!(status.version.as_deref(), Some(TESTED_VERSION));
     let run = claude.finished(AgentActionIntent::Answer);
     assert_eq!(run.status, AgentRunStatus::Failed);
@@ -528,12 +541,19 @@ fn a_signed_out_claude_code_starts_no_turn() {
 #[test]
 fn turned_off_or_too_old_claude_code_starts_nothing() {
     let claude = Claude::new(json!({"version": "2.0.1 (Claude Code)"}));
-    let status = claude.app.claude_code_status(&Cancellation::new()).unwrap();
+    let status = claude
+        .app
+        .check_provider(ProviderKind::ClaudeCode, &Cancellation::new())
+        .unwrap();
     assert_eq!(
         status.state,
         InstallState::TooOld {
             minimum: TESTED_VERSION.into()
         }
+    );
+    assert!(
+        matches!(status.sign_in, SignInState::Unknown { .. }),
+        "a version that is not checked further reports no sign-in"
     );
     let run = claude.finished(AgentActionIntent::Answer);
     assert!(
@@ -544,15 +564,18 @@ fn turned_off_or_too_old_claude_code_starts_nothing() {
 
     claude
         .app
-        .save_claude_code_settings(ClaudeCodeSettings {
-            enabled: false,
-            executable_path: None,
-        })
+        .save_provider_program(
+            crate::agent::ProviderKind::ClaudeCode,
+            crate::agent::ProviderProgram {
+                enabled: false,
+                executable_path: None,
+            },
+        )
         .unwrap();
     assert_eq!(
         claude
             .app
-            .claude_code_status(&Cancellation::new())
+            .check_provider(ProviderKind::ClaudeCode, &Cancellation::new())
             .unwrap()
             .state,
         InstallState::Disabled
@@ -1009,4 +1032,126 @@ fn an_unconfirmed_cancel_holds_the_row_without_resending_it() {
         1,
         "the message was sent once"
     );
+}
+
+/// Begins an Answer with an explicit `choice` and waits for it to end.
+fn finished_with(claude: &Claude, choice: AgentChoice) -> AgentRun {
+    let conversation_id = &claude.fixture.conversation_id;
+    let trigger = claude
+        .app
+        .latest_human_message(conversation_id)
+        .unwrap()
+        .unwrap();
+    let run = claude
+        .app
+        .begin_agent_action_with_choice(
+            conversation_id,
+            &uuid::Uuid::new_v4().to_string(),
+            claude
+                .app
+                .read_conversation(conversation_id)
+                .unwrap()
+                .message_version,
+            &trigger.id,
+            AgentActionIntent::Answer,
+            None,
+            Some(choice),
+        )
+        .unwrap();
+    claude.await_run(&run.run_id, |run| !run.status.is_active())
+}
+
+/// SPEC-021 D7, REQ-140.1: the program's list is the offer. A discovered alias is passed to
+/// `--model` as listed and its session may report the full model it resolves to; a level the
+/// alias does not offer runs at its default; the `default` row of a model another row lists is
+/// not offered.
+#[test]
+fn a_discovered_alias_runs_with_its_resolved_model() {
+    let claude = Claude::new(json!({
+        "models": [
+            {"value": "default", "resolvedModel": "claude-opus-5-5", "displayName": "Default (recommended)",
+                "description": "d", "supportedEffortLevels": ["low", "high"]},
+            {"value": "opus", "resolvedModel": "claude-opus-5-5", "displayName": "Opus",
+                "description": "Opus 5.5", "supportedEffortLevels": ["low", "high"]},
+            {"value": MODEL, "resolvedModel": MODEL, "displayName": "Haiku",
+                "description": "Haiku 5.5", "supportedEffortLevels": ["low", "medium"]}
+        ],
+        "init": {"model": "claude-opus-5-5"}
+    }));
+    let status = claude
+        .app
+        .check_provider(ProviderKind::ClaudeCode, &Cancellation::new())
+        .unwrap();
+    assert_eq!(status.model_source, ModelSource::Program);
+    let setup = claude.app.discover_agent().unwrap();
+    let offered: Vec<&str> = setup
+        .models
+        .iter()
+        .filter(|model| model.provider == ProviderKind::ClaudeCode)
+        .map(|model| model.id.as_str())
+        .collect();
+    assert_eq!(offered, ["opus", MODEL]);
+
+    let opus = ModelRef {
+        provider: ProviderKind::ClaudeCode,
+        model_id: "opus".into(),
+    };
+    let run = finished_with(
+        &claude,
+        AgentChoice {
+            model: opus,
+            reasoning_effort: "xhigh".into(),
+            integrations: None,
+        },
+    );
+    assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
+    assert_eq!(
+        run.effective_model.map(|model| model.model_id).as_deref(),
+        Some("claude-opus-5-5")
+    );
+    assert_eq!(run.effective_reasoning_effort.as_deref(), Some("high"));
+    let argv = argv(claude.invocations().last().unwrap());
+    assert_eq!(after(&argv, "--model"), Some("opus"));
+    assert_eq!(after(&argv, "--effort"), Some("high"));
+}
+
+/// SCN-408: when Claude Code's list cannot be read, its models are the curated list, the status
+/// says so with the reason, and turns on a curated model still run.
+#[test]
+fn scn_408_a_failed_discovery_offers_the_curated_list_and_says_why() {
+    let claude = Claude::new(json!({"discovery": "refuse"}));
+    let status = claude
+        .app
+        .check_provider(ProviderKind::ClaudeCode, &Cancellation::new())
+        .unwrap();
+    assert!(
+        matches!(&status.model_source, ModelSource::Curated { reason } if reason.contains("refused")),
+        "{:?}",
+        status.model_source
+    );
+    let setup = claude.app.discover_agent().unwrap();
+    let claude_status = setup
+        .providers
+        .iter()
+        .find(|status| status.provider == ProviderKind::ClaudeCode)
+        .unwrap();
+    assert!(matches!(
+        claude_status.model_source,
+        ModelSource::Curated { .. }
+    ));
+    let codex_status = setup
+        .providers
+        .iter()
+        .find(|status| status.provider == ProviderKind::Codex)
+        .unwrap();
+    assert_eq!(codex_status.model_source, ModelSource::Program);
+    let offered: Vec<AgentModel> = setup
+        .models
+        .into_iter()
+        .filter(|model| model.provider == ProviderKind::ClaudeCode)
+        .collect();
+    assert_eq!(offered, super::models::models());
+
+    let run = claude.finished(AgentActionIntent::Answer);
+    assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
 }

@@ -120,10 +120,7 @@ fn the_bundle_holds_versions_settings_and_redacted_logs_and_no_user_text() {
     fixture.seed_user_text();
     fixture
         .app
-        .save_agent_switches(crate::agent::AgentSwitches {
-            debug_diagnostics: true,
-            ..Default::default()
-        })
+        .save_session_switch(crate::agent::SessionSwitch::DebugDiagnostics, true)
         .unwrap();
     fixture
         .app

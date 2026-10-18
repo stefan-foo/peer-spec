@@ -65,12 +65,17 @@ export const entityKeys = {
   settings: (area: SettingsArea) => `settings:${area}`,
   /** One provider's account limits, held in memory by the core: a refresh or a run's limit event changes them. */
   providerLimits: (provider: ProviderKind) => `provider-limits:${provider}`,
+  /** The latest provider setup, held in memory by the core: a discovery or one provider's read again changes it. */
+  agentSetup: "agent-setup",
 } as const;
 
 /** Maps a change notice to the cached entity it invalidates. */
 export function noticeEffect(kind: ChangeKind): NoticeEffect {
   if (kind === "Resync") {
     return { kind: "resync" };
+  }
+  if ("AgentSetupChanged" in kind) {
+    return { kind: "entity", key: entityKeys.agentSetup, version: null };
   }
   if ("CollaborationChanged" in kind) {
     return { kind: "entity", key: entityKeys.collaboration, version: null };

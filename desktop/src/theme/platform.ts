@@ -72,6 +72,20 @@ export function shortcutLabel(shortcut: Shortcut, platform: Platform | undefined
     .join("+");
 }
 
+/** The operating system as people name it in texts; "this computer" when it is not known. */
+export function platformLabel(platform: Platform | undefined): string {
+  switch (platform) {
+    case "windows":
+      return "Windows";
+    case "macos":
+      return "macOS";
+    case "linux":
+      return "Linux";
+    case undefined:
+      return "this computer";
+  }
+}
+
 /** The file manager's name follows the operating system, as the native app's Finder action does. */
 export function fileManagerLabel(platform: Platform | undefined): string {
   return platform === "macos"

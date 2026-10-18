@@ -8,8 +8,14 @@ import { type AgentModelsState, AgentModelsProvider, useAgentModels } from "./Ag
 
 vi.mock("../../app/workbenchData", () => ({ useWorkbenchData: () => ({ ready: true }) }));
 vi.mock("../../app/useSettingsChanged", () => ({ useSettingsRevision: () => 0 }));
+vi.mock("../../app/useEntityRevision", () => ({ useEntityRevision: () => 0 }));
 vi.mock("../../ipc/agentSettings", () => ({
-  agentSwitches: vi.fn().mockResolvedValue(undefined),
+  sessionSwitches: vi.fn().mockResolvedValue({
+    debug_diagnostics: false,
+    mcp_servers_enabled: true,
+    plugins_enabled: true,
+    skills_enabled: true,
+  }),
   modelPickerState: vi.fn().mockResolvedValue({ models: [], rows: [], unavailable: false }),
 }));
 vi.mock("../../ipc/projects", () => ({
@@ -27,7 +33,6 @@ import { modelPickerState } from "../../ipc/agentSettings";
 import { CommandError } from "../../ipc/host";
 
 const setup: AgentSetup = {
-  executable_path: "C:\\Codex\\codex.exe",
   available: true,
   diagnostic: null,
   models: [],
@@ -138,7 +143,18 @@ describe("AgentModelsProvider (SPEC-014 D12)", () => {
       available: false,
       diagnostic: null,
       providers: [
-        { provider: "Codex", enabled: false, executable_path: null, version: null, state: "Disabled" },
+        {
+          provider: "codex",
+          display_name: "Codex",
+          enabled: false,
+          executable_path: null,
+          version: null,
+          state: "Disabled",
+          sign_in: { Unknown: { reason: "Codex is turned off, so its sign-in was not read." } },
+          sign_in_support: { in_app: false, command: null },
+          protection: { Sandboxed: { check: "OnRequest" } },
+          model_source: "Program",
+        },
       ],
     });
     await render();
