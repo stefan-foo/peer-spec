@@ -146,7 +146,7 @@ describe("AgentModelsProvider (SPEC-014 D12)", () => {
       diagnostic: null,
       providers: [
         {
-          provider: "Codex",
+          provider: "codex",
           enabled: false,
           executable_path: null,
           version: null,

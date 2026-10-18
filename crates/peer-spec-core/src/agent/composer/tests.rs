@@ -453,7 +453,7 @@ fn composer_state_reads_the_provider_from_settings_and_the_discovery_cache_only(
 
     set_composer_preferences(
         &fixture,
-        r#"{"to":{"kind":"own_agent"},"model":{"model":{"provider":"Codex","model_id":"retired"},"reasoning_effort":"high"}}"#,
+        r#"{"to":{"kind":"own_agent"},"model":{"model":{"provider":"codex","model_id":"retired"},"reasoning_effort":"high"}}"#,
     );
     assert_eq!(
         app.composer_state(conversation).unwrap().send_unavailable,
@@ -463,7 +463,7 @@ fn composer_state_reads_the_provider_from_settings_and_the_discovery_cache_only(
     );
     set_composer_preferences(
         &fixture,
-        r#"{"to":{"kind":"own_agent"},"model":{"model":{"provider":"Codex","model_id":"other"},"reasoning_effort":"high"}}"#,
+        r#"{"to":{"kind":"own_agent"},"model":{"model":{"provider":"codex","model_id":"other"},"reasoning_effort":"high"}}"#,
     );
     assert_eq!(
         app.composer_state(conversation).unwrap().send_unavailable,
@@ -499,7 +499,7 @@ fn composer_state_reads_the_provider_from_settings_and_the_discovery_cache_only(
         .unwrap();
     set_composer_preferences(
         &fixture,
-        r#"{"to":{"kind":"own_agent"},"model":{"model":{"provider":"Codex","model_id":"project-only"},"reasoning_effort":"high"}}"#,
+        r#"{"to":{"kind":"own_agent"},"model":{"model":{"provider":"codex","model_id":"project-only"},"reasoning_effort":"high"}}"#,
     );
     assert_eq!(
         app.composer_state(conversation).unwrap().send_unavailable,

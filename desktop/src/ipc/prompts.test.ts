@@ -18,11 +18,11 @@ describe("updatePromptRefinementModel", () => {
     saved = { instructions: "Be brief.", model: { kind: "inherit" } };
     const first = {
       kind: "explicit",
-      selection: { model: { provider: "Codex", model_id: "a" }, reasoning_effort: "low" },
+      selection: { model: { provider: "codex", model_id: "a" }, reasoning_effort: "low" },
     } as const;
     const second = {
       kind: "explicit",
-      selection: { model: { provider: "Codex", model_id: "b" }, reasoning_effort: "high" },
+      selection: { model: { provider: "codex", model_id: "b" }, reasoning_effort: "high" },
     } as const;
     await Promise.all([updatePromptRefinementModel(first), updatePromptRefinementModel(second)]);
     expect(saved).toEqual({ instructions: "Be brief.", model: second });

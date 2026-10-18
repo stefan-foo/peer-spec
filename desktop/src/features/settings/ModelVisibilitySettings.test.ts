@@ -15,7 +15,7 @@ const picker: ModelPickerState = {
   rows: [
     {
       model: {
-        provider: "Codex",
+        provider: "codex",
         id: "a",
         display_name: "Astra",
         description: "",
@@ -31,7 +31,7 @@ const picker: ModelPickerState = {
     },
     {
       model: {
-        provider: "Codex",
+        provider: "codex",
         id: "b",
         display_name: "Borealis",
         description: "",
@@ -76,7 +76,7 @@ describe("Models table", () => {
     await act(async () => {
       await Promise.resolve();
     });
-    expect(toggleModelVisibility).toHaveBeenCalledWith({ provider: "Codex", model_id: "a" }, "high", true);
+    expect(toggleModelVisibility).toHaveBeenCalledWith({ provider: "codex", model_id: "a" }, "high", true);
     expect(onSaved).toHaveBeenCalledOnce();
     view.unmount();
   });

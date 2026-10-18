@@ -19,8 +19,8 @@ import { shortDate } from "../../components/localTime";
 
 /** Names the interface gives the providers. */
 const providerNames: Readonly<Record<ProviderKind, string>> = {
-  Codex: "Codex",
-  ClaudeCode: "Claude Code",
+  codex: "Codex",
+  claude: "Claude Code",
 };
 
 /** The word for a figure that is not reported. */

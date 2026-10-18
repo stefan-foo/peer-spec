@@ -3065,16 +3065,16 @@ export type ProtectionCheck =
 "AtTurnStart";
 
 /**
- *  A registered agent provider. Its wire and persisted form is the variant name (`"Codex"`,
- *  `"ClaudeCode"`); its [`id`](Self::id) is the lowercase prefix of a provider message's stored
- *  author.
+ *  A registered agent provider. Its wire, stored-settings and persisted form is its
+ *  [`id`](Self::id) (`"codex"`, `"claude"`; SPEC-021 REQ-143.2), which is also the prefix of a
+ *  provider message's stored author, so a later provider adds a variant, not a new shape.
  */
-export type ProviderKind = "Codex" | 
+export type ProviderKind = "codex" | 
 /**
  *  Anthropic's Claude Code CLI, installed and signed in by the user (SPEC-010). Off until the
  *  user turns it on in Settings (E12).
  */
-"ClaudeCode";
+"claude";
 
 /**  One provider's account limits as the interface shows them (SPEC-012 D3). */
 export type ProviderLimits = {

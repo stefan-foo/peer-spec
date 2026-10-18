@@ -30,7 +30,7 @@ const readyState: ComposerState = {
   editing_action: "Agent",
   next_submission_queued: false,
   waiting_job_id: null,
-  selection: { model: { provider: "Codex", model_id: "m" }, reasoning_effort: "high" },
+  selection: { model: { provider: "codex", model_id: "m" }, reasoning_effort: "high" },
   send_unavailable: null,
   agent_mode_unavailable: null,
   offers_visibility_choice: false,
