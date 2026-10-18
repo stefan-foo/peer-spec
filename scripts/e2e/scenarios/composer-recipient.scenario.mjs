@@ -65,7 +65,7 @@ export async function run(app) {
   await expectRecipient(window, "own_agent");
   await expectNoOldControls(window);
   // The placeholder says what the next message does and the key that matters; there is no hint row.
-  const agentPlaceholder = "Message your agent · /ask answers only";
+  const agentPlaceholder = "Message your agent · /ask for an answer only";
   if ((await placeholder(window)) !== agentPlaceholder) {
     throw new StepFailure(`The empty field reads ${JSON.stringify(await placeholder(window))}; expected ${JSON.stringify(agentPlaceholder)}.`);
   }
@@ -98,8 +98,8 @@ export async function run(app) {
   // Alt+1 switches to a note (Chat); the note is posted and runs no agent.
   await window.press("1", { alt: true });
   await expectRecipient(window, "chat");
-  if ((await placeholder(window)) !== "Write a note") {
-    throw new StepFailure(`The empty field reads ${JSON.stringify(await placeholder(window))} for a note; expected "Write a note".`);
+  if ((await placeholder(window)) !== "Write a note · /agent to ask your agent") {
+    throw new StepFailure(`The empty field reads ${JSON.stringify(await placeholder(window))} for a note; expected the note placeholder.`);
   }
   await sendMessage(window, NOTE);
   await transcriptShows(window, NOTE);
