@@ -1,7 +1,7 @@
 # SPEC-023 — Agent providers as plugins (ACP)
 
-Status: **Draft (2026-10-18). Not authorized; nothing built.** D1–D4 come from the user's review on 2026-10-18 (in
-the SPEC-021 session); open questions Q1–Q5 remain. Not first in line: GitLab review (SPEC-017) is the first
+Status: **Draft (2026-10-18). Not authorized; nothing built.** D1–D9 come from the user's review on 2026-10-18 (in
+the SPEC-021 session); Q1–Q5 are answered. Next: design and tasks. Not first in line: GitLab review (SPEC-017) is the first
 extension (SPEC-022 D5). Design notes and code-size estimates: [design.md](design.md). Research:
 [SPEC-021 evidence/research.md](../SPEC-021-provider-settings/evidence/research.md) §3–4.
 
@@ -13,7 +13,7 @@ such as Ollama. Added providers appear on Providers, their models and reasoning 
 menu, like Codex and Claude Code, with whatever features they can support shown honestly.
 
 In scope: one generic ACP adapter in the core, Peer Spec extension methods for what ACP lacks, adding a provider (a
-command, a SPEC-022 extension, or later an ACP registry entry), sign-in through ACP's methods, protection for added
+command, a SPEC-022 extension, or an ACP registry entry), sign-in through ACP's methods, protection for added
 providers, and how missing capabilities are shown.
 
 Out of scope: Codex and Claude Code (built in, native adapters; SPEC-021), Peer Spec calling model APIs directly, the
@@ -38,7 +38,13 @@ plugin host and Extensions page (SPEC-022).
 | D3 | **Protection for added providers:** on macOS each added agent runs inside a Seatbelt sandbox limited to its private copy (and what it needs to start); where no OS sandbox is available (Windows today) it runs unconfined and is labelled **"Less protected"** on its Providers row and in its Protection. Peer Spec also answers the agent's ACP permission requests deny-by-default within that sandbox. The user can still use a less protected provider. |
 | D4 | Local models arrive through an agent that supports them (for example OpenCode or Goose with Ollama), not through Peer Spec calling model APIs. |
 
-### Open questions
+| D5 | (Q1) Official provider extensions implement the **proposal contract and protection facts** first; usage limits and steering later. |
+| D6 | (Q2) Agents can be added from the **public ACP registry from the first version**, as well as by command line or as a SPEC-022 extension; the install command is always shown and confirmed before it runs. |
+| D7 | (Q3) An agent's sign-in command is shown **to copy** by default; "Open terminal" only for agents whose own terms allow apps to start their login. |
+| D8 | (Q4) Added agents edit their **private copy only**, exactly like Codex and Claude Code (SPEC-016): proposals come from the copy's bytes; Peer Spec does not serve file access over ACP. One mechanism for every provider. |
+| D9 | (Q5) Options an agent reports beyond model, reasoning level and mode appear as a **plain list in its Providers details**, with no layout per agent. |
+
+### Open questions (answered 2026-10-18 by D5–D9, kept for the record)
 
 | ID | Question | Proposed answer |
 |---|---|---|
@@ -52,8 +58,8 @@ plugin host and Extensions page (SPEC-022).
 
 ### REQ-147: Adding a provider
 
-1. A user SHALL be able to add a provider from a command (program, arguments, environment, display name) or an
-   installed SPEC-022 extension; it SHALL then appear on Providers with the common status (SPEC-021 REQ-139).
+1. A user SHALL be able to add a provider from a command (program, arguments, environment, display name), an
+   installed SPEC-022 extension or the public ACP registry (install command shown and confirmed); it SHALL then appear on Providers with the common status (SPEC-021 REQ-139).
 2. Models, reasoning levels and modes SHALL come from what the agent reports and SHALL be rebuilt on every change it
    reports; nothing about an added agent's models SHALL be hard-coded.
 
