@@ -1,13 +1,14 @@
-//! The provider defaults the Settings Agent pages edit: the saved provider selection (default
-//! model, executable path, integration switches, diagnostics) and the model choices of inline
-//! discussions and diagram repair. Reading the saved selection and discovering models are
+//! The provider settings the Settings pages edit: the default model, the shared switches, each
+//! provider's own section (Codex: executable and integration switches; Claude Code: executable and
+//! commands), Check again per provider, and the model choices of inline discussions and diagram
+//! repair. Reading the saved selection and discovering models are
 //! `composer.rs` commands, shared with the composers. The core validates every value and owns the
 //! files; these commands only forward its calls on the lane the native app's FFI uses.
 
 use peer_spec_core::agent::ModelRef;
 use peer_spec_core::agent::{
-    AgentConfiguration, AgentSwitches, ClaudeCodeCommands, ClaudeCodeSettings, CodexSettings,
-    ContainmentStatus, ProviderState,
+    AgentSwitches, ClaudeCodeCommands, ClaudeCodeSettings, CodexSettings, ContainmentStatus,
+    ProviderKind, ProviderState, ProviderStatus,
 };
 use peer_spec_core::conversations::{AgentTalkPolicy, AgentTalkSettings};
 use peer_spec_core::preferences::{
@@ -38,8 +39,9 @@ impl From<ContainmentStatus> for ContainmentStatusView {
     }
 }
 
-/// The saved provider switches (MCP servers, plugins, skills, debug diagnostics). They exist
-/// without a default model; nothing is discovered and no provider process starts.
+/// The saved shared provider switches (`[provider]`: debug diagnostics). They exist without a
+/// default model; nothing is discovered and no provider process starts. Codex's integration
+/// switches are part of `codex_settings`.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn agent_switches(
     launched: State<'_, LaunchedWorkbench>,
@@ -48,8 +50,8 @@ pub async fn agent_switches(
     submit(Lane::Interactive, move |_| workbench.agent_switches()).await
 }
 
-/// Saves the provider switches. They need no default model and no discovery; the saved model
-/// selection is kept, new agent contexts use the switches and running ones keep theirs.
+/// Saves the shared provider switches, keeping every other setting. They need no default model
+/// and no discovery; newly started provider processes use them.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn save_agent_switches(
     launched: State<'_, LaunchedWorkbench>,
@@ -174,7 +176,7 @@ pub async fn claude_code_settings(
     submit(Lane::Interactive, move |_| workbench.claude_code_settings()).await
 }
 
-/// Saves the Claude Code section, keeping the Codex selection and the switches.
+/// Saves the Claude Code section, keeping every other setting.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn save_claude_code_settings(
     launched: State<'_, LaunchedWorkbench>,
@@ -211,8 +213,8 @@ pub async fn save_claude_code_commands(
     .await
 }
 
-/// The saved Codex settings (turned on, optional executable path). Reads the settings file only;
-/// nothing starts.
+/// The saved Codex settings (turned on, optional executable path, integration switches). Reads
+/// the settings file only; nothing starts.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn codex_settings(
     launched: State<'_, LaunchedWorkbench>,
@@ -221,7 +223,8 @@ pub async fn codex_settings(
     submit(Lane::Interactive, move |_| workbench.codex_settings()).await
 }
 
-/// Saves the Codex settings, keeping the model selection, the switches and Claude Code's section.
+/// Saves the Codex settings, keeping every other setting; new agent contexts use its integration
+/// switches and running ones keep theirs.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn save_codex_settings(
     launched: State<'_, LaunchedWorkbench>,
@@ -234,18 +237,35 @@ pub async fn save_codex_settings(
     .await
 }
 
-/// Validates `configuration` against the models its provider advertises (for Codex, a real
-/// discovery, which starts the provider's metadata process but never a turn) and saves it as the
-/// personal provider selection. Running agents keep the selection they captured.
+/// Validates the default model and reasoning effort against the models its provider advertises
+/// (for Codex, a real discovery with the saved executable and switches, which starts the
+/// provider's metadata process but never a turn) and saves them. Running agents keep the
+/// selection they captured.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn configure_agent(
     launched: State<'_, LaunchedWorkbench>,
-    configuration: AgentConfiguration,
+    defaults: InlineChatDefaults,
 ) -> Result<(), WorkbenchFailure> {
     let workbench = workbench(&launched)?;
-    submit(Lane::External, move |_| {
-        workbench.configure_agent(configuration)
-    })
+    submit(Lane::External, move |_| workbench.configure_agent(defaults)).await
+}
+
+/// Check again (SPEC-021 REQ-134.3): reads one provider's program, version, sign-in and models
+/// again and returns its status. Starts only that provider's checks, never a turn, and nothing
+/// while it is turned off; the latest setup windows adopt keeps the other providers' facts.
+/// Cancellable under `operation_id`.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn check_provider(
+    launched: State<'_, LaunchedWorkbench>,
+    provider: ProviderKind,
+    operation_id: String,
+) -> Result<ProviderStatus, WorkbenchFailure> {
+    run_operation(
+        workbench(&launched)?,
+        Lane::External,
+        operation_id,
+        move |workbench, cancellation| workbench.check_provider(provider, &cancellation),
+    )
     .await
 }
 

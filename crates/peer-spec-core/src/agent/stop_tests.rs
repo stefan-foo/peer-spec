@@ -139,7 +139,7 @@ fn durable_stop_is_observed_during_every_provider_check_within_one_second() {
             &discovery,
             &directory,
             &scratch,
-            &crate::agent::AgentSwitches::default(),
+            &crate::agent::SessionSwitches::default(),
             stop,
         )
         .map(drop)

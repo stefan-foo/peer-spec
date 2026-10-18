@@ -1475,22 +1475,7 @@ mod tests {
                 .proposal_id,
             newest.proposal_id
         );
-        let configuration = super::super::AgentConfiguration {
-            executable_path: "/missing/peer-spec-refinement-test-codex".into(),
-            model: crate::agent::ModelRef::codex("fixture"),
-            reasoning_effort: "high".into(),
-            mcp_servers_enabled: true,
-            plugins_enabled: true,
-            skills_enabled: true,
-            debug_diagnostics: false,
-        };
-        fixture
-            .database()
-            .execute(
-                "INSERT INTO agent_settings(id,configuration) VALUES(1,?1)",
-                [serde_json::to_string(&configuration).unwrap()],
-            )
-            .unwrap();
+        super::action_tests::configure(&fixture);
         let run_id = uuid::Uuid::new_v4().to_string();
         let run = begin_action(
             &app,

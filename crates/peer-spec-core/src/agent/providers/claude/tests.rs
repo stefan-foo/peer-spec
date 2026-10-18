@@ -5,10 +5,11 @@
 use super::models::TESTED_VERSION;
 use crate::agent::{
     AgentActionIntent, AgentChoice, AgentConfiguration, AgentRun, AgentRunStatus,
-    AgentSteeringStatus, ClaudeCodeSettings, ContextState, Enforcement, FollowUpHoldReason,
-    FollowUpReceipt, FollowUpRequest, FollowUpState, InstallState, LimitStatus, LimitsRefresh,
-    LimitsSource, LimitsState, ModelRef, ProviderKind, UsageGap,
+    AgentSteeringStatus, ClaudeCodeSettings, CodexSettings, ContextState, Enforcement,
+    FollowUpHoldReason, FollowUpReceipt, FollowUpRequest, FollowUpState, InstallState, LimitStatus,
+    LimitsRefresh, LimitsSource, LimitsState, ModelRef, ProviderKind, SignInState, UsageGap,
 };
+use crate::preferences::InlineChatDefaults;
 use crate::review::test_support::ProposalFixture;
 use crate::test_support::fake_provider;
 use crate::{Cancellation, Workbench};
@@ -66,14 +67,16 @@ impl Claude {
             executable_path: Some(executable.to_string_lossy().into_owned()),
         })
         .unwrap();
-        app.configure_agent(AgentConfiguration {
-            executable_path: crate::test_support::absolute("/missing/peer-spec-claude-tests-codex"),
+        app.save_codex_settings(CodexSettings {
+            executable_path: Some(crate::test_support::absolute(
+                "/missing/peer-spec-claude-tests-codex",
+            )),
+            ..CodexSettings::default()
+        })
+        .unwrap();
+        app.configure_agent(InlineChatDefaults {
             model: claude_model(),
             reasoning_effort: "low".into(),
-            mcp_servers_enabled: true,
-            plugins_enabled: true,
-            skills_enabled: true,
-            debug_diagnostics: false,
         })
         .unwrap();
         Self {
@@ -510,8 +513,12 @@ fn stop_interrupts_a_streaming_turn() {
 #[test]
 fn a_signed_out_claude_code_starts_no_turn() {
     let claude = Claude::new(json!({"auth": {"loggedIn": false, "authMethod": "none"}}));
-    let status = claude.app.claude_code_status(&Cancellation::new()).unwrap();
+    let status = claude
+        .app
+        .check_provider(ProviderKind::ClaudeCode, &Cancellation::new())
+        .unwrap();
     assert_eq!(status.state, InstallState::NotSignedIn);
+    assert_eq!(status.sign_in, SignInState::NotSignedIn);
     assert_eq!(status.version.as_deref(), Some(TESTED_VERSION));
     let run = claude.finished(AgentActionIntent::Answer);
     assert_eq!(run.status, AgentRunStatus::Failed);
@@ -528,12 +535,19 @@ fn a_signed_out_claude_code_starts_no_turn() {
 #[test]
 fn turned_off_or_too_old_claude_code_starts_nothing() {
     let claude = Claude::new(json!({"version": "2.0.1 (Claude Code)"}));
-    let status = claude.app.claude_code_status(&Cancellation::new()).unwrap();
+    let status = claude
+        .app
+        .check_provider(ProviderKind::ClaudeCode, &Cancellation::new())
+        .unwrap();
     assert_eq!(
         status.state,
         InstallState::TooOld {
             minimum: TESTED_VERSION.into()
         }
+    );
+    assert!(
+        matches!(status.sign_in, SignInState::Unknown { .. }),
+        "a version that is not checked further reports no sign-in"
     );
     let run = claude.finished(AgentActionIntent::Answer);
     assert!(
@@ -552,7 +566,7 @@ fn turned_off_or_too_old_claude_code_starts_nothing() {
     assert_eq!(
         claude
             .app
-            .claude_code_status(&Cancellation::new())
+            .check_provider(ProviderKind::ClaudeCode, &Cancellation::new())
             .unwrap()
             .state,
         InstallState::Disabled

@@ -74,7 +74,11 @@ pub(in crate::agent) fn open(
         stop,
     )?;
     stop.check()?;
-    choice::validate_selection(configuration, &models)?;
+    choice::validate_selection(
+        &configuration.model,
+        &configuration.reasoning_effort,
+        &models,
+    )?;
     cache.protocol(configuration, target.contract, target.scratch, stop)?;
     stop.check()?;
     let properties = cache.runtime(

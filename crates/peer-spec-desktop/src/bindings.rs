@@ -168,6 +168,7 @@ fn types() -> Types {
         .register::<peer_spec_core::agent::SteerWithMessage>()
         .register::<AgentConfiguration>()
         .register::<AgentSetup>()
+        .register::<peer_spec_core::agent::ProviderStatus>()
         .register::<AgentSwitches>()
         .register::<ModelVisibility>()
         .register::<ModelPickerState>()

@@ -612,16 +612,19 @@ impl Workbench {
 
     /// The saved provider settings and what is known of every registered provider.
     fn provider_facts(&self, owner: &DiscussionOwner) -> Result<Provider, WorkbenchError> {
-        let settings = persistence::saved_settings_at(self.core.directory(), || self.core.reads())?;
+        let settings = persistence::settings_at(self.core.directory())?;
         if !settings.codex.enabled && !settings.claude.enabled {
             return Ok(Provider::NoneEnabled);
         }
-        let Some(saved) = settings.configuration else {
+        let Some(model) = &settings.default_model else {
             return Ok(Provider::NotConfigured);
         };
-        let (configuration, unresolved) = resolve_for_composer(saved.clone(), |saved| {
-            persistence::resolved(saved, &settings.codex)
-        })?;
+        let saved = settings.configuration_with(
+            model,
+            settings.codex.executable_path.clone().unwrap_or_default(),
+        );
+        let (configuration, unresolved) =
+            resolve_for_composer(saved, |_| settings.configuration_for(model))?;
         let readiness = ProviderKind::all()
             .iter()
             .map(|&kind| {

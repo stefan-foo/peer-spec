@@ -15,6 +15,9 @@ const missing: ProviderStatus = {
   executable_path: null,
   version: null,
   state: "NotInstalled",
+  sign_in: { Unknown: { reason: "not read" } },
+  sign_in_support: { in_app: false, command: null },
+  protection: "Unconfined",
 };
 
 function section(overrides: Partial<ProviderSectionProps>) {

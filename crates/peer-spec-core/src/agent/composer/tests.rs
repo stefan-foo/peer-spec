@@ -419,13 +419,11 @@ fn composer_state_reads_the_provider_from_settings_and_the_discovery_cache_only(
         "composer-provider",
         &serde_json::json!({"start": [{"exit": 1}]}),
     );
-    fixture
-        .database()
-        .execute(
-            "UPDATE agent_settings SET configuration=json_set(configuration,'$.executable_path',?1)",
-            [executable.to_str().unwrap()],
-        )
-        .unwrap();
+    app.save_codex_settings(crate::agent::CodexSettings {
+        executable_path: Some(executable.to_string_lossy().into_owned()),
+        ..crate::agent::CodexSettings::default()
+    })
+    .unwrap();
     let state = app.composer_state(conversation).unwrap();
     assert_eq!(state.send_unavailable, None);
     assert_eq!(

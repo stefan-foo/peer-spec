@@ -157,6 +157,7 @@ pub const COMMANDS: &[&str] = &[
     "passage_reference",
     "encode_peer_token",
     "configure_agent",
+    "check_provider",
     "agent_switches",
     "save_agent_switches",
     "model_visibility",

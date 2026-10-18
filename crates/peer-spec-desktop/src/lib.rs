@@ -257,6 +257,7 @@ pub fn run() {
             commands::composer::passage_reference,
             commands::composer::encode_peer_token,
             commands::agent_settings::configure_agent,
+            commands::agent_settings::check_provider,
             commands::agent_settings::agent_switches,
             commands::agent_settings::save_agent_switches,
             commands::agent_settings::model_visibility,
