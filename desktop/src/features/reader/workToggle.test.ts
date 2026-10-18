@@ -54,7 +54,7 @@ const article = (inner: string) =>
   `<article class="discussion-message is-agent is-own"><div class="discussion-bubble">${inner}</div></article>`;
 const workFragment = (detail = steps, interim: string | null = null, clock = "") =>
   `<div class="discussion-work is-running" id="work-r1"><p class="discussion-work-summary"><span class="discussion-work-toggle">Cooking… ${clock}</span></p>${detail}</div>` +
-  (interim === null ? "" : `<p class="discussion-work-interim">${interim}</p>`);
+  (interim === null ? "" : `<div class="discussion-work-interim"><p>${interim}</p></div>`);
 const running = (clock: string) =>
   article(
     `<header><strong>Agent</strong></header>` +
@@ -83,6 +83,8 @@ describe("an agent's work toggle", () => {
       ],
       Date.parse("2026-10-05T10:00:42Z"),
       "Inspecting the passage.",
+      null,
+      "<p>Inspecting the passage.</p>",
     );
     const working = { runId: "r1", work: model };
     await rendererWindow.peerSpecRender(
@@ -183,7 +185,7 @@ describe("an agent's work toggle", () => {
     expect(work()?.querySelectorAll("li")).toHaveLength(2);
     expect(work()?.textContent).toContain("b.md");
     expect(originalProgress?.textContent).toBe("Reading b.md");
-    const progressText = originalProgress?.firstChild;
+    const progressText = originalProgress?.firstChild?.firstChild;
     if (progressText === undefined || progressText === null) throw new Error("Missing progress text");
     const progressSelection = document.createRange();
     progressSelection.setStart(progressText, 0);

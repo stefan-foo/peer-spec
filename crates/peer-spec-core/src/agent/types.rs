@@ -567,6 +567,11 @@ pub struct AgentRun {
     pub effective_model: Option<ModelRef>,
     pub effective_reasoning_effort: Option<String>,
     pub provisional_text: String,
+    /// `provisional_text` without a reply trailer, rendered as the posted message is (D13). Set
+    /// only when a run is read for presentation (`agent_run`, `find_agent_run`); never stored in
+    /// the snapshot, and `None` while there is no text to show.
+    #[serde(default)]
+    pub provisional_html: Option<String>,
     pub error: Option<String>,
     pub question_request: Option<AgentQuestionRequest>,
     pub capture: AgentCaptureState,

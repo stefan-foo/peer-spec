@@ -139,8 +139,9 @@ function workMarkup(runId: string, model: WorkLineModel, actions: readonly RunFa
     : failed
       ? `<p class="discussion-work-summary"><span class="discussion-work-toggle"><span class="discussion-work-label">${escapeText(model.summary)}</span></span></p>`
       : "";
+  // The streamed answer is the core's rendering of its Markdown, which the renderer sanitizes like a message.
   const interim =
-    model.interim === null ? "" : `<p class="discussion-work-interim">${escapeText(model.interim)}</p>`;
+    model.interimHtml === null ? "" : `<div class="discussion-work-interim">${model.interimHtml}</div>`;
   const state = model.active ? " is-running" : failed ? " is-failed" : "";
   const failure = model.failure === null ? "" : failureMarkup(model.failure, actions);
   return `<div class="discussion-work${state}" id="work-${escapeText(runId)}">${summary}${status}<ol class="discussion-work-steps">${model.steps
@@ -156,7 +157,7 @@ function staticWorkMarkup(
 ): string {
   return workMarkup(
     runId,
-    model.active ? { ...model, steps: [], startedAt: null, interim: null } : model,
+    model.active ? { ...model, steps: [], startedAt: null, interim: null, interimHtml: null } : model,
     actions,
   );
 }

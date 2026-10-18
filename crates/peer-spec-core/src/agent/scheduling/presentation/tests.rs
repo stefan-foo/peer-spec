@@ -21,6 +21,7 @@ fn run(id: &str) -> AgentRun {
         effective_model: None,
         effective_reasoning_effort: None,
         provisional_text: String::new(),
+        provisional_html: None,
         error: None,
         question_request: None,
         capture: AgentCaptureState::Pending,
