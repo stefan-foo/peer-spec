@@ -15,6 +15,7 @@ import { listDocuments } from "../../ipc/documents";
 import { describeFailure } from "../../ipc/host";
 import { openReference } from "../../ipc/references";
 
+import { RunInput } from "../agent/RunInput";
 import { ContentSurface } from "../reader/ContentSurface";
 import { FindBar, type FindTarget } from "../reader/FindBar";
 import { copyFrameText } from "../reader/frameCopy";
@@ -35,6 +36,7 @@ import {
   type Attachment,
   attachmentOf,
   displayTitle,
+  hasOtherParticipants,
   onlyYouCanSee,
   rowLocation,
   transcriptParticipants,
@@ -246,7 +248,7 @@ export function DiscussionThread({
           },
         },
   );
-  // People, avatars and person colours appear only in a specification that is shared or joined (REQ-113.6).
+  // Live presence follows the sharing state; saved attribution remains after sharing ends.
   const shared = sharing !== null && isCollaborating(sharing.share, replica);
   const codeContext = useCodeContext(
     shared ? specificationId : null,
@@ -268,9 +270,10 @@ export function DiscussionThread({
   });
   const messageSpans = requests.spans;
   const ownPin = useOwnKeyPin();
+  const showPeople = shared || hasOtherParticipants(messages ?? noMessages);
   const participants = useMemo(
-    () => (!shared || messages === undefined ? [] : transcriptParticipants(messages)),
-    [shared, messages],
+    () => (!showPeople || messages === undefined ? [] : transcriptParticipants(messages)),
+    [showPeople, messages],
   );
   const checkouts = useRequestCheckouts(messages ?? noMessages, codeContext);
   const peerTurns = usePeerAgentTurns(shared ? specificationId : null, selectedId, sharing);
@@ -386,6 +389,20 @@ export function DiscussionThread({
   );
   const noReveal = useCallback(() => undefined, []);
   // Copy on a message copies its text as its author wrote it; the surface writes the clipboard.
+  const [instructionsFor, setInstructionsFor] = useState<{ conversationId: string; runId: string } | null>(
+    null,
+  );
+  const showInstructions = (messageId: string) => {
+    const message = messages?.find((candidate) => candidate.id === messageId);
+    if (
+      selectedId === null ||
+      message === undefined ||
+      message.author === "LocalHuman" ||
+      !message.person.is_self
+    )
+      return;
+    setInstructionsFor({ conversationId: selectedId, runId: message.id });
+  };
   const copyMessage = useCallback(
     (messageId: string) => {
       const copied = messages?.find((message) => message.id === messageId);
@@ -553,16 +570,21 @@ export function DiscussionThread({
       <ThreadBar
         panel={panel}
         participants={
-          shared ? (
+          showPeople ? (
             <>
               {participants.length > 0 && (
-                <ThreadParticipants participants={participants} specificationId={specificationId} />
+                <ThreadParticipants
+                  participants={participants}
+                  specificationId={shared ? specificationId : null}
+                />
               )}
-              <WorkspaceContextIndicator
-                specificationId={specificationId}
-                context={codeContext}
-                allowMatch={presentation === "pane"}
-              />
+              {shared && (
+                <WorkspaceContextIndicator
+                  specificationId={specificationId}
+                  context={codeContext}
+                  allowMatch={presentation === "pane"}
+                />
+              )}
             </>
           ) : undefined
         }
@@ -744,6 +766,7 @@ export function DiscussionThread({
           onOpenDocument={openLink}
           onOpenFileCitation={openCitation}
           onCopyMessage={copyMessage}
+          onShowInstructions={showInstructions}
           onRunFailureAction={failure.act}
           onEscape={panel?.onBack}
           onFindTarget={setFindTarget}
@@ -755,6 +778,14 @@ export function DiscussionThread({
           onEndInView={setEndVisible}
         />
       </div>
+      {instructionsFor?.conversationId === selectedId && (
+        <RunInput
+          runId={instructionsFor.runId}
+          onClose={() => {
+            setInstructionsFor(null);
+          }}
+        />
+      )}
       {shared && (
         <PeerActivityLines specificationId={specificationId} conversationId={selectedId} sharing={sharing} />
       )}

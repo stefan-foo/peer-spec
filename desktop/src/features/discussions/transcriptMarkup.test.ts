@@ -31,6 +31,18 @@ const message = (overrides: Partial<Message>): Message => ({
 });
 
 describe("transcriptMarkup", () => {
+  it("offers instructions only beside the own agent's message actions", () => {
+    const agent = { Provider: { provider: "codex", model: "gpt" } } as const;
+    const own = transcriptMarkup([message({ author: agent })]);
+    expect(own).toContain('class="discussion-instructions">Instructions sent</span>');
+    expect(transcriptMarkup([message({})])).not.toContain('class="discussion-instructions"');
+    expect(
+      transcriptMarkup([
+        message({ author: agent, person: { id: "anna", label: "Anna", is_self: false, pin: null } }),
+      ]),
+    ).not.toContain('class="discussion-instructions"');
+  });
+
   it("puts every message into one transcript in the given order, with the core's markup as its body", () => {
     const markup = transcriptMarkup([
       message({}),
@@ -216,7 +228,7 @@ describe("transcriptMarkup in a shared specification", () => {
     // date as the tooltip. The renderer adds the Copy button, which names the message by its id.
     for (const article of [mine, hers, myAgent, herAgent]) {
       expect(article).toMatch(
-        /<\/div><div class="discussion-message-actions"><time class="discussion-message-time" datetime="2026-10-05T1\d:\d\d:00\.000Z" title="[^"]+"><\/time><\/div><\/article>$/,
+        /<\/div><div class="discussion-message-actions"><time class="discussion-message-time" datetime="2026-10-05T1\d:\d\d:00\.000Z" title="[^"]+"><\/time>(?:<span class="discussion-instructions">Instructions sent<\/span>)?<\/div><\/article>$/,
       );
       expect(article).toMatch(/^<article id="message-[a-z-]+" /);
       expect(article).toContain('tabindex="0"');
@@ -298,6 +310,19 @@ describe("transcriptMarkup in a shared specification", () => {
 });
 
 describe("transcriptMarkup in a specification that is not shared", () => {
+  it("keeps another person's avatar and author grouping after sharing ends", () => {
+    const person = { id: "example-user", label: "example-user", is_self: false, pin: "ab".repeat(32) };
+    const markup = transcriptMarkup([
+      message({ id: "mine" }),
+      message({ id: "peer", person, recorded_at: "2026-10-05T10:43:00.000Z" }),
+      message({ id: "peer-next", person, recorded_at: "2026-10-05T10:44:00.000Z" }),
+    ]);
+    expect(markup).toContain('<span class="discussion-avatar" aria-hidden="true">B</span>');
+    expect(markup).toContain(`is-person person-${String(personColor(person.pin))}`);
+    expect(markup).toContain("is-continued");
+    expect(markup).toContain("<strong>example-user</strong>");
+  });
+
   it("shows your messages and the agent's without avatars, colours or grouping, SCN-342", () => {
     const provider = { Provider: { provider: "codex", model: "gpt" } };
     const markup = transcriptMarkup([
@@ -390,8 +415,15 @@ describe("markers of messages to an agent (SPEC-018 §4.4)", () => {
     expect(shared).toContain(
       `<strong>Jana's agent</strong><span class="discussion-replying">Replying to you</span>`,
     );
-    // Alone there is no one else to reply to; a person's message never replies.
-    expect(transcriptMarkup(messages)).not.toContain("discussion-replying");
+    // Sharing ending does not erase the participants or whom these answers replied to.
+    const historical = transcriptMarkup(messages);
+    expect(historical).toContain('class="discussion-avatar"');
+    expect(historical).toContain('class="discussion-replying">Replying to Jana</span>');
+    expect(historical).toContain('class="discussion-replying">Replying to you</span>');
+    // A genuinely solo thread still omits the redundant reply label.
+    expect(transcriptMarkup([message({ id: "solo" }), answer("solo-answer", 2, "solo")])).not.toContain(
+      "discussion-replying",
+    );
     expect(shared.match(/discussion-replying/g)).toHaveLength(2);
   });
 

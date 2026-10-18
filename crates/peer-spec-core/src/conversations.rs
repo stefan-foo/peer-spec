@@ -32,8 +32,8 @@ pub use inbox::{
 };
 pub use marks::{SpecificationMark, SpecificationMarks};
 pub use preferences::{ComposerPreferences, ComposerRecipient};
+pub(crate) use snapshot::has_following_person_message;
 pub use snapshot::{ConversationSnapshot, MESSAGE_PAGE_SIZE, MessagePage};
-pub(crate) use snapshot::{has_following_person_message, person_message_after_own_agent_message};
 pub(crate) use summaries::preview_text;
 pub(crate) use summaries::publish_groups;
 

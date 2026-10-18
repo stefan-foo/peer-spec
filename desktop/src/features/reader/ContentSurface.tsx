@@ -141,6 +141,8 @@ interface ContentSurfaceProps {
    * surface writes it to the clipboard. Without it, copying a message fails visibly.
    */
   onCopyMessage?: (messageId: string) => Promise<string>;
+  /** Opens the recorded input of the own-agent message the person chose in its hover row. */
+  onShowInstructions?: (messageId: string) => void;
   /**
    * Retry, Open settings or Dismiss chosen in the failed state of the person's own agent turn in a
    * transcript (`runFailureAction`), for the run that work line names. Without it the choice does nothing.
@@ -267,6 +269,7 @@ export function ContentSurface({
   onOpenExternalLink,
   onOpenLinkExternally,
   onCopyMessage,
+  onShowInstructions,
   onRunFailureAction,
   onEscape,
   onFindTarget,
@@ -326,6 +329,7 @@ export function ContentSurface({
     onOpenExternalLink,
     onOpenLinkExternally,
     onCopyMessage,
+    onShowInstructions,
     onRunFailureAction,
     onEscape,
     discussions,
@@ -343,6 +347,7 @@ export function ContentSurface({
       onOpenExternalLink,
       onOpenLinkExternally,
       onCopyMessage,
+      onShowInstructions,
       onRunFailureAction,
       onEscape,
       discussions,
@@ -642,6 +647,14 @@ export function ContentSurface({
                 ?.call("copyFinished", { copyID, copied: failure === null })
                 .catch(failureOf(report, "The copy button could not be updated"));
             });
+          } else if (name === "showInstructions") {
+            const messageId = payloadField(payload, "messageID");
+            if (
+              payloadField(payload, "generation") === channelRef.current?.generation &&
+              !latest.current.hidden &&
+              typeof messageId === "string"
+            )
+              latest.current.onShowInstructions?.(messageId);
           } else if (name === "runFailureAction") {
             const runId = payloadField(payload, "runID");
             const action = payloadField(payload, "action");
@@ -831,15 +844,19 @@ export function ContentSurface({
   }, [ready, content, positions, startAt, report, syncViewport]);
 
   // Work updates leave the transcript's document generation, reading position and native slots alone.
+  // A newly selected discussion can report work before its messages load. The retained frame still
+  // belongs to the previous content until a render completes, so wait and replay on that generation.
   useEffect(() => {
     const channel = channelRef.current;
     if (
       !ready ||
       channel === null ||
+      content === null ||
       renderedGeneration === null ||
       channel.generation !== renderedGeneration
     )
       return;
+    let current = true;
     for (const update of workUpdates ?? []) {
       channel
         .call("setDiscussionWork", {
@@ -848,15 +865,18 @@ export function ContentSurface({
           generationID: renderedGeneration,
         })
         .then((updated) => {
-          if (updated === false && channel.generation === renderedGeneration)
+          if (current && updated === false && channel.generation === renderedGeneration)
             report({ kind: "failed", message: "The agent activity update was rejected by the renderer." });
         })
         .catch((error: unknown) => {
-          if (channel.generation === renderedGeneration)
+          if (current && channel.generation === renderedGeneration)
             report({ kind: "failed", message: `The agent activity could not be rendered: ${String(error)}` });
         });
     }
-  }, [ready, renderedGeneration, workUpdates, report]);
+    return () => {
+      current = false;
+    };
+  }, [ready, content, renderedGeneration, workUpdates, report]);
 
   // Changing slots retains the renderer's refresh anchor. A native row reserves 30 CSS pixels
   // at actual size; dividing by zoom leaves the React controls at their 22 px host size.

@@ -401,7 +401,6 @@ final class AgentRunPresentation: ObservableObject {
     @Published private(set) var isStarting = false
     @Published private(set) var visibleQuestionSessions: [AgentQuestionSession] = []
     var questionSession: AgentQuestionSession? { visibleQuestionSessions.last }
-    @Published private(set) var actionOutcomes: [String: AgentActionOutcome] = [:]
     @Published var failure: String?
     var didComplete: (@MainActor (AgentRun, AgentActionOutcome) -> Void)?
     private var observedRunIDs: Set<String> = []
@@ -456,7 +455,6 @@ final class AgentRunPresentation: ObservableObject {
         }
     }
 
-    func outcome(for run: AgentRun) -> AgentActionOutcome? { actionOutcomes[run.runId] }
     func clearFailure() { failure = nil }
 
     /// Queue revisions expose admission and settlement transitions; run notices then keep each turn current.
@@ -665,7 +663,6 @@ final class AgentRunPresentation: ObservableObject {
                 ? try await workbench.agentRunProposal(runId: run.runId)
                 : nil
             let outcome = AgentActionOutcome(action: action, proposal: proposal)
-            actionOutcomes[run.runId] = outcome
             if observedRunIDs.remove(run.runId) != nil { didComplete?(run, outcome) }
         } catch {
             failure = WorkbenchErrorPresentation.describe(error)
