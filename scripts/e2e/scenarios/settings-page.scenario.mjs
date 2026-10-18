@@ -1,6 +1,6 @@
 // Settings as a full-window page (SPEC-015 REQ-094, D5, D11, D12): it covers the whole window with
 // its own title bar and Back, the workspace is inert underneath, search filters sections and rows,
-// the reading size applies to the open document, and hiding models and levels in Agent > Models
+// the reading size applies to the open document, and hiding models and levels in Models
 // leaves a composer with plain text (SCN-303).
 
 import { StepFailure } from "../window.mjs";
@@ -15,7 +15,7 @@ import {
 
 export const name = "settings-page";
 export const description =
-  "open Settings as a full page with Back, search sections and rows, apply the reading size to the open document, and hide models in the Models table until a composer reads plain text";
+  "open Settings as a full page with Back, search sections and rows, apply the reading size to the open document, and hide models in the Models page until a composer reads plain text";
 
 const VIEW = ".settings-view";
 const SEARCH = `${VIEW} input[type=search]`;
@@ -75,7 +75,7 @@ async function checkSearch(window) {
   if (rows.length === 0 || rows.some((label) => !label.toLowerCase().includes("conflict"))) {
     throw new StepFailure(`The search left rows that do not match: ${JSON.stringify(rows)}.`);
   }
-  // The Providers and Protection cards answer to the search like rows do.
+  // The Agent page has no Providers, Models or Protection card; a card of another page never shows.
   const cards = await window.evaluate(`[...document.querySelectorAll(${JSON.stringify(`${VIEW} .settings-section-header h3`)})].map((heading) => heading.textContent)`);
   if (cards.includes("Providers") || cards.includes("Protection")) {
     throw new StepFailure(`The search left cards that do not match: ${JSON.stringify(cards)}.`);
@@ -83,7 +83,7 @@ async function checkSearch(window) {
   await window.screenshot("02-search");
   // Escape clears the search first and keeps Settings open.
   await window.press("Escape");
-  await window.waitUntil("the search to clear", async () => (await sectionTitles(window)).length === 5);
+  await window.waitUntil("the search to clear", async () => (await sectionTitles(window)).length === 7);
   if (!(await window.evaluate(`document.querySelector(${JSON.stringify(VIEW)}) !== null`))) {
     throw new StepFailure("Escape closed Settings instead of clearing the search.");
   }
@@ -113,7 +113,7 @@ async function changeReadingSize(window) {
 }
 
 async function hideModels(window) {
-  await window.clickByName("Agent", { role: "option" });
+  await window.clickByName("Models", { role: "option" });
   await window.waitUntil("Refresh models to be available", () =>
     window.evaluate(`[...document.querySelectorAll(${JSON.stringify(`${VIEW} button`)})].some((button) => button.textContent === "Refresh models" && !button.disabled)`),
   { timeout: 60_000 });
@@ -178,7 +178,7 @@ export async function run(app) {
     throw new StepFailure("Workspace commands changed the mounted workspace behind Settings.");
   }
   const titles = await sectionTitles(window);
-  if (JSON.stringify(titles) !== JSON.stringify(["General", "Agent", "Prompts", "Storage and diagnostics", "About"])) {
+  if (JSON.stringify(titles) !== JSON.stringify(["General", "Providers", "Models", "Agent", "Prompts", "Storage and diagnostics", "About"])) {
     throw new StepFailure(`The sections are ${JSON.stringify(titles)}.`);
   }
   await window.screenshot("01-settings");

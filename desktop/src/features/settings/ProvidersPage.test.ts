@@ -1,0 +1,310 @@
+// @vitest-environment happy-dom
+import { act, createElement as h } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { click, mount, query } from "../../components/mountForTest";
+import type { AgentSetup, ProviderStatus } from "../../generated/bindings";
+import {
+  checkProvider,
+  claudeCodeSettings,
+  codexSettings,
+  saveClaudeCodeSettings,
+} from "../../ipc/agentSettings";
+import { writeClipboardText } from "../../ipc/clipboard";
+import { ProvidersPage } from "./ProvidersPage";
+
+const models = vi.hoisted(() => {
+  const state: Record<string, unknown> = {};
+  return { state };
+});
+
+vi.mock("../../app/useSettingsChanged", () => ({ useSettingsRevision: () => 0 }));
+vi.mock("../composer/AgentModels", () => ({ useAgentModels: () => models.state }));
+vi.mock("../../ipc/agentSettings", () => ({
+  checkProvider: vi.fn(),
+  claudeCodeSettings: vi.fn(),
+  codexSettings: vi.fn(),
+  saveClaudeCodeSettings: vi.fn(),
+  updateCodexSettings: vi.fn(),
+  chooseProgramFile: vi.fn(),
+}));
+vi.mock("../../ipc/clipboard", () => ({ writeClipboardText: vi.fn() }));
+vi.mock("../../ipc/host", () => ({
+  hasHost: () => true,
+  describeFailure: (error: unknown) => String(error),
+  failureCode: () => undefined,
+}));
+vi.mock("../../ipc/projects", () => ({
+  newOperationId: () => "operation",
+  cancelOperation: () => Promise.resolve(null),
+}));
+vi.mock("./ProviderLimits", () => ({
+  limitsSearchTerms: ["Usage limits"],
+  ProviderLimits: ({ provider }: { provider: string }) => h("div", { "data-limits": provider }),
+}));
+vi.mock("./ProviderOptions", () => ({
+  providerOptionsSearchTerms: ["MCP servers"],
+  optionSearchTerms: () => ["MCP servers"],
+  ProviderOptions: ({ provider }: { provider: string }) => h("div", { "data-options": provider }),
+}));
+vi.mock("./ProtectionStatus", () => ({ ProtectionStatus: () => h("div", { "data-codex-protection": "" }) }));
+
+const codex: ProviderStatus = {
+  provider: "Codex",
+  enabled: true,
+  executable_path: "C:\\codex.exe",
+  version: "0.143.0",
+  state: "Ready",
+  sign_in: { SignedIn: { method: { Subscription: { plan: null } }, account: null } },
+  sign_in_support: { in_app: false, command: null },
+  protection: { Sandboxed: { check: "OnRequest" } },
+};
+
+const claude: ProviderStatus = {
+  provider: "ClaudeCode",
+  enabled: true,
+  executable_path: "C:\\claude.exe",
+  version: "2.1.296",
+  state: "Ready",
+  sign_in: { SignedIn: { method: { Subscription: { plan: null } }, account: null } },
+  sign_in_support: { in_app: false, command: "claude auth login" },
+  protection: "Unconfined",
+};
+
+function setup(...providers: ProviderStatus[]): AgentSetup {
+  return {
+    executable_path: "",
+    available: true,
+    diagnostic: null,
+    models: [],
+    configuration: null,
+    providers,
+  };
+}
+
+const adoptLatestSetup = vi.fn<() => Promise<void>>();
+
+function show(...providers: ProviderStatus[]): void {
+  models.state = {
+    setup: setup(...providers),
+    adoptLatestSetup,
+    discover: vi.fn(),
+    discovering: false,
+    refusal: null,
+  };
+}
+
+async function settle(): Promise<void> {
+  await act(async () => {
+    await Promise.resolve();
+  });
+}
+
+function row(container: HTMLElement, name: string): HTMLElement {
+  const found = [...container.querySelectorAll<HTMLElement>("[role=option]")].find((entry) =>
+    entry.textContent.startsWith(name),
+  );
+  if (found === undefined) throw new Error(`No row ${name}`);
+  return found;
+}
+
+function button(container: HTMLElement, label: string): HTMLButtonElement {
+  const found = [...container.querySelectorAll("button")].find((entry) => entry.textContent.trim() === label);
+  if (found === undefined) throw new Error(`No button ${label}`);
+  return found;
+}
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  adoptLatestSetup.mockResolvedValue(undefined);
+  vi.mocked(codexSettings).mockResolvedValue({
+    enabled: true,
+    executable_path: null,
+    mcp_servers_enabled: false,
+    plugins_enabled: false,
+    skills_enabled: true,
+  });
+  vi.mocked(claudeCodeSettings).mockResolvedValue({ enabled: true, executable_path: null });
+  vi.mocked(saveClaudeCodeSettings).mockResolvedValue(null);
+  vi.mocked(checkProvider).mockResolvedValue(claude);
+});
+
+describe("Providers page rows", () => {
+  it("lists the core's providers in its order with state, version and sign-in method", async () => {
+    show(codex, claude);
+    const view = mount(h(ProvidersPage));
+    await settle();
+    const rows = [...view.container.querySelectorAll("[role=option]")].map((entry) => entry.textContent);
+    expect(rows).toEqual(["CodexReady0.143.0ChatGPT plan", "Claude CodeReady2.1.296Claude subscription"]);
+    expect(view.container.querySelector(".settings-pane-body[data-wide]")).not.toBeNull();
+    expect(view.container.querySelector(".provider-layout")).not.toBeNull();
+    view.unmount();
+  });
+
+  it("shows an API key on the row as the billing method", async () => {
+    show(codex, { ...claude, sign_in: { SignedIn: { method: "ApiKey", account: null } } });
+    const view = mount(h(ProvidersPage));
+    await settle();
+    expect(query(row(view.container, "Claude Code"), ".provider-row-signin").getAttribute("data-tone")).toBe(
+      "billing",
+    );
+    expect(row(view.container, "Claude Code").textContent).toContain("API key");
+    view.unmount();
+  });
+
+  it("never shows an unread sign-in as signed in", async () => {
+    show(codex, { ...claude, sign_in: { Unknown: { reason: "the program did not answer" } } });
+    const view = mount(h(ProvidersPage));
+    await settle();
+    expect(row(view.container, "Claude Code").textContent).toContain("Sign-in unknown");
+    click(row(view.container, "Claude Code"));
+    expect(query(view.container, ".provider-details").textContent).not.toContain("Signed in");
+    expect(query(view.container, ".provider-details").textContent).toContain("Unknown");
+    view.unmount();
+  });
+
+  it("words each readiness state, with the version only where there is a program", async () => {
+    show(
+      { ...codex, state: "NotSignedIn", sign_in: "NotSignedIn" },
+      { ...claude, state: { TooOld: { minimum: "2.1.296" } }, version: "2.1.150" },
+    );
+    const view = mount(h(ProvidersPage));
+    await settle();
+    expect(row(view.container, "Codex").textContent).toBe("CodexNot signed in0.143.0");
+    expect(row(view.container, "Claude Code").textContent).toBe("Claude CodeToo old2.1.150");
+    show(
+      { ...codex, enabled: false, state: "Disabled", version: null },
+      { ...claude, state: "NotInstalled", version: null },
+    );
+    view.rerender(h(ProvidersPage));
+    expect(row(view.container, "Codex").textContent).toBe("CodexOff");
+    expect(row(view.container, "Claude Code").textContent).toBe("Claude CodeNot installed");
+    view.unmount();
+  });
+});
+
+describe("Providers page details", () => {
+  it("shows the command to sign in with Copy for a provider signed out", async () => {
+    show(codex, { ...claude, state: "NotSignedIn", sign_in: "NotSignedIn" });
+    const view = mount(h(ProvidersPage));
+    await settle();
+    click(row(view.container, "Claude Code"));
+    expect(query(view.container, ".provider-command code").textContent).toBe("claude auth login");
+    click(button(view.container, "Copy"));
+    await settle();
+    expect(writeClipboardText).toHaveBeenCalledExactlyOnceWith("claude auth login");
+    // No in-app login and no terminal launcher.
+    expect(button(view.container, "Check again")).toBeDefined();
+    expect(view.container.textContent).not.toContain("Sign in");
+    expect(view.container.textContent).not.toContain("Open terminal");
+    view.unmount();
+  });
+
+  it("carries the terms info popover of the selected provider", async () => {
+    show(codex, claude);
+    const view = mount(h(ProvidersPage));
+    await settle();
+    expect(query(view.container, ".provider-details .ps-info-description").textContent).toBe(
+      "Uses your own Codex sign-in. OpenAI's terms apply.",
+    );
+    click(row(view.container, "Claude Code"));
+    expect(query(view.container, ".provider-details .ps-info-description").textContent).toBe(
+      "Uses your own Claude Code sign-in. Anthropic's terms apply.",
+    );
+    view.unmount();
+  });
+
+  it("says what protects each provider's commands, from the core", async () => {
+    show(codex, claude);
+    const view = mount(h(ProvidersPage));
+    await settle();
+    expect(view.container.querySelector("[data-codex-protection]")).not.toBeNull();
+    click(row(view.container, "Claude Code"));
+    expect(query(view.container, ".provider-details").textContent).toContain("No command sandbox on");
+    expect(query(view.container, ".provider-details").textContent).toContain("Commands run unconfined");
+    show(codex, { ...claude, protection: { Sandboxed: { check: "AtTurnStart" } } });
+    view.rerender(h(ProvidersPage));
+    expect(query(view.container, ".provider-details").textContent).toContain(
+      "Commands run in Claude Code's sandbox",
+    );
+    view.unmount();
+  });
+
+  it("shows no limits, version or sign-in for a provider that is off", async () => {
+    show({ ...codex, enabled: false, state: "Disabled", version: null }, claude);
+    const view = mount(h(ProvidersPage));
+    await settle();
+    const details = query(view.container, ".provider-details");
+    expect(details.querySelector("[data-limits]")).toBeNull();
+    expect(details.textContent).not.toContain("Sign-in");
+    expect(details.textContent).not.toContain("Version");
+    click(row(view.container, "Claude Code"));
+    expect(query(view.container, ".provider-details [data-limits]").getAttribute("data-limits")).toBe(
+      "ClaudeCode",
+    );
+    view.unmount();
+  });
+});
+
+describe("Providers page checks", () => {
+  it("checks only the selected provider with Check again and then adopts the setup", async () => {
+    show(codex, claude);
+    const view = mount(h(ProvidersPage));
+    await settle();
+    click(row(view.container, "Claude Code"));
+    click(button(view.container, "Check again"));
+    await settle();
+    expect(checkProvider).toHaveBeenCalledExactlyOnceWith("ClaudeCode", "operation");
+    expect(adoptLatestSetup).toHaveBeenCalledOnce();
+    expect(query(view.container, ".provider-details").textContent).toContain("Checked");
+    view.unmount();
+  });
+
+  it("checks the providers that sign in elsewhere when the window regains focus, once per focus", async () => {
+    show(codex, claude);
+    let finish: (status: ProviderStatus) => void = () => undefined;
+    vi.mocked(checkProvider).mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    const view = mount(h(ProvidersPage));
+    await settle();
+    expect(checkProvider).not.toHaveBeenCalled();
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(checkProvider).toHaveBeenCalledExactlyOnceWith("ClaudeCode", "operation");
+    finish(claude);
+    await settle();
+    view.unmount();
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(checkProvider).toHaveBeenCalledOnce();
+  });
+
+  it("turns a provider on, saves its section and checks that provider only", async () => {
+    show(codex, { ...claude, enabled: false, state: "Disabled", version: null });
+    vi.mocked(claudeCodeSettings).mockResolvedValue({ enabled: false, executable_path: null });
+    const view = mount(h(ProvidersPage));
+    await settle();
+    const toggle = query(view.container, "button[role=switch][aria-label='Use Claude Code']");
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    click(toggle);
+    await settle();
+    expect(saveClaudeCodeSettings).toHaveBeenCalledExactlyOnceWith({ enabled: true, executable_path: null });
+    expect(checkProvider).toHaveBeenCalledExactlyOnceWith("ClaudeCode", "operation");
+    view.unmount();
+  });
+
+  it("shows why a check failed", async () => {
+    show(codex, claude);
+    vi.mocked(checkProvider).mockRejectedValue(new Error("the program failed"));
+    const view = mount(h(ProvidersPage));
+    await settle();
+    click(button(view.container, "Check again"));
+    await settle();
+    expect(view.container.textContent).toContain("Codex could not be checked");
+    expect(view.container.textContent).toContain("the program failed");
+    expect(adoptLatestSetup).not.toHaveBeenCalled();
+    view.unmount();
+  });
+});

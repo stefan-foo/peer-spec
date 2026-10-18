@@ -1,22 +1,36 @@
-import type { InstallState, ProviderKind, ProviderStatus } from "../../generated/bindings";
+import type { InstallState, ProviderKind, ProviderStatus, SignInState } from "../../generated/bindings";
 
-/** What a provider section shows: a short state and, when it cannot run turns, what resolves it. */
+/** What a provider row shows: a short state and, when it cannot run turns, what resolves it. */
 export interface InstallStateView {
   label: string;
   /** Whether the state blocks turns (shown in the warning color). */
   unavailable: boolean;
-  /** Guidance for a state that blocks turns; `null` when ready or off. */
+  /** Guidance for a state that blocks turns; `null` when ready, off or resolved by the sign-in block. */
   guidance: string | null;
 }
 
-/** The providers Settings lists, in selector order, with the names people read. */
+/** The providers Settings lists, with the names people read. */
 export const providerNames: Readonly<Record<ProviderKind, string>> = {
   Codex: "Codex",
   ClaudeCode: "Claude Code",
 };
 
+/** What each provider calls a subscription sign-in, so a row reads "ChatGPT plan" or "Claude subscription". */
+const subscriptionNames: Readonly<Record<ProviderKind, string>> = {
+  Codex: "ChatGPT plan",
+  ClaudeCode: "Claude subscription",
+};
+
+/** Who publishes each provider's program, whose terms apply to the person's own sign-in (SPEC-021 D9). */
+const vendorNames: Readonly<Record<ProviderKind, string>> = { Codex: "OpenAI", ClaudeCode: "Anthropic" };
+
 /** The command that starts a provider's own program, for guidance texts. */
 const programNames: Readonly<Record<ProviderKind, string>> = { Codex: "codex", ClaudeCode: "claude" };
+
+/** The terms posture shown in a provider's info popover (D9): its own sign-in, its vendor's terms. */
+export function termsText(provider: ProviderKind): string {
+  return `Uses your own ${providerNames[provider]} sign-in. ${vendorNames[provider]}'s terms apply.`;
+}
 
 /** Sentence-case text for the core's typed installation state (SPEC-010 REQ-063.2). */
 export function installStateView(provider: ProviderKind, state: InstallState): InstallStateView {
@@ -30,13 +44,8 @@ export function installStateView(provider: ProviderKind, state: InstallState): I
       guidance: `Install ${name}, or choose the path of its native ${programNames[provider]} program. Launcher scripts are never run.`,
     };
   }
-  if (state === "NotSignedIn") {
-    return {
-      label: "Not signed in",
-      unavailable: true,
-      guidance: `Sign in through ${name} itself (run ${programNames[provider]} and use /login), then check again. Peer Spec never asks for your credentials.`,
-    };
-  }
+  // The sign-in block of the details says how to sign in; no second guidance repeats it.
+  if (state === "NotSignedIn") return { label: "Not signed in", unavailable: true, guidance: null };
   if ("TooOld" in state) {
     return {
       label: "Too old",
@@ -47,17 +56,58 @@ export function installStateView(provider: ProviderKind, state: InstallState): I
   return { label: "Unavailable", unavailable: true, guidance: state.Unavailable.reason };
 }
 
+/** How a sign-in reads on a row: plain, a method that bills an API account, or not known. */
+export interface SignInLabel {
+  text: string;
+  tone: "plain" | "billing" | "unknown";
+}
+
+/** `plus` becomes "Plus", the way the plan is worded beside the subscription's name. */
+function planLabel(plan: string): string {
+  return `${plan.charAt(0).toUpperCase()}${plan.slice(1)}`;
+}
+
 /**
- * The state line of a provider section: "Checking…" while a discovery runs, "Not checked" before
- * any did, else the state with its version when the provider can run turns.
+ * The sign-in as a row and the details word it (SPEC-021 D2, D3): the method the program reported,
+ * "Sign-in unknown" when it was not read (never "signed in"), and an API key marked as billing so a
+ * usage-billed account is never a surprise (REQ-135.4). An unrecognised method shows the program's
+ * own label verbatim.
  */
-export function stateLine(
-  status: ProviderStatus | undefined,
-  checking: boolean,
-): { text: string; unavailable: boolean } {
-  if (checking) return { text: "Checking…", unavailable: false };
-  if (status === undefined) return { text: "Not checked", unavailable: false };
+export function signInLabel(provider: ProviderKind, signIn: SignInState): SignInLabel {
+  if (signIn === "NotSignedIn") return { text: "Not signed in", tone: "plain" };
+  if (signIn === "NotRequired") return { text: "No sign-in needed", tone: "plain" };
+  if ("Unknown" in signIn) return { text: "Sign-in unknown", tone: "unknown" };
+  const { method } = signIn.SignedIn;
+  if (method === "ApiKey") return { text: "API key", tone: "billing" };
+  if ("CloudProvider" in method) return { text: method.CloudProvider.name, tone: "plain" };
+  if ("Other" in method) return { text: method.Other.label, tone: "plain" };
+  const plan = method.Subscription.plan;
+  const base = subscriptionNames[provider];
+  return { text: plan === null ? base : `${base} (${planLabel(plan)})`, tone: "plain" };
+}
+
+/** What a provider's row says: the state, the version and the sign-in, each only when it is known. */
+export interface ProviderRowSummary {
+  state: string;
+  /** The state blocks turns, shown in the warning color. */
+  unavailable: boolean;
+  version: string | null;
+  signIn: SignInLabel | null;
+}
+
+/**
+ * The summary of one provider's row. A provider that is off is only "Off"; a check still running
+ * says "Checking…". The sign-in shows beside a ready provider only: a state that already says
+ * "Not signed in" or "Not installed" needs no second word.
+ */
+export function providerRowSummary(status: ProviderStatus, checking: boolean): ProviderRowSummary {
+  if (checking) return { state: "Checking…", unavailable: false, version: null, signIn: null };
+  if (!status.enabled) return { state: "Off", unavailable: false, version: null, signIn: null };
   const view = installStateView(status.provider, status.state);
-  const version = status.version !== null && !view.unavailable ? ` (${status.version})` : "";
-  return { text: `${view.label}${version}`, unavailable: view.unavailable };
+  return {
+    state: view.label,
+    unavailable: view.unavailable,
+    version: status.state === "NotInstalled" ? null : status.version,
+    signIn: status.state === "Ready" ? signInLabel(status.provider, status.sign_in) : null,
+  };
 }
