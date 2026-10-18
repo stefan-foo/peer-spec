@@ -151,11 +151,10 @@ fn provider_order(provider: ProviderKind) -> Option<usize> {
         .position(|each| *each == provider)
 }
 
-/// Sets the setup's `executable_path`, `available` and `diagnostic`, which describe Codex
-/// discovery, from Codex's status: available when it listed its models, and the reason when it
+/// Sets the setup's `available` and `diagnostic`, which describe Codex discovery, from Codex's
+/// status: available when it listed its models, and the reason when it
 /// could not; a turned-off Codex is neither.
 fn summarize_codex(setup: &mut AgentSetup, codex: &ProviderStatus) {
-    setup.executable_path = codex.executable_path.clone().unwrap_or_default();
     setup.available = matches!(codex.state, InstallState::Ready | InstallState::NotSignedIn);
     setup.diagnostic = match &codex.state {
         InstallState::Unavailable { reason } => Some(reason.clone()),
@@ -463,7 +462,6 @@ impl Workbench {
     pub(crate) fn record_test_models(&self, models: Vec<AgentModel>) {
         self.agents.latest_discovery.record(
             &AgentSetup {
-                executable_path: String::new(),
                 available: true,
                 diagnostic: None,
                 models,
@@ -506,7 +504,7 @@ impl Workbench {
     /// integration switches (F-03) and its result is cached for later turns and is the latest
     /// setup windows adopt ([`Self::latest_agent_setup`]).
     ///
-    /// `available`, `diagnostic` and `executable_path` describe Codex discovery; `models` lists
+    /// `available` and `diagnostic` describe Codex discovery; `models` lists
     /// the models of every registered provider in one selector (D22, SCN-235); `providers`
     /// reports every provider's installation, sign-in and where its models came from (SPEC-021
     /// REQ-139, REQ-140.2). The providers are discovered at once, so the discovery takes as long
@@ -545,7 +543,6 @@ impl Workbench {
                 .collect()
         });
         let mut setup = AgentSetup {
-            executable_path: String::new(),
             available: false,
             diagnostic: None,
             models: Vec::new(),
@@ -604,13 +601,17 @@ impl Workbench {
         let configuration = settings.configuration()?;
         let (status, models) =
             self.discover_provider(provider, &settings, &directory, freshness, cancellation)?;
-        self.agents.latest_discovery.update(
-            |setup| {
-                replace_provider(setup, &status, &models);
+        let replacement = status.clone();
+        let adopted = self.agents.latest_discovery.update(
+            move |setup| {
+                replace_provider(setup, &replacement, &models);
                 setup.configuration = configuration;
             },
             self.core.changes(),
         );
+        if !adopted {
+            self.discover_agent_with_cancellation(cancellation)?;
+        }
         Ok(status)
     }
 
