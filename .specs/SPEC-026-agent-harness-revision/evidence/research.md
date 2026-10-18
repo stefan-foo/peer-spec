@@ -69,3 +69,44 @@ stop refusing Codex contexts on wording changes; Windows Claude Code commands of
 give Claude Code a question tool and drop "Make this change?"; reconcile instructions with grants (scratch writes
 under edit tools, network sentence, a Claude web switch). Open points it named: whether Codex keeps
 `additionalContext` in thread history on resume, and the scratch-write refusal, both unverified.
+
+## 5. How instruction updates reach running conversations
+
+Source read on GitHub and in `openai/codex` (2026-10-18); line numbers from the copies read.
+
+- **Claude Code documentation:** the recorded system prompt is reused on resume; "Update Claude's instructions
+  mid-session" says not to change the system prompt but to put the new instructions in the next user message or in
+  a `UserPromptSubmit`/`PostToolUse` hook's `additionalContext`, worded as facts. `SessionStart` hooks re-run on resume.
+  The SDK equivalent of `--system-prompt-snapshot` is `systemPrompt.snapshot`; the docs say to keep recording on in
+  production.
+- **Apps with Claude Code:** Zed's adapter rebuilds the query when its system prompt changes but sets no snapshot
+  option (so a recorded session keeps the old text, inferred); t3code and happy pass the append on every launch and
+  rely on recording; vibe-kanban puts its instructions in the user message every turn; Crystal sends them only in a new
+  session's first prompt.
+- **Codex app-server:** `thread/resume` with `developerInstructions` is ignored for a loaded thread
+  (`thread_processor.rs`, "override was provided and ignored while running"); for a cold resume the thread-level text
+  comes from config and is rendered only into a new thread's initial context, so it does not reach existing history
+  (reading of the code, not run). `turn/start` `collaborationMode.settings.developer_instructions` is hashed per turn;
+  a change appends an update item and keeps the cached prefix. t3code sends its instructions this way on every turn.
+
+## 6. Second review of the user's answers (2026-10-18)
+
+Agreed with every answer and refined: rationale from the first line or paragraph, not blindly the first sentence;
+the draft's scratch staging could not work for Claude Code (no writable folder in project discussions, scratch per
+run) and should be a per-context folder with an empty base, not named `tmp`; web on by default is acceptable for a
+single user if queries and URLs are logged (GET URLs can carry content, so "no POST" is no guardrail); the
+long-lived process must restart when grants or instructions change (tools cannot change mid-session) and its fence
+must clear on lifecycle evidence; other agents' answers not reaching an agent after its first turn is a defect;
+Codex web search needs a Peer Spec override that must not count as a security change.
+
+## 7. Probes before relying on the design (D11)
+
+1. Claude Code: a changed instruction text delivered in the next message after `--resume` is followed; cache reads
+   on that turn.
+2. Codex: per-turn collaboration-mode developer instructions update a resumed thread once and keep the cached prefix.
+3. `AskUserQuestion` under `-p --permission-mode dontAsk`: offered, delivered as an event Peer Spec can answer.
+4. `WebSearch` and `WebFetch` under `dontAsk` with explicit allow rules; `system/init` tool list.
+5. Write to scratch under the edit-tools grant with scratch added (F8).
+6. Two turns in one `--input-format stream-json` process; result-to-message correlation; interrupt then a new turn;
+   idle memory per process.
+7. The SPEC-020 42-message replay without the output schema (D1 gate).
