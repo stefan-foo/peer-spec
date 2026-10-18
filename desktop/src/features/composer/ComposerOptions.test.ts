@@ -173,7 +173,13 @@ describe("composer model control", () => {
     const level = query(document.body, '.ps-menu-control [role="radio"]');
     expect(level.textContent).toBe("Low");
     expect(level.getAttribute("aria-checked")).toBe("true");
-    expect((level as HTMLButtonElement).disabled).toBe(true);
+    // A read-only radio group, not a control that screen readers announce as unavailable.
+    expect((level as HTMLButtonElement).disabled).toBe(false);
+    expect(query(document.body, '.ps-menu-control [role="radiogroup"]').getAttribute("aria-readonly")).toBe(
+      "true",
+    );
+    click(level);
+    expect(setModel).not.toHaveBeenCalled();
     expect(document.body.textContent).toContain("Reasoning");
     expect(setModel).not.toHaveBeenCalled();
   });
@@ -193,21 +199,31 @@ describe("composer model control", () => {
     );
   });
 
-  it("reserves the widest level set in an invisible copy so the menu does not resize with the model", () => {
+  it("reserves every distinct level set in invisible copies so the menu does not resize with the model", () => {
     const wide: AgentModel = {
       ...borealis,
       reasoning_efforts: ["low", "medium", "high", "xhigh", "max"],
       default_reasoning_effort: "high",
     };
-    state.models.pickable.models = [astra, wide];
+    const lone: AgentModel = {
+      ...astra,
+      id: "lone",
+      reasoning_efforts: ["low"],
+      default_reasoning_effort: "low",
+    };
+    state.models.pickable.models = [astra, wide, lone, { ...astra, id: "twin" }];
     const container = render();
     click(query(container, "button.composer-chip"));
     const real = [...document.querySelectorAll('.ps-menu-control [role="radio"]')].map((n) => n.textContent);
-    const reserved = [...document.querySelectorAll('.ps-menu-reserve [aria-hidden="true"] .ps-segment')].map(
-      (n) => n.textContent,
+    const reserved = [...document.querySelectorAll('.ps-menu-reserve > [aria-hidden="true"]')].map((copy) =>
+      [...copy.querySelectorAll(".ps-segment")].map((n) => n.textContent),
     );
     expect(real).toEqual(["Low", "Medium", "High"]);
-    expect(reserved).toEqual(["Low", "Medium", "High", "Very high", "Max"]);
+    expect(reserved).toEqual([
+      ["Low", "Medium", "High"],
+      ["Low", "Medium", "High", "Very high", "Max"],
+      ["Low"],
+    ]);
     expect(
       document.querySelector(
         '.ps-menu-reserve [aria-hidden="true"] [role], .ps-menu-reserve [aria-hidden="true"] button',
