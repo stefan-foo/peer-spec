@@ -1,4 +1,10 @@
-import type { InstallState, ProviderKind, ProviderStatus, SignInState } from "../../generated/bindings";
+import type {
+  InstallState,
+  ModelSource,
+  ProviderKind,
+  ProviderStatus,
+  SignInState,
+} from "../../generated/bindings";
 
 /** What a provider row shows: a short state and, when it cannot run turns, what resolves it. */
 export interface InstallStateView {
@@ -54,6 +60,22 @@ export function installStateView(provider: ProviderKind, state: InstallState): I
     };
   }
   return { label: "Unavailable", unavailable: true, guidance: state.Unavailable.reason };
+}
+
+/**
+ * Where a provider's model list comes from (REQ-140.2): "From the program", or the "Built-in list"
+ * Peer Spec falls back to when the program's own list could not be read. The built-in list comes
+ * with the `explanation` that says so and why; a list from the program needs none.
+ */
+export function modelSourceView(
+  provider: ProviderKind,
+  source: ModelSource,
+): { label: string; explanation: string | null } {
+  if (source === "Program") return { label: "From the program", explanation: null };
+  return {
+    label: "Built-in list",
+    explanation: `This list is not from the ${providerNames[provider]} program: Peer Spec could not read the program's models, so it shows its own built-in list. Reason: ${source.Curated.reason}`,
+  };
 }
 
 /** How a sign-in reads on a row: plain, a method that bills an API account, or not known. */

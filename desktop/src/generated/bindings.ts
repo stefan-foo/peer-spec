@@ -2752,6 +2752,11 @@ export type PresentationPreferences = {
 	 *  1000 ([`MAX_COLLAPSED_PROJECTS`]), each once.
 	 */
 	collapsed_projects?: string[],
+	/**
+	 *  The providers whose group is collapsed in Settings > Models; every other group is
+	 *  expanded, so a newly reported provider starts expanded. Each provider at most once.
+	 */
+	collapsed_model_providers?: ProviderKind[],
 	reader_font?: ReaderFont,
 	/**  The reading text size in pixels, 12 to 22 ([`READER_SIZE`]). */
 	reader_size?: number,
