@@ -13,7 +13,7 @@ import { SettingsSection } from "./SettingsSection";
 import "../usage/usage.css";
 
 /** The providers in selector order. */
-const providerKinds: readonly ProviderKind[] = ["Codex", "ClaudeCode"];
+const providerKinds: readonly ProviderKind[] = ["codex", "claude"];
 
 /** What the Settings search matches the usage limits section by. */
 export const limitsSearchTerms = ["Usage limits", "Account limits", "Refresh limits", "Rate limits"] as const;

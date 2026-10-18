@@ -410,3 +410,295 @@ fn check_provider_reads_one_provider_again() {
             .any(|model| model.provider == ProviderKind::Codex)
     );
 }
+
+/// The sign-in answers of a fake Codex: signed out, and signed in with a ChatGPT plan.
+fn signed_out() -> serde_json::Value {
+    serde_json::json!({"account": null, "requiresOpenaiAuth": true})
+}
+fn signed_in() -> serde_json::Value {
+    serde_json::json!({"account": {"type": "chatgpt", "planType": "plus"}, "requiresOpenaiAuth": true})
+}
+
+/// A fake Codex for sign-in and sign-out: [`codex_script`] answering an account, with extra rules
+/// first. [`SignInCodex::next`] gives a rule step that makes later processes answer another
+/// account, as Codex does once a sign-in or sign-out changed its stored sign-in.
+struct SignInCodex {
+    executable: String,
+    log: std::path::PathBuf,
+    requests: std::path::PathBuf,
+}
+
+impl SignInCodex {
+    const NAME: &str = "codex-account";
+
+    fn script(folder: &std::path::Path, account: serde_json::Value) -> serde_json::Value {
+        let mut script = codex_script(&folder.join(format!("{}.log", Self::NAME)), account);
+        script["requests"] = serde_json::json!(
+            folder
+                .join(format!("{}.requests", Self::NAME))
+                .to_str()
+                .unwrap()
+        );
+        script
+    }
+
+    fn install(
+        folder: &std::path::Path,
+        account: serde_json::Value,
+        rules: serde_json::Value,
+    ) -> Self {
+        let mut script = Self::script(folder, account);
+        let mut all = rules.as_array().unwrap().clone();
+        all.extend(script["rules"].as_array().unwrap().iter().cloned());
+        script["rules"] = serde_json::Value::Array(all);
+        let executable = crate::test_support::fake_provider::install(folder, Self::NAME, &script);
+        Self {
+            executable: executable.to_string_lossy().into_owned(),
+            log: folder.join(format!("{}.log", Self::NAME)),
+            requests: folder.join(format!("{}.requests", Self::NAME)),
+        }
+    }
+
+    /// A rule step that puts the script answering `account` in place for later processes.
+    fn next(folder: &std::path::Path, account: serde_json::Value) -> serde_json::Value {
+        let next = folder.join("next-script.json");
+        std::fs::write(
+            &next,
+            serde_json::to_vec(&Self::script(folder, account)).unwrap(),
+        )
+        .unwrap();
+        serde_json::json!({"rename": {
+            "from": next.to_str().unwrap(),
+            "to": folder.join(format!("{}.json", Self::NAME)).to_str().unwrap(),
+        }})
+    }
+
+    fn requested(&self, method: &str) -> bool {
+        std::fs::read_to_string(&self.log)
+            .unwrap()
+            .lines()
+            .any(|line| line == format!("request {method}"))
+    }
+}
+
+/// The answer of `account/login/start` for a ChatGPT browser login.
+fn login_started() -> serde_json::Value {
+    serde_json::json!({"respond": {"type": "chatgpt", "loginId": "login-1",
+        "authUrl": "https://auth.example.test/oauth/authorize?state=fixture"}})
+}
+
+/// SPEC-021 REQ-135.2, SCN-402: Sign in starts Codex's ChatGPT browser login, hands its page to
+/// the opener, completes only on Codex's `account/login/completed`, and returns Codex's status
+/// read again, which the latest setup also gets. No token or key login is ever requested.
+#[test]
+fn codex_sign_in_completes_on_codex_notification_and_reads_status_again() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let folder = fixture.root.join("sign-in");
+    std::fs::create_dir_all(&folder).unwrap();
+    let swap = SignInCodex::next(&folder, signed_in());
+    let codex = SignInCodex::install(
+        &folder,
+        signed_out(),
+        serde_json::json!([{"method": "account/login/start",
+            "when": [{"pointer": "/params/type", "equals": "chatgpt"}],
+            "steps": [login_started(), swap, {"emit": {"method": "account/login/completed",
+                "params": {"loginId": "login-1", "success": true, "error": null}}}]}]),
+    );
+    configure(&app, codex.executable.clone());
+    assert_eq!(
+        ProviderKind::Codex.sign_in_support(),
+        SignInSupport {
+            in_app: true,
+            command: None
+        }
+    );
+    let before = app.discover_agent().unwrap();
+    assert_eq!(
+        status(&before, ProviderKind::Codex).sign_in,
+        SignInState::NotSignedIn
+    );
+
+    let mut opened = Vec::new();
+    let signed = app
+        .sign_in_provider(
+            ProviderKind::Codex,
+            &mut |url| {
+                opened.push(url.to_owned());
+                Ok(())
+            },
+            &Cancellation::new(),
+        )
+        .unwrap();
+    assert_eq!(
+        opened,
+        ["https://auth.example.test/oauth/authorize?state=fixture"]
+    );
+    assert_eq!(signed.state, InstallState::Ready);
+    assert_eq!(
+        signed.sign_in,
+        SignInState::SignedIn {
+            method: SignInMethod::Subscription {
+                plan: Some("plus".into())
+            },
+            account: None,
+        }
+    );
+    let latest = crate::execution::tests::block_on(app.latest_agent_setup()).unwrap();
+    assert_eq!(status(&latest, ProviderKind::Codex), &signed);
+    let requests = std::fs::read_to_string(&codex.requests).unwrap();
+    assert!(requests.contains(r#""type":"chatgpt""#), "{requests}");
+    assert!(!requests.contains("chatgptAuthTokens") && !requests.contains("apiKey"));
+}
+
+/// A failed completion is a typed error without Codex's text, and a page the interface could not
+/// open cancels the login in Codex. Neither reads the status again.
+#[test]
+fn a_failed_or_unopened_codex_sign_in_is_an_error() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let folder = fixture.root.join("sign-in-failed");
+    std::fs::create_dir_all(&folder).unwrap();
+    let codex = SignInCodex::install(
+        &folder,
+        signed_out(),
+        serde_json::json!([
+            {"method": "account/login/start", "steps": [login_started(),
+                {"emit": {"method": "account/login/completed",
+                    "params": {"loginId": "login-1", "success": false, "error": "SECRET"}}}]},
+            {"method": "account/login/cancel", "steps": [{"respond": {"status": "notFound"}}]}
+        ]),
+    );
+    configure(&app, codex.executable.clone());
+    let error = app
+        .sign_in_provider(ProviderKind::Codex, &mut |_| Ok(()), &Cancellation::new())
+        .unwrap_err();
+    assert!(
+        matches!(&error, WorkbenchError::Unavailable(message)
+            if message.contains("did not finish") && !message.contains("SECRET")),
+        "{error:?}"
+    );
+    assert!(!codex.requested("account/login/cancel"));
+
+    let error = app
+        .sign_in_provider(
+            ProviderKind::Codex,
+            &mut |_| Err(WorkbenchError::Unavailable("no browser".into())),
+            &Cancellation::new(),
+        )
+        .unwrap_err();
+    assert!(
+        matches!(&error, WorkbenchError::Unavailable(message) if message == "no browser"),
+        "{error:?}"
+    );
+    assert!(codex.requested("account/login/cancel"));
+    assert!(
+        !codex.requested("model/list"),
+        "the status was not read again"
+    );
+}
+
+/// Cancel sign-in asks Codex to cancel its login and ends the waiting sign-in with `Cancelled`;
+/// while it waits, a second sign-in or a sign-out is refused. Afterwards a sign-in starts again.
+#[test]
+fn cancel_sign_in_cancels_the_login_in_codex() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let folder = fixture.root.join("sign-in-cancel");
+    std::fs::create_dir_all(&folder).unwrap();
+    let cancelled = folder.join("cancelled");
+    let codex = SignInCodex::install(
+        &folder,
+        signed_out(),
+        serde_json::json!([
+            {"method": "account/login/start", "steps": [login_started()]},
+            {"method": "account/login/cancel",
+                "when": [{"pointer": "/params/loginId", "equals": "login-1"}],
+                "steps": [{"respond": {"status": "canceled"}}, {"touch": cancelled.to_str().unwrap()}]}
+        ]),
+    );
+    configure(&app, codex.executable.clone());
+    let (opened, waiting) = std::sync::mpsc::channel();
+    let outcome = std::thread::scope(|scope| {
+        let signing_in = scope.spawn(|| {
+            app.sign_in_provider(
+                ProviderKind::Codex,
+                &mut |_| {
+                    opened.send(()).unwrap();
+                    Ok(())
+                },
+                &Cancellation::new(),
+            )
+        });
+        waiting
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .unwrap();
+        assert!(matches!(
+            app.sign_in_provider(ProviderKind::Codex, &mut |_| Ok(()), &Cancellation::new()),
+            Err(WorkbenchError::Conflict(_))
+        ));
+        assert!(matches!(
+            app.sign_out_provider(ProviderKind::Codex, &Cancellation::new()),
+            Err(WorkbenchError::Conflict(_))
+        ));
+        app.cancel_sign_in(ProviderKind::Codex).unwrap();
+        signing_in.join().unwrap()
+    });
+    assert!(
+        matches!(outcome, Err(WorkbenchError::Cancelled(_))),
+        "{outcome:?}"
+    );
+    assert!(cancelled.is_file(), "Codex was asked to cancel the login");
+    assert!(codex.requested("account/login/cancel"));
+    // Nothing runs now: cancelling again does nothing, and a new sign-in is not refused as busy.
+    app.cancel_sign_in(ProviderKind::Codex).unwrap();
+    let again = app.sign_in_provider(
+        ProviderKind::Codex,
+        &mut |_| Err(WorkbenchError::Unavailable("closed".into())),
+        &Cancellation::new(),
+    );
+    assert!(
+        matches!(&again, Err(WorkbenchError::Unavailable(message)) if message == "closed"),
+        "{again:?}"
+    );
+}
+
+/// Sign out asks Codex to remove its own sign-in (`account/logout`) and returns its status read
+/// again; Claude Code, which offers no in-app sign-in, is refused with its own command.
+#[test]
+fn codex_sign_out_reads_status_again_and_claude_code_is_refused() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let folder = fixture.root.join("sign-out");
+    std::fs::create_dir_all(&folder).unwrap();
+    let swap = SignInCodex::next(&folder, signed_out());
+    let codex = SignInCodex::install(
+        &folder,
+        signed_in(),
+        serde_json::json!([{"method": "account/logout", "steps": [swap, {"respond": {}}]}]),
+    );
+    configure(&app, codex.executable.clone());
+    let signed_out = app
+        .sign_out_provider(ProviderKind::Codex, &Cancellation::new())
+        .unwrap();
+    assert!(codex.requested("account/logout"));
+    assert_eq!(signed_out.state, InstallState::NotSignedIn);
+    assert_eq!(signed_out.sign_in, SignInState::NotSignedIn);
+
+    for refused in [
+        app.sign_in_provider(
+            ProviderKind::ClaudeCode,
+            &mut |_| Ok(()),
+            &Cancellation::new(),
+        )
+        .map(|_| ()),
+        app.sign_out_provider(ProviderKind::ClaudeCode, &Cancellation::new())
+            .map(|_| ()),
+        app.cancel_sign_in(ProviderKind::ClaudeCode),
+    ] {
+        assert!(
+            matches!(&refused, Err(WorkbenchError::InvalidInput(message)) if message.contains("claude auth login")),
+            "{refused:?}"
+        );
+    }
+}

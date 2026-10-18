@@ -164,7 +164,7 @@ export async function run(app) {
 
   // SCN-406 (headings gone): every Claude Code model hidden, as Settings > Models does.
   for (const id of CLAUDE_MODEL_IDS) {
-    await invoke(app.window, "toggle_model_visibility", { model: { provider: "ClaudeCode", model_id: id }, effort: null, shown: false });
+    await invoke(app.window, "toggle_model_visibility", { model: { provider: "claude", model_id: id }, effort: null, shown: false });
   }
   await app.restart();
   await app.window.waitForSelector("main.home", { timeout: 20_000 });

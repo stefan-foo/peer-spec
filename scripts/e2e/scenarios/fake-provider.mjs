@@ -21,7 +21,7 @@ export async function ask(window, specificationId, body) {
   const id = randomUUID();
   return invoke(window, "submit_and_act", { request: { draft_id: draft.id, draft_revision: draft.revision,
     submission_id: id, content_digest: id, to: { kind: "own_agent" }, answer_only: true,
-    choice: { model: { provider: "Codex", model_id: "fixture" }, reasoning_effort: "high", integrations: null },
+    choice: { model: { provider: "codex", model_id: "fixture" }, reasoning_effort: "high", integrations: null },
     refinement_id: null } });
 }
 
@@ -122,5 +122,5 @@ export async function installFakeProvider(app, finalText, { models = FIXTURE_MOD
   await invoke(app.window, "save_codex_settings", { settings: { enabled: true, executable_path: executable,
     mcp_servers_enabled: false, plugins_enabled: false, skills_enabled: false } });
   await invoke(app.window, "configure_agent", { defaults: {
-    model: { provider: "Codex", model_id: models[0].id }, reasoning_effort: models[0].defaultEffort } });
+    model: { provider: "codex", model_id: models[0].id }, reasoning_effort: models[0].defaultEffort } });
 }

@@ -27,7 +27,7 @@ import { SettingsSection } from "./SettingsSection";
 import { ModelVisibilitySettings } from "./ModelVisibilitySettings";
 
 /** The providers in selector order. */
-const providerKinds: readonly ProviderKind[] = ["Codex", "ClaudeCode"];
+const providerKinds: readonly ProviderKind[] = ["codex", "claude"];
 
 const providersInfo =
   "Every provider is optional. A provider that is off starts no program and offers no models; with none on, reading and discussions still work. Peer Spec uses the programs you installed and never asks for your credentials: sign in through the provider itself.";
@@ -240,13 +240,13 @@ export function AgentSettings(): ReactElement {
             <ProviderSection
               key={provider}
               provider={provider}
-              settings={provider === "Codex" ? codex : claude}
+              settings={provider === "codex" ? codex : claude}
               status={setup?.providers.find((status) => status.provider === provider)}
               checking={models.discovering}
               modelNames={(loaded ?? [])
                 .filter((model) => model.provider === provider)
                 .map((model) => model.display_name)}
-              onSave={provider === "Codex" ? saveCodex : saveClaude}
+              onSave={provider === "codex" ? saveCodex : saveClaude}
               onCheck={models.discover}
             />
           ))}

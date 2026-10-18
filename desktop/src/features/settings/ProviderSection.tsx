@@ -35,9 +35,9 @@ export interface ProviderSectionProps {
 }
 
 const executableInfo: Readonly<Record<ProviderKind, string>> = {
-  Codex:
+  codex:
     "Peer Spec starts Codex without a shell and uses the first of these that starts as a native program: the path you chose, the Codex install directory variable, the operating system's official installer locations, the PATH, then known package layouts. Launcher scripts are never run.",
-  ClaudeCode:
+  claude:
     "Peer Spec starts Claude Code without a shell and uses the path you chose, else the native installer's location, the PATH, then known package links. Launcher scripts are never run. Peer Spec never reads or stores your Claude account.",
 };
 

@@ -32,6 +32,7 @@ mod runner;
 mod runtime_tests;
 pub mod scheduling;
 mod shutdown;
+mod sign_in;
 pub mod skills;
 pub(crate) mod steering;
 mod stop;
@@ -213,6 +214,8 @@ pub(crate) struct AgentRuntime {
     closing: AtomicBool,
     /// The launch's provider discovery and the latest discovery result (SPEC-014 D12).
     latest_discovery: launch_discovery::LatestDiscovery,
+    /// The provider sign-in or sign-out in progress (SPEC-021 REQ-135.2).
+    sign_in: sign_in::ActiveSignIn,
 }
 /// One worker exclusively owns its provider transport; commands are bounded and run-bound.
 struct ActiveRun {

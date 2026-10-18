@@ -551,7 +551,7 @@ mod tests {
         let preferences: ComposerPreferences = serde_json::from_value(json!({
             "to": {"kind": "own_agent"},
             "model": {
-                "model": {"provider": "Codex", "model_id": "m"},
+                "model": {"provider": "codex", "model_id": "m"},
                 "reasoning_effort": "high"
             }
         }))
