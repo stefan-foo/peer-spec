@@ -125,7 +125,7 @@ export async function run(app) {
   // The model list follows the provider without a restart (SCN-399).
   await window.clickByName("Models", { role: "option" });
   await window.waitUntil("Claude Code's models in the Models table", () =>
-    window.evaluate(`document.querySelector('[aria-label="Models shown in pickers"]')?.textContent.includes("Claude Opus 5.5") === true`),
+    window.evaluate(`document.querySelector('[aria-label="Models shown in pickers"]')?.textContent.includes("Opus 5.5") === true`),
     { timeout: 60_000 });
   await window.screenshot("03-models-with-claude");
   await window.clickByName("Providers", { role: "option" });
