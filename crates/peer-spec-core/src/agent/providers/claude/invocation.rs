@@ -27,6 +27,12 @@
 //! `--strict-mcp-config` with no `--mcp-config` starts no MCP server. Managed settings still apply;
 //! what they add shows in `system/init` and refuses the turn (`stream::verify_init`).
 //!
+//! **Model discovery** (SPEC-021 D7) starts the same program with the same environment and the
+//! same leading arguments, without what belongs to one turn (`--model`, `--effort`, `--add-dir`,
+//! `--append-system-prompt`, `--json-schema`, `--settings`, the session), with the read-only
+//! grant's tools ([`discovery_command`]). The program's model list depends on that environment
+//! (`DISABLE_TELEMETRY` switches it), so discovery lists what a turn can use.
+//!
 //! Never passed: `--bare` (it changes authentication), `--dangerously-skip-permissions`,
 //! `--no-session-persistence` (resuming depends on Claude Code's own session),
 //! `--fallback-model`. No authentication or configuration-location variable is set or removed
@@ -157,19 +163,8 @@ impl Invocation<'_> {
     /// directory, the temporary-file variables and stdio.
     pub(in crate::agent) fn command(&self) -> Command {
         let tools = self.grant.tools().join(",");
-        let mut command = Command::new(self.executable);
+        let mut command = headless(self.executable);
         command.args([
-            "-p",
-            "--input-format",
-            "stream-json",
-            "--output-format",
-            "stream-json",
-            "--verbose",
-            "--include-partial-messages",
-            "--permission-mode",
-            PERMISSION_MODE,
-            "--restricted",
-            "--strict-mcp-config",
             "--model",
             self.model,
             "--effort",
@@ -228,6 +223,37 @@ impl Invocation<'_> {
         }
         settings
     }
+}
+
+/// The command of a model discovery: see the module documentation. The caller's process owner adds
+/// the working directory, the temporary-file variables and stdio.
+pub(in crate::agent) fn discovery_command(executable: &Path) -> Command {
+    let mut command = headless(executable);
+    command
+        .arg("--tools")
+        .arg(Grant::ReadOnly.tools().join(","));
+    opt_out(&mut command);
+    command
+}
+
+/// `executable` with the leading arguments every Claude Code process Peer Spec starts shares:
+/// headless stream-json on stdio, the explicit permission mode, `--restricted` and no MCP server.
+fn headless(executable: &Path) -> Command {
+    let mut command = Command::new(executable);
+    command.args([
+        "-p",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--include-partial-messages",
+        "--permission-mode",
+        PERMISSION_MODE,
+        "--restricted",
+        "--strict-mcp-config",
+    ]);
+    command
 }
 
 /// Adds Claude Code's documented telemetry and error-reporting opt-outs (REQ-068.1, E6). Nothing

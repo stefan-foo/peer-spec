@@ -19,9 +19,9 @@
 //! `capture::FrozenInput::apply_worker_selection`.
 //!
 //! The resolved model and effort are validated against the models its provider advertises when
-//! they are known without starting a process (for Codex, the cached discovery result for the
-//! same executable and configuration); otherwise the turn's own session opening validates them
-//! before any thread starts. A resolved effort the advertised model does not offer is replaced by
+//! they are known without starting a process (the cached discovery result for the same program
+//! and configuration: Codex's `ProviderCache`, Claude Code's `ClaudeModelCache`); otherwise the
+//! turn validates them against a discovery it runs itself before any thread or session starts. A resolved effort the advertised model does not offer is replaced by
 //! the model's default first ([`offered_effort`], SPEC-021 REQ-137.2); a model that is not
 //! advertised is still refused. A model is a [`ModelRef`], so the same rules choose between models
 //! of different providers (D22).
@@ -108,9 +108,10 @@ impl PreparedChoice {
                         .enabled
                         .then(|| core.provider_cache().advertised_models(&configuration, cwd))
                         .flatten(),
-                    ProviderKind::ClaudeCode => {
-                        settings.claude.enabled.then(claude::models::models)
-                    }
+                    ProviderKind::ClaudeCode => core
+                        .claude_models()
+                        .known(&settings.claude)
+                        .map(|known| known.models()),
                     #[cfg(test)]
                     ProviderKind::Fake => Some(super::providers::fake::models()),
                 };
@@ -151,20 +152,14 @@ impl PreparedChoice {
                 &crate::agent::InstallState::Disabled,
             ));
         }
-        if let Some((_, models)) = self
+        match self
             .advertised
             .iter()
             .find(|(provider, _)| *provider == configuration.model.provider)
         {
-            configuration.reasoning_effort =
-                offered_effort(&configuration.model, configuration.reasoning_effort, models);
-            validate_selection(
-                &configuration.model,
-                &configuration.reasoning_effort,
-                models,
-            )?;
+            Some((_, models)) => with_offered_effort(configuration, models),
+            None => Ok(configuration),
         }
-        Ok(configuration)
     }
 }
 
@@ -214,6 +209,24 @@ pub(super) fn offered_effort(
         }
         _ => reasoning_effort,
     }
+}
+
+/// `configuration` with the level its model offers ([`offered_effort`]), after refusing a model
+/// that `models` does not advertise ([`validate_selection`]). Admission applies it with a cached
+/// discovery; each provider's session start applies it again with its own discovery, so a level
+/// the model no longer offers runs at the model's default also without a cache (SCN-405).
+pub(super) fn with_offered_effort(
+    mut configuration: AgentConfiguration,
+    models: &[AgentModel],
+) -> Result<AgentConfiguration, WorkbenchError> {
+    configuration.reasoning_effort =
+        offered_effort(&configuration.model, configuration.reasoning_effort, models);
+    validate_selection(
+        &configuration.model,
+        &configuration.reasoning_effort,
+        models,
+    )?;
+    Ok(configuration)
 }
 
 /// Refuses `model` when its provider no longer advertises it in `models`, or `reasoning_effort`
@@ -295,6 +308,29 @@ mod tests {
             .resolve(Some(&saved("three-levels", "high")), None)
             .unwrap();
         assert_eq!(kept.reasoning_effort, "high");
+    }
+
+    /// SPEC-021 SCN-405 without a cached discovery at admission: a session start (Codex's
+    /// opening, a Claude Code turn) validates against its own discovery with the same rule, so a
+    /// saved level the model no longer offers runs at the model's default instead of refusing the
+    /// turn; an offered level is kept.
+    #[test]
+    fn a_session_start_runs_a_level_the_model_no_longer_offers_at_its_default() {
+        let models = [model("three-levels", &["low", "medium", "high"], "medium")];
+        let mut configuration = prepared().defaults.unwrap();
+        configuration.reasoning_effort = "xhigh".into();
+        let opened = with_offered_effort(configuration.clone(), &models).unwrap();
+        assert_eq!(opened.reasoning_effort, "medium");
+        assert_eq!(opened.model, ModelRef::codex("three-levels"));
+        configuration.reasoning_effort = "high".into();
+        assert_eq!(
+            with_offered_effort(configuration.clone(), &models)
+                .unwrap()
+                .reasoning_effort,
+            "high"
+        );
+        configuration.model = ModelRef::codex("retired");
+        assert!(with_offered_effort(configuration, &models).is_err());
     }
 
     /// A model its provider no longer advertises is still refused, whatever its level.

@@ -65,6 +65,7 @@ const codex: ProviderStatus = {
   sign_in: { SignedIn: { method: { Subscription: { plan: null } }, account: null } },
   sign_in_support: { in_app: false, command: null },
   protection: { Sandboxed: { check: "OnRequest" } },
+  model_source: "Program",
 };
 
 const claude: ProviderStatus = {
@@ -76,6 +77,7 @@ const claude: ProviderStatus = {
   sign_in: { SignedIn: { method: { Subscription: { plan: null } }, account: null } },
   sign_in_support: { in_app: false, command: "claude auth login" },
   protection: "Unconfined",
+  model_source: "Program",
 };
 
 function setup(...providers: ProviderStatus[]): AgentSetup {

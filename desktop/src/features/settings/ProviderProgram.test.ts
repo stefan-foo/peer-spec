@@ -18,6 +18,7 @@ const missing: ProviderStatus = {
   sign_in: { Unknown: { reason: "not read" } },
   sign_in_support: { in_app: false, command: "claude auth login" },
   protection: "Unconfined",
+  model_source: "Program",
 };
 
 function program(overrides: Partial<ProviderProgramProps>) {

@@ -17,6 +17,7 @@ const signedOut: ProviderStatus = {
   sign_in: "NotSignedIn",
   sign_in_support: { in_app: true, command: null },
   protection: { Sandboxed: { check: "OnRequest" } },
+  model_source: "Program",
 };
 
 function actions(overrides: Partial<SignInActions> = {}): SignInActions {
