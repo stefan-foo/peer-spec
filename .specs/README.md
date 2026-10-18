@@ -26,6 +26,32 @@ What is waiting on you, in a suggested order. Each line names the decision, not 
 | 9 | [SPEC-013](SPEC-013-desktop-updater/requirements.md) Updater | Hosting decision (also gates the SPEC-022 catalog). |
 | 10 | [SPEC-011](SPEC-011-macos-interface-alignment/requirements.md) macOS alignment | Re-scope for Tauri or drop. |
 
+## Open questions
+
+Every question still waiting on you (2026-10-18), with the proposed answer. The specification named first holds the
+full text; answering here is enough, the answers are then recorded there.
+
+| Where | Question | Proposed answer |
+|---|---|---|
+| [SPEC-021](SPEC-021-provider-settings/requirements.md) Q3 | Does Claude Code's `initialize` list models and levels without a model call or cost? | Settled by the T5 probe during implementation; not a decision for you. |
+| [SPEC-020](SPEC-020-agent-conversation-model/requirements.md) Q1 | Approve D7: every agent run works on a private copy, finished changes merge with the current version (different places apply as one change, overlaps show a conflict card), and the Agent mode setting is retired or reduced? | Approve. |
+| [SPEC-017](SPEC-017-code-review/proposal.md) Q1 | GitLab plugin uses `glab` for login and network access? | Yes. |
+| SPEC-017 Q2 | Pending comments stored as GitLab draft notes, with *Comment now* for single comments? | Yes. |
+| SPEC-017 Q3 | Merge requests list shows only MRs that change specification files by default, with a switch for all? | Yes. |
+| SPEC-017 Q4 | Comment on an unchanged paragraph: post it on the file with the lines quoted, or block it? | Post on the file, with a warning in the composer. |
+| SPEC-017 Q5 | Own MR: GitLab threads in the same Discussions panel with a source switch? | Same panel. |
+| SPEC-017 Q6 | MR data kept as a refreshable cache, no new tables beyond settings and links? | Yes. |
+| SPEC-017 Q7 | Minimum self-managed GitLab version (draft notes availability)? | Which version does your company instance run? |
+| SPEC-017 Q8 | Navigator wording *Pull requests* (*Merge requests* when only GitLab is installed)? | Yes. |
+| SPEC-017 Q9 | Only signed plugin packages, or any package after showing its checksum? | Answered by SPEC-022 D3: signed catalog plus install from file after a "not verified" confirmation. |
+| [SPEC-024](SPEC-024-design-canvas/proposal.md) Q5 | Where does the design canvas sit in the order of work? | After SPEC-021; independent of SPEC-022 unless its tools become an extension. |
+| SPEC-024 (new) | Offer "Save as standalone HTML" that inlines the allowed CDN assets, as Claude Design does? | Yes, in increment 1. |
+| [SPEC-019](SPEC-019-guest-change-cards/requirements.md) | Re-specify guest change cards on SPEC-020's card format, or drop them? | Re-specify after SPEC-020 T6. |
+| [SPEC-013](SPEC-013-desktop-updater/requirements.md) Q1 | Hosting for updates (and the SPEC-022 catalog): GitHub Releases, another static host or a private origin? | Decide with the first public release. |
+| SPEC-013 Q2 | Who generates and holds the updater signing key, and where? | You, outside the repository (hardware token or password manager); decide with Q1. |
+| SPEC-013 Q3 | Once updates exist, does the 14-day rule for high and critical Chromium fixes apply again? | Yes. |
+| [SPEC-011](SPEC-011-macos-interface-alignment/requirements.md) | Re-scope macOS interface alignment for the Tauri app, or drop it? | Drop; fold any still-wanted items into the Tauri app's own specifications. |
+
 ## In progress
 
 | ID | Specification | Done | Left |
