@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { copyFileSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { targetDirectory } from "../app.mjs";
 import { StepFailure } from "../window.mjs";
 
 /** Calls a host command in the window, as the interface does. */
@@ -116,7 +117,7 @@ const FIXTURE_MODELS = [{ id: "fixture", displayName: "Fixture", efforts: ["high
  * differently scripted provider that no running process of the first one can be mistaken for.
  */
 export async function installFakeProvider(app, finalText, { models = FIXTURE_MODELS, workSteps = false, releaseFile = null, usage = null, workspaceSteps = [], fileName = "provider" } = {}) {
-  const fake = process.env.PEER_SPEC_E2E_FAKE_CODEX ?? join(process.env.LOCALAPPDATA, "peerspec-target", "debug", "fake-codex.exe");
+  const fake = process.env.PEER_SPEC_E2E_FAKE_CODEX ?? join(targetDirectory(), "debug", "fake-codex.exe");
   if (!existsSync(fake)) throw new Error("Build the repository's fake-codex binary first or set PEER_SPEC_E2E_FAKE_CODEX; this scenario never uses a real provider.");
   const executable = join(app.runDirectory, `${fileName}.exe`);
   copyFileSync(fake, executable);
@@ -135,7 +136,7 @@ export async function installFakeProvider(app, finalText, { models = FIXTURE_MOD
  * turn) and saves it as the app's Claude Code, `enabled` or off. Returns the executable's path.
  */
 export async function installFakeClaude(app, script, { enabled = true } = {}) {
-  const fake = join(process.env.LOCALAPPDATA, "peerspec-target", "debug", "fake-claude.exe");
+  const fake = join(targetDirectory(), "debug", "fake-claude.exe");
   if (!existsSync(fake)) throw new StepFailure("Build the repository's fake-claude binary first.");
   const executable = join(app.runDirectory, "claude.exe");
   copyFileSync(fake, executable);

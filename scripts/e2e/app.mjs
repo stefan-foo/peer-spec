@@ -21,12 +21,17 @@ const QUIT_TIMEOUT_MS = 20_000;
 /** How long the app may take to exit after its windows are asked to close, before it is killed. */
 const CLOSE_TIMEOUT_MS = 5_000;
 
-/** The debug executable: `PEER_SPEC_E2E_APP`, or the shared Cargo target's debug build. */
+/** The Cargo target the debug builds are in: `PEER_SPEC_TARGET_DIR` (a parallel worktree's own), else the shared one. */
+export function targetDirectory() {
+  return process.env.PEER_SPEC_TARGET_DIR ?? join(process.env.LOCALAPPDATA, "peerspec-target");
+}
+
+/** The debug executable: `PEER_SPEC_E2E_APP`, or the Cargo target's debug build. */
 function appExecutable() {
   const configured = process.env.PEER_SPEC_E2E_APP;
   if (configured) return configured;
   if (!process.env.LOCALAPPDATA) throw new StepFailure("LOCALAPPDATA is not set; the harness runs on Windows.");
-  return join(process.env.LOCALAPPDATA, "peerspec-target", "debug", "peer-spec-desktop.exe");
+  return join(targetDirectory(), "debug", "peer-spec-desktop.exe");
 }
 
 /** A TCP port that is free on 127.0.0.1 right now. */
