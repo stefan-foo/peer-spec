@@ -1,7 +1,7 @@
 //! Core-owned picker filtering, per-model toggle eligibility and default repair.
 //! Provider discovery supplies the supported choices; preferences never start a provider.
 use super::{InlineChatDefaults, MAX_SHOWN_CHOICES, ModelDefault};
-use crate::agent::{AgentModel, ModelRef};
+use crate::agent::{AgentModel, ModelRef, ProviderKind};
 use crate::{SettingsArea, Workbench, WorkbenchError};
 use serde::{Deserialize, Serialize};
 
@@ -50,12 +50,27 @@ pub struct ModelVisibilityRow {
     pub reasoning: Vec<ReasoningVisibilityToggle>,
 }
 
+/// One provider's models in the Models table (SPEC-021 D4): how many the pickers show, how many it
+/// lists, and whether hiding all of them is allowed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct ProviderModelGroup {
+    pub provider: ProviderKind,
+    pub shown: u32,
+    pub total: u32,
+    /// Hiding every model of the provider keeps another provider's model shown (or none of its
+    /// models is shown); otherwise the core refuses it, as it refuses hiding the last model.
+    pub can_hide_all: bool,
+}
+
 /// A consistent presentation snapshot: filtered picker models and Advanced's toggle rows.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ModelPickerState {
     pub models: Vec<AgentModel>,
     pub rows: Vec<ModelVisibilityRow>,
+    /// The rows' providers, in the order their models are listed.
+    pub groups: Vec<ProviderModelGroup>,
     /// No shown model is reported. Hidden choices stay hidden until the person shows one.
     pub unavailable: bool,
 }
@@ -191,6 +206,39 @@ impl ModelVisibility {
         Ok(())
     }
 
+    /// Shows or hides every model of `targets`. Saved models the latest discovery (`models`) does
+    /// not list stay in the list; exactly the discovered models shown is saved as the absent list,
+    /// the form that also offers models discovered later.
+    fn set_models_shown(&mut self, targets: &[ModelRef], shown: bool, models: &[AgentModel]) {
+        let mut refs = self.shown_models.clone().unwrap_or_else(|| {
+            models
+                .iter()
+                .map(|model| ModelRef {
+                    provider: model.provider,
+                    model_id: model.id.clone(),
+                })
+                .collect()
+        });
+        if shown {
+            for target in targets {
+                if !refs.contains(target) {
+                    refs.push(target.clone());
+                }
+            }
+        } else {
+            refs.retain(|entry| !targets.contains(entry));
+        }
+        self.shown_models = if refs.len() == models.len()
+            && models
+                .iter()
+                .all(|model| refs.iter().any(|entry| model.is(entry)))
+        {
+            None
+        } else {
+            Some(refs)
+        };
+    }
+
     fn picker_state(&self, models: &[AgentModel]) -> ModelPickerState {
         let narrowed: Vec<_> = models
             .iter()
@@ -228,9 +276,24 @@ impl ModelVisibility {
                 }
             })
             .collect();
+        let mut groups: Vec<ProviderModelGroup> = Vec::new();
+        for model in models {
+            if groups.iter().all(|group| group.provider != model.provider) {
+                let own = || models.iter().filter(|each| each.provider == model.provider);
+                let shown = own().filter(|each| self.shown(each)).count();
+                groups.push(ProviderModelGroup {
+                    provider: model.provider,
+                    shown: u32::try_from(shown).unwrap_or(u32::MAX),
+                    total: u32::try_from(own().count()).unwrap_or(u32::MAX),
+                    can_hide_all: shown == 0
+                        || narrowed.iter().any(|each| each.provider != model.provider),
+                });
+            }
+        }
         ModelPickerState {
             models: narrowed,
             rows,
+            groups,
             unavailable,
         }
     }
@@ -348,34 +411,50 @@ impl Workbench {
                 });
             }
         } else {
-            // Unavailable saved models still belong to the person's list. A table edit changes
-            // only its target, rather than replacing that list with the current discovery.
-            let mut refs = visibility.shown_models.clone().unwrap_or_else(|| {
-                models
-                    .iter()
-                    .map(|model| ModelRef {
-                        provider: model.provider,
-                        model_id: model.id.clone(),
-                    })
-                    .collect()
-            });
-            if shown {
-                if !refs.contains(&model) {
-                    refs.push(model);
-                }
-            } else {
-                refs.retain(|entry| *entry != model);
-            }
-            visibility.shown_models = if refs.len() == models.len()
-                && models
-                    .iter()
-                    .all(|model| refs.iter().any(|entry| model.is(entry)))
-            {
-                None
-            } else {
-                Some(refs)
-            };
+            // A table edit changes only its target, rather than replacing the person's list with
+            // the current discovery.
+            visibility.set_models_shown(&[model], shown, &models);
         }
+        save_visibility(&writer, &visibility, &models)
+    }
+
+    /// Shows or hides every listed model of `provider` in one write (the Models table's group
+    /// toggle), with the invariants and default repair of [`Self::toggle_model_visibility`].
+    /// `InvalidInput` when the provider lists no models, or when hiding them would leave no model
+    /// shown ([`ProviderModelGroup::can_hide_all`]).
+    pub fn set_provider_models_shown(
+        &self,
+        provider: ProviderKind,
+        shown: bool,
+    ) -> Result<(), WorkbenchError> {
+        let models = self.discovered_models();
+        let writer = self.writer()?;
+        let mut visibility = read_visibility(&writer, &models)?;
+        let group = visibility
+            .picker_state(&models)
+            .groups
+            .into_iter()
+            .find(|group| group.provider == provider)
+            .ok_or_else(|| {
+                WorkbenchError::InvalidInput(format!(
+                    "{} lists no models to show or hide.",
+                    provider.display_name()
+                ))
+            })?;
+        if !shown && !group.can_hide_all {
+            return Err(WorkbenchError::InvalidInput(
+                "Keep at least one model shown.".into(),
+            ));
+        }
+        let targets: Vec<ModelRef> = models
+            .iter()
+            .filter(|model| model.provider == provider)
+            .map(|model| ModelRef {
+                provider,
+                model_id: model.id.clone(),
+            })
+            .collect();
+        visibility.set_models_shown(&targets, shown, &models);
         save_visibility(&writer, &visibility, &models)
     }
 

@@ -10,8 +10,7 @@ import { ModelVisibilitySettings } from "./ModelVisibilitySettings";
 vi.mock("../../app/useSettingsChanged", () => ({ useSettingsRevision: () => 0 }));
 vi.mock("../../ipc/agentSettings", () => ({
   toggleModelVisibility: vi.fn().mockResolvedValue(null),
-  modelVisibility: vi.fn(),
-  saveModelVisibility: vi.fn(),
+  setProviderModelsShown: vi.fn(),
 }));
 
 const noProviders = { providers: [] as ProviderStatus[], onOpenProvider: vi.fn() };
@@ -19,6 +18,7 @@ const noProviders = { providers: [] as ProviderStatus[], onOpenProvider: vi.fn()
 const picker: ModelPickerState = {
   models: [],
   unavailable: false,
+  groups: [{ provider: "codex", shown: 1, total: 2, can_hide_all: false }],
   rows: [
     {
       model: {
