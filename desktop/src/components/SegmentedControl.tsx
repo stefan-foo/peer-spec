@@ -22,6 +22,12 @@ export interface SegmentedControlProps<V extends string> {
   value: V | null;
   onChange: (value: V) => void;
   disabled?: boolean;
+  /**
+   * The group shows its selected segment but offers nothing to choose (a lone alternative). It
+   * stays a radio group with its checked radio, focusable and not announced as unavailable;
+   * clicks and arrow keys change nothing.
+   */
+  readOnly?: boolean;
   /** Regular or small (24 px); small uses denser type and padding. */
   size?: Exclude<ControlSize, "mini">;
 }
@@ -29,7 +35,7 @@ export interface SegmentedControlProps<V extends string> {
 /**
  * Mutually exclusive choices in one rounded track. It is a radio group: the selected segment is the
  * one tab stop, the arrow keys move and select, Home and End jump to the ends, and disabled
- * segments are skipped.
+ * segments are skipped. A read-only group keeps the selection and ignores every choice.
  */
 export function SegmentedControl<V extends string>({
   label,
@@ -37,6 +43,7 @@ export function SegmentedControl<V extends string>({
   value,
   onChange,
   disabled = false,
+  readOnly = false,
   size = "regular",
 }: SegmentedControlProps<V>): ReactElement {
   const groupRef = useRef<HTMLDivElement>(null);
@@ -45,7 +52,7 @@ export function SegmentedControl<V extends string>({
   const tabStop = enabled.some((segment) => segment.value === value) ? value : enabled[0]?.value;
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
-    if (disabled) return;
+    if (disabled || readOnly) return;
     const current = enabled.findIndex((segment) => segment.value === value);
     const next = nextIndexForKey(event.key, current, enabled.length, { axes: "both", wrap: true });
     const target = next === undefined ? undefined : enabled[next];
@@ -64,6 +71,7 @@ export function SegmentedControl<V extends string>({
       data-size={size}
       role="radiogroup"
       aria-disabled={disabled || undefined}
+      aria-readonly={readOnly || undefined}
       aria-label={label}
       onKeyDown={handleKeyDown}
     >
@@ -81,7 +89,7 @@ export function SegmentedControl<V extends string>({
             className="ps-segment"
             data-selected={selected}
             onClick={() => {
-              onChange(segment.value);
+              if (!readOnly) onChange(segment.value);
             }}
           >
             {segment.label}

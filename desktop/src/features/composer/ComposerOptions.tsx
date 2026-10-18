@@ -15,8 +15,8 @@ import { useComposerSnapshot } from "./ComposerSessions";
  * are not offered; the models of two or more providers sit under a heading each), then under
  * "Reasoning" the chosen model's levels as an inline segmented control, then Refresh models and
  * Refine prompt; it carries no footnote. The menu keeps its width and height while the choice
- * changes: Reasoning is there for every model (a lone level is shown selected and quiet) and an
- * invisible copy of the widest level set reserves its room (SPEC-021 D5). Choosing saves the
+ * changes: Reasoning is there for every model (a lone level is shown selected and quiet) and
+ * invisible copies of every level set reserve the room of the largest (SPEC-021 D5). Choosing saves the
  * discussion's own selection and leaves the Settings defaults alone. The launch discovers the
  * models (SPEC-014 D12); until a discovery settled with models the menu offers to load them.
  * Discovery never happens because a composer rendered. A composer without agent controls (a
@@ -148,13 +148,14 @@ export function ComposerOptions({
           kind: "control",
           label: "Reasoning",
           content: (
-            <div className="ps-menu-reserve" data-single={levels.length === 1 || undefined}>
+            <div className="ps-menu-reserve">
               <SegmentedControl
                 label="Reasoning"
                 segments={levels.map((level) => ({ value: level, label: reasoningLabel(level) }))}
                 value={effort}
+                disabled={modelsBusy}
                 // A lone level is shown selected, not offered as a choice.
-                disabled={modelsBusy || levels.length === 1}
+                readOnly={levels.length === 1}
                 onChange={(level) => {
                   choose(selected, level);
                   // Restore focus after the segmented control finishes its arrow-key handling.
@@ -162,14 +163,7 @@ export function ComposerOptions({
                   close();
                 }}
               />
-              {/* Reserves the width and height of the widest level set, whichever model is selected. */}
-              <div className="ps-segmented" aria-hidden="true">
-                {widestLevelSet(available).map((level) => (
-                  <span key={level} className="ps-segment">
-                    {reasoningLabel(level)}
-                  </span>
-                ))}
-              </div>
+              <LevelSetReservations models={available} />
             </div>
           ),
         },
@@ -251,13 +245,24 @@ export function ComposerOptions({
   );
 }
 
-/** The level set that takes the most room on one row among `models`, which the menu reserves. */
-function widestLevelSet(models: readonly AgentModel[]): readonly string[] {
-  const room = (levels: readonly string[]) =>
-    levels.reduce((total, level) => total + reasoningLabel(level).length + 2, 0);
-  let widest: readonly string[] = [];
-  for (const model of models) {
-    if (room(model.reasoning_efforts) > room(widest)) widest = model.reasoning_efforts;
-  }
-  return widest;
+/**
+ * Invisible copies of every distinct level set among `models`, sharing the grid cell of the real
+ * control so the menu keeps the width and height of the largest set whichever model is selected
+ * (the browser lays each copy out with the menu's own wrapping).
+ */
+function LevelSetReservations({ models }: { models: readonly AgentModel[] }): ReactElement {
+  const sets = new Map(models.map((model) => [model.reasoning_efforts.join(","), model.reasoning_efforts]));
+  return (
+    <>
+      {[...sets].map(([key, levels]) => (
+        <div key={key} className="ps-segmented" aria-hidden="true">
+          {levels.map((level) => (
+            <span key={level} className="ps-segment">
+              {reasoningLabel(level)}
+            </span>
+          ))}
+        </div>
+      ))}
+    </>
+  );
 }

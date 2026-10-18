@@ -3,11 +3,8 @@
 // levels (at a 420 px and a 1400 px wide window), the one-level model shows its level selected and
 // quiet, the menu names Codex and Claude Code over their models while both are shown, and hiding
 // every Claude Code model removes the headings. Needs fake-codex.exe and fake-claude.exe.
-import { copyFileSync, existsSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-
 import { StepFailure } from "../window.mjs";
-import { installFakeProvider, invoke } from "./fake-provider.mjs";
+import { installFakeClaude, installFakeProvider, invoke } from "./fake-provider.mjs";
 import { addFixtureProject } from "./fixture-project.mjs";
 
 export const name = "model-menu-frame";
@@ -30,12 +27,6 @@ const CODEX_MODELS = [
   { id: "mono", displayName: "Mono", efforts: ["medium"], defaultEffort: "medium" },
 ];
 const CLAUDE_MODEL_IDS = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"];
-
-async function setViewport(window, width) {
-  await window.send("Emulation.setDeviceMetricsOverride", { width, height: 800, deviceScaleFactor: 1, mobile: false });
-  // The layout settles on the new width before anything is measured.
-  await window.evaluate("new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
-}
 
 async function openMenu(window) {
   await window.waitForSelector(CHIP, { timeout: 60_000 });
@@ -63,6 +54,7 @@ const measure = (window) =>
       segments: [...menu.querySelectorAll('.ps-menu-control [role=radio]')].map((segment) => ({
         text: segment.textContent, checked: segment.getAttribute('aria-checked') === 'true', disabled: segment.disabled,
       })),
+      readOnly: menu.querySelector('.ps-menu-control [role=radiogroup]')?.getAttribute('aria-readonly') === 'true',
     };
   })()`);
 
@@ -93,8 +85,8 @@ async function measureStates(window, label, headings) {
     if (box.overflows) throw new StepFailure(`${label}, ${state.model}: the menu is wider than its box (clipped content).`);
     if (state.levels === 1) {
       const [only] = box.segments;
-      if (box.segments.length !== 1 || !only.checked || !only.disabled) {
-        throw new StepFailure(`${label}: the one-level model should show a single selected, non-interactive segment: ${JSON.stringify(box.segments)}.`);
+      if (box.segments.length !== 1 || !only.checked || only.disabled || !box.readOnly) {
+        throw new StepFailure(`${label}: the one-level model should show a single selected segment in a read-only group, not a disabled one: ${JSON.stringify(box.segments)}.`);
       }
     }
     // The edge follows the chip (align end) unless the window margin holds the menu back.
@@ -115,20 +107,10 @@ async function measureStates(window, label, headings) {
 
 const theme = (window) => window.evaluate("document.documentElement.dataset.theme ?? 'light'");
 
-async function setTheme(window, appearance) {
-  await window.press(",", { ctrl: true });
-  await window.waitForSelector(".settings-view");
-  await window.clickByName("General", { role: "option" });
-  await window.clickByName(appearance, { role: "radio" });
-  await window.waitUntil(`the window theme to be ${appearance}`, async () => (await theme(window)) === appearance.toLowerCase());
-  await window.press("Escape");
-  await window.waitUntil("Settings to close", () => window.evaluate(`document.querySelector(".settings-view") === null`));
-}
-
 /** The menu with the one- and the five-level model selected, in light and in dark, ending in light. */
 async function themedShots(window) {
   for (const appearance of ["Light", "Dark"]) {
-    if ((await theme(window)) !== appearance.toLowerCase()) await setTheme(window, appearance);
+    if ((await theme(window)) !== appearance.toLowerCase()) await window.setAppearance(appearance);
     await openMenu(window);
     for (const state of [STATES[1], STATES[2]]) {
       await choose(window, state);
@@ -136,18 +118,13 @@ async function themedShots(window) {
     }
     await closeMenu(window);
   }
-  await setTheme(window, "Light");
+  await window.setAppearance("Light");
 }
 
 export async function run(app) {
   await addFixtureProject(app);
-  const fakeClaude = join(process.env.LOCALAPPDATA, "peerspec-target", "debug", "fake-claude.exe");
-  if (!existsSync(fakeClaude)) throw new StepFailure("Build the repository's fake-claude binary first.");
   await installFakeProvider(app, "{}", { models: CODEX_MODELS });
-  const claude = join(app.runDirectory, "claude.exe");
-  copyFileSync(fakeClaude, claude);
-  writeFileSync(join(app.runDirectory, "claude.json"), JSON.stringify({ wait_for_interrupt: true }));
-  await invoke(app.window, "save_provider_program", { provider: "claude", program: { enabled: true, executable_path: claude } });
+  await installFakeClaude(app, { wait_for_interrupt: true });
 
   // The launch discovers the models of both providers.
   await app.restart();
@@ -155,11 +132,11 @@ export async function run(app) {
 
   // SCN-404 and SCN-406 (headings shown): Codex and Claude Code models share the menu.
   const both = ["Codex", "Claude Code"];
-  await setViewport(app.window, 1400);
+  await app.window.emulateViewport(1400);
   await measureStates(app.window, "wide", both);
-  await setViewport(app.window, 420);
+  await app.window.emulateViewport(420);
   await measureStates(app.window, "narrow", both);
-  await setViewport(app.window, 1400);
+  await app.window.emulateViewport(1400);
   await themedShots(app.window);
 
   // SCN-406 (headings gone): every Claude Code model hidden, as Settings > Models does.
@@ -168,7 +145,7 @@ export async function run(app) {
   }
   await app.restart();
   await app.window.waitForSelector("main.home", { timeout: 20_000 });
-  await setViewport(app.window, 1400);
+  await app.window.emulateViewport(1400);
   await openMenu(app.window);
   const plain = await measure(app.window);
   if (plain.headings.length > 0) throw new StepFailure(`Provider headings remain with only Codex models shown: ${JSON.stringify(plain.headings)}.`);
