@@ -319,7 +319,6 @@ export type AgentRunStatus = "Preparing" | "Running" | "WaitingForAnswers" | "Co
 
 /**  Explicit setup result; absence or verification failure never starts a turn. */
 export type AgentSetup = {
-	executable_path: string,
 	available: boolean,
 	diagnostic: string | null,
 	models: AgentModel[],

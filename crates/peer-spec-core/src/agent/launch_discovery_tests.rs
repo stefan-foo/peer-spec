@@ -68,7 +68,7 @@ fn windows_adopt_the_launch_discovery_without_starting_another() {
     assert!(adopted.diagnostic.is_some());
     // A window opened later reads the same result.
     let later = block_on(app.latest_agent_setup()).unwrap();
-    assert_eq!(later.executable_path, adopted.executable_path);
+    assert_eq!(later.diagnostic, adopted.diagnostic);
 }
 
 /// Refresh models records its result for windows opened later, also without a launch discovery;
@@ -87,9 +87,9 @@ fn a_refresh_is_the_latest_setup_and_a_dropped_launch_settles() {
 }
 
 /// SPEC-021: every change of the latest setup is announced, so every window adopts it; a provider
-/// read without a settled setup records one with that provider's facts.
+/// read without a settled setup discovers every provider rather than recording that one alone.
 #[test]
-fn setup_changes_are_announced_and_a_provider_read_records_a_setup() {
+fn setup_changes_are_announced_and_a_provider_read_without_a_setup_discovers_all() {
     let fixture = ProposalFixture::new();
     let app = fixture.app();
     configure(&app);
@@ -106,13 +106,46 @@ fn setup_changes_are_announced_and_a_provider_read_records_a_setup() {
         .check_provider(ProviderKind::Codex, &crate::Cancellation::new())
         .unwrap();
     let latest = block_on(app.latest_agent_setup()).expect("the check is recorded");
-    assert_eq!(latest.providers, vec![codex]);
+    assert_eq!(latest.providers.len(), ProviderKind::all().len());
+    assert!(latest.providers.contains(&codex));
     assert!(!latest.available, "the configured Codex does not exist");
     assert!(announced(before));
 
     let before = app.latest_change_sequence();
     app.discover_agent().unwrap();
     assert!(announced(before));
+}
+
+/// SPEC-021: a provider read while the launch discovery runs is not lost: it applies to the
+/// launch's setup when that settles, which may have read the provider before the change.
+#[test]
+fn a_provider_change_during_the_launch_discovery_applies_to_its_setup() {
+    let discovery = LatestDiscovery::default();
+    let changes = crate::change_feed::ChangeFeed::new();
+    discovery.begin().expect("the launch starts");
+    assert!(discovery.update(
+        |setup| setup.diagnostic = Some("checked again".into()),
+        &changes
+    ));
+    discovery.record(
+        &AgentSetup {
+            available: true,
+            diagnostic: None,
+            models: Vec::new(),
+            configuration: None,
+            providers: Vec::new(),
+        },
+        &changes,
+    );
+    match &recover_lock(&discovery.slot).state {
+        State::Settled(Some(setup)) => {
+            assert_eq!(setup.diagnostic.as_deref(), Some("checked again"));
+        }
+        _ => panic!("the launch settled with its setup"),
+    }
+    // Without a settled setup nothing is recorded; the caller discovers every provider.
+    let empty = LatestDiscovery::default();
+    assert!(!empty.update(|setup| setup.available = true, &changes));
 }
 
 #[test]

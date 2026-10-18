@@ -62,7 +62,6 @@ fn a_turned_off_codex_starts_nothing_and_offers_no_models() {
     assert!(!codex.enabled);
     assert!(!setup.available);
     assert_eq!(setup.diagnostic, None);
-    assert_eq!(setup.executable_path, "");
     assert!(
         !setup
             .models
@@ -820,6 +819,8 @@ fn codex_sign_out_reads_status_again_and_claude_code_is_refused() {
             {"method": "account/logout", "steps": [swap, {"respond": {}}]}]),
     );
     configure(&app, codex.executable.clone());
+    // A settled setup to update; without one the sign-out would also discover every provider.
+    app.record_test_models(Vec::new());
     let signed_out = app
         .sign_out_provider(ProviderKind::Codex, &Cancellation::new())
         .unwrap();
