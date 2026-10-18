@@ -61,6 +61,11 @@ export interface AgentModelsState {
   discover: () => void;
   /** Stops a running discovery. */
   cancelDiscovery: () => void;
+  /**
+   * Adopts the latest setup the core holds, which a per-provider check updates in place of that
+   * provider's facts (SPEC-021 REQ-134.3). Starts nothing; resolves once adopted.
+   */
+  adoptLatestSetup: () => Promise<void>;
   /** Adopts the selection Settings saved, so every composer judges the new defaults. */
   configurationSaved: (saved: AgentConfiguration | null) => void;
   /** Adopts the switches Settings saved; the others keep their value. */
@@ -212,6 +217,11 @@ export function AgentModelsProvider({ children }: { children: ReactNode }) {
     );
   }, [noteFailure, settled]);
 
+  const adoptLatestSetup = useCallback(async (): Promise<void> => {
+    const result = await latestAgentSetup();
+    if (result !== null) settled(result);
+  }, [settled]);
+
   const refreshPickable = useCallback(async (): Promise<void> => {
     try {
       setPickable(await modelPickerState());
@@ -254,6 +264,7 @@ export function AgentModelsProvider({ children }: { children: ReactNode }) {
       refusal,
       discover,
       cancelDiscovery,
+      adoptLatestSetup,
       configurationSaved,
       switchesSaved,
       noteFailure,
@@ -273,6 +284,7 @@ export function AgentModelsProvider({ children }: { children: ReactNode }) {
       refusal,
       discover,
       cancelDiscovery,
+      adoptLatestSetup,
       configurationSaved,
       switchesSaved,
       noteFailure,

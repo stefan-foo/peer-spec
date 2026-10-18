@@ -1,6 +1,6 @@
 import type { ClaudeCodeCommands } from "../../generated/bindings";
 
-/** The setting's label in Settings › Agent › Safety (SPEC-016 DD-08). */
+/** The setting's label in Settings › Providers › Claude Code (SPEC-016 DD-08, SPEC-021 D2). */
 export const claudeCommandsLabel = "Allow Claude Code to run commands";
 
 /**
