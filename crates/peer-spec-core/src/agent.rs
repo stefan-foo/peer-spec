@@ -42,6 +42,7 @@ mod work_steps;
 pub(crate) mod workspace;
 use crate::conversations::DiscussionOwner;
 use crate::execution::recover_lock;
+use crate::preferences::InlineChatDefaults;
 use crate::{Cancellation, SettingsArea, Workbench, WorkbenchError, WriterSection};
 pub use choice::{AgentChoice, AgentIntegrations};
 pub use composer::{ComposerSelection, ComposerState, EditingAction, SendUnavailableReason};
@@ -64,7 +65,7 @@ pub(crate) use ownership::RunLease;
 #[cfg(test)]
 pub(crate) use persistence::publish_run;
 pub(crate) use persistence::{load as load_run, recover};
-pub(crate) use persistence::{save_default_model, saved_default_model};
+pub(crate) use persistence::{repair_default_model, saved_default_model};
 pub(crate) use policy::CONTAINMENT_POLICY_VERSION;
 pub use policy::{
     ContainmentPolicyNotice, ContainmentProperty, ContainmentStatus, Enforcement, Integration,
@@ -126,15 +127,32 @@ impl CodexDiscovery {
             available: false,
             diagnostic: None,
             models: Vec::new(),
-            status: ProviderStatus {
-                provider: ProviderKind::Codex,
-                enabled: false,
-                executable_path: None,
-                version: None,
-                state: InstallState::Disabled,
-            },
+            status: ProviderStatus::disabled(ProviderKind::Codex),
         }
     }
+
+    /// Puts this Codex discovery into `setup` in place of the earlier one, keeping the other
+    /// providers' facts.
+    fn replace_in(&self, setup: &mut AgentSetup) {
+        setup.executable_path.clone_from(&self.executable_path);
+        setup.available = self.available;
+        setup.diagnostic.clone_from(&self.diagnostic);
+        replace_provider(setup, &self.status, &self.models);
+    }
+}
+
+/// Replaces `status`'s provider entry and models in `setup`, keeping the other providers' facts.
+/// Entries and models stay in provider order ([`ProviderKind::all`]), each provider's models in
+/// the order it listed them.
+fn replace_provider(setup: &mut AgentSetup, status: &ProviderStatus, models: &[AgentModel]) {
+    let provider = status.provider;
+    let order = |kind: ProviderKind| ProviderKind::all().iter().position(|each| *each == kind);
+    setup.providers.retain(|entry| entry.provider != provider);
+    setup.providers.push(status.clone());
+    setup.providers.sort_by_key(|entry| order(entry.provider));
+    setup.models.retain(|model| model.provider != provider);
+    setup.models.extend(models.iter().cloned());
+    setup.models.sort_by_key(|model| order(model.provider));
 }
 
 /// Provider turns that may run at once, across personal and specification-worker sessions.
@@ -437,21 +455,26 @@ impl Workbench {
         });
     }
 
-    /// Reads the saved provider switches (MCP servers, plugins, skills, debug diagnostics), which
-    /// exist whether or not a default model was saved. A store that never saved them reports
-    /// [`AgentSwitches::default`].
+    /// Reads the saved shared provider switches (`[provider]`: debug diagnostics), which exist
+    /// whether or not a default model was saved. A store without settings reports
+    /// [`AgentSwitches::default`]. Codex's integration switches are in [`Self::codex_settings`].
     pub fn agent_switches(&self) -> Result<AgentSwitches, WorkbenchError> {
         Ok(persistence::settings(&self.writer()?.store)?.switches)
     }
 
-    /// Saves the provider switches without a model: they need no default model and no discovery.
-    /// The saved model selection, when there is one, keeps its model and executable. New agent
-    /// contexts and provider spawns use the switches; running contexts keep theirs. Publishes
-    /// [`crate::ChangeKind::SettingsChanged`].
+    /// Saves the shared provider switches, keeping every other setting: they need no default
+    /// model and no discovery. Newly started provider processes use them; running ones keep
+    /// theirs. Publishes [`crate::ChangeKind::SettingsChanged`].
     pub fn save_agent_switches(&self, switches: AgentSwitches) -> Result<(), WorkbenchError> {
         let state = self.writer()?;
         persistence::save_switches(&state.store, switches)?;
         state.publish_settings_changed(SettingsArea::Agent)
+    }
+
+    /// The switches a provider spawn applies now (Codex's integrations and the shared switches),
+    /// for diagnostics. Reads the settings file only.
+    pub(crate) fn session_switches(&self) -> Result<SessionSwitches, WorkbenchError> {
+        Ok(persistence::settings(&self.writer()?.store)?.session_switches())
     }
 
     /// Explicit setup discovers supported models without starting a model turn.
@@ -466,24 +489,20 @@ impl Workbench {
     ///
     /// `available`, `diagnostic` and `executable_path` describe Codex discovery; `models` lists
     /// the models of every registered provider in one selector (D22, SCN-235); `providers`
-    /// reports every provider's installation. A provider that is turned off in Settings is not
-    /// started, discovered or checked: it reports `Disabled` and lists no models (SPEC-010 E14).
+    /// reports every provider's installation and sign-in (SPEC-021 REQ-139). A provider that is
+    /// turned off in Settings is not started, discovered or checked: it reports `Disabled` and
+    /// lists no models (SPEC-010 E14).
     pub fn discover_agent_with_cancellation(
         &self,
         cancellation: &Cancellation,
     ) -> Result<AgentSetup, WorkbenchError> {
         cancellation.check()?;
         let _temporary_files = self.temporary_files_lease()?;
-        let settings = persistence::settings_at(self.core.directory(), || self.core.reads())?;
-        let directory = self.core.directory().join("agent-setup");
-        std::fs::create_dir_all(&directory)?;
-        let directory = crate::platform::canonicalize(&directory)?;
-        let mut configuration = settings.configuration.clone();
-        let codex = if settings.codex.enabled {
-            self.discover_codex(&settings, &mut configuration, &directory, cancellation)?
-        } else {
-            CodexDiscovery::disabled()
-        };
+        let settings = persistence::settings_at(self.core.directory())?;
+        let directory = self.agent_setup_directory()?;
+        let configuration = settings.configuration()?;
+        let codex =
+            self.discover_codex(&settings, configuration.as_ref(), &directory, cancellation)?;
         let claude =
             providers::claude::executable::status(&settings.claude, &directory, cancellation)?;
         let mut models = codex.models;
@@ -500,25 +519,84 @@ impl Workbench {
         Ok(setup)
     }
 
-    /// Codex's part of a discovery: resolves its executable, asks it for its models, records the
-    /// result in the provider cache and reports its installation. Only called while Codex is
-    /// turned on.
+    /// Check again (SPEC-021 REQ-134.3): reads one provider's program, version, sign-in and
+    /// models again and returns its status. Starts only that provider's checks (Codex's
+    /// metadata app-server, Claude Code's `--version` and `auth status`), never a turn, and nothing
+    /// while it is turned off. The latest setup windows adopt gets the new facts in place of that
+    /// provider's earlier ones; the other providers' are kept. Cancellable through `cancellation`.
+    pub fn check_provider(
+        &self,
+        provider: ProviderKind,
+        cancellation: &Cancellation,
+    ) -> Result<ProviderStatus, WorkbenchError> {
+        cancellation.check()?;
+        let settings = persistence::settings_at(self.core.directory())?;
+        let directory = self.agent_setup_directory()?;
+        match provider {
+            ProviderKind::Codex => {
+                let _temporary_files = self.temporary_files_lease()?;
+                let configuration = settings.configuration()?;
+                let codex = self.discover_codex(
+                    &settings,
+                    configuration.as_ref(),
+                    &directory,
+                    cancellation,
+                )?;
+                self.agents.latest_discovery.update(|setup| {
+                    codex.replace_in(setup);
+                    setup.configuration.clone_from(&configuration);
+                });
+                Ok(codex.status)
+            }
+            ProviderKind::ClaudeCode => {
+                let status = providers::claude::executable::status(
+                    &settings.claude,
+                    &directory,
+                    cancellation,
+                )?;
+                let models: Vec<AgentModel> = providers::listed_models(&settings.claude)
+                    .into_iter()
+                    .filter(|model| model.provider == ProviderKind::ClaudeCode)
+                    .collect();
+                self.agents
+                    .latest_discovery
+                    .update(|setup| replace_provider(setup, &status, &models));
+                Ok(status)
+            }
+            #[cfg(test)]
+            ProviderKind::Fake => Err(WorkbenchError::InvalidInput(
+                "The test provider reports no status.".into(),
+            )),
+        }
+    }
+
+    /// The folder discovery and status checks run in, created when missing.
+    fn agent_setup_directory(&self) -> Result<std::path::PathBuf, WorkbenchError> {
+        let directory = self.core.directory().join("agent-setup");
+        std::fs::create_dir_all(&directory)?;
+        Ok(crate::platform::canonicalize(&directory)?)
+    }
+
+    /// Codex's part of a discovery: resolves its executable, asks it for its models and its
+    /// sign-in, records the models in the provider cache for `configuration` (the saved default)
+    /// and reports its installation. A turned-off Codex is not resolved or started. A Codex that
+    /// definitely reports no sign-in is `NotSignedIn`; an unread sign-in does not block it.
     fn discover_codex(
         &self,
         settings: &persistence::ProviderSettings,
-        configuration: &mut Option<AgentConfiguration>,
+        configuration: Option<&AgentConfiguration>,
         directory: &Path,
         cancellation: &Cancellation,
     ) -> Result<CodexDiscovery, WorkbenchError> {
-        let executable = persistence::codex_executable(&settings.codex)?;
-        if let Some(configuration) = configuration {
-            configuration.executable_path = executable.to_string_lossy().into_owned();
+        if !settings.codex.enabled {
+            return Ok(CodexDiscovery::disabled());
         }
-        let discovery = providers::codex::policy::discover(
+        let executable = persistence::codex_executable(&settings.codex)?;
+        let discovery = providers::codex::policy::discover_with_sign_in(
             &executable,
             directory,
             directory,
-            &settings.switches,
+            &settings.session_switches(),
             &cancellation.into(),
         );
         if cancellation.is_cancelled() {
@@ -526,7 +604,7 @@ impl Workbench {
         }
         let executable_path = executable.to_string_lossy().into_owned();
         Ok(match discovery {
-            Ok(result) => {
+            Ok((result, sign_in)) => {
                 if let Some(configuration) = configuration {
                     self.core.provider_cache().record_discovery(
                         configuration,
@@ -534,17 +612,22 @@ impl Workbench {
                         &result.models,
                     )?;
                 }
+                let state = match sign_in {
+                    SignInState::NotSignedIn => InstallState::NotSignedIn,
+                    _ => InstallState::Ready,
+                };
                 CodexDiscovery {
                     available: true,
                     diagnostic: None,
                     models: result.models,
-                    status: ProviderStatus {
-                        provider: ProviderKind::Codex,
-                        enabled: true,
-                        executable_path: Some(executable_path.clone()),
-                        version: result.version,
-                        state: InstallState::Ready,
-                    },
+                    status: ProviderStatus::new(
+                        ProviderKind::Codex,
+                        true,
+                        Some(executable_path.clone()),
+                        result.version,
+                        state,
+                        sign_in,
+                    ),
                     executable_path,
                 }
             }
@@ -554,41 +637,42 @@ impl Workbench {
                     available: false,
                     diagnostic: Some(error.to_string()),
                     models: Vec::new(),
-                    status: ProviderStatus {
-                        provider: ProviderKind::Codex,
-                        enabled: true,
-                        executable_path: installed.then(|| executable_path.clone()),
-                        version: None,
-                        state: if installed {
+                    status: ProviderStatus::new(
+                        ProviderKind::Codex,
+                        true,
+                        installed.then(|| executable_path.clone()),
+                        None,
+                        if installed {
                             InstallState::Unavailable {
                                 reason: error.to_string(),
                             }
                         } else {
                             InstallState::NotInstalled
                         },
-                    },
+                        SignInState::Unknown {
+                            reason: "Codex did not start, so its sign-in was not read.".into(),
+                        },
+                    ),
                     executable_path,
                 }
             }
         })
     }
-    /// Validates explicit selection against its provider's models before storing it (for Codex,
-    /// an actual discovery). Active runs keep their capture. This Settings command is the only
-    /// writer of `settings.toml`; turns never write it (A-03). The saved switches are kept as they
-    /// are when settings exist (they change only through [`Self::save_agent_switches`]); the
-    /// configuration's own switches apply to discovery and to the first save. A model of a provider
-    /// that is turned off is refused before that provider starts.
-    pub fn configure_agent(&self, configuration: AgentConfiguration) -> Result<(), WorkbenchError> {
-        match configuration.model.provider {
+
+    /// Validates `defaults` against its provider's models before saving it as the default model
+    /// (for Codex, an actual discovery with the saved executable and switches). Active runs keep
+    /// their capture. This Settings command and the other Settings saves are the only writers of
+    /// `settings.toml`; turns never write it (A-03). A model of a provider that is turned off is
+    /// refused before that provider starts.
+    pub fn configure_agent(&self, defaults: InlineChatDefaults) -> Result<(), WorkbenchError> {
+        defaults.validate()?;
+        let settings = persistence::settings_at(self.core.directory())?;
+        match defaults.model.provider {
             ProviderKind::Codex => {
-                providers::codex::executable::require_enabled(
-                    &persistence::saved_settings_at(self.core.directory(), || self.core.reads())?
-                        .codex,
-                )?;
+                providers::codex::executable::require_enabled(&settings.codex)?;
+                let configuration = settings.configuration_for(&defaults)?;
                 let _temporary_files = self.temporary_files_lease()?;
-                let directory = self.core.directory().join("agent-setup");
-                std::fs::create_dir_all(&directory)?;
-                let directory = crate::platform::canonicalize(&directory)?;
+                let directory = self.agent_setup_directory()?;
                 let discovery = providers::codex::policy::discover(
                     Path::new(&configuration.executable_path),
                     &directory,
@@ -596,8 +680,12 @@ impl Workbench {
                     &configuration.switches(),
                     &(&Cancellation::new()).into(),
                 )?;
-                choice::validate_selection(&configuration, &discovery.models)?;
-                self.save_selection(&configuration)?;
+                choice::validate_selection(
+                    &defaults.model,
+                    &defaults.reasoning_effort,
+                    &discovery.models,
+                )?;
+                self.save_default_model(&defaults)?;
                 self.core.provider_cache().record_discovery(
                     &configuration,
                     &directory,
@@ -605,37 +693,44 @@ impl Workbench {
                 )?;
             }
             ProviderKind::ClaudeCode => {
-                let settings =
-                    persistence::settings_at(self.core.directory(), || self.core.reads())?;
                 if !settings.claude.enabled {
                     return Err(providers::claude::executable::refusal(
                         &InstallState::Disabled,
                     ));
                 }
-                choice::validate_selection(&configuration, &providers::claude::models::models())?;
-                self.save_selection(&configuration)?;
+                choice::validate_selection(
+                    &defaults.model,
+                    &defaults.reasoning_effort,
+                    &providers::claude::models::models(),
+                )?;
+                self.save_default_model(&defaults)?;
             }
             #[cfg(test)]
             ProviderKind::Fake => {
-                choice::validate_selection(&configuration, &providers::fake::models())?;
-                self.save_selection(&configuration)?;
+                choice::validate_selection(
+                    &defaults.model,
+                    &defaults.reasoning_effort,
+                    &providers::fake::models(),
+                )?;
+                self.save_default_model(&defaults)?;
             }
         }
         Ok(())
     }
 
-    /// The saved Codex settings (SPEC-010 E14): whether Codex is turned on (on for a store that
-    /// never saved them) and the executable the person chose, `None` for detection. Reads the
-    /// file only; nothing starts.
+    /// The saved Codex settings (SPEC-010 E14, SPEC-021 REQ-139.2): whether Codex is turned on,
+    /// the executable the person chose (`None` for detection) and its integration switches; the
+    /// defaults of a fresh store when none are saved. Reads the file only; nothing starts.
     pub fn codex_settings(&self) -> Result<CodexSettings, WorkbenchError> {
-        Ok(persistence::saved_settings_at(self.core.directory(), || self.core.reads())?.codex)
+        Ok(persistence::settings_at(self.core.directory())?.codex)
     }
 
-    /// Saves Codex's settings, keeping the model selection, the switches and Claude Code's
-    /// section. A saved path must be absolute; it is checked when discovery or a turn starts.
-    /// Turning Codex off does not change saved model choices that name its models: their turns are
-    /// refused until it is turned on again. Publishes [`crate::ChangeKind::SettingsChanged`], and
-    /// marks held account limits stale with [`crate::ChangeKind::ProviderLimitsChanged`].
+    /// Saves Codex's section, keeping every other setting. A saved path must be absolute; it is
+    /// checked when discovery or a turn starts. Turning Codex off does not change saved model
+    /// choices that name its models: their turns are refused until it is turned on again. New
+    /// provider processes use the integration switches; running contexts keep theirs. Publishes
+    /// [`crate::ChangeKind::SettingsChanged`], and marks held account limits stale with
+    /// [`crate::ChangeKind::ProviderLimitsChanged`].
     pub fn save_codex_settings(&self, settings: CodexSettings) -> Result<(), WorkbenchError> {
         if let Some(path) = &settings.executable_path
             && (path.len() > 4096 || !Path::new(path).is_absolute())
@@ -655,14 +750,14 @@ impl Workbench {
     /// The saved Claude Code section of `settings.toml` (SPEC-010 E12); off when none is saved.
     /// Reads the file only.
     pub fn claude_code_settings(&self) -> Result<ClaudeCodeSettings, WorkbenchError> {
-        Ok(persistence::saved_settings_at(self.core.directory(), || self.core.reads())?.claude)
+        Ok(persistence::settings_at(self.core.directory())?.claude)
     }
 
-    /// Saves Claude Code's section, keeping the Codex selection and the switches. A saved path
-    /// must be absolute; it is checked when Claude Code's status is read or a turn starts. Turning
-    /// Claude Code off does not change saved model choices that name its models: their turns are
-    /// refused until it is turned on again. Publishes [`crate::ChangeKind::SettingsChanged`], and
-    /// marks held run-reported limits stale with [`crate::ChangeKind::ProviderLimitsChanged`].
+    /// Saves Claude Code's section, keeping every other setting. A saved path must be absolute;
+    /// it is checked when Claude Code's status is read or a turn starts. Turning Claude Code off
+    /// does not change saved model choices that name its models: their turns are refused until it
+    /// is turned on again. Publishes [`crate::ChangeKind::SettingsChanged`], and marks held
+    /// run-reported limits stale with [`crate::ChangeKind::ProviderLimitsChanged`].
     pub fn save_claude_code_settings(
         &self,
         settings: ClaudeCodeSettings,
@@ -685,7 +780,7 @@ impl Workbench {
     /// The "Allow Claude Code to run commands" setting (SPEC-016 DD-08): saved value (on unless
     /// turned off) and whether this OS confines the commands. Reads the settings file only.
     pub fn claude_code_commands(&self) -> Result<ClaudeCodeCommands, WorkbenchError> {
-        let saved = persistence::saved_settings_at(self.core.directory(), || self.core.reads())?;
+        let saved = persistence::settings_at(self.core.directory())?;
         Ok(ClaudeCodeCommands {
             enabled: saved.claude_commands,
             sandboxed: crate::platform::command_sandbox().is_some(),
@@ -710,25 +805,10 @@ impl Workbench {
         }
     }
 
-    /// Reads Claude Code's installation for Settings (REQ-063.2): its executable, version and
-    /// sign-in state. Starts `claude --version` and `claude auth status` only while Claude Code is
-    /// turned on, never a turn; reads only the sign-in state and method, never the account.
-    /// Cancellable through `cancellation`.
-    pub fn claude_code_status(
-        &self,
-        cancellation: &Cancellation,
-    ) -> Result<ProviderStatus, WorkbenchError> {
-        cancellation.check()?;
-        let settings = self.claude_code_settings()?;
-        let directory = self.core.directory().join("agent-setup");
-        std::fs::create_dir_all(&directory)?;
-        providers::claude::executable::status(&settings, &directory, cancellation)
-    }
-
-    /// Writes the validated selection and announces it.
-    fn save_selection(&self, configuration: &AgentConfiguration) -> Result<(), WorkbenchError> {
+    /// Writes the validated default model and announces it.
+    fn save_default_model(&self, defaults: &InlineChatDefaults) -> Result<(), WorkbenchError> {
         let state = self.writer()?;
-        persistence::save_configuration(&state.store, configuration)?;
+        persistence::save_default_model(&state.store, defaults)?;
         state.publish_settings_changed(SettingsArea::Agent)
     }
     /// Admits an explicit action from a posted human comment and the displayed conversation revision.
@@ -1303,7 +1383,7 @@ impl Workbench {
             providers::codex::policy::matrix(&policy, crate::platform::HOST_OS),
             Vec::new(),
         );
-        let settings = persistence::settings_at(self.core.directory(), || self.core.reads())?;
+        let settings = persistence::settings_at(self.core.directory())?;
         let directory = self.core.directory().join("agent-setup");
         std::fs::create_dir_all(&directory)?;
         let directory = crate::platform::canonicalize(&directory)?;
@@ -1314,7 +1394,7 @@ impl Workbench {
                     &executable,
                     &directory,
                     &directory,
-                    &settings.switches,
+                    &settings.session_switches(),
                     &cancellation.into(),
                 )
             });

@@ -94,8 +94,8 @@ impl PreparedChoice {
         if let Some(choice) = &explicit {
             choice.validate()?;
         }
-        let settings = persistence::settings_at(core.directory(), || core.reads())?;
-        let defaults = settings.configuration;
+        let settings = persistence::settings_at(core.directory())?;
+        let defaults = settings.configuration()?;
         let mut advertised = Vec::new();
         if let (Some(defaults), Some(cwd)) = (&defaults, working_directory) {
             let configuration = with_integrations(defaults.clone(), explicit.as_ref());
@@ -154,7 +154,11 @@ impl PreparedChoice {
             .iter()
             .find(|(provider, _)| *provider == configuration.model.provider)
         {
-            validate_selection(&configuration, models)?;
+            validate_selection(
+                &configuration.model,
+                &configuration.reasoning_effort,
+                models,
+            )?;
         }
         Ok(configuration)
     }
@@ -191,21 +195,20 @@ pub(super) fn select_model(
     }
 }
 
-/// Refuses a configuration whose model its provider no longer advertises in `models`, or whose
-/// reasoning effort that model does not support.
+/// Refuses `model` when its provider no longer advertises it in `models`, or `reasoning_effort`
+/// when that model does not support it.
 pub(super) fn validate_selection(
-    configuration: &AgentConfiguration,
+    model: &ModelRef,
+    reasoning_effort: &str,
     models: &[AgentModel],
 ) -> Result<(), WorkbenchError> {
-    let model = models
-        .iter()
-        .find(|m| m.is(&configuration.model))
-        .ok_or_else(|| {
-            unavailable("The selected model is no longer advertised. Choose a supported model.")
-        })?;
+    let model = models.iter().find(|m| m.is(model)).ok_or_else(|| {
+        unavailable("The selected model is no longer advertised. Choose a supported model.")
+    })?;
     if !model
         .reasoning_efforts
-        .contains(&configuration.reasoning_effort)
+        .iter()
+        .any(|effort| effort == reasoning_effort)
     {
         return Err(unavailable(
             "The selected reasoning effort is not supported by this model.",

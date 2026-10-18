@@ -1,7 +1,7 @@
 //! Codex owns discovery (`providers::codex::skills`); this module binds explicit Markdown
 //! selections to verified package bytes.
 use super::{
-    AgentConfiguration, AgentSwitches, persistence,
+    AgentConfiguration, SessionSwitches, persistence,
     providers::codex::{
         policy,
         skills::{ProviderSkill, SkillEntry, discover_at},
@@ -92,7 +92,7 @@ impl Workbench {
         let executable = persistence::codex_executable(&settings.codex)?;
         let mut response = discover_at(
             Some(&executable),
-            &settings.switches,
+            &settings.session_switches(),
             &cwd,
             &cwd,
             cancellation,
@@ -100,7 +100,7 @@ impl Workbench {
         files::open_root(&cwd, Some(&identity))?;
         // The app-owned metadata cwd must not make ancestor project skills globally selectable.
         response.skills.retain(|skill| skill.scope != "repo");
-        let roots = policy::skill_read_roots(&settings.switches, &cwd)?
+        let roots = policy::skill_read_roots(&settings.session_switches(), &cwd)?
             .into_iter()
             .filter(|root| root != &cwd)
             .collect::<Vec<_>>();
@@ -124,7 +124,7 @@ impl Workbench {
         if !settings.codex.enabled {
             return Ok(codex_off_catalog());
         }
-        if !settings.switches.skills_enabled {
+        if !settings.codex.skills_enabled {
             return Ok(SkillCatalog {
                 skills: Vec::new(),
                 diagnostics: vec!["Skills are disabled in Provider Settings.".into()],
@@ -133,7 +133,7 @@ impl Workbench {
         let executable = persistence::codex_executable(&settings.codex)?;
         let response = discover(
             Some(&executable),
-            &settings.switches,
+            &settings.session_switches(),
             &repository,
             &scratch,
             cancellation,
@@ -141,7 +141,7 @@ impl Workbench {
         catalog(
             response,
             &project_name,
-            &policy::skill_read_roots(&settings.switches, &repository.root)?,
+            &policy::skill_read_roots(&settings.session_switches(), &repository.root)?,
             cancellation,
         )
     }
@@ -165,7 +165,7 @@ impl Workbench {
         let executable = persistence::codex_executable(&settings.codex)?;
         let response = discover(
             Some(&executable),
-            &settings.switches,
+            &settings.session_switches(),
             &repository,
             &scratch,
             cancellation,
@@ -173,7 +173,7 @@ impl Workbench {
         resolve(
             &selections,
             &response.skills,
-            &policy::skill_read_roots(&settings.switches, &repository.root)?,
+            &policy::skill_read_roots(&settings.session_switches(), &repository.root)?,
             cancellation,
         )?;
         Ok(())
@@ -208,7 +208,7 @@ impl Workbench {
                 }
             }
         };
-        let settings = persistence::settings_at(self.core.directory(), || self.core.reads())?;
+        let settings = persistence::settings_at(self.core.directory())?;
         let repository = RepositoryContext::resolve_owner(&self.core, owner)?;
         let project_name = project_id
             .as_ref()
@@ -240,7 +240,7 @@ fn codex_off_catalog() -> SkillCatalog {
 
 fn discover(
     executable: Option<&Path>,
-    switches: &AgentSwitches,
+    switches: &SessionSwitches,
     repository: &RepositoryContext,
     scratch: &Path,
     cancellation: &Cancellation,
@@ -1055,7 +1055,8 @@ mod tests {
             .is_err()
         );
         assert!(readable_package(&local.path, &roots).is_ok());
-        let account_roots = policy::skill_read_roots(&AgentSwitches::default(), &roots[0]).unwrap();
+        let account_roots =
+            policy::skill_read_roots(&SessionSwitches::default(), &roots[0]).unwrap();
         assert!(matches!(
             resolve(
                 &selected,
@@ -1067,7 +1068,7 @@ mod tests {
         ));
         // This package becomes readable only when it belongs to the actual repository root.
         let repository_roots =
-            policy::skill_read_roots(&AgentSwitches::default(), &fixture.root).unwrap();
+            policy::skill_read_roots(&SessionSwitches::default(), &fixture.root).unwrap();
         let resolved = resolve(
             &selected,
             std::slice::from_ref(&external),

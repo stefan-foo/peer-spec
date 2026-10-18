@@ -1,9 +1,9 @@
 import { type ReactElement, useEffect } from "react";
 
 import { Switch } from "../../components";
-import { updateAgentSwitches } from "../../ipc/agentSettings";
+import { updateAgentSwitches, updateCodexSettings } from "../../ipc/agentSettings";
 import { useAgentModels } from "../composer/AgentModels";
-import { type SwitchField, withSwitch } from "./agentChoice";
+import { isCodexSwitch, type SwitchField, withSwitch } from "./agentChoice";
 import { useSavedChoice } from "./savedChoice";
 import { SettingsRow, type SettingsRowProps } from "./SettingsRow";
 
@@ -17,10 +17,10 @@ export interface IntegrationSwitchRowProps {
 }
 
 /**
- * One provider switch (an integration or the diagnostics switch). It saves at once as a
- * read-modify-write of the saved switches, so another switch changed meanwhile is not overwritten.
- * The switches exist without a default model, so the row works before one is chosen, and nothing
- * is discovered or started by a change.
+ * One provider switch (a Codex integration or the shared diagnostics switch). It saves at once as
+ * a read-modify-write of the section that holds it (Codex's or the shared one), so another setting
+ * changed meanwhile is not overwritten. The switches exist without a default model, so the row
+ * works before one is chosen, and nothing is discovered or started by a change.
  */
 export function IntegrationSwitchRow({
   label,
@@ -31,7 +31,12 @@ export function IntegrationSwitchRow({
   const { switches, switchesSaved, noteFailure } = useAgentModels();
   const choice = useSavedChoice<boolean>(async (enabled) => {
     try {
-      switchesSaved(await updateAgentSwitches((saved) => withSwitch(saved, field, enabled)));
+      if (isCodexSwitch(field)) {
+        const saved = await updateCodexSettings((codex) => withSwitch(codex, field, enabled));
+        switchesSaved({ [field]: saved[field] });
+      } else {
+        switchesSaved(await updateAgentSwitches((shared) => withSwitch(shared, field, enabled)));
+      }
     } catch (error: unknown) {
       noteFailure(error);
       throw error;

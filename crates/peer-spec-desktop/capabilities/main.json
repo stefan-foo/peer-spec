@@ -157,6 +157,7 @@
     "allow-passage-reference",
     "allow-encode-peer-token",
     "allow-configure-agent",
+    "allow-check-provider",
     "allow-agent-switches",
     "allow-save-agent-switches",
     "allow-model-visibility",

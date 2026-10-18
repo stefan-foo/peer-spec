@@ -47,9 +47,10 @@ export async function run(app) {
   // Saving the provider runs a discovery of its own, which this one answers.
   writeFileSync(answer, "");
   await app.window.waitForText("No projects", { timeout: 20_000 });
-  await invoke(app.window, "configure_agent", { configuration: { executable_path: executable,
-    model: { provider: "Codex", model_id: "fixture" }, reasoning_effort: "high", mcp_servers_enabled: false,
-    plugins_enabled: false, skills_enabled: false, debug_diagnostics: false } });
+  await invoke(app.window, "save_codex_settings", { settings: { enabled: true, executable_path: executable,
+    mcp_servers_enabled: false, plugins_enabled: false, skills_enabled: false } });
+  await invoke(app.window, "configure_agent", { defaults: {
+    model: { provider: "Codex", model_id: "fixture" }, reasoning_effort: "high" } });
   const answered = modelListRequests(log);
 
   // The next launch discovers with the saved provider, which now never lists its models.

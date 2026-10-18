@@ -94,7 +94,7 @@ impl Workbench {
             let state = self.writer()?;
             let settings = read_settings(&state)?;
             let model = settings.model.resolve_at(&state.store)?;
-            let provider = persistence::saved_settings(&state.store)?;
+            let provider = persistence::settings(&state.store)?;
             (settings, model, provider)
         };
         match model.model.provider {
@@ -112,17 +112,7 @@ impl Workbench {
                 ));
             }
         }
-        let configuration = AgentConfiguration {
-            executable_path: persistence::codex_executable(&provider.codex)?
-                .to_string_lossy()
-                .into_owned(),
-            model: model.model,
-            reasoning_effort: model.reasoning_effort,
-            mcp_servers_enabled: provider.switches.mcp_servers_enabled,
-            plugins_enabled: provider.switches.plugins_enabled,
-            skills_enabled: provider.switches.skills_enabled,
-            debug_diagnostics: provider.switches.debug_diagnostics,
-        };
+        let configuration = provider.configuration_for(&model)?;
         Ok((settings, configuration))
     }
 

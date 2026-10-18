@@ -505,7 +505,7 @@ fn repair_defaults(
         };
     }
     if provider_default.as_ref().is_some_and(hidden) {
-        crate::agent::save_default_model(&state.store, &fallback)?;
+        crate::agent::repair_default_model(&state.store, &fallback)?;
         state.publish_settings_changed(SettingsArea::Agent)?;
     }
     if discussions.as_ref().is_some_and(hidden) {

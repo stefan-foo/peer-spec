@@ -71,14 +71,20 @@ export type AgentChoice = {
 	integrations: AgentIntegrations | null,
 };
 
-/**  Explicit personal provider selection, persisted independently of discussion drafts. */
+/**
+ *  The resolved provider configuration of one turn: the model, reasoning effort, Codex executable
+ *  and session switches an admission freezes in its input (REQ-054.2), and the Settings default
+ *  read back with the same resolution. It is not the settings file's shape: `settings.toml` keeps
+ *  the default model in `[provider]` and Codex's executable and integration switches in
+ *  `[provider.codex]` ([`CodexSettings`]); a turn resolves them into this value.
+ */
 export type AgentConfiguration = {
 	/**
-	 *  The Codex executable, whichever provider the model belongs to; Claude Code's executable is
-	 *  in [`ClaudeCodeSettings`] (SPEC-010 E12).
+	 *  The resolved Codex executable, whichever provider the model belongs to; Claude Code's
+	 *  executable is in [`ClaudeCodeSettings`] (SPEC-010 E12).
 	 */
 	executable_path: string,
-	/**  The default model; its provider runs turns that do not choose another (D22). */
+	/**  The model; its provider runs the turn (D22). */
 	model: ModelRef,
 	reasoning_effort: string,
 	/**  Allows configured direct MCP servers in provider sessions. */
@@ -337,21 +343,13 @@ export type AgentSkill = {
 };
 
 /**
- *  The provider switches of `settings.toml` that do not depend on a model: the integrations
- *  provider sessions may use and the diagnostics output. They are saved on their own
- *  ([`crate::Workbench::save_agent_switches`]), so they work before a default model is chosen.
- *  Every provider spawn applies them (turns, refinement, discovery, skill listing); an
- *  [`AgentConfiguration`] carries the same four values for the turns that use it.
+ *  The switches of `settings.toml`'s `[provider]` section that belong to no single provider and
+ *  need no default model; saved on their own ([`crate::Workbench::save_agent_switches`]).
+ *  Provider-specific switches live in that provider's section (Codex's in [`CodexSettings`]).
  * 
- *  [`Default`] is the state of a store that never saved them: integrations on, diagnostics off.
+ *  [`Default`] is the state of a store without settings: diagnostics off.
  */
 export type AgentSwitches = {
-	/**  Allows configured direct MCP servers in provider sessions. */
-	mcp_servers_enabled: boolean,
-	/**  Allows installed Codex plugins and their bundled capabilities in provider sessions. */
-	plugins_enabled: boolean,
-	/**  Allows the Codex skills catalog and skill invocation in provider sessions. */
-	skills_enabled: boolean,
 	/**  Opt-in troubleshooting output for newly started provider processes. */
 	debug_diagnostics: boolean,
 };
@@ -711,9 +709,9 @@ export type ClaudeCodeCommands = {
 };
 
 /**
- *  The Claude Code section of `settings.toml` (`[provider.claude]`, SPEC-010 E12). Codex keeps
- *  its own fields in `[provider]`; a file without this section reads as [`Default`]: Claude Code
- *  off, its executable found by detection.
+ *  The Claude Code section of `settings.toml` (`[provider.claude]`, SPEC-010 E12). A store
+ *  without a settings file reads as [`Default`]: Claude Code off, its executable found by
+ *  detection.
  */
 export type ClaudeCodeSettings = {
 	/**
@@ -759,9 +757,9 @@ export type CodeContextStatus = {
 };
 
 /**
- *  The Codex section of `settings.toml` (`[provider.codex]`, SPEC-010 E14). Every provider is
- *  optional. A file without this section reads as [`Default`] (Codex on, executable found by
- *  detection) except that a legacy `[provider]` `executable_path` stays the saved path.
+ *  The Codex section of `settings.toml` (`[provider.codex]`, SPEC-010 E14, SPEC-021 REQ-139.2):
+ *  whether Codex is on, its executable and its integration switches. A store without a settings
+ *  file reads as [`Default`]: Codex on, executable found by detection, integrations on.
  */
 export type CodexSettings = {
 	/**
@@ -771,10 +769,15 @@ export type CodexSettings = {
 	enabled: boolean,
 	/**
 	 *  An absolute path to the native `codex` executable chosen by the user; `None` uses
-	 *  detection. The `executable_path` of [`AgentConfiguration`] mirrors the resolved executable
-	 *  for older builds; resolution reads this field.
+	 *  detection. Every reader resolves it by the one executable rule.
 	 */
 	executable_path: string | null,
+	/**  Allows configured direct MCP servers in Codex sessions. */
+	mcp_servers_enabled: boolean,
+	/**  Allows installed Codex plugins and their bundled capabilities in Codex sessions. */
+	plugins_enabled: boolean,
+	/**  Allows the Codex skills catalog and skill invocation in Codex sessions. */
+	skills_enabled: boolean,
 };
 
 /**  Visible fail-closed reasons. Error messages never include identity or received content. */
@@ -1984,11 +1987,14 @@ export type InlineUnplacedReason =
 export type InstallState = 
 /**  Turned off in Settings; nothing was started. */
 "Disabled" | 
-/**  Installed, at least the minimum version and, where the provider has one, signed in. */
+/**  Installed, at least the minimum version and not reported as signed out. */
 "Ready" | 
 /**  No native executable was found, or the saved path is not one. */
 "NotInstalled" | 
-/**  The provider reports no sign-in; sign in through the provider itself. */
+/**
+ *  The provider definitely reports no sign-in; sign in through the provider itself. An
+ *  unread or unrecognised sign-in never produces this verdict.
+ */
 "NotSignedIn" | 
 /**  Older than the oldest version this Peer Spec supports. */
 ({ TooOld: {
@@ -3045,6 +3051,19 @@ export type ProposalTranscriptPlacement = {
 	offers_inline_decisions: boolean,
 };
 
+/**  How the sandbox of a [`ProviderProtection::Sandboxed`] provider is verified. */
+export type ProtectionCheck = 
+/**
+ *  The person can ask: `containment_status` reads the provider's sandbox state without a turn
+ *  (Codex, REQ-053.8). Opening Settings starts nothing (REQ-057.5).
+ */
+"OnRequest" | 
+/**
+ *  Verified when a turn starts; a turn whose sandbox is unavailable is refused (Claude Code's
+ *  `failIfUnavailable` on macOS).
+ */
+"AtTurnStart";
+
 /**
  *  A registered agent provider. Its wire and persisted form is the variant name (`"Codex"`,
  *  `"ClaudeCode"`); its [`id`](Self::id) is the lowercase prefix of a provider message's stored
@@ -3070,6 +3089,29 @@ export type ProviderLimits = {
 	refreshing: boolean,
 };
 
+/**
+ *  What confines a provider's commands on this computer (SPEC-021 D10, REQ-142). Known from the
+ *  provider and the OS without starting anything; it claims only protection the core enforces.
+ */
+export type ProviderProtection = 
+/**
+ *  Commands run in the provider's own OS sandbox, which Peer Spec requires: a turn whose
+ *  sandbox is unavailable is refused.
+ */
+{ Sandboxed: {
+	check: ProtectionCheck,
+} } | 
+/**
+ *  The provider has no command sandbox on this OS: commands its turns run are unconfined.
+ *  Whether its turns may run commands at all is that provider's own option.
+ */
+"Unconfined" | 
+/**
+ *  Peer Spec refuses this provider's turns on this OS because its sandbox is not verified
+ *  here (Codex on Linux).
+ */
+"Unsupported";
+
 /**  What the provider reported when the status was read. */
 export type ProviderState = 
 /**
@@ -3088,9 +3130,10 @@ export type ProviderState =
 } }) & { Read?: never };
 
 /**
- *  What Peer Spec found of one provider's installation (REQ-063.2). Reading it starts the
- *  provider's version check (for Claude Code also its sign-in check) only while the provider is
- *  turned on; only the sign-in state and method are read, never the account.
+ *  What Peer Spec found of one provider's installation (REQ-063.2, SPEC-021 REQ-139.1): one shape
+ *  for every provider, so an interface decides by these fields, not by the provider's name.
+ *  Reading it starts the provider's checks only while the provider is turned on; only the sign-in
+ *  state and method are read, never a credential or the account's address.
  */
 export type ProviderStatus = {
 	provider: ProviderKind,
@@ -3100,7 +3143,14 @@ export type ProviderStatus = {
 	executable_path: string | null,
 	/**  The version the executable reported. */
 	version: string | null,
+	/**  The readiness verdict for turns. */
 	state: InstallState,
+	/**  What the provider's program reported about its sign-in; `Unknown` when it was not read. */
+	sign_in: SignInState,
+	/**  How a person signs in to this provider; the same for every status of the provider. */
+	sign_in_support: SignInSupport,
+	/**  What confines this provider's commands on this computer; known without starting anything. */
+	protection: ProviderProtection,
 };
 
 /**  The jobs that hold a paused ordered queue, and why. */
@@ -3766,6 +3816,69 @@ export type ShutdownRun = {
 export type ShutdownSourceOperation = {
 	specification_id: string,
 	operation_id: string,
+};
+
+/**  How a provider's program is signed in, as it reports it. */
+export type SignInMethod = 
+/**
+ *  A subscription account (ChatGPT plan, Claude subscription); `plan` is the plan the program
+ *  names, when it names one (`plus`, `max`).
+ */
+({ Subscription: {
+	plan: string | null,
+} }) & { CloudProvider?: never; Other?: never } | 
+/**  An API key, so usage bills an API account (REQ-135.4). */
+"ApiKey" | 
+/**  A cloud platform's credentials (Amazon Bedrock, Google Vertex AI, ...). */
+({ CloudProvider: {
+	name: string,
+} }) & { Other?: never; Subscription?: never } | 
+/**  A method Peer Spec does not recognise, with the program's own label shown verbatim. */
+({ Other: {
+	label: string,
+} }) & { CloudProvider?: never; Subscription?: never };
+
+/**
+ *  What a provider's own program reports about its sign-in (SPEC-021 D3, D8). Peer Spec never
+ *  reads, holds or passes the credential.
+ */
+export type SignInState = 
+/**
+ *  The program reports a sign-in with `method`. `account` is a display label the program
+ *  shows the person, never a credential; Peer Spec fills none today (it does not read
+ *  e-mail addresses).
+ */
+({ SignedIn: {
+	method: SignInMethod,
+	account: string | null,
+} }) & { Unknown?: never } | 
+/**  The program reports that it is not signed in. */
+"NotSignedIn" | 
+/**
+ *  The program needs no sign-in for its configured model provider (Codex reporting
+ *  `requiresOpenaiAuth: false`).
+ */
+"NotRequired" | 
+/**
+ *  Not read (the provider is off, not installed or too old), the program did not answer, or
+ *  its answer was not understood. Never shown as signed in.
+ */
+({ Unknown: {
+	reason: string,
+} }) & { SignedIn?: never };
+
+/**  How a person signs in to a provider, so an interface needs no provider names (REQ-139.1). */
+export type SignInSupport = {
+	/**
+	 *  Peer Spec can start the program's own sign-in and sign-out (Codex's app-server login,
+	 *  REQ-135.2).
+	 */
+	in_app: boolean,
+	/**
+	 *  The command a person runs in a terminal to sign in, offered with Copy (Claude Code,
+	 *  REQ-135.3); `None` when none is offered.
+	 */
+	command: string | null,
 };
 
 /**  Metadata discovery reports unavailable packages individually rather than hiding failed work. */

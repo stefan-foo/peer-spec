@@ -1,8 +1,9 @@
 //! SPEC-014 D12: the launch discovers once, and every window adopts its result without starting
 //! another discovery or waiting forever.
 use super::*;
-use crate::agent::{AgentConfiguration, ModelRef, ProviderKind};
+use crate::agent::{CodexSettings, ModelRef, ProviderKind};
 use crate::execution::tests::block_on;
+use crate::preferences::InlineChatDefaults;
 use crate::review::test_support::ProposalFixture;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::task::Wake;
@@ -18,17 +19,17 @@ fn configure(app: &Workbench) {
 
 /// Settings whose default model is the test provider's, with `executable` as the saved Codex.
 fn configure_executable(app: &Workbench, executable: String) {
-    app.configure_agent(AgentConfiguration {
-        executable_path: executable,
+    app.save_codex_settings(CodexSettings {
+        executable_path: Some(executable),
+        ..CodexSettings::default()
+    })
+    .unwrap();
+    app.configure_agent(InlineChatDefaults {
         model: ModelRef {
             provider: ProviderKind::Fake,
             model_id: crate::agent::providers::fake::models()[0].id.clone(),
         },
         reasoning_effort: "standard".into(),
-        mcp_servers_enabled: true,
-        plugins_enabled: true,
-        skills_enabled: true,
-        debug_diagnostics: false,
     })
     .unwrap();
 }
