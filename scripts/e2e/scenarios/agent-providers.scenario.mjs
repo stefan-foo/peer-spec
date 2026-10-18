@@ -73,7 +73,11 @@ export async function run(app) {
   await window.screenshot("03-codex-off");
   await closeSettings(window);
 
-  // Both choices survive a restart.
+  // Both choices survive a restart. Opening Providers starts a sign-in read; quitting while it runs
+  // asks the person to confirm ("background operation will be cancelled"), so wait until it settled.
+  await window.waitUntil("no background operation to run", async () =>
+    (await window.evaluate(`window.__TAURI_INTERNALS__.invoke("prepare_shutdown", {})`)).idle === true,
+  );
   await app.restart();
   ({ window } = app);
   await window.waitForName(FIXTURE_PROJECT_NAME, { role: "treeitem", timeout: 30_000 });
