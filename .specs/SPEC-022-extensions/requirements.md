@@ -1,8 +1,7 @@
 # SPEC-022 — Extensions
 
-Status: **Draft (2026-10-18). Not authorized; nothing built.** Decisions D1–D7 come from the user's review on
-2026-10-18 (in the SPEC-021 session); open questions Q1–Q5 remain. No design or tasks yet: they follow once the
-questions are answered. Background research: [SPEC-021 evidence/research.md](../SPEC-021-provider-settings/evidence/research.md)
+Status: **Draft (2026-10-18). Not authorized; nothing built.** Decisions D1–D8 come from the user's review on
+2026-10-18 (in the SPEC-021 session); Q1–Q5 are answered by D8. Next: design and tasks. Background research: [SPEC-021 evidence/research.md](../SPEC-021-provider-settings/evidence/research.md)
 (how OpenCode, VS Code, Zed, JetBrains and T3 Code extend themselves).
 
 ## Outcome and scope
@@ -41,6 +40,7 @@ similar are a future idea; only the kind is reserved).
 | D4 | **Where extensions appear.** A new **Extensions** page in Settings lists every installed extension (name, kind, publisher, version, verified or not, checksum) with enable, disable, update and uninstall. An extension that adds a provider also appears on Providers and its models on Models, like built-in ones, so it is configured where it is used. |
 | D5 | **First extension:** GitLab review (SPEC-017) is built on this host first. |
 | D6 | Codex and Claude Code stay built in, not extensions. |
+| D8 | (Q1–Q5 answered) The catalog uses the same release origin and signing key as app updates (SPEC-013); file install until then. One `plugin.toml` manifest (id, name, kind, publisher, version, protocol version, entry point per OS or script) in a zip per OS for program plugins and one zip for view plugins. An unsupported protocol version is refused at start with the reason, offering a catalog update if one exists; updates are checked with app updates and installed only on Update. Enable and disable are global, not per project, at first. |
 | D7 | View plugins are reserved as a kind, but their rendering API is not specified now; the C4 viewer is a future idea. |
 
 ### Open questions
