@@ -621,10 +621,14 @@
   font-weight: var(--font-weight-semibold);
 }
 
+/* One line; the details repeat every part, so a narrow list truncates rather than wrapping a part
+   onto a line that would start with its separator. */
 .provider-row-summary {
-  display: flex;
-  flex-wrap: wrap;
-  column-gap: 0;
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: var(--font-size-caption);
   line-height: 16px;
   color: var(--color-text-secondary);
