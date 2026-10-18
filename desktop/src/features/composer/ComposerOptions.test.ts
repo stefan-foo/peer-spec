@@ -154,19 +154,95 @@ describe("composer model control", () => {
     expect(menu.textContent).toContain("Astra");
   });
 
-  it("can select the sole shown level when the saved level is hidden", () => {
+  it("shows a model's only level as the selected, quiet choice and saves it over a hidden saved level", () => {
     state.snapshot.model.reasoning_effort = "high";
     state.models.pickable.models = [
       { ...astra, reasoning_efforts: ["low"], default_reasoning_effort: "low" },
+      borealis,
     ];
     const container = render();
+    expect(query(container, "button.composer-chip").textContent).toBe("Astra · Low");
     click(query(container, "button.composer-chip"));
     const level = query(document.body, '.ps-menu-control [role="radio"]');
     expect(level.textContent).toBe("Low");
-    click(level);
+    expect(level.getAttribute("aria-checked")).toBe("true");
+    expect((level as HTMLButtonElement).disabled).toBe(true);
+    expect(document.body.textContent).toContain("Reasoning");
     expect(setModel).toHaveBeenCalledWith({
       model: { provider: "Codex", model_id: "astra" },
       reasoning_effort: "low",
     });
+  });
+
+  it("replaces a saved level the model does not offer by the model's default, and the chip shows it (SCN-405)", () => {
+    state.snapshot.model.reasoning_effort = "xhigh";
+    const container = render();
+    expect(query(container, "button.composer-chip").textContent).toBe("Astra · Medium");
+    expect(setModel).toHaveBeenCalledExactlyOnceWith({
+      model: { provider: "Codex", model_id: "astra" },
+      reasoning_effort: "medium",
+    });
+    click(query(container, "button.composer-chip"));
+    expect(query(document.body, '.ps-menu-control [role="radio"][aria-checked="true"]').textContent).toBe(
+      "Medium",
+    );
+  });
+
+  it("keeps a supported level and changes nothing while a message is being recorded", () => {
+    render();
+    expect(setModel).not.toHaveBeenCalled();
+    view?.unmount();
+    state.snapshot.model.reasoning_effort = "xhigh";
+    state.snapshot.posting = true;
+    try {
+      render();
+      expect(setModel).not.toHaveBeenCalled();
+    } finally {
+      state.snapshot.posting = false;
+    }
+  });
+
+  it("reserves the widest level set in an invisible copy so the menu does not resize with the model", () => {
+    const wide: AgentModel = {
+      ...borealis,
+      reasoning_efforts: ["low", "medium", "high", "xhigh", "max"],
+      default_reasoning_effort: "high",
+    };
+    state.models.pickable.models = [astra, wide];
+    const container = render();
+    click(query(container, "button.composer-chip"));
+    const real = [...document.querySelectorAll('.ps-menu-control [role="radio"]')].map((n) => n.textContent);
+    const reserved = [...document.querySelectorAll('.ps-menu-reserve [aria-hidden="true"] .ps-segment')].map(
+      (n) => n.textContent,
+    );
+    expect(real).toEqual(["Low", "Medium", "High"]);
+    expect(reserved).toEqual(["Low", "Medium", "High", "Very high", "Max"]);
+    expect(
+      document.querySelector(
+        '.ps-menu-reserve [aria-hidden="true"] [role], .ps-menu-reserve [aria-hidden="true"] button',
+      ),
+    ).toBeNull();
+  });
+
+  it("names provider groups only when models of two or more providers are shown (D6)", () => {
+    const sonata: AgentModel = { ...astra, provider: "ClaudeCode", id: "sonata", display_name: "Sonata" };
+    state.models.pickable.models = [astra, borealis, sonata];
+    const container = render();
+    click(query(container, "button.composer-chip"));
+    const groups = [...document.querySelectorAll<HTMLElement>('li[role="group"]')];
+    expect(
+      groups.map(
+        (group) => document.getElementById(group.getAttribute("aria-labelledby") ?? "")?.textContent,
+      ),
+    ).toEqual(["Codex", "Claude Code"]);
+    expect(
+      [...(groups[0]?.querySelectorAll('[role="menuitemradio"]') ?? [])].map((n) => n.textContent),
+    ).toEqual(["Astra", "Borealis"]);
+    expect(document.body.textContent).not.toContain("Model");
+    view?.unmount();
+    state.models.pickable.models = [astra, borealis];
+    click(query(render(), "button.composer-chip"));
+    expect(document.querySelector('li[role="group"]')).toBeNull();
+    expect(query(document.body, ".ps-menu-header").textContent).toBe("Model");
   });
 });
