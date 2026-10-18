@@ -76,6 +76,15 @@ impl LatestDiscovery {
         self.settle(Some(setup.clone()), true);
     }
 
+    /// Changes the latest settled setup with `change` (Check again replaces one provider's
+    /// facts). Nothing changes while no discovery settled with a setup: a running launch
+    /// discovery records its own result, and a window without one discovers anew.
+    pub(super) fn update(&self, change: impl FnOnce(&mut AgentSetup)) {
+        if let State::Settled(Some(setup)) = &mut recover_lock(&self.slot).state {
+            change(setup);
+        }
+    }
+
     /// Cancels a running launch discovery (shutdown).
     pub(super) fn cancel(&self) {
         if let State::Running(cancellation) = &recover_lock(&self.slot).state {

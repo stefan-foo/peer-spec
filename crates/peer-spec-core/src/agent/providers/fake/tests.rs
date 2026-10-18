@@ -3,10 +3,11 @@
 //! provider unchanged, and a maintenance action it cannot perform is reported as unavailable.
 use super::*;
 use crate::agent::{
-    AgentActionIntent, AgentAnswer, AgentConfiguration, Capability, ModelRef, ProviderKind,
+    AgentActionIntent, AgentAnswer, Capability, CodexSettings, ModelRef, ProviderKind,
     scheduling::EditingOptions,
 };
 use crate::conversations::Actor;
+use crate::preferences::InlineChatDefaults;
 use crate::review::test_support::ProposalFixture;
 use crate::{ChangeKind, Workbench};
 use std::time::Instant;
@@ -20,14 +21,16 @@ fn fake_model() -> ModelRef {
 
 /// Settings whose default model is the fake's; the Codex executable does not exist.
 fn configure_fake(app: &Workbench) {
-    app.configure_agent(AgentConfiguration {
-        executable_path: crate::test_support::absolute("/missing/peer-spec-fake-provider-codex"),
+    app.save_codex_settings(CodexSettings {
+        executable_path: Some(crate::test_support::absolute(
+            "/missing/peer-spec-fake-provider-codex",
+        )),
+        ..CodexSettings::default()
+    })
+    .unwrap();
+    app.configure_agent(InlineChatDefaults {
         model: fake_model(),
         reasoning_effort: "standard".into(),
-        mcp_servers_enabled: true,
-        plugins_enabled: true,
-        skills_enabled: true,
-        debug_diagnostics: false,
     })
     .unwrap();
 }

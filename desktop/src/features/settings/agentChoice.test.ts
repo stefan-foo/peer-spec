@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import type { AgentConfiguration, AgentModel, AgentSetup, AgentSwitches } from "../../generated/bindings";
+import type { AgentModel, CodexSettings } from "../../generated/bindings";
 import {
   describeChoice,
+  isCodexSwitch,
   pairForModel,
+  providerSwitches,
   reasoningLabel,
-  selectionWithDefault,
   updatedText,
   withSwitch,
 } from "./agentChoice";
@@ -65,44 +66,26 @@ describe("the pop-ups of a model choice", () => {
   });
 });
 
-describe("saving a default model", () => {
-  const switches: AgentSwitches = {
+describe("the Safety switches", () => {
+  const codex: CodexSettings = {
+    enabled: true,
+    executable_path: "C:/codex.exe",
     mcp_servers_enabled: true,
     plugins_enabled: false,
     skills_enabled: true,
-    debug_diagnostics: false,
-  };
-  const setup: AgentSetup = {
-    executable_path: "C:/codex.exe",
-    available: true,
-    diagnostic: null,
-    models: advertised,
-    configuration: null,
-    providers: [],
   };
 
-  it("starts the first selection from the resolved executable and the saved switches", () => {
-    expect(selectionWithDefault(null, switches, setup, saved)).toEqual({
-      executable_path: "C:/codex.exe",
-      model: saved.model,
-      reasoning_effort: "high",
-      ...switches,
+  it("show the shared switches with Codex's integration switches and save each in its own section", () => {
+    const switches = providerSwitches({ debug_diagnostics: true }, codex);
+    expect(switches).toEqual({
+      debug_diagnostics: true,
+      mcp_servers_enabled: true,
+      plugins_enabled: false,
+      skills_enabled: true,
     });
-  });
-
-  it("keeps an existing selection's executable and never resets the switches", () => {
-    const existing: AgentConfiguration = {
-      executable_path: "D:/codex.exe",
-      model: { provider: "Codex", model_id: "a" },
-      reasoning_effort: "low",
-    };
-    expect(selectionWithDefault(existing, switches, setup, saved)).toEqual({
-      executable_path: "D:/codex.exe",
-      model: saved.model,
-      reasoning_effort: "high",
-      ...switches,
-    });
-    expect(withSwitch(switches, "skills_enabled", false)).toEqual({ ...switches, skills_enabled: false });
+    expect(isCodexSwitch("skills_enabled")).toBe(true);
+    expect(isCodexSwitch("debug_diagnostics")).toBe(false);
+    expect(withSwitch(codex, "skills_enabled", false)).toEqual({ ...codex, skills_enabled: false });
   });
 });
 

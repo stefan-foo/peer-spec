@@ -77,8 +77,7 @@ fn settings_saves_publish_their_area() {
     app.save_presentation_preferences(Default::default())
         .unwrap();
     app.save_agent_switches(crate::agent::AgentSwitches {
-        mcp_servers_enabled: false,
-        ..Default::default()
+        debug_diagnostics: true,
     })
     .unwrap();
     let mut invalid = crate::preferences::PresentationPreferences::default();
@@ -99,7 +98,7 @@ fn settings_saves_publish_their_area() {
             },
         ]
     );
-    assert!(!app.agent_switches().unwrap().mcp_servers_enabled);
+    assert!(app.agent_switches().unwrap().debug_diagnostics);
     assert_eq!(app.agent_configuration().unwrap(), None);
 }
 

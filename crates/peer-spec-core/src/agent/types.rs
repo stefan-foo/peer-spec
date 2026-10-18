@@ -21,14 +21,18 @@ pub struct AgentAction {
     pub trigger_message_version: i64,
 }
 
-/// Explicit personal provider selection, persisted independently of discussion drafts.
+/// The resolved provider configuration of one turn: the model, reasoning effort, Codex executable
+/// and session switches an admission freezes in its input (REQ-054.2), and the Settings default
+/// read back with the same resolution. It is not the settings file's shape: `settings.toml` keeps
+/// the default model in `[provider]` and Codex's executable and integration switches in
+/// `[provider.codex]` ([`CodexSettings`]); a turn resolves them into this value.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct AgentConfiguration {
-    /// The Codex executable, whichever provider the model belongs to; Claude Code's executable is
-    /// in [`ClaudeCodeSettings`] (SPEC-010 E12).
+    /// The resolved Codex executable, whichever provider the model belongs to; Claude Code's
+    /// executable is in [`ClaudeCodeSettings`] (SPEC-010 E12).
     pub executable_path: String,
-    /// The default model; its provider runs turns that do not choose another (D22).
+    /// The model; its provider runs the turn (D22).
     pub model: ModelRef,
     pub reasoning_effort: String,
     /// Allows configured direct MCP servers in provider sessions.
@@ -46,38 +50,23 @@ pub struct AgentConfiguration {
 }
 
 impl AgentConfiguration {
-    /// The model-independent switches of this selection.
-    pub fn switches(&self) -> AgentSwitches {
-        AgentSwitches {
+    /// The session switches this configuration applies to provider spawns.
+    pub(crate) fn switches(&self) -> SessionSwitches {
+        SessionSwitches {
             mcp_servers_enabled: self.mcp_servers_enabled,
             plugins_enabled: self.plugins_enabled,
             skills_enabled: self.skills_enabled,
             debug_diagnostics: self.debug_diagnostics,
         }
     }
-
-    /// This selection with `switches` in place of its own.
-    pub fn with_switches(self, switches: AgentSwitches) -> Self {
-        Self {
-            mcp_servers_enabled: switches.mcp_servers_enabled,
-            plugins_enabled: switches.plugins_enabled,
-            skills_enabled: switches.skills_enabled,
-            debug_diagnostics: switches.debug_diagnostics,
-            ..self
-        }
-    }
 }
 
-/// The provider switches of `settings.toml` that do not depend on a model: the integrations
-/// provider sessions may use and the diagnostics output. They are saved on their own
-/// ([`crate::Workbench::save_agent_switches`]), so they work before a default model is chosen.
-/// Every provider spawn applies them (turns, refinement, discovery, skill listing); an
-/// [`AgentConfiguration`] carries the same four values for the turns that use it.
-///
-/// [`Default`] is the state of a store that never saved them: integrations on, diagnostics off.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
-pub struct AgentSwitches {
+/// The switches every provider spawn applies (turns, refinement, discovery, skill listing),
+/// resolved from Codex's integration switches ([`CodexSettings`]) and the shared diagnostics
+/// switch ([`AgentSwitches`]), or taken from a turn's frozen [`AgentConfiguration`]. Not a
+/// settings or interface shape.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SessionSwitches {
     /// Allows configured direct MCP servers in provider sessions.
     pub mcp_servers_enabled: bool,
     /// Allows installed Codex plugins and their bundled capabilities in provider sessions.
@@ -88,20 +77,42 @@ pub struct AgentSwitches {
     pub debug_diagnostics: bool,
 }
 
-impl Default for AgentSwitches {
-    fn default() -> Self {
+impl SessionSwitches {
+    /// The switches of `codex`'s section with the shared `switches`.
+    pub(crate) fn resolve(codex: &CodexSettings, switches: AgentSwitches) -> Self {
         Self {
-            mcp_servers_enabled: true,
-            plugins_enabled: true,
-            skills_enabled: true,
-            debug_diagnostics: false,
+            mcp_servers_enabled: codex.mcp_servers_enabled,
+            plugins_enabled: codex.plugins_enabled,
+            skills_enabled: codex.skills_enabled,
+            debug_diagnostics: switches.debug_diagnostics,
         }
     }
 }
 
-/// The Claude Code section of `settings.toml` (`[provider.claude]`, SPEC-010 E12). Codex keeps
-/// its own fields in `[provider]`; a file without this section reads as [`Default`]: Claude Code
-/// off, its executable found by detection.
+#[cfg(test)]
+impl Default for SessionSwitches {
+    /// The switches of a store without settings: integrations on, diagnostics off.
+    fn default() -> Self {
+        Self::resolve(&CodexSettings::default(), AgentSwitches::default())
+    }
+}
+
+/// The switches of `settings.toml`'s `[provider]` section that belong to no single provider and
+/// need no default model; saved on their own ([`crate::Workbench::save_agent_switches`]).
+/// Provider-specific switches live in that provider's section (Codex's in [`CodexSettings`]).
+///
+/// [`Default`] is the state of a store without settings: diagnostics off.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct AgentSwitches {
+    /// Opt-in troubleshooting output for newly started provider processes.
+    pub debug_diagnostics: bool,
+}
+
+/// The Claude Code section of `settings.toml` (`[provider.claude]`, SPEC-010 E12). A store
+/// without a settings file reads as [`Default`]: Claude Code off, its executable found by
+/// detection.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -128,9 +139,9 @@ pub struct ClaudeCodeCommands {
     pub sandboxed: bool,
 }
 
-/// The Codex section of `settings.toml` (`[provider.codex]`, SPEC-010 E14). Every provider is
-/// optional. A file without this section reads as [`Default`] (Codex on, executable found by
-/// detection) except that a legacy `[provider]` `executable_path` stays the saved path.
+/// The Codex section of `settings.toml` (`[provider.codex]`, SPEC-010 E14, SPEC-021 REQ-139.2):
+/// whether Codex is on, its executable and its integration switches. A store without a settings
+/// file reads as [`Default`]: Codex on, executable found by detection, integrations on.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -139,9 +150,14 @@ pub struct CodexSettings {
     /// starts no process, discovery or proof (REQ-063.1).
     pub enabled: bool,
     /// An absolute path to the native `codex` executable chosen by the user; `None` uses
-    /// detection. The `executable_path` of [`AgentConfiguration`] mirrors the resolved executable
-    /// for older builds; resolution reads this field.
+    /// detection. Every reader resolves it by the one executable rule.
     pub executable_path: Option<String>,
+    /// Allows configured direct MCP servers in Codex sessions.
+    pub mcp_servers_enabled: bool,
+    /// Allows installed Codex plugins and their bundled capabilities in Codex sessions.
+    pub plugins_enabled: bool,
+    /// Allows the Codex skills catalog and skill invocation in Codex sessions.
+    pub skills_enabled: bool,
 }
 
 impl Default for CodexSettings {
@@ -149,13 +165,17 @@ impl Default for CodexSettings {
         Self {
             enabled: true,
             executable_path: None,
+            mcp_servers_enabled: true,
+            plugins_enabled: true,
+            skills_enabled: true,
         }
     }
 }
 
-/// What Peer Spec found of one provider's installation (REQ-063.2). Reading it starts the
-/// provider's version check (for Claude Code also its sign-in check) only while the provider is
-/// turned on; only the sign-in state and method are read, never the account.
+/// What Peer Spec found of one provider's installation (REQ-063.2, SPEC-021 REQ-139.1): one shape
+/// for every provider, so an interface decides by these fields, not by the provider's name.
+/// Reading it starts the provider's checks only while the provider is turned on; only the sign-in
+/// state and method are read, never a credential or the account's address.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ProviderStatus {
@@ -166,7 +186,54 @@ pub struct ProviderStatus {
     pub executable_path: Option<String>,
     /// The version the executable reported.
     pub version: Option<String>,
+    /// The readiness verdict for turns.
     pub state: InstallState,
+    /// What the provider's program reported about its sign-in; `Unknown` when it was not read.
+    pub sign_in: SignInState,
+    /// How a person signs in to this provider; the same for every status of the provider.
+    pub sign_in_support: SignInSupport,
+    /// What confines this provider's commands on this computer; known without starting anything.
+    pub protection: ProviderProtection,
+}
+
+impl ProviderStatus {
+    /// The status of `provider` with its static facts ([`SignInSupport`], [`ProviderProtection`]).
+    pub(crate) fn new(
+        provider: ProviderKind,
+        enabled: bool,
+        executable_path: Option<String>,
+        version: Option<String>,
+        state: InstallState,
+        sign_in: SignInState,
+    ) -> Self {
+        Self {
+            provider,
+            enabled,
+            executable_path,
+            version,
+            state,
+            sign_in,
+            sign_in_support: provider.sign_in_support(),
+            protection: provider.protection(),
+        }
+    }
+
+    /// A provider turned off in Settings: nothing was resolved, started or asked.
+    pub(crate) fn disabled(provider: ProviderKind) -> Self {
+        Self::new(
+            provider,
+            false,
+            None,
+            None,
+            InstallState::Disabled,
+            SignInState::Unknown {
+                reason: format!(
+                    "{} is turned off, so its sign-in was not read.",
+                    provider.display_name()
+                ),
+            },
+        )
+    }
 }
 
 /// The availability of one provider for turns.
@@ -175,16 +242,94 @@ pub struct ProviderStatus {
 pub enum InstallState {
     /// Turned off in Settings; nothing was started.
     Disabled,
-    /// Installed, at least the minimum version and, where the provider has one, signed in.
+    /// Installed, at least the minimum version and not reported as signed out.
     Ready,
     /// No native executable was found, or the saved path is not one.
     NotInstalled,
-    /// The provider reports no sign-in; sign in through the provider itself.
+    /// The provider definitely reports no sign-in; sign in through the provider itself. An
+    /// unread or unrecognised sign-in never produces this verdict.
     NotSignedIn,
     /// Older than the oldest version this Peer Spec supports.
     TooOld { minimum: String },
     /// Installed but could not be checked (the program failed or its report was not understood).
     Unavailable { reason: String },
+}
+
+/// What a provider's own program reports about its sign-in (SPEC-021 D3, D8). Peer Spec never
+/// reads, holds or passes the credential.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum SignInState {
+    /// The program reports a sign-in with `method`. `account` is a display label the program
+    /// shows the person, never a credential; Peer Spec fills none today (it does not read
+    /// e-mail addresses).
+    SignedIn {
+        method: SignInMethod,
+        account: Option<String>,
+    },
+    /// The program reports that it is not signed in.
+    NotSignedIn,
+    /// The program needs no sign-in for its configured model provider (Codex reporting
+    /// `requiresOpenaiAuth: false`).
+    NotRequired,
+    /// Not read (the provider is off, not installed or too old), the program did not answer, or
+    /// its answer was not understood. Never shown as signed in.
+    Unknown { reason: String },
+}
+
+/// How a provider's program is signed in, as it reports it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum SignInMethod {
+    /// A subscription account (ChatGPT plan, Claude subscription); `plan` is the plan the program
+    /// names, when it names one (`plus`, `max`).
+    Subscription { plan: Option<String> },
+    /// An API key, so usage bills an API account (REQ-135.4).
+    ApiKey,
+    /// A cloud platform's credentials (Amazon Bedrock, Google Vertex AI, ...).
+    CloudProvider { name: String },
+    /// A method Peer Spec does not recognise, with the program's own label shown verbatim.
+    Other { label: String },
+}
+
+/// How a person signs in to a provider, so an interface needs no provider names (REQ-139.1).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct SignInSupport {
+    /// Peer Spec can start the program's own sign-in and sign-out (Codex's app-server login,
+    /// REQ-135.2).
+    pub in_app: bool,
+    /// The command a person runs in a terminal to sign in, offered with Copy (Claude Code,
+    /// REQ-135.3); `None` when none is offered.
+    pub command: Option<String>,
+}
+
+/// What confines a provider's commands on this computer (SPEC-021 D10, REQ-142). Known from the
+/// provider and the OS without starting anything; it claims only protection the core enforces.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum ProviderProtection {
+    /// Commands run in the provider's own OS sandbox, which Peer Spec requires: a turn whose
+    /// sandbox is unavailable is refused.
+    Sandboxed { check: ProtectionCheck },
+    /// The provider has no command sandbox on this OS: commands its turns run are unconfined.
+    /// Whether its turns may run commands at all is that provider's own option.
+    Unconfined,
+    /// Peer Spec refuses this provider's turns on this OS because its sandbox is not verified
+    /// here (Codex on Linux).
+    Unsupported,
+}
+
+/// How the sandbox of a [`ProviderProtection::Sandboxed`] provider is verified.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum ProtectionCheck {
+    /// The person can ask: `containment_status` reads the provider's sandbox state without a turn
+    /// (Codex, REQ-053.8). Opening Settings starts nothing (REQ-057.5).
+    OnRequest,
+    /// Verified when a turn starts; a turn whose sandbox is unavailable is refused (Claude Code's
+    /// `failIfUnavailable` on macOS).
+    AtTurnStart,
 }
 
 /// Existing saved provider selections predate capability switches and must retain their behavior.

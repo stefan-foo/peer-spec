@@ -224,6 +224,7 @@ impl Codex {
         app.save_codex_settings(CodexSettings {
             enabled: true,
             executable_path: Some(executable.to_string_lossy().into_owned()),
+            ..CodexSettings::default()
         })
         .unwrap();
         Self {
@@ -432,6 +433,7 @@ fn failed_refreshes_keep_the_last_good_read_and_a_disabled_codex_starts_nothing(
         .save_codex_settings(CodexSettings {
             enabled: false,
             executable_path: Some(codex.executable.to_string_lossy().into_owned()),
+            ..CodexSettings::default()
         })
         .unwrap();
     let limits = codex.refresh(LimitsRefresh::Requested);
@@ -448,6 +450,7 @@ fn failed_refreshes_keep_the_last_good_read_and_a_disabled_codex_starts_nothing(
         .save_codex_settings(CodexSettings {
             enabled: true,
             executable_path: Some(codex.executable.to_string_lossy().into_owned()),
+            ..CodexSettings::default()
         })
         .unwrap();
     let limits = codex.refresh(LimitsRefresh::Opened);
