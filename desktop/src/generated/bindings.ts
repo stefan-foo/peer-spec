@@ -342,18 +342,6 @@ export type AgentSkill = {
 	mention: string,
 };
 
-/**
- *  The switches of `settings.toml`'s `[provider]` section that belong to no single provider and
- *  need no default model; saved on their own ([`crate::Workbench::save_agent_switches`]).
- *  Provider-specific switches live in that provider's section (Codex's in [`CodexSettings`]).
- * 
- *  [`Default`] is the state of a store without settings: diagnostics off.
- */
-export type AgentSwitches = {
-	/**  Opt-in troubleshooting output for newly started provider processes. */
-	debug_diagnostics: boolean,
-};
-
 /**  One person's "Talk to my agent without asking" choice, which applies in every specification. */
 export type AgentTalkOverride = {
 	/**  The person's device key pin, lowercase hex. */
@@ -504,7 +492,7 @@ export type ChangeKind =
  */
 ({ CollaborationChanged: {
 	generation: number | null,
-} }) & { CatalogChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+} }) & { AgentSetupChanged?: never; CatalogChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**
  *  A shared specification changed on this device: as host, its state, options, people with
  *  access, connections, pending requests or invite link; as guest, the replica's link, people,
@@ -515,7 +503,7 @@ export type ChangeKind =
  */
 ({ ShareChanged: {
 	specification_id: string,
-} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
+} }) & { AgentSetupChanged?: never; CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
 /**
  *  The presence of a shared specification changed (who is present, their open file and code
  *  context), as this device hosts or joined it: re-read `Workbench::presence_status`, which is
@@ -526,16 +514,16 @@ export type ChangeKind =
 ({ PresenceChanged: {
 	specification_id: string,
 	version: number,
-} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+} }) & { AgentSetupChanged?: never; CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**  Immutable creation evidence was published or its review decision changed. */
 ({ CreationProposalChanged: {
 	conversation_id: string,
 	proposal_id: string,
-} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+} }) & { AgentSetupChanged?: never; CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**  The published catalog changed; `generation` is its publication generation. */
 ({ CatalogChanged: {
 	generation: number,
-} }) & { CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+} }) & { AgentSetupChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**
  *  The core changed or learned of a change to a document's saved bytes; `revision` is the
  *  content digest that `Workbench::document_revision` reports for them.
@@ -544,7 +532,7 @@ export type ChangeKind =
 	specification_id: string,
 	relative_path: string,
 	revision: string,
-} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+} }) & { AgentSetupChanged?: never; CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**
  *  A discussion's messages, resolution, title, read state or composer selection changed;
  *  `version` is its committed change version.
@@ -552,7 +540,7 @@ export type ChangeKind =
 ({ ConversationChanged: {
 	conversation_id: string,
 	version: number,
-} }) & { CatalogChanged?: never; CollaborationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+} }) & { AgentSetupChanged?: never; CatalogChanged?: never; CollaborationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**
  *  An agent run's snapshot changed (including `Queued` and `Applying` statuses and previews);
  *  `version` is its committed snapshot version.
@@ -560,7 +548,7 @@ export type ChangeKind =
 ({ RunChanged: {
 	run_id: string,
 	version: number,
-} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+} }) & { AgentSetupChanged?: never; CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**
  *  A steering request of a run was admitted or changed status; `version` counts the run's
  *  committed steering changes.
@@ -568,7 +556,7 @@ export type ChangeKind =
 ({ SteeringChanged: {
 	run_id: string,
 	version: number,
-} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never } | 
+} }) & { AgentSetupChanged?: never; CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never } | 
 /**
  *  A discussion's follow-ups (messages waiting for its turn to end) were queued, edited,
  *  removed, held or delivered; `version` is the value `Workbench::list_follow_ups` reports.
@@ -576,7 +564,7 @@ export type ChangeKind =
 ({ FollowUpsChanged: {
 	conversation_id: string,
 	version: number,
-} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+} }) & { AgentSetupChanged?: never; CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**
  *  A specification's editing mode, options, queue, job state or pause reason changed;
  *  `revision` is the value `Workbench::editing_queue_revision` returns.
@@ -584,12 +572,12 @@ export type ChangeKind =
 ({ EditingChanged: {
 	specification_id: string,
 	revision: number,
-} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+} }) & { AgentSetupChanged?: never; CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**  A long operation registered under an interface-chosen identifier settled. */
 ({ OperationSettled: {
 	operation_id: string,
 	outcome: OperationOutcome,
-} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+} }) & { AgentSetupChanged?: never; CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**
  *  A long operation registered under an interface-chosen identifier reported progress
  *  (fetch and branch switch; design §6, DR-18). Not tied to a commit and not versioned;
@@ -598,14 +586,14 @@ export type ChangeKind =
 ({ OperationProgressed: {
 	operation_id: string,
 	progress: OperationProgress,
-} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+} }) & { AgentSetupChanged?: never; CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**
  *  A specification's recovery state changed: a source operation needs or finished recovery,
  *  or its editing queue could not record why it stopped. Re-read its recovery and activity.
  */
 ({ RecoveryChanged: {
 	specification_id: string,
-} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+} }) & { AgentSetupChanged?: never; CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**
  *  An application setting was saved (by this or another window of the person's interface):
  *  re-read the settings of `area`. Not versioned and not tied to a specification; every save
@@ -613,7 +601,7 @@ export type ChangeKind =
  */
 ({ SettingsChanged: {
 	area: SettingsArea,
-} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+} }) & { AgentSetupChanged?: never; CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**
  *  The exclusive group or attention of one or more discussions changed. Re-read the inbox,
  *  counts and the destination's discussion lists. The fields name the owner: a specification
@@ -625,7 +613,7 @@ export type ChangeKind =
 ({ DiscussionGroupChanged: {
 	project_id: string | null,
 	specification_id: string | null,
-} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+} }) & { AgentSetupChanged?: never; CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**
  *  A provider's account limits changed: a refresh started or settled, a provider update or a
  *  limit event of a run was merged, or saved settings made them stale. Not versioned and not
@@ -633,7 +621,13 @@ export type ChangeKind =
  */
 ({ ProviderLimitsChanged: {
 	provider: ProviderKind,
-} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+} }) & { AgentSetupChanged?: never; CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+/**
+ *  The latest provider setup changed: a discovery finished, or one provider's facts were read
+ *  again (Check again, the sign-in refresh, sign-in or sign-out). Not versioned and not tied to
+ *  a commit (the setup is held in memory); re-read `Workbench::latest_agent_setup`.
+ */
+({ AgentSetupChanged: Record<string, never> }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**  Notices were missed or cannot be described; re-read every visible snapshot. */
 "Resync";
 
@@ -708,24 +702,6 @@ export type ClaudeCodeCommands = {
 	sandboxed: boolean,
 };
 
-/**
- *  The Claude Code section of `settings.toml` (`[provider.claude]`, SPEC-010 E12). A store
- *  without a settings file reads as [`Default`]: Claude Code off, its executable found by
- *  detection.
- */
-export type ClaudeCodeSettings = {
-	/**
-	 *  Whether Claude Code's models are offered and its turns may start. A turned-off provider
-	 *  starts no process, detection or turn (REQ-063.1).
-	 */
-	enabled: boolean,
-	/**
-	 *  An absolute path to the native `claude` executable chosen by the user; `None` uses
-	 *  detection.
-	 */
-	executable_path: string | null,
-};
-
 /**  How one person's code compares with the host's. */
 export type CodeContextState = 
 /**  Same HEAD commit as the host and no uncommitted changes outside the specification roots. */
@@ -754,30 +730,6 @@ export type CodeContextStatus = {
 	 *  matched ([`LocalCode`]).
 	 */
 	local: LocalCode,
-};
-
-/**
- *  The Codex section of `settings.toml` (`[provider.codex]`, SPEC-010 E14, SPEC-021 REQ-139.2):
- *  whether Codex is on, its executable and its integration switches. A store without a settings
- *  file reads as [`Default`]: Codex on, executable found by detection, integrations on.
- */
-export type CodexSettings = {
-	/**
-	 *  Whether Codex's models are offered and its processes may start. A turned-off provider
-	 *  starts no process, discovery or proof (REQ-063.1).
-	 */
-	enabled: boolean,
-	/**
-	 *  An absolute path to the native `codex` executable chosen by the user; `None` uses
-	 *  detection. Every reader resolves it by the one executable rule.
-	 */
-	executable_path: string | null,
-	/**  Allows configured direct MCP servers in Codex sessions. */
-	mcp_servers_enabled: boolean,
-	/**  Allows installed Codex plugins and their bundled capabilities in Codex sessions. */
-	plugins_enabled: boolean,
-	/**  Allows the Codex skills catalog and skill invocation in Codex sessions. */
-	skills_enabled: boolean,
 };
 
 /**  Visible fail-closed reasons. Error messages never include identity or received content. */
@@ -1206,6 +1158,17 @@ export type DecisionBlocker =
  *  proposal can be rejected or refreshed but not accepted. `acceptance_diagnostic` says why.
  */
 "NoCurrentPreview";
+
+/**
+ *  The choices of the Settings default models table as they run: each explicit selection carries
+ *  the level its model offers ([`Workbench::default_models`]).
+ */
+export type DefaultModels = {
+	/**  The Discussions default; `None` while none is configured (setup required). */
+	discussions: InlineChatDefaults | null,
+	prompt_refiner: ModelDefault,
+	diagram_repair: ModelDefault,
+};
 
 /**  A bundle that was written. */
 export type DiagnosticsExport = {
@@ -2408,17 +2371,10 @@ export type ModelDefault = { kind: "inherit" } | { kind: "explicit"; selection: 
 export type ModelPickerState = {
 	models: AgentModel[],
 	rows: ModelVisibilityRow[],
+	/**  The rows' providers, in the order their models are listed. */
+	groups: ProviderModelGroup[],
 	/**  No shown model is reported. Hidden choices stay hidden until the person shows one. */
 	unavailable: boolean,
-};
-
-/**
- *  Explicit reasoning visibility for one provider-qualified model. Unlisted models offer all
- *  their supported levels; listed models always retain at least one level.
- */
-export type ModelReasoningVisibility = {
-	model: ModelRef,
-	shown_reasoning_efforts: string[],
 };
 
 /**  One model of one provider: what a choice, a configuration, a run and a worker override name. */
@@ -2441,15 +2397,6 @@ export type ModelSource =
 { Curated: {
 	reason: string,
 } };
-
-/**
- *  Personal picker choices in `model-visibility.json`. An absent model list offers newly
- *  discovered models too. Reasoning restrictions belong to individual models, never providers.
- */
-export type ModelVisibility = {
-	shown_models: ModelRef[] | null,
-	model_reasoning: ModelReasoningVisibility[],
-};
 
 /**  A model row in Advanced, including hidden models and their supported levels. */
 export type ModelVisibilityRow = {
@@ -3110,6 +3057,35 @@ export type ProviderLimits = {
 };
 
 /**
+ *  One provider's models in the Models table (SPEC-021 D4): how many the pickers show, how many it
+ *  lists, and whether hiding all of them is allowed.
+ */
+export type ProviderModelGroup = {
+	provider: ProviderKind,
+	shown: number,
+	total: number,
+	/**
+	 *  Hiding every model of the provider keeps another provider's model shown (or none of its
+	 *  models is shown); otherwise the core refuses it, as it refuses hiding the last model.
+	 */
+	can_hide_all: boolean,
+};
+
+/**
+ *  The part of every provider's section that says whether it runs and which program
+ *  (SPEC-021 REQ-139.2), read and saved on its own ([`crate::Workbench::save_provider_program`]).
+ */
+export type ProviderProgram = {
+	/**  Whether the provider's models are offered and its processes may start (REQ-063.1). */
+	enabled: boolean,
+	/**
+	 *  An absolute path to the provider's native executable chosen by the person; `None` uses
+	 *  detection.
+	 */
+	executable_path: string | null,
+};
+
+/**
  *  What confines a provider's commands on this computer (SPEC-021 D10, REQ-142). Known from the
  *  provider and the OS without starting anything; it claims only protection the core enforces.
  */
@@ -3157,6 +3133,8 @@ export type ProviderState =
  */
 export type ProviderStatus = {
 	provider: ProviderKind,
+	/**  The provider's name as people read it ([`ProviderKind::display_name`]). */
+	display_name: string,
 	/**  Whether the provider is turned on in Settings. */
 	enabled: boolean,
 	/**  The executable that was checked; `None` when it is turned off or none was found. */
@@ -3656,6 +3634,29 @@ export type SendUnavailableReason =
 } }) & { EffortUnsupported?: never; ModelNotAdvertised?: never; ProviderUnavailable?: never };
 
 /**
+ *  One of the [`SessionSwitches`], named as its field, so Settings saves a switch without
+ *  knowing which section of `settings.toml` holds it.
+ */
+export type SessionSwitch = "mcp_servers_enabled" | "plugins_enabled" | "skills_enabled" | "debug_diagnostics";
+
+/**
+ *  The switches every provider spawn applies (turns, refinement, discovery, skill listing),
+ *  resolved from Codex's integration switches ([`CodexSettings`]) and the shared diagnostics
+ *  switch ([`AgentSwitches`]), or taken from a turn's frozen [`AgentConfiguration`]. Settings
+ *  shows them and saves one at a time ([`crate::Workbench::save_session_switch`]).
+ */
+export type SessionSwitches = {
+	/**  Allows configured direct MCP servers in provider sessions. */
+	mcp_servers_enabled: boolean,
+	/**  Allows installed Codex plugins and their bundled capabilities in provider sessions. */
+	plugins_enabled: boolean,
+	/**  Allows the Codex skills catalog and skill invocation in provider sessions. */
+	skills_enabled: boolean,
+	/**  Opt-in troubleshooting output for newly started provider processes. */
+	debug_diagnostics: boolean,
+};
+
+/**
  *  The saved settings a [`ChangeKind::SettingsChanged`] notice names, one per file of the
  *  person's settings (the data directory's personal settings files) or the app-level table that
  *  holds them.
@@ -3869,14 +3870,9 @@ export type SignInMethod =
  *  reads, holds or passes the credential.
  */
 export type SignInState = 
-/**
- *  The program reports a sign-in with `method`. `account` is a display label the program
- *  shows the person, never a credential; Peer Spec fills none today (it does not read
- *  e-mail addresses).
- */
+/**  The program reports a sign-in with `method`; the account itself is never read. */
 ({ SignedIn: {
 	method: SignInMethod,
-	account: string | null,
 } }) & { Unknown?: never } | 
 /**  The program reports that it is not signed in. */
 "NotSignedIn" | 

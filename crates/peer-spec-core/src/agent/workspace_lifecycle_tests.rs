@@ -5,7 +5,7 @@ use super::*;
 use crate::Workbench;
 use crate::agent::providers::fake::{MODEL, QUESTION};
 use crate::agent::{
-    AgentActionIntent, AgentAnswer, AgentRun, AgentRunStatus, CodexSettings, ModelRef, ProviderKind,
+    AgentActionIntent, AgentAnswer, AgentRun, AgentRunStatus, ModelRef, ProviderKind,
 };
 use crate::journal::{Phase, faults};
 use crate::preferences::InlineChatDefaults;
@@ -19,12 +19,15 @@ fn id() -> String {
 
 /// Settings whose default model is the fake's.
 fn configure_fake(app: &Workbench) {
-    app.save_codex_settings(CodexSettings {
-        executable_path: Some(crate::test_support::absolute(
-            "/missing/peer-spec-fake-provider-codex",
-        )),
-        ..CodexSettings::default()
-    })
+    app.save_provider_program(
+        crate::agent::ProviderKind::Codex,
+        crate::agent::ProviderProgram {
+            enabled: true,
+            executable_path: Some(crate::test_support::absolute(
+                "/missing/peer-spec-fake-provider-codex",
+            )),
+        },
+    )
     .unwrap();
     app.configure_agent(InlineChatDefaults {
         model: ModelRef {

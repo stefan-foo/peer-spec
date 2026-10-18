@@ -6,10 +6,9 @@ import { click, mount, query } from "../../components/mountForTest";
 import type { AgentSetup, ProviderStatus } from "../../generated/bindings";
 import {
   checkProvider,
-  claudeCodeSettings,
+  providerProgram,
   refreshSignIn,
-  codexSettings,
-  saveClaudeCodeSettings,
+  saveProviderProgram,
   signInProvider,
   signOutProvider,
 } from "../../ipc/agentSettings";
@@ -29,10 +28,8 @@ vi.mock("../../ipc/agentSettings", () => ({
   refreshSignIn: vi.fn(),
   signInProvider: vi.fn(),
   signOutProvider: vi.fn(),
-  claudeCodeSettings: vi.fn(),
-  codexSettings: vi.fn(),
-  saveClaudeCodeSettings: vi.fn(),
-  updateCodexSettings: vi.fn(),
+  providerProgram: vi.fn(),
+  saveProviderProgram: vi.fn(),
   chooseProgramFile: vi.fn(),
 }));
 vi.mock("../../ipc/clipboard", () => ({ writeClipboardText: vi.fn() }));
@@ -64,7 +61,7 @@ const codex: ProviderStatus = {
   executable_path: "C:\\codex.exe",
   version: "0.143.0",
   state: "Ready",
-  sign_in: { SignedIn: { method: { Subscription: { plan: null } }, account: null } },
+  sign_in: { SignedIn: { method: { Subscription: { plan: null } } } },
   sign_in_support: { in_app: false, command: null },
   protection: { Sandboxed: { check: "OnRequest" } },
   model_source: "Program",
@@ -77,7 +74,7 @@ const claude: ProviderStatus = {
   executable_path: "C:\\claude.exe",
   version: "2.1.296",
   state: "Ready",
-  sign_in: { SignedIn: { method: { Subscription: { plan: null } }, account: null } },
+  sign_in: { SignedIn: { method: { Subscription: { plan: null } } } },
   sign_in_support: { in_app: false, command: "claude auth login" },
   protection: "Unconfined",
   model_source: "Program",
@@ -126,15 +123,8 @@ function button(container: HTMLElement, label: string): HTMLButtonElement {
 beforeEach(() => {
   vi.resetAllMocks();
   vi.mocked(cancelOperation).mockResolvedValue(null);
-  vi.mocked(codexSettings).mockResolvedValue({
-    enabled: true,
-    executable_path: null,
-    mcp_servers_enabled: false,
-    plugins_enabled: false,
-    skills_enabled: true,
-  });
-  vi.mocked(claudeCodeSettings).mockResolvedValue({ enabled: true, executable_path: null });
-  vi.mocked(saveClaudeCodeSettings).mockResolvedValue(null);
+  vi.mocked(providerProgram).mockResolvedValue({ enabled: true, executable_path: null });
+  vi.mocked(saveProviderProgram).mockImplementation((_provider, program) => Promise.resolve(program));
   vi.mocked(checkProvider).mockResolvedValue(claude);
 });
 
@@ -165,7 +155,7 @@ describe("Providers page rows", () => {
   });
 
   it("shows an API key on the row as the billing method", async () => {
-    show(codex, { ...claude, sign_in: { SignedIn: { method: "ApiKey", account: null } } });
+    show(codex, { ...claude, sign_in: { SignedIn: { method: "ApiKey" } } });
     const view = mount(h(ProvidersPage));
     await settle();
     expect(query(row(view.container, "Claude Code"), ".provider-row-signin").getAttribute("data-tone")).toBe(
@@ -324,14 +314,19 @@ describe("Providers page checks", () => {
 
   it("turns a provider on, saves its section and checks that provider only", async () => {
     show(codex, { ...claude, enabled: false, state: "Disabled", version: null });
-    vi.mocked(claudeCodeSettings).mockResolvedValue({ enabled: false, executable_path: null });
+    vi.mocked(providerProgram).mockImplementation((provider) =>
+      Promise.resolve({ enabled: provider !== "claude", executable_path: null }),
+    );
     const view = mount(h(ProvidersPage));
     await settle();
     const toggle = query(view.container, "button[role=switch][aria-label='Use Claude Code']");
     expect(toggle.getAttribute("aria-checked")).toBe("false");
     click(toggle);
     await settle();
-    expect(saveClaudeCodeSettings).toHaveBeenCalledExactlyOnceWith({ enabled: true, executable_path: null });
+    expect(saveProviderProgram).toHaveBeenCalledExactlyOnceWith("claude", {
+      enabled: true,
+      executable_path: null,
+    });
     expect(checkProvider).toHaveBeenCalledExactlyOnceWith("claude", "operation");
     view.unmount();
   });

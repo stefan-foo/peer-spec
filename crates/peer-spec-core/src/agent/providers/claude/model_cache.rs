@@ -23,9 +23,9 @@ use crate::agent::providers::program_identity::{ProgramDigests, ProgramIdentity}
 use crate::agent::{AgentModel, ClaudeCodeSettings, InstallState, ProviderStatus};
 use crate::{Cancellation, WorkbenchError};
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 /// Entries kept; a full map is cleared before the next insert.
 const ENTRY_LIMIT: usize = 32;
@@ -35,13 +35,33 @@ const ENTRY_LIMIT: usize = 32;
 pub(crate) struct ClaudeModelCache {
     digests: ProgramDigests,
     entries: Mutex<HashMap<CacheKey, ClaudeModels>>,
+    /// The program [`Self::known`] last resolved, so a lookup checks it with one metadata read
+    /// instead of resolving the executable again. A leaf lock held only to read or replace it.
+    known_program: Mutex<Option<KnownProgram>>,
 }
 
 /// What a discovery's outcome depends on.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct CacheKey {
     program: ProgramIdentity,
-    configuration: String,
+    configuration: &'static str,
+}
+
+/// The key of `program` under Peer Spec's discovery invocation.
+fn key(program: ProgramIdentity) -> CacheKey {
+    CacheKey {
+        program,
+        configuration: configuration_digest(),
+    }
+}
+
+/// The program [`ClaudeModelCache::known`] resolved for a saved executable path.
+#[derive(Clone)]
+struct KnownProgram {
+    /// The saved `executable_path` it was resolved from; `None` for detection.
+    saved: Option<String>,
+    executable: PathBuf,
+    key: CacheKey,
 }
 
 /// Whether a lookup may answer from the cache.
@@ -65,10 +85,7 @@ impl ClaudeModelCache {
         freshness: Freshness,
         cancellation: &Cancellation,
     ) -> Result<ClaudeModels, WorkbenchError> {
-        let key = CacheKey {
-            program: self.digests.identity(executable, "Claude Code")?,
-            configuration: configuration_digest(&invocation::discovery_command(executable)),
-        };
+        let key = key(self.digests.identity(executable, "Claude Code")?);
         if freshness == Freshness::Cached
             && let Some(models) = self.lock().get(&key)
         {
@@ -85,17 +102,33 @@ impl ClaudeModelCache {
 
     /// The cached outcome for the program `settings` resolve to, reading only its metadata (its
     /// digest must be memoized) and starting nothing; `None` when Claude Code is off or nothing is
-    /// cached for that program.
+    /// cached for that program. The program resolved last is checked with one metadata read and
+    /// resolved again only when that read no longer matches or the saved path changed.
     pub(in crate::agent) fn known(&self, settings: &ClaudeCodeSettings) -> Option<ClaudeModels> {
         if !settings.enabled {
             return None;
         }
-        let executable = executable::resolve(settings)?;
-        let key = CacheKey {
-            program: self.digests.memoized(&executable)?,
-            configuration: configuration_digest(&invocation::discovery_command(&executable)),
-        };
+        let key = self.known_key(settings)?;
         self.lock().get(&key).cloned()
+    }
+
+    /// The key of the program `settings` resolve to; see [`Self::known`].
+    fn known_key(&self, settings: &ClaudeCodeSettings) -> Option<CacheKey> {
+        let last = crate::execution::recover_lock(&self.known_program).clone();
+        if let Some(last) = last
+            && last.saved == settings.executable_path
+            && self.digests.memoized(&last.executable).as_ref() == Some(&last.key.program)
+        {
+            return Some(last.key);
+        }
+        let executable = executable::resolve(settings)?;
+        let key = key(self.digests.memoized(&executable)?);
+        *crate::execution::recover_lock(&self.known_program) = Some(KnownProgram {
+            saved: settings.executable_path.clone(),
+            executable,
+            key: key.clone(),
+        });
+        Some(key)
     }
 
     /// Claude Code's models for a status read (`executable::status`) in `cwd`: discovered from
@@ -135,9 +168,16 @@ impl ClaudeModelCache {
     }
 }
 
+/// The digest of Peer Spec's discovery invocation ([`command_digest`]), computed once: its
+/// arguments and added environment do not depend on the executable.
+fn configuration_digest() -> &'static str {
+    static DIGEST: OnceLock<String> = OnceLock::new();
+    DIGEST.get_or_init(|| command_digest(&invocation::discovery_command(Path::new("claude"))))
+}
+
 /// The digest of the arguments and added environment of the discovery `command`; see the module
 /// documentation.
-fn configuration_digest(command: &Command) -> String {
+fn command_digest(command: &Command) -> String {
     let arguments: Vec<String> = command
         .get_args()
         .map(|argument| argument.to_string_lossy().into_owned())

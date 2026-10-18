@@ -1,5 +1,5 @@
 import type { PopUpOption } from "../../components";
-import type { AgentModel, AgentSwitches, CodexSettings, ModelRef } from "../../generated/bindings";
+import type { AgentModel, ModelRef } from "../../generated/bindings";
 
 /** A model and its reasoning effort: one choice, always saved together (the proposal's save rules). */
 export interface ModelPair {
@@ -97,38 +97,6 @@ export function describeChoice(saved: ModelPair | null, models: readonly AgentMo
  */
 export function levelForChosenModel(model: AgentModel, current: string): string {
   return model.reasoning_efforts.includes(current) ? current : model.default_reasoning_effort;
-}
-
-/** Codex's integration switches, saved in its own section (`[provider.codex]`). */
-export type CodexSwitchField = "mcp_servers_enabled" | "plugins_enabled" | "skills_enabled";
-
-/**
- * The switches Settings shows: the shared ones (`[provider]`, diagnostics) and
- * Codex's integration switches.
- */
-export type ProviderSwitches = AgentSwitches & Pick<CodexSettings, CodexSwitchField>;
-
-/** One switch of {@link ProviderSwitches}. */
-export type SwitchField = keyof ProviderSwitches;
-
-/** The saved switches, from the saved shared switches and Codex's section. */
-export function providerSwitches(shared: AgentSwitches, codex: CodexSettings): ProviderSwitches {
-  return {
-    debug_diagnostics: shared.debug_diagnostics,
-    mcp_servers_enabled: codex.mcp_servers_enabled,
-    plugins_enabled: codex.plugins_enabled,
-    skills_enabled: codex.skills_enabled,
-  };
-}
-
-/** Whether `field` is saved in Codex's section rather than with the shared switches. */
-export function isCodexSwitch(field: SwitchField): field is CodexSwitchField {
-  return field !== "debug_diagnostics";
-}
-
-/** `switches` with one switch set. */
-export function withSwitch<T extends object>(switches: T, field: keyof T, value: boolean): T {
-  return { ...switches, [field]: value };
 }
 
 /** "Updated 14:02": when the models were last loaded, in the person's locale. */

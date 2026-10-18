@@ -1,15 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import type { AgentModel, CodexSettings } from "../../generated/bindings";
-import {
-  describeChoice,
-  isCodexSwitch,
-  levelForChosenModel,
-  providerSwitches,
-  reasoningLabel,
-  updatedText,
-  withSwitch,
-} from "./agentChoice";
+import type { AgentModel } from "../../generated/bindings";
+import { describeChoice, reasoningLabel, updatedText } from "./agentChoice";
 
 function model(id: string, efforts: string[], fallback: string): AgentModel {
   return {
@@ -55,34 +47,6 @@ describe("the pop-ups of a model choice", () => {
     expect(view.modelValue).toBe("");
     expect(view.modelOptions[0]).toMatchObject({ label: "Choose a model", disabled: true });
     expect(view.effortOptions).toHaveLength(1);
-  });
-
-  it("keeps the level of a newly chosen model when it offers it, else starts at its default", () => {
-    expect(levelForChosenModel(advertised[0]!, "high")).toBe("high");
-    expect(levelForChosenModel(advertised[1]!, "high")).toBe("medium");
-  });
-});
-
-describe("the Safety switches", () => {
-  const codex: CodexSettings = {
-    enabled: true,
-    executable_path: "C:/codex.exe",
-    mcp_servers_enabled: true,
-    plugins_enabled: false,
-    skills_enabled: true,
-  };
-
-  it("show the shared switches with Codex's integration switches and save each in its own section", () => {
-    const switches = providerSwitches({ debug_diagnostics: true }, codex);
-    expect(switches).toEqual({
-      debug_diagnostics: true,
-      mcp_servers_enabled: true,
-      plugins_enabled: false,
-      skills_enabled: true,
-    });
-    expect(isCodexSwitch("skills_enabled")).toBe(true);
-    expect(isCodexSwitch("debug_diagnostics")).toBe(false);
-    expect(withSwitch(codex, "skills_enabled", false)).toEqual({ ...codex, skills_enabled: false });
   });
 });
 

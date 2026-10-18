@@ -78,7 +78,7 @@ impl LatestDiscovery {
     /// Records the setup of a finished discovery as the latest one and announces it on `changes`.
     pub(super) fn record(&self, setup: &AgentSetup, changes: &ChangeFeed) {
         self.settle(Some(setup.clone()), true);
-        changes.publish(ChangeKind::AgentSetupChanged);
+        changes.publish(ChangeKind::AgentSetupChanged {});
     }
 
     /// Changes the latest setup with `change` (Check again and sign-in replace one provider's
@@ -105,7 +105,7 @@ impl LatestDiscovery {
                 }
             }
         }
-        changes.publish(ChangeKind::AgentSetupChanged);
+        changes.publish(ChangeKind::AgentSetupChanged {});
     }
 
     /// Cancels a running launch discovery (shutdown).

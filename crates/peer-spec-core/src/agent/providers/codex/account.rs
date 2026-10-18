@@ -255,10 +255,7 @@ pub(in crate::agent) fn sign_in(response: &Value) -> SignInState {
             label: other.to_owned(),
         },
     };
-    SignInState::SignedIn {
-        method,
-        account: None,
-    }
+    SignInState::SignedIn { method }
 }
 
 #[cfg(test)]
@@ -365,7 +362,6 @@ mod tests {
                 method: SignInMethod::Subscription {
                     plan: Some("plus".into())
                 },
-                account: None,
             }
         );
         assert!(!format!("{:?}", sign_in(&chatgpt)).contains("example.com"));
@@ -373,14 +369,12 @@ mod tests {
             sign_in(&json!({"account": {"type": "chatgpt", "planType": null}})),
             SignInState::SignedIn {
                 method: SignInMethod::Subscription { plan: None },
-                account: None,
             }
         );
         assert_eq!(
             sign_in(&json!({"account": {"type": "apiKey"}, "requiresOpenaiAuth": true})),
             SignInState::SignedIn {
                 method: SignInMethod::ApiKey,
-                account: None,
             }
         );
         assert_eq!(
@@ -389,7 +383,6 @@ mod tests {
                 method: SignInMethod::CloudProvider {
                     name: "Amazon Bedrock".into()
                 },
-                account: None,
             }
         );
         assert_eq!(
@@ -398,7 +391,6 @@ mod tests {
                 method: SignInMethod::Other {
                     label: "enterpriseSso".into()
                 },
-                account: None,
             }
         );
         assert_eq!(

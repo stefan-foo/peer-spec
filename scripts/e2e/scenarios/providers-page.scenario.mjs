@@ -111,7 +111,7 @@ export async function run(app) {
     },
   });
   const claude = installFakeClaude(app);
-  await invoke(window, "save_claude_code_settings", { settings: { enabled: false, executable_path: claude } });
+  await invoke(window, "save_provider_program", { provider: "claude", program: { enabled: false, executable_path: claude } });
 
   await openProviders(window);
   // The window found no Codex at launch; Check again on the selected provider (Codex) reads the

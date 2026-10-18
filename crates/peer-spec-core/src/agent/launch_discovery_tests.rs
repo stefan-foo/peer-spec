@@ -1,7 +1,7 @@
 //! SPEC-014 D12: the launch discovers once, and every window adopts its result without starting
 //! another discovery or waiting forever.
 use super::*;
-use crate::agent::{CodexSettings, ModelRef, ProviderKind};
+use crate::agent::{ModelRef, ProviderKind};
 use crate::execution::tests::block_on;
 use crate::preferences::InlineChatDefaults;
 use crate::review::test_support::ProposalFixture;
@@ -19,10 +19,13 @@ fn configure(app: &Workbench) {
 
 /// Settings whose default model is the test provider's, with `executable` as the saved Codex.
 fn configure_executable(app: &Workbench, executable: String) {
-    app.save_codex_settings(CodexSettings {
-        executable_path: Some(executable),
-        ..CodexSettings::default()
-    })
+    app.save_provider_program(
+        crate::agent::ProviderKind::Codex,
+        crate::agent::ProviderProgram {
+            enabled: true,
+            executable_path: Some(executable),
+        },
+    )
     .unwrap();
     app.configure_agent(InlineChatDefaults {
         model: ModelRef {
@@ -95,7 +98,7 @@ fn setup_changes_are_announced_and_a_provider_read_records_a_setup() {
             .changes()
             .notices_after(after)
             .iter()
-            .any(|notice| notice.kind == crate::ChangeKind::AgentSetupChanged)
+            .any(|notice| notice.kind == crate::ChangeKind::AgentSetupChanged {})
     };
     assert!(block_on(app.latest_agent_setup()).is_none());
     let before = app.latest_change_sequence();

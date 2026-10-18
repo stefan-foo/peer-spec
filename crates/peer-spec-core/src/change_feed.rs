@@ -172,7 +172,7 @@ pub enum ChangeKind {
     /// The latest provider setup changed: a discovery finished, or one provider's facts were read
     /// again (Check again, the sign-in refresh, sign-in or sign-out). Not versioned and not tied to
     /// a commit (the setup is held in memory); re-read `Workbench::latest_agent_setup`.
-    AgentSetupChanged,
+    AgentSetupChanged {},
     /// Notices were missed or cannot be described; re-read every visible snapshot.
     Resync,
 }

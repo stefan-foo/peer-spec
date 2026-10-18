@@ -28,10 +28,13 @@ impl Fixture {
             )
             .unwrap()
             .project_id;
-        app.save_codex_settings(crate::agent::CodexSettings {
-            executable_path: Some(crate::test_support::absolute("/unused/fake")),
-            ..crate::agent::CodexSettings::default()
-        })
+        app.save_provider_program(
+            crate::agent::ProviderKind::Codex,
+            crate::agent::ProviderProgram {
+                enabled: true,
+                executable_path: Some(crate::test_support::absolute("/unused/fake")),
+            },
+        )
         .unwrap();
         app.configure_agent(crate::preferences::InlineChatDefaults {
             model: ModelRef {

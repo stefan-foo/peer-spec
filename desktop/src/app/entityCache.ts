@@ -74,7 +74,7 @@ export function noticeEffect(kind: ChangeKind): NoticeEffect {
   if (kind === "Resync") {
     return { kind: "resync" };
   }
-  if (kind === "AgentSetupChanged") {
+  if ("AgentSetupChanged" in kind) {
     return { kind: "entity", key: entityKeys.agentSetup, version: null };
   }
   if ("CollaborationChanged" in kind) {

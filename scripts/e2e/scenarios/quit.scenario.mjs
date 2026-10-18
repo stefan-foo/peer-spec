@@ -47,8 +47,10 @@ export async function run(app) {
   // Saving the provider runs a discovery of its own, which this one answers.
   writeFileSync(answer, "");
   await app.window.waitForText("No projects", { timeout: 20_000 });
-  await invoke(app.window, "save_codex_settings", { settings: { enabled: true, executable_path: executable,
-    mcp_servers_enabled: false, plugins_enabled: false, skills_enabled: false } });
+  await invoke(app.window, "save_provider_program", { provider: "codex", program: { enabled: true, executable_path: executable } });
+  for (const name of ["mcp_servers_enabled", "plugins_enabled", "skills_enabled"]) {
+    await invoke(app.window, "save_session_switch", { switch: name, enabled: false });
+  }
   await invoke(app.window, "configure_agent", { defaults: {
     model: { provider: "codex", model_id: "fixture" }, reasoning_effort: "high" } });
   const answered = modelListRequests(log);

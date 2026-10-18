@@ -265,10 +265,7 @@ fn parse_sign_in(output: &[u8]) -> Result<SignInState, WorkbenchError> {
             label: other.to_owned(),
         },
     };
-    Ok(SignInState::SignedIn {
-        method,
-        account: None,
-    })
+    Ok(SignInState::SignedIn { method })
 }
 
 /// The name of the cloud platform Claude Code reports as `apiProvider`; an unknown one verbatim.
@@ -305,10 +302,7 @@ mod tests {
     #[test]
     fn sign_in_reads_only_state_and_method() {
         let subscription = br#"{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty","email":"someone@example.com","orgId":"x","orgName":"y","subscriptionType":"max"}"#;
-        let signed_in = |method| SignInState::SignedIn {
-            method,
-            account: None,
-        };
+        let signed_in = |method| SignInState::SignedIn { method };
         assert_eq!(
             parse_sign_in(subscription).unwrap(),
             signed_in(SignInMethod::Subscription {

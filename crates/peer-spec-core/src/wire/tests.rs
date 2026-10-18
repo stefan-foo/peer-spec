@@ -68,7 +68,10 @@ fn change_notices_have_a_pinned_shape() {
         json!({"sequence": 7, "kind": {"RunChanged": {"run_id": "r", "version": 2}}}),
     );
     pinned(ChangeKind::Resync, json!("Resync"));
-    pinned(ChangeKind::AgentSetupChanged, json!("AgentSetupChanged"));
+    pinned(
+        ChangeKind::AgentSetupChanged {},
+        json!({"AgentSetupChanged": {}}),
+    );
     pinned(
         ChangeKind::ProviderLimitsChanged {
             provider: crate::agent::ProviderKind::Codex,
