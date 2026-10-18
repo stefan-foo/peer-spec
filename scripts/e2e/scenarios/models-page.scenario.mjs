@@ -56,7 +56,8 @@ async function tooltipOf(window, selector) {
   await window.hoverAt(0, 0);
   await window.waitUntil("an earlier tooltip to close", () => window.evaluate(`document.querySelector(${JSON.stringify(TOOLTIP)}) === null`));
   await window.hoverAt(box.x, box.y);
-  await window.waitForSelector(TOOLTIP);
+  // The bubble never takes the pointer, so the harness's visible-and-unobscured wait does not apply.
+  await window.waitUntil("the tooltip", () => window.evaluate(`document.querySelector(${JSON.stringify(TOOLTIP)}) !== null`));
   return window.evaluate(`document.querySelector(${JSON.stringify(TOOLTIP)}).textContent`);
 }
 
@@ -101,7 +102,7 @@ export async function run(app) {
     { name: "Codex", expanded: "true" },
     { name: "Claude Code", count: "3 of 3 shown", expanded: "false" },
   ]);
-  if (await page.evaluate(`document.querySelector(${JSON.stringify(`${TABLE} button[aria-label="Show Claude Opus 5.5"]`)})?.checkVisibility() === true`)) {
+  if (await page.evaluate(`document.querySelector(${JSON.stringify(`${TABLE} button[aria-label="Show Opus 5.5"]`)})?.checkVisibility() === true`)) {
     throw new StepFailure("Claude Code's models are still visible after collapsing the group.");
   }
   await page.screenshot("02-claude-collapsed");
@@ -148,7 +149,10 @@ export async function run(app) {
 
   // Claude Code's models are shown again before the restart, collapsed as they were.
   await page.clickByName("Show all Claude Code models", { role: "button" });
-  await waitForGroups(page, "Claude Code shown again", [{ name: "Claude Code", count: "3 of 3 shown", expanded: "false" }]);
+  await waitForGroups(page, "Claude Code shown again", [
+    { name: "Codex" },
+    { name: "Claude Code", count: "3 of 3 shown", expanded: "false" },
+  ]);
   await saved(page);
   await closeSettings(page);
 
