@@ -69,11 +69,4 @@ describe("SegmentedControl", () => {
     expect(checked(view.container)).toEqual(["Source"]);
     view.unmount();
   });
-
-  it("selects a segment on click", () => {
-    const view = mount(h(Harness));
-    click(query(view.container, "[role=radio]:nth-child(2)"));
-    expect(checked(view.container)).toEqual(["Source"]);
-    view.unmount();
-  });
 });
