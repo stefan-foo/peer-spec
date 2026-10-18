@@ -56,6 +56,12 @@ function RowSummary({ status, checking }: { status: ProviderStatus; checking: bo
   );
 }
 
+/** Props of {@link ProvidersPage}. */
+export interface ProvidersPageProps {
+  /** Selects that provider's row, for each new object (a link from another page). */
+  request?: { provider: ProviderKind } | undefined;
+}
+
 /**
  * The Providers page (SPEC-021 D2): one row for each provider the core reports, in the core's
  * order, with its state, version, how it is signed in and the Use switch; the selected row's details
@@ -67,7 +73,7 @@ function RowSummary({ status, checking }: { status: ProviderStatus; checking: bo
  * program opens its own browser flow and the page adopts the status the core returns. Rendering starts nothing beyond the limits of the selected provider
  * when it is on.
  */
-export function ProvidersPage(): ReactElement {
+export function ProvidersPage({ request }: ProvidersPageProps): ReactElement {
   const models = useAgentModels();
   const { setup, adoptLatestSetup, discover, discovering, refusal } = models;
   const providers = setup?.providers;
@@ -75,7 +81,13 @@ export function ProvidersPage(): ReactElement {
   const { settings, failure: readFailure, save } = useProviderSettings(kinds);
   const checks = useProviderChecks(adoptLatestSetup);
   const signIns = useProviderSignIn(adoptLatestSetup);
-  const [chosen, setChosen] = useState<ProviderKind | undefined>(undefined);
+  const [chosen, setChosen] = useState<ProviderKind | undefined>(request?.provider);
+  // A link from another page selects that provider's row (adjusted while rendering, not in an effect).
+  const [seenRequest, setSeenRequest] = useState(request);
+  if (request !== seenRequest) {
+    setSeenRequest(request);
+    if (request !== undefined) setChosen(request.provider);
+  }
   const [saving, setSaving] = useState<ProviderKind | null>(null);
   const [saveFailure, setSaveFailure] = useState<string | null>(null);
   const { query, titleMatches } = useContext(SettingsSearchContext);
