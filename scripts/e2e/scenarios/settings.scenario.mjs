@@ -48,6 +48,8 @@ async function checkCommandsSwitch(window) {
   await window.screenshot("02b-agent-commands");
   await window.click(switchSelector);
   await window.waitUntil("the commands switch to be off", async () => (await checked()) === "false");
+  // The switch is disabled while its write runs; a click in that time is lost.
+  await window.waitUntil("the write to finish", () => window.evaluate(`!document.querySelector(${JSON.stringify(switchSelector)}).disabled`));
   await window.click(switchSelector);
   await window.waitUntil("the commands switch to be on again", async () => (await checked()) === "true");
 }
