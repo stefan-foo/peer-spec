@@ -60,12 +60,6 @@ struct AgentComposer: View {
                         .accessibilityLabel("Codex provisional response")
                 }
                 if let error = run.error { InlineNotice(message: error) }
-                if let outcome = agent.outcome(for: run), outcome.action.intent == .requestEdit,
-                   outcome.proposal == nil, run.status == .completed {
-                    Label("No changes were suggested", systemImage: "text.badge.xmark")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
                 AgentRunDetails(workbench: activity.workbench, run: run)
                 if run.status.isActive {
                     ForEach(agent.visibleQuestionSessions.filter { $0.saved.runId == run.runId },

@@ -1,5 +1,4 @@
 import type {
-  AgentActionIntent,
   AgentAnswerDelivery,
   AgentQuestion,
   AgentQuestionRequest,
@@ -10,7 +9,6 @@ import type {
   Integration,
   IntegrationState,
   OperatingSystem,
-  ProposalSummary,
   ResidualRisk,
   ToolClass,
 } from "../../generated/bindings";
@@ -37,15 +35,6 @@ export function isActiveStatus(status: AgentRunStatus): boolean {
     case "Queued":
       return false;
   }
-}
-
-/**
- * Whether a run has a status line of its own. A run that completed, or is working (the work line
- * says so), has nothing to add until the core recorded its containment, which the line
- * opens as Run details; every other state (waiting, failed, stopped, interrupted) is always stated.
- */
-export function showsRunLine(status: AgentRunStatus, containmentRecorded: boolean): boolean {
-  return containmentRecorded || (status !== "Completed" && status !== "Running");
 }
 
 /**
@@ -146,15 +135,6 @@ export function questionTitle(request: AgentQuestionRequest, live: boolean): str
   if (!live) return "Retained question";
   if (isBlockingRequest(request)) return "The agent is waiting for your answer";
   return isAsyncMessageRequest(request) ? "Answer when ready · agent is continuing" : "Answer requested";
-}
-
-/** Whether a completed Request edit run ended without a suggestion (the composer says so). */
-export function suggestedNothing(
-  intent: AgentActionIntent,
-  status: AgentRunStatus,
-  proposal: ProposalSummary | null,
-): boolean {
-  return intent === "RequestEdit" && status === "Completed" && proposal === null;
 }
 
 // --- enforcement matrix (REQ-053.8, SCN-185) ---------------------------------------------------

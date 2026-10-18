@@ -13,6 +13,69 @@ const mocks = vi.hoisted(() => ({
 }));
 
 describe("live discussion work", () => {
+  it("waits for a new conversation's content and discards the previous update's late rejection", async () => {
+    let rejectPrevious: ((updated: boolean) => void) | undefined;
+    mocks.call.mockReset().mockImplementation((name: string) =>
+      name === "setDiscussionWork"
+        ? new Promise<boolean>((resolve) => {
+            rejectPrevious = resolve;
+          })
+        : Promise.resolve({}),
+    );
+    const props = {
+      title: "Discussion",
+      content: {
+        document: { specificationId: "spec", path: "previous-discussion" },
+        markup: "Previous transcript",
+      },
+      hidden: false,
+      zoom: 1,
+      positions: new ReadingPositions(),
+      reveal: null,
+      onRevealed: vi.fn(),
+      onOpenDocument: vi.fn(),
+      onFindTarget: vi.fn(),
+      workUpdates: [{ runId: "previous", markup: "Previous work" }],
+    };
+    const view = mount(h(ContentSurface, props));
+    await act(async () => {
+      mocks.events?.ready();
+      await Promise.resolve();
+    });
+    expect(mocks.call.mock.calls.filter(([name]) => name === "setDiscussionWork")).toHaveLength(1);
+    const workUpdates = [{ runId: "new-run", markup: "Preparing" }];
+    await act(async () => {
+      view.rerender(h(ContentSurface, { ...props, content: null, workUpdates }));
+    });
+    await act(async () => {
+      rejectPrevious?.(false);
+      await Promise.resolve();
+    });
+    expect(mocks.call.mock.calls.filter(([name]) => name === "setDiscussionWork")).toHaveLength(1);
+    expect(view.container.textContent).not.toContain("rejected by the renderer");
+    mocks.call.mockResolvedValue(true);
+    await act(async () => {
+      view.rerender(
+        h(ContentSurface, {
+          ...props,
+          content: {
+            document: { specificationId: "spec", path: "new-discussion" },
+            markup: "New transcript",
+          },
+          workUpdates,
+        }),
+      );
+      await Promise.resolve();
+    });
+    expect(mocks.call).toHaveBeenCalledWith("setDiscussionWork", {
+      runID: "new-run",
+      markup: "Preparing",
+      generationID: "2",
+    });
+    expect(view.container.textContent).not.toContain("rejected by the renderer");
+    view.unmount();
+  });
+
   it("updates work within its rendered generation without replacing the transcript or its slots", async () => {
     mocks.call.mockReset().mockResolvedValue({});
     const props = {
@@ -747,6 +810,37 @@ describe("copy requests from the frame", () => {
 });
 
 describe("failed agent turn actions from the frame", () => {
+  it("opens instructions only for the visible transcript's current generation", async () => {
+    const onShowInstructions = vi.fn();
+    const props = {
+      title: "Discussion",
+      content: { document: { specificationId: "spec", path: "discussion" }, markup: "<p>Reply</p>" },
+      hidden: false,
+      zoom: 1,
+      positions: new ReadingPositions(),
+      reveal: null,
+      onRevealed: vi.fn(),
+      onOpenDocument: vi.fn(),
+      onFindTarget: vi.fn(),
+      onShowInstructions,
+    };
+    const view = mount(h(ContentSurface, props));
+    await act(async () => {
+      mocks.events?.ready();
+      await Promise.resolve();
+    });
+    act(() => {
+      mocks.events?.rendererMessage("showInstructions", { generation: "1", messageID: "m1" });
+      mocks.events?.rendererMessage("showInstructions", { generation: "0", messageID: "m1" });
+    });
+    view.rerender(h(ContentSurface, { ...props, hidden: true }));
+    act(() => {
+      mocks.events?.rendererMessage("showInstructions", { generation: "1", messageID: "m1" });
+    });
+    expect(onShowInstructions).toHaveBeenCalledExactlyOnceWith("m1");
+    view.unmount();
+  });
+
   it("hands Retry, Open settings and Dismiss of the current generation to the owner", async () => {
     const onRunFailureAction = vi.fn();
     const view = mount(

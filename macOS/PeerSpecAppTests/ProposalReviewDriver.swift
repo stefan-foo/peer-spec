@@ -417,7 +417,6 @@ struct ProposalReviewDriver {
         window.makeKeyAndOrderFront(nil)
         defer { NSApp.windows.forEach { $0.close() } }
         try await waitUntil { nativeButton(window, identifier: "agent-activity") != nil && labels(window).contains("Submit work") }
-        guard !labels(window).contains("No changes were suggested") else { fatalError("Worker queue shows an unrelated prior no-change outcome") }
         try snapshot(window, name: "editing-workbench-wide")
         window.setContentSize(NSSize(width: 900, height: 600))
         try await Task.sleep(for: .milliseconds(200))
