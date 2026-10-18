@@ -12,7 +12,7 @@ use peer_spec_core::agent::{
 };
 use peer_spec_core::conversations::{AgentTalkPolicy, AgentTalkSettings};
 use peer_spec_core::preferences::{
-    InlineChatDefaults, ModelDefault, ModelPickerState,
+    DefaultModels, InlineChatDefaults, ModelDefault, ModelPickerState,
 };
 use peer_spec_core::renderer_protocol::checked_external_url;
 use peer_spec_core::{Lane, WorkbenchError, WorkbenchFailure};
@@ -338,16 +338,14 @@ fn open_sign_in_page(url: &str) -> Result<(), WorkbenchError> {
         })
 }
 
-/// The current Discussions default, including a legacy provider selection; `null` requires setup.
+/// The Settings default models table: the Discussions, prompt refiner and diagram repair choices,
+/// each with the reasoning level its model offers (SPEC-021 REQ-137.2). Starts no provider.
 #[tauri::command(rename_all = "snake_case")]
-pub async fn inline_chat_defaults(
+pub async fn default_models(
     launched: State<'_, LaunchedWorkbench>,
-) -> Result<Option<InlineChatDefaults>, WorkbenchFailure> {
+) -> Result<DefaultModels, WorkbenchFailure> {
     let workbench = workbench(&launched)?;
-    submit(Lane::Interactive, move |_| {
-        workbench.discussion_model_defaults()
-    })
-    .await
+    submit(Lane::Interactive, move |_| workbench.default_models()).await
 }
 
 /// Saves the default model and reasoning effort of new inline discussions.
@@ -359,18 +357,6 @@ pub async fn save_inline_chat_defaults(
     let workbench = workbench(&launched)?;
     submit(Lane::Mutation, move |_| {
         workbench.save_inline_chat_defaults(defaults)
-    })
-    .await
-}
-
-/// Diagram repair's inheritance or explicit preference; starts no provider.
-#[tauri::command(rename_all = "snake_case")]
-pub async fn diagram_repair_defaults(
-    launched: State<'_, LaunchedWorkbench>,
-) -> Result<ModelDefault, WorkbenchFailure> {
-    let workbench = workbench(&launched)?;
-    submit(Lane::Interactive, move |_| {
-        workbench.diagram_repair_defaults()
     })
     .await
 }

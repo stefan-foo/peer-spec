@@ -45,6 +45,7 @@ use crate::conversations::DiscussionOwner;
 use crate::execution::recover_lock;
 use crate::preferences::InlineChatDefaults;
 use crate::{Cancellation, SettingsArea, Workbench, WorkbenchError, WriterSection};
+pub(crate) use choice::offered_effort;
 pub use choice::{AgentChoice, AgentIntegrations};
 pub use composer::{ComposerSelection, ComposerState, EditingAction, SendUnavailableReason};
 pub(crate) use continuity::discussion_notice as containment_notice;
@@ -119,9 +120,13 @@ pub(crate) fn unavailable(message: &str) -> WorkbenchError {
 /// ([`summarize_codex`]).
 fn replace_provider(setup: &mut AgentSetup, status: &ProviderStatus, models: &[AgentModel]) {
     replace_status(setup, status);
-    setup.models.retain(|model| model.provider != status.provider);
+    setup
+        .models
+        .retain(|model| model.provider != status.provider);
     setup.models.extend(models.iter().cloned());
-    setup.models.sort_by_key(|model| provider_order(model.provider));
+    setup
+        .models
+        .sort_by_key(|model| provider_order(model.provider));
 }
 
 /// Replaces `status`'s provider entry in `setup`, keeping its models and the other providers'
@@ -141,7 +146,9 @@ fn replace_status(setup: &mut AgentSetup, status: &ProviderStatus) {
 
 /// The position of `provider` in [`ProviderKind::all`].
 fn provider_order(provider: ProviderKind) -> Option<usize> {
-    ProviderKind::all().iter().position(|each| *each == provider)
+    ProviderKind::all()
+        .iter()
+        .position(|each| *each == provider)
 }
 
 /// Sets the setup's `executable_path`, `available` and `diagnostic`, which describe Codex

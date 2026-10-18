@@ -2,7 +2,7 @@ import { type ReactElement, useEffect } from "react";
 
 import { Button, Icon, InfoButton, InlineNotice, PopUpButton } from "../../components";
 import type { AgentModel } from "../../generated/bindings";
-import { type ModelPair, describeChoice, pairForModel } from "./agentChoice";
+import { type ModelPair, agentModelKey, describeChoice } from "./agentChoice";
 import { useSavedChoice } from "./savedChoice";
 import { RowStatusView, type SettingsRowProps } from "./SettingsRow";
 
@@ -29,8 +29,8 @@ export interface ModelDefaultRowProps {
 
 /**
  * One row of the default models table (Used for, Model, Reasoning): a model and reasoning pair that
- * saves when either pop-up changes. Choosing a model resets the
- * effort to the model's default, so a saved pair is always valid. A saved model the provider no
+ * saves when either pop-up changes. `saved` carries the level the core reports the choice runs at.
+ * Choosing a model starts at that model's default level. A saved model the provider no
  * longer lists is marked unavailable. Auxiliary rows offer Same as Discussions first and save
  * inheritance explicitly; their reasoning follows Discussions and has no separate selection.
  */
@@ -95,8 +95,15 @@ export function ModelDefaultRow({
                 choice.choose({ pair: null });
                 return;
               }
-              const next = pairForModel(loadedModels, key);
-              if (next !== undefined) choice.choose({ pair: next });
+              const model = loadedModels.find((candidate) => agentModelKey(candidate) === key);
+              // A newly chosen default starts at the model's own default level.
+              if (model !== undefined)
+                choice.choose({
+                  pair: {
+                    model: { provider: model.provider, model_id: model.id },
+                    reasoning_effort: model.default_reasoning_effort,
+                  },
+                });
             }}
           />
         )}
