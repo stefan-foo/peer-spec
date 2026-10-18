@@ -5,6 +5,7 @@ import { dragRegion } from "../../app/TitleBar";
 import { WindowControls } from "../../app/WindowControls";
 import { windowChromeFor } from "../../app/windowChrome";
 import { Icon, IconButton, SelectableList } from "../../components";
+import type { ProviderKind } from "../../generated/bindings";
 import type { HostState } from "../../ipc/appInfo";
 import { currentPlatform } from "../../theme/platform";
 import type { AppearanceModel } from "../../theme/useAppearance";
@@ -27,6 +28,15 @@ const chrome = windowChromeFor(currentPlatform);
 interface SectionContext {
   appearance: AppearanceModel;
   host: HostState;
+  /** Shows the Providers page with that provider selected. */
+  openProvider: (provider: ProviderKind) => void;
+  /** The provider the Providers page is asked to select; a new object for each ask. */
+  providerRequest: ProviderRequest | undefined;
+}
+
+/** A request to show one provider's row on the Providers page. */
+export interface ProviderRequest {
+  provider: ProviderKind;
 }
 
 interface SectionDefinition {
@@ -68,13 +78,13 @@ const sections: ReadonlyArray<SectionDefinition> = [
     title: "Providers",
     startsGroup: true,
     names: providersSearchTerms,
-    content: () => <ProvidersPage />,
+    content: ({ providerRequest }) => <ProvidersPage request={providerRequest} />,
   },
   {
     id: "models",
     title: "Models",
     names: modelsPageSearchTerms,
-    content: () => <ModelsPage />,
+    content: ({ openProvider }) => <ModelsPage onOpenProvider={openProvider} />,
   },
   {
     id: "agent",
@@ -150,12 +160,18 @@ export function SettingsView({ appearance, host, onClose }: SettingsViewProps): 
   const viewRef = useRef<HTMLDivElement>(null);
   const [pageId, setPageId] = useState("general");
   const [search, setSearch] = useState("");
+  const [providerRequest, setProviderRequest] = useState<ProviderRequest | undefined>(undefined);
   const registry = useDraftRegistry();
   const guard = useDirtyGuard(registry, onClose, (failedPageId) => {
     setSearch("");
     setPageId(failedPageId);
   });
   const query = normalizedQuery(search);
+  const openProvider = (provider: ProviderKind): void => {
+    setSearch("");
+    setPageId("providers");
+    setProviderRequest({ provider });
+  };
 
   const listed = useMemo(
     () => sections.filter((section) => sectionMatches(query, section.title, section.names)),
@@ -272,7 +288,7 @@ export function SettingsView({ appearance, host, onClose }: SettingsViewProps): 
               return shown || registry.dirtyIds.has(section.id) ? (
                 <div key={section.id} className="settings-page" hidden={!shown}>
                   <SettingsSearchContext value={{ query, titleMatches: matchesQuery(query, section.title) }}>
-                    {section.content({ appearance, host })}
+                    {section.content({ appearance, host, openProvider, providerRequest })}
                   </SettingsSearchContext>
                 </div>
               ) : null;

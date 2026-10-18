@@ -111,3 +111,17 @@ export function providerRowSummary(status: ProviderStatus, checking: boolean): P
     signIn: status.state === "Ready" ? signInLabel(status.provider, status.sign_in) : null,
   };
 }
+
+/**
+ * Why a provider offers no models, as one short phrase for the Models page: "Off", "Not installed",
+ * "Not signed in", "Too old" or "Unavailable: <the core's reason>". `null` when the provider is on
+ * and ready, so nothing is missing.
+ */
+export function providerNotReadyReason(status: ProviderStatus): string | null {
+  if (!status.enabled) return "Off";
+  const view = installStateView(status.provider, status.state);
+  if (status.state === "Ready") return null;
+  return typeof status.state === "object" && "Unavailable" in status.state && view.guidance !== null
+    ? `${view.label}: ${view.guidance}`
+    : view.label;
+}

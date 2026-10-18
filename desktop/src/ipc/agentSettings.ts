@@ -7,6 +7,7 @@ import type {
   ModelDefault,
   ModelPickerState,
   ModelRef,
+  ModelVisibility,
   CodexSettings,
   ContainmentStatusView,
   InlineChatDefaults,
@@ -73,6 +74,19 @@ export function saveAgentSwitches(switches: AgentSwitches): Promise<null> {
 /** `model_picker_state`: filtered choices and table toggle eligibility, owned by the core. */
 export function modelPickerState(): Promise<ModelPickerState> {
   return call("model_picker_state");
+}
+
+/** `model_visibility`: the saved picker choices (`model-visibility.json`) that the table's rows derive from. */
+export function modelVisibility(): Promise<ModelVisibility> {
+  return call("model_visibility");
+}
+
+/**
+ * `save_model_visibility`: saves the whole set of shown models and levels in one write. The core
+ * refuses a set with nothing shown and repairs defaults that become hidden.
+ */
+export function saveModelVisibility(visibility: ModelVisibility): Promise<null> {
+  return call("save_model_visibility", { visibility });
 }
 
 /** `toggle_model_visibility`: edits one model or its reasoning level and repairs hidden defaults. */
