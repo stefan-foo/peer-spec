@@ -35,7 +35,7 @@ function WindowLine({ row }: { row: WindowRow }): ReactElement {
 /**
  * One provider's account limits: the buckets with their windows (used share, bar, local and
  * relative reset), then when they were read and any failure. The popover of the context meter and
- * Settings › Agent show the same rows (SPEC-012 D9). Unknown values read "Unavailable"; a stale
+ * Settings › Providers show the same rows (SPEC-012 D9). Unknown values read "Unavailable"; a stale
  * snapshot is marked and keeps its last good figures.
  */
 export function LimitsView({

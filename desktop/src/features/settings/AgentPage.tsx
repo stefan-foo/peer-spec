@@ -1,22 +1,19 @@
 import type { ReactElement } from "react";
 
 import { AgentEditsSettings } from "./AgentEditsSettings";
-import { AgentSafetySettings } from "./AgentSafetySettings";
-import { AgentSettings } from "./AgentSettings";
 import { AgentTalkSettings } from "./AgentTalkSettings";
 import { SettingsPage } from "./SettingsPage";
 
 /**
- * The Agent page (REQ-094.2): the providers, the default models and the models table, the
- * edits defaults, what other people may do with your agent and safety, in one scrolling page. The interface names the provider only here (D8).
+ * The Agent page (SPEC-021 D1): only what every provider shares, the edits defaults and what other
+ * people may do with your agent. Provider connection is Providers and the model choices are Models;
+ * Prompts is its own item under Agent because its editor keeps a draft.
  */
 export function AgentPage(): ReactElement {
   return (
     <SettingsPage title="Agent">
-      <AgentSettings />
       <AgentEditsSettings />
       <AgentTalkSettings />
-      <AgentSafetySettings />
     </SettingsPage>
   );
 }
