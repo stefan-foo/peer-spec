@@ -188,6 +188,7 @@ impl Workbench {
                 "navigator_width": p.navigator_width,
                 "discussions_panel_width": p.discussions_panel_width,
                 "collapsed_projects_length": p.collapsed_projects.len(),
+                "collapsed_model_providers": p.collapsed_model_providers,
                 "reader_font": p.reader_font,
                 "reader_size": p.reader_size,
                 "reader_measure": p.reader_measure,
@@ -198,7 +199,7 @@ impl Workbench {
                 "shown_models_length": v.shown_models.as_ref().map(Vec::len),
                 "model_reasoning_length": v.model_reasoning.len(),
             })),
-            "provider_switches": section(self.agent_switches(), |s| json!({
+            "provider_switches": section(self.session_switches(), |s| json!({
                 "mcp_servers_enabled": s.mcp_servers_enabled,
                 "plugins_enabled": s.plugins_enabled,
                 "skills_enabled": s.skills_enabled,

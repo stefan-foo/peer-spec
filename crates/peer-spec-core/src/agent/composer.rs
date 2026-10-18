@@ -31,8 +31,9 @@
 //! opening a discussion never points at an agent out of reach; a written message keeps To and is
 //! refused with the reason (`to_unavailable`).
 //!
-//! **No process starts.** Provider readiness comes from the discovery cache
-//! ([`ProviderCache::advertised_models`](super::provider_cache::ProviderCache::advertised_models)
+//! **No process starts.** Provider readiness comes from the discovery caches (Claude Code's
+//! [`ClaudeModelCache::known`](super::ClaudeModelCache::known); for Codex
+//! [`ProviderCache::advertised_models`](super::provider_cache::ProviderCache::advertised_models)
 //! for the specification's working directory, which a project-level Codex configuration can make
 //! differ, else [`ProviderCache::known_models`](super::provider_cache::ProviderCache::known_models)
 //! for the current executable and configuration wherever it was discovered, Settings discovery
@@ -212,17 +213,26 @@ pub(super) fn compose(facts: &ComposerFacts) -> ComposerState {
     let is_worker_submission = agent && facts.effective_mode == EditingMode::SingleWorker;
     let selection = match &facts.provider {
         Provider::NoneEnabled | Provider::NotConfigured => None,
-        Provider::Configured { configuration, .. } => {
+        Provider::Configured {
+            configuration,
+            readiness,
+        } => {
             let worker = is_worker_submission
                 .then_some(facts.worker_override.as_ref())
                 .flatten()
                 .map(|(model, effort)| (model, effort.as_str()));
-            let (model, reasoning_effort) = choice::select_model(
+            let (model, mut reasoning_effort) = choice::select_model(
                 None,
                 facts.preferences.model.as_ref(),
                 worker,
                 configuration,
             );
+            // The admission replaces a level the model no longer offers; show what it will use.
+            if let Some((_, Readiness::Discovered(models))) =
+                readiness.iter().find(|(kind, _)| *kind == model.provider)
+            {
+                reasoning_effort = choice::offered_effort(&model, reasoning_effort, models);
+            }
             Some(ComposerSelection {
                 model,
                 reasoning_effort,
@@ -612,16 +622,19 @@ impl Workbench {
 
     /// The saved provider settings and what is known of every registered provider.
     fn provider_facts(&self, owner: &DiscussionOwner) -> Result<Provider, WorkbenchError> {
-        let settings = persistence::saved_settings_at(self.core.directory(), || self.core.reads())?;
+        let settings = persistence::settings_at(self.core.directory())?;
         if !settings.codex.enabled && !settings.claude.enabled {
             return Ok(Provider::NoneEnabled);
         }
-        let Some(saved) = settings.configuration else {
+        let Some(model) = &settings.default_model else {
             return Ok(Provider::NotConfigured);
         };
-        let (configuration, unresolved) = resolve_for_composer(saved.clone(), |saved| {
-            persistence::resolved(saved, &settings.codex)
-        })?;
+        let saved = settings.configuration_with(
+            model,
+            settings.codex.executable_path.clone().unwrap_or_default(),
+        );
+        let (configuration, unresolved) =
+            resolve_for_composer(saved, |_| settings.configuration_for(model))?;
         let readiness = ProviderKind::all()
             .iter()
             .map(|&kind| {
@@ -652,8 +665,9 @@ impl Workbench {
     /// working directory (the specification's folder, or a project's repository root), which is
     /// what its admission validates against (a project-level Codex configuration can change the
     /// models), else any discovery for the same executable and configuration. For Claude Code:
-    /// its allowlist while it is turned on; installation and sign-in are checked when a turn
-    /// starts, because checking them here would start a process.
+    /// the cached discovery of its program while it is turned on (its curated list when that
+    /// discovery fell back); installation and sign-in are checked when a turn starts, because
+    /// checking them here would start a process.
     fn readiness(
         &self,
         provider: ProviderKind,
@@ -686,9 +700,12 @@ impl Workbench {
                     }
                 }
             }
-            ProviderKind::ClaudeCode if claude.enabled => Ok(Readiness::Discovered(
-                super::providers::claude::models::models(),
-            )),
+            ProviderKind::ClaudeCode if claude.enabled => {
+                Ok(match self.core.claude_models().known(claude) {
+                    Some(known) => Readiness::Discovered(known.models()),
+                    None => Readiness::Undiscovered,
+                })
+            }
             ProviderKind::ClaudeCode => Ok(Readiness::Unavailable(
                 "Claude Code is turned off. Turn it on in Settings, or choose another model."
                     .into(),

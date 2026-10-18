@@ -70,19 +70,7 @@ export const resize = (window, width) =>
   window.send("Emulation.setDeviceMetricsOverride", { width, height: 800, deviceScaleFactor: 1, mobile: false });
 
 /** Chooses the Light or Dark appearance in Settings > General (the focus may be inside a frame). */
-export async function setAppearance(window, appearance) {
-  await window.focusApplicationPage();
-  await window.press(",", { ctrl: true });
-  await window.waitForSelector(".settings-view");
-  await window.clickByName("General", { role: "option" });
-  await window.clickByName(appearance, { role: "radio" });
-  const theme = appearance.toLowerCase();
-  await window.waitUntil(`the window theme to be ${theme}`, () =>
-    window.evaluate(`document.documentElement.dataset.theme === ${JSON.stringify(theme)}`),
-  );
-  await window.press("Escape");
-  await window.waitUntil("Settings to close", () => window.evaluate(`document.querySelector(".settings-view") === null`));
-}
+export const setAppearance = (window, appearance) => window.setAppearance(appearance);
 
 export const theme = (window) => window.evaluate("document.documentElement.dataset.theme ?? 'light'");
 
@@ -321,7 +309,7 @@ export async function ask(window, specificationId, body) {
   await invoke(window, "save_composer_preferences", { draft_id: draft.id, preferences: { ...draft.composer_preferences, to: { kind: "own_agent" } } });
   const id = randomUUID();
   return invoke(window, "submit_and_act", { request: { draft_id: draft.id, draft_revision: draft.revision, submission_id: id, content_digest: id,
-    to: { kind: "own_agent" }, answer_only: true, choice: { model: { provider: "Codex", model_id: "fixture" }, reasoning_effort: "high", integrations: null },
+    to: { kind: "own_agent" }, answer_only: true, choice: { model: { provider: "codex", model_id: "fixture" }, reasoning_effort: "high", integrations: null },
     refinement_id: null } });
 }
 

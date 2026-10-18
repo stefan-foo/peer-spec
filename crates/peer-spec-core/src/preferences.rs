@@ -1,11 +1,13 @@
 //! Personal presentation and agent edit approval live beside the database, owned by the core.
 //! Every file here is a whole snapshot written atomically under the serialized writer.
-use crate::agent::ModelRef;
+use crate::agent::{ModelRef, ProviderKind};
 use crate::{SettingsArea, Workbench, WorkbenchError};
 use serde::{Deserialize, Serialize};
 
 mod model_visibility;
-pub use model_visibility::{ModelPickerState, ModelReasoningVisibility, ModelVisibility};
+pub use model_visibility::{
+    ModelPickerState, ModelReasoningVisibility, ModelVisibility, ProviderModelGroup,
+};
 
 /// An auxiliary action either follows Discussions at admission or keeps its explicit selection.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -171,6 +173,17 @@ pub(crate) fn collaboration_profile_at(
     Ok(profile)
 }
 
+/// The choices of the Settings default models table as they run: each explicit selection carries
+/// the level its model offers ([`Workbench::default_models`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct DefaultModels {
+    /// The Discussions default; `None` while none is configured (setup required).
+    pub discussions: Option<InlineChatDefaults>,
+    pub prompt_refiner: ModelDefault,
+    pub diagram_repair: ModelDefault,
+}
+
 /// Model and effort used for initial defaults or an explicit discussion selection.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -181,6 +194,16 @@ pub struct InlineChatDefaults {
 }
 
 impl InlineChatDefaults {
+    /// This choice with the level its model offers among `models` ([`offered_effort`](crate::agent::offered_effort)).
+    fn offered(self, models: &[crate::agent::AgentModel]) -> Self {
+        let reasoning_effort =
+            crate::agent::offered_effort(&self.model, self.reasoning_effort, models);
+        Self {
+            model: self.model,
+            reasoning_effort,
+        }
+    }
+
     /// Reads a saved selection file. A file written before schema 12 names a bare Codex model,
     /// which is read as that Codex model ([`legacy_model`](crate::agent::legacy_model)).
     fn read_stored(path: &std::path::Path) -> Result<Self, WorkbenchError> {
@@ -292,6 +315,10 @@ pub struct PresentationPreferences {
     /// 1000 ([`MAX_COLLAPSED_PROJECTS`]), each once.
     #[serde(default)]
     pub collapsed_projects: Vec<String>,
+    /// The providers whose group is collapsed in Settings > Models; every other group is
+    /// expanded, so a newly reported provider starts expanded. Each provider at most once.
+    #[serde(default)]
+    pub collapsed_model_providers: Vec<ProviderKind>,
     #[serde(default)]
     pub reader_font: ReaderFont,
     /// The reading text size in pixels, 12 to 22 ([`READER_SIZE`]).
@@ -346,6 +373,7 @@ impl Default for PresentationPreferences {
             navigator_width: default_navigator_width(),
             discussions_panel_width: default_discussions_panel_width(),
             collapsed_projects: Vec::new(),
+            collapsed_model_providers: Vec::new(),
             reader_font: ReaderFont::default(),
             reader_size: default_reader_size(),
             reader_measure: ReaderMeasure::default(),
@@ -407,6 +435,17 @@ impl PresentationPreferences {
         {
             return Err(WorkbenchError::InvalidInput(
                 "Invalid collapsed projects preference.".into(),
+            ));
+        }
+        if self
+            .collapsed_model_providers
+            .iter()
+            .collect::<std::collections::HashSet<_>>()
+            .len()
+            != self.collapsed_model_providers.len()
+        {
+            return Err(WorkbenchError::InvalidInput(
+                "Invalid collapsed model providers preference.".into(),
             ));
         }
         if self
@@ -581,6 +620,27 @@ impl Workbench {
             ModelDefault::Inherit => self.discussion_model_defaults(),
             ModelDefault::Explicit { selection } => Ok(Some(selection)),
         }
+    }
+
+    /// The Settings default models table (SPEC-021 REQ-137.2): each saved choice with the reasoning
+    /// level its model offers in the latest discovery, so a saved level the model no longer offers
+    /// reads as that model's default, the level a turn runs at. Reads saved files and the latest
+    /// discovery only; nothing is saved or started.
+    pub fn default_models(&self) -> Result<DefaultModels, WorkbenchError> {
+        let models = self.discovered_models();
+        let explicit = |preference: ModelDefault| match preference {
+            ModelDefault::Inherit => ModelDefault::Inherit,
+            ModelDefault::Explicit { selection } => ModelDefault::Explicit {
+                selection: selection.offered(&models),
+            },
+        };
+        Ok(DefaultModels {
+            discussions: self
+                .discussion_model_defaults()?
+                .map(|selection| selection.offered(&models)),
+            prompt_refiner: explicit(self.prompt_refinement_settings()?.model),
+            diagram_repair: explicit(self.diagram_repair_defaults()?),
+        })
     }
 
     /// The app's Discussions choice: its dedicated defaults, then the saved provider selection.
@@ -941,6 +1001,15 @@ mod tests {
         )
         .unwrap();
         assert!(app.presentation_preferences().is_err());
+        // A provider id the core does not know is refused, not read as an empty list.
+        let mut unknown = serde_json::to_value(&preferences).unwrap();
+        unknown["collapsed_model_providers"] = serde_json::json!(["mystery"]);
+        std::fs::write(
+            root.join("presentation.json"),
+            serde_json::to_vec(&unknown).unwrap(),
+        )
+        .unwrap();
+        assert!(app.presentation_preferences().is_err());
         drop(app);
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -1005,6 +1074,7 @@ mod tests {
             (248, 360)
         );
         assert!(preferences.collapsed_projects.is_empty());
+        assert!(preferences.collapsed_model_providers.is_empty());
         assert_eq!(preferences.reader_font, ReaderFont::SystemSans);
         assert_eq!(preferences.reader_size, 15);
         assert_eq!(preferences.reader_measure, ReaderMeasure::Medium);
@@ -1018,6 +1088,7 @@ mod tests {
         preferences.navigator_width = 200;
         preferences.discussions_panel_width = 520;
         preferences.collapsed_projects = vec![uuid::Uuid::new_v4().to_string()];
+        preferences.collapsed_model_providers = vec![ProviderKind::ClaudeCode];
         preferences.reader_font = ReaderFont::Charter;
         preferences.reader_size = 22;
         preferences.reader_measure = ReaderMeasure::Full;
@@ -1028,6 +1099,10 @@ mod tests {
         let saved: serde_json::Value =
             serde_json::from_slice(&std::fs::read(root.join("presentation.json")).unwrap())
                 .unwrap();
+        assert_eq!(
+            saved["collapsed_model_providers"],
+            serde_json::json!(["claude"])
+        );
         assert_eq!(saved["reader_font"], "charter");
         assert_eq!(saved["reader_line_spacing"], "compact");
         assert_eq!(saved["reader_measure"], "full");
@@ -1036,7 +1111,7 @@ mod tests {
         let app = Workbench::new(root.to_str().unwrap()).unwrap();
         assert_eq!(app.presentation_preferences().unwrap(), preferences);
 
-        let refused: [fn(&mut PresentationPreferences); 8] = [
+        let refused: [fn(&mut PresentationPreferences); 9] = [
             |p| p.navigator_width = 199,
             |p| p.navigator_width = 361,
             |p| p.discussions_panel_width = 299,
@@ -1045,6 +1120,7 @@ mod tests {
             |p| p.reader_size = 23,
             |p| p.collapsed_projects.push(p.collapsed_projects[0].clone()),
             |p| p.collapsed_projects.push("not-an-id".into()),
+            |p| p.collapsed_model_providers.push(ProviderKind::ClaudeCode),
         ];
         for change in refused {
             let mut invalid = preferences.clone();

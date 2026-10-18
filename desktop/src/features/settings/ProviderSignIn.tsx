@@ -1,0 +1,87 @@
+import type { ReactElement } from "react";
+
+import { Button, InfoButton } from "../../components";
+import type { ProviderStatus } from "../../generated/bindings";
+import { CopyButton } from "../agent/CopyButton";
+import { DetailRow } from "./DetailRow";
+import { signInLabel } from "./providerState";
+import type { ProviderSignInControl } from "./useProviderSignIn";
+
+import "../agent/turnInput.css";
+
+/** Props of {@link ProviderSignIn}. */
+export interface ProviderSignInProps {
+  status: ProviderStatus;
+  /** The sign-in buttons' calls; used for a provider whose `sign_in_support.in_app` is set. */
+  signIn: ProviderSignInControl;
+}
+
+/** The value of the Sign-in row: what the program reported, worded for the details. */
+function signInValue(status: ProviderStatus): { text: string; warning: boolean } {
+  if (status.state === "NotInstalled") return { text: "Needs the program first", warning: false };
+  const { sign_in: signIn } = status;
+  const label = signInLabel(status.provider, signIn);
+  const signedIn = typeof signIn === "object" && "SignedIn" in signIn;
+  return {
+    text: signedIn ? `Signed in · ${label.text}` : label.tone === "unknown" ? "Unknown" : label.text,
+    warning: signIn === "NotSignedIn" || label.tone === "unknown",
+  };
+}
+
+/**
+ * The Sign-in block of a provider's details (SPEC-021 D3). The state is the program's own report,
+ * "Unknown" with its reason behind an info icon when it was not read. A provider Peer Spec can sign
+ * in offers Sign in, Cancel while the program's browser flow waits, and Sign out; any other provider
+ * shows the command to run in a terminal with Copy, and no in-app login.
+ */
+export function ProviderSignIn({ status, signIn: control }: ProviderSignInProps): ReactElement {
+  const value = signInValue(status);
+  const { sign_in: signIn, sign_in_support: support } = status;
+  const signedIn = typeof signIn === "object" && "SignedIn" in signIn;
+  const name = status.display_name;
+  return (
+    <>
+      <DetailRow
+        label="Sign-in"
+        value={
+          <>
+            <span data-tone={value.warning ? "warning" : undefined}>{value.text}</span>
+            {typeof signIn === "object" && "Unknown" in signIn && (
+              <InfoButton title="Why the sign-in is unknown" details={signIn.Unknown.reason} />
+            )}
+          </>
+        }
+        actions={
+          support.in_app ? (
+            control.inProgress ? (
+              <>
+                <span className="settings-secondary">Waiting for the browser…</span>
+                <Button size="small" onClick={control.cancel}>
+                  Cancel
+                </Button>
+              </>
+            ) : signedIn ? (
+              <Button size="small" onClick={control.signOut}>
+                Sign out
+              </Button>
+            ) : (
+              <Button size="small" variant="prominent" onClick={control.signIn}>
+                Sign in
+              </Button>
+            )
+          ) : undefined
+        }
+      />
+      {support.command !== null && !signedIn && status.state !== "NotInstalled" && (
+        <div className="provider-command">
+          <code>{support.command}</code>
+          <CopyButton read={() => support.command ?? ""} />
+          <InfoButton
+            title={`How to sign in to ${name}`}
+            details={`Run this command in a terminal, then come back: ${name} reports the sign-in, and the state here refreshes when this window regains focus or when you choose Check again. Peer Spec never asks for your credentials.`}
+          />
+        </div>
+      )}
+    </>
+  );
+}

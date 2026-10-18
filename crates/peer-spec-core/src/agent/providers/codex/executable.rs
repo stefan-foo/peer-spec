@@ -84,12 +84,13 @@ pub(in crate::agent) fn version_from_user_agent(user_agent: &str) -> Option<Stri
         .map(str::to_owned)
 }
 
+/// The refusal text of a Codex path that names no installed program.
+pub(in crate::agent) const NOT_INSTALLED_MESSAGE: &str = "Choose an installed absolute Codex executable path, or install Codex (the Codex app, or `npm install -g @openai/codex`).";
+
 /// Refuses a path that is not an installed native program the OS starts directly.
 pub(in crate::agent) fn verify_binary(executable: &Path) -> Result<(), WorkbenchError> {
     if !executable.is_absolute() || !executable.is_file() {
-        return Err(unavailable(
-            "Choose an installed absolute Codex executable path, or install Codex (the Codex app, or `npm install -g @openai/codex`).",
-        ));
+        return Err(unavailable(NOT_INSTALLED_MESSAGE));
     }
     match platform::native_program_refusal(executable)? {
         None => Ok(()),

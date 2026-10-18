@@ -1,26 +1,25 @@
 import { type ReactElement, useEffect } from "react";
 
 import { Switch } from "../../components";
-import { updateAgentSwitches } from "../../ipc/agentSettings";
+import type { SessionSwitch } from "../../generated/bindings";
+import { saveSessionSwitch } from "../../ipc/agentSettings";
 import { useAgentModels } from "../composer/AgentModels";
-import { type SwitchField, withSwitch } from "./agentChoice";
 import { useSavedChoice } from "./savedChoice";
 import { SettingsRow, type SettingsRowProps } from "./SettingsRow";
 
 /** Props of {@link IntegrationSwitchRow}. */
 export interface IntegrationSwitchRowProps {
   label: string;
-  field: SwitchField;
+  field: SessionSwitch;
   info: NonNullable<SettingsRowProps["info"]>;
   /** The integration runs outside the command sandbox, so it carries the tag while it is on (D19). */
   runsOutsideSandbox?: boolean;
 }
 
 /**
- * One provider switch (an integration or the diagnostics switch). It saves at once as a
- * read-modify-write of the saved switches, so another switch changed meanwhile is not overwritten.
- * The switches exist without a default model, so the row works before one is chosen, and nothing
- * is discovered or started by a change.
+ * One provider switch (a Codex integration or the shared diagnostics switch). It saves at once; the
+ * core writes that switch alone, so another setting changed meanwhile is not overwritten. The switches exist without a default model, so the row
+ * works before one is chosen, and nothing is discovered or started by a change.
  */
 export function IntegrationSwitchRow({
   label,
@@ -31,7 +30,7 @@ export function IntegrationSwitchRow({
   const { switches, switchesSaved, noteFailure } = useAgentModels();
   const choice = useSavedChoice<boolean>(async (enabled) => {
     try {
-      switchesSaved(await updateAgentSwitches((saved) => withSwitch(saved, field, enabled)));
+      switchesSaved(await saveSessionSwitch(field, enabled));
     } catch (error: unknown) {
       noteFailure(error);
       throw error;

@@ -253,28 +253,3 @@
     animation: none;
   }
 }
-
-/* Settings › Agent: one block per provider, the same rows as the popover. */
-.usage-provider {
-  display: grid;
-  gap: var(--space-3);
-  max-width: 420px;
-  padding: var(--space-3) 0;
-}
-
-.usage-provider + .usage-provider {
-  border-top: 1px solid var(--color-separator);
-}
-
-.usage-provider-header {
-  display: flex;
-  gap: var(--space-3);
-  align-items: center;
-  min-height: var(--size-control-height);
-}
-
-.usage-provider-header h4 {
-  margin: 0;
-  font-size: var(--font-size-body);
-  font-weight: var(--font-weight-semibold);
-}

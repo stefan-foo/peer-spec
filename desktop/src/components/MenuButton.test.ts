@@ -303,6 +303,52 @@ describe("MenuButton content entries", () => {
   });
 });
 
+describe("MenuButton groups", () => {
+  it("names each group by its heading, keeps the heading out of the keys and reserves the mark of unchecked choices", () => {
+    const view = mount(
+      h(MenuButton, {
+        label: "Model",
+        icon: h("span", null, "…"),
+        open: true,
+        onOpenChange: vi.fn(),
+        actions: [
+          {
+            kind: "group",
+            label: "Codex",
+            items: [
+              { label: "Astra", checked: true, onSelect: () => undefined },
+              { label: "Borealis", checked: false, onSelect: () => undefined },
+            ],
+          },
+          {
+            kind: "group",
+            label: "Claude Code",
+            separated: true,
+            items: [{ label: "Sonata", checked: false, onSelect: () => undefined }],
+          },
+        ],
+      }),
+    );
+    const groups = [...view.container.querySelectorAll<HTMLElement>('[role="group"]')];
+    const names = groups.map(
+      (group) => document.getElementById(group.getAttribute("aria-labelledby") ?? "")?.textContent,
+    );
+    expect(names).toEqual(["Codex", "Claude Code"]);
+    expect(groups[1]?.querySelector('[role="menuitemradio"]')?.textContent).toBe("Sonata");
+    // Every choice keeps the room of the check; only the checked one shows it.
+    expect(view.container.querySelectorAll(".ps-menu-check")).toHaveLength(3);
+    expect(view.container.querySelectorAll(".ps-menu-check[data-checked]")).toHaveLength(1);
+    expect(focused()).toBe("Astra");
+    pressKey(document.activeElement as HTMLElement, "ArrowDown");
+    expect(focused()).toBe("Borealis");
+    pressKey(document.activeElement as HTMLElement, "ArrowDown");
+    expect(focused()).toBe("Sonata");
+    pressKey(document.activeElement as HTMLElement, "ArrowDown");
+    expect(focused()).toBe("Astra");
+    view.unmount();
+  });
+});
+
 describe("besidePosition", () => {
   const viewport = { width: 800, height: 600 };
   const size = { width: 200, height: 100 };

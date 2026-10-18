@@ -124,6 +124,11 @@
   font-size: var(--font-size-body);
 }
 
+/* A page that belongs to the section above it (Prompts under Agent). */
+.settings-nav-row[data-nested] {
+  padding-inline-start: var(--space-4);
+}
+
 /* Section rows are single lines, 28 px tall. */
 .settings-nav .ps-list-row {
   display: flex;
@@ -542,27 +547,54 @@
 }
 
 /*
- * Agent page: one section per provider, the same for each. A header (name, state, Check, the on
- * switch) and, while the provider is on, aligned detail rows for its program and models.
+ * Providers page (SPEC-021 D2): the list of providers and the selected one's details. The wide
+ * pane is a size container: the details sit beside the list while the pane is at least 700 px wide
+ * and under it otherwise, whatever the window width (REQ-141).
  */
-.agent-provider {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  padding: var(--space-3-5) var(--space-4);
+.settings-pane-body[data-wide] {
+  max-width: min(100%, 1040px);
+  container: providers-page / inline-size;
+}
+
+.provider-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-5);
+  align-items: start;
+}
+
+@container providers-page (min-width: 700px) {
+  .provider-layout {
+    grid-template-columns: minmax(220px, 300px) minmax(0, 1fr);
+  }
+}
+
+.provider-layout > .ps-list {
+  padding: var(--space-2);
+  overflow: visible;
+  background: transparent;
   border: 1px solid var(--color-separator);
   border-radius: var(--radius-field);
 }
 
-.agent-provider-line {
+.provider-layout .ps-list-row {
+  padding-block: var(--space-2-5);
+}
+
+.provider-unchecked {
   display: flex;
   gap: var(--space-3);
   align-items: center;
-  min-height: var(--size-control-height);
 }
 
-/* The state dot: green when ready, the warning color when it cannot run turns, quiet otherwise. */
-.agent-provider-dot {
+/* A row: the state dot, the name over one line of state, version and sign-in, then the Use switch. */
+.provider-row {
+  display: flex;
+  gap: var(--space-3-5);
+  align-items: center;
+}
+
+.provider-dot {
   flex: none;
   width: 8px;
   height: 8px;
@@ -570,77 +602,178 @@
   border-radius: var(--radius-round);
 }
 
-.agent-provider-dot[data-state="ready"] {
+.provider-dot[data-state="ready"] {
   background: var(--diff-add-text);
 }
 
-.agent-provider-dot[data-state="unavailable"] {
+.provider-dot[data-state="unavailable"] {
   background: var(--color-warning);
 }
 
-/* The program's path takes the line's room; its start gives way first (PathText). */
-.agent-provider-path {
+.provider-row-text {
   display: flex;
-  flex: 1 1 0;
+  flex: 1 1 auto;
+  flex-direction: column;
   min-width: 0;
-  color: var(--color-text-tertiary);
 }
 
-.agent-provider-state::before {
-  margin-right: var(--space-3);
-  color: var(--color-text-tertiary);
-  content: "·";
-}
-
-.agent-provider-more {
-  font-size: var(--font-size-callout);
-}
-
-.agent-provider-more > .agent-provider-detail {
-  margin-top: var(--space-3);
-}
-
-.agent-provider-name {
+.provider-row-text > b {
   font-weight: var(--font-weight-semibold);
 }
 
-.agent-provider-state {
-  color: var(--color-text-secondary);
-}
-
-.agent-provider-state[data-state="unavailable"] {
-  color: var(--color-warning);
-}
-
-/* A detail row: label, value (shrinks, one line), then its buttons. */
-.agent-provider-detail {
-  display: grid;
-  grid-template-columns: 64px minmax(0, 1fr) auto;
-  gap: var(--space-3);
-  align-items: center;
-  font-size: var(--font-size-callout);
-}
-
-.agent-provider-label {
-  color: var(--color-text-secondary);
-}
-
-.agent-provider-value {
+/* One line; the details repeat every part, so a narrow list truncates rather than wrapping a part
+   onto a line that would start with its separator. */
+.provider-row-summary {
+  display: block;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-size: var(--font-size-caption);
+  line-height: 16px;
+  color: var(--color-text-secondary);
 }
 
-/* The program row keeps the whole width for its path: the buttons sit under it. */
-.agent-provider-detail[data-stacked="true"] .agent-provider-actions {
-  grid-column: 2 / -1;
+.provider-row-summary > span + span::before {
+  margin-inline: var(--space-2);
+  color: var(--color-text-tertiary);
+  content: "·";
 }
 
-.agent-provider-actions {
+.provider-row-summary [data-tone="warning"],
+.provider-row-summary [data-tone="unknown"] {
+  color: var(--color-warning);
+}
+
+/* An API key bills an API account, so it reads as a tag (REQ-135.4). */
+.provider-row-summary [data-tone="billing"] {
+  color: var(--color-warning);
+}
+
+.provider-row-signin[data-tone="billing"] > span {
+  padding: 0 var(--space-2-5);
+  border: 1px solid color-mix(in srgb, var(--color-warning) 40%, transparent);
+  border-radius: var(--radius-small);
+}
+
+/* The details of the selected provider. */
+.provider-details {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: var(--space-3-5) var(--space-4-5) var(--space-4);
+  border: 1px solid var(--color-separator);
+  border-radius: var(--radius-field);
+}
+
+.provider-detail-header {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  min-height: var(--size-row-height);
+}
+
+.provider-detail-header h3 {
+  margin: 0;
+  font-size: var(--font-size-title3);
+  font-weight: var(--font-weight-semibold);
+}
+
+.provider-detail-heading {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  min-height: var(--size-control-height);
+  margin-top: var(--space-5);
+}
+
+.provider-detail-heading h4 {
+  margin: 0;
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-semibold);
+}
+
+.provider-details > .ps-notice {
+  margin-top: var(--space-3);
+}
+
+/* A fact: label, value (one line that shortens first), then its buttons. */
+.provider-detail-row {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr) auto;
+  column-gap: var(--space-3);
+  align-items: center;
+  min-height: var(--size-row-height);
+  padding: var(--space-2-5) 0;
+  border-bottom: 1px solid var(--color-separator);
+}
+
+.provider-detail-label {
+  color: var(--color-text-secondary);
+}
+
+.provider-detail-value {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  min-width: 0;
+}
+
+.provider-detail-value [data-tone="warning"] {
+  color: var(--color-warning);
+}
+
+.provider-detail-actions {
   display: flex;
   gap: var(--space-2-5);
   align-items: center;
+}
+
+.provider-change-program {
+  padding: var(--space-2) 0 var(--space-3) 80px;
+  border-bottom: 1px solid var(--color-separator);
+}
+
+.provider-detail-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2-5);
+  margin-top: var(--space-2-5);
+}
+
+/* The command to run in a terminal, with Copy. */
+.provider-command {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  min-width: 0;
+  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3-5);
+  margin-top: var(--space-3);
+  background: var(--color-field);
+  border-radius: var(--radius-medium);
+}
+
+.provider-command code {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-callout);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: text;
+}
+
+/* Rows of the options inside the details sit flush, without the page's 240 px control column. */
+.provider-details .settings-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+/* A button that is unavailable for a reason reads disabled while its tooltip stays reachable. */
+.provider-details .ps-button[aria-disabled="true"] {
+  color: var(--color-text-disabled);
+  box-shadow: none;
 }
 
 /* A default model's name or level when it is the only choice: plain text, one line. */
@@ -821,6 +954,90 @@
 
 .settings-table-search {
   margin-bottom: var(--space-2);
+}
+
+/*
+ * A provider's group in the models table: a heading (disclosure and name, "n of m shown" or why the
+ * provider lists none, the group toggle or the Providers link), then the group's table.
+ */
+.settings-model-group {
+  margin-top: var(--space-2);
+}
+
+.settings-model-group-head {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  min-height: 32px;
+  padding-inline: var(--space-1) var(--space-3);
+  border-bottom: 1px solid var(--color-separator);
+}
+
+.settings-model-group-title {
+  min-width: 0;
+  margin: 0;
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-semibold);
+}
+
+.settings-model-group-title[data-muted] {
+  padding-inline-start: var(--space-2);
+  color: var(--color-text-secondary);
+}
+
+.settings-model-group-disclosure {
+  display: inline-flex;
+  gap: var(--space-2);
+  align-items: center;
+  min-height: 24px;
+  padding: 0 var(--space-2);
+  font: inherit;
+  color: inherit;
+  cursor: default;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-medium);
+}
+
+.settings-model-group-disclosure svg {
+  color: var(--color-text-tertiary);
+}
+
+.settings-model-group-disclosure:hover {
+  background: var(--color-borderless-hover);
+}
+
+.settings-model-group-disclosure:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 1px;
+}
+
+.settings-model-group-count {
+  min-width: 0;
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+}
+
+.settings-model-group-count::before {
+  margin-inline-end: var(--space-2);
+  color: var(--color-text-tertiary);
+  content: "·";
+}
+
+/* "Built-in list" and its info button: quiet, beside the count, never shrinking away. */
+.settings-model-group-source {
+  display: inline-flex;
+  flex: none;
+  gap: var(--space-1);
+  align-items: center;
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+}
+
+.settings-model-group-source::before {
+  margin-inline-end: var(--space-1);
+  color: var(--color-text-tertiary);
+  content: "·";
 }
 
 /* The show toggle: an eye in the accent while the model is shown, a muted crossed-out eye while hidden. */

@@ -1,0 +1,127 @@
+import type { ReactElement } from "react";
+
+import { InfoButton, InlineNotice } from "../../components";
+import type { ProviderProgram as ProgramSettings, ProviderStatus } from "../../generated/bindings";
+import { DetailRow } from "./DetailRow";
+import { GuardedButton } from "./GuardedButton";
+import { ProviderLimits } from "./ProviderLimits";
+import { ProviderOptions } from "./ProviderOptions";
+import { ProviderProgram } from "./ProviderProgram";
+import { ProviderProtection } from "./ProviderProtection";
+import { ProviderSignIn } from "./ProviderSignIn";
+import { installStateView, modelSourceView, termsText } from "./providerState";
+import { Searchable } from "./Searchable";
+import type { CheckOutcome } from "./useProviderChecks";
+import type { ProviderSignInControl } from "./useProviderSignIn";
+
+/** Props of {@link ProviderDetails}. */
+export interface ProviderDetailsProps {
+  status: ProviderStatus;
+  /** The saved program settings; `undefined` while they are read. */
+  settings: ProgramSettings | undefined;
+  /** This provider is being checked. */
+  checking: boolean;
+  /** How the last check ended; `undefined` before one. */
+  outcome: CheckOutcome | undefined;
+  onCheck: () => void;
+  onSave: (next: ProgramSettings) => Promise<void>;
+  /** The sign-in state, failure and buttons' calls of this provider. */
+  signIn: ProviderSignInControl;
+}
+
+/** "Checked 14:02": when the last check of this provider finished, in the person's locale. */
+function checkedText(at: Date): string {
+  return `Checked ${at.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}`;
+}
+
+/** A heading of the details with the fixed height of the neighbouring rows. */
+function DetailHeading({ title }: { title: string }): ReactElement {
+  return (
+    <div className="provider-detail-heading">
+      <h4>{title}</h4>
+    </div>
+  );
+}
+
+/**
+ * One provider's details (SPEC-021 D2): the Program with its Version and Sign-in, Usage limits,
+ * the provider's own options and its Protection, under a header with the terms info (D9) and Check
+ * again, which reads this provider only. A provider that is off shows its program settings,
+ * options and protection and nothing that needs the program to run: no version, sign-in or
+ * limits. Nothing here starts a provider except Check again, Find and the limits of a provider that is on.
+ */
+export function ProviderDetails({
+  status,
+  settings,
+  checking,
+  outcome,
+  onCheck,
+  onSave,
+  signIn,
+}: ProviderDetailsProps): ReactElement {
+  const { provider, enabled } = status;
+  const name = status.display_name;
+  const view = installStateView(status);
+  const modelSource = modelSourceView(name, status.model_source);
+  return (
+    <section className="provider-details" aria-label={`${name} details`}>
+      <div className="provider-detail-header">
+        <h3>{name}</h3>
+        <InfoButton title={`About ${name} and terms`} details={termsText(status)} />
+        <span className="settings-spacer" />
+        {outcome?.kind === "checked" && !checking && (
+          <span className="settings-caption">{checkedText(outcome.at)}</span>
+        )}
+        <GuardedButton
+          disabled={checking}
+          refusal={enabled ? null : `Turn on ${name} to check it`}
+          onClick={onCheck}
+        >
+          {checking ? "Checking…" : "Check again"}
+        </GuardedButton>
+      </div>
+      {outcome?.kind === "failed" && (
+        <InlineNotice title={`${name} could not be checked`}>{outcome.message}</InlineNotice>
+      )}
+      {signIn.failure !== undefined && (
+        <InlineNotice
+          title={`${name} could not be ${signIn.failure.action === "sign-in" ? "signed in" : "signed out"}`}
+        >
+          {signIn.failure.message}
+        </InlineNotice>
+      )}
+      {enabled && view.guidance !== null && (
+        <InlineNotice severity="warning" title={`${name}: ${view.label.toLowerCase()}`}>
+          {view.guidance}
+        </InlineNotice>
+      )}
+      <DetailHeading title="Status" />
+      <ProviderProgram
+        status={status}
+        settings={settings}
+        checking={checking}
+        onSave={onSave}
+        onFind={onCheck}
+      />
+      {enabled && <ProviderSignIn status={status} signIn={signIn} />}
+      {enabled && (
+        <DetailRow
+          label="Models"
+          value={<span>{modelSource.label}</span>}
+          actions={
+            modelSource.explanation === null ? undefined : (
+              <InfoButton title={`About the ${name} model list`} details={modelSource.explanation} />
+            )
+          }
+        />
+      )}
+      {enabled && <ProviderLimits provider={provider} />}
+      <DetailHeading title="Options" />
+      <ProviderOptions provider={provider} />
+      <Searchable terms={["Protection"]}>
+        <DetailHeading title="Protection" />
+        <ProviderProtection status={status} />
+      </Searchable>
+    </section>
+  );
+}

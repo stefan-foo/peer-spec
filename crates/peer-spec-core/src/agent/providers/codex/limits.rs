@@ -17,7 +17,7 @@ use crate::agent::limits::{
     LimitsFailureKind, LimitsRead, LimitsReadOutcome, NonSubscriptionAuth, identifier, label, utc,
     utc_from_unix_seconds,
 };
-use crate::agent::{AgentSwitches, stop::StopCheckpoint};
+use crate::agent::{SessionSwitches, stop::StopCheckpoint};
 use serde_json::{Value, json};
 use std::path::Path;
 use std::time::SystemTime;
@@ -27,7 +27,7 @@ use std::time::SystemTime;
 pub(in crate::agent) fn read(
     executable: &Path,
     directory: &Path,
-    switches: &AgentSwitches,
+    switches: &SessionSwitches,
     stop: &StopCheckpoint,
 ) -> LimitsReadOutcome {
     let provider_failed = |error: crate::WorkbenchError| LimitsReadOutcome {

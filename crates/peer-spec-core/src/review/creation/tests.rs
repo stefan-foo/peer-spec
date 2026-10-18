@@ -1,8 +1,7 @@
 //! SPEC-014 creation publication through the neutral fake provider, with no canonical writes.
 use super::*;
 use crate::agent::{
-    AgentAnswer, AgentConfiguration, AgentRun, AgentRunStatus, ModelRef, ProviderKind,
-    SubmitAction, SubmitRequest,
+    AgentAnswer, AgentRun, AgentRunStatus, ModelRef, ProviderKind, SubmitAction, SubmitRequest,
 };
 use crate::conversations::ComposerRecipient;
 use serde_json::{Value, json};
@@ -29,17 +28,20 @@ impl Fixture {
             )
             .unwrap()
             .project_id;
-        app.configure_agent(AgentConfiguration {
-            executable_path: crate::test_support::absolute("/unused/fake"),
+        app.save_provider_program(
+            crate::agent::ProviderKind::Codex,
+            crate::agent::ProviderProgram {
+                enabled: true,
+                executable_path: Some(crate::test_support::absolute("/unused/fake")),
+            },
+        )
+        .unwrap();
+        app.configure_agent(crate::preferences::InlineChatDefaults {
             model: ModelRef {
                 provider: ProviderKind::Fake,
                 model_id: "fake-model".into(),
             },
             reasoning_effort: "standard".into(),
-            mcp_servers_enabled: true,
-            plugins_enabled: true,
-            skills_enabled: true,
-            debug_diagnostics: false,
         })
         .unwrap();
         Self {

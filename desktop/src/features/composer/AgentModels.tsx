@@ -9,15 +9,17 @@ import {
   useState,
 } from "react";
 
+import { entityKeys } from "../../app/entityCache";
+import { useEntityRevision } from "../../app/useEntityRevision";
 import { useSettingsRevision } from "../../app/useSettingsChanged";
 import { useWorkbenchData } from "../../app/workbenchData";
 import type {
   AgentConfiguration,
   AgentSetup,
-  AgentSwitches,
   ModelPickerState,
+  SessionSwitches,
 } from "../../generated/bindings";
-import { agentSwitches, modelPickerState } from "../../ipc/agentSettings";
+import { modelPickerState, sessionSwitches } from "../../ipc/agentSettings";
 import { agentConfiguration, discoverAgent, latestAgentSetup } from "../../ipc/composer";
 import { describeFailure, failureCode } from "../../ipc/host";
 import { cancelOperation, newOperationId } from "../../ipc/projects";
@@ -37,10 +39,10 @@ export interface AgentModelsState {
    */
   configuration: AgentConfiguration | null | undefined;
   /**
-   * The saved provider switches (integrations and diagnostics), which exist without a saved model;
-   * `undefined` until read.
+   * The saved switches (Codex's integrations and the shared diagnostics switch), which exist
+   * without a saved model; `undefined` until read.
    */
-  switches: AgentSwitches | undefined;
+  switches: SessionSwitches | undefined;
   /** The result of the last discovery; `null` until the launch's discovery (or one the person asked for) settled. */
   setup: AgentSetup | null;
   /**
@@ -66,9 +68,9 @@ export interface AgentModelsState {
   /** Stops a running discovery. */
   cancelDiscovery: () => void;
   /** Adopts the selection Settings saved, so every composer judges the new defaults. */
-  configurationSaved: (saved: AgentConfiguration) => void;
-  /** Adopts the switches Settings saved. */
-  switchesSaved: (saved: AgentSwitches) => void;
+  configurationSaved: (saved: AgentConfiguration | null) => void;
+  /** Adopts the switches as the core saved them. */
+  switchesSaved: (saved: SessionSwitches) => void;
   /** Records the typed refusal of a failed command, when it is one; any other failure is the caller's to show. */
   noteFailure: (error: unknown) => void;
 }
@@ -82,16 +84,22 @@ const AgentModelsContext = createContext<AgentModelsState | null>(null);
  * and never starts one because a view rendered; Refresh models (and Choose model, when the launch
  * produced nothing) asks again. The core caches every result and `composer_state` then judges the
  * selected model. Settings (S6, S7) shares this state: it shows the same models and saves the
- * same selection.
+ * same selection. Whenever the core announces a changed setup (a discovery, Check again or a
+ * sign-in in any window), every window adopts it; an unchanged setup is not adopted again, so
+ * composers do not judge their selection again for nothing.
  */
 export function AgentModelsProvider({ children }: { children: ReactNode }) {
   const { ready } = useWorkbenchData();
   const [configuration, setConfiguration] = useState<AgentConfiguration | null | undefined>(undefined);
-  const [switches, setSwitches] = useState<AgentSwitches | undefined>(undefined);
+  const [switches, setSwitches] = useState<SessionSwitches | undefined>(undefined);
   const [pickable, setPickable] = useState<ModelPickerState | null>(null);
   // Another window saved the provider selection or the switches.
   const settingsRevision = useSettingsRevision("Agent");
+  // The core changed the latest setup (any window's discovery, Check again or sign-in).
+  const setupRevision = useEntityRevision(entityKeys.agentSetup);
   const [setup, setSetup] = useState<AgentSetup | null>(null);
+  // The setup this window shows, to leave an announced setup that equals it alone.
+  const held = useRef<AgentSetup | null>(null);
   const [discovering, setDiscovering] = useState(false);
   // The launch's discovery is being adopted (D12); composers show it as loading models.
   const [adopting, setAdopting] = useState(true);
@@ -106,7 +114,7 @@ export function AgentModelsProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!ready) return;
     let current = true;
-    Promise.all([agentConfiguration(), agentSwitches()]).then(
+    Promise.all([agentConfiguration(), sessionSwitches()]).then(
       ([saved, savedSwitches]) => {
         if (!current) return;
         setConfiguration(saved);
@@ -134,10 +142,11 @@ export function AgentModelsProvider({ children }: { children: ReactNode }) {
   );
 
   const settled = useCallback((result: AgentSetup) => {
+    held.current = result;
     setSetup(result);
     setDiscoveredAt(new Date());
     // A turned-off Codex is not a failure: Settings says it is off and the composer explains.
-    const codexOff = result.providers.some((status) => status.provider === "Codex" && !status.enabled);
+    const codexOff = result.providers.some((status) => status.provider === "codex" && !status.enabled);
     setFailure(result.available || codexOff ? null : (result.diagnostic ?? "The agent is unavailable."));
     setRevision((count) => count + 1);
   }, []);
@@ -172,12 +181,12 @@ export function AgentModelsProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const configurationSaved = useCallback((saved: AgentConfiguration) => {
+  const configurationSaved = useCallback((saved: AgentConfiguration | null) => {
     setConfiguration(saved);
     setRevision((count) => count + 1);
   }, []);
 
-  const switchesSaved = useCallback((saved: AgentSwitches) => {
+  const switchesSaved = useCallback((saved: SessionSwitches) => {
     setSwitches(saved);
     setConfiguration((current) =>
       current === null || current === undefined ? current : { ...current, ...saved },
@@ -215,6 +224,25 @@ export function AgentModelsProvider({ children }: { children: ReactNode }) {
       },
     );
   }, [noteFailure, settled]);
+
+  // Adopts a setup the core announced, unless it equals the one shown.
+  useEffect(() => {
+    if (!ready || setupRevision === 0) return;
+    let current = true;
+    latestAgentSetup().then(
+      (result) => {
+        if (!current || result === null) return;
+        if (held.current !== null && JSON.stringify(held.current) === JSON.stringify(result)) return;
+        settled(result);
+      },
+      (error: unknown) => {
+        if (current) setFailure(`Models could not be loaded: ${describeFailure(error)}`);
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [ready, setupRevision, settled]);
 
   const refreshPickable = useCallback(async (): Promise<void> => {
     try {

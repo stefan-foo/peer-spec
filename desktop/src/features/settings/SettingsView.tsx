@@ -5,6 +5,7 @@ import { dragRegion } from "../../app/TitleBar";
 import { WindowControls } from "../../app/WindowControls";
 import { windowChromeFor } from "../../app/windowChrome";
 import { Icon, IconButton, SelectableList } from "../../components";
+import type { ProviderKind } from "../../generated/bindings";
 import type { HostState } from "../../ipc/appInfo";
 import { currentPlatform } from "../../theme/platform";
 import type { AppearanceModel } from "../../theme/useAppearance";
@@ -13,11 +14,10 @@ import { AgentPage } from "./AgentPage";
 import { useDirtyGuard } from "./DirtyGuard";
 import { DraftRegistryContext, useDraftRegistry } from "./drafts";
 import { GeneralSettings } from "./GeneralSettings";
-import { limitsSearchTerms } from "./AgentLimitsSettings";
-import { providersSearchTerms } from "./AgentSettings";
+import { ModelsPage, modelsPageSearchTerms } from "./ModelsPage";
 import { PromptsSettings } from "./PromptsSettings";
+import { ProvidersPage, providersSearchTerms } from "./ProvidersPage";
 import { SettingsSearchContext, matchesQuery, normalizedQuery, sectionMatches } from "./settingsSearch";
-import { protectionSearchTerms } from "./ProtectionStatus";
 import { StorageSettings } from "./StorageSettings";
 
 import "./settings.css";
@@ -28,6 +28,15 @@ const chrome = windowChromeFor(currentPlatform);
 interface SectionContext {
   appearance: AppearanceModel;
   host: HostState;
+  /** Shows the Providers page with that provider selected. */
+  openProvider: (provider: ProviderKind) => void;
+  /** The provider the Providers page is asked to select; a new object for each ask. */
+  providerRequest: ProviderRequest | undefined;
+}
+
+/** A request to show one provider's row on the Providers page. */
+export interface ProviderRequest {
+  provider: ProviderKind;
 }
 
 interface SectionDefinition {
@@ -35,12 +44,14 @@ interface SectionDefinition {
   title: string;
   /** Draws a separator above this section in the list. */
   startsGroup?: boolean;
+  /** Listed indented under the section before it, for a page that belongs to that section. */
+  nested?: boolean;
   /** The names of its settings, which the search matches besides the title. */
   names: readonly string[];
   content: (context: SectionContext) => ReactElement;
 }
 
-/** The sections in list order (REQ-094.2). */
+/** The sections in list order (REQ-094.2, SPEC-021 D1). */
 const sections: ReadonlyArray<SectionDefinition> = [
   {
     id: "general",
@@ -63,19 +74,22 @@ const sections: ReadonlyArray<SectionDefinition> = [
     content: ({ appearance }) => <GeneralSettings appearance={appearance} />,
   },
   {
+    id: "providers",
+    title: "Providers",
+    startsGroup: true,
+    names: providersSearchTerms,
+    content: ({ providerRequest }) => <ProvidersPage request={providerRequest} />,
+  },
+  {
+    id: "models",
+    title: "Models",
+    names: modelsPageSearchTerms,
+    content: ({ openProvider }) => <ModelsPage onOpenProvider={openProvider} />,
+  },
+  {
     id: "agent",
     title: "Agent",
-    startsGroup: true,
     names: [
-      ...providersSearchTerms,
-      ...limitsSearchTerms,
-      "Models",
-      "Discussions",
-      "Prompt refiner",
-      "Diagram repair",
-      "Default models",
-      "Reasoning levels",
-      "Pickers",
       "Edits",
       "Auto-accept agent changes",
       "Conflict handling",
@@ -85,18 +99,13 @@ const sections: ReadonlyArray<SectionDefinition> = [
       "Let others talk to my agent",
       "Ask me each time",
       "Without asking",
-      "Safety",
-      "MCP servers",
-      "Plugins",
-      "Skills",
-      "Web search",
-      ...protectionSearchTerms,
     ],
     content: () => <AgentPage />,
   },
   {
     id: "prompts",
     title: "Prompts",
+    nested: true,
     names: [
       "Comment prompts",
       "/ask messages",
@@ -151,12 +160,18 @@ export function SettingsView({ appearance, host, onClose }: SettingsViewProps): 
   const viewRef = useRef<HTMLDivElement>(null);
   const [pageId, setPageId] = useState("general");
   const [search, setSearch] = useState("");
+  const [providerRequest, setProviderRequest] = useState<ProviderRequest | undefined>(undefined);
   const registry = useDraftRegistry();
   const guard = useDirtyGuard(registry, onClose, (failedPageId) => {
     setSearch("");
     setPageId(failedPageId);
   });
   const query = normalizedQuery(search);
+  const openProvider = (provider: ProviderKind): void => {
+    setSearch("");
+    setPageId("providers");
+    setProviderRequest({ provider });
+  };
 
   const listed = useMemo(
     () => sections.filter((section) => sectionMatches(query, section.title, section.names)),
@@ -242,7 +257,10 @@ export function SettingsView({ appearance, host, onClose }: SettingsViewProps): 
             startsGroup={(item) => item.startsGroup === true && query === ""}
             onSelect={setPageId}
             renderItem={(item) => (
-              <span className="settings-nav-row">
+              <span
+                className="settings-nav-row"
+                data-nested={(item.nested === true && query === "") || undefined}
+              >
                 <span className="settings-nav-title" title={item.title}>
                   {item.title}
                 </span>
@@ -270,7 +288,7 @@ export function SettingsView({ appearance, host, onClose }: SettingsViewProps): 
               return shown || registry.dirtyIds.has(section.id) ? (
                 <div key={section.id} className="settings-page" hidden={!shown}>
                   <SettingsSearchContext value={{ query, titleMatches: matchesQuery(query, section.title) }}>
-                    {section.content({ appearance, host })}
+                    {section.content({ appearance, host, openProvider, providerRequest })}
                   </SettingsSearchContext>
                 </div>
               ) : null;

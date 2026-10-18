@@ -1,7 +1,8 @@
 //! One Claude Code turn: checks, continuity, the process, its stream and Stop (SPEC-010 E13).
 //!
 //! 1. Refuses what this increment does not run (`$` skills, reconciliation) and a Claude Code
-//!    that is off, missing, too old or signed out, before anything starts.
+//!    that is off, missing, too old or signed out, before anything starts; validates the model
+//!    and level against the program's discovered models (`model_cache`, SPEC-021 D7).
 //! 2. Loads the context's continuity: a bound context resumes its Claude Code session, whose
 //!    boundary must match; a new one gets a session identity chosen here. The continuity fence
 //!    is set before the process starts, as for Codex.
@@ -30,6 +31,7 @@
 //! channel are ignored, because no question form reaches a Claude Code turn.
 use super::executable;
 use super::invocation::{CONTRACT_VERSION, Grant, Invocation, Session};
+use super::model_cache::Freshness;
 use super::stream::{Expected, Line, MessageProgress, Stream};
 use crate::agent::policy::{
     ContainmentPolicy, ContainmentProperty, Enforcement, Integration, IntegrationRecord,
@@ -39,8 +41,8 @@ use crate::agent::providers::process::ProviderProcess;
 use crate::agent::runner::{Command, persist};
 use crate::agent::{
     AgentConfiguration, AgentRun, AgentRunStatus, AgentSteeringStatus, Capability, ModelRef,
-    ProviderKind, capture::Capture, continuity, instructions, output::FinalOutput, persistence,
-    steering, stop::StopCheckpoint, unavailable,
+    ProviderKind, capture::Capture, choice, continuity, instructions, output::FinalOutput,
+    persistence, steering, stop::StopCheckpoint, unavailable,
 };
 use crate::{Cancellation, CoreState, WorkbenchError};
 use serde_json::{Value, json};
@@ -78,9 +80,22 @@ pub(in crate::agent) fn turn(
             "Claude Code cannot run reconciliation turns in Peer Spec yet. No agent turn was started.",
         ));
     }
-    let settings = persistence::settings_at(state.directory(), || state.reads())?;
+    let settings = persistence::settings_at(state.directory())?;
     let executable =
         executable::require_ready(&settings.claude, &capture.scratch, stop.cancellation())?;
+    // The models the program lists (cached; discovered on a miss), as Codex's session opening
+    // does: a saved level the model no longer offers becomes its default (SPEC-021 REQ-137.2), a
+    // model it does not list is refused.
+    let models = state.claude_models().models(
+        &executable,
+        capture.working_directory(),
+        &capture.scratch,
+        Freshness::Cached,
+        stop.cancellation(),
+    )?;
+    stop.check()?;
+    let configuration = &choice::with_offered_effort(configuration.clone(), &models.models())?;
+    let reported_models = models.reported_ids(&configuration.model.model_id);
     let grant = Grant::for_turn(
         capture.workspace.as_deref(),
         settings.claude_commands,
@@ -170,6 +185,7 @@ pub(in crate::agent) fn turn(
         requested,
         policy: &policy,
         grant,
+        reported_models: &reported_models,
         creation: capture.uses_creation()?,
         last_persisted: Instant::now(),
         dirty: false,
@@ -300,6 +316,8 @@ struct Live<'a> {
     requested: Value,
     policy: &'a ContainmentPolicy,
     grant: Grant<'a>,
+    /// What `system/init` may report as the chosen model (`stream::Expected::models`).
+    reported_models: &'a [&'a str],
     creation: bool,
     last_persisted: Instant,
     /// The preview changed since the last persisted snapshot.
@@ -389,7 +407,7 @@ impl Live<'_> {
             };
             let expected = Expected {
                 session_id: self.session.id(),
-                model: &configuration.model.model_id,
+                models: self.reported_models,
                 minimum_version: executable::MINIMUM_VERSION,
                 tools: self.grant.tools(),
             };
@@ -723,7 +741,7 @@ impl Live<'_> {
             }
             let expected = Expected {
                 session_id: self.session.id(),
-                model: "",
+                models: &[],
                 minimum_version: executable::MINIMUM_VERSION,
                 tools: &[],
             };
