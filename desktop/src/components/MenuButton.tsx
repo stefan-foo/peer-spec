@@ -75,11 +75,24 @@ export interface MenuSubmenu extends MenuEntry {
   submenu: readonly MenuItemAction[];
 }
 
+/**
+ * Entries under a small heading, such as the models of one provider. The heading is not an entry
+ * (the arrow keys skip it); assistive technology reads the items as a group named by `label`.
+ */
+export interface MenuGroup extends MenuEntry {
+  kind: "group";
+  items: readonly MenuItemAction[];
+}
+
 /** One entry of a {@link MenuButton}. */
-export type MenuAction = MenuItemAction | MenuSubmenu | MenuHeader | MenuControl;
+export type MenuAction = MenuItemAction | MenuSubmenu | MenuHeader | MenuControl | MenuGroup;
 
 function isContent(action: MenuAction): action is MenuHeader | MenuControl {
-  return "kind" in action;
+  return "kind" in action && action.kind !== "group";
+}
+
+function isGroup(action: MenuAction): action is MenuGroup {
+  return "kind" in action && action.kind === "group";
 }
 
 function isSubmenu(action: MenuAction): action is MenuSubmenu {
@@ -454,6 +467,108 @@ function MenuPanel({
     event.preventDefault();
   };
 
+  /** One entry as a list item. `position` keeps the description ids of a group's entries apart. */
+  const renderItem = (action: MenuItemAction | MenuSubmenu, position: string) => {
+    const submenu = isSubmenu(action);
+    return (
+      <li
+        key={entryId(action)}
+        role="none"
+        className={action.separated === true ? "ps-menu-separated" : undefined}
+      >
+        <button
+          ref={(element) => {
+            if (element === null) {
+              entryRefs.current.delete(entryId(action));
+            } else {
+              entryRefs.current.set(entryId(action), element);
+            }
+          }}
+          type="button"
+          className="ps-menu-item"
+          data-destructive={(!submenu && action.destructive === true) || undefined}
+          // An entry with a second line is named by its label and described by that line.
+          aria-label={action.description === undefined ? undefined : action.label}
+          aria-describedby={
+            action.description === undefined ? undefined : `${submenuId}-description-${position}`
+          }
+          role={
+            submenu || action.checked === undefined
+              ? "menuitem"
+              : action.checkKind === "checkbox"
+                ? "menuitemcheckbox"
+                : "menuitemradio"
+          }
+          aria-checked={submenu ? undefined : action.checked}
+          aria-haspopup={submenu ? "menu" : undefined}
+          aria-expanded={submenu ? openSubmenu?.id === entryId(action) : undefined}
+          aria-controls={submenu && openSubmenu?.id === entryId(action) ? submenuId : undefined}
+          data-open={
+            submenu &&
+            openSubmenu?.id === entryId(action) &&
+            (pointerEntry === null || pointerEntry === entryId(action))
+              ? ""
+              : undefined
+          }
+          disabled={action.disabled}
+          title={action.title}
+          tabIndex={-1}
+          onPointerEnter={(event) => {
+            if (action.disabled !== true) {
+              // The highlight follows the pointer, so the entry the menu opened on does not keep it.
+              setPointerEntry(entryId(action));
+              event.currentTarget.focus({ preventScroll: true });
+            }
+            hoverEntry(action);
+          }}
+          onClick={(event) => {
+            event.stopPropagation();
+            if (isSubmenu(action)) {
+              // Return and Space click with no pointer: those go into the submenu.
+              openSubmenuOf(action, event.detail === 0);
+            } else {
+              if (action.keepOpen !== true) {
+                onCloseAll();
+              }
+              action.onSelect();
+            }
+          }}
+        >
+          <span className="ps-menu-label">
+            {action.label}
+            {action.description !== undefined && (
+              <small id={`${submenuId}-description-${position}`}>{action.description}</small>
+            )}
+          </span>
+          {submenu ? (
+            <span className="ps-menu-submenu-indicator" aria-hidden="true">
+              <Icon name="disclosure" size={10} />
+            </span>
+          ) : (
+            <>
+              {action.detail === undefined ? null : <span className="ps-menu-detail">{action.detail}</span>}
+              {action.trailing}
+              {action.shortcut === undefined ? null : (
+                <span className="ps-menu-shortcut">{action.shortcut}</span>
+              )}
+              {/* Every choice keeps the room of the mark, so choosing another does not resize the menu. */}
+              {action.checked !== undefined &&
+                (action.checkKind !== "checkbox" || action.trailing === undefined) && (
+                  <span
+                    className="ps-menu-check"
+                    data-checked={action.checked || undefined}
+                    aria-hidden="true"
+                  >
+                    <Icon name="check" size={16} />
+                  </span>
+                )}
+            </>
+          )}
+        </button>
+      </li>
+    );
+  };
+
   const open =
     openSubmenu === null ? undefined : actions.find((action) => entryId(action) === openSubmenu.id);
 
@@ -522,101 +637,27 @@ function MenuPanel({
               </li>
             );
           }
-          const submenu = isSubmenu(action);
-          return (
-            <li
-              key={entryId(action)}
-              role="none"
-              className={action.separated === true ? "ps-menu-separated" : undefined}
-            >
-              <button
-                ref={(element) => {
-                  if (element === null) {
-                    entryRefs.current.delete(entryId(action));
-                  } else {
-                    entryRefs.current.set(entryId(action), element);
-                  }
-                }}
-                type="button"
-                className="ps-menu-item"
-                data-destructive={(!submenu && action.destructive === true) || undefined}
-                // An entry with a second line is named by its label and described by that line.
-                aria-label={action.description === undefined ? undefined : action.label}
-                aria-describedby={
-                  action.description === undefined ? undefined : `${submenuId}-description-${String(index)}`
-                }
-                role={
-                  submenu || action.checked === undefined
-                    ? "menuitem"
-                    : action.checkKind === "checkbox"
-                      ? "menuitemcheckbox"
-                      : "menuitemradio"
-                }
-                aria-checked={submenu ? undefined : action.checked}
-                aria-haspopup={submenu ? "menu" : undefined}
-                aria-expanded={submenu ? openSubmenu?.id === entryId(action) : undefined}
-                aria-controls={submenu && openSubmenu?.id === entryId(action) ? submenuId : undefined}
-                data-open={
-                  submenu &&
-                  openSubmenu?.id === entryId(action) &&
-                  (pointerEntry === null || pointerEntry === entryId(action))
-                    ? ""
-                    : undefined
-                }
-                disabled={action.disabled}
-                title={action.title}
-                tabIndex={-1}
-                onPointerEnter={(event) => {
-                  if (action.disabled !== true) {
-                    // The highlight follows the pointer, so the entry the menu opened on does not keep it.
-                    setPointerEntry(entryId(action));
-                    event.currentTarget.focus({ preventScroll: true });
-                  }
-                  hoverEntry(action);
-                }}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  if (isSubmenu(action)) {
-                    // Return and Space click with no pointer: those go into the submenu.
-                    openSubmenuOf(action, event.detail === 0);
-                  } else {
-                    if (action.keepOpen !== true) {
-                      onCloseAll();
-                    }
-                    action.onSelect();
-                  }
-                }}
+          if (isGroup(action)) {
+            const headingId = `${submenuId}-group-${String(index)}`;
+            return (
+              <li
+                key={entryId(action)}
+                role="group"
+                aria-labelledby={headingId}
+                className={action.separated === true ? "ps-menu-separated" : undefined}
               >
-                <span className="ps-menu-label">
+                <div id={headingId} className="ps-menu-header">
                   {action.label}
-                  {action.description !== undefined && (
-                    <small id={`${submenuId}-description-${String(index)}`}>{action.description}</small>
+                </div>
+                <ul role="none" className="ps-menu-group">
+                  {action.items.map((item, itemIndex) =>
+                    renderItem(item, `${String(index)}-${String(itemIndex)}`),
                   )}
-                </span>
-                {submenu ? (
-                  <span className="ps-menu-submenu-indicator" aria-hidden="true">
-                    <Icon name="disclosure" size={10} />
-                  </span>
-                ) : (
-                  <>
-                    {action.detail === undefined ? null : (
-                      <span className="ps-menu-detail">{action.detail}</span>
-                    )}
-                    {action.trailing}
-                    {action.shortcut === undefined ? null : (
-                      <span className="ps-menu-shortcut">{action.shortcut}</span>
-                    )}
-                    {action.checked === true &&
-                      (action.checkKind !== "checkbox" || action.trailing === undefined) && (
-                        <span className="ps-menu-check" aria-hidden="true">
-                          <Icon name="check" size={16} />
-                        </span>
-                      )}
-                  </>
-                )}
-              </button>
-            </li>
-          );
+                </ul>
+              </li>
+            );
+          }
+          return renderItem(action, String(index));
         })}
       </ul>
       {open !== undefined && isSubmenu(open) && openSubmenu !== null && (
