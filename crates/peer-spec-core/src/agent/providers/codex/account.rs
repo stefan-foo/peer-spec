@@ -88,7 +88,10 @@ pub(in crate::agent) fn sign_out(
 }
 
 /// The version and sign-in the open `transport` reports.
-fn read_after(transport: &mut Transport, stop: &StopCheckpoint) -> Result<AccountAfter, WorkbenchError> {
+fn read_after(
+    transport: &mut Transport,
+    stop: &StopCheckpoint,
+) -> Result<AccountAfter, WorkbenchError> {
     Ok(AccountAfter {
         sign_in: read(transport, stop)?,
         version: transport.version(),

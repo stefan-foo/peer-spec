@@ -13,7 +13,10 @@ const state = vi.hoisted(() => ({
     activeRunId: null,
     pendingAction: null,
     model: { model: { provider: "codex", model_id: "astra" }, reasoning_effort: "low" },
-    state: null,
+    // The core's answer for the shown choices; only its selection is read here.
+    state: null as null | {
+      selection: { model: { provider: string; model_id: string }; reasoning_effort: string };
+    },
     refinement: { kind: "idle" },
   },
   models: { discovering: false, pickable: { models: [] as AgentModel[] }, configuration: null },
@@ -35,6 +38,7 @@ const session = { setModel, refine: vi.fn() } as unknown as ComposerSession;
 let view: Mounted | undefined;
 beforeEach(() => {
   state.snapshot.model = { model: { provider: "codex", model_id: "astra" }, reasoning_effort: "low" };
+  state.snapshot.state = null;
   state.models.pickable.models = [astra, borealis];
 });
 afterEach(() => {
@@ -154,8 +158,11 @@ describe("composer model control", () => {
     expect(menu.textContent).toContain("Astra");
   });
 
-  it("shows a model's only level as the selected, quiet choice over a hidden saved level", () => {
+  it("shows a model's only level as the selected, quiet choice over a saved level it does not offer", () => {
     state.snapshot.model.reasoning_effort = "high";
+    state.snapshot.state = {
+      selection: { model: { provider: "codex", model_id: "astra" }, reasoning_effort: "low" },
+    };
     state.models.pickable.models = [
       { ...astra, reasoning_efforts: ["low"], default_reasoning_effort: "low" },
       borealis,
@@ -171,8 +178,11 @@ describe("composer model control", () => {
     expect(setModel).not.toHaveBeenCalled();
   });
 
-  it("replaces a saved level the model does not offer by the model's default, and the chip shows it (SCN-405)", () => {
+  it("shows the level the core reports in place of a saved level the model does not offer (SCN-405)", () => {
     state.snapshot.model.reasoning_effort = "xhigh";
+    state.snapshot.state = {
+      selection: { model: { provider: "codex", model_id: "astra" }, reasoning_effort: "medium" },
+    };
     const container = render();
     expect(query(container, "button.composer-chip").textContent).toBe("Astra · Medium");
     // Displayed only: the core replaces the level when it resolves the turn's choice.

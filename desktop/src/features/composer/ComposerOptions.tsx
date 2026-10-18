@@ -2,7 +2,7 @@ import { type ReactElement, useCallback, useLayoutEffect, useRef, useState } fro
 
 import { Icon, type MenuAction, type MenuItemAction, MenuPopup, SegmentedControl } from "../../components";
 import type { AgentModel } from "../../generated/bindings";
-import { agentModelKey, modelKey, reasoningLabel } from "../settings/agentChoice";
+import { agentModelKey, levelForChosenModel, modelKey, reasoningLabel } from "../settings/agentChoice";
 import { providerNames } from "../settings/providerState";
 import { useAgentModels } from "./AgentModels";
 import type { ComposerSession } from "./composerSession";
@@ -55,21 +55,17 @@ export function ComposerOptions({
     snapshot.posting ||
     snapshot.activeRunId !== null ||
     snapshot.pendingAction?.admitting === true;
-  const explicit = snapshot.model;
+  // The core's answer describes the choices shown now, with the level the model offers in place of
+  // a saved one it does not (REQ-137.2); while a changed choice is read, the choice itself is shown.
   const selection = snapshot.state?.selection ?? null;
+  const explicit = snapshot.model;
   // Models of every provider share the picker, so a model is its provider and identifier.
-  const current = explicit?.model ?? selection?.model ?? models.configuration?.model ?? null;
+  const current = selection?.model ?? explicit?.model ?? models.configuration?.model ?? null;
   const modelValue = current === null ? "" : modelKey(current);
-  const savedEffort =
-    explicit?.reasoning_effort ?? selection?.reasoning_effort ?? models.configuration?.reasoning_effort ?? "";
+  const effort =
+    selection?.reasoning_effort ?? explicit?.reasoning_effort ?? models.configuration?.reasoning_effort ?? "";
   const available = models.pickable?.models ?? null;
   const selected: AgentModel | undefined = available?.find((model) => agentModelKey(model) === modelValue);
-  // A saved level the selected model does not offer is replaced by the model's default (D5); the
-  // core makes the same replacement when it resolves the turn's choice, so nothing is saved here.
-  const effort =
-    selected === undefined || selected.reasoning_efforts.includes(savedEffort)
-      ? savedEffort
-      : selected.default_reasoning_effort;
   if (!agentControls) return <></>;
 
   const name =
@@ -125,7 +121,7 @@ export function ComposerOptions({
       keepOpen: true,
       disabled: modelsBusy,
       onSelect: () => {
-        choose(model, model.reasoning_efforts.includes(effort) ? effort : model.default_reasoning_effort);
+        choose(model, levelForChosenModel(model, effort));
       },
     });
     if (onlyModel) {

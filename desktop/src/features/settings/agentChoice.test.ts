@@ -4,7 +4,7 @@ import type { AgentModel, CodexSettings } from "../../generated/bindings";
 import {
   describeChoice,
   isCodexSwitch,
-  pairForModel,
+  levelForChosenModel,
   providerSwitches,
   reasoningLabel,
   updatedText,
@@ -57,12 +57,9 @@ describe("the pop-ups of a model choice", () => {
     expect(view.effortOptions).toHaveLength(1);
   });
 
-  it("resets the effort to the model's default when the model changes", () => {
-    expect(pairForModel(advertised, "codex:b")).toEqual({
-      model: { provider: "codex", model_id: "b" },
-      reasoning_effort: "medium",
-    });
-    expect(pairForModel(advertised, "codex:missing")).toBeUndefined();
+  it("keeps the level of a newly chosen model when it offers it, else starts at its default", () => {
+    expect(levelForChosenModel(advertised[0]!, "high")).toBe("high");
+    expect(levelForChosenModel(advertised[1]!, "high")).toBe("medium");
   });
 });
 
