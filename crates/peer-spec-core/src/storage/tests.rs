@@ -1899,6 +1899,7 @@ fn populated_schema_27(scratch: &Scratch) {
         effective_model: None,
         effective_reasoning_effort: None,
         provisional_text: String::new(),
+        provisional_html: None,
         error: None,
         question_request: None,
         capture: crate::agent::AgentCaptureState::Ready {
