@@ -627,8 +627,7 @@ impl Workbench {
         match provider {
             ProviderKind::Codex => {
                 let _temporary_files = self.temporary_files_lease()?;
-                let settings =
-                    persistence::settings_at(self.core.directory(), || self.core.reads())?;
+                let settings = persistence::settings_at(self.core.directory())?;
                 if !settings.codex.enabled {
                     return Ok(failure(
                         LimitsFailureKind::Disabled,
@@ -653,7 +652,7 @@ impl Workbench {
                 Ok(providers::codex::limits::read(
                     &executable,
                     &directory,
-                    &settings.switches,
+                    &settings.session_switches(),
                     &cancellation.into(),
                 ))
             }

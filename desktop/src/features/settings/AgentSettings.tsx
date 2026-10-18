@@ -2,25 +2,26 @@ import { type ReactElement, useCallback, useEffect, useState } from "react";
 
 import { useSettingsRevision } from "../../app/useSettingsChanged";
 import { Button, InlineNotice } from "../../components";
-import type { ClaudeCodeSettings, CodexSettings, ModelDefault, ProviderKind } from "../../generated/bindings";
+import type { ModelDefault, ProviderKind } from "../../generated/bindings";
 import {
   claudeCodeSettings,
   codexSettings,
+  configureAgent,
   diagramRepairDefaults,
   inlineChatDefaults,
   saveClaudeCodeSettings,
-  saveCodexSettings,
   saveDiagramRepairDefaults,
   saveInlineChatDefaults,
-  updateAgentConfiguration,
+  updateCodexSettings,
 } from "../../ipc/agentSettings";
+import { agentConfiguration } from "../../ipc/composer";
 import { describeFailure, hasHost } from "../../ipc/host";
 import { promptRefinementSettings, updatePromptRefinementModel } from "../../ipc/prompts";
 import { useAgentModels } from "../composer/AgentModels";
-import { type ModelPair, selectionWithDefault, updatedText } from "./agentChoice";
+import { type ModelPair, updatedText } from "./agentChoice";
 import { AgentLimitsSettings } from "./AgentLimitsSettings";
 import { ModelDefaultRow } from "./ModelDefaultRow";
-import { ProviderSection } from "./ProviderSection";
+import { ProviderSection, type ProviderSettingsValue } from "./ProviderSection";
 import { Searchable } from "./Searchable";
 import { SettingsSection } from "./SettingsSection";
 import { ModelVisibilitySettings } from "./ModelVisibilitySettings";
@@ -50,16 +51,17 @@ const diagramInfo = {
 };
 
 /**
- * One provider's saved settings: read when the page opens and whenever another window saves the
- * Agent settings, and saved with `write`; a save then checks every provider again, because the
- * models and the state depend on which providers are on.
+ * One provider's saved program settings (turned on, executable): read when the page opens and
+ * whenever another window saves the Agent settings, and saved with `write`, which resolves with
+ * what it saved; a save then checks every provider again, because the models and the state depend
+ * on which providers are on.
  */
-function useProviderSettings<T>(
-  read: () => Promise<T>,
-  write: (next: T) => Promise<unknown>,
+function useProviderSettings(
+  read: () => Promise<ProviderSettingsValue>,
+  write: (next: ProviderSettingsValue) => Promise<ProviderSettingsValue>,
   check: () => void,
-): [T | null, (next: T) => Promise<void>] {
-  const [value, setValue] = useState<T | null>(null);
+): [ProviderSettingsValue | null, (next: ProviderSettingsValue) => Promise<void>] {
+  const [value, setValue] = useState<ProviderSettingsValue | null>(null);
   const revision = useSettingsRevision("Agent");
   useEffect(() => {
     if (!hasHost()) return;
@@ -77,14 +79,28 @@ function useProviderSettings<T>(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [revision]);
   const save = useCallback(
-    async (next: T): Promise<void> => {
-      await write(next);
-      setValue(next);
+    async (next: ProviderSettingsValue): Promise<void> => {
+      setValue(await write(next));
       check();
     },
     [write, check],
   );
   return [value, save];
+}
+
+/** Saves Codex's program settings, keeping its integration switches. */
+function writeCodex(next: ProviderSettingsValue): Promise<ProviderSettingsValue> {
+  return updateCodexSettings((saved) => ({
+    ...saved,
+    enabled: next.enabled,
+    executable_path: next.executable_path,
+  }));
+}
+
+/** Saves Claude Code's program settings, which are its whole section. */
+async function writeClaude(next: ProviderSettingsValue): Promise<ProviderSettingsValue> {
+  await saveClaudeCodeSettings(next);
+  return next;
 }
 
 /** What the Settings search matches the providers card by. */
@@ -116,16 +132,8 @@ export function AgentSettings(): ReactElement {
   const [refiner, setRefiner] = useState<ModelDefault | undefined>(undefined);
   const [diagram, setDiagram] = useState<ModelDefault | undefined>(undefined);
   const [loadFailure, setLoadFailure] = useState<string | null>(null);
-  const [codex, saveCodex] = useProviderSettings<CodexSettings>(
-    codexSettings,
-    saveCodexSettings,
-    models.discover,
-  );
-  const [claude, saveClaude] = useProviderSettings<ClaudeCodeSettings>(
-    claudeCodeSettings,
-    saveClaudeCodeSettings,
-    models.discover,
-  );
+  const [codex, saveCodex] = useProviderSettings(codexSettings, writeCodex, models.discover);
+  const [claude, saveClaude] = useProviderSettings(claudeCodeSettings, writeClaude, models.discover);
   // Another window saved one of the model choices.
   const settingsRevision = useSettingsRevision(
     "InlineChatDefaults",
@@ -157,12 +165,9 @@ export function AgentSettings(): ReactElement {
   const writeDiscussion = useCallback(
     async (pair: ModelPair): Promise<void> => {
       try {
-        if (setup === null) throw new Error("Refresh models before choosing a default model.");
-        const selection = await updateAgentConfiguration((saved, switches) =>
-          selectionWithDefault(saved, switches, setup, pair),
-        );
-        // The selection is saved even when the discussion default below fails to save.
-        configurationSaved(selection);
+        await configureAgent(pair);
+        // The default model is saved even when the discussion default below fails to save.
+        configurationSaved(await agentConfiguration());
         await saveInlineChatDefaults(pair);
         setDiscussion(pair);
       } catch (error: unknown) {
@@ -170,7 +175,7 @@ export function AgentSettings(): ReactElement {
         throw error;
       }
     },
-    [setup, configurationSaved, noteFailure],
+    [configurationSaved, noteFailure],
   );
 
   const writeRefiner = useCallback(async (pair: ModelPair | null): Promise<void> => {

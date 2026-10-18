@@ -78,7 +78,7 @@ pub(in crate::agent) fn turn(
             "Claude Code cannot run reconciliation turns in Peer Spec yet. No agent turn was started.",
         ));
     }
-    let settings = persistence::settings_at(state.directory(), || state.reads())?;
+    let settings = persistence::settings_at(state.directory())?;
     let executable =
         executable::require_ready(&settings.claude, &capture.scratch, stop.cancellation())?;
     let grant = Grant::for_turn(

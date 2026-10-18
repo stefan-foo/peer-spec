@@ -148,15 +148,21 @@ fn admission_captures_the_effective_choice_without_requiring_a_provider_default(
                 .to_string_lossy()
                 .into_owned(),
         ),
+        mcp_servers_enabled: false,
+        plugins_enabled: false,
+        skills_enabled: false,
     })
     .unwrap();
-    let switches = crate::agent::AgentSwitches {
+    app.save_agent_switches(crate::agent::AgentSwitches {
+        debug_diagnostics: true,
+    })
+    .unwrap();
+    let switches = crate::agent::SessionSwitches {
         mcp_servers_enabled: false,
         plugins_enabled: false,
         skills_enabled: false,
         debug_diagnostics: true,
     };
-    app.save_agent_switches(switches).unwrap();
     assert!(matches!(
         app.prepare_refinement(),
         Err(WorkbenchError::Unavailable(_))
@@ -233,6 +239,7 @@ fn run_admission_refuses_unsupported_inheritance_and_disabled_explicit_provider_
     app.save_codex_settings(crate::agent::CodexSettings {
         enabled: false,
         executable_path: None,
+        ..crate::agent::CodexSettings::default()
     })
     .unwrap();
     app.save_prompt_refinement_settings(PromptRefinementSettings {

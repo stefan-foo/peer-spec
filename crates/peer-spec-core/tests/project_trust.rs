@@ -2,7 +2,7 @@
 //! refinement and network Git are refused before any provider or Git process starts.
 use peer_spec_core::{
     Cancellation, OperationId, ProjectTrust, Workbench, WorkbenchError,
-    agent::{AgentActionIntent, AgentConfiguration, AgentRunStatus, SubmitRequest},
+    agent::{AgentActionIntent, AgentRunStatus, SubmitRequest},
     conversations::{ComposerRecipient, DiscussionOwner},
 };
 use std::path::PathBuf;
@@ -42,19 +42,11 @@ impl Fixture {
     }
     /// A configuration whose executable does not exist: a provider start would fail visibly.
     fn inject_configuration(&self) {
-        let db = rusqlite::Connection::open(self.state.join("workbench.sqlite")).unwrap();
-        db.execute(
-            "INSERT INTO agent_settings(id,configuration) VALUES(1,?1)",
-            [serde_json::to_string(&AgentConfiguration {
-                executable_path: "/missing/codex".into(),
-                model: peer_spec_core::agent::ModelRef::codex("gpt-6-astra"),
-                reasoning_effort: "low".into(),
-                mcp_servers_enabled: true,
-                plugins_enabled: true,
-                skills_enabled: true,
-                debug_diagnostics: false,
-            })
-            .unwrap()],
+        std::fs::write(
+            self.state.join("settings.toml"),
+            "[provider]\nmodel_provider = \"codex\"\nmodel = \"gpt-6-astra\"\nreasoning_effort = \"low\"\ndebug_diagnostics = false\n\n\
+             [provider.codex]\nenabled = true\nexecutable_path = \"/missing/codex\"\nmcp_servers_enabled = true\nplugins_enabled = true\nskills_enabled = true\n\n\
+             [provider.claude]\nenabled = false\ncommands = true\n",
         )
         .unwrap();
     }

@@ -20,6 +20,8 @@ impl ProjectRepository {
         let base = crate::test_support::non_repository_temp_dir()
             .join(format!("peer-project-run-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(base.join("repo/.git")).unwrap();
+        // A `.git` directory marks a repository only with a HEAD file.
+        std::fs::write(base.join("repo/.git/HEAD"), "ref: refs/heads/main\n").unwrap();
         std::fs::create_dir_all(base.join("repo/product")).unwrap();
         std::fs::write(base.join("repo/product/notes.md"), "# Notes\n").unwrap();
         let app = Workbench::new(base.join("state").to_str().unwrap()).unwrap();
@@ -53,17 +55,20 @@ impl ProjectRepository {
     /// Settings whose default model is the fake provider's.
     fn configure_fake(&self) {
         self.app()
-            .configure_agent(AgentConfiguration {
-                executable_path: crate::test_support::absolute("/missing/peer-spec-project-codex"),
+            .save_codex_settings(CodexSettings {
+                executable_path: Some(crate::test_support::absolute(
+                    "/missing/peer-spec-project-codex",
+                )),
+                ..CodexSettings::default()
+            })
+            .unwrap();
+        self.app()
+            .configure_agent(InlineChatDefaults {
                 model: ModelRef {
                     provider: ProviderKind::Fake,
                     model_id: providers::fake::MODEL.into(),
                 },
                 reasoning_effort: "standard".into(),
-                mcp_servers_enabled: true,
-                plugins_enabled: true,
-                skills_enabled: true,
-                debug_diagnostics: false,
             })
             .unwrap();
     }
@@ -533,18 +538,13 @@ fn project_skills_are_discovered_at_the_repository_root_and_mentions_validate() 
             "default": [{"respond": response}]
         }),
     );
-    persistence::save_configuration(
-        &app.writer().unwrap().store,
-        &AgentConfiguration {
-            executable_path: executable.to_string_lossy().into_owned(),
-            model: ModelRef::codex("unused"),
-            reasoning_effort: "low".into(),
-            mcp_servers_enabled: false,
-            plugins_enabled: false,
-            skills_enabled: true,
-            debug_diagnostics: false,
-        },
-    )
+    app.save_codex_settings(CodexSettings {
+        enabled: true,
+        executable_path: Some(executable.to_string_lossy().into_owned()),
+        mcp_servers_enabled: false,
+        plugins_enabled: false,
+        skills_enabled: true,
+    })
     .unwrap();
 
     let catalog = app
