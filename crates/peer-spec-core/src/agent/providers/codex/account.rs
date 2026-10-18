@@ -44,37 +44,55 @@ pub(in crate::agent) enum CancelledLogin {
     NotFound,
 }
 
+/// What Codex reports on the process that signed it in or out: its version and its sign-in,
+/// read with `account/read` after the change.
+#[derive(Debug)]
+pub(in crate::agent) struct AccountAfter {
+    pub version: Option<String>,
+    pub sign_in: SignInState,
+}
+
 /// Signs in to Codex with ChatGPT on a metadata app-server owned for the login's duration:
-/// starts the browser login, hands its page to `open_sign_in_page` and waits for Codex's
-/// completion. A stop, a failure to open the page or [`LOGIN_TIMEOUT`] cancels the login in
-/// Codex; the process ends on every path when the transport drops.
+/// starts the browser login, hands its page to `open_sign_in_page`, waits for Codex's completion
+/// and reads the new sign-in on the same process. A stop, a failure to open the page or
+/// [`LOGIN_TIMEOUT`] cancels the login in Codex; the process ends on every path when the
+/// transport drops.
 pub(in crate::agent) fn sign_in_with_chatgpt(
     executable: &Path,
     directory: &Path,
     switches: &SessionSwitches,
     open_sign_in_page: &mut dyn FnMut(&str) -> Result<(), WorkbenchError>,
     stop: &StopCheckpoint,
-) -> Result<(), WorkbenchError> {
+) -> Result<AccountAfter, WorkbenchError> {
     let mut transport = spawn_metadata_server(executable, directory, directory, switches, stop)?;
     let login = start_login(&mut transport)?;
     if let Err(error) = open_sign_in_page(&login.auth_url) {
         abandon_login(&mut transport, &login);
         return Err(error);
     }
-    await_login(&mut transport, &login, stop, LOGIN_TIMEOUT)
+    await_login(&mut transport, &login, stop, LOGIN_TIMEOUT)?;
+    read_after(&mut transport, stop)
 }
 
-/// Signs out of Codex (`account/logout`) on a metadata app-server; Codex removes its own stored
-/// sign-in.
+/// Signs out of Codex (`account/logout`) on a metadata app-server, where Codex removes its own
+/// stored sign-in, and reads the sign-in on the same process.
 pub(in crate::agent) fn sign_out(
     executable: &Path,
     directory: &Path,
     switches: &SessionSwitches,
     stop: &StopCheckpoint,
-) -> Result<(), WorkbenchError> {
+) -> Result<AccountAfter, WorkbenchError> {
     let mut transport = spawn_metadata_server(executable, directory, directory, switches, stop)?;
     transport.request("account/logout", Value::Null)?;
-    Ok(())
+    read_after(&mut transport, stop)
+}
+
+/// The version and sign-in the open `transport` reports.
+fn read_after(transport: &mut Transport, stop: &StopCheckpoint) -> Result<AccountAfter, WorkbenchError> {
+    Ok(AccountAfter {
+        sign_in: read(transport, stop)?,
+        version: transport.version(),
+    })
 }
 
 /// Starts Codex's ChatGPT browser login (`account/login/start`) and returns its login and page.

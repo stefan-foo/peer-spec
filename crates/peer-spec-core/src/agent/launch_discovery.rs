@@ -9,13 +9,17 @@
 //! settled discovery, or waits for the running one without holding a lane thread, through
 //! [`Workbench::latest_agent_setup`]. Opening a composer therefore never starts a second provider
 //! process, and a window opened later reads the result. Every later discovery (Refresh models)
-//! replaces the latest result. Rendering a view starts nothing; the result also fills the provider
-//! cache, as any discovery does.
+//! replaces the latest result, and a per-provider read (Check again, sign-in) replaces that
+//! provider's facts in it; each change publishes [`ChangeKind::AgentSetupChanged`], so every
+//! window adopts it. Rendering a view starts nothing; the result also fills the provider cache, as
+//! any discovery does.
 //!
-//! Dependency direction: uses the execution lanes; used by the workbench's discovery and close.
+//! Dependency direction: uses the execution lanes and the change feed; used by the workbench's
+//! discovery, provider reads and close.
 use super::AgentSetup;
+use crate::change_feed::ChangeFeed;
 use crate::execution::{self, Lane, recover_lock};
-use crate::{Cancellation, Workbench, WorkbenchError};
+use crate::{Cancellation, ChangeKind, Workbench, WorkbenchError};
 use std::future::Future;
 use std::sync::{Arc, Condvar, Mutex};
 use std::task::{Context, Poll, Waker};
@@ -71,18 +75,37 @@ impl LatestDiscovery {
         Some(cancellation)
     }
 
-    /// Records the setup of a finished discovery as the latest one.
-    pub(super) fn record(&self, setup: &AgentSetup) {
+    /// Records the setup of a finished discovery as the latest one and announces it on `changes`.
+    pub(super) fn record(&self, setup: &AgentSetup, changes: &ChangeFeed) {
         self.settle(Some(setup.clone()), true);
+        changes.publish(ChangeKind::AgentSetupChanged);
     }
 
-    /// Changes the latest settled setup with `change` (Check again replaces one provider's
-    /// facts). Nothing changes while no discovery settled with a setup: a running launch
-    /// discovery records its own result, and a window without one discovers anew.
-    pub(super) fn update(&self, change: impl FnOnce(&mut AgentSetup)) {
-        if let State::Settled(Some(setup)) = &mut recover_lock(&self.slot).state {
-            change(setup);
+    /// Changes the latest setup with `change` (Check again and sign-in replace one provider's
+    /// facts) and announces it on `changes`. When no discovery settled with a setup, the change
+    /// applies to an empty setup, which becomes the latest one. While the launch discovery runs,
+    /// nothing changes: it records its own result, which includes the provider's facts.
+    pub(super) fn update(&self, change: impl FnOnce(&mut AgentSetup), changes: &ChangeFeed) {
+        {
+            let mut slot = recover_lock(&self.slot);
+            match &mut slot.state {
+                State::Running(_) => return,
+                State::Settled(Some(setup)) => change(setup),
+                State::NotStarted | State::Settled(None) => {
+                    let mut setup = AgentSetup {
+                        executable_path: String::new(),
+                        available: false,
+                        diagnostic: None,
+                        models: Vec::new(),
+                        configuration: None,
+                        providers: Vec::new(),
+                    };
+                    change(&mut setup);
+                    slot.state = State::Settled(Some(setup));
+                }
+            }
         }
+        changes.publish(ChangeKind::AgentSetupChanged);
     }
 
     /// Cancels a running launch discovery (shutdown).

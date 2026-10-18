@@ -169,14 +169,9 @@ fn a_status_without_a_program_to_ask_reports_the_curated_list_and_why() {
             crate::agent::SignInState::NotSignedIn,
         )
     };
-    let read = |mut status: ProviderStatus| {
-        let models = cache
-            .for_status(
-                &mut status,
-                &fixture.folder,
-                Freshness::Cached,
-                &Cancellation::new(),
-            )
+    let read = |status: ProviderStatus| {
+        let (status, models) = cache
+            .for_status(status, &fixture.folder, Freshness::Cached, &Cancellation::new())
             .unwrap();
         (status.model_source, models)
     };

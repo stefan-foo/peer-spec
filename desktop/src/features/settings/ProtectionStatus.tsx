@@ -2,7 +2,7 @@ import { type ReactElement, useCallback, useEffect, useRef, useState } from "rea
 
 import { useSettingsChanged } from "../../app/useSettingsChanged";
 import { Button, InfoButton, InlineNotice } from "../../components";
-import type { ContainmentStatusView } from "../../generated/bindings";
+import type { ContainmentStatusView, ProviderKind } from "../../generated/bindings";
 import { containmentStatus } from "../../ipc/agentSettings";
 import { describeFailure, failureCode } from "../../ipc/host";
 import { cancelOperation, newOperationId } from "../../ipc/projects";
@@ -33,7 +33,13 @@ type Check =
  * asks Codex for its settings (REQ-057.5). `refusal` says why Check is unavailable (the provider is
  * off). Every label and the weakest one are the core's.
  */
-export function ProtectionStatus({ refusal }: { refusal: string | null }): ReactElement {
+export function ProtectionStatus({
+  provider,
+  refusal,
+}: {
+  provider: ProviderKind;
+  refusal: string | null;
+}): ReactElement {
   const [check, setCheck] = useState<Check>({ kind: "idle" });
   const operation = useRef<string | null>(null);
   // Whether the settings changed while a check was running, which makes its result old on arrival.
@@ -59,7 +65,7 @@ export function ProtectionStatus({ refusal }: { refusal: string | null }): React
     operation.current = operationId;
     changedDuringCheck.current = false;
     setCheck({ kind: "checking" });
-    containmentStatus(operationId).then(
+    containmentStatus(provider, operationId).then(
       (status) => {
         operation.current = null;
         setCheck({ kind: "ready", status, stale: changedDuringCheck.current });
@@ -73,7 +79,7 @@ export function ProtectionStatus({ refusal }: { refusal: string | null }): React
         );
       },
     );
-  }, []);
+  }, [provider]);
 
   const cancel = useCallback((): void => {
     if (operation.current !== null) void cancelOperation(operation.current).catch(() => undefined);

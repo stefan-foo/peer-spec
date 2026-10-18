@@ -253,6 +253,29 @@ impl ProviderStatus {
             },
         )
     }
+
+    /// A turned-on provider whose program at `executable_path` answered with `version` and
+    /// `sign_in`: `NotSignedIn` when it definitely reports no sign-in, else `Ready` (an unread
+    /// sign-in does not block it).
+    pub(crate) fn answered(
+        provider: ProviderKind,
+        executable_path: String,
+        version: Option<String>,
+        sign_in: SignInState,
+    ) -> Self {
+        let state = match sign_in {
+            SignInState::NotSignedIn => InstallState::NotSignedIn,
+            _ => InstallState::Ready,
+        };
+        Self::new(
+            provider,
+            true,
+            Some(executable_path),
+            version,
+            state,
+            sign_in,
+        )
+    }
 }
 
 /// The availability of one provider for turns.

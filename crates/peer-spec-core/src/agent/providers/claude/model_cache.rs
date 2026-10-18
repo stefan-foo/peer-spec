@@ -100,20 +100,20 @@ impl ClaudeModelCache {
 
     /// Claude Code's models for a status read (`executable::status`) in `cwd`: discovered from
     /// its program when the status found one to ask (ready, or signed out), else the curated list
-    /// with the reason; a turned-off Claude Code lists none. Sets the status's
-    /// [`ProviderStatus::model_source`].
+    /// with the reason; a turned-off Claude Code lists none. Returns the status with its
+    /// [`ProviderStatus::model_source`] set, and the models.
     pub(in crate::agent) fn for_status(
         &self,
-        status: &mut ProviderStatus,
+        mut status: ProviderStatus,
         cwd: &Path,
         freshness: Freshness,
         cancellation: &Cancellation,
-    ) -> Result<Vec<AgentModel>, WorkbenchError> {
+    ) -> Result<(ProviderStatus, Vec<AgentModel>), WorkbenchError> {
         let not_asked = |why: String| {
             ClaudeModels::curated(format!("Claude Code was not asked for its models: {why}"))
         };
         let models = match (&status.state, &status.executable_path) {
-            (InstallState::Disabled, _) => return Ok(Vec::new()),
+            (InstallState::Disabled, _) => return Ok((status, Vec::new())),
             (InstallState::Ready | InstallState::NotSignedIn, Some(path)) => {
                 self.models(Path::new(path), cwd, cwd, freshness, cancellation)?
             }
@@ -126,7 +126,7 @@ impl ClaudeModelCache {
             }
         };
         status.model_source = models.source.clone();
-        Ok(models.models())
+        Ok((status, models.models()))
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<CacheKey, ClaudeModels>> {

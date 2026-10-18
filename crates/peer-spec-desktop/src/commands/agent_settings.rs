@@ -150,19 +150,21 @@ pub async fn save_model_visibility(
     .await
 }
 
-/// The protection new agent contexts get, with what Codex reports about its sandbox and
-/// integrations. Starts only Codex's metadata read, never a turn or the enforcement probe;
-/// cancellable under `operation_id`.
+/// The protection new agent contexts of `provider` get, with what the provider reports about its
+/// sandbox and integrations; only for a provider whose protection is checked on request. Starts
+/// only the provider's metadata read, never a turn or the enforcement probe; cancellable under
+/// `operation_id`.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn containment_status(
     launched: State<'_, LaunchedWorkbench>,
+    provider: ProviderKind,
     operation_id: String,
 ) -> Result<ContainmentStatusView, WorkbenchFailure> {
     run_operation(
         workbench(&launched)?,
         Lane::External,
         operation_id,
-        move |workbench, cancellation| workbench.containment_status(&cancellation),
+        move |workbench, cancellation| workbench.containment_status(provider, &cancellation),
     )
     .await
     .map(ContainmentStatusView::from)
@@ -271,12 +273,30 @@ pub async fn check_provider(
     .await
 }
 
+/// The refresh of a window's return to the foreground (SPEC-021 REQ-135.3): reads one provider's
+/// program, version and sign-in again like `check_provider`, but keeps the models a discovery of
+/// the same program already listed. Cancellable under `operation_id`.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn refresh_sign_in(
+    launched: State<'_, LaunchedWorkbench>,
+    provider: ProviderKind,
+    operation_id: String,
+) -> Result<ProviderStatus, WorkbenchFailure> {
+    run_operation(
+        workbench(&launched)?,
+        Lane::External,
+        operation_id,
+        move |workbench, cancellation| workbench.refresh_sign_in(provider, &cancellation),
+    )
+    .await
+}
+
 /// Sign in (SPEC-021 REQ-135.2, SCN-402): starts the provider's own browser login, opens its page
 /// in the default browser and waits until the provider reports the sign-in finished, then returns
 /// the provider's status read again (with its plan). Only a provider whose status says `in_app`
 /// signs in here; others are refused with their own command. The wait is bounded by the
-/// provider's login timeout and ends with `Cancelled` after `cancel_sign_in` or a cancel of
-/// `operation_id`. At most one sign-in runs at a time.
+/// provider's login timeout and ends with `Cancelled` after a cancel of `operation_id`, which also
+/// cancels the login in the provider. At most one sign-in runs at a time.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn sign_in_provider(
     launched: State<'_, LaunchedWorkbench>,
@@ -292,17 +312,6 @@ pub async fn sign_in_provider(
         },
     )
     .await
-}
-
-/// Cancels the running sign-in of `provider`; its `sign_in_provider` call ends with `Cancelled`.
-/// Nothing happens when none runs.
-#[tauri::command(rename_all = "snake_case")]
-pub async fn cancel_sign_in(
-    launched: State<'_, LaunchedWorkbench>,
-    provider: ProviderKind,
-) -> Result<(), WorkbenchFailure> {
-    let workbench = workbench(&launched)?;
-    submit(Lane::Control, move |_| workbench.cancel_sign_in(provider)).await
 }
 
 /// Sign out: the provider's own program removes its stored sign-in; returns the provider's

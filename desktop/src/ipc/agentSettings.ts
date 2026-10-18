@@ -36,18 +36,22 @@ export function checkProvider(provider: ProviderKind, operationId: string): Prom
 }
 
 /**
+ * `refresh_sign_in`: what a window's return to the foreground reads again (SPEC-021 REQ-135.3): one
+ * provider's program, version and sign-in, keeping the models it already listed. Cancellable under
+ * `operationId`.
+ */
+export function refreshSignIn(provider: ProviderKind, operationId: string): Promise<ProviderStatus> {
+  return call("refresh_sign_in", { provider, operation_id: operationId });
+}
+
+/**
  * `sign_in_provider` (Sign in, SPEC-021 REQ-135.2): the host opens the provider's own sign-in page
  * in the browser and this resolves when the provider reports the sign-in finished, with its status
  * read again. Only for a provider whose `sign_in_support.in_app` is true. Rejects with `Cancelled`
- * after `cancelSignIn` (or a cancel of `operationId`); rejects when the provider's login timeout passes.
+ * after a cancel of `operationId`; rejects when the provider's login timeout passes.
  */
 export function signInProvider(provider: ProviderKind, operationId: string): Promise<ProviderStatus> {
   return call("sign_in_provider", { provider, operation_id: operationId });
-}
-
-/** `cancel_sign_in`: cancels the running sign-in of `provider`; nothing happens when none runs. */
-export function cancelSignIn(provider: ProviderKind): Promise<null> {
-  return call("cancel_sign_in", { provider });
 }
 
 /**
@@ -95,12 +99,13 @@ export function toggleModelVisibility(model: ModelRef, effort: string | null, sh
 }
 
 /**
- * `containment_status`: the protection new agent contexts get, with what Codex reports about its
- * sandbox and integrations. It starts only Codex's metadata read (never a turn or the enforcement
- * probe), so the caller asks for it on a person's action. Cancellable under `operationId`.
+ * `containment_status`: the protection new agent contexts of `provider` get, with what the provider
+ * reports about its sandbox and integrations; only for a provider whose protection is checked on
+ * request (`OnRequest`). It starts only the provider's metadata read (never a turn or the
+ * enforcement probe), so the caller asks for it on a person's action. Cancellable under `operationId`.
  */
-export function containmentStatus(operationId: string): Promise<ContainmentStatusView> {
-  return call("containment_status", { operation_id: operationId });
+export function containmentStatus(provider: ProviderKind, operationId: string): Promise<ContainmentStatusView> {
+  return call("containment_status", { provider, operation_id: operationId });
 }
 
 /** `claude_code_settings`: Claude Code's saved section (turned on, optional path). Reads a file only. */
