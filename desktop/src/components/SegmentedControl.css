@@ -54,6 +54,15 @@
   box-shadow: var(--shadow-control);
 }
 
+/* A read-only group shows its selection quietly: no raised segment, as nothing can change. */
+.ps-segmented[aria-readonly="true"] .ps-segment {
+  color: var(--color-text-secondary);
+}
+
+.ps-segmented[aria-readonly="true"] .ps-segment[data-selected="true"] {
+  box-shadow: none;
+}
+
 .ps-segment:focus-visible {
   outline: var(--size-focus-ring) solid var(--color-focus-ring);
   outline-offset: 1px;

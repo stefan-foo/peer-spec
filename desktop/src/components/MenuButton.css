@@ -119,9 +119,9 @@
   padding: 4px 12px 6px;
 }
 /*
- * An inline control that keeps the room of its widest alternative: the real control and an
- * aria-hidden copy of the widest alternative share one grid cell, so the cell is as wide and as
- * tall as the larger of the two whichever alternative is shown (the copy only reserves room).
+ * An inline control that keeps the room of its largest alternative: the real control and an
+ * aria-hidden copy of every alternative share one grid cell, so the cell is as wide and as tall as
+ * the largest of them whichever alternative is shown (the copies only reserve room).
  */
 .ps-menu-reserve {
   display: grid;
@@ -134,10 +134,6 @@
 .ps-menu-reserve > [aria-hidden="true"] {
   visibility: hidden;
   pointer-events: none;
-}
-/* A control with one alternative shows it selected and quiet, not greyed out as unavailable. */
-.ps-menu-reserve[data-single] .ps-segment:disabled {
-  color: var(--text-2);
 }
 /* Reasoning choices can exceed a narrow menu; retain whole, reachable labels on another row. */
 .ps-menu-control .ps-segmented {
