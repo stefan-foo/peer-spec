@@ -80,7 +80,7 @@ export function ProvidersPage({ request }: ProvidersPageProps): ReactElement {
   const kinds = (providers ?? []).map((status) => status.provider);
   const { settings, failure: readFailure, save } = useProviderSettings(kinds);
   const checks = useProviderChecks();
-  const signIns = useProviderSignIn();
+  const signInOf = useProviderSignIn();
   const [chosen, setChosen] = useState<ProviderKind | undefined>(request?.provider);
   // A link from another page selects that provider's row (adjusted while rendering, not in an effect).
   const [seenRequest, setSeenRequest] = useState(request);
@@ -207,23 +207,7 @@ export function ProvidersPage({ request }: ProvidersPageProps): ReactElement {
                 checks.check(selected.provider);
               }}
               onSave={(next) => saveProgram(selected, next)}
-              signInFailure={signIns.failures.get(selected.provider)}
-              {...(selected.sign_in_support.in_app
-                ? {
-                    signInActions: {
-                      inProgress: signIns.waiting.has(selected.provider),
-                      signIn: () => {
-                        signIns.signIn(selected.provider);
-                      },
-                      signOut: () => {
-                        signIns.signOut(selected.provider);
-                      },
-                      cancel: () => {
-                        signIns.cancel(selected.provider);
-                      },
-                    },
-                  }
-                : {})}
+              signIn={signInOf(selected.provider)}
             />
           )}
         </div>

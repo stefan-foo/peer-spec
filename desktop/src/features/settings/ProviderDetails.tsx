@@ -8,11 +8,11 @@ import { ProviderLimits } from "./ProviderLimits";
 import { ProviderOptions } from "./ProviderOptions";
 import { ProviderProgram } from "./ProviderProgram";
 import { ProviderProtection } from "./ProviderProtection";
-import { ProviderSignIn, type SignInActions } from "./ProviderSignIn";
+import { ProviderSignIn } from "./ProviderSignIn";
 import { installStateView, modelSourceView, termsText } from "./providerState";
 import { Searchable } from "./Searchable";
 import type { CheckOutcome } from "./useProviderChecks";
-import type { SignInFailure } from "./useProviderSignIn";
+import type { ProviderSignInControl } from "./useProviderSignIn";
 
 /** Props of {@link ProviderDetails}. */
 export interface ProviderDetailsProps {
@@ -25,10 +25,8 @@ export interface ProviderDetailsProps {
   outcome: CheckOutcome | undefined;
   onCheck: () => void;
   onSave: (next: ProgramSettings) => Promise<void>;
-  /** The sign-in buttons' calls for a provider whose program Peer Spec can sign in. */
-  signInActions?: SignInActions;
-  /** How the last Sign in or Sign out failed; `undefined` when it did not, or was cancelled. */
-  signInFailure: SignInFailure | undefined;
+  /** The sign-in state, failure and buttons' calls of this provider. */
+  signIn: ProviderSignInControl;
 }
 
 /** "Checked 14:02": when the last check of this provider finished, in the person's locale. */
@@ -59,8 +57,7 @@ export function ProviderDetails({
   outcome,
   onCheck,
   onSave,
-  signInActions,
-  signInFailure,
+  signIn,
 }: ProviderDetailsProps): ReactElement {
   const { provider, enabled } = status;
   const name = status.display_name;
@@ -86,11 +83,11 @@ export function ProviderDetails({
       {outcome?.kind === "failed" && (
         <InlineNotice title={`${name} could not be checked`}>{outcome.message}</InlineNotice>
       )}
-      {signInFailure !== undefined && (
+      {signIn.failure !== undefined && (
         <InlineNotice
-          title={`${name} could not be ${signInFailure.action === "sign-in" ? "signed in" : "signed out"}`}
+          title={`${name} could not be ${signIn.failure.action === "sign-in" ? "signed in" : "signed out"}`}
         >
-          {signInFailure.message}
+          {signIn.failure.message}
         </InlineNotice>
       )}
       {enabled && view.guidance !== null && (
@@ -106,12 +103,7 @@ export function ProviderDetails({
         onSave={onSave}
         onFind={onCheck}
       />
-      {enabled && (
-        <ProviderSignIn
-          status={status}
-          {...(signInActions === undefined ? {} : { actions: signInActions })}
-        />
-      )}
+      {enabled && <ProviderSignIn status={status} signIn={signIn} />}
       {enabled && (
         <DetailRow
           label="Models"

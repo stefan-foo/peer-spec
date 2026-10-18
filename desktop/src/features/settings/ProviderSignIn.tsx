@@ -5,37 +5,27 @@ import type { ProviderStatus } from "../../generated/bindings";
 import { CopyButton } from "../agent/CopyButton";
 import { DetailRow } from "./DetailRow";
 import { signInLabel } from "./providerState";
+import type { ProviderSignInControl } from "./useProviderSignIn";
 
 import "../agent/turnInput.css";
-
-/**
- * What the sign-in buttons of a provider whose program Peer Spec can sign in (`sign_in_support.in_app`)
- * call. The program owns the browser flow; Peer Spec never sees a credential (SPEC-021 D3, REQ-135.2).
- */
-export interface SignInActions {
-  /** The program's sign-in is waiting for the person (its browser flow is open). */
-  inProgress: boolean;
-  signIn: () => void;
-  signOut: () => void;
-  /** Ends a sign-in that is waiting. */
-  cancel: () => void;
-}
 
 /** Props of {@link ProviderSignIn}. */
 export interface ProviderSignInProps {
   status: ProviderStatus;
-  /** The sign-in buttons' calls; without them an in-app provider shows its state only. */
-  actions?: SignInActions;
+  /** The sign-in buttons' calls; used for a provider whose `sign_in_support.in_app` is set. */
+  signIn: ProviderSignInControl;
 }
 
 /** The value of the Sign-in row: what the program reported, worded for the details. */
 function signInValue(status: ProviderStatus): { text: string; warning: boolean } {
   if (status.state === "NotInstalled") return { text: "Needs the program first", warning: false };
   const { sign_in: signIn } = status;
-  if (signIn === "NotSignedIn") return { text: "Not signed in", warning: true };
-  if (signIn === "NotRequired") return { text: "No sign-in needed", warning: false };
-  if ("Unknown" in signIn) return { text: "Unknown", warning: true };
-  return { text: `Signed in · ${signInLabel(status.provider, signIn).text}`, warning: false };
+  const label = signInLabel(status.provider, signIn);
+  const signedIn = typeof signIn === "object" && "SignedIn" in signIn;
+  return {
+    text: signedIn ? `Signed in · ${label.text}` : label.tone === "unknown" ? "Unknown" : label.text,
+    warning: signIn === "NotSignedIn" || label.tone === "unknown",
+  };
 }
 
 /**
@@ -44,7 +34,7 @@ function signInValue(status: ProviderStatus): { text: string; warning: boolean }
  * in offers Sign in, Cancel while the program's browser flow waits, and Sign out; any other provider
  * shows the command to run in a terminal with Copy, and no in-app login.
  */
-export function ProviderSignIn({ status, actions }: ProviderSignInProps): ReactElement {
+export function ProviderSignIn({ status, signIn: control }: ProviderSignInProps): ReactElement {
   const value = signInValue(status);
   const { sign_in: signIn, sign_in_support: support } = status;
   const signedIn = typeof signIn === "object" && "SignedIn" in signIn;
@@ -62,20 +52,20 @@ export function ProviderSignIn({ status, actions }: ProviderSignInProps): ReactE
           </>
         }
         actions={
-          support.in_app && actions !== undefined ? (
-            actions.inProgress ? (
+          support.in_app ? (
+            control.inProgress ? (
               <>
                 <span className="settings-secondary">Waiting for the browser…</span>
-                <Button size="small" onClick={actions.cancel}>
+                <Button size="small" onClick={control.cancel}>
                   Cancel
                 </Button>
               </>
             ) : signedIn ? (
-              <Button size="small" onClick={actions.signOut}>
+              <Button size="small" onClick={control.signOut}>
                 Sign out
               </Button>
             ) : (
-              <Button size="small" variant="prominent" onClick={actions.signIn}>
+              <Button size="small" variant="prominent" onClick={control.signIn}>
                 Sign in
               </Button>
             )

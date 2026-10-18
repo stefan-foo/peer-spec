@@ -1,12 +1,12 @@
-import { type ReactElement, useCallback, useEffect, useRef, useState } from "react";
+import { type ReactElement, useCallback, useRef, useState } from "react";
 
 import { useSettingsChanged } from "../../app/useSettingsChanged";
 import { Button, InfoButton, InlineNotice } from "../../components";
 import type { ContainmentStatusView, ProviderKind } from "../../generated/bindings";
 import { containmentStatus } from "../../ipc/agentSettings";
 import { describeFailure, failureCode } from "../../ipc/host";
-import { cancelOperation, newOperationId } from "../../ipc/projects";
 import { GuardedButton } from "./GuardedButton";
+import { useKeyedOperations } from "./useKeyedOperations";
 import { ContainmentMatrix, EnforcementTag } from "../agent/ContainmentMatrix";
 import { operatingSystemLabel } from "../agent/runPresentation";
 import "../agent/agent.css";
@@ -41,37 +41,26 @@ export function ProtectionStatus({
   refusal: string | null;
 }): ReactElement {
   const [check, setCheck] = useState<Check>({ kind: "idle" });
-  const operation = useRef<string | null>(null);
+  const { running, start, cancel } = useKeyedOperations<ProviderKind, "check">();
   // Whether the settings changed while a check was running, which makes its result old on arrival.
   const changedDuringCheck = useRef(false);
 
   // The integrations the status lists follow the switches, so a change makes the result old.
   useSettingsChanged("Agent", () => {
-    if (operation.current !== null) changedDuringCheck.current = true;
+    if (running.has(provider)) changedDuringCheck.current = true;
     setCheck((current) => (current.kind === "ready" ? { ...current, stale: true } : current));
   });
 
-  // A check still running when the page goes is cancelled, so the provider child ends with it.
-  useEffect(
-    () => () => {
-      if (operation.current !== null) void cancelOperation(operation.current).catch(() => undefined);
-    },
-    [],
-  );
-
-  const start = useCallback((): void => {
-    if (operation.current !== null) return;
-    const operationId = newOperationId();
-    operation.current = operationId;
+  const runCheck = useCallback((): void => {
+    const started = start(provider, "check", (operationId) => containmentStatus(provider, operationId));
+    if (started === undefined) return;
     changedDuringCheck.current = false;
     setCheck({ kind: "checking" });
-    containmentStatus(provider, operationId).then(
+    started.then(
       (status) => {
-        operation.current = null;
         setCheck({ kind: "ready", status, stale: changedDuringCheck.current });
       },
       (error: unknown) => {
-        operation.current = null;
         setCheck(
           failureCode(error) === "cancelled"
             ? { kind: "idle" }
@@ -79,11 +68,7 @@ export function ProtectionStatus({
         );
       },
     );
-  }, [provider]);
-
-  const cancel = useCallback((): void => {
-    if (operation.current !== null) void cancelOperation(operation.current).catch(() => undefined);
-  }, []);
+  }, [provider, start]);
 
   return (
     <>
@@ -103,8 +88,16 @@ export function ProtectionStatus({
         )}
         {check.kind === "checking" && <span className="settings-secondary">Checking…</span>}
         <span className="settings-spacer" />
-        {check.kind === "checking" && <Button onClick={cancel}>Cancel</Button>}
-        <GuardedButton disabled={check.kind === "checking"} refusal={refusal} onClick={start}>
+        {check.kind === "checking" && (
+          <Button
+            onClick={() => {
+              void cancel(provider).catch(() => undefined);
+            }}
+          >
+            Cancel
+          </Button>
+        )}
+        <GuardedButton disabled={check.kind === "checking"} refusal={refusal} onClick={runCheck}>
           Check protection
         </GuardedButton>
       </div>

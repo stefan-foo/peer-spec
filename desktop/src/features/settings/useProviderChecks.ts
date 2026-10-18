@@ -1,17 +1,20 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useState } from "react";
 
 import type { ProviderKind } from "../../generated/bindings";
 import { checkProvider, refreshSignIn } from "../../ipc/agentSettings";
 import { describeFailure, failureCode } from "../../ipc/host";
-import { cancelOperation, newOperationId } from "../../ipc/projects";
+import { useKeyedOperations } from "./useKeyedOperations";
 
 /** How the last check of one provider ended. */
 export type CheckOutcome = { kind: "checked"; at: Date } | { kind: "failed"; message: string };
 
+/** Which read a provider's running check is. */
+type CheckAction = "check" | "refresh";
+
 /** What {@link useProviderChecks} offers the Providers page. */
 export interface ProviderChecks {
   /** The providers being checked right now. */
-  checking: ReadonlySet<ProviderKind>;
+  checking: ReadonlyMap<ProviderKind, CheckAction>;
   /** The outcome of each provider's last finished check; a cancelled check leaves none. */
   outcomes: ReadonlyMap<ProviderKind, CheckOutcome>;
   /** Checks one provider again; does nothing while that provider's check runs. */
@@ -31,59 +34,44 @@ export interface ProviderChecks {
  * cancelled, so no provider child outlives it.
  */
 export function useProviderChecks(): ProviderChecks {
-  const [checking, setChecking] = useState<ReadonlySet<ProviderKind>>(new Set());
+  const { running, start } = useKeyedOperations<ProviderKind, CheckAction>();
   const [outcomes, setOutcomes] = useState<ReadonlyMap<ProviderKind, CheckOutcome>>(new Map());
-  const operations = useRef(new Map<ProviderKind, string>());
 
-  useEffect(() => {
-    const running = operations.current;
-    return () => {
-      for (const id of running.values()) void cancelOperation(id).catch(() => undefined);
-    };
-  }, []);
-
-  const run = useCallback((provider: ProviderKind, read: typeof checkProvider): void => {
-    if (operations.current.has(provider)) return;
-    const operationId = newOperationId();
-    operations.current.set(provider, operationId);
-    setChecking((held) => new Set(held).add(provider));
-    const finish = (outcome: CheckOutcome | null): void => {
-      operations.current.delete(provider);
-      setChecking((held) => {
-        const next = new Set(held);
-        next.delete(provider);
-        return next;
-      });
-      setOutcomes((held) => {
-        const next = new Map(held);
-        if (outcome === null) next.delete(provider);
-        else next.set(provider, outcome);
-        return next;
-      });
-    };
-    read(provider, operationId).then(
-      () => {
-        finish({ kind: "checked", at: new Date() });
-      },
-      (error: unknown) => {
-        finish(
-          failureCode(error) === "cancelled" ? null : { kind: "failed", message: describeFailure(error) },
-        );
-      },
-    );
-  }, []);
+  const run = useCallback(
+    (provider: ProviderKind, action: CheckAction, read: typeof checkProvider): void => {
+      const finish = (outcome: CheckOutcome | null): void => {
+        setOutcomes((held) => {
+          const next = new Map(held);
+          if (outcome === null) next.delete(provider);
+          else next.set(provider, outcome);
+          return next;
+        });
+      };
+      void start(provider, action, (operationId) => read(provider, operationId))?.then(
+        () => {
+          finish({ kind: "checked", at: new Date() });
+        },
+        (error: unknown) => {
+          finish(
+            failureCode(error) === "cancelled" ? null : { kind: "failed", message: describeFailure(error) },
+          );
+        },
+      );
+    },
+    [start],
+  );
   const check = useCallback(
     (provider: ProviderKind): void => {
-      run(provider, checkProvider);
+      run(provider, "check", checkProvider);
     },
     [run],
   );
   const refresh = useCallback(
     (provider: ProviderKind): void => {
-      run(provider, refreshSignIn);
+      run(provider, "refresh", refreshSignIn);
     },
     [run],
   );
 
-  return { checking, outcomes, check, refresh };
+  return { checking: running, outcomes, check, refresh };
 }

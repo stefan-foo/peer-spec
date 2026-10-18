@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useState } from "react";
 
-import type { ProviderKind, ProviderStatus } from "../../generated/bindings";
+import type { ProviderKind } from "../../generated/bindings";
 import { signInProvider, signOutProvider } from "../../ipc/agentSettings";
 import { describeFailure, failureCode } from "../../ipc/host";
-import { cancelOperation, newOperationId } from "../../ipc/projects";
+import { useKeyedOperations } from "./useKeyedOperations";
 
 /** Which sign-in button a {@link SignInFailure} belongs to. */
 export type SignInAction = "sign-in" | "sign-out";
@@ -14,18 +14,22 @@ export interface SignInFailure {
   message: string;
 }
 
-/** What {@link useProviderSignIn} offers the Providers page. */
-export interface ProviderSignInRuns {
-  /** The providers whose browser sign-in is waiting for the person. */
-  waiting: ReadonlySet<ProviderKind>;
-  /** The failure of each provider's last Sign in or Sign out; a cancelled sign-in leaves none. */
-  failures: ReadonlyMap<ProviderKind, SignInFailure>;
-  /** Signs in through the provider's own browser flow; does nothing while a run of that provider is going. */
-  signIn: (provider: ProviderKind) => void;
-  /** Signs out through the provider's own program; does nothing while a run of that provider is going. */
-  signOut: (provider: ProviderKind) => void;
+/**
+ * What the Sign-in block of one provider needs: whether its browser sign-in waits for the person,
+ * how the last Sign in or Sign out failed (`undefined` when it did not, or was cancelled) and the
+ * buttons' calls. The program owns the browser flow; Peer Spec never sees a credential
+ * (SPEC-021 D3, REQ-135.2). The calls matter only for a provider whose `sign_in_support.in_app` is set.
+ */
+export interface ProviderSignInControl {
+  /** The program's sign-in is waiting for the person (its browser flow is open). */
+  inProgress: boolean;
+  failure: SignInFailure | undefined;
+  /** Signs in through the program's own browser flow; does nothing while a run of this provider is going. */
+  signIn: () => void;
+  /** Signs out through the program; does nothing while a run of this provider is going. */
+  signOut: () => void;
   /** Ends a sign-in that is waiting; the sign-in then returns quietly. */
-  cancel: (provider: ProviderKind) => void;
+  cancel: () => void;
 }
 
 /**
@@ -33,19 +37,12 @@ export interface ProviderSignInRuns {
  * time per provider, each a cancellable operation; Cancel cancels that operation. The core reads
  * the provider's sign-in again after a run and announces the updated setup, which every window
  * adopts. A sign-in the person cancelled returns to the previous state without a message. Runs
- * still going when the page goes are cancelled, so no provider login outlives it.
+ * still going when the page goes are cancelled, so no provider login outlives it. The result gives
+ * the {@link ProviderSignInControl} of any provider.
  */
-export function useProviderSignIn(): ProviderSignInRuns {
-  const [waiting, setWaiting] = useState<ReadonlySet<ProviderKind>>(new Set());
+export function useProviderSignIn(): (provider: ProviderKind) => ProviderSignInControl {
+  const { running, start, cancel } = useKeyedOperations<ProviderKind, SignInAction>();
   const [failures, setFailures] = useState<ReadonlyMap<ProviderKind, SignInFailure>>(new Map());
-  const operations = useRef(new Map<ProviderKind, string>());
-
-  useEffect(() => {
-    const running = operations.current;
-    return () => {
-      for (const id of running.values()) void cancelOperation(id).catch(() => undefined);
-    };
-  }, []);
 
   const setFailure = useCallback((provider: ProviderKind, failure: SignInFailure | null): void => {
     setFailures((held) => {
@@ -60,56 +57,36 @@ export function useProviderSignIn(): ProviderSignInRuns {
     (
       provider: ProviderKind,
       action: SignInAction,
-      call: (provider: ProviderKind, operationId: string) => Promise<ProviderStatus>,
+      call: (provider: ProviderKind, operationId: string) => Promise<unknown>,
     ): void => {
-      if (operations.current.has(provider)) return;
-      const operationId = newOperationId();
-      operations.current.set(provider, operationId);
+      const started = start(provider, action, (operationId) => call(provider, operationId));
+      if (started === undefined) return;
       setFailure(provider, null);
-      if (action === "sign-in") setWaiting((held) => new Set(held).add(provider));
-      const finish = (failure: SignInFailure | null): void => {
-        operations.current.delete(provider);
-        setWaiting((held) => {
-          const next = new Set(held);
-          next.delete(provider);
-          return next;
-        });
-        setFailure(provider, failure);
-      };
-      call(provider, operationId).then(
-        () => {
-          finish(null);
-        },
+      started.then(
+        () => undefined,
         (error: unknown) => {
-          finish(failureCode(error) === "cancelled" ? null : { action, message: describeFailure(error) });
+          if (failureCode(error) !== "cancelled") {
+            setFailure(provider, { action, message: describeFailure(error) });
+          }
         },
       );
     },
-    [setFailure],
+    [start, setFailure],
   );
 
-  const signIn = useCallback(
-    (provider: ProviderKind): void => {
+  return (provider) => ({
+    inProgress: running.get(provider) === "sign-in",
+    failure: failures.get(provider),
+    signIn: () => {
       run(provider, "sign-in", signInProvider);
     },
-    [run],
-  );
-  const signOut = useCallback(
-    (provider: ProviderKind): void => {
+    signOut: () => {
       run(provider, "sign-out", signOutProvider);
     },
-    [run],
-  );
-  const cancel = useCallback(
-    (provider: ProviderKind): void => {
-      const operationId = operations.current.get(provider);
-      if (operationId === undefined) return;
-      cancelOperation(operationId).catch((error: unknown) => {
+    cancel: () => {
+      cancel(provider).catch((error: unknown) => {
         setFailure(provider, { action: "sign-in", message: describeFailure(error) });
       });
     },
-    [setFailure],
-  );
-
-  return { waiting, failures, signIn, signOut, cancel };
+  });
 }
