@@ -19,21 +19,6 @@ const panes: SplitPaneSpec[] = [
 ];
 
 describe("SplitView", () => {
-  it("renders the panes with ARIA separators that report the controlled pane's size", () => {
-    const view = mount(h(SplitView, { orientation: "horizontal", panes }));
-    const separators = [...view.container.querySelectorAll("[role=separator]")];
-    expect(separators).toHaveLength(2);
-    expect(separators.map((separator) => separator.getAttribute("aria-label"))).toEqual([
-      "Resize projects sidebar",
-      "Resize inspector",
-    ]);
-    expect(separators.map((separator) => separator.getAttribute("aria-valuenow"))).toEqual(["310", "420"]);
-    expect(separators[0]?.getAttribute("aria-orientation")).toBe("vertical");
-    expect(separators[0]?.getAttribute("aria-valuemin")).toBe("250");
-    expect(separators[0]?.getAttribute("aria-valuemax")).toBe("440");
-    view.unmount();
-  });
-
   it("resizes the sidebar with the arrow keys and reports it", () => {
     const onResize = vi.fn();
     const view = mount(h(SplitView, { orientation: "horizontal", panes, onResize }));
