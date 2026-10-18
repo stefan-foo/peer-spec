@@ -163,6 +163,7 @@ describe("AgentModelsProvider (SPEC-014 D12)", () => {
       providers: [
         {
           provider: "codex",
+          display_name: "Codex",
           enabled: false,
           executable_path: null,
           version: null,

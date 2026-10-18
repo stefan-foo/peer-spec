@@ -10,6 +10,7 @@ vi.mock("../../ipc/clipboard", () => ({ writeClipboardText: vi.fn() }));
 
 const signedOut: ProviderStatus = {
   provider: "codex",
+  display_name: "Codex",
   enabled: true,
   executable_path: "C:\\codex.exe",
   version: "0.143.0",
@@ -62,6 +63,7 @@ describe("ProviderSignIn", () => {
     const status: ProviderStatus = {
       ...signedOut,
       provider: "claude",
+      display_name: "Claude Code",
       sign_in_support: { in_app: false, command: "claude auth login" },
     };
     const view = mount(h(ProviderSignIn, { status, actions: actions() }));

@@ -59,6 +59,7 @@ vi.mock("./ProtectionStatus", () => ({ ProtectionStatus: () => h("div", { "data-
 
 const codex: ProviderStatus = {
   provider: "codex",
+  display_name: "Codex",
   enabled: true,
   executable_path: "C:\\codex.exe",
   version: "0.143.0",
@@ -71,6 +72,7 @@ const codex: ProviderStatus = {
 
 const claude: ProviderStatus = {
   provider: "claude",
+  display_name: "Claude Code",
   enabled: true,
   executable_path: "C:\\claude.exe",
   version: "2.1.296",

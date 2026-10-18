@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import type { ProviderStatus, SignInState } from "../../generated/bindings";
+import type { InstallState, ProviderStatus, SignInState } from "../../generated/bindings";
 import { installStateView, providerRowSummary, signInLabel, termsText } from "./providerState";
 
 const ready: ProviderStatus = {
   provider: "codex",
+  display_name: "Codex",
   enabled: true,
   executable_path: "C:\\codex.exe",
   version: "0.130.0",
@@ -15,27 +16,31 @@ const ready: ProviderStatus = {
   model_source: "Program",
 };
 
+const names = { codex: "Codex", claude: "Claude Code" } as const;
+const stateOf = (provider: "codex" | "claude", state: InstallState) =>
+  installStateView({ provider, display_name: names[provider], state });
+
 describe("installStateView", () => {
   it("names each state and guides only the ones that block turns", () => {
-    expect(installStateView("claude", "Ready")).toEqual({
+    expect(stateOf("claude", "Ready")).toEqual({
       label: "Ready",
       unavailable: false,
       guidance: null,
     });
-    expect(installStateView("codex", "Disabled").label).toBe("Off");
-    expect(installStateView("codex", "NotInstalled")).toMatchObject({
+    expect(stateOf("codex", "Disabled").label).toBe("Off");
+    expect(stateOf("codex", "NotInstalled")).toMatchObject({
       label: "Not installed",
       unavailable: true,
     });
-    expect(installStateView("claude", { TooOld: { minimum: "2.1.293" } })).toMatchObject({
+    expect(stateOf("claude", { TooOld: { minimum: "2.1.293" } })).toMatchObject({
       label: "Too old",
       guidance: "Update Claude Code to 2.1.293 or newer, then check again.",
     });
-    expect(installStateView("codex", { Unavailable: { reason: "timed out" } }).guidance).toBe("timed out");
+    expect(stateOf("codex", { Unavailable: { reason: "timed out" } }).guidance).toBe("timed out");
   });
 
   it("leaves the sign-in guidance to the sign-in block", () => {
-    expect(installStateView("claude", "NotSignedIn")).toEqual({
+    expect(stateOf("claude", "NotSignedIn")).toEqual({
       label: "Not signed in",
       unavailable: true,
       guidance: null,
@@ -105,7 +110,9 @@ describe("providerRowSummary", () => {
 
 describe("termsText", () => {
   it("states the user's own sign-in and the vendor's terms in plain text", () => {
-    expect(termsText("claude")).toBe("Uses your own Claude Code sign-in. Anthropic's terms apply.");
-    expect(termsText("codex")).toBe("Uses your own Codex sign-in. OpenAI's terms apply.");
+    expect(termsText({ provider: "claude", display_name: "Claude Code" })).toBe(
+      "Uses your own Claude Code sign-in. Anthropic's terms apply.",
+    );
+    expect(termsText(ready)).toBe("Uses your own Codex sign-in. OpenAI's terms apply.");
   });
 });

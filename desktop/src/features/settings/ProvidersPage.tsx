@@ -115,7 +115,7 @@ export function ProvidersPage({ request }: ProvidersPageProps): ReactElement {
       ? undefined
       : (providers ?? []).find(
           (status) =>
-            matchesQuery(query, providerNames[status.provider]) ||
+            matchesQuery(query, status.display_name) ||
             optionSearchTerms(status.provider).some((term) => matchesQuery(query, term)),
         );
   const selected =
@@ -176,7 +176,7 @@ export function ProvidersPage({ request }: ProvidersPageProps): ReactElement {
             }}
             renderItem={(status) => {
               const checking = checks.checking.has(status.provider);
-              const name = providerNames[status.provider];
+              const name = status.display_name;
               return (
                 <span className="provider-row">
                   <span className="provider-dot" data-state={rowDot(status, checking)} aria-hidden="true" />
