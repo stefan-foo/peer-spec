@@ -201,8 +201,3 @@
     transition: none;
   }
 }
-
-/* "Instructions sent", opened from the run's line; the run area's gap spaces it. */
-.agent-run-input {
-  margin: 0;
-}

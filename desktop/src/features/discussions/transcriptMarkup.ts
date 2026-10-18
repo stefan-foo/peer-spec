@@ -3,7 +3,7 @@ import { reasoningLabel } from "../settings/agentChoice";
 import { initials } from "../collaboration/collaborationModel";
 import { personColorOf } from "../collaboration/personColor";
 import { requestStatusText } from "./agentRequestModel";
-import { agentLabel, authorLabel, personAgentLabel } from "./discussionModel";
+import { agentLabel, authorLabel, hasOtherParticipants, personAgentLabel } from "./discussionModel";
 import type { RunFailureAction } from "../agent/runPresentation";
 import { type WorkLineModel, workLineModel } from "../agent/workLineModel";
 import type { PeerAgentTurn } from "./peerActivityModel";
@@ -272,8 +272,8 @@ function messageMarkup(
   const authorTitle = model === null ? author : `${author} · ${model}`;
   const instant = messageInstant(message.recorded_at);
   const sync = syncText(message.sync);
-  // Shared layout only: the person's colour, the avatar and the run grouping. A specification that is not
-  // shared shows your messages on the right and the agent's on the left, and nothing that implies other people.
+  // Participant layout preserves saved attribution even after sharing ends. Solo transcripts
+  // keep their simpler bubbles without person colours, avatars or grouping.
   const classes = ["discussion-message", agent ? "is-agent" : own ? "is-own" : "is-person"];
   if (agent && own) classes.push("is-own");
   let avatar = "";
@@ -316,7 +316,8 @@ function messageMarkup(
     instant === null
       ? ""
       : `<time class="discussion-message-time" datetime="${instant.datetime}" title="${escapeText(instant.full)}"></time>`;
-  const actions = `<div class="discussion-message-actions">${time}</div>`;
+  const instructions = agent && own ? '<span class="discussion-instructions">Instructions sent</span>' : "";
+  const actions = `<div class="discussion-message-actions">${time}${instructions}</div>`;
   const body = `<div class="discussion-message-body">${agent ? staticWorkMarkup(message.id, agentWork) : ""}${message.html}</div>`;
   const open = `<article id="message-${escapeText(message.id)}" class="${classes.join(" ")}" tabindex="0"${spanIndex === undefined ? "" : ` data-ps-source="${String(spanIndex)}"`}>`;
   // Agent answers are unboxed under their name; people's messages are bubbles with the avatar beside.
@@ -361,7 +362,8 @@ function peerTurnMarkup(turn: PeerAgentTurn): string {
 
 /**
  * The transcript of `messages` in their given (submission) order, with the agents' `work` by message. `shared` says the specification is shared or
- * joined, which adds the person colours (see {@link personColorOf}), avatars and run grouping.
+ * joined. Saved messages from other people retain the same colours, avatars, grouping and reply labels
+ * after sharing ends.
  * `markers` adds the labels of messages to an agent, the turn in progress and the reasoning levels.
  */
 export function transcriptMarkup(
@@ -371,13 +373,14 @@ export function transcriptMarkup(
   shared = false,
   markers: TranscriptMarkers = noMarkers,
 ): string {
+  const showPeople = shared || hasOtherParticipants(messages);
   const byId = new Map(messages.map((message) => [message.id, message]));
   const articles = messages
     .map((message, index) =>
       messageMarkup(
         message,
         messages[index - 1],
-        shared,
+        showPeople,
         markers.ownPin ?? null,
         work,
         messageSpans.get(message.id),

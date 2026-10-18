@@ -25,7 +25,7 @@
   gap: var(--space-2-5);
 }
 
-/* The status line: a spinner while the turn is active, the state, model and details icon. */
+/* The status line: a spinner while the turn is active, the state and model. */
 .agent-run-line {
   display: flex;
   flex-wrap: wrap;
@@ -44,15 +44,6 @@
   flex-shrink: 0;
   padding-block: var(--space-2);
   background: var(--surface-chrome);
-}
-
-/* Run details: many fields, so two columns when the window has room. */
-.ps-info-popover.agent-run-details-popover {
-  width: min(720px, calc(100vw - 16px));
-  font-size: var(--font-size-caption);
-  column-width: 300px;
-  column-count: 2;
-  column-gap: 20px;
 }
 
 .agent-run-status {

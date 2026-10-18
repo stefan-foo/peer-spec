@@ -120,10 +120,6 @@ pub struct ComposerState {
     /// Every other person's agent the To menu and `@` offer in a shared discussion: the people
     /// who wrote in it and a joined specification's members, each once.
     pub agents: Vec<PersonAgent>,
-    /// With To on your agent in a shared discussion, the newest message another person wrote
-    /// after your last message to your agent (SCN-393): the composer offers "Switch to Chat"
-    /// until you send to your agent again.
-    pub switch_to_chat_offer: Option<String>,
     /// What the editing mode is called and does: "Agent" in Parallel and Sequential specifications,
     /// "Submit work" when the selected mode is Single worker.
     pub editing_action: EditingAction,
@@ -197,7 +193,6 @@ pub(super) struct ComposerFacts {
     pub agents: Vec<PersonAgent>,
     /// Why the persisted To cannot take a message now.
     pub to_unavailable: Option<RecipientUnavailable>,
-    pub switch_to_chat_offer: Option<String>,
 }
 
 /// Applies the composer rules. A pure function of the gathered facts.
@@ -252,7 +247,6 @@ pub(super) fn compose(facts: &ComposerFacts) -> ComposerState {
         provider_reason(&facts.provider, selection.as_ref())
     };
     ComposerState {
-        switch_to_chat_offer: facts.switch_to_chat_offer.clone().filter(|_| agent),
         to,
         to_notice,
         to_unavailable,
@@ -328,7 +322,6 @@ struct Rows {
     /// The posted discussion; `None` for an unposted one.
     conversation_id: Option<String>,
     draft_empty: bool,
-    switch_to_chat_offer: Option<String>,
     preferences: ComposerPreferences,
     selected_mode: EditingMode,
     effective_mode: EditingMode,
@@ -344,7 +337,6 @@ struct Rows {
 struct DiscussionFacts {
     conversation_id: Option<String>,
     draft_empty: bool,
-    switch_to_chat_offer: Option<String>,
     preferences: ComposerPreferences,
     visibility: DiscussionVisibility,
     waiting_job_id: Option<String>,
@@ -376,10 +368,6 @@ fn read_conversation_rows(
         DiscussionFacts {
             conversation_id: Some(conversation_id.to_owned()),
             draft_empty,
-            switch_to_chat_offer: crate::conversations::person_message_after_own_agent_message(
-                connection,
-                conversation_id,
-            )?,
             preferences: crate::conversations::preferences::for_conversation(
                 connection,
                 conversation_id,
@@ -408,7 +396,6 @@ fn read_rows(
     let DiscussionFacts {
         conversation_id,
         draft_empty,
-        switch_to_chat_offer,
         preferences,
         visibility,
         waiting_job_id,
@@ -423,7 +410,6 @@ fn read_rows(
                 owner,
                 conversation_id,
                 draft_empty,
-                switch_to_chat_offer,
                 preferences,
                 selected_mode: EditingMode::ParallelSessions,
                 effective_mode: EditingMode::ParallelSessions,
@@ -450,7 +436,6 @@ fn read_rows(
         owner,
         conversation_id,
         draft_empty,
-        switch_to_chat_offer,
         preferences,
         selected_mode: decode(selected)?,
         effective_mode: decode(effective)?,
@@ -526,7 +511,6 @@ impl Workbench {
             let facts = DiscussionFacts {
                 conversation_id: None,
                 draft_empty,
-                switch_to_chat_offer: None,
                 offers_visibility_choice: self.offers_visibility_choice(&transaction, &draft)?,
                 audience: self.audience(
                     &transaction,
@@ -562,7 +546,6 @@ impl Workbench {
             draft_empty: rows.draft_empty,
             agents,
             to_unavailable,
-            switch_to_chat_offer: rows.switch_to_chat_offer,
             preferences: rows.preferences,
             selected_mode: rows.selected_mode,
             effective_mode: rows.effective_mode,

@@ -1,61 +1,67 @@
-import { type ReactElement, type ReactNode, useState } from "react";
+import type { ReactElement } from "react";
 
-import { formatBytes, Icon, IconButton, InlineNotice } from "../../components";
-import type { AgentRun, AgentRunInput } from "../../generated/bindings";
+import { Button, formatBytes, InlineNotice, ModalDialog } from "../../components";
+import type { AgentRunInput } from "../../generated/bindings";
 import { CopyButton } from "./CopyButton";
 import { copyText, tokenLabel } from "./turnInput";
 import { TurnInputPart } from "./TurnInputPart";
 import { useRunInput } from "./useRunData";
 import { useRunInputEntries } from "./useRunInputEntries";
 
-import "./workLine.css";
+import "./turnInput.css";
 
-/**
- * "Instructions sent" of a run (SPEC-020 REQ-132.3, D12): exactly what its agent received for the
- * turn, read-only. Only what matters now is in the foreground, so it is not a line of its own: the
- * run's line (`children`) gets a small button, `null` for a run without a record, that opens the
- * instructions below that line. Opened, it lists the instructions, the prompt and each context
- * entry by name and size, each opened on its own; untrusted entries (the discussion and its
- * references) are read only when opened.
- *
- * It is not in the "Run details" popover: that one is plain text that closes when the pointer leaves
- * and is hidden from assistive technology, so it cannot hold Copy, folds and lazy reads.
- */
-export function RunInput({
-  run,
-  children: line,
-}: {
-  run: AgentRun;
-  /** The run's line, given the button that opens the instructions (`null` when there are none). */
-  children: (button: ReactNode) => ReactNode;
-}): ReactElement {
-  const { input, failure } = useRunInput(run.run_id, run.status);
-  // The run whose instructions are open, so another run of the composer starts closed.
-  const [openRun, setOpenRun] = useState<string | null>(null);
-  const open = input !== null && openRun === run.run_id;
-  const button =
-    input === null ? null : (
-      <IconButton
-        size="mini"
-        variant="borderless"
-        label="Instructions sent"
-        aria-expanded={open}
-        icon={<Icon name="document" size={12} />}
-        onClick={() => {
-          setOpenRun(open ? null : run.run_id);
-        }}
-      />
-    );
+/** Read-only input of one transcript turn. Untrusted context is read only when opened or copied. */
+export function RunInput({ runId, onClose }: { runId: string; onClose: () => void }): ReactElement {
+  const { input, failure, loaded } = useRunInput(runId);
   return (
-    <>
-      {line(button)}
-      {failure !== null && (
-        <InlineNotice density="compact" title="Couldn’t read the instructions sent">
-          {failure}
-        </InlineNotice>
-      )}
-      {open && <RunInputParts key={run.run_id} runId={run.run_id} input={input} />}
-    </>
+    <ModalDialog
+      title="Instructions sent"
+      onCancel={onClose}
+      className="agent-input-dialog"
+      dismissOnOutsidePress
+    >
+      <div className="dialog-form">
+        {!loaded && <p role="status">Reading instructions…</p>}
+        {failure !== null && (
+          <InlineNotice title="Couldn’t read the instructions sent">{failure}</InlineNotice>
+        )}
+        {loaded && failure === null && input === null && <p>No instructions were recorded for this turn.</p>}
+        {input !== null && (
+          <>
+            <details className="agent-input-delivery">
+              <summary>What is sent and when</summary>
+              <dl>
+                <dt>Session setup</dt>
+                <dd>
+                  Peer Spec supplies the stable agent instructions when starting or resuming a Codex session,
+                  and on each Claude Code invocation. They are not just a one-time chat message.
+                </dd>
+                <dt>Every turn</dt>
+                <dd>
+                  The prompt, current action facts and output format are sent each time. The agent retains the
+                  earlier conversation in its session.
+                </dd>
+                <dt>First turn, then when changed</dt>
+                <dd>
+                  Repository instructions are sent in full on the session’s first turn and whenever they
+                  change. Otherwise, a reference to the instructions already sent replaces the full text.
+                </dd>
+                <dt>As needed</dt>
+                <dd>
+                  Unseen discussion messages, references and source excerpts are included when relevant.
+                  Project context and review tools are included for turns that use them. The sections below
+                  show the exact input recorded for this turn.
+                </dd>
+              </dl>
+            </details>
+            <RunInputParts key={runId} runId={runId} input={input} />
+          </>
+        )}
+        <div className="dialog-actions">
+          <Button onClick={onClose}>Close</Button>
+        </div>
+      </div>
+    </ModalDialog>
   );
 }
 
@@ -72,6 +78,7 @@ function RunInputParts({ runId, input }: { runId: string; input: AgentRunInput }
           text: entry.text ?? (await entries.load(entry.name)),
         })),
       )),
+      { name: "Output format", text: input.output_schema.text },
     ]);
   return (
     <div className="agent-run-input agent-input-parts" role="region" aria-label="Instructions sent">
@@ -94,6 +101,11 @@ function RunInputParts({ runId, input }: { runId: string; input: AgentRunInput }
           }}
         />
       ))}
+      <TurnInputPart
+        label="Output format"
+        meta={tokenLabel(input.output_schema.bytes)}
+        text={input.output_schema.text}
+      />
       <CopyButton read={read} />
     </div>
   );

@@ -512,7 +512,7 @@ describe("Copy controls", () => {
         '<pre data-ps-source="0"><code>let answer = 42;</code></pre>' +
         '<section class="discussion-transcript"><article id="message-m1" class="discussion-message is-own">' +
         '<div class="discussion-bubble"><div class="discussion-message-body"><p>Hi</p></div></div>' +
-        `<div class="discussion-message-actions"><time class="discussion-message-time" datetime="${instant}" title="Full"></time></div>` +
+        `<div class="discussion-message-actions"><time class="discussion-message-time" datetime="${instant}" title="Full"></time><span class="discussion-instructions">Instructions sent</span></div>` +
         "</article></section>";
       await render(markup);
       // The time reads relative to now once the message's row shows; the button adds no text to the block it copies.
@@ -548,6 +548,14 @@ describe("Copy controls", () => {
         copyID: 2,
         messageID: "m1",
       });
+      const instructions = renderedElement(".discussion-message-actions > .message-instructions-control");
+      expect(instructions.previousElementSibling).toBe(message);
+      expect(instructions.textContent).toBe("");
+      expect(instructions.getAttribute("aria-label")).toBe("Instructions sent");
+      expect(instructions.getAttribute("title")).toBe("Instructions sent");
+      expect(instructions.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+      instructions.click();
+      expect(post).toHaveBeenCalledWith("showInstructions", { generation: "generation", messageID: "m1" });
       rendererWindow.peerSpecCopyFinished(2, false);
       expect(message.dataset.peerSpecCopy).toBe("failed");
       // An answer to no pending request changes nothing.
