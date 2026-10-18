@@ -1,8 +1,9 @@
-import { type ReactElement, useCallback, useLayoutEffect, useRef, useState } from "react";
+import { type ReactElement, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { Icon, type MenuAction, MenuPopup, SegmentedControl } from "../../components";
+import { Icon, type MenuAction, type MenuItemAction, MenuPopup, SegmentedControl } from "../../components";
 import type { AgentModel } from "../../generated/bindings";
 import { agentModelKey, modelKey, reasoningLabel } from "../settings/agentChoice";
+import { providerNames } from "../settings/providerState";
 import { useAgentModels } from "./AgentModels";
 import type { ComposerSession } from "./composerSession";
 import { useComposerSnapshot } from "./ComposerSessions";
@@ -11,8 +12,11 @@ import { useComposerSnapshot } from "./ComposerSessions";
  * The model and reasoning effort of this message as a text chip, and the menu behind it
  * (`conversations-review.md` §6.2, SPEC-015 prototype `.mmenu`). The one menu lists, under a "Model"
  * header, the models the provider advertises (hidden models and levels of Settings > Agent > Models
- * are not offered), then under "Reasoning" the chosen model's levels as an inline segmented control,
- * then Refresh models and Refine prompt; it carries no footnote. Choosing saves the
+ * are not offered; the models of two or more providers sit under a heading each), then under
+ * "Reasoning" the chosen model's levels as an inline segmented control, then Refresh models and
+ * Refine prompt; it carries no footnote. The menu keeps its width and height while the choice
+ * changes: Reasoning is there for every model (a lone level is shown selected and quiet) and an
+ * invisible copy of the widest level set reserves its room (SPEC-021 D5). Choosing saves the
  * discussion's own selection and leaves the Settings defaults alone. The launch discovers the
  * models (SPEC-014 D12); until a discovery settled with models the menu offers to load them.
  * Discovery never happens because a composer rendered. A composer without agent controls (a
@@ -46,8 +50,6 @@ export function ComposerOptions({
     }
   }, [open]);
 
-  if (!agentControls) return <></>;
-
   const modelsBusy =
     models.discovering ||
     snapshot.posting ||
@@ -58,10 +60,27 @@ export function ComposerOptions({
   // Models of every provider share the picker, so a model is its provider and identifier.
   const current = explicit?.model ?? selection?.model ?? models.configuration?.model ?? null;
   const modelValue = current === null ? "" : modelKey(current);
-  const effort =
+  const savedEffort =
     explicit?.reasoning_effort ?? selection?.reasoning_effort ?? models.configuration?.reasoning_effort ?? "";
   const available = models.pickable?.models ?? null;
   const selected: AgentModel | undefined = available?.find((model) => agentModelKey(model) === modelValue);
+  // A saved level the selected model does not offer is replaced by the model's default (D5).
+  const effort =
+    selected === undefined || selected.reasoning_efforts.includes(savedEffort)
+      ? savedEffort
+      : selected.default_reasoning_effort;
+  // The core would refuse a turn at the unsupported level, so the shown replacement is saved as the
+  // discussion's choice too. Nothing changes while a message is being recorded or a run is active.
+  useEffect(() => {
+    if (!agentControls || modelsBusy || selected === undefined || effort === savedEffort) return;
+    session.setModel({
+      model: { provider: selected.provider, model_id: selected.id },
+      reasoning_effort: effort,
+    });
+  }, [agentControls, modelsBusy, selected, effort, savedEffort, session]);
+
+  if (!agentControls) return <></>;
+
   const name =
     selected?.display_name ??
     (current === null || current.model_id === "" ? "Choose model" : current.model_id);
@@ -106,34 +125,49 @@ export function ComposerOptions({
     });
   } else {
     // A sole shown model is not a choice: its name is the chip, and the menu starts at Reasoning.
-    if (!onlyModel) actions.push({ kind: "header", label: "Model" });
-    for (const model of onlyModel ? [] : available) {
-      actions.push({
-        id: `model:${agentModelKey(model)}`,
-        label: model.display_name,
-        checked: agentModelKey(model) === modelValue,
-        keepOpen: true,
-        disabled: modelsBusy,
-        onSelect: () => {
-          choose(model, model.reasoning_efforts.includes(effort) ? effort : model.default_reasoning_effort);
-        },
+    // Models of two or more providers sit under a heading each, in the order the core reports them.
+    const providers = [...new Set(available.map((model) => model.provider))];
+    const modelAction = (model: AgentModel): MenuItemAction => ({
+      id: `model:${agentModelKey(model)}`,
+      label: model.display_name,
+      checked: agentModelKey(model) === modelValue,
+      keepOpen: true,
+      disabled: modelsBusy,
+      onSelect: () => {
+        choose(model, model.reasoning_efforts.includes(effort) ? effort : model.default_reasoning_effort);
+      },
+    });
+    if (onlyModel) {
+      // The chip names it; the menu lists no models.
+    } else if (providers.length > 1) {
+      providers.forEach((provider, index) => {
+        actions.push({
+          kind: "group",
+          id: `provider:${provider}`,
+          label: providerNames[provider],
+          separated: index > 0,
+          items: available.filter((model) => model.provider === provider).map(modelAction),
+        });
       });
+    } else {
+      actions.push({ kind: "header", label: "Model" }, ...available.map(modelAction));
     }
     if (selected !== undefined) {
       const levels = selected.reasoning_efforts;
-      if (levels.length > 1 || !levels.includes(effort)) {
-        actions.push(
-          { id: "reasoning-header", kind: "header", label: "Reasoning", separated: !onlyModel },
-          {
-            id: "reasoning-control",
-            kind: "control",
-            label: "Reasoning",
-            content: (
+      actions.push(
+        { id: "reasoning-header", kind: "header", label: "Reasoning", separated: !onlyModel },
+        {
+          id: "reasoning-control",
+          kind: "control",
+          label: "Reasoning",
+          content: (
+            <div className="ps-menu-reserve" data-single={levels.length === 1 || undefined}>
               <SegmentedControl
                 label="Reasoning"
                 segments={levels.map((level) => ({ value: level, label: reasoningLabel(level) }))}
                 value={effort}
-                disabled={modelsBusy}
+                // A lone level is shown selected, not offered as a choice.
+                disabled={modelsBusy || levels.length === 1}
                 onChange={(level) => {
                   choose(selected, level);
                   // Restore focus after the segmented control finishes its arrow-key handling.
@@ -141,10 +175,18 @@ export function ComposerOptions({
                   close();
                 }}
               />
-            ),
-          },
-        );
-      }
+              {/* Reserves the width and height of the widest level set, whichever model is selected. */}
+              <div className="ps-segmented" aria-hidden="true">
+                {widestLevelSet(available).map((level) => (
+                  <span key={level} className="ps-segment">
+                    {reasoningLabel(level)}
+                  </span>
+                ))}
+              </div>
+            </div>
+          ),
+        },
+      );
     }
     actions.push({
       label: "Refresh models",
@@ -220,4 +262,15 @@ export function ComposerOptions({
       )}
     </span>
   );
+}
+
+/** The level set that takes the most room on one row among `models`, which the menu reserves. */
+function widestLevelSet(models: readonly AgentModel[]): readonly string[] {
+  const room = (levels: readonly string[]) =>
+    levels.reduce((total, level) => total + reasoningLabel(level).length + 2, 0);
+  let widest: readonly string[] = [];
+  for (const model of models) {
+    if (room(model.reasoning_efforts) > room(widest)) widest = model.reasoning_efforts;
+  }
+  return widest;
 }
