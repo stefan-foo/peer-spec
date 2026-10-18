@@ -5,7 +5,7 @@
 // every Claude Code model removes the headings. Needs fake-codex.exe and fake-claude.exe.
 import { StepFailure } from "../window.mjs";
 import { installFakeClaude, installFakeProvider, invoke } from "./fake-provider.mjs";
-import { addFixtureProject } from "./fixture-project.mjs";
+import { FIXTURE_PROJECT_NAME, addFixtureProject } from "./fixture-project.mjs";
 
 export const name = "model-menu-frame";
 export const description =
@@ -19,7 +19,7 @@ const LEVELS = `${MENU} .ps-menu-control [role=radio]`;
 const STATES = [
   { model: "Trio", levels: 3 },
   { model: "Mono", levels: 1 },
-  { model: "Claude Opus 5.5", levels: 5 },
+  { model: "Opus 5.5", levels: 5 },
 ];
 
 const CODEX_MODELS = [
@@ -27,6 +27,18 @@ const CODEX_MODELS = [
   { id: "mono", displayName: "Mono", efforts: ["medium"], defaultEffort: "medium" },
 ];
 const CLAUDE_MODEL_IDS = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"];
+
+/** Home's start composer has no model chip until a project is chosen; a restart leaves none chosen. */
+async function chooseProject(window) {
+  await window.waitForSelector("main.home .home-project-button", { timeout: 20_000 });
+  const label = await window.evaluate(`document.querySelector(".home-project-button").textContent`);
+  if (label === FIXTURE_PROJECT_NAME) return;
+  await window.click(".home-project-button");
+  await window.clickByName(FIXTURE_PROJECT_NAME, { role: "menuitemradio" });
+  await window.waitUntil("the project to be chosen", async () =>
+    (await window.evaluate(`document.querySelector(".home-project-button")?.textContent`)) === FIXTURE_PROJECT_NAME,
+  );
+}
 
 async function openMenu(window) {
   await window.waitForSelector(CHIP, { timeout: 60_000 });
@@ -129,6 +141,7 @@ export async function run(app) {
   // The launch discovers the models of both providers.
   await app.restart();
   await app.window.waitForSelector("main.home", { timeout: 20_000 });
+  await chooseProject(app.window);
 
   // SCN-404 and SCN-406 (headings shown): Codex and Claude Code models share the menu.
   const both = ["Codex", "Claude Code"];
@@ -145,6 +158,7 @@ export async function run(app) {
   }
   await app.restart();
   await app.window.waitForSelector("main.home", { timeout: 20_000 });
+  await chooseProject(app.window);
   await app.window.emulateViewport(1400);
   await openMenu(app.window);
   const plain = await measure(app.window);
