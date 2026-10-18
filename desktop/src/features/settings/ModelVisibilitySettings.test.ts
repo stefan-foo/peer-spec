@@ -7,6 +7,7 @@ import type { ModelPickerState, ProviderStatus } from "../../generated/bindings"
 import { toggleModelVisibility } from "../../ipc/agentSettings";
 import { ModelVisibilitySettings } from "./ModelVisibilitySettings";
 
+vi.mock("../../app/useSettingsChanged", () => ({ useSettingsRevision: () => 0 }));
 vi.mock("../../ipc/agentSettings", () => ({
   toggleModelVisibility: vi.fn().mockResolvedValue(null),
   modelVisibility: vi.fn(),

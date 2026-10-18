@@ -2,7 +2,8 @@
 // (Codex, then Claude Code) with "n of m shown", a collapse and a group toggle. Collapsing Claude
 // Code keeps its models counted as shown; Hide all and Show all save a whole group; hiding all
 // Codex models but one keeps that one shown, and the last shown model (its eye and its group's Hide
-// all) is refused with a tooltip. The collapse survives a restart. Light and dark screenshots.
+// all) is refused with a tooltip. The collapse is saved in the presentation preferences (the data
+// directory) and survives a restart. Light and dark screenshots.
 // Needs fake-codex and fake-claude.
 
 import { copyFileSync, existsSync, writeFileSync } from "node:fs";

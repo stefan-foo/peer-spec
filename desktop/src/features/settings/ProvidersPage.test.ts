@@ -253,6 +253,24 @@ describe("Providers page details", () => {
     view.unmount();
   });
 
+  it("says where the model list comes from, and why a built-in list is used", async () => {
+    show(codex, {
+      ...claude,
+      model_source: { Curated: { reason: "the program did not answer" } },
+    });
+    const view = mount(h(ProvidersPage));
+    await settle();
+    expect(view.container.textContent).toContain("From the program");
+    expect(view.container.querySelector('button[aria-label="About the Codex model list"]')).toBeNull();
+    click(row(view.container, "Claude Code"));
+    const details = query(view.container, ".provider-details");
+    expect(details.textContent).toContain("Built-in list");
+    expect(details.textContent).not.toContain("From the program");
+    expect(query(details, 'button[aria-label="About the Claude Code model list"]')).toBeDefined();
+    expect(details.textContent).toContain("Reason: the program did not answer");
+    view.unmount();
+  });
+
   it("shows no limits, version or sign-in for a provider that is off", async () => {
     show({ ...codex, enabled: false, state: "Disabled", version: null }, claude);
     const view = mount(h(ProvidersPage));

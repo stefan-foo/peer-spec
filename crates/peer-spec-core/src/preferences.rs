@@ -1,6 +1,6 @@
 //! Personal presentation and agent edit approval live beside the database, owned by the core.
 //! Every file here is a whole snapshot written atomically under the serialized writer.
-use crate::agent::ModelRef;
+use crate::agent::{ModelRef, ProviderKind};
 use crate::{SettingsArea, Workbench, WorkbenchError};
 use serde::{Deserialize, Serialize};
 
@@ -292,6 +292,10 @@ pub struct PresentationPreferences {
     /// 1000 ([`MAX_COLLAPSED_PROJECTS`]), each once.
     #[serde(default)]
     pub collapsed_projects: Vec<String>,
+    /// The providers whose group is collapsed in Settings > Models; every other group is
+    /// expanded, so a newly reported provider starts expanded. Each provider at most once.
+    #[serde(default)]
+    pub collapsed_model_providers: Vec<ProviderKind>,
     #[serde(default)]
     pub reader_font: ReaderFont,
     /// The reading text size in pixels, 12 to 22 ([`READER_SIZE`]).
@@ -346,6 +350,7 @@ impl Default for PresentationPreferences {
             navigator_width: default_navigator_width(),
             discussions_panel_width: default_discussions_panel_width(),
             collapsed_projects: Vec::new(),
+            collapsed_model_providers: Vec::new(),
             reader_font: ReaderFont::default(),
             reader_size: default_reader_size(),
             reader_measure: ReaderMeasure::default(),
@@ -407,6 +412,17 @@ impl PresentationPreferences {
         {
             return Err(WorkbenchError::InvalidInput(
                 "Invalid collapsed projects preference.".into(),
+            ));
+        }
+        if self
+            .collapsed_model_providers
+            .iter()
+            .collect::<std::collections::HashSet<_>>()
+            .len()
+            != self.collapsed_model_providers.len()
+        {
+            return Err(WorkbenchError::InvalidInput(
+                "Invalid collapsed model providers preference.".into(),
             ));
         }
         if self
@@ -941,6 +957,15 @@ mod tests {
         )
         .unwrap();
         assert!(app.presentation_preferences().is_err());
+        // A provider id the core does not know is refused, not read as an empty list.
+        let mut unknown = serde_json::to_value(&preferences).unwrap();
+        unknown["collapsed_model_providers"] = serde_json::json!(["mystery"]);
+        std::fs::write(
+            root.join("presentation.json"),
+            serde_json::to_vec(&unknown).unwrap(),
+        )
+        .unwrap();
+        assert!(app.presentation_preferences().is_err());
         drop(app);
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -1005,6 +1030,7 @@ mod tests {
             (248, 360)
         );
         assert!(preferences.collapsed_projects.is_empty());
+        assert!(preferences.collapsed_model_providers.is_empty());
         assert_eq!(preferences.reader_font, ReaderFont::SystemSans);
         assert_eq!(preferences.reader_size, 15);
         assert_eq!(preferences.reader_measure, ReaderMeasure::Medium);
@@ -1018,6 +1044,7 @@ mod tests {
         preferences.navigator_width = 200;
         preferences.discussions_panel_width = 520;
         preferences.collapsed_projects = vec![uuid::Uuid::new_v4().to_string()];
+        preferences.collapsed_model_providers = vec![ProviderKind::ClaudeCode];
         preferences.reader_font = ReaderFont::Charter;
         preferences.reader_size = 22;
         preferences.reader_measure = ReaderMeasure::Full;
@@ -1028,6 +1055,7 @@ mod tests {
         let saved: serde_json::Value =
             serde_json::from_slice(&std::fs::read(root.join("presentation.json")).unwrap())
                 .unwrap();
+        assert_eq!(saved["collapsed_model_providers"], serde_json::json!(["claude"]));
         assert_eq!(saved["reader_font"], "charter");
         assert_eq!(saved["reader_line_spacing"], "compact");
         assert_eq!(saved["reader_measure"], "full");
@@ -1036,7 +1064,7 @@ mod tests {
         let app = Workbench::new(root.to_str().unwrap()).unwrap();
         assert_eq!(app.presentation_preferences().unwrap(), preferences);
 
-        let refused: [fn(&mut PresentationPreferences); 8] = [
+        let refused: [fn(&mut PresentationPreferences); 9] = [
             |p| p.navigator_width = 199,
             |p| p.navigator_width = 361,
             |p| p.discussions_panel_width = 299,
@@ -1045,6 +1073,7 @@ mod tests {
             |p| p.reader_size = 23,
             |p| p.collapsed_projects.push(p.collapsed_projects[0].clone()),
             |p| p.collapsed_projects.push("not-an-id".into()),
+            |p| p.collapsed_model_providers.push(ProviderKind::ClaudeCode),
         ];
         for change in refused {
             let mut invalid = preferences.clone();

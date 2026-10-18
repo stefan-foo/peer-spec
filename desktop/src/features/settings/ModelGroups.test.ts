@@ -6,11 +6,12 @@ import { click, mount, query, queryOf } from "../../components/mountForTest";
 import type {
   ModelPickerState,
   ModelVisibilityRow,
+  PresentationPreferences,
   ProviderKind,
   ProviderStatus,
 } from "../../generated/bindings";
 import { modelVisibility, saveModelVisibility } from "../../ipc/agentSettings";
-import { collapsedModelGroupsKey } from "./collapsedModelGroups";
+import { presentationPreferences, updateLayoutPreferences } from "../../ipc/catalog";
 import { ModelVisibilitySettings } from "./ModelVisibilitySettings";
 
 vi.mock("../../ipc/agentSettings", () => ({
@@ -19,9 +20,45 @@ vi.mock("../../ipc/agentSettings", () => ({
   saveModelVisibility: vi.fn().mockResolvedValue(null),
 }));
 
+vi.mock("../../app/useSettingsChanged", () => ({ useSettingsRevision: () => 0 }));
+vi.mock("../../ipc/host", () => ({
+  hasHost: () => true,
+  describeFailure: (error: unknown) => String(error),
+}));
+vi.mock("../../ipc/catalog", async (original) => ({
+  ...(await original<typeof import("../../ipc/catalog")>()),
+  presentationPreferences: vi.fn(),
+  updateLayoutPreferences: vi.fn(),
+}));
+
+/** The saved presentation preferences the core would hold, as far as this table reads them. */
+let savedPreferences: PresentationPreferences;
+
+function savedWithCollapsed(...collapsed: ProviderKind[]): PresentationPreferences {
+  return {
+    appearance: "system",
+    external_application_path: "",
+    manual_project_order: [],
+    navigator_pinned: true,
+    navigator_width: 248,
+    inline_chat_rail_docked: false,
+    inline_chat_rail_expanded: false,
+    discussions_panel_width: 360,
+    collapsed_projects: [],
+    collapsed_model_providers: collapsed,
+  };
+}
+
 beforeEach(() => {
-  window.localStorage.clear();
   vi.mocked(saveModelVisibility).mockClear();
+  savedPreferences = savedWithCollapsed();
+  vi.mocked(presentationPreferences).mockReset();
+  vi.mocked(presentationPreferences).mockImplementation(() => Promise.resolve(savedPreferences));
+  vi.mocked(updateLayoutPreferences).mockReset();
+  vi.mocked(updateLayoutPreferences).mockImplementation((change) => {
+    savedPreferences = { ...savedPreferences, ...change };
+    return Promise.resolve();
+  });
 });
 
 function row(provider: ProviderKind, id: string, name: string, shown: boolean): ModelVisibilityRow {
@@ -109,18 +146,21 @@ describe("Models table groups", () => {
     view.unmount();
   });
 
-  it("keeps a collapsed group collapsed after a restart", () => {
+  it("saves a collapsed group in the presentation preferences and reads it back after a restart", async () => {
     const picker = pickerOf(astra(true), opus(true));
     const providers = [status("codex"), status("claude")];
     const view = mountTable(picker, providers);
+    await settle();
     const claude = disclosure(view.container, "Claude Code");
     expect(claude.getAttribute("aria-expanded")).toBe("true");
     click(claude);
     expect(claude.getAttribute("aria-expanded")).toBe("false");
-    expect(window.localStorage.getItem(collapsedModelGroupsKey)).toBe('["claude"]');
+    expect(updateLayoutPreferences).toHaveBeenCalledTimes(1);
+    expect(updateLayoutPreferences).toHaveBeenLastCalledWith({ collapsed_model_providers: ["claude"] });
     view.unmount();
 
     const again = mountTable(picker, providers);
+    await settle();
     expect(disclosure(again.container, "Codex").getAttribute("aria-expanded")).toBe("true");
     expect(disclosure(again.container, "Claude Code").getAttribute("aria-expanded")).toBe("false");
     const body = query(again.container, '[aria-label="Claude Code models"]').parentElement;
@@ -220,12 +260,45 @@ describe("Models table groups", () => {
     view.unmount();
   });
 
-  it("searches across groups and lists a match from a collapsed group", () => {
-    window.localStorage.setItem(collapsedModelGroupsKey, '["claude"]');
+  it("says why a collapse could not be saved and keeps the group collapsed", async () => {
+    vi.mocked(updateLayoutPreferences).mockRejectedValue(new Error("disk full"));
+    const view = mountTable(pickerOf(astra(true), opus(true)), [status("codex"), status("claude")]);
+    await settle();
+    click(disclosure(view.container, "Claude Code"));
+    await settle();
+    expect(view.container.textContent).toContain(
+      "The collapsed model groups could not be saved: Error: disk full",
+    );
+    expect(disclosure(view.container, "Claude Code").getAttribute("aria-expanded")).toBe("false");
+    view.unmount();
+  });
+
+  it("labels a provider whose list is the built-in one, with the reason behind its info button", async () => {
+    const view = mountTable(pickerOf(astra(true), opus(true)), [
+      status("codex"),
+      status("claude", { model_source: { Curated: { reason: "the program did not answer" } } }),
+    ]);
+    await settle();
+    const labels = [...view.container.querySelectorAll(".settings-model-group-source")];
+    expect(labels).toHaveLength(1);
+    expect(labels[0]?.firstChild?.textContent).toBe("Built-in list");
+    expect(labels[0]?.closest("section")?.getAttribute("aria-labelledby")).toBe(
+      disclosure(view.container, "Claude Code").closest("h4")?.id,
+    );
+    const info = query(view.container, 'button[aria-label="About the Claude Code model list"]');
+    expect(info.getAttribute("aria-describedby")).not.toBeNull();
+    expect(view.container.textContent).toContain("not from the Claude Code program");
+    expect(view.container.textContent).toContain("Reason: the program did not answer");
+    view.unmount();
+  });
+
+  it("searches across groups and lists a match from a collapsed group", async () => {
+    savedPreferences = savedWithCollapsed("claude");
     const view = mountTable(pickerOf(astra(true), borealis(false), opus(true), sonnet(true)), [
       status("codex"),
       status("claude"),
     ]);
+    await settle();
     const search = queryOf(view.container, 'input[aria-label="Search models"]', HTMLInputElement);
     act(() => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(search, "sonn");

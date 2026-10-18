@@ -1020,6 +1020,22 @@
   content: "·";
 }
 
+/* "Built-in list" and its info button: quiet, beside the count, never shrinking away. */
+.settings-model-group-source {
+  display: inline-flex;
+  flex: none;
+  gap: var(--space-1);
+  align-items: center;
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+}
+
+.settings-model-group-source::before {
+  margin-inline-end: var(--space-1);
+  color: var(--color-text-tertiary);
+  content: "·";
+}
+
 /* The show toggle: an eye in the accent while the model is shown, a muted crossed-out eye while hidden. */
 .settings-model-eye {
   display: inline-grid;

@@ -188,6 +188,7 @@ impl Workbench {
                 "navigator_width": p.navigator_width,
                 "discussions_panel_width": p.discussions_panel_width,
                 "collapsed_projects_length": p.collapsed_projects.len(),
+                "collapsed_model_providers": p.collapsed_model_providers,
                 "reader_font": p.reader_font,
                 "reader_size": p.reader_size,
                 "reader_measure": p.reader_measure,
