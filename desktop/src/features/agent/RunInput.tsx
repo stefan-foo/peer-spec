@@ -67,15 +67,23 @@ export function RunInput({ runId, onClose }: { runId: string; onClose: () => voi
   );
 }
 
+/** The context entry that carries updated instructions; the Instructions part shows them instead. */
+const instructionsEntryName = "peerspec_instructions";
+
 function RunInputParts({ runId, input }: { runId: string; input: AgentRunInput }): ReactElement {
   const entries = useRunInputEntries(runId);
+  const updated = input.instructions_delivery === "Updated";
+  const instructionsLabel = updated ? "Instructions (updated this turn)" : "Instructions";
+  const shownEntries = updated
+    ? input.entries.filter((entry) => entry.name !== instructionsEntryName)
+    : input.entries;
   // Copying is the person asking for everything, so it reads the entries that were not opened.
   const read = async (): Promise<string> =>
     copyText([
-      ...(input.instructions ? [{ name: "Instructions", text: input.instructions.text }] : []),
+      ...(input.instructions ? [{ name: instructionsLabel, text: input.instructions.text }] : []),
       { name: "Prompt", text: input.prompt.text },
       ...(await Promise.all(
-        input.entries.map(async (entry) => ({
+        shownEntries.map(async (entry) => ({
           name: entry.name,
           text: entry.text ?? (await entries.load(entry.name)),
         })),
@@ -86,7 +94,7 @@ function RunInputParts({ runId, input }: { runId: string; input: AgentRunInput }
     <div className="agent-run-input agent-input-parts" role="region" aria-label="Instructions sent">
       {input.instructions ? (
         <TurnInputPart
-          label="Instructions"
+          label={instructionsLabel}
           meta={tokenLabel(input.instructions.bytes)}
           text={input.instructions.text}
         />
@@ -97,7 +105,7 @@ function RunInputParts({ runId, input }: { runId: string; input: AgentRunInput }
         </p>
       )}
       <TurnInputPart label="Prompt" meta={tokenLabel(input.prompt.bytes)} text={input.prompt.text} />
-      {input.entries.map((entry) => (
+      {shownEntries.map((entry) => (
         <TurnInputPart
           key={entry.name}
           label={entry.name}

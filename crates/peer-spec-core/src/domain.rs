@@ -290,6 +290,11 @@ pub enum WorkbenchError {
     /// reach the host with their discussion, so they need one visible to everyone (SPEC-018
     /// REQ-116.5). Nothing was posted or started; Ask is still possible.
     SharedDiscussionRequired(String),
+    /// The discussion's agent context cannot continue: the provider session could not be resumed,
+    /// the repository or permission settings it was opened under changed, or it records a
+    /// containment policy version this build does not run. The turn did not start; only starting
+    /// a new agent context ([`crate::Workbench::reset_agent_context`]) lets the discussion go on.
+    ContextRefused(String),
 }
 
 /// How a Git command failed. `Other` is the explicit unclassified case, used when Git's
@@ -347,6 +352,7 @@ impl WorkbenchError {
     /// | `project_not_trusted` | [`Self::ProjectNotTrusted`] |
     /// | `provider_setup_required` | [`Self::ProviderSetupRequired`] |
     /// | `shared_discussion_required` | [`Self::SharedDiscussionRequired`] |
+    /// | `context_refused` | [`Self::ContextRefused`] |
     pub fn code(&self) -> &'static str {
         match self {
             Self::InvalidInput(_) => "invalid_input",
@@ -369,6 +375,7 @@ impl WorkbenchError {
             Self::ProjectNotTrusted(_) => "project_not_trusted",
             Self::ProviderSetupRequired(_) => "provider_setup_required",
             Self::SharedDiscussionRequired(_) => "shared_discussion_required",
+            Self::ContextRefused(_) => "context_refused",
         }
     }
 }
@@ -404,6 +411,7 @@ impl WorkbenchError {
             Self::ProjectNotTrusted(s) => Self::ProjectNotTrusted(append(s)),
             Self::ProviderSetupRequired(s) => Self::ProviderSetupRequired(append(s)),
             Self::SharedDiscussionRequired(s) => Self::SharedDiscussionRequired(append(s)),
+            Self::ContextRefused(s) => Self::ContextRefused(append(s)),
         }
     }
 }
@@ -442,6 +450,7 @@ impl std::fmt::Display for WorkbenchError {
             Self::ProjectNotTrusted(s) => ("Project not trusted", s),
             Self::ProviderSetupRequired(s) => ("Provider setup required", s),
             Self::SharedDiscussionRequired(s) => ("Shared discussion required", s),
+            Self::ContextRefused(s) => ("Agent context cannot continue", s),
         };
         write!(f, "{kind}: {detail}")
     }
