@@ -165,6 +165,13 @@ const UPGRADES: &[Upgrade] = &[
         apply: crate::conversations::upgrade_to_35,
         rebuilds_tables: false,
     },
+    // What each agent context has received (SPEC-026 D4, D7): one nullable record replacing the
+    // repository instructions digest, which it carries over. A schema 35 build refuses the
+    // upgraded store.
+    Upgrade {
+        apply: crate::agent::upgrade_to_36,
+        rebuilds_tables: false,
+    },
 ];
 /// The schema this build writes. A store above it is refused as newer, unmodified.
 pub(crate) const SCHEMA_VERSION: i64 = BASELINE_VERSION + UPGRADES.len() as i64;

@@ -129,6 +129,18 @@ export type AgentInputText = {
 	bytes: number,
 };
 
+/**  How a turn gave its context the stable instructions (SPEC-026 D4). */
+export type AgentInstructionsDelivery = 
+/**  As the session's instructions, when the turn started the provider session. */
+"Initial" | 
+/**
+ *  In the `peerspec_instructions` entry, because they changed since the context received them
+ *  or the provider compacted it.
+ */
+"Updated" | 
+/**  Not at all: the context holds them unchanged from an earlier turn. */
+"Unchanged";
+
 /**  Integration switches chosen for one turn. */
 export type AgentIntegrations = {
 	mcp_servers_enabled: boolean,
@@ -312,11 +324,13 @@ export type AgentRun = {
  *  [`EFFECTIVE_INPUT_FILE`].
  */
 export type AgentRunInput = {
+	/**  How the turn gave the stable instructions. */
+	instructions_delivery: AgentInstructionsDelivery,
 	/**
-	 *  The stable instructions the turn ran under, kept with the run because a later build may
-	 *  word them differently.
+	 *  The stable instructions the turn sent, kept with the run because a later build may word
+	 *  them differently; `None` when they were [`AgentInstructionsDelivery::Unchanged`].
 	 */
-	instructions: AgentInputText,
+	instructions: AgentInputText | null,
 	/**  The rendered prompt: the user's template around the message. */
 	prompt: AgentInputText,
 	/**  The context entries in the order sent. */

@@ -31,9 +31,9 @@ pub(super) struct Capture {
     /// equal to the Pending creation before the turn and writable by the provider; `None` in a
     /// specification discussion.
     pub new_specification: Option<PathBuf>,
-    /// The digest of the repository instructions this turn gave, set once
-    /// [`Self::write_turn_context`] recorded them (`None` inside: it gave none).
-    sent_instructions: std::sync::OnceLock<Option<String>>,
+    /// What the context holds once this turn is acknowledged, set when
+    /// [`Self::write_turn_context`] decided what the turn states.
+    delivered: std::sync::OnceLock<super::continuity::Delivered>,
 }
 /// Digest and filesystem identity describe inspected bytes, not the truth of an agent answer.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,6 +59,12 @@ struct CapturedMessage {
 impl CapturedMessage {
     fn is_human(&self) -> bool {
         self.actor == "local-human"
+    }
+
+    /// Whether the message is an answer of the owner's own agent, which its context already
+    /// holds (SPEC-026 D8). An answer whose owner was not recorded is not.
+    fn is_own_answer(&self) -> bool {
+        !self.is_human() && self.author == Some(CapturedPerson::Owner)
     }
 }
 
@@ -172,6 +178,23 @@ enum InstructionDelivery {
 }
 /// Retains exact specification/discussion input and the live repository locator; repository bytes are not captured.
 ///
+/// What one turn states besides the discussion and its own paths, decided against what its
+/// context already holds (SPEC-026 D4, D7) and recorded in the turn's `turn-context.json`.
+#[derive(Clone, Serialize, Deserialize)]
+struct TurnDelivery {
+    /// How the turn gives the stable instructions.
+    instructions: super::instructions::AgentInstructionsDelivery,
+    /// Whether the turn states the copy, specification and repository paths.
+    paths: bool,
+    /// The web access the turn states; `None` when the context was told the same before.
+    web: Option<bool>,
+    /// Whether the turn sends the inline discussion's selected passage.
+    inline_passage: bool,
+    /// Whether the turn gives the review-comments note in full; otherwise only the turn's
+    /// snapshot path.
+    review_note: bool,
+}
+
 /// A project discussion's run (SPEC-014 §4.3) has no specification: `specification_id` is `None`,
 /// `project` freezes the project, and `sources` stays empty.
 #[derive(Clone, Serialize, Deserialize)]
@@ -259,6 +282,9 @@ pub(super) struct Manifest {
     /// agent. `None` for a turn without a workspace or without instruction files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     repository_instructions: Option<SentRepositoryInstructions>,
+    /// Only in a turn's `turn-context.json`: what else the turn states.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    delivery: Option<TurnDelivery>,
 }
 /// The context's workspace a run holds, as its frozen context records it (SPEC-016 A7).
 #[derive(Clone, Serialize, Deserialize)]
@@ -1101,6 +1127,7 @@ pub(super) fn freeze_prepared(
             addressed_to,
             people: None,
             repository_instructions: None,
+            delivery: None,
         },
     })
 }
@@ -1401,7 +1428,7 @@ pub(super) fn build(
         repository,
         workspace: working_directory,
         new_specification: None,
-        sent_instructions: std::sync::OnceLock::new(),
+        delivered: std::sync::OnceLock::new(),
     })
 }
 
@@ -1430,17 +1457,17 @@ impl Capture {
     }
 
     /// Separates application context from untrusted, unseen discussion and source grounding
-    /// (SPEC-020 REQ-132.2): the per-turn context (`peerspec_action`), a project discussion's
-    /// context, the repository instructions as [`Self::write_turn_context`] recorded them, the
-    /// review-comment lookup, then the untrusted entries. `means` is how the turn's agent can
-    /// change its workspace; a turn without a workspace never states it. `web` is whether the
-    /// turn's agent may use the web (SPEC-026 D6).
+    /// (SPEC-020 REQ-132.2): changed stable instructions (`peerspec_instructions`), the per-turn
+    /// context (`peerspec_action`), a project discussion's context, the repository instructions
+    /// and the review-comment lookup as [`Self::write_turn_context`] decided, then the untrusted
+    /// entries. `means` is how the turn's agent can change its workspace; a turn without a
+    /// workspace never states it.
     pub fn additional_context(
         &self,
         means: EditingMeans,
-        web: bool,
     ) -> Result<serde_json::Value, WorkbenchError> {
         let manifest = turn_context(&self.directory)?;
+        let delivery = turn_delivery(&manifest)?;
         let intent = manifest.action.intent;
         if intent == AgentActionIntent::RequestEdit
             && manifest.project.is_none()
@@ -1454,6 +1481,14 @@ impl Capture {
             WorkbenchError::RecoveryRequired("The turn context names no people.".into())
         })?;
         let mut context = serde_json::Map::new();
+        if delivery.instructions == super::instructions::AgentInstructionsDelivery::Updated {
+            context.insert(
+                "peerspec_instructions".into(),
+                serde_json::json!({"kind":"application",
+                    "value":super::instructions::instructions_update()}),
+            );
+        }
+        let (specification, repository) = self.constant_paths(&manifest);
         let action = super::instructions::turn_context(&super::instructions::TurnFacts {
             people,
             intent,
@@ -1461,15 +1496,13 @@ impl Capture {
                 && intent == AgentActionIntent::RequestEdit)
                 .then_some(manifest.automatically_apply_edits),
             copy: self.workspace.as_deref(),
-            specification: manifest
-                .specification_id
-                .is_some()
-                .then_some(self.repository.working_directory.as_path()),
-            repository: &self.repository.root,
+            paths: delivery.paths,
+            specification,
+            repository,
             scratch: &self.scratch,
             capture: &self.directory,
             means,
-            web,
+            web: delivery.web,
             // What happened since the context's previous turn (SPEC-016 REQ-102.7, DD-07).
             copy_changed: manifest
                 .workspace
@@ -1526,9 +1559,14 @@ impl Capture {
             );
         }
         if let Some(lookup) = &manifest.review_comments {
+            let value = if delivery.review_note {
+                lookup.instructions(&self.directory)
+            } else {
+                lookup.reference(&self.directory)
+            };
             context.insert(
                 "peerspec_review_comments".into(),
-                serde_json::json!({"kind":"application", "value": lookup.instructions(&self.directory)}),
+                serde_json::json!({"kind":"application", "value": value}),
             );
         }
         for (name, value) in untrusted_entries(&manifest)? {
@@ -1551,17 +1589,23 @@ impl Capture {
         ))
     }
 
-    /// Writes the turn's own `turn-context.json` once; the audit manifest stays intact. Provider
-    /// input contains only unseen posted versions on continuation (`continuing`, against the
-    /// receipts of `continuation`); the people line is worded from the whole capture. In a
-    /// workspace the repository's instruction files (read outside `denied_reads`) are recorded for
-    /// the turn: in full on a context's first turn and whenever they differ from the instructions
-    /// `continuation` holds; otherwise as a reference (SPEC-020 decision 3). Their digest is kept
+    /// Writes the turn's own `turn-context.json` once; the audit manifest stays intact.
+    ///
+    /// On continuation (`continuing`, against what `continuation` records) the turn carries only
+    /// what the context does not hold (SPEC-026 D7, D8): every posted version the agent may read
+    /// that it has not received, except its own answers; the stable instructions only when they
+    /// changed; the constant paths, the web access, the selected passage and the review-comments
+    /// note only when they changed or were never given. The people line is worded from the whole
+    /// capture. In a workspace the repository's instruction files (read outside `denied_reads`)
+    /// are recorded for the turn: in full on a context's first turn and whenever they differ from
+    /// the instructions the context holds; otherwise as a reference (SPEC-020 decision 3). `web`
+    /// is whether the turn's agent may use the web (D6). What the context holds afterwards is kept
     /// for [`super::continuity::acknowledged`].
     pub fn write_turn_context(
         &self,
         continuation: &super::continuity::Continuation,
         continuing: bool,
+        web: bool,
         denied_reads: &[PathBuf],
     ) -> Result<(), WorkbenchError> {
         let mut manifest: Manifest = serde_json::from_str(&self.manifest)?;
@@ -1587,31 +1631,88 @@ impl Capture {
             serde_json::from_value(continuation.sent_messages.clone())?;
         manifest.messages.retain(|message| {
             !continuing
-                || ((manifest.queued_session_context || message.actor == "local-human")
+                || ((manifest.queued_session_context || !message.is_own_answer())
                     && !receipts.contains(&(message.id.clone(), message.version)))
         });
-        let (sent, digest) = self
-            .repository_instructions(
-                continuing
-                    .then_some(continuation.instructions_digest.as_deref())
-                    .flatten(),
-                denied_reads,
-            )?
+        let held = if continuing {
+            continuation.delivered.clone()
+        } else {
+            super::continuity::Delivered::default()
+        };
+        let (sent, repository_instructions_digest) = self
+            .repository_instructions(held.repository_instructions_digest.as_deref(), denied_reads)?
             .unzip();
         manifest.repository_instructions = sent;
+        let instructions_digest =
+            files::digest(super::continuity::DEVELOPER_INSTRUCTIONS.as_bytes());
+        let paths_digest = {
+            let (specification, repository) = self.constant_paths(&manifest);
+            files::digest(&serde_json::to_vec(&(
+                self.workspace.as_deref(),
+                specification,
+                repository,
+            ))?)
+        };
+        let inline_digest = manifest
+            .inline_evidence
+            .as_ref()
+            .map(|passage| files::digest(passage.as_bytes()));
+        let review_note = manifest.review_comments.is_some() && !held.review_note;
+        manifest.delivery = Some(TurnDelivery {
+            instructions: if !continuing {
+                super::instructions::AgentInstructionsDelivery::Initial
+            } else if held.instructions_digest.as_ref() == Some(&instructions_digest) {
+                super::instructions::AgentInstructionsDelivery::Unchanged
+            } else {
+                super::instructions::AgentInstructionsDelivery::Updated
+            },
+            paths: held.paths_digest.as_ref() != Some(&paths_digest),
+            web: (held.web != Some(web)).then_some(web),
+            inline_passage: inline_digest.is_some() && held.inline_digest != inline_digest,
+            review_note,
+        });
+        let delivered = super::continuity::Delivered {
+            instructions_digest: Some(instructions_digest),
+            repository_instructions_digest,
+            paths_digest: Some(paths_digest),
+            inline_digest,
+            review_note: review_note || held.review_note,
+            web: Some(web),
+        };
         write_captured(
             &self.directory.join("turn-context.json"),
             &serde_json::to_vec_pretty(&manifest)?,
         )?;
-        self.sent_instructions.set(digest).map_err(|_| {
+        self.delivered.set(delivered).map_err(|_| {
             WorkbenchError::RecoveryRequired("The turn context was already written.".into())
         })
     }
 
-    /// The digest of the repository instructions this turn gave; `None` when it gave none or
-    /// its turn context is not written yet.
-    pub(super) fn sent_instructions_digest(&self) -> Option<&str> {
-        self.sent_instructions.get().and_then(Option::as_deref)
+    /// What the context holds once this turn is acknowledged; an error until
+    /// [`Self::write_turn_context`] ran.
+    pub(super) fn delivered(&self) -> Result<&super::continuity::Delivered, WorkbenchError> {
+        self.delivered.get().ok_or_else(|| {
+            WorkbenchError::RecoveryRequired("The turn context is not written yet.".into())
+        })
+    }
+
+    /// How this turn gives the stable instructions, as its `turn-context.json` records it.
+    pub(super) fn instructions_delivery(
+        &self,
+    ) -> Result<super::instructions::AgentInstructionsDelivery, WorkbenchError> {
+        Ok(turn_delivery(&turn_context(&self.directory)?)?.instructions)
+    }
+
+    /// The real specification (in a specification discussion) and the repository, which with the
+    /// copy are the paths a context keeps between turns.
+    fn constant_paths(&self, manifest: &Manifest) -> (Option<&Path>, &Path) {
+        (
+            manifest
+                .specification_id
+                .is_some()
+                .then_some(self.repository.working_directory.as_path()),
+            &self.repository.root,
+        )
     }
 
     /// The repository instructions of this turn. The working directory is outside the
@@ -1658,9 +1759,18 @@ fn turn_context(directory: &Path) -> Result<Manifest, WorkbenchError> {
     )?)?)
 }
 
+/// What the turn of `manifest` (its `turn-context.json`) states besides the discussion.
+fn turn_delivery(manifest: &Manifest) -> Result<&TurnDelivery, WorkbenchError> {
+    manifest.delivery.as_ref().ok_or_else(|| {
+        WorkbenchError::RecoveryRequired("The turn context records no delivery.".into())
+    })
+}
+
 /// The untrusted context entries of a turn by name with their text, in the order sent: the
-/// discussion's other messages, the references' text and the inline source fragment.
+/// discussion's other messages, the references' text and the inline source fragment when the
+/// turn sends it.
 fn untrusted_entries(manifest: &Manifest) -> Result<Vec<(&'static str, String)>, WorkbenchError> {
+    let delivery = turn_delivery(manifest)?;
     let mut entries = Vec::new();
     let background: Vec<_> = manifest
         .messages
@@ -1685,7 +1795,11 @@ fn untrusted_entries(manifest: &Manifest) -> Result<Vec<(&'static str, String)>,
             serde_json::to_string(&manifest.references)?,
         ));
     }
-    if let Some(evidence) = &manifest.inline_evidence {
+    if let Some(evidence) = manifest
+        .inline_evidence
+        .as_ref()
+        .filter(|_| delivery.inline_passage)
+    {
         entries.push(("peerspec_inline_source", evidence.clone()));
     }
     Ok(entries)
@@ -1847,10 +1961,10 @@ mod prompt_tests {
         )
         .unwrap();
         capture
-            .write_turn_context(&Continuation::new_context(), false, &[])
+            .write_turn_context(&Continuation::new_context(), false, true, &[])
             .unwrap();
         let context = capture
-            .additional_context(EditingMeans::ConfinedCommands, true)
+            .additional_context(EditingMeans::ConfinedCommands)
             .unwrap();
         assert!(
             context["peerspec_action"]["value"]
@@ -2194,11 +2308,11 @@ mod prompt_tests {
         )
         .unwrap();
         capture
-            .write_turn_context(&Continuation::new_context(), false, &[])
+            .write_turn_context(&Continuation::new_context(), false, true, &[])
             .unwrap();
         assert!(
             capture
-                .additional_context(EditingMeans::ConfinedCommands, true)
+                .additional_context(EditingMeans::ConfinedCommands)
                 .unwrap()["peerspec_action"]["value"]
                 .as_str()
                 .unwrap()
@@ -2281,7 +2395,7 @@ mod prompt_tests {
             )
             .unwrap();
             capture
-                .write_turn_context(&Continuation::new_context(), false, &[])
+                .write_turn_context(&Continuation::new_context(), false, false, &[])
                 .unwrap();
             capture
         };
@@ -2297,7 +2411,7 @@ mod prompt_tests {
         );
         assert_eq!(capture.working_directory(), workspace);
         let action = capture
-            .additional_context(EditingMeans::ConfinedCommands, false)
+            .additional_context(EditingMeans::ConfinedCommands)
             .unwrap()["peerspec_action"]["value"]
             .as_str()
             .unwrap()
@@ -2324,7 +2438,7 @@ mod prompt_tests {
         // SCN-309: without commands the agent is told it cannot delete or rename; unconfined
         // commands are named as such.
         let action_with = |means| {
-            capture.additional_context(means, true).unwrap()["peerspec_action"]["value"]
+            capture.additional_context(means).unwrap()["peerspec_action"]["value"]
                 .as_str()
                 .unwrap()
                 .to_owned()
@@ -2335,7 +2449,7 @@ mod prompt_tests {
                 .contains("Commands are not sandboxed on this computer")
         );
         assert!(matches!(
-            built(None).additional_context(EditingMeans::ConfinedCommands, true),
+            built(None).additional_context(EditingMeans::ConfinedCommands),
             Err(WorkbenchError::RecoveryRequired(_))
         ));
     }
@@ -2401,10 +2515,10 @@ Later.
         )
         .unwrap();
         capture
-            .write_turn_context(&Continuation::new_context(), false, &[])
+            .write_turn_context(&Continuation::new_context(), false, true, &[])
             .unwrap();
         let context = capture
-            .additional_context(EditingMeans::ConfinedCommands, true)
+            .additional_context(EditingMeans::ConfinedCommands)
             .unwrap();
         assert_eq!(context["peerspec_references"]["kind"], "untrusted");
         let references: serde_json::Value =
@@ -2491,14 +2605,14 @@ Later.
         )
         .unwrap();
         capture
-            .write_turn_context(&Continuation::new_context(), false, &[])
+            .write_turn_context(&Continuation::new_context(), false, true, &[])
             .unwrap();
         assert_eq!(
             capture.turn_prompt().unwrap(),
             format!("Before {} after", selected.body)
         );
         let context = capture
-            .additional_context(EditingMeans::ConfinedCommands, true)
+            .additional_context(EditingMeans::ConfinedCommands)
             .unwrap();
         let messages: serde_json::Value =
             serde_json::from_str(context["peerspec_discussion"]["value"].as_str().unwrap())
@@ -2527,15 +2641,13 @@ Later.
                     ..Continuation::new_context()
                 },
                 true,
+                true,
                 &[],
             )
             .unwrap();
         assert!(
             continued
-                .additional_context(
-                    crate::agent::providers::EditingMeans::ConfinedCommands,
-                    true
-                )
+                .additional_context(crate::agent::providers::EditingMeans::ConfinedCommands)
                 .unwrap()
                 .get("peerspec_discussion")
                 .is_none()
@@ -2662,19 +2774,27 @@ Later.
             )
             .unwrap();
             let continuation = Continuation {
-                instructions_digest: held.map(str::to_owned),
+                delivered: crate::agent::continuity::Delivered {
+                    repository_instructions_digest: held.map(str::to_owned),
+                    ..Default::default()
+                },
                 ..Continuation::new_context()
             };
             capture
-                .write_turn_context(&continuation, continuing, &[])
+                .write_turn_context(&continuation, continuing, true, &[])
                 .unwrap();
             let text = capture
-                .additional_context(EditingMeans::ConfinedCommands, true)
+                .additional_context(EditingMeans::ConfinedCommands)
                 .unwrap()["peerspec_repository_instructions"]["value"]
                 .as_str()
                 .unwrap()
                 .to_owned();
-            (capture.sent_instructions_digest().unwrap().to_owned(), text)
+            let digest = capture
+                .delivered()
+                .unwrap()
+                .repository_instructions_digest
+                .clone();
+            (digest.unwrap(), text)
         };
         let root = frozen.manifest.repository.as_ref().unwrap().root.clone();
         std::fs::write(root.join("AGENTS.md"), "Root rules.").unwrap();
@@ -2720,7 +2840,7 @@ Later.
             .unwrap();
         let post = |body: &str, author: Actor, who: &crate::people::PersonId| {
             let id = uuid::Uuid::new_v4().to_string();
-            post_shared_message(
+            let _replication = post_shared_message(
                 connection,
                 &PostedMessage {
                     conversation_id: fixture.conversation_id.clone(),
@@ -2772,6 +2892,258 @@ Later.
         assert_eq!(
             read(&own),
             ids(&[&own, &from_ana, &ana_agent, &earlier_cy, &request])
+        );
+    }
+
+    /// A Request edit capture of the fixture's discussion with a workspace, built from `frozen`,
+    /// whose turn context is written against `delivered` (`continuing`) with web access `web`.
+    fn continued_turn(
+        fixture: &ProposalFixture,
+        frozen: &FrozenInput,
+        delivered: Option<crate::agent::continuity::Delivered>,
+        web: bool,
+    ) -> Capture {
+        let capture = build(
+            &fixture.root.join("state"),
+            &uuid::Uuid::new_v4().to_string(),
+            frozen.clone(),
+            Some(WorkspaceContext {
+                path: fixture.root.join("workspace"),
+                notes: Vec::new(),
+                base: Vec::new(),
+            }),
+            &Cancellation::new(),
+            &|| Ok(()),
+        )
+        .unwrap();
+        let continuing = delivered.is_some();
+        capture
+            .write_turn_context(
+                &Continuation {
+                    delivered: delivered.unwrap_or_default(),
+                    ..Continuation::new_context()
+                },
+                continuing,
+                web,
+                &[],
+            )
+            .unwrap();
+        capture
+    }
+
+    fn request_edit_input(fixture: &ProposalFixture, app: &crate::Workbench) -> FrozenInput {
+        let configuration = AgentConfiguration {
+            executable_path: "/unused".into(),
+            model: crate::agent::ModelRef::codex("fixture"),
+            reasoning_effort: "high".into(),
+            mcp_servers_enabled: true,
+            plugins_enabled: true,
+            skills_enabled: true,
+            debug_diagnostics: false,
+        };
+        let selected = app
+            .latest_human_message(&fixture.conversation_id)
+            .unwrap()
+            .unwrap();
+        freeze(
+            &app.writer().unwrap(),
+            &fixture.conversation_id,
+            1,
+            &configuration,
+            None,
+            (AgentActionIntent::RequestEdit, &selected.id),
+        )
+        .unwrap()
+    }
+
+    /// SPEC-026 D4, D7, SCN-420: a context's first turn states the constant paths, the web access
+    /// and the selected passage; a later turn states none of them and no instructions, only the
+    /// turn's own paths. Changed instructions or web access are stated again, and after a
+    /// compaction (nothing on record) everything is.
+    #[test]
+    fn a_continuing_turn_carries_only_what_changed() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let mut frozen = request_edit_input(&fixture, &app);
+        frozen.manifest.inline_evidence = Some("The selected passage".into());
+        let sent = |capture: &Capture| {
+            let context = capture
+                .additional_context(EditingMeans::ConfinedCommands)
+                .unwrap();
+            let action = context["peerspec_action"]["value"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            (context, action)
+        };
+        let constant = [
+            "Copy:",
+            "Specification (read-only):",
+            "Repository (read-only):",
+        ];
+
+        let first = continued_turn(&fixture, &frozen, None, true);
+        let (context, action) = sent(&first);
+        for line in constant.iter().chain(&["Web: on"]) {
+            assert!(action.contains(line), "{line}: {action}");
+        }
+        assert_eq!(
+            context["peerspec_inline_source"]["value"],
+            "The selected passage"
+        );
+        assert!(context.get("peerspec_instructions").is_none());
+        assert_eq!(
+            first.instructions_delivery().unwrap(),
+            crate::agent::instructions::AgentInstructionsDelivery::Initial
+        );
+        let held = first.delivered().unwrap().clone();
+
+        let second = continued_turn(&fixture, &frozen, Some(held.clone()), true);
+        let (context, action) = sent(&second);
+        for line in constant.iter().chain(&["Web:"]) {
+            assert!(!action.contains(line), "{line}: {action}");
+        }
+        for line in [
+            format!("Scratch: {}", second.scratch.display()),
+            format!(
+                "Turn context: {}",
+                second.directory.join("turn-context.json").display()
+            ),
+        ] {
+            assert!(action.contains(&line), "{line}: {action}");
+        }
+        assert!(context.get("peerspec_inline_source").is_none(), "{context}");
+        assert!(context.get("peerspec_instructions").is_none(), "{context}");
+        assert_eq!(
+            second.instructions_delivery().unwrap(),
+            crate::agent::instructions::AgentInstructionsDelivery::Unchanged
+        );
+        assert_eq!(second.delivered().unwrap(), &held);
+        assert!(matches!(
+            untrusted_entry(&second.directory, "peerspec_inline_source"),
+            Ok(None)
+        ));
+
+        // The web switch changed: only the web line is stated again.
+        let switched = continued_turn(&fixture, &frozen, Some(held.clone()), false);
+        let (_, action) = sent(&switched);
+        assert!(action.contains("Web: off."), "{action}");
+        assert!(!action.contains("Copy:"), "{action}");
+
+        // After a compaction nothing is on record: everything is stated once more.
+        let compacted = continued_turn(
+            &fixture,
+            &frozen,
+            Some(crate::agent::continuity::Delivered::default()),
+            true,
+        );
+        let (context, action) = sent(&compacted);
+        for line in constant.iter().chain(&["Web: on"]) {
+            assert!(action.contains(line), "{line}: {action}");
+        }
+        assert!(context.get("peerspec_inline_source").is_some());
+        assert_eq!(context["peerspec_instructions"]["kind"], "application");
+        assert_eq!(
+            compacted.instructions_delivery().unwrap(),
+            crate::agent::instructions::AgentInstructionsDelivery::Updated
+        );
+    }
+
+    /// SPEC-026 D8, SCN-426: after the first turn the agent receives every message it may read
+    /// and has not received, other people's agents' answers included and marked untrusted with
+    /// their author, never its own answers.
+    #[test]
+    fn a_continuing_turn_delivers_other_agents_answers_but_not_its_own() {
+        use crate::conversations::shared::{PostedMessage, post_shared_message};
+        use crate::conversations::{Actor, MessageSync};
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let earlier: Vec<(String, i64)> = app
+            .list_messages(&fixture.conversation_id, 0)
+            .unwrap()
+            .into_iter()
+            .map(|message| (message.id, 1))
+            .collect();
+        {
+            let state = app.writer().unwrap();
+            let connection = &state.store.connection;
+            let anna = crate::people::upsert_remote(
+                connection,
+                &crate::collaboration::identity::KeyPin::from([7; 32]),
+                "Anna",
+            )
+            .unwrap();
+            let agent = Actor::Provider {
+                provider: "codex".into(),
+                model: "gpt-test".into(),
+            };
+            for (body, author, person) in [
+                ("Anna's agent answers", agent.clone(), anna),
+                (
+                    "Your own agent answers",
+                    agent,
+                    crate::people::PersonId::own(),
+                ),
+            ] {
+                let _replication = post_shared_message(
+                    connection,
+                    &PostedMessage {
+                        conversation_id: fixture.conversation_id.clone(),
+                        message_id: uuid::Uuid::new_v4().to_string(),
+                        body: body.into(),
+                        author,
+                        person,
+                        recorded_at_ms: 1_700_000_000_000,
+                        sync: MessageSync::Committed,
+                        replies_to: None,
+                    },
+                )
+                .unwrap();
+            }
+        }
+        crate::agent::output::action_tests::reply(&app, &fixture.conversation_id, "Next question");
+        let version = app
+            .read_conversation(&fixture.conversation_id)
+            .unwrap()
+            .message_version;
+        let configuration = AgentConfiguration {
+            executable_path: "/unused".into(),
+            model: crate::agent::ModelRef::codex("fixture"),
+            reasoning_effort: "high".into(),
+            mcp_servers_enabled: true,
+            plugins_enabled: true,
+            skills_enabled: true,
+            debug_diagnostics: false,
+        };
+        let capture = prepare(
+            &app.writer().unwrap(),
+            &fixture.conversation_id,
+            version,
+            &uuid::Uuid::new_v4().to_string(),
+            &configuration,
+        )
+        .unwrap();
+        capture
+            .write_turn_context(
+                &Continuation {
+                    sent_messages: serde_json::json!(earlier),
+                    ..Continuation::new_context()
+                },
+                true,
+                true,
+                &[],
+            )
+            .unwrap();
+        let context = capture
+            .additional_context(EditingMeans::ConfinedCommands)
+            .unwrap();
+        assert_eq!(context["peerspec_discussion"]["kind"], "untrusted");
+        let messages: serde_json::Value =
+            serde_json::from_str(context["peerspec_discussion"]["value"].as_str().unwrap())
+                .unwrap();
+        assert_eq!(
+            messages,
+            serde_json::json!([{"from": "Anna's agent", "body": "Anna's agent answers"}])
         );
     }
 }

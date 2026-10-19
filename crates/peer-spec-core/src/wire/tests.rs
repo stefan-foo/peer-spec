@@ -739,11 +739,13 @@ fn specification_origin_wire_is_explicit() {
 #[test]
 fn agent_instruction_views_have_a_pinned_shape() {
     use crate::agent::instructions::{
-        AgentInputEntry, AgentInputEntryKind, AgentInputText, AgentRunInput,
+        AgentInputEntry, AgentInputEntryKind, AgentInputText, AgentInstructionsDelivery,
+        AgentRunInput,
     };
     pinned(
         AgentRunInput {
-            instructions: AgentInputText::from(String::from("i")),
+            instructions_delivery: AgentInstructionsDelivery::Initial,
+            instructions: Some(AgentInputText::from(String::from("i"))),
             prompt: AgentInputText::from(String::from("pé")),
             entries: vec![AgentInputEntry {
                 name: "peerspec_discussion".into(),
@@ -754,6 +756,7 @@ fn agent_instruction_views_have_a_pinned_shape() {
             output_schema: Some(AgentInputText::from(String::from("{}"))),
         },
         json!({
+            "instructions_delivery": "Initial",
             "instructions": {"text": "i", "bytes": 1},
             "prompt": {"text": "pé", "bytes": 3},
             "entries": [{"name": "peerspec_discussion", "kind": "Untrusted", "bytes": 3, "text": null}],
