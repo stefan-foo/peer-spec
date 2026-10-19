@@ -464,6 +464,10 @@ pub struct Message {
     /// D11). `None` for a person's message.
     pub replies_to: Option<String>,
     pub recorded_at: String,
+    /// Up to three replies the agent suggested its owner sends next (SPEC-026 D15), in order.
+    /// Filled only for an answer of the local person's own agent while it is the discussion's
+    /// latest message; empty otherwise. Never shared with peers.
+    pub suggested_replies: Vec<String>,
 }
 
 impl Message {
@@ -1575,7 +1579,10 @@ fn conversation_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Conversation> {
 /// The columns [`message_row`] maps, over `messages m`, one of its versions `v`, that version's
 /// person `p` and the owner `a` of the agent the message addressed ([`PERSON_JOIN`]).
 pub(super) const MESSAGE_COLUMNS: &str = "m.id,m.conversation_id,m.ordinal,v.version,v.body,v.actor,v.recorded_at,p.id,p.label,p.is_self,p.pin,m.sync,m.addressed_action,a.id,a.label,a.is_self,a.pin,o.outcome,op.id,op.label,op.is_self,op.pin,m.replies_to,
-     EXISTS(SELECT 1 FROM messages answer WHERE answer.replies_to=m.id)";
+     EXISTS(SELECT 1 FROM messages answer WHERE answer.replies_to=m.id),
+     CASE WHEN p.is_self AND v.actor<>'local-human'
+         AND m.ordinal=(SELECT MAX(latest.ordinal) FROM messages latest WHERE latest.conversation_id=m.conversation_id)
+         THEN m.suggested_replies END";
 /// Joins the person of message version `v` as `p`, the addressed agent's owner as `a` and the
 /// owner's outcome `o` with its owner `op`.
 pub(super) const PERSON_JOIN: &str = "JOIN people p ON p.id=v.person_id LEFT JOIN people a ON a.id=m.addressed_agent_owner
@@ -1625,6 +1632,18 @@ fn message_row(
             addressed,
             agent_request,
             replies_to: r.get(22)?,
+            suggested_replies: r
+                .get::<_, Option<String>>(24)?
+                .map(|replies| serde_json::from_str(&replies))
+                .transpose()
+                .map_err(|error| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        24,
+                        rusqlite::types::Type::Text,
+                        Box::new(error),
+                    )
+                })?
+                .unwrap_or_default(),
         })
     }
 }
@@ -1636,14 +1655,38 @@ impl Workbench {
         connection: &Connection,
         conversation: &Conversation,
     ) -> Result<MessageReaders, WorkbenchError> {
+        self.readers_for(connection, conversation.specification_id.as_deref())
+    }
+
+    fn readers_for(
+        &self,
+        connection: &Connection,
+        specification_id: Option<&str>,
+    ) -> Result<MessageReaders, WorkbenchError> {
         Ok(MessageReaders {
             tokens: crate::peer_tokens::PeerTokenReader::load(connection, self.data_directory())?,
             references: crate::spec_references::MessageReferences::new(
                 &self.core.catalog(),
                 connection,
-                conversation.specification_id.as_deref(),
+                specification_id,
             ),
         })
+    }
+
+    /// Renders `markdown` as the posted message of a discussion of `specification_id` (or of a
+    /// project when `None`) would be, read now: a running turn's answer preview (D13).
+    pub(crate) fn render_message_preview(
+        &self,
+        specification_id: Option<&str>,
+        markdown: &str,
+    ) -> Result<String, WorkbenchError> {
+        let reads = self.core.reads()?;
+        let readers = self.readers_for(&reads, specification_id)?;
+        Ok(crate::reader::render_discussion_message(
+            markdown,
+            &readers.tokens,
+            &readers.references,
+        ))
     }
 }
 fn submission_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Submission> {
@@ -1712,6 +1755,44 @@ pub(crate) fn upgrade_to_33(connection: &Connection) -> Result<(), WorkbenchErro
     Ok(())
 }
 
+/// Schema 34 → 35 (SPEC-026 D15): the replies an agent answer suggests (`messages.suggested_replies`,
+/// a JSON array of strings), nullable and never set on a person's message. Kept local: no
+/// collaboration record carries it. Existing messages have none.
+pub(crate) fn upgrade_to_35(connection: &Connection) -> Result<(), WorkbenchError> {
+    connection.execute_batch(
+        "ALTER TABLE messages ADD COLUMN suggested_replies TEXT
+             CHECK(suggested_replies IS NULL OR (actor<>'local-human' AND json_valid(suggested_replies)));",
+    )?;
+    Ok(())
+}
+
+/// The text of suggested reply `index` of the agent answer `message_id` in `conversation_id`,
+/// when that answer is still the discussion's latest message and was written by the local
+/// person's own agent (SPEC-026 D15). `None` when the reply is no longer offered.
+pub(crate) fn offered_reply(
+    connection: &Connection,
+    conversation_id: &str,
+    message_id: &str,
+    index: usize,
+) -> Result<Option<String>, WorkbenchError> {
+    let replies: Option<String> = connection
+        .query_row(
+            "SELECT m.suggested_replies FROM messages m
+             JOIN message_versions v ON v.message_id=m.id AND v.version=m.version
+             WHERE m.id=?1 AND m.conversation_id=?2 AND v.person_id=?3 AND v.actor<>'local-human'
+               AND m.ordinal=(SELECT MAX(ordinal) FROM messages WHERE conversation_id=?2)",
+            params![message_id, conversation_id, crate::people::SELF_PERSON_ID],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten();
+    let replies: Vec<String> = match replies {
+        Some(replies) => serde_json::from_str(&replies)?,
+        None => return Ok(None),
+    };
+    Ok(replies.into_iter().nth(index))
+}
+
 /// Refuses `replies_to` unless it names a message of `conversation_id`.
 fn require_reply_target(
     connection: &Connection,
@@ -1742,6 +1823,7 @@ pub(crate) fn append_agent_message(
     body: &str,
     actor: &str,
     replies_to: &str,
+    suggested_replies: &[String],
 ) -> Result<(), WorkbenchError> {
     valid_id(message_id)?;
     let author = match Actor::from_stored(actor) {
@@ -1780,7 +1862,14 @@ pub(crate) fn append_agent_message(
             sync: MessageSync::Committed,
             replies_to: Some(replies_to),
         },
-    )
+    )?;
+    if !suggested_replies.is_empty() {
+        connection.execute(
+            "UPDATE messages SET suggested_replies=?2 WHERE id=?1",
+            params![message_id, serde_json::to_string(suggested_replies)?],
+        )?;
+    }
+    Ok(())
 }
 
 /// The newest message of `conversation_id`: what a test's agent answer replies to.

@@ -233,11 +233,15 @@ fn global_capture_advertises_lookup_without_injecting_comments_and_old_admission
         .write_turn_context(
             &crate::agent::continuity::Continuation::new_context(),
             false,
+            true,
             &[],
         )
         .unwrap();
     let context = capture
-        .additional_context(crate::agent::providers::EditingMeans::ConfinedCommands)
+        .additional_context(
+            crate::agent::providers::EditingMeans::ConfinedCommands,
+            None,
+        )
         .unwrap();
     assert!(
         context["peerspec_review_comments"]["value"]
@@ -292,11 +296,15 @@ fn global_capture_advertises_lookup_without_injecting_comments_and_old_admission
                 ..crate::agent::continuity::Continuation::new_context()
             },
             true,
+            true,
             &[],
         )
         .unwrap();
     let instructions = resumed
-        .additional_context(crate::agent::providers::EditingMeans::ConfinedCommands)
+        .additional_context(
+            crate::agent::providers::EditingMeans::ConfinedCommands,
+            None,
+        )
         .unwrap()["peerspec_review_comments"]["value"]
         .as_str()
         .unwrap()
@@ -324,12 +332,16 @@ fn global_capture_advertises_lookup_without_injecting_comments_and_old_admission
         .write_turn_context(
             &crate::agent::continuity::Continuation::new_context(),
             true,
+            true,
             &[],
         )
         .unwrap();
     assert!(
         legacy
-            .additional_context(crate::agent::providers::EditingMeans::ConfinedCommands)
+            .additional_context(
+                crate::agent::providers::EditingMeans::ConfinedCommands,
+                None
+            )
             .unwrap()
             .get("peerspec_review_comments")
             .is_none()

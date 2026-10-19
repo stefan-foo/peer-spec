@@ -1,7 +1,7 @@
 // Match another person's version (SPEC-009 D16, 2026-10-15), two real apps on one computer: the
 // guest's project is a clone of the host's fixture repository, so the guest's code watch links it by
 // itself (no Link step). The host moves to a new branch with a commit the guest does not have; the
-// guest's "Different code" warning offers Match Alex's version, which fetches from the clone's
+// guest's "Different workspaces" info popover offers Match Alex's version, which fetches from the clone's
 // origin (the host's folder, no network), switches the guest's checkout to feature/x and confirms
 // "You're on feature/x, same as Alex." with Switch back, which returns it to main. The guest's
 // local copy of the shared specification in that checkout is marked Read only. Light and dark
@@ -24,11 +24,35 @@ import { setAppearance } from "./people-steps.mjs";
 
 export const name = "match-version";
 export const description =
-  "a guest whose project is a clone of the host's repository matches the host's new branch from the Different code warning, sees the confirmation with Switch back, switches back, and sees the local copy of the shared specification marked Read only";
+  "a guest whose project is a clone of the host's repository matches the host's new branch from the Different workspaces popover, sees the confirmation with Switch back, switches back, and sees the local copy of the shared specification marked Read only";
 
 const NOTICE = ".code-context-notice";
+const INDICATOR = 'button[aria-label="Different workspaces"]';
+const POPOVER = ".workspace-context-popover";
 
-/** The code notice under the guest's title bar: its text and buttons. */
+/**
+ * The Different workspaces popover of the guest's title bar: its text and actions. The popover is
+ * opened (kept open) by a click on the icon when it is not showing.
+ */
+async function workspacePopover(window) {
+  const shown = await window.evaluate(`(() => {
+    const popover = document.querySelector(${JSON.stringify(POPOVER)});
+    if (popover === null) return null;
+    return {
+      text: popover.textContent,
+      buttons: [...popover.querySelectorAll(".ps-info-actions button")].map((button) => ({
+        label: button.textContent || button.getAttribute("aria-label"),
+        disabled: button.disabled,
+      })),
+    };
+  })()`);
+  if (shown !== null) return shown;
+  const visible = await window.evaluate(`[...document.querySelectorAll(${JSON.stringify(INDICATOR)})].some((button) => button.checkVisibility())`);
+  if (visible) await window.click(INDICATOR);
+  return null;
+}
+
+/** The code notice under the guest's title bar (the confirmation after a match): its text and buttons. */
 function notice(window) {
   return window.evaluate(`(() => {
     const notice = document.querySelector(${JSON.stringify(NOTICE)});
@@ -72,10 +96,10 @@ export async function run(app) {
 
     // The guest's warning names the host's branch and offers the match, from the code watch alone.
     await guest.clickByName("Requirements", { role: "tab" });
-    const warned = await guest.waitUntil(
-      "the guest's Different code warning with Match Alex's version",
+    await guest.waitUntil(
+      "the guest's Different workspaces popover with Match Alex's version",
       async () => {
-        const shown = await notice(guest);
+        const shown = await workspacePopover(guest);
         return shown?.text.includes("feature/x") && shown.buttons.some((button) => button.label === "Match Alex's version" && !button.disabled)
           ? shown
           : null;
@@ -83,12 +107,11 @@ export async function run(app) {
       { timeout: 60_000 },
     );
     await guest.screenshot("01-guest-different-code");
-    if (warned.severity !== "warning") throw new StepFailure(`The warning is ${JSON.stringify(warned)}.`);
-    const clipped = await guest.truncatedTexts(`${NOTICE} button`);
-    if (clipped.length > 0) throw new StepFailure(`The warning cuts off ${JSON.stringify(clipped)}.`);
+    const clipped = await guest.truncatedTexts(`${POPOVER} button`);
+    if (clipped.length > 0) throw new StepFailure(`The popover cuts off ${JSON.stringify(clipped)}.`);
 
     // The arrow lists every way: switching the checkout and a new worktree.
-    await guest.click(`${NOTICE} button[aria-label='Ways to match']`);
+    await guest.click(`${POPOVER} button[aria-label='Ways to match']`);
     await guest.waitForSelector("[role='menu']");
     const ways = await guest.evaluate(`[...document.querySelectorAll("[role='menu'] [role='menuitem']")].map((entry) => entry.textContent)`);
     await guest.screenshot("02-guest-ways-to-match");

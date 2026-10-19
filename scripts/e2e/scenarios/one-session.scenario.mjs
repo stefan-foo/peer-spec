@@ -29,7 +29,7 @@ export async function run(app) {
   const specification = catalog.projects[0]?.specifications[0];
   if (specification === undefined) throw new StepFailure("No fixture specification");
   const releaseFile = join(app.runDirectory, "release-session-turn");
-  await installFakeProvider(app, JSON.stringify({answer: "Answer from the one session", proposal: null}), {workSteps: true, releaseFile});
+  await installFakeProvider(app, "Answer from the one session", {workSteps: true, releaseFile});
   let activity = await invoke(window, "editing_activity", {specification_id: specification.id});
   await invoke(window, "select_editing_mode", {specification_id: specification.id, revision: activity.revision, mode: "SingleWorker"});
   const edit = await submit(window, specification.id, "Edit request in its own discussion", "Agent");

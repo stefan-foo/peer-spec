@@ -9,7 +9,7 @@ import { useSavedChoice } from "./savedChoice";
 import { SettingsRow } from "./SettingsRow";
 
 /**
- * "Allow Claude Code to run commands": on unless turned off, offered on every OS, saved at once and
+ * "Allow Claude Code to run commands": on by default only where the OS has the command sandbox (SPEC-026 D9), saved at once and
  * applied from the next Claude Code turn. The core says whether the OS has the command sandbox;
  * without one the info popover and the "Not sandboxed" tag say commands are unconfined.
  */

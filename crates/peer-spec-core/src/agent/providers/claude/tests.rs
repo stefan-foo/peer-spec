@@ -1,18 +1,21 @@
 //! Claude Code turns end to end against `fake-claude` (SPEC-010 REQ-070.1): the invocation
 //! contract (SCN-196, SCN-244), streaming and resumption, Stop through the interrupt control
 //! request, the session-start checks (SCN-240, SCN-241), sign-in (SCN-187), the off switch
-//! (REQ-063.1) and Steer now (SPEC-016 SCN-327, SCN-328, SCN-334).
+//! (REQ-063.1), Steer now (SPEC-016 SCN-327, SCN-328, SCN-334), questions through the question
+//! form and web access (SPEC-026 D5, D6, SCN-421, SCN-422).
 use super::models::TESTED_VERSION;
 use crate::agent::{
     AgentActionIntent, AgentChoice, AgentConfiguration, AgentModel, AgentRun, AgentRunStatus,
     AgentSteeringStatus, ClaudeCodeSettings, ContextState, Enforcement, FollowUpHoldReason,
     FollowUpReceipt, FollowUpRequest, FollowUpState, InstallState, LimitStatus, LimitsRefresh,
-    LimitsSource, LimitsState, ModelRef, ModelSource, ProviderKind, SignInState, UsageGap,
+    LimitsSource, LimitsState, ModelRef, ModelSource, ProviderKind, RunWorkStepKind, SignInState,
+    UsageGap,
 };
 use crate::preferences::InlineChatDefaults;
 use crate::review::test_support::ProposalFixture;
 use crate::test_support::fake_provider;
 use crate::{Cancellation, Workbench};
+use rusqlite::OptionalExtension;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -85,6 +88,9 @@ impl Claude {
             reasoning_effort: "low".into(),
         })
         .unwrap();
+        // The tests here expect Bash in a workspace on every OS; the default is the platform's
+        // (SPEC-026 D9, `persistence` tests).
+        app.save_claude_code_commands(true).unwrap();
         Self {
             app,
             fixture,
@@ -158,7 +164,8 @@ fn after<'a>(argv: &'a [String], flag: &str) -> Option<&'a str> {
 
 /// SCN-196, SCN-244 and REQ-067.7: a Claude Code Ask streams through the neutral run, posts an
 /// answer attributed to `claude:<model>`, records its containment, and follows the invocation
-/// contract; the next turn resumes the same session.
+/// contract. SCN-427 (first part, SPEC-026 D10): the next turn runs in the same process and
+/// session, with the question hook registered once and each message under its own `uuid`.
 #[test]
 fn a_claude_turn_follows_the_contract_and_the_next_turn_resumes_its_session() {
     let claude = Claude::new(json!({}));
@@ -189,8 +196,8 @@ fn a_claude_turn_follows_the_contract_and_the_next_turn_resumes_its_session() {
         .unwrap()
         .unwrap();
     assert_eq!(containment.provider, ProviderKind::ClaudeCode);
-    // Commands are on by default: Bash is the weakest row, unsandboxed where the platform has no
-    // command sandbox and unverified until the sandbox proof runs where it has one.
+    // With commands on, Bash is the weakest row, unsandboxed where the platform has no command
+    // sandbox and unverified until the sandbox proof runs where it has one.
     let commands = if crate::platform::command_sandbox().is_some() {
         Enforcement::Unverified
     } else {
@@ -213,14 +220,22 @@ fn a_claude_turn_follows_the_contract_and_the_next_turn_resumes_its_session() {
     assert_eq!(after(&first_argv, "--permission-mode"), Some("dontAsk"));
     assert_eq!(after(&first_argv, "--input-format"), Some("stream-json"));
     assert_eq!(after(&first_argv, "--output-format"), Some("stream-json"));
-    // A specification turn works in its workspace with the commands setting on (the default).
+    // A specification turn works in its workspace with the commands setting on; the question
+    // tool and, with web access on (the default), the web tools are always named.
     assert_eq!(
         after(&first_argv, "--tools"),
-        Some("Read,Grep,Glob,Edit,Write,Bash")
+        Some("Read,Grep,Glob,Edit,Write,Bash,AskUserQuestion,WebSearch,WebFetch")
+    );
+    assert_eq!(
+        after(&first_argv, "--permission-prompt-tool"),
+        Some("stdio")
     );
     assert_eq!(after(&first_argv, "--model"), Some(MODEL));
     assert_eq!(after(&first_argv, "--effort"), Some("low"));
-    assert!(after(&first_argv, "--json-schema").is_some());
+    assert!(
+        !first_argv.iter().any(|a| a == "--json-schema"),
+        "the answer is plain Markdown (SPEC-026 D1)"
+    );
     let session = after(&first_argv, "--session-id").unwrap().to_owned();
     for forbidden in [
         "--bare",
@@ -246,11 +261,18 @@ fn a_claude_turn_follows_the_contract_and_the_next_turn_resumes_its_session() {
             "{unchanged}"
         );
     }
-    // The prompt and its context arrive as one user message.
+    // The question hook is registered first; the prompt and its context arrive as one user
+    // message.
     let requests = lines(&claude.requests);
-    assert_eq!(requests[0]["type"], "user");
+    assert_eq!(
+        requests[0],
+        json!({"type": "control_request", "request_id": "peer-spec-hooks", "request": {
+            "subtype": "initialize", "hooks": {"PreToolUse": [{"matcher": "AskUserQuestion",
+                "hookCallbackIds": ["ask_hook"], "timeout": 3600}]}}})
+    );
+    assert_eq!(requests[1]["type"], "user");
     assert!(
-        requests[0]["message"]["content"][0]["text"]
+        requests[1]["message"]["content"][0]["text"]
             .as_str()
             .unwrap()
             .contains("<peerspec_action kind=\"application\">")
@@ -263,10 +285,49 @@ fn a_claude_turn_follows_the_contract_and_the_next_turn_resumes_its_session() {
         "{:?}",
         second.error
     );
-    let invocations = claude.invocations();
-    let second_argv = argv(&invocations[1]);
-    assert_eq!(after(&second_argv, "--resume"), Some(session.as_str()));
-    assert!(!second_argv.iter().any(|a| a == "--session-id"));
+    assert_eq!(
+        claude.invocations().len(),
+        1,
+        "one process served both turns"
+    );
+    let requests = lines(&claude.requests);
+    let messages: Vec<&Value> = requests
+        .iter()
+        .filter(|line| line["type"] == "user")
+        .collect();
+    assert_eq!(messages.len(), 2);
+    assert_ne!(messages[0]["uuid"], messages[1]["uuid"]);
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|line| line["request"]["subtype"] == "initialize")
+            .count(),
+        1,
+        "the question hook is registered once per process"
+    );
+    assert_eq!(second.context_id, first.context_id);
+    assert_eq!(
+        bound_session(&claude, &second).as_deref(),
+        Some(session.as_str())
+    );
+}
+
+/// The session the run's context is bound to, and whether its fence is clear.
+fn bound_session(claude: &Claude, run: &AgentRun) -> Option<String> {
+    claude
+        .app
+        .writer()
+        .unwrap()
+        .store
+        .connection
+        .query_row(
+            "SELECT provider_thread_id FROM agent_continuity WHERE context_id=?1 AND pending_run_id IS NULL",
+            [&run.context_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .unwrap()
+        .flatten()
 }
 
 /// Runs one Claude Code turn of `run` directly, with the run holding `workspace`, as the run's
@@ -355,7 +416,10 @@ fn deletion_is_unavailable_without_commands() {
         std::fs::canonicalize(&workspace).unwrap()
     );
     let first = argv(invocation);
-    assert_eq!(after(&first, "--tools"), Some("Read,Grep,Glob,Edit,Write"));
+    assert_eq!(
+        after(&first, "--tools"),
+        Some("Read,Grep,Glob,Edit,Write,AskUserQuestion,WebSearch,WebFetch")
+    );
     assert_eq!(
         std::fs::read_to_string(workspace.join("added.md")).unwrap(),
         "New\n"
@@ -385,7 +449,7 @@ fn deletion_is_unavailable_without_commands() {
     assert_eq!(after(&second, "--resume"), Some(session.as_str()));
     assert_eq!(
         after(&second, "--tools"),
-        Some("Read,Grep,Glob,Edit,Write,Bash")
+        Some("Read,Grep,Glob,Edit,Write,Bash,AskUserQuestion,WebSearch,WebFetch")
     );
     let sandboxed = claude.app.claude_code_commands().unwrap().sandboxed;
     let containment = claude
@@ -725,14 +789,20 @@ fn real_claude_commands_write_only_the_workspace() {
     use std::io::{BufRead, Write};
     let root = crate::test_support::non_repository_temp_dir()
         .join(format!("peer-claude-scn322-{}", uuid::Uuid::new_v4()));
-    for folder in ["repository", "data/workspace", "data/run/capture"] {
+    for folder in [
+        "repository",
+        "data/workspace",
+        "data/run/capture",
+        "data/run/scratch",
+    ] {
         std::fs::create_dir_all(root.join(folder)).unwrap();
     }
     let root = crate::platform::canonicalize(&root).unwrap();
-    let (repository, workspace, capture) = (
+    let (repository, workspace, capture, scratch) = (
         root.join("repository"),
         root.join("data/workspace"),
         root.join("data/run/capture"),
+        root.join("data/run/scratch"),
     );
     let executable = super::executable::resolve(&ClaudeCodeSettings {
         enabled: true,
@@ -743,20 +813,20 @@ fn real_claude_commands_write_only_the_workspace() {
         denied_reads: Vec::new(),
     };
     let session = Session::New(uuid::Uuid::new_v4().to_string());
-    let schema = json!({"type": "object", "properties": {"answer": {"type": "string"}},
-        "required": ["answer"]});
-    let grant = Grant::for_turn(Some(&workspace), true, [&repository, &capture]);
+    let grant = Grant::for_turn(Some(&workspace), &scratch, true, [&repository, &capture]);
     let mut child = Invocation {
         executable: &executable,
         model: MODEL,
         effort: "low",
         session: &session,
         repository: &repository,
-        capture: &capture,
+        context: &capture,
+        scratch: &scratch,
+        new_specification: None,
         instructions: "Peer Spec permission test.",
-        schema: &schema,
         policy: &policy,
         grant,
+        web: false,
     }
     .command()
     .current_dir(&workspace)
@@ -1154,4 +1224,786 @@ fn scn_408_a_failed_discovery_offers_the_curated_list_and_says_why() {
 
     let run = claude.finished(AgentActionIntent::Answer);
     assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
+}
+
+/// The question tool input the fake asks with: one single choice, one with several choices.
+fn question_input() -> Value {
+    json!({"questions": [
+        {"question": "Which colour do you prefer?", "header": "Colour", "multiSelect": false,
+            "options": [{"label": "Red", "description": "Warm"},
+                {"label": "Blue", "description": "Cool"}]},
+        {"question": "Which rules should stay?", "header": "Rules", "multiSelect": true,
+            "options": [{"label": "Retries", "description": "Retry rules"},
+                {"label": "Timeouts", "description": "Timeout rules"}]}
+    ]})
+}
+
+/// The control responses the fake received.
+fn control_responses(claude: &Claude) -> Vec<Value> {
+    lines(&claude.requests)
+        .into_iter()
+        .filter(|line| line["type"] == "control_response")
+        .collect()
+}
+
+/// SPEC-026 D5, SCN-421 (probe 3): Claude Code's question arrives through the hook as the run's
+/// question request, in the same form as Codex's; the turn waits; the answer returns as the
+/// hook's `allow` with the answers keyed by question text (several labels joined with ", "), is
+/// delivered when the tool result arrives, and the turn continues to its answer.
+#[test]
+fn scn_421_a_claude_question_is_answered_through_the_question_form() {
+    let claude = Claude::new(json!({"ask": question_input()}));
+    let run = claude.ask(AgentActionIntent::Answer);
+    let waiting = claude.await_run(&run.run_id, |run| {
+        run.status == AgentRunStatus::WaitingForAnswers
+    });
+    let request = waiting.question_request.clone().unwrap();
+    assert_eq!(request.request_id, "ask-1");
+    assert!(request.is_blocking && !request.is_async_message);
+    let asked: Vec<(&str, &str, bool, Vec<&str>)> = request
+        .questions
+        .iter()
+        .map(|question| {
+            (
+                question.header.as_str(),
+                question.question.as_str(),
+                question.is_other,
+                question
+                    .options
+                    .iter()
+                    .map(|option| option.label.as_str())
+                    .collect(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        asked,
+        [
+            (
+                "Colour",
+                "Which colour do you prefer?",
+                true,
+                vec!["Red", "Blue"]
+            ),
+            (
+                "Rules",
+                "Which rules should stay?",
+                true,
+                vec!["Retries", "Timeouts"]
+            ),
+        ]
+    );
+    assert!(control_responses(&claude).is_empty(), "the turn waits");
+
+    let answers = vec![
+        crate::agent::AgentAnswer {
+            question_id: request.questions[0].id.clone(),
+            answers: vec!["Blue".into()],
+        },
+        crate::agent::AgentAnswer {
+            question_id: request.questions[1].id.clone(),
+            answers: vec!["Retries".into(), "Timeouts".into()],
+        },
+    ];
+    let draft = claude
+        .app
+        .save_agent_question_draft(&run.run_id, &request.request_id, 0, answers)
+        .unwrap();
+    claude
+        .app
+        .answer_agent_questions(&run.run_id, &request.request_id, draft.revision)
+        .unwrap();
+    let finished = claude.await_run(&run.run_id, |run| !run.status.is_active());
+    assert_eq!(
+        finished.status,
+        AgentRunStatus::Completed,
+        "{:?}",
+        finished.error
+    );
+    let mut input = question_input();
+    input["answers"] = json!({"Which colour do you prefer?": "Blue",
+        "Which rules should stay?": "Retries, Timeouts"});
+    assert_eq!(
+        control_responses(&claude),
+        [
+            json!({"type": "control_response", "response": {"subtype": "success",
+            "request_id": "ask-1", "response": {"hookSpecificOutput": {
+                "hookEventName": "PreToolUse", "permissionDecision": "allow",
+                "permissionDecisionReason": "Peer Spec answered", "updatedInput": input}}}})
+        ]
+    );
+    let drafts = claude.app.list_agent_question_drafts(&run.run_id).unwrap();
+    assert_eq!(
+        drafts[0].delivery,
+        Some(crate::agent::AgentAnswerDelivery::Delivered)
+    );
+}
+
+/// SPEC-026 D5: Stop while a question is open denies it, then interrupts; the run stops.
+#[test]
+fn stop_while_a_claude_question_is_open_denies_it_and_interrupts() {
+    let claude = Claude::new(json!({"ask": question_input()}));
+    let run = claude.ask(AgentActionIntent::Answer);
+    claude.await_run(&run.run_id, |run| {
+        run.status == AgentRunStatus::WaitingForAnswers
+    });
+    claude.app.stop_agent(&run.run_id).unwrap();
+    let stopped = claude.await_run(&run.run_id, |run| !run.status.is_active());
+    assert_eq!(
+        stopped.status,
+        AgentRunStatus::Stopped,
+        "{:?}",
+        stopped.error
+    );
+    let sent = lines(&claude.requests);
+    let denial = sent
+        .iter()
+        .position(|line| line["type"] == "control_response")
+        .unwrap();
+    assert_eq!(
+        sent[denial],
+        json!({"type": "control_response", "response": {"subtype": "success",
+            "request_id": "ask-1", "response": {"hookSpecificOutput": {
+                "hookEventName": "PreToolUse", "permissionDecision": "deny",
+                "permissionDecisionReason": "The person stopped the turn."}}}})
+    );
+    let interrupt = sent
+        .iter()
+        .position(|line| line["request"]["subtype"] == "interrupt")
+        .unwrap();
+    assert!(denial < interrupt);
+    assert!(!claude.app.list_agent_question_drafts(&run.run_id).unwrap()[0].is_live);
+}
+
+/// SPEC-026 D5: every other control request Claude Code sends is denied (a permission request,
+/// another hook, an unknown subtype) and the turn continues.
+#[test]
+fn other_claude_control_requests_are_denied_and_the_turn_continues() {
+    let claude = Claude::new(json!({"requests_before_ask": [
+        {"subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "rm -rf /"},
+            "tool_use_id": "toolu_bash"},
+        {"subtype": "hook_callback", "callback_id": "other_hook",
+            "input": {"tool_name": "Bash", "tool_input": {}}},
+        {"subtype": "mcp_message", "server_name": "x", "message": {}}
+    ]}));
+    let run = claude.finished(AgentActionIntent::Answer);
+    assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
+    let reason = "Peer Spec does not allow this request in a discussion turn.";
+    assert_eq!(
+        control_responses(&claude),
+        [
+            json!({"type": "control_response", "response": {"subtype": "success",
+                "request_id": "other-0", "response": {"behavior": "deny", "message": reason}}}),
+            json!({"type": "control_response", "response": {"subtype": "success",
+                "request_id": "other-1", "response": {"hookSpecificOutput": {
+                    "hookEventName": "PreToolUse", "permissionDecision": "deny",
+                    "permissionDecisionReason": reason}}}}),
+            json!({"type": "control_response", "response": {"subtype": "error",
+                "request_id": "other-2", "error": reason}}),
+        ]
+    );
+}
+
+/// SPEC-026 D5: a refused hook registration does not stop the turn. The run's details say the
+/// agent could not ask questions, and a hook callback that still arrives is denied with the
+/// reason, so no question is published.
+#[test]
+fn a_refused_question_hook_continues_the_turn_with_a_notice() {
+    let claude = Claude::new(json!({"hooks": "refuse", "ask": question_input()}));
+    let run = claude.finished(AgentActionIntent::Answer);
+    assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
+    assert!(run.question_request.is_none());
+    let notice = "Claude Code did not accept Peer Spec's question hook, so the agent could not ask questions in this turn.";
+    let steps = claude.app.run_work_steps(&run.run_id).unwrap().unwrap();
+    let notices: Vec<&str> = steps
+        .iter()
+        .filter(|step| step.kind == RunWorkStepKind::Notice)
+        .map(|step| step.label.as_str())
+        .collect();
+    assert_eq!(notices, [notice]);
+    assert_eq!(
+        control_responses(&claude),
+        [
+            json!({"type": "control_response", "response": {"subtype": "success",
+            "request_id": "ask-1", "response": {"hookSpecificOutput": {
+                "hookEventName": "PreToolUse", "permissionDecision": "deny",
+                "permissionDecisionReason": notice}}}})
+        ]
+    );
+}
+
+/// SPEC-026 D6, SCN-422 (probe 4): with web access on (the default) the turn names the web tools,
+/// records web search as enabled, says so in the turn context and lists every query and URL in
+/// the run's details; turned off, the next turn names no web tool and says the web is off.
+#[test]
+fn scn_422_claude_web_access_follows_the_switch_and_lists_queries_and_urls() {
+    let claude = Claude::new(json!({"web": {"query": "Rust 1.0 release date",
+        "url": "https://blog.rust-lang.org/2015/05/15/Rust-1.0.html"}}));
+    assert!(
+        claude
+            .app
+            .provider_web_access(ProviderKind::ClaudeCode)
+            .unwrap()
+    );
+    let first = claude.finished(AgentActionIntent::Answer);
+    assert_eq!(first.status, AgentRunStatus::Completed, "{:?}", first.error);
+    let steps = claude.app.run_work_steps(&first.run_id).unwrap().unwrap();
+    let web: Vec<(RunWorkStepKind, Option<&str>)> = steps
+        .iter()
+        .filter(|step| {
+            matches!(
+                step.kind,
+                RunWorkStepKind::WebSearch | RunWorkStepKind::WebFetch
+            )
+        })
+        .map(|step| (step.kind, step.detail.as_deref()))
+        .collect();
+    assert_eq!(
+        web,
+        [
+            (RunWorkStepKind::WebSearch, Some("Rust 1.0 release date")),
+            (
+                RunWorkStepKind::WebFetch,
+                Some("https://blog.rust-lang.org/2015/05/15/Rust-1.0.html")
+            ),
+        ]
+    );
+    let web_search = |run_id: &str| {
+        claude
+            .app
+            .agent_run_containment(run_id)
+            .unwrap()
+            .unwrap()
+            .integrations
+            .iter()
+            .find(|record| record.integration == crate::agent::Integration::WebSearch)
+            .unwrap()
+            .state
+    };
+    assert_eq!(
+        web_search(&first.run_id),
+        crate::agent::IntegrationState::Enabled
+    );
+    assert!(last_user_text(&claude).contains("Web: on"));
+
+    claude
+        .app
+        .save_provider_web_access(ProviderKind::ClaudeCode, false)
+        .unwrap();
+    assert!(
+        !claude
+            .app
+            .provider_web_access(ProviderKind::ClaudeCode)
+            .unwrap()
+    );
+    let second = claude.finished(AgentActionIntent::Answer);
+    assert_eq!(
+        second.status,
+        AgentRunStatus::Completed,
+        "{:?}",
+        second.error
+    );
+    let second_argv = argv(&claude.invocations()[1]);
+    assert!(!after(&second_argv, "--tools").unwrap().contains("Web"));
+    assert!(!after(&second_argv, "--settings").unwrap().contains("Web"));
+    assert!(last_user_text(&claude).contains("Web: off."));
+    assert_eq!(
+        web_search(&second.run_id),
+        crate::agent::IntegrationState::Disabled
+    );
+}
+
+/// SPEC-026 D14, REQ-154.2 (SCN-430, core part): a Claude Code turn in a discussion whose agent
+/// context is bound to Codex opens a new context and runs a new session; the Codex binding
+/// refused it before.
+#[test]
+fn scn_430_a_claude_turn_after_a_codex_context_opens_a_new_context() {
+    let claude = Claude::new(json!({}));
+    let first = claude.finished(AgentActionIntent::Answer);
+    assert_eq!(first.status, AgentRunStatus::Completed, "{:?}", first.error);
+    // Make the context a Codex one: bound to Codex, its latest run asked a Codex model.
+    {
+        let writer = claude.app.writer().unwrap();
+        let connection = &writer.store.connection;
+        assert_eq!(
+            connection
+                .execute(
+                    "UPDATE agent_continuity SET provider='codex' WHERE context_id=?1",
+                    [&first.context_id],
+                )
+                .unwrap(),
+            1
+        );
+        connection
+            .execute(
+                "UPDATE agent_runs SET snapshot=json_set(snapshot,'$.requested_model',json(?2))
+                 WHERE id=?1",
+                rusqlite::params![
+                    first.run_id,
+                    serde_json::to_string(&ModelRef::codex("gpt-test")).unwrap()
+                ],
+            )
+            .unwrap();
+    }
+    assert_eq!(
+        claude
+            .app
+            .composer_state(&claude.fixture.conversation_id)
+            .unwrap()
+            .context_change,
+        Some(crate::agent::ContextChange::Provider {
+            from: ProviderKind::Codex,
+            to: ProviderKind::ClaudeCode,
+        })
+    );
+
+    let second = claude.finished(AgentActionIntent::Answer);
+    assert_eq!(
+        second.status,
+        AgentRunStatus::Completed,
+        "{:?}",
+        second.error
+    );
+    assert_ne!(second.context_id, first.context_id);
+    let second_argv = argv(&claude.invocations()[1]);
+    assert_eq!(after(&second_argv, "--resume"), None);
+    assert!(second_argv.iter().any(|a| a == "--session-id"));
+    assert_eq!(
+        claude
+            .app
+            .composer_state(&claude.fixture.conversation_id)
+            .unwrap()
+            .context_change,
+        None
+    );
+}
+
+/// SPEC-026 D4, D7, SCN-419, SCN-420 with Claude Code: a rewording reaches the resumed session
+/// once, as a marked application section of the next user message, and the run records it as
+/// updated; a later turn carries neither the instructions nor the constant paths. After Claude
+/// Code reports a compaction the next turn states them again.
+#[test]
+fn scn_419_changed_instructions_reach_a_claude_session_once_and_compaction_resends_them() {
+    use crate::agent::instructions::AgentInstructionsDelivery;
+    // The fourth turn of the one process reports a compaction.
+    let claude = Claude::new(json!({"turns": [{}, {}, {}, {"compact": true}]}));
+    let delivery = |run: &AgentRun| {
+        claude
+            .app
+            .agent_run_input(&run.run_id)
+            .unwrap()
+            .unwrap()
+            .instructions_delivery
+    };
+    let update = "<peerspec_instructions kind=\"application\">\nPeer Spec's instructions for this discussion are now:\n";
+    let first = claude.finished(AgentActionIntent::Answer);
+    assert_eq!(first.status, AgentRunStatus::Completed, "{:?}", first.error);
+    let text = last_user_text(&claude);
+    assert!(text.contains("Repository (read-only):"), "{text}");
+    assert!(!text.contains(update), "{text}");
+    assert_eq!(delivery(&first), AgentInstructionsDelivery::Initial);
+
+    // A Peer Spec update reworded the instructions the session received.
+    claude
+        .app
+        .writer()
+        .unwrap()
+        .store
+        .connection
+        .execute(
+            "UPDATE agent_continuity SET delivered=json_set(delivered,'$.instructions_digest','sha256:earlier')",
+            [],
+        )
+        .unwrap();
+    let reworded = claude.finished(AgentActionIntent::Answer);
+    assert_eq!(
+        reworded.status,
+        AgentRunStatus::Completed,
+        "{:?}",
+        reworded.error
+    );
+    let text = last_user_text(&claude);
+    assert!(text.contains(update), "{text}");
+    assert!(!text.contains("Repository (read-only):"), "{text}");
+    assert_eq!(delivery(&reworded), AgentInstructionsDelivery::Updated);
+
+    let unchanged = claude.finished(AgentActionIntent::Answer);
+    assert_eq!(
+        unchanged.status,
+        AgentRunStatus::Completed,
+        "{:?}",
+        unchanged.error
+    );
+    let text = last_user_text(&claude);
+    assert!(!text.contains(update), "{text}");
+    assert_eq!(delivery(&unchanged), AgentInstructionsDelivery::Unchanged);
+    assert_eq!(
+        claude
+            .app
+            .agent_run_input(&unchanged.run_id)
+            .unwrap()
+            .unwrap()
+            .instructions,
+        None
+    );
+
+    let compacting = claude.finished(AgentActionIntent::Answer);
+    assert_eq!(
+        compacting.status,
+        AgentRunStatus::Completed,
+        "{:?}",
+        compacting.error
+    );
+    let after = claude.finished(AgentActionIntent::Answer);
+    assert_eq!(after.status, AgentRunStatus::Completed, "{:?}", after.error);
+    let text = last_user_text(&claude);
+    assert!(text.contains(update), "{text}");
+    assert!(text.contains("Repository (read-only):"), "{text}");
+    assert_eq!(delivery(&after), AgentInstructionsDelivery::Updated);
+    assert_eq!(
+        claude.invocations().len(),
+        1,
+        "one process served every turn"
+    );
+}
+
+/// The fence of the run's context: the run it waits for, if any.
+fn pending_run(claude: &Claude, run: &AgentRun) -> Option<String> {
+    claude
+        .app
+        .writer()
+        .unwrap()
+        .store
+        .connection
+        .query_row(
+            "SELECT pending_run_id FROM agent_continuity WHERE context_id=?1",
+            [&run.context_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .unwrap()
+        .flatten()
+}
+
+/// Waits until `condition` holds, at most 10 s.
+fn eventually(mut condition: impl FnMut() -> bool) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !condition() {
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    true
+}
+
+/// SPEC-026 D10, REQ-152, SCN-427: turning commands off changes the grant, so the next turn
+/// restarts the process with `--resume` for the same session; a changed model is switched in
+/// place with `set_model` and confirmed by that turn's `system/init`, without a restart.
+#[test]
+fn scn_427_a_grant_change_restarts_with_resume_and_a_model_change_switches_in_place() {
+    let claude = Claude::new(json!({}));
+    let first = claude.finished(AgentActionIntent::Answer);
+    assert_eq!(first.status, AgentRunStatus::Completed, "{:?}", first.error);
+    let session = after(&argv(&claude.invocations()[0]), "--session-id")
+        .unwrap()
+        .to_owned();
+
+    claude.app.save_claude_code_commands(false).unwrap();
+    let second = claude.finished(AgentActionIntent::Answer);
+    assert_eq!(
+        second.status,
+        AgentRunStatus::Completed,
+        "{:?}",
+        second.error
+    );
+    let invocations = claude.invocations();
+    assert_eq!(
+        invocations.len(),
+        2,
+        "the grant change restarted the process"
+    );
+    let restarted = argv(&invocations[1]);
+    assert_eq!(after(&restarted, "--resume"), Some(session.as_str()));
+    assert!(!after(&restarted, "--tools").unwrap().contains("Bash"));
+    assert!(crate::platform::fixtures::process_is_gone(
+        invocations[0]["pid"].as_u64().unwrap() as u32
+    ));
+
+    let sonnet = ModelRef {
+        provider: ProviderKind::ClaudeCode,
+        model_id: "claude-sonnet-5-5".into(),
+    };
+    let third = finished_with(
+        &claude,
+        AgentChoice {
+            model: sonnet.clone(),
+            reasoning_effort: "low".into(),
+            integrations: None,
+        },
+    );
+    assert_eq!(third.status, AgentRunStatus::Completed, "{:?}", third.error);
+    assert_eq!(third.effective_model, Some(sonnet));
+    assert_eq!(claude.invocations().len(), 2, "the model changed in place");
+    let switched: Vec<Value> = lines(&claude.requests)
+        .into_iter()
+        .filter(|line| line["request"]["subtype"] == "set_model")
+        .collect();
+    assert_eq!(switched.len(), 1);
+    assert_eq!(switched[0]["request"]["model"], "claude-sonnet-5-5");
+    assert_eq!(
+        bound_session(&claude, &third).as_deref(),
+        Some(session.as_str())
+    );
+}
+
+/// SCN-427 (last part): an idle process stops after the idle limit, and the next turn resumes
+/// the session in a new process.
+#[test]
+fn scn_427_an_idle_process_stops_and_the_next_turn_resumes_the_session() {
+    let claude = Claude::new(json!({}));
+    claude
+        .app
+        .core
+        .claude_processes()
+        .set_idle_limit(Duration::from_millis(300));
+    let first = claude.finished(AgentActionIntent::Answer);
+    assert_eq!(first.status, AgentRunStatus::Completed, "{:?}", first.error);
+    let pid = claude.invocations()[0]["pid"].as_u64().unwrap() as u32;
+    assert!(eventually(|| claude
+        .app
+        .core
+        .claude_processes()
+        .live_count()
+        == 0));
+    assert!(eventually(|| crate::platform::fixtures::process_is_gone(
+        pid
+    )));
+    let session = after(&argv(&claude.invocations()[0]), "--session-id")
+        .unwrap()
+        .to_owned();
+
+    let second = claude.finished(AgentActionIntent::Answer);
+    assert_eq!(
+        second.status,
+        AgentRunStatus::Completed,
+        "{:?}",
+        second.error
+    );
+    let invocations = claude.invocations();
+    assert_eq!(invocations.len(), 2);
+    assert_eq!(
+        after(&argv(&invocations[1]), "--resume"),
+        Some(session.as_str())
+    );
+}
+
+/// REQ-152, D10: Stop interrupts the turn and keeps the process; the next turn runs in it.
+#[test]
+fn stop_keeps_the_process_and_the_next_turn_runs_in_it() {
+    let claude = Claude::new(json!({"turns": [{"wait_for_interrupt": true}, {}]}));
+    let run = claude.ask(AgentActionIntent::Answer);
+    claude.await_run(&run.run_id, |run| {
+        run.provisional_text == "Fake Claude answer"
+    });
+    claude.app.stop_agent(&run.run_id).unwrap();
+    let stopped = claude.await_run(&run.run_id, |run| !run.status.is_active());
+    assert_eq!(
+        stopped.status,
+        AgentRunStatus::Stopped,
+        "{:?}",
+        stopped.error
+    );
+    // The interrupted message had started, so the session holds it and resumes.
+    assert_eq!(pending_run(&claude, &stopped), None);
+
+    let next = claude.finished(AgentActionIntent::Answer);
+    assert_eq!(next.status, AgentRunStatus::Completed, "{:?}", next.error);
+    assert_eq!(
+        claude.invocations().len(),
+        1,
+        "the interrupted process served the next turn"
+    );
+}
+
+/// D10 (probe 6): the fence clears on the message's `started` lifecycle event, not at process
+/// start or `system/init`. A message only `queued` when the process dies leaves the fence set,
+/// so the context is not resumed.
+#[test]
+fn the_fence_clears_only_when_the_message_started() {
+    let claude = Claude::new(json!({"turns": [{"own_lifecycle": "queued", "die": true}]}));
+    let run = claude.finished(AgentActionIntent::Answer);
+    assert_eq!(run.status, AgentRunStatus::Failed);
+    assert!(
+        run.error
+            .as_deref()
+            .unwrap()
+            .contains("ended without a result"),
+        "{:?}",
+        run.error
+    );
+    assert_eq!(
+        pending_run(&claude, &run).as_deref(),
+        Some(run.run_id.as_str())
+    );
+    let refused = claude.finished(AgentActionIntent::Answer);
+    assert_eq!(refused.status, AgentRunStatus::Failed);
+    assert!(
+        refused
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("could not be resumed"),
+        "{:?}",
+        refused.error
+    );
+}
+
+/// D10: a process that dies after its message started fails the turn; the context holds the
+/// message, so the next turn restarts the process with `--resume`.
+#[test]
+fn a_process_that_dies_mid_turn_fails_it_and_the_next_turn_restarts() {
+    let claude = Claude::new(json!({"turns": [{}, {"die": true}]}));
+    let first = claude.finished(AgentActionIntent::Answer);
+    assert_eq!(first.status, AgentRunStatus::Completed, "{:?}", first.error);
+    let session = after(&argv(&claude.invocations()[0]), "--session-id")
+        .unwrap()
+        .to_owned();
+    let died = claude.finished(AgentActionIntent::Answer);
+    assert_eq!(died.status, AgentRunStatus::Failed);
+    assert_eq!(pending_run(&claude, &died), None);
+
+    let next = claude.finished(AgentActionIntent::Answer);
+    assert_eq!(next.status, AgentRunStatus::Completed, "{:?}", next.error);
+    let invocations = claude.invocations();
+    assert_eq!(invocations.len(), 2);
+    assert_eq!(
+        after(&argv(&invocations[1]), "--resume"),
+        Some(session.as_str())
+    );
+}
+
+/// Probe 3 in a long-lived process: the hook registered with the process's first turn still
+/// answers a question asked in a later turn, and is not registered again.
+#[test]
+fn the_question_hook_registered_once_answers_in_a_later_turn() {
+    let one = json!({"questions": [question_input()["questions"][0].clone()]});
+    let claude = Claude::new(json!({"turns": [{}, {"ask": one}]}));
+    let first = claude.finished(AgentActionIntent::Answer);
+    assert_eq!(first.status, AgentRunStatus::Completed, "{:?}", first.error);
+    let run = claude.ask(AgentActionIntent::Answer);
+    let waiting = claude.await_run(&run.run_id, |run| {
+        run.status == AgentRunStatus::WaitingForAnswers
+    });
+    let request = waiting.question_request.clone().unwrap();
+    let answers = vec![crate::agent::AgentAnswer {
+        question_id: request.questions[0].id.clone(),
+        answers: vec!["Blue".into()],
+    }];
+    let draft = claude
+        .app
+        .save_agent_question_draft(&run.run_id, &request.request_id, 0, answers)
+        .unwrap();
+    claude
+        .app
+        .answer_agent_questions(&run.run_id, &request.request_id, draft.revision)
+        .unwrap();
+    let finished = claude.await_run(&run.run_id, |run| !run.status.is_active());
+    assert_eq!(
+        finished.status,
+        AgentRunStatus::Completed,
+        "{:?}",
+        finished.error
+    );
+    let responses = control_responses(&claude);
+    assert_eq!(responses.len(), 1);
+    assert_eq!(
+        responses[0]["response"]["response"]["hookSpecificOutput"]["updatedInput"]["answers"],
+        json!({"Which colour do you prefer?": "Blue"})
+    );
+    assert_eq!(claude.invocations().len(), 1);
+    assert_eq!(
+        lines(&claude.requests)
+            .iter()
+            .filter(|line| line["request"]["subtype"] == "initialize")
+            .count(),
+        1
+    );
+}
+
+/// SCN-327 in a long-lived process: a message steered into the second turn is told apart from
+/// that turn's own message by its `uuid` and posted when it started.
+#[test]
+fn steering_into_a_later_turn_of_the_process_is_delivered() {
+    let claude = Claude::new(json!({"turns": [{}, lifecycle_script(json!({}))]}));
+    let first = claude.finished(AgentActionIntent::Answer);
+    assert_eq!(first.status, AgentRunStatus::Completed, "{:?}", first.error);
+    let run = claude.ask(AgentActionIntent::Answer);
+    let (_, request) = steer_follow_up(&claude, &run, "Also read the tests");
+    let finished = claude.await_run(&run.run_id, |run| !run.status.is_active());
+    assert_eq!(
+        finished.status,
+        AgentRunStatus::Completed,
+        "{:?}",
+        finished.error
+    );
+    assert_eq!(
+        claude.app.agent_steering(&request).unwrap().unwrap().status,
+        AgentSteeringStatus::Delivered
+    );
+    assert_eq!(claude.invocations().len(), 1);
+}
+
+/// D10, D3: the process works with the context's stable folder, not a run's own: its scratch
+/// (`TMPDIR`, an added folder with an `Edit` rule) and its turn context folder are the same for
+/// every turn, the turn context names them, and no run's capture is an added folder.
+#[test]
+fn turns_use_the_context_stable_scratch_and_turn_context() {
+    let claude = Claude::new(json!({}));
+    let first = claude.finished(AgentActionIntent::Answer);
+    assert_eq!(first.status, AgentRunStatus::Completed, "{:?}", first.error);
+    let invocation = &claude.invocations()[0];
+    let arguments = argv(invocation);
+    let folder =
+        crate::agent::workspace::context_directory(claude.app.core.directory(), &first.context_id)
+            .unwrap()
+            .join("claude-turn");
+    let scratch = crate::platform::canonicalize(&folder.join("scratch")).unwrap();
+    let context = crate::platform::canonicalize(&folder.join("context")).unwrap();
+    let added: Vec<&str> = arguments
+        .iter()
+        .enumerate()
+        .filter(|(_, argument)| *argument == "--add-dir")
+        .map(|(index, _)| arguments[index + 1].as_str())
+        .collect();
+    assert!(added.contains(&scratch.to_str().unwrap()), "{added:?}");
+    assert!(added.contains(&context.to_str().unwrap()), "{added:?}");
+    assert!(
+        !added.iter().any(|folder| folder.contains("agent-runs")),
+        "{added:?}"
+    );
+    assert_eq!(invocation["env"]["TMPDIR"], json!(scratch));
+    let text = last_user_text(&claude);
+    assert!(
+        text.contains(&format!("Scratch: {}", scratch.display())),
+        "{text}"
+    );
+    assert!(
+        text.contains(&format!(
+            "Turn context: {}",
+            context.join("turn-context.json").display()
+        )),
+        "{text}"
+    );
+    assert!(context.join("turn-context.json").is_file());
+
+    let second = claude.finished(AgentActionIntent::Answer);
+    assert_eq!(
+        second.status,
+        AgentRunStatus::Completed,
+        "{:?}",
+        second.error
+    );
+    assert!(last_user_text(&claude).contains(&format!("Scratch: {}", scratch.display())));
+    assert_eq!(claude.invocations().len(), 1);
 }

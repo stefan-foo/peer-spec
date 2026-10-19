@@ -41,6 +41,8 @@ const state: ComposerState = {
   offers_visibility_choice: false,
   audience: "Solo",
   turn_run_id: null,
+  unsandboxed_commands: false,
+  context_change: null,
   to_notice: null,
   to_unavailable: null,
   agents: [],
@@ -60,6 +62,7 @@ const comment = {
   addressed: null,
   agent_request: null,
   replies_to: null,
+  suggested_replies: [],
   recorded_at: "2026-10-06T10:00:00Z",
 } satisfies Message;
 
@@ -112,6 +115,7 @@ function fakeApi() {
     },
     agentAction: () =>
       Promise.resolve({ intent: "RequestEdit", trigger_message_id: "m0", trigger_message_version: 1 }),
+    resetAgentContext: () => Promise.resolve(null),
     dismissRunFailure: (runId) => {
       calls.dismissed.push(runId);
       return Promise.resolve(null);

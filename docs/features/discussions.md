@@ -60,7 +60,11 @@ Inline discussion transcripts use an AppKit viewport with retained message rende
 
 ## Global discussion titles
 
-Global discussion titles are optional. The first posted message supplies a short provisional title; an available Codex thread name replaces it. Explicit Rename remains authoritative. The mounted transcript regression now covers first submission in the full workbench’s discussions pane. `scripts/test-native-transcript.sh --ask` additionally uses the existing `~/.peerspec/settings.toml` provider selection for a real, short Ask in a disposable repository; this opt-in check starts a model turn. See [global discussion validation](../../.specs/SPEC-001-local-macos-workbench/evidence/reports/global-discussion-submission.md) for results and the unresolved reported hang.
+Global discussion titles are optional. The first posted message supplies a short provisional title; an available Codex thread name replaces it. While the title is still the provisional one, the agent's first reply can set it: the turn context asks for a title of at most six words in the reply's hidden trailer, the core removes the trailer from the shown answer and adopts the title (Codex's own thread name takes the same path; whichever arrives first wins). A title the person set, with **Rename**, is never replaced by a later reply. Focused validation: `node scripts/e2e/run.mjs discussion-title`. Explicit Rename remains authoritative. The mounted transcript regression now covers first submission in the full workbench’s discussions pane. `scripts/test-native-transcript.sh --ask` additionally uses the existing `~/.peerspec/settings.toml` provider selection for a real, short Ask in a disposable repository; this opt-in check starts a model turn. See [global discussion validation](../../.specs/SPEC-001-local-macos-workbench/evidence/reports/global-discussion-submission.md) for results and the unresolved reported hang.
+
+## Suggested replies (desktop)
+
+An agent may end its answer with a hidden trailer of up to three short replies the person is likely to send next (for example "Yes, make this change" after it offers to do something). The core removes the trailer from the answer and its streaming preview and stores the replies with the message. While that answer is the discussion's latest message, its owner sees the replies as compact secondary buttons under it, inside the transcript, in the agent's sentence case; they wrap to the next line in a narrow window and disappear when anyone writes in the discussion. A click sends the text as the person's message to their agent, with the composer's current model and reasoning level, and starts the next turn (the buttons stay disabled while it sends; a reply that is no longer offered is read again silently). The renderer makes the buttons of the host's markup and posts `sendSuggestedReply`; other people never see them. Focused validation: `node scripts/e2e/run.mjs suggested-replies`.
 
 ## Discussion activity
 
@@ -68,7 +72,7 @@ The Discussions list shows a small native spinner beside each discussion with a 
 
 ## Streaming answers
 
-Discussion answers now appear progressively in the live response area while Codex works. Only decoded answer text is shown; completed answers and suggested changes still pass the existing validation and publication checks. See [streaming validation](../../.specs/SPEC-001-local-macos-workbench/evidence/reports/streaming-discussion-answers.md).
+Discussion answers now appear progressively in the live response area while Codex works. The answer text is shown as it arrives (the desktop app renders it as Markdown, see [the agent's work](agent-and-proposals.md#durable-agent-status-in-the-desktop-app)); a completed answer and the changes the agent made in its copy still pass the existing publication checks. See [streaming validation](../../.specs/SPEC-001-local-macos-workbench/evidence/reports/streaming-discussion-answers.md).
 
 ## Find in a discussion
 
@@ -165,7 +169,7 @@ If the turn ends with an error, the same line turns into **Failed** (or **Interr
 without an icon, and opens by itself: its last row is the error in red with **Retry**, **Open settings** and
 **Dismiss** under it (Retry is left to a queued request's own receipt; Dismiss only where the core allows it).
 The composer then shows no failure or model caption of its own. Dismiss removes the failed line and the
-discussion no longer needs you; Retry runs the turn's action again, and its new turn replaces the line.
+discussion no longer needs you; Retry runs the turn's action again, and its new turn replaces the line. A turn the agent's context refuses (the session could not be resumed, the repository or permission settings changed, or its containment policy version is not run by this build; the run carries the core's typed `context_refused` mark) offers **Start new session** in place of Retry, since a retry would be refused again; its tooltip reads "Starts a new agent session for this discussion. It reads the whole discussion again." It ends the discussion's agent context (`reset_agent_context`), dismisses the failed line and leaves every message and run; the next turn reads the whole discussion again. A Peer Spec update that only rewords the instructions refuses nothing (see [What agents are told](agent-and-proposals.md#what-agents-are-told)). Validate with `node scripts/e2e/run.mjs context-refusal`.
 Hovering or focusing an unposted own or peer turn does not treat it as a posted message with a timestamp.
 Another person's answer has no steps. The thread bar lists
 everyone who has written: people connected now first (with a dot), then the others (greyed), then you. A thread with saved messages from another person keeps its participant avatars after sharing ends; live presence and checkout controls remain limited to current sharing. A genuinely solo thread has no participant row or person colours.
@@ -176,7 +180,7 @@ Validation: from `desktop/`, `npx vitest run src/features/discussions src/featur
 
 One **To** chip decides who the next message goes to. There is no Comment, Ask or Edit control, no agent tag and no "@ Agent" button, and nothing else decides whether an agent runs. The chip is a compact text button with a menu headed **Send to**: **Chat** (named **Note** while only you read the discussion), **Your agent** and, in a shared discussion, every other person's agent ("Anna's agent"). Another person's agent is always listed; while it cannot be reached it is greyed out with the reason ("Anna is offline", "Anna has not brought an agent here yet"), and a message to it is refused with that reason. Agent chips use their owner's colour only in shared discussions. In a discussion only you read, Your agent is neutral like the agent's messages; Chat/Note is always neutral. Agents are named in text, never with an avatar. While To is an agent, **Answer only** (the menu form of `/ask`) is a checkbox under the list, and the chip then reads "· answer only". A project discussion always goes to your agent, so its chip offers nothing else; the start composers of Home and project pages have no chip.
 
-The agent decides whether a message asks or instructs. A clear instruction goes straight to a change card; a question gets an answer, which may end by asking whether to make the change. No tag or mode decides this: `/ask` is the one way to say "answer only, never change".
+The agent decides whether a message asks or instructs. A clear instruction goes straight to a change card; a question gets an answer, which may offer the change as a suggested reply (see **Suggested replies**). No tag or mode decides this: `/ask` is the one way to say "answer only, never change".
 
 New shared discussions put the visibility and recipient selectors beside each other at the same compact
 size. The visibility selector shows **Everyone** or **Only me**, with **Chat visibility** on hover and
@@ -200,7 +204,7 @@ Validation: from `desktop/`, `npx vitest run src/features/composer src/features/
 
 Each of your agent's messages offers an **Instructions sent** document icon beside **Copy message** in its hover row (also revealed by keyboard focus). It opens a read-only sheet for that exact turn; another person's agent has no local input to inspect. The composer has no persistent instructions control or run info button.
 
-**What is sent and when** explains session setup, every-turn input, repository instructions (full on the first turn and when changed, otherwise a reference), and context included as needed. Stable instructions are supplied when starting or resuming Codex and on each Claude Code invocation; they are not described as a one-time chat message. Folded sections show the recorded **Instructions**, **Prompt**, context entries and **Output format**, each with its size. Untrusted entries are read only when opened; **Copy** reads any unopened entries and copies the complete recorded input. A missing record and a failed read are explicit. Reading the sheet starts no agent. Settings shows no copy of the instructions.
+**What is sent and when** explains session setup, every-turn input, repository instructions (full on the first turn, when changed and after a compaction, otherwise a reference), the paths, web access, selected passage and review-comments note (stated when new or changed, not repeated), and context included as needed. Stable instructions are supplied when the agent's session starts; after a Peer Spec update changes them, the next turn sends the new text once (SPEC-026 D4). Folded sections show the recorded **Instructions** (on the turn that sent them, labelled "Instructions (updated this turn)" when a Peer Spec update changed them, in which case the duplicate `peerspec_instructions` entry is not listed; a later turn reads "Instructions — Unchanged since an earlier turn"), **Prompt**, the context entries that turn sent and, for a reconciliation, **Output format**, each with its size. Untrusted entries are read only when opened; **Copy** reads any unopened entries and copies the complete recorded input. A missing record and a failed read are explicit. Reading the sheet starts no agent. Settings shows no copy of the instructions.
 
 Focused validation from `desktop/`: `npx vitest run src/features/composer/composerAdvice.test.ts src/features/composer/composerHeight.test.ts src/features/agent/RunInput.test.ts src/features/agent/AgentRunArea.test.ts src/features/discussions/transcriptMarkup.test.ts src/features/reader/sharedRenderer.test.ts src/features/reader/ContentSurface.test.ts`. The renderer contract: `CARGO_BIN="$(command -v cargo)" ./scripts/test-core.sh -p peer-spec-core renderer_protocol --lib`.
 
@@ -243,7 +247,7 @@ On the owner's computer, **Let others talk to my agent** decides what happens:
 
 **What your agent reads.** Your agent reads your own messages, every agent answer, the messages of
 the people allowed to talk to it without asking (the device's policy, or the person's own setting
-below) and the messages of the person whose request it is answering. It does not read anyone
+below) and the messages of the person whose request it is answering; each turn delivers the ones it has not received yet, other people's agents' answers included (marked untrusted) and never its own. It does not read anyone
 else's messages in the discussion, so **Always allow ‹Name›** also lets your agent read ‹Name›'s
 messages; the menu entry says so.
 

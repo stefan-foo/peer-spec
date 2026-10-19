@@ -36,6 +36,9 @@ pub(in crate::agent) struct SessionTarget<'a> {
     /// The context's workspace (SPEC-016 DD-08), writable by the provider; `None` for a session
     /// without one (a project discussion, prompt refinement).
     pub workspace: Option<&'a Path>,
+    /// A project discussion's `new-specification` folder (SPEC-026 D2), writable by the
+    /// provider; `None` otherwise.
+    pub new_specification: Option<&'a Path>,
     /// The run's scratch, the provider's other writable directory.
     pub scratch: &'a Path,
     pub contract: ProtocolContract,
@@ -92,6 +95,7 @@ pub(in crate::agent) fn open(
         target.capture,
         target.repository_root,
         target.workspace,
+        target.new_specification,
         target.scratch,
         configuration,
         target.policy,

@@ -44,7 +44,7 @@ fn propose(app: &Workbench, run: &AgentRun) -> Option<ProposalSummary> {
     complete(
         app,
         run,
-        r#"{"answer":"The changes are in review.","proposal":{"rationale":"Revise the documents"}}"#,
+        "Revised the documents. The changes are in review.",
     );
     app.agent_run_proposal(&run.run_id).unwrap()
 }
@@ -80,7 +80,10 @@ fn each_kind_is_published_from_workspace_bytes() {
 
     let summary = propose(&app, &run).unwrap();
     assert_eq!(summary.predecessor_id, None);
-    assert_eq!(summary.rationale, "Revise the documents");
+    assert_eq!(
+        summary.rationale,
+        "Revised the documents. The changes are in review."
+    );
     let detail = app.read_proposal(&summary.proposal_id).unwrap();
     let files: Vec<_> = detail
         .files
@@ -316,11 +319,7 @@ fn an_ask_turn_that_edited_publishes_nothing() {
     let context_id = app.agent_run(&fixture.run_id).unwrap().context_id;
     let ask = turn(&fixture, &app, &context_id, "Answer");
     write(&hold(&app, &ask), "README.md", "# Edited by Ask\r\n");
-    complete(
-        &app,
-        &ask,
-        r#"{"answer":"An answer only.","proposal":null}"#,
-    );
+    complete(&app, &ask, "An answer only.");
     assert!(app.agent_run_proposal(&ask.run_id).unwrap().is_none());
     assert!(
         app.agent_run(&ask.run_id)

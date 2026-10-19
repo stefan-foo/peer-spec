@@ -104,6 +104,7 @@ fn run_probe(
         &fixture.capture(),
         &fixture.repository(),
         Some(&fixture.workspace()),
+        None,
         &fixture.scratch(),
         configuration,
         &probe_policy,
@@ -357,20 +358,21 @@ fn list_models(transport: &mut Transport) -> Result<Vec<AgentModel>, WorkbenchEr
 }
 /// The `-c` overrides of a turn's provider process under `policy` (SPEC-016 DD-08): the
 /// `peer-ask` permission profile (reads, a `deny` entry per denied location, writes only to the
-/// context's `workspace` and the run's scratch, no network), the reasoning effort and the
-/// integration switches of `configuration`. A session without a workspace (a project discussion,
-/// prompt refinement) writes only to scratch. The environment of agent commands is whatever Codex
+/// context's `workspace`, a project discussion's `new_specification` folder (SPEC-026 D2) and the
+/// run's scratch, no network), the reasoning effort and the integration switches of
+/// `configuration`. A session without either folder (prompt refinement) writes only to scratch. The environment of agent commands is whatever Codex
 /// builds from the user's own configuration; Peer Spec adds no environment policy.
 pub(in crate::agent) fn run_overrides(
     mut overrides: Vec<(String, String)>,
     capture: &Path,
     repository: &Path,
     workspace: Option<&Path>,
+    new_specification: Option<&Path>,
     scratch: &Path,
     configuration: &AgentConfiguration,
     policy: &ContainmentPolicy,
 ) -> Result<Vec<(String, String)>, WorkbenchError> {
-    if [Some(capture), workspace, Some(scratch)]
+    if [Some(capture), workspace, new_specification, Some(scratch)]
         .into_iter()
         .flatten()
         .any(|path| path.starts_with("/private/tmp") || path.starts_with("/private/var/tmp"))
@@ -387,7 +389,7 @@ pub(in crate::agent) fn run_overrides(
     let mut entries = filesystem_entries(
         capture,
         repository,
-        workspace,
+        workspace.into_iter().chain(new_specification),
         scratch,
         global_skills_root.as_deref(),
     );
@@ -425,9 +427,9 @@ pub(in crate::agent) fn run_overrides(
 }
 
 /// The explicit capability `switches`, shared by every provider spawn: turns, refinement, the
-/// runtime proof, discovery, `skills/list` and schema generation (F-03, DR-07). Web search, apps
-/// and image generation have no Peer Spec switch and follow the user's Codex configuration (D19);
-/// runs record them as not sandboxed when effective.
+/// runtime proof, discovery, `skills/list` and schema generation (F-03, DR-07). Web search is set
+/// per thread ([`thread_config`]); apps and image generation follow the user's Codex
+/// configuration (D19) unless web access is off; runs record them as not sandboxed when effective.
 pub(in crate::agent) fn integration_overrides(switches: &SessionSwitches) -> Vec<(String, String)> {
     let mut overrides = Vec::new();
     if !switches.mcp_servers_enabled {
@@ -441,6 +443,34 @@ pub(in crate::agent) fn integration_overrides(switches: &SessionSwitches) -> Vec
         overrides.push(("orchestrator.skills.enabled".into(), "false".into()));
     }
     overrides
+}
+
+/// The `config` of a turn's `thread/start` or `thread/resume` (SPEC-026 D6, probe 4): web search
+/// `live` or `disabled` as Peer Spec's switch says. Web off also turns Codex's apps off, because
+/// its search app reaches the web without web search.
+pub(in crate::agent) fn thread_config(web: bool) -> Value {
+    if web {
+        json!({"web_search": "live"})
+    } else {
+        json!({"web_search": "disabled", "features": {"apps": false}})
+    }
+}
+
+/// `integrations` as a thread with [`thread_config`]`(web)` runs them: web search follows the
+/// switch, and web off also turns apps off.
+pub(in crate::agent) fn with_web_access(
+    mut integrations: Vec<IntegrationRecord>,
+    web: bool,
+) -> Vec<IntegrationRecord> {
+    for record in &mut integrations {
+        let state = match record.integration {
+            Integration::WebSearch if web => IntegrationState::Enabled,
+            Integration::WebSearch | Integration::Apps if !web => IntegrationState::Disabled,
+            _ => continue,
+        };
+        *record = IntegrationRecord::new(record.integration, state);
+    }
+    integrations
 }
 
 /// The runtime workspace roots a thread advertises: the repository, the capture, the context's
@@ -538,25 +568,25 @@ fn existing_directory(path: &Path, label: &str) -> Result<Option<PathBuf>, Workb
     }
 }
 
-fn filesystem_entries(
+fn filesystem_entries<'a>(
     capture: &Path,
     repository: &Path,
-    workspace: Option<&Path>,
+    writable: impl IntoIterator<Item = &'a Path>,
     scratch: &Path,
     global_skills_root: Option<&Path>,
 ) -> Vec<(String, &'static str)> {
     // The user authorizes account-wide reads. Only the context's workspace (the private
-    // specification copy, SPEC-016 REQ-105.2) and managed scratch are writable, including
-    // temporary files: Transport points the temporary-folder variables at scratch instead of
-    // granting global-temp writes.
+    // specification copy, SPEC-016 REQ-105.2), a project discussion's new-specification folder
+    // (SPEC-026 D2) and managed scratch are writable, including temporary files: Transport points
+    // the temporary-folder variables at scratch instead of granting global-temp writes.
     let mut entries = vec![
         (":root".to_owned(), "read"),
         (":minimal".into(), "read"),
         (capture.to_string_lossy().into_owned(), "read"),
         (repository.to_string_lossy().into_owned(), "read"),
     ];
-    if let Some(workspace) = workspace {
-        entries.push((workspace.to_string_lossy().into_owned(), "write"));
+    for folder in writable {
+        entries.push((folder.to_string_lossy().into_owned(), "write"));
     }
     entries.push((scratch.to_string_lossy().into_owned(), "write"));
     if let Some(root) = global_skills_root {
@@ -776,6 +806,7 @@ mod tests {
                 &base.join("capture"),
                 &base.join("repository"),
                 workspace,
+                None,
                 &base.join("scratch"),
                 &configuration(Path::new("/fixture"), true),
                 &catalog(vec![base.join("denied")]),
@@ -817,6 +848,7 @@ mod tests {
                 &base.join("capture"),
                 &base.join("repository"),
                 Some(Path::new("/private/tmp/workspace")),
+                None,
                 &base.join("scratch"),
                 &configuration(Path::new("/fixture"), true),
                 &catalog(Vec::new()),
@@ -835,6 +867,7 @@ mod tests {
             &base.join("capture"),
             &base.join("repository"),
             Some(&base.join("workspace")),
+            None,
             &base.join("scratch"),
             &configuration(Path::new("/fixture"), true),
             &catalog(vec![denied.clone()]),
@@ -865,6 +898,7 @@ mod tests {
                 &base.join("capture"),
                 &base.join("repository"),
                 Some(&base.join("workspace")),
+                None,
                 &base.join("scratch"),
                 &configuration(Path::new("/fixture"), true),
                 &catalog(vec![base.join("workspace")]),
@@ -1207,6 +1241,9 @@ mod tests {
         assert_eq!(result.unwrap(), matrix(&policy, HostOs::Windows));
     }
 
+    /// The process-level overrides keep the user's Codex capabilities; web search and, with web
+    /// off, apps are set per thread instead (SPEC-026 D6, probe 4), so a provider process serves
+    /// either setting.
     #[test]
     fn base_overrides_preserve_codex_capability_configuration() {
         let overrides = base_overrides();
@@ -1216,6 +1253,47 @@ mod tests {
                 || key.starts_with("mcp_servers.")
                 || key.starts_with("features.")
         }));
+        assert_eq!(thread_config(true), json!({"web_search": "live"}));
+        assert_eq!(
+            thread_config(false),
+            json!({"web_search": "disabled", "features": {"apps": false}})
+        );
+    }
+
+    /// SPEC-026 D6: the run's integration record follows the web switch: web search on or off,
+    /// and apps off with web off; other integrations stay as Codex reported them.
+    #[test]
+    fn the_integration_record_follows_the_web_switch() {
+        let reported = integration_record(&json!({
+            "features": {"plugins": true, "apps": true}, "web_search": "disabled",
+            "mcp_servers": {}}));
+        let state = |records: &[IntegrationRecord], integration| {
+            records
+                .iter()
+                .find(|record| record.integration == integration)
+                .unwrap()
+                .state
+        };
+        let on = with_web_access(reported.clone(), true);
+        assert_eq!(
+            state(&on, Integration::WebSearch),
+            IntegrationState::Enabled
+        );
+        assert_eq!(state(&on, Integration::Apps), IntegrationState::Enabled);
+        let off = with_web_access(reported, false);
+        assert_eq!(
+            state(&off, Integration::WebSearch),
+            IntegrationState::Disabled
+        );
+        assert_eq!(state(&off, Integration::Apps), IntegrationState::Disabled);
+        assert_eq!(state(&off, Integration::Plugins), IntegrationState::Enabled);
+        assert_eq!(
+            off.iter()
+                .find(|record| record.integration == Integration::Apps)
+                .unwrap()
+                .enforcement,
+            Enforcement::ProviderEnforced
+        );
     }
 
     #[test]
@@ -1235,6 +1313,7 @@ mod tests {
             Vec::new(),
             &base.join("capture"),
             &base.join("repository"),
+            None,
             None,
             &base.join("scratch"),
             &configuration,
@@ -1421,6 +1500,7 @@ mod tests {
             &base.join("capture"),
             &repository,
             Some(&workspace),
+            None,
             &base.join("scratch"),
             &configuration,
             &policy,

@@ -59,7 +59,7 @@ export async function run(app) {
   const ANSWER = ["The answer to read", ...Array.from({ length: 40 }, (_, line) => `Paragraph ${String(line + 1)} of a long answer.`)].join("\n\n");
   // The usage popover reads the account limits; the fake answers them, so nothing is left running.
   const soon = Math.floor(Date.now() / 1000);
-  await installFakeProvider(app, JSON.stringify({ answer: ANSWER, proposal: null }), {
+  await installFakeProvider(app, ANSWER, {
     usage: { footprint: 1_000, window: 272_000, fiveHourPercent: 1, fiveHourResetsAt: soon + 3600, weeklyPercent: 1, weeklyResetsAt: soon + 86_400 },
   });
 

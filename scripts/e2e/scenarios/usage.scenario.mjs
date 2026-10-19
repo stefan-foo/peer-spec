@@ -46,7 +46,7 @@ export async function run(app) {
   const specification = catalog.projects[0]?.specifications[0];
   if (specification === undefined) throw new StepFailure("No fixture specification");
   const soon = Math.floor(Date.now() / 1000);
-  await installFakeProvider(app, JSON.stringify({ answer: "Answer with usage", proposal: null }), {
+  await installFakeProvider(app, "Answer with usage", {
     usage: {
       footprint: 65_000,
       window: 272_000,

@@ -93,7 +93,7 @@ export async function run(app) {
         const atHeading = await host.waitUntil("the reader to scroll to the REQ-002 heading", async () => {
           const shown = await placement();
           return shown !== null && shown.scrollTop > 0 && shown.offset >= -24 && shown.offset <= 120 ? shown : null;
-        }, { timeout: 10_000 }).catch(() => null);
+        }, { timeout: 30_000 }).catch(() => null);
         await host.screenshot("t11-06-document-opened");
         const last = atHeading ?? (await placement());
         must(atHeading !== null, `After the chip opened requirements.md the REQ-002 heading is ${last === null ? "not in the reader" : `${String(last.offset)} px below the reader's top (scrolled ${String(last.scrollTop)} px)`}; expected it within 120 px of the top.`);

@@ -1092,9 +1092,11 @@ fn a_replica_without_a_checkout_never_takes_a_git_root_above_its_folder() {
     let project_folder = {
         let reads = app.core.reads().unwrap();
         let path: String = reads
-            .query_row("SELECT path FROM projects WHERE id=?1", [&project_id], |row| {
-                row.get(0)
-            })
+            .query_row(
+                "SELECT path FROM projects WHERE id=?1",
+                [&project_id],
+                |row| row.get(0),
+            )
             .unwrap();
         crate::platform::canonicalize(std::path::Path::new(&path)).unwrap()
     };

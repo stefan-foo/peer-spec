@@ -1,38 +1,60 @@
-//! One Claude Code turn: checks, continuity, the process, its stream and Stop (SPEC-010 E13).
+//! One Claude Code turn: checks, continuity, the context's process, its stream and Stop (SPEC-010
+//! E13, SPEC-026 D10).
 //!
 //! 1. Refuses what this increment does not run (`$` skills, reconciliation) and a Claude Code
 //!    that is off, missing, too old or signed out, before anything starts; validates the model
 //!    and level against the program's discovered models (`model_cache`, SPEC-021 D7).
 //! 2. Loads the context's continuity: a bound context resumes its Claude Code session, whose
 //!    boundary must match; a new one gets a session identity chosen here. The continuity fence
-//!    is set before the process starts, as for Codex.
-//! 3. Chooses the turn's grant from its workspace and the user's commands setting, starts one
-//!    process per turn in the working directory (`invocation`), sends one user message with the
-//!    turn prompt and the rendered context, and reads its lines (`stream`) until `result`.
-//! 4. At `system/init`: verifies the report, binds a new session, records the posted messages it
-//!    now holds and the run's containment record.
-//! 5. A stop sends Claude Code's interrupt control request, waits a short grace for its `result`,
-//!    then the process tree ends; the run settles as Stopped.
+//!    is set before the message is written, as for Codex.
+//! 3. Chooses the turn's grant from its writable folder (the workspace, or a project
+//!    discussion's `new-specification` folder) and the user's commands setting, with the
+//!    context's stable scratch and turn context folder (`turn_folder`). Takes the context's
+//!    process (`live`): it is reused when it was started with the same launch identity and runs
+//!    the context's session; otherwise it restarts with `--resume` (or a new session). A changed
+//!    model is switched with `set_model`. Then one user message with the turn prompt, the
+//!    rendered context and a fresh `uuid` is written, and the lines (`stream`) are read until
+//!    the `result` that names that `uuid`; the process stays for the next turn.
+//! 4. At every turn's `system/init`: verifies the report, binds a new session and records the
+//!    run's containment record. When the message also `started` (`command_lifecycle`), the
+//!    posted messages it carried are recorded as held, which clears the fence; a `queued` alone
+//!    does not, and a process that ends before `started` leaves the fence set.
+//! 5. A stop sends Claude Code's interrupt control request and waits a short grace for its
+//!    `result`; the run settles as Stopped and the process stays. Without a `result` in time the
+//!    process tree ends.
 //! 6. Steer now (SPEC-016 DD-13a): a session that reports message lifecycle events
 //!    (`msg_lifecycle_v1`) registers its live turn; each claimed steering request is written to
 //!    the open stdin as a user message with the request id as its `uuid` and `priority: "next"`,
 //!    so the model takes it at its next tool boundary without an interrupt. Its `started`
 //!    lifecycle event (or its `uuid` in `result.user_message_uuids`) is the delivery evidence;
-//!    `cancelled`, `discarded` or `refused` returns it to the list. When the final answer starts,
-//!    each message not started yet is cancelled (`cancel_async_message`), and at `result` the turn
-//!    waits a short grace for the outcomes. A cancel not confirmed, or a start after `result`,
+//!    `cancelled`, `discarded` or `refused` returns it to the list. When the model ends its turn
+//!    (the final answer is written), each message not started yet is cancelled
+//!    (`cancel_async_message`), and at `result` the turn waits a short grace for the outcomes.
+//!    A cancel not confirmed, or a start after `result`,
 //!    leaves the request `Sending`, which the terminal save makes `Uncertain`: never re-sent. Such
 //!    a message may still be in the session's history, so the context is fenced as after any
 //!    uncertain delivery (`continuity::pending`): it is not resumed; a new context starts fresh.
 //!    A failure to record an outcome is logged and leaves the request to the terminal save.
 //!
-//! The terminal output goes through the neutral [`FinalOutput`] path. Clarifying questions arrive
-//! as prose in the answer (E8 end-and-resume is a later increment); answer commands on the run's
-//! channel are ignored, because no question form reaches a Claude Code turn.
+//! 7. Questions (SPEC-026 D5, probe 3): before a new process's first user message the turn
+//!    registers a PreToolUse hook for `AskUserQuestion` (`initialize` control request, once per
+//!    process; a refusal continues without questions and notes it in the run's details). Claude
+//!    Code then asks through a `hook_callback` control request, which becomes the run's question
+//!    request in the shared question form; the turn stays open (`WaitingForAnswers`) until the
+//!    admitted answer returns as the hook's `allow` with the answers keyed by question text. The
+//!    answer is delivered when Claude Code reports that tool's result. Stop while a question is
+//!    open denies it, then interrupts. Every other control request Claude Code sends is denied.
+//!
+//! The terminal output, the `result` line's Markdown (SPEC-026 D1), goes through the neutral
+//! [`FinalOutput`] path.
 use super::executable;
-use super::invocation::{CONTRACT_VERSION, Grant, Invocation, Session};
+use super::invocation::{
+    ASK_USER_QUESTION, CONTRACT_VERSION, Grant, Invocation, Session, turn_tools,
+};
+use super::live::{LaunchIdentity, LiveProcess};
 use super::model_cache::Freshness;
 use super::stream::{Expected, Line, MessageProgress, Stream};
+use super::turn_folder;
 use crate::agent::policy::{
     ContainmentPolicy, ContainmentProperty, Enforcement, Integration, IntegrationRecord,
     IntegrationState, PropertyRecord, RunContainment, ToolClass,
@@ -40,9 +62,15 @@ use crate::agent::policy::{
 use crate::agent::providers::process::ProviderProcess;
 use crate::agent::runner::{Command, persist};
 use crate::agent::{
-    AgentConfiguration, AgentRun, AgentRunStatus, AgentSteeringStatus, Capability, ModelRef,
-    ProviderKind, capture::Capture, choice, continuity, instructions, output::FinalOutput,
-    persistence, steering, stop::StopCheckpoint, unavailable,
+    AgentAnswer, AgentAnswerDelivery, AgentConfiguration, AgentQuestion, AgentQuestionOption,
+    AgentQuestionRequest, AgentRun, AgentRunStatus, AgentSteeringStatus, Capability, ModelRef,
+    ProviderKind,
+    capture::{Capture, TurnPaths},
+    choice, continuity, instructions,
+    output::FinalOutput,
+    persistence, questions, steering,
+    stop::StopCheckpoint,
+    unavailable,
 };
 use crate::{Cancellation, CoreState, WorkbenchError};
 use serde_json::{Value, json};
@@ -59,6 +87,14 @@ const SNAPSHOT_INTERVAL: Duration = Duration::from_secs(1);
 const STEERING_RECHECK: Duration = Duration::from_secs(1);
 /// How long a finished turn waits for the outcome of cancelling messages that did not start.
 const CANCEL_GRACE: Duration = Duration::from_secs(5);
+/// The id of the control request that registers the question hook.
+const HOOK_REQUEST_ID: &str = "peer-spec-hooks";
+/// The callback id Claude Code names when the question tool is called.
+const ASK_HOOK: &str = "ask_hook";
+/// The run-details notice, and the denial reason, when Claude Code refuses the question hook.
+const HOOK_REFUSED_NOTICE: &str = "Claude Code did not accept Peer Spec's question hook, so the agent could not ask questions in this turn.";
+/// How long Claude Code waits for an answer before its hook times out (probe 3: one hour).
+const ASK_HOOK_TIMEOUT_SECONDS: u64 = 3600;
 
 /// Runs one admitted Claude Code turn of `run` to its completed output.
 pub(in crate::agent) fn turn(
@@ -96,11 +132,7 @@ pub(in crate::agent) fn turn(
     stop.check()?;
     let configuration = &choice::with_offered_effort(configuration.clone(), &models.models())?;
     let reported_models = models.reported_ids(&configuration.model.model_id);
-    let grant = Grant::for_turn(
-        capture.workspace.as_deref(),
-        settings.claude_commands,
-        [&capture.repository.root, &capture.directory],
-    );
+    let web = settings.claude_web;
     let policy = {
         let reads = state
             .reads()
@@ -125,80 +157,160 @@ pub(in crate::agent) fn turn(
     capture.write_turn_context(
         &continuation,
         continuation.thread_id.is_some(),
+        web,
         &policy.denied_reads,
     )?;
+    let folder = turn_folder::prepare(state.directory(), &run.context_id, &capture.directory)?;
+    let grant = Grant::for_turn(
+        capture
+            .workspace
+            .as_deref()
+            .or(capture.new_specification.as_deref()),
+        &folder.scratch,
+        settings.claude_commands,
+        [&capture.repository.root, &folder.context],
+    );
     let session = match continuation.thread_id {
         Some(id) => Session::Resume(id),
         None => Session::New(uuid::Uuid::new_v4().to_string()),
     };
-    let schema = capture.output_schema()?;
-    let message = user_message(capture, grant, &schema)?;
+    let message_id = uuid::Uuid::new_v4().to_string();
+    let paths = TurnPaths {
+        scratch: &folder.scratch,
+        turn_context: &folder.turn_context,
+    };
+    let message = user_message(capture, grant, paths, &message_id)?;
+    let model = &configuration.model.model_id;
     let invocation = Invocation {
         executable: &executable,
-        model: &configuration.model.model_id,
+        model,
         effort: &configuration.reasoning_effort,
         session: &session,
         repository: &capture.repository.root,
-        capture: &capture.directory,
+        context: &folder.context,
+        scratch: &folder.scratch,
+        new_specification: capture.new_specification.as_deref(),
         instructions: continuity::DEVELOPER_INSTRUCTIONS,
-        schema: &schema,
         policy: &policy,
         grant,
+        web,
     };
-    stop.check()?;
+    let launch = LaunchIdentity {
+        program: state.claude_processes().program(&executable)?,
+        working_directory: capture.working_directory().to_owned(),
+        arguments: invocation.launch_arguments(),
+    };
+    let mut lease = state.claude_processes().checkout(&run.context_id)?;
+    // A process started with anything else, or running another session, restarts: with
+    // `--resume` for the context's session, or with a new one.
+    if let Some(mut live) = lease.live.take() {
+        if live.launch == launch && session == Session::Resume(live.session_id.clone()) {
+            lease.live = Some(live);
+        } else {
+            live.process.terminate();
+        }
+    }
+    if let Err(stopped) = stop.check() {
+        // Nothing was written: an idle process stays for the next turn.
+        lease.keep();
+        return Err(stopped);
+    }
     {
         let guard = state
             .writer()
             .map_err(|_| unavailable("Workbench storage is unavailable."))?;
         continuity::pending(&guard.store.connection, run)?;
     }
-    // Until Claude Code reports the session start, nothing was submitted for certain: a failure
-    // to start or to accept the message clears the fence (C-09), like a rejected thread opening.
-    let started = ProviderProcess::<Value>::spawn(
-        invocation.command(),
-        capture.working_directory(),
-        &capture.scratch,
-        "Claude Code",
-    )
-    .and_then(|mut process| {
-        process.send(&message, stop.cancellation())?;
-        Ok(process)
-    });
-    let process = match started {
-        Ok(process) => process,
-        Err(error) => {
-            let guard = state
-                .writer()
-                .map_err(|_| unavailable("Workbench storage is unavailable."))?;
-            continuity::clear_pending(&guard.store.connection, run)?;
-            return Err(error);
+    // Until Claude Code reports that the message started, nothing was submitted for certain: a
+    // failure to start or to accept the message clears the fence (C-09), like a rejected thread
+    // opening. The question hook is registered once per process (probe 3); a changed model is
+    // switched in place and confirmed by the turn's `system/init` (probe 6).
+    let mut model_request = None;
+    let delivered = (|| {
+        if lease.live.is_none() {
+            let mut process = ProviderProcess::<Value>::spawn(
+                invocation.command(),
+                capture.working_directory(),
+                &folder.scratch,
+                "Claude Code",
+            )?;
+            process.send(&hook_registration(), stop.cancellation())?;
+            lease.live = Some(LiveProcess {
+                process,
+                launch,
+                session_id: session.id().to_owned(),
+                model: model.clone(),
+                hook_registered: true,
+            });
         }
-    };
+        let live = lease.live.as_mut().expect("the process was started");
+        if &live.model != model {
+            let request_id = format!("peer-spec-model-{}", uuid::Uuid::new_v4());
+            live.process.send(
+                &json!({"type": "control_request", "request_id": request_id,
+                    "request": {"subtype": "set_model", "model": model}}),
+                stop.cancellation(),
+            )?;
+            live.model = model.clone();
+            model_request = Some(request_id);
+        }
+        live.process.send(&message, stop.cancellation())
+    })();
+    if let Err(error) = delivered {
+        let guard = state
+            .writer()
+            .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+        continuity::clear_pending(&guard.store.connection, run)?;
+        return Err(error);
+    }
     run.status = AgentRunStatus::Running;
-    let work_steps = crate::agent::work_steps::begin(state, &run.run_id)?;
+    let mut work_steps = crate::agent::work_steps::begin(state, &run.run_id)?;
+    let live = lease.live.as_mut().expect("the process was started");
+    if !live.hook_registered {
+        work_steps.notice(state, &run.run_id, HOOK_REFUSED_NOTICE)?;
+    }
     persist(state, run)?;
-    let mut live = Live {
-        process,
+    let mut turn = Live {
+        live,
         stream: Stream::default(),
         work_steps,
         session,
+        message_id,
+        model_request,
         requested,
         policy: &policy,
         grant,
+        tools: turn_tools(grant, web),
+        web,
         reported_models: &reported_models,
-        creation: capture.uses_creation()?,
         last_persisted: Instant::now(),
         dirty: false,
         interrupt: None,
         steering: Steering::default(),
+        initialized: false,
+        own_started: false,
+        acknowledged: false,
+        ended_on_result: false,
+        question: None,
+        answered: None,
     };
-    let result = live.drive(state, run, configuration, capture, stop, commands);
-    if result.is_err() && run.provisional_text != live.stream.preview() {
+    let result = turn.drive(state, run, configuration, capture, stop, commands);
+    if result.is_err() && run.provisional_text != turn.stream.preview() {
         // The terminal snapshot keeps the latest provisional text.
-        live.stream.preview().clone_into(&mut run.provisional_text);
+        turn.stream.preview().clone_into(&mut run.provisional_text);
     }
-    live.process.terminate();
-    live.work_steps.flush(state, &run.run_id)?;
+    // The process serves the context's next turn only when this one ended on its `result`, its
+    // message was acknowledged (otherwise the fence stays set and the session is not resumed)
+    // and no steered message runs after it.
+    let reusable = turn.ended_on_result
+        && turn.acknowledged
+        && !turn.steering.started_after_result
+        && turn.steering.sent.is_empty();
+    turn.work_steps.flush(state, &run.run_id)?;
+    if reusable {
+        lease.keep();
+    }
+    drop(lease);
     result
 }
 
@@ -219,17 +331,19 @@ fn boundary(capture: &Capture, policy: &ContainmentPolicy) -> Value {
 }
 
 /// The one user message of a turn: the turn prompt, then each application or untrusted context
-/// entry in its own marked section (Codex receives the same entries as structured context). The
-/// turn context states the editing means of `grant`. The prompt, the entries and `schema` are
-/// recorded as the turn's effective input (SPEC-020 REQ-132.3).
+/// entry in its own marked section (Codex receives the same entries as structured context), changed
+/// stable instructions included (SPEC-026 D4, probe 1). The turn context states the editing means
+/// of `grant`. The prompt and the entries are recorded as the turn's effective input (SPEC-020
+/// REQ-132.3); no output schema is sent (SPEC-026 D1).
 fn user_message(
     capture: &Capture,
     grant: Grant<'_>,
-    schema: &Value,
+    paths: TurnPaths<'_>,
+    message_id: &str,
 ) -> Result<Value, WorkbenchError> {
     let prompt = capture.turn_prompt()?;
-    let context = capture.additional_context(grant.editing_means())?;
-    instructions::record_effective_input(capture, &prompt, &context, schema)?;
+    let context = capture.additional_context(grant.editing_means(), Some(paths))?;
+    instructions::record_effective_input(capture, &prompt, &context, None)?;
     let mut text = prompt;
     if let Value::Object(entries) = context {
         for (name, entry) in entries {
@@ -240,6 +354,7 @@ fn user_message(
     }
     Ok(json!({
         "type": "user",
+        "uuid": message_id,
         "message": {"role": "user", "content": [{"type": "text", "text": text}]},
         "parent_tool_use_id": null,
         "session_id": "",
@@ -295,36 +410,180 @@ pub(in crate::agent) fn matrix(
     rows
 }
 
-/// The integrations of a verified session start: none is available.
-fn integrations() -> Vec<IntegrationRecord> {
-    [
-        Integration::McpServers,
-        Integration::Plugins,
-        Integration::WebSearch,
+/// The integrations of a verified session start: no MCP server or plugin; web search (and
+/// fetch) exactly when the turn named the web tools.
+fn integrations(web: bool) -> Vec<IntegrationRecord> {
+    let web = if web {
+        IntegrationState::Enabled
+    } else {
+        IntegrationState::Disabled
+    };
+    vec![
+        IntegrationRecord::new(Integration::McpServers, IntegrationState::Disabled),
+        IntegrationRecord::new(Integration::Plugins, IntegrationState::Disabled),
+        IntegrationRecord::new(Integration::WebSearch, web),
     ]
-    .into_iter()
-    .map(|integration| IntegrationRecord::new(integration, IntegrationState::Disabled))
-    .collect()
 }
 
-/// A started turn's process and what its stream has shown so far.
+/// The control request that registers the PreToolUse hook for the question tool, sent before
+/// the user message (probe 3).
+fn hook_registration() -> Value {
+    json!({"type": "control_request", "request_id": HOOK_REQUEST_ID, "request": {
+        "subtype": "initialize",
+        "hooks": {"PreToolUse": [{"matcher": ASK_USER_QUESTION,
+            "hookCallbackIds": [ASK_HOOK], "timeout": ASK_HOOK_TIMEOUT_SECONDS}]}}})
+}
+
+/// A question Claude Code asked through the hook and the person has not answered yet.
+#[derive(Debug)]
+struct OpenQuestion {
+    /// The hook callback's control request id, also the question record's request id.
+    request_id: String,
+    tool_use_id: String,
+    /// The tool input as Claude Code sent it; the answer returns it with `answers` added.
+    input: Value,
+    /// The question texts in order; the answers are keyed by them.
+    texts: Vec<String>,
+}
+
+/// The question record's id of the question at `index`.
+fn question_id(index: usize) -> String {
+    format!("question-{index}")
+}
+
+/// The question form's request for the question tool's `input` (probe 3: `questions` with
+/// `question`, `header`, `options` of `label` and `description`, `multiSelect`). Every question
+/// also takes a written answer, as Claude Code's own form does. A shape the form cannot show is
+/// refused with the reason, which Claude Code receives as the hook's denial; the bounds are
+/// checked when the request is recorded.
+fn question_request(
+    request_id: &str,
+    input: &Value,
+) -> Result<(AgentQuestionRequest, Vec<String>), String> {
+    let malformed =
+        || "Peer Spec could not show this question: its shape is not supported.".to_owned();
+    let asked = input["questions"]
+        .as_array()
+        .filter(|asked| !asked.is_empty())
+        .ok_or_else(malformed)?;
+    let mut questions = Vec::new();
+    let mut texts = Vec::new();
+    for (index, asked) in asked.iter().enumerate() {
+        let text = asked["question"].as_str().ok_or_else(malformed)?;
+        let options = match &asked["options"] {
+            Value::Null => Vec::new(),
+            Value::Array(options) => options
+                .iter()
+                .map(|option| {
+                    Ok(AgentQuestionOption {
+                        label: option["label"].as_str().ok_or_else(malformed)?.to_owned(),
+                        description: option["description"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_owned(),
+                    })
+                })
+                .collect::<Result<_, String>>()?,
+            _ => return Err(malformed()),
+        };
+        questions.push(AgentQuestion {
+            id: question_id(index),
+            header: asked["header"].as_str().unwrap_or_default().to_owned(),
+            question: text.to_owned(),
+            options,
+            is_secret: false,
+            is_other: true,
+        });
+        texts.push(text.to_owned());
+    }
+    Ok((
+        AgentQuestionRequest {
+            request_id: request_id.to_owned(),
+            questions,
+            is_blocking: true,
+            is_async_message: false,
+        },
+        texts,
+    ))
+}
+
+/// The hook's answer to `open` with the admitted `answers`: `allow`, with the tool input as sent
+/// plus `answers` keyed by question text (several chosen labels joined with ", ", a written
+/// answer as given; probe 3).
+fn answer_response(open: &OpenQuestion, answers: &[AgentAnswer]) -> Value {
+    let mut answered = serde_json::Map::new();
+    for (index, text) in open.texts.iter().enumerate() {
+        if let Some(answer) = answers
+            .iter()
+            .find(|answer| answer.question_id == question_id(index))
+        {
+            answered.insert(text.clone(), json!(answer.answers.join(", ")));
+        }
+    }
+    let mut input = open.input.clone();
+    input["answers"] = Value::Object(answered);
+    json!({"type": "control_response", "response": {"subtype": "success",
+        "request_id": open.request_id, "response": {"hookSpecificOutput": {
+            "hookEventName": "PreToolUse", "permissionDecision": "allow",
+            "permissionDecisionReason": "Peer Spec answered", "updatedInput": input}}}})
+}
+
+/// The denial of the control request `request_id` (`request` as sent) with `reason`: a hook
+/// callback's `deny`, a permission request's `deny`, else an error response.
+fn denial(request_id: &str, request: &Value, reason: &str) -> Value {
+    let response = match request["subtype"].as_str() {
+        Some("hook_callback") => json!({"hookSpecificOutput": {"hookEventName": "PreToolUse",
+            "permissionDecision": "deny", "permissionDecisionReason": reason}}),
+        Some("can_use_tool") => json!({"behavior": "deny", "message": reason}),
+        _ => {
+            return json!({"type": "control_response", "response": {"subtype": "error",
+                "request_id": request_id, "error": reason}});
+        }
+    };
+    json!({"type": "control_response", "response": {"subtype": "success",
+        "request_id": request_id, "response": response}})
+}
+
+/// A started turn on its context's process and what its stream has shown so far.
 struct Live<'a> {
-    process: ProviderProcess<Value>,
+    /// The context's process; it may have served earlier turns and may serve later ones.
+    live: &'a mut LiveProcess,
     stream: Stream,
     work_steps: crate::agent::work_steps::TurnWorkSteps,
     session: Session,
+    /// The `uuid` of the turn's user message: its `command_lifecycle` events and the `result`
+    /// that names it belong to this turn (probe 6).
+    message_id: String,
+    /// The `set_model` control request sent before the message, until it is answered.
+    model_request: Option<String>,
     requested: Value,
     policy: &'a ContainmentPolicy,
     grant: Grant<'a>,
+    /// The tools the turn named, which `system/init` must report (`invocation::turn_tools`).
+    tools: Vec<&'static str>,
+    /// Whether the turn named the web tools.
+    web: bool,
     /// What `system/init` may report as the chosen model (`stream::Expected::models`).
     reported_models: &'a [&'a str],
-    creation: bool,
     last_persisted: Instant,
     /// The preview changed since the last persisted snapshot.
     dirty: bool,
     /// When the interrupt was sent, with the stop that caused it.
     interrupt: Option<(Instant, WorkbenchError)>,
     steering: Steering,
+    /// This turn's `system/init` was verified (it repeats every turn of a process).
+    initialized: bool,
+    /// The turn's message reported `started`, or the `result` named it: the delivery evidence.
+    own_started: bool,
+    /// The context records the message as delivered and the fence is clear.
+    acknowledged: bool,
+    /// The turn ended on its `result`, so the process can serve the next turn.
+    ended_on_result: bool,
+    /// The question waiting for the person's answer; Claude Code asks one at a time.
+    question: Option<OpenQuestion>,
+    /// The answered question's record id and tool use, until Claude Code reports that tool's
+    /// result (the delivery evidence).
+    answered: Option<(String, String)>,
 }
 
 /// The messages steered into the running turn that are not decided yet (SPEC-016 DD-13a). The
@@ -341,7 +600,7 @@ struct Steering {
     sent: Vec<String>,
     /// Cancel control requests awaiting their response, by control request id → request id.
     cancels: Vec<(String, String)>,
-    /// The final answer started: nothing more is sent, and what did not start is cancelled.
+    /// The final answer is written: nothing more is sent, and what did not start is cancelled.
     closed: bool,
     /// The `result` arrived: a message starting now runs after the turn and is not delivered.
     ended: bool,
@@ -360,13 +619,15 @@ impl Live<'_> {
         commands: &mpsc::Receiver<Command>,
     ) -> Result<FinalOutput, WorkbenchError> {
         let started = Instant::now();
-        let mut initialized = false;
         loop {
             self.work_steps.flush_due(state, &run.run_id)?;
-            // Answer commands are dropped: no question form reaches a Claude Code turn.
             while let Ok(command) = commands.try_recv() {
-                if matches!(command, Command::Steering) {
-                    self.steering.wanted = true;
+                match command {
+                    Command::Steering => self.steering.wanted = true,
+                    Command::Answers {
+                        request_id,
+                        admission_id,
+                    } => self.answer(state, run, &request_id, &admission_id)?,
                 }
             }
             if let Some((sent, _)) = &self.interrupt {
@@ -374,9 +635,10 @@ impl Live<'_> {
                     return Err(self.stopped());
                 }
             } else if let Err(error) = stop.check() {
+                self.deny_open_question();
                 self.interrupt(error);
             }
-            if !initialized && started.elapsed() >= INIT_TIMEOUT && self.interrupt.is_none() {
+            if !self.initialized && started.elapsed() >= INIT_TIMEOUT && self.interrupt.is_none() {
                 return Err(unavailable(&format!(
                     "Claude Code did not start its session within {} seconds.",
                     INIT_TIMEOUT.as_secs()
@@ -385,6 +647,7 @@ impl Live<'_> {
             self.flush(state, run)?;
             self.deliver(state, run)?;
             let line = match self
+                .live
                 .process
                 .receiver
                 .recv_timeout(Duration::from_millis(100))
@@ -409,15 +672,18 @@ impl Live<'_> {
                 session_id: self.session.id(),
                 models: self.reported_models,
                 minimum_version: executable::MINIMUM_VERSION,
-                tools: self.grant.tools(),
+                tools: &self.tools,
             };
             match self.stream.line(&line, &expected)? {
                 Line::Init(init) => {
-                    if initialized {
+                    if self.initialized {
                         return Err(unavailable("Claude Code started its session twice."));
                     }
-                    initialized = true;
-                    self.started(state, run, capture, &init.capabilities)?;
+                    self.initialized = true;
+                    self.started(state, run, &init.capabilities)?;
+                    if self.own_started {
+                        self.acknowledge(state, run, capture)?;
+                    }
                     run.effective_model = Some(ModelRef {
                         provider: ProviderKind::ClaudeCode,
                         model_id: init.model,
@@ -429,11 +695,12 @@ impl Live<'_> {
                     self.dirty = true;
                 }
                 Line::WorkSteps(steps) => {
-                    if !initialized {
+                    if !self.initialized {
                         return Err(unavailable(
                             "Claude Code reported work before its session was verified.",
                         ));
                     }
+                    self.answer_delivered(state, run, &steps)?;
                     self.work_steps.record(state, &run.run_id, steps)?;
                 }
                 // Limits come only from the user's own runs (REQ-068.4, SPEC-012 D6).
@@ -444,14 +711,28 @@ impl Live<'_> {
                     crate::agent::limits::publish(state, ProviderKind::ClaudeCode);
                 }
                 Line::Finished(finished) => {
+                    let names_message = finished.user_message_uuids.contains(&self.message_id);
                     if self.interrupt.is_some() {
+                        // The interrupted turn's `result`: the process stays for the next turn.
+                        // A message that started is in the session's history.
+                        if self.initialized && (self.own_started || names_message) {
+                            self.own_started = true;
+                            self.acknowledge(state, run, capture)?;
+                        }
+                        self.ended_on_result = true;
                         return Err(self.stopped());
                     }
-                    if !initialized || finished.session_id != self.session.id() {
+                    if !self.initialized
+                        || finished.session_id != self.session.id()
+                        || !names_message
+                    {
                         return Err(unavailable(
                             "Claude Code's result does not belong to this turn's session.",
                         ));
                     }
+                    self.own_started = true;
+                    self.acknowledge(state, run, capture)?;
+                    self.ended_on_result = true;
                     // Also an error result reports what the session holds now.
                     self.record_usage(state, run, configuration)?;
                     self.settle_steering(state, run, &finished.user_message_uuids)?;
@@ -473,29 +754,258 @@ impl Live<'_> {
                             ),
                         }));
                     };
-                    return FinalOutput::parse(&output, self.creation);
+                    return FinalOutput::parse(&output, false);
+                }
+                Line::Compacted => {
+                    let guard = state
+                        .writer()
+                        .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+                    continuity::compacted(&guard.store.connection, run)?;
                 }
                 Line::Answering => self.close_steering(),
+                Line::Message { uuid, progress } if uuid == self.message_id => match progress {
+                    MessageProgress::Started => {
+                        self.own_started = true;
+                        if self.initialized {
+                            self.acknowledge(state, run, capture)?;
+                        }
+                    }
+                    // `cancelled` after `started` is an interrupted message, still in history.
+                    MessageProgress::Dropped if self.own_started => {}
+                    MessageProgress::Dropped => {
+                        return Err(unavailable(
+                            "Claude Code did not take the turn's message. No answer was published.",
+                        ));
+                    }
+                },
                 Line::Message { uuid, progress } => {
                     self.message_progress(state, run, &uuid, progress);
                 }
                 Line::ControlResponse {
                     request_id,
+                    error: Some(reason),
+                    ..
+                } if self.model_request.as_ref() == Some(&request_id) => {
+                    return Err(unavailable(&format!(
+                        "Claude Code did not switch to the chosen model: {reason}"
+                    )));
+                }
+                Line::ControlResponse {
+                    request_id,
+                    error: Some(_),
+                    ..
+                } if request_id == HOOK_REQUEST_ID => {
+                    self.live.hook_registered = false;
+                    self.work_steps
+                        .notice(state, &run.run_id, HOOK_REFUSED_NOTICE)?;
+                }
+                Line::ControlResponse {
+                    request_id,
                     cancelled,
+                    ..
                 } => self.cancel_response(state, run, &request_id, cancelled),
+                Line::ControlRequest {
+                    request_id,
+                    request,
+                } => self.control_request(state, run, &request_id, &request)?,
                 Line::Other => {}
             }
         }
     }
 
-    /// Records a verified session start: binds a new session, records which posted messages the
-    /// session now holds (clearing the fence), the run's containment record, and whether the
-    /// session takes steered messages (its live turn, else the reason Steer now is disabled).
+    /// A control request from Claude Code: the question hook's callback for `AskUserQuestion`
+    /// becomes the run's open question; anything else, or a question while one is open or the
+    /// turn is stopping, is denied.
+    fn control_request(
+        &mut self,
+        state: &Arc<CoreState>,
+        run: &mut AgentRun,
+        request_id: &str,
+        request: &Value,
+    ) -> Result<(), WorkbenchError> {
+        if !self.live.hook_registered
+            && request["subtype"] == "hook_callback"
+            && request["callback_id"] == ASK_HOOK
+        {
+            return self.deny(request_id, request, HOOK_REFUSED_NOTICE);
+        }
+        let asks = request["subtype"] == "hook_callback"
+            && request["callback_id"] == ASK_HOOK
+            && request["input"]["tool_name"] == ASK_USER_QUESTION;
+        if !asks || !self.initialized || self.question.is_some() || self.interrupt.is_some() {
+            return self.deny(
+                request_id,
+                request,
+                "Peer Spec does not allow this request in a discussion turn.",
+            );
+        }
+        let input = &request["input"]["tool_input"];
+        let (question, texts) = match question_request(request_id, input) {
+            Ok(asked) => asked,
+            Err(reason) => return self.deny(request_id, request, &reason),
+        };
+        self.preview_into(run);
+        run.question_request = Some(question);
+        run.status = AgentRunStatus::WaitingForAnswers;
+        let recorded = {
+            let guard = state
+                .writer()
+                .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+            let transaction = guard.store.connection.unchecked_transaction()?;
+            match questions::record(&transaction, run) {
+                Ok(()) => {
+                    persistence::save(&transaction, run)?;
+                    transaction.commit()?;
+                    persistence::publish_run(&guard, &run.run_id)?;
+                    Ok(())
+                }
+                Err(error) => Err(error),
+            }
+        };
+        if let Err(error) = recorded {
+            run.question_request = None;
+            run.status = AgentRunStatus::Running;
+            return match error {
+                // Bounds the form cannot show go back to Claude Code as the reason.
+                WorkbenchError::InvalidInput(reason) | WorkbenchError::Limit(reason) => {
+                    self.deny(request_id, request, &reason)
+                }
+                error => Err(error),
+            };
+        }
+        self.question = Some(OpenQuestion {
+            request_id: request_id.to_owned(),
+            tool_use_id: request["input"]["tool_use_id"]
+                .as_str()
+                .or_else(|| request["tool_use_id"].as_str())
+                .unwrap_or_default()
+                .to_owned(),
+            input: input.clone(),
+            texts,
+        });
+        Ok(())
+    }
+
+    /// Sends the denial of a control request. A request that cannot be answered leaves Claude
+    /// Code waiting, so a failed send ends the turn.
+    fn deny(
+        &mut self,
+        request_id: &str,
+        request: &Value,
+        reason: &str,
+    ) -> Result<(), WorkbenchError> {
+        self.live
+            .process
+            .send(&denial(request_id, request, reason), &Cancellation::new())
+    }
+
+    /// Answers the open question with the admitted answers of `admission_id` (the command can
+    /// outlive a failed admission commit; only the durable receipt permits delivery), then
+    /// resolves it and lets the turn continue.
+    fn answer(
+        &mut self,
+        state: &Arc<CoreState>,
+        run: &mut AgentRun,
+        request_id: &str,
+        admission_id: &str,
+    ) -> Result<(), WorkbenchError> {
+        if self
+            .question
+            .as_ref()
+            .is_none_or(|open| open.request_id != request_id)
+        {
+            return Ok(());
+        }
+        let answers = {
+            let guard = state
+                .writer()
+                .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+            let Some(answers) = questions::admitted_answers(
+                &guard.store.connection,
+                &run.run_id,
+                request_id,
+                admission_id,
+            )?
+            else {
+                return Ok(());
+            };
+            questions::validate_answers(&guard.store.connection, run, request_id, &answers)?;
+            answers
+        };
+        let open = self.question.take().expect("the open question was checked");
+        self.live
+            .process
+            .send(&answer_response(&open, &answers), &Cancellation::new())?;
+        self.answered = Some((open.request_id, open.tool_use_id));
+        self.preview_into(run);
+        run.question_request = None;
+        run.status = AgentRunStatus::Running;
+        let guard = state
+            .writer()
+            .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+        let transaction = guard.store.connection.unchecked_transaction()?;
+        questions::resolve(&transaction, &run.run_id, request_id)?;
+        persistence::save(&transaction, run)?;
+        transaction.commit()?;
+        persistence::publish_run(&guard, &run.run_id)
+    }
+
+    /// Records the answer as delivered when Claude Code reports the question tool's result.
+    fn answer_delivered(
+        &mut self,
+        state: &Arc<CoreState>,
+        run: &AgentRun,
+        steps: &[crate::agent::work_steps::StepUpdate],
+    ) -> Result<(), WorkbenchError> {
+        let Some((request_id, tool_use_id)) = &self.answered else {
+            return Ok(());
+        };
+        if !steps
+            .iter()
+            .any(|step| step.ended && &step.id == tool_use_id)
+        {
+            return Ok(());
+        }
+        let guard = state
+            .writer()
+            .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+        questions::mark_answer_delivery(
+            &guard.store.connection,
+            &run.run_id,
+            request_id,
+            AgentAnswerDelivery::Delivered,
+        )?;
+        persistence::publish_run(&guard, &run.run_id)?;
+        self.answered = None;
+        Ok(())
+    }
+
+    /// Denies the open question when the turn stops. The interrupt follows; a failed send leaves
+    /// the teardown to end the tree, and the terminal save resolves the question's record.
+    fn deny_open_question(&mut self) {
+        if let Some(open) = self.question.take() {
+            let request = json!({"subtype": "hook_callback"});
+            let _ = self.live.process.send(
+                &denial(&open.request_id, &request, "The person stopped the turn."),
+                &Cancellation::new(),
+            );
+        }
+    }
+
+    /// Copies the current preview into `run` before a snapshot is saved outside [`Self::flush`].
+    fn preview_into(&mut self, run: &mut AgentRun) {
+        self.stream.preview().clone_into(&mut run.provisional_text);
+        self.dirty = false;
+    }
+
+    /// Records a verified session start (every turn's `system/init`): binds a new session, the
+    /// run's containment record, and whether the session takes steered messages (its live turn,
+    /// else the reason Steer now is disabled). The fence stays until the message started
+    /// ([`Self::acknowledge`]).
     fn started(
         &mut self,
         state: &Arc<CoreState>,
         run: &AgentRun,
-        capture: &Capture,
         capabilities: &[String],
     ) -> Result<(), WorkbenchError> {
         let guard = state
@@ -507,7 +1017,6 @@ impl Live<'_> {
             continuity::pending(connection, run)?;
         }
         let transaction = connection.unchecked_transaction()?;
-        continuity::acknowledged(&transaction, run, capture)?;
         persistence::record_containment(
             &transaction,
             &run.run_id,
@@ -515,7 +1024,7 @@ impl Live<'_> {
                 ProviderKind::ClaudeCode,
                 self.policy,
                 matrix(self.policy, self.grant),
-                integrations(),
+                integrations(self.web),
             ),
         )?;
         let listed = steering::record_session(
@@ -533,6 +1042,27 @@ impl Live<'_> {
             ProviderKind::ClaudeCode.steer_turn(capabilities) == Capability::Available;
         // A resumed session continues from here on, like a bound new one.
         self.session = Session::Resume(self.session.id().to_owned());
+        Ok(())
+    }
+
+    /// Records, once, that the session holds the turn's message and the posted messages it
+    /// carried, which clears the fence: called when the message `started` (or the `result` named
+    /// it) and the turn's `system/init` was verified, in either order (probe 6). A `queued` alone
+    /// never gets here, and a process that ends before `started` leaves the fence set.
+    fn acknowledge(
+        &mut self,
+        state: &Arc<CoreState>,
+        run: &AgentRun,
+        capture: &Capture,
+    ) -> Result<(), WorkbenchError> {
+        if self.acknowledged {
+            return Ok(());
+        }
+        let guard = state
+            .writer()
+            .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+        continuity::acknowledged(&guard.store.connection, run, capture)?;
+        self.acknowledged = true;
         Ok(())
     }
 
@@ -619,7 +1149,7 @@ impl Live<'_> {
                 "parent_tool_use_id": null,
                 "session_id": "",
             });
-            match self.process.send(&message, &Cancellation::new()) {
+            match self.live.process.send(&message, &Cancellation::new()) {
                 Ok(()) => self.steering.sent.push(id),
                 Err(error) => {
                     let detail = format!(
@@ -631,8 +1161,8 @@ impl Live<'_> {
         }
     }
 
-    /// The final answer started: no more messages are sent, and each sent message that did not
-    /// start is cancelled. A cancel that cannot be sent is decided at the terminal save.
+    /// The final answer is written: no more messages are sent, and each sent message that did
+    /// not start is cancelled. A cancel that cannot be sent is decided at the terminal save.
     fn close_steering(&mut self) {
         self.steering.closed = true;
         for id in &self.steering.sent {
@@ -642,7 +1172,12 @@ impl Live<'_> {
             let request_id = format!("cancel-{id}");
             let request = json!({"type": "control_request", "request_id": request_id,
                 "request": {"subtype": "cancel_async_message", "message_uuid": id}});
-            if self.process.send(&request, &Cancellation::new()).is_ok() {
+            if self
+                .live
+                .process
+                .send(&request, &Cancellation::new())
+                .is_ok()
+            {
                 self.steering.cancels.push((request_id, id.clone()));
             }
         }
@@ -729,7 +1264,7 @@ impl Live<'_> {
             let Some(left) = deadline.checked_duration_since(Instant::now()) else {
                 break;
             };
-            let line = match self.process.receiver.recv_timeout(left) {
+            let line = match self.live.process.receiver.recv_timeout(left) {
                 Ok(Ok(line)) => line,
                 Ok(Err(_)) | Err(_) => break,
             };
@@ -752,6 +1287,7 @@ impl Live<'_> {
                 Line::ControlResponse {
                     request_id,
                     cancelled,
+                    ..
                 } => self.cancel_response(state, run, &request_id, cancelled),
                 _ => {}
             }
@@ -806,7 +1342,7 @@ impl Live<'_> {
         let request = json!({"type": "control_request", "request_id": format!("stop-{}", uuid::Uuid::new_v4()),
             "request": {"subtype": "interrupt"}});
         // The stop already happened, so the send gets its whole input deadline.
-        let _ = self.process.send(&request, &Cancellation::new());
+        let _ = self.live.process.send(&request, &Cancellation::new());
         self.interrupt = Some((Instant::now(), stop));
     }
 

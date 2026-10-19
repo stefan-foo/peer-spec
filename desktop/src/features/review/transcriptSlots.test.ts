@@ -20,6 +20,7 @@ const message = (id: string, ordinal: number, html: string, human = false): Mess
   addressed: null,
   agent_request: null,
   replies_to: null,
+  suggested_replies: [],
   recorded_at: "2026-10-13T10:00:00Z",
 });
 

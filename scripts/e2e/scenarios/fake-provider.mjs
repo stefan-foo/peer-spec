@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { copyFileSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { targetDirectory } from "../app.mjs";
 import { StepFailure } from "../window.mjs";
 
 /** Calls a host command in the window, as the interface does. */
@@ -15,20 +16,48 @@ export const invoke = (window, command, args = {}) => window.evaluate(
   })`,
 );
 
-/** Starts one Ask of the fake Codex in the specification through the core, as the composer would. */
-export async function ask(window, specificationId, body) {
+/** The choice of the fake Claude Code's first model, for `ask`. */
+export const CLAUDE_CHOICE = { model: { provider: "claude", model_id: "claude-opus-5-5" }, reasoning_effort: "high", integrations: null };
+
+/**
+ * Starts one Ask in the specification through the core, as the composer would: of the fake Codex,
+ * or of the provider `choice` names.
+ */
+export async function ask(window, specificationId, body, choice = { model: { provider: "codex", model_id: "fixture" }, reasoning_effort: "high", integrations: null }) {
   let draft = await invoke(window, "start_chat_draft", { owner: { Specification: { specification_id: specificationId } }, draft_id: randomUUID() });
   draft = await invoke(window, "save_draft", { draft_id: draft.id, expected_revision: draft.revision, title: body, body });
   await invoke(window, "save_composer_preferences", { draft_id: draft.id, preferences: { ...draft.composer_preferences, to: { kind: "own_agent" } } });
   const id = randomUUID();
   return invoke(window, "submit_and_act", { request: { draft_id: draft.id, draft_revision: draft.revision,
     submission_id: id, content_digest: id, to: { kind: "own_agent" }, answer_only: true,
-    choice: { model: { provider: "codex", model_id: "fixture" }, reasoning_effort: "high", integrations: null },
-    refinement_id: null } });
+    choice, refinement_id: null } });
+}
+
+const STREAM_THREAD = { threadId: "${/params/threadId}", turnId: "fixture-turn" };
+
+/** A turn's streamed reasoning summary and answer chunks, sent before the turn is held (see `installFakeProvider`). */
+function streamSteps({ reasoning = [], answerChunks = [] }) {
+  return [
+    ...(reasoning.length === 0 ? [] : [
+      { emit: { method: "item/started", params: { ...STREAM_THREAD, item: { id: "fixture-reasoning", type: "reasoning", summary: [], content: [] } } } },
+      ...reasoning.map((delta) => ({ emit: { method: "item/reasoning/summaryTextDelta", params: { ...STREAM_THREAD, itemId: "fixture-reasoning", summaryIndex: 0, delta } } })),
+    ]),
+    ...(answerChunks.length === 0 ? [] : [
+      { emit: { method: "item/started", params: { ...STREAM_THREAD, item: { id: "fixture-answer", type: "agentMessage", phase: "final_answer", text: "" } } } },
+      ...answerChunks.map((delta) => ({ emit: { method: "item/agentMessage/delta", params: { ...STREAM_THREAD, itemId: "fixture-answer", delta } } })),
+    ]),
+  ];
+}
+
+/** What follows the hold of a streaming turn: the reasoning summary completes. */
+function streamEndSteps({ reasoning = [] }) {
+  return reasoning.length === 0 ? [] : [
+    { emit: { method: "item/completed", params: { ...STREAM_THREAD, item: { id: "fixture-reasoning", type: "reasoning", summary: [reasoning.join("")], content: [] } } } },
+  ];
 }
 
 /** Mirrors the core tests' scripted provider, including a simulated probe (not containment proof). */
-function providerScript(finalText, { models, workSteps = false, releaseFile = null, usage = null, workspaceSteps = [] }) {
+function providerScript(finalText, { models, workSteps = false, releaseFile = null, usage = null, workspaceSteps = [], threadSteps = [], stream = null }) {
   // A started thread gets an id of its own (a request id and the turn's workspace), as Codex gives
   // each thread one: the core keeps one provider thread per agent context. A resumed thread is the one asked for.
   const boundary = (threadId) => ({
@@ -76,8 +105,8 @@ function providerScript(finalText, { models, workSteps = false, releaseFile = nu
       // Steer now: the fake takes every steered message into its turn (it answers once the turn's
       // own steps ran, so a held turn shows the message as sending until it is released).
       { method: "turn/steer", steps: [{ respond: { turnId: "fixture-turn" } }] },
-      { method: "thread/start", steps: [{ respond: boundary("fixture-thread ${/id} ${/params/cwd}") }] },
-      { method: "thread/resume", steps: [{ respond: boundary("${/params/threadId}") }] },
+      { method: "thread/start", steps: [...threadSteps, { respond: boundary("fixture-thread ${/id} ${/params/cwd}") }] },
+      { method: "thread/resume", steps: [...threadSteps, { respond: boundary("${/params/threadId}") }] },
       { method: "turn/start", steps: [
         { respond: { turn: { id: "fixture-turn" } } },
         ...(usage === null ? [] : [{ emit: { method: "thread/tokenUsage/updated", params: { threadId: "${/params/threadId}", turnId: "fixture-turn",
@@ -86,7 +115,9 @@ function providerScript(finalText, { models, workSteps = false, releaseFile = nu
             modelContextWindow: usage.window } } } }]),
         ...(workSteps ? [{ emit: { method: "item/started", params: {threadId: "${/params/threadId}", turnId: "fixture-turn",
           item: {id: "fixture-command", type: "commandExecution", command: "fixture reported command"}}}}] : []),
+        ...(stream === null ? [] : streamSteps(stream)),
         ...(releaseFile === null ? [] : [{wait_file: releaseFile}]),
+        ...(stream === null ? [] : streamEndSteps(stream)),
         // Changes to the turn's workspace: the provider's working directory, so paths are relative.
         ...workspaceSteps,
         ...(workSteps ? [{sleep_ms: 1200}, { emit: { method: "item/completed", params: {threadId: "${/params/threadId}", turnId: "fixture-turn",
@@ -104,23 +135,29 @@ const FIXTURE_MODELS = [{ id: "fixture", displayName: "Fixture", efforts: ["high
 
 /**
  * Copies the fake into the run directory with a script whose turns all answer `finalText` (the
- * provider's final JSON), and saves it as the app's Codex with its first model. `models` lists
+ * provider's final message, plain Markdown), and saves it as the app's Codex with its first model. `models` lists
  * what `model/list` reports: `{ id, displayName, efforts, defaultEffort }` each. `workSteps` adds a
  * reported command to each turn and `releaseFile` holds each turn until that file exists. `usage`
  * (`{ footprint, window, fiveHourPercent, fiveHourResetsAt, weeklyPercent, weeklyResetsAt }`, resets
  * in Unix seconds) makes each turn report its token usage and answers the account limits read.
  * `workspaceSteps` are fake-codex steps (`{"write": {"path", "contents"}}`, `{"delete": path}`,
  * `{"rename": {"from", "to"}}`) each turn runs before its answer; the provider's working directory is
- * the turn's workspace, so relative paths change the agent's copy of the specification. `fileName`
+ * the turn's workspace, so relative paths change the agent's copy of the specification. `stream`
+ * (`{ reasoning, answerChunks }`, lists of text) makes each turn send its reasoning summary deltas and
+ * the first chunks of its answer before `releaseFile` holds it; `answerChunks` are chunks of the
+ * provider's final text, which the turn then completes. `fileName`
  * (default `provider`) names the copied executable and its script, so a scenario can install a second,
  * differently scripted provider that no running process of the first one can be mistaken for.
+ * `threadSteps` are fake-codex steps run on `thread/start` and `thread/resume` before they respond; a
+ * project discussion uses them to write into its new-specification folder, the third runtime workspace
+ * root, as `${/params/runtimeWorkspaceRoots/2}/<root>/<folder>/<relative path>`.
  */
-export async function installFakeProvider(app, finalText, { models = FIXTURE_MODELS, workSteps = false, releaseFile = null, usage = null, workspaceSteps = [], fileName = "provider" } = {}) {
-  const fake = process.env.PEER_SPEC_E2E_FAKE_CODEX ?? join(process.env.LOCALAPPDATA, "peerspec-target", "debug", "fake-codex.exe");
+export async function installFakeProvider(app, finalText, { models = FIXTURE_MODELS, workSteps = false, releaseFile = null, usage = null, workspaceSteps = [], threadSteps = [], fileName = "provider", stream = null } = {}) {
+  const fake = process.env.PEER_SPEC_E2E_FAKE_CODEX ?? join(targetDirectory(), "debug", "fake-codex.exe");
   if (!existsSync(fake)) throw new Error("Build the repository's fake-codex binary first or set PEER_SPEC_E2E_FAKE_CODEX; this scenario never uses a real provider.");
   const executable = join(app.runDirectory, `${fileName}.exe`);
   copyFileSync(fake, executable);
-  writeFileSync(join(app.runDirectory, `${fileName}.json`), JSON.stringify(providerScript(finalText, { models, workSteps, releaseFile, usage, workspaceSteps })));
+  writeFileSync(join(app.runDirectory, `${fileName}.json`), JSON.stringify(providerScript(finalText, { models, workSteps, releaseFile, usage, workspaceSteps, threadSteps, stream })));
   await invoke(app.window, "save_provider_program", { provider: "codex", program: { enabled: true, executable_path: executable } });
   for (const name of ["mcp_servers_enabled", "plugins_enabled", "skills_enabled"]) {
     await invoke(app.window, "save_session_switch", { switch: name, enabled: false });
@@ -135,7 +172,7 @@ export async function installFakeProvider(app, finalText, { models = FIXTURE_MOD
  * turn) and saves it as the app's Claude Code, `enabled` or off. Returns the executable's path.
  */
 export async function installFakeClaude(app, script, { enabled = true } = {}) {
-  const fake = join(process.env.LOCALAPPDATA, "peerspec-target", "debug", "fake-claude.exe");
+  const fake = join(targetDirectory(), "debug", "fake-claude.exe");
   if (!existsSync(fake)) throw new StepFailure("Build the repository's fake-claude binary first.");
   const executable = join(app.runDirectory, "claude.exe");
   copyFileSync(fake, executable);
