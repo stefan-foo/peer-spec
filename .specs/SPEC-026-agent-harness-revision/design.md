@@ -81,8 +81,9 @@ pub(crate) enum ReplyError { Empty }
   one) or `reply: …` (at most three), then `-->`. Blank lines inside are allowed. Anything else inside (unknown key,
   too many lines, overlong value, missing `-->`) removes the whole trailer from `<!-- peer-spec` to the end and sets
   `trailer_issue`. A `<!-- peer-spec` that is not at the end is left in the answer (it renders as nothing).
-- Empty answer after trailer removal → `ReplyError::Empty`, a typed run failure ("The agent's reply had no text"); the
-  private copy and `new-specification` keep their changes for the next turn (no proposal is derived, nothing reset).
+- Empty answer after trailer removal → `ReplyError::Empty`: the changes in the private copy or `new-specification` are
+  still derived into a change card ("The agent changed files but its reply had no text."), never auto-applied, no
+  answer is posted, and the run fails with the empty-reply error (see requirements, implementation notes).
 - Rationale (D1): the answer's first line when it is a plain sentence (not a heading, list item, quote, table row or
   fence; ends in `.`, `!` or `?`; at most `RATIONALE_LIMIT`), else the first paragraph's text with Markdown markers
   removed, cut at a word boundary to `RATIONALE_LIMIT` with "…".
