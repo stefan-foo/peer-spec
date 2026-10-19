@@ -191,6 +191,9 @@ export async function run(app) {
     await guest.click("#join-link-field");
     await guest.type(link);
     await guest.screenshot("01-guest-join-dialog");
+    // Join stays disabled until the dialog has read the saved display name; a click before is lost.
+    await guest.waitUntil("Join to be enabled", () =>
+      guest.evaluate(`document.querySelector("dialog.join-dialog form button[type=submit]")?.disabled === false`));
     await guest.click("dialog.join-dialog form button[type=submit]");
     await guest.waitForSelector(".join-code", { timeout: 30_000 });
     const guestCode = await guest.evaluate(`document.querySelector(".join-code").textContent`);

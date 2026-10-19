@@ -913,6 +913,13 @@ export type ComposerState = {
 	 *  before sending.
 	 */
 	unsandboxed_commands: boolean,
+	/**
+	 *  How the next turn to your agent changes the discussion's agent context: another model
+	 *  or another provider than its latest run used (SPEC-026 D14). `None` without a context,
+	 *  without a selection, for a Single worker submission (it runs in the worker's context) and
+	 *  when only the reasoning level differs.
+	 */
+	context_change: ContextChange | null,
 };
 
 /**  Additional captured authority, independent of edit approval and execution order. */
@@ -953,6 +960,24 @@ export type ContainmentStatusView = {
 	expected: RunContainmentView,
 	provider: ProviderState,
 };
+
+/**
+ *  How the composer's choice differs from what the discussion's agent context last used
+ *  (SPEC-026 D14): the interface warns before Send. Another reasoning level is no difference.
+ */
+export type ContextChange = 
+/**
+ *  Same provider, another model: the provider cache is not reused. `from` is the previous
+ *  model's display name, or its identifier when its provider's models are not discovered.
+ */
+({ Model: {
+	from: string,
+} }) & { Provider?: never } | 
+/**  Another provider: sending opens a new agent context. */
+({ Provider: {
+	from: ProviderKind,
+	to: ProviderKind,
+} }) & { Model?: never };
 
 /**
  *  One provider report of how full a context was after a request (SPEC-012 D3). Stored in the

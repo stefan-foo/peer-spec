@@ -105,6 +105,10 @@ async function checkSettingsPrompts(window) {
   });
 }
 
+const TRANSCRIPT_FRAME = `${PANEL_THREAD} iframe.content-surface-frame`;
+const INSTRUCTIONS_BUTTON = ".message-instructions-control";
+const DIALOG = "dialog.agent-input-dialog";
+
 async function checkInstructionsSent(window, specificationId) {
   await window.clickByName("Back", { role: "button" });
   await window.waitUntil("Settings to close", () => window.evaluate(`document.querySelector(${JSON.stringify(VIEW)}) === null`));
@@ -117,35 +121,49 @@ async function checkInstructionsSent(window, specificationId) {
     row.click(); return true;
   })()`);
   if (!opened) throw new StepFailure(`The discussion about ${specificationId} has no selectable row`);
-  const AREA = `${PANEL_THREAD} .agent-run-area`;
-  const BUTTON = `${AREA} .agent-run-line button[aria-label="Instructions sent"]`;
-  await window.waitForSelector(BUTTON, { timeout: 30_000 });
-  const expanded = await window.evaluate(`document.querySelector(${JSON.stringify(BUTTON)}).getAttribute("aria-expanded")`);
-  if (expanded !== "false") throw new StepFailure(`The Instructions sent button starts with aria-expanded ${JSON.stringify(expanded)}; expected "false".`);
+
+  // The agent's answer carries the renderer's Instructions sent control in its hover row; the
+  // control opens the sheet that names what the agent received.
+  const CONTROL = `article.is-agent ${INSTRUCTIONS_BUTTON}`;
+  await window.waitUntil("the Instructions sent control in the transcript", () =>
+    window.evaluateInFrame(TRANSCRIPT_FRAME, `document.querySelector(${JSON.stringify(CONTROL)}) !== null`),
+  { timeout: 30_000 });
+  const title = await window.evaluateInFrame(TRANSCRIPT_FRAME, `document.querySelector(${JSON.stringify(CONTROL)}).getAttribute("aria-label")`);
+  if (title !== "Instructions sent") throw new StepFailure(`The transcript's instructions control is named ${JSON.stringify(title)}.`);
+  if (await window.evaluate(`document.querySelector(${JSON.stringify(DIALOG)}) !== null`)) {
+    throw new StepFailure("The Instructions sent sheet is open before the control was used.");
+  }
   await atBothSizes(window, async (suffix) => {
     await window.screenshot(`08-run-input-closed${suffix}`);
-    await checkControls(window, PANEL_THREAD, `Run area closed${suffix}`);
+    await checkControls(window, PANEL_THREAD, `Transcript${suffix}`);
   });
 
-  await window.click(BUTTON);
-  await window.waitForSelector(`${AREA} [role=region][aria-label="Instructions sent"]`);
-  const parts = await window.evaluate(`[...document.querySelectorAll(${JSON.stringify(`${AREA} .agent-input-parts > details > summary`)})].map((entry) => entry.textContent.trim())`);
+  await window.evaluateInFrame(TRANSCRIPT_FRAME, `document.querySelector(${JSON.stringify(CONTROL)}).click()`);
+  await window.waitForSelector(`${DIALOG} [role=region][aria-label="Instructions sent"]`);
+  const SHEET_PARTS = `${DIALOG} .agent-input-parts`;
+  const parts = await window.evaluate(`[...document.querySelectorAll(${JSON.stringify(`${SHEET_PARTS} > details > summary`)})].map((entry) => entry.textContent.trim())`);
   console.log(`    parts: ${JSON.stringify(parts)}`);
-  if (!parts[0]?.startsWith("Instructions") || !parts[1]?.startsWith("Prompt")) throw new StepFailure(`The parts read ${JSON.stringify(parts)}.`);
+  // An ordinary turn replies in plain Markdown, so no output format was sent (SPEC-026 D1).
+  if (!parts[0]?.startsWith("Instructions") || !parts[1]?.startsWith("Prompt") || parts.some((part) => part.startsWith("Output format"))) {
+    throw new StepFailure(`The parts read ${JSON.stringify(parts)}.`);
+  }
   await atBothSizes(window, async (suffix) => {
     await window.screenshot(`09-run-input-open${suffix}`);
-    await checkControls(window, PANEL_THREAD, `Run area open${suffix}`);
+    await checkControls(window, DIALOG, `Instructions sent sheet${suffix}`);
   });
 
-  // An untrusted entry (the last, the discussion's own comments) is read only when opened.
-  const untrusted = parts.at(-1);
-  if (untrusted === undefined) throw new StepFailure("The turn's input has no context entry to open.");
-  await setPart(window, `${AREA} .agent-input-parts`, untrusted.split(/\s{2,}|(?<=[a-z])(?=\d)/)[0], true);
-  await window.waitUntil("the entry's text", () => window.evaluate(`!document.querySelector(${JSON.stringify(AREA)}).innerText.includes("Loading…")`), { timeout: 15_000 });
+  // A context entry (after the prompt) is read only when opened.
+  const entry = parts.slice(2).at(-1);
+  if (entry === undefined) throw new StepFailure("The turn's input has no context entry to open.");
+  await setPart(window, SHEET_PARTS, entry.split(/s{2,}|(?<=[a-z])(?=d)/)[0], true);
+  await window.waitUntil("the entry's text", () => window.evaluate(`!document.querySelector(${JSON.stringify(DIALOG)}).innerText.includes("Loading…")`), { timeout: 15_000 });
   await atBothSizes(window, async (suffix) => {
     await window.screenshot(`10-run-input-entry-open${suffix}`);
-    await checkControls(window, PANEL_THREAD, `Run area entry open${suffix}`);
+    await checkControls(window, DIALOG, `Sheet with an entry open${suffix}`);
   });
+
+  await window.press("Escape");
+  await window.waitUntil("the sheet to close", () => window.evaluate(`document.querySelector(${JSON.stringify(DIALOG)}) === null`));
 }
 
 export async function run(app) {
