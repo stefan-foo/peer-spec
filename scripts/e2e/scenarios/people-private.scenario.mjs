@@ -34,11 +34,11 @@ export async function run(app) {
     await part("T7 'Visible to', an Only me discussion shows its lock in the header and the row (host)", async () => {
       await host.click(".discussion-start-field");
       await host.waitForSelector(`${PANEL_THREAD} .composer textarea:focus`);
-      const choice = await host.evaluate(`(() => {
+      // The core offers the choice once the specification's sharing state reached the window.
+      const choice = await host.waitUntil("a new discussion of a shared specification to offer 'Visible to'", () => host.evaluate(`(() => {
         const select = document.querySelector(${JSON.stringify(`${PANEL_THREAD} select[aria-label="Chat visibility"]`)});
         return select === null ? null : { value: select.value, options: [...select.options].map((option) => option.textContent) };
-      })()`);
-      must(choice !== null, "A new discussion of a shared specification offers no 'Visible to' choice.");
+      })()`));
       must(choice.value === "Everyone" && choice.options.join("|") === "Everyone|Only me", `'Visible to' reads ${JSON.stringify(choice)}.`);
       await host.screenshot("t7-01-visible-to");
       await choose(host, PANEL_THREAD, "Chat visibility", "OnlyMe");
