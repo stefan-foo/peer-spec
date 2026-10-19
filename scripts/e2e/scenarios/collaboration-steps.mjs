@@ -83,14 +83,14 @@ export async function inviteLink(window, previous = null) {
 export async function choose(window, scope, label, value) {
   // Who a message goes to is the composer's To chip (chat or own_agent), not a native select.
   if (label === "Send to") return setRecipient(window, scope, value);
-  const done = await window.evaluate(`(() => {
+  // A composer offers some pop-ups (Chat visibility) only once the core's state reached the window.
+  await window.waitUntil(`the pop-up named ${JSON.stringify(label)} in ${scope}`, () =>
+    window.evaluate(`document.querySelector(${JSON.stringify(`${scope} select[aria-label=${JSON.stringify(label)}]`)}) !== null`));
+  await window.evaluate(`(() => {
     const select = document.querySelector(${JSON.stringify(`${scope} select[aria-label=${JSON.stringify(label)}]`)});
-    if (select === null) return false;
     select.value = ${JSON.stringify(value)};
     select.dispatchEvent(new Event("change", { bubbles: true }));
-    return true;
   })()`);
-  if (!done) throw new StepFailure(`No pop-up named ${JSON.stringify(label)} in ${scope}.`);
 }
 
 /** The title bar's sharing group as the user sees it: the avatars (tooltips) and the button labels. */
