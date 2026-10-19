@@ -80,7 +80,7 @@ export async function run(app) {
     throw new StepFailure(`The failed work line reads ${JSON.stringify(shape)}.`);
   }
   const composerArea = await window.evaluate(`(() => ({
-    model: document.querySelector('${PANEL_THREAD} .agent-run-model, ${PANEL_THREAD} .agent-run-status') !== null,
+    model: document.querySelector('${PANEL_THREAD} .agent-run-status') !== null,
     placeholder: document.querySelector('${PANEL_THREAD} .agent-run-provisional') !== null,
     failure: document.querySelector('${PANEL_THREAD} .agent-run-area [role=alert], ${PANEL_THREAD} .agent-work-line') !== null,
   }))()`);

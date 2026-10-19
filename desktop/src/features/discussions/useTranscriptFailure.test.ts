@@ -40,7 +40,6 @@ function Probe({
 }) {
   const working = {
     runId: "r1",
-    status,
     contextRefused,
     work: workLineModel(status, null, 0, "", "The provider stopped"),
   };

@@ -190,6 +190,16 @@
   flex: 1 1 auto;
   min-width: 0;
 }
+/* The Edit history icon of a running request shows on hover and keyboard focus only. */
+.agent-status-working-row[data-history] > .ps-button[data-variant="borderless"] {
+  opacity: 0;
+}
+
+.agent-status-working-row[data-history]:hover > .ps-button[data-variant="borderless"],
+.agent-status-working-row[data-history]:focus-within > .ps-button[data-variant="borderless"] {
+  opacity: 1;
+}
+
 .agent-status-popover footer {
   display: flex;
   flex-direction: column;

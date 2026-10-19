@@ -23,17 +23,7 @@
   margin-top: var(--space-2);
 }
 
-/* Home's start composer is one card: its text area has no box of its own inside it. */
-.composer[data-presentation="start"] .composer-field {
-  background: transparent;
-  border: 0;
-  border-radius: 0;
-}
-
-.composer[data-presentation="start"] .composer-field:focus-within {
-  outline: none;
-}
-
+/* Home's start composer is one card (see `.composer-box`); its text sits closer to the card's edge. */
 .composer[data-presentation="start"] .composer-input,
 .composer[data-presentation="start"] .composer-highlight-text {
   padding: var(--space-1) var(--space-2);
@@ -41,6 +31,55 @@
 
 .home-start-composer .composer[data-presentation="start"]:focus-within {
   border-color: var(--color-focus-ring);
+}
+
+/*
+ * The composer box: the field and the control row in one frame of radius 10, which takes the
+ * field's focus ring (a focused control in the row has its own); the field has no frame of its own.
+ */
+.composer-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-bottom: var(--space-2-5);
+  background: var(--color-content);
+  border: 1px solid color-mix(in srgb, var(--color-separator) 75%, transparent);
+  border-radius: var(--radius-popover);
+}
+
+.composer-box:has(.composer-field:focus-within) {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 0;
+}
+
+.composer-box .composer-field {
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-popover) var(--radius-popover) 0 0;
+}
+
+.composer-box .composer-field:focus-within {
+  outline: none;
+}
+
+.composer-box .composer-controls {
+  padding-inline: var(--space-2-5);
+}
+
+/* Home's start composer is itself the card, so its box draws nothing. */
+.composer[data-presentation="start"] .composer-box {
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+}
+
+.composer[data-presentation="start"] .composer-box:has(.composer-field:focus-within) {
+  outline: none;
+}
+
+.composer[data-presentation="start"] .composer-box .composer-controls {
+  padding-inline: 0;
 }
 
 /* The field: one native text area over a layer that tints the skill names. */
@@ -127,8 +166,8 @@
 
 /*
  * The control row: the project (Home) or the mode at the start, then the One session destination,
- * the model chip and Send at the end. Send and Stop are 28 px squares of radius 6 with the accent
- * fill; a disabled Send keeps its shape and fades its fill, so "cannot send yet" reads at a glance.
+ * the model chip and Send at the end. Send is a 24 px accent circle; a disabled Send keeps its
+ * shape and fades its fill, so "cannot send yet" reads at a glance.
  * In a narrow panel the end group (`.composer-controls-end`) wraps to a second line, aligned to the end.
  */
 .composer-controls {
@@ -141,10 +180,17 @@
 
 .composer-controls .ps-button[data-variant="prominent"][data-icon-only="true"] {
   flex: none;
-  width: var(--size-toolbar-item);
-  height: var(--size-toolbar-item);
+  width: 24px;
+  height: 24px;
   padding: 0;
-  border-radius: var(--radius-medium);
+  border-radius: 50%;
+}
+
+/* The play triangle sits optically centred in the round button. */
+.composer-controls .ps-button[data-variant="prominent"] .agent-play-glyph {
+  width: 8px;
+  height: 9px;
+  margin-left: 2px;
 }
 
 .composer-controls .ps-button[data-variant="prominent"][data-icon-only="true"]:disabled {

@@ -104,18 +104,6 @@ export function Composer({
   const newestReceipt = receiptJobOf(editing.activity, conversationId);
   // A request that changed nothing has nothing to report or retry.
   const receiptJob = newestReceipt?.state === "NoChanges" && !newestReceipt.can_retry ? null : newestReceipt;
-  const activityAction =
-    activityPresenter === null || receiptJob === null ? null : (
-      <Button
-        size="small"
-        variant="borderless"
-        onClick={() => {
-          activityPresenter.show(receiptJob.job_id);
-        }}
-      >
-        Show activity
-      </Button>
-    );
   const destination =
     snapshot.to.kind !== "own_agent"
       ? null
@@ -322,13 +310,7 @@ export function Composer({
           }}
         />
       )}
-      <AgentRunArea
-        session={session}
-        snapshot={snapshot}
-        run={run}
-        readFailure={runReadFailure}
-        activityAction={activityAction}
-      />
+      <AgentRunArea session={session} snapshot={snapshot} run={run} readFailure={runReadFailure} />
       {snapshot.refinementFailure !== null && (
         <InlineNotice
           title="Couldn’t refine the draft"
@@ -351,7 +333,7 @@ export function Composer({
                   activityPresenter.show();
                 }}
               >
-                Show activity
+                Show edit history
               </Button>
             </span>
           )}
@@ -410,40 +392,6 @@ export function Composer({
         onSendNow={followUps.sendNow}
         onRemove={followUps.remove}
       />
-      <SkillInput
-        editor={session}
-        projection={snapshot.projection}
-        disabled={!snapshot.loaded}
-        readOnly={busy}
-        label="Message"
-        placeholder={
-          placeholder ??
-          placeholderFor(snapshot, toName, advice.resume, {
-            steer: followUps.steerUnavailable === null && !snapshot.stopping ? steerShortcut : null,
-          })
-        }
-        catalog={(operationId) => discoverSkills(operationId, owner)}
-        focusRequest={focusRequest + returnedFocus}
-        onSend={send}
-        onSendAlternate={steer}
-        onRecall={() => {
-          // Up in the empty composer takes the newest follow-up back, as Claude Code does.
-          const newest = followUps.followUps.at(-1);
-          if (newest === undefined || busy || followUps.busy) return false;
-          editFollowUp(newest);
-          return true;
-        }}
-        onEscape={() => {
-          // Esc in the empty composer stops the discussion's own turn.
-          if (!running || hasText || snapshot.stopping) return false;
-          void session.stopRun();
-          return true;
-        }}
-        onFailure={setPasteFailure}
-        sources={sources}
-        catalogs={catalogs}
-        onChooseItem={chooseItem}
-      />
       {snapshot.toNotice !== null && (
         <p className="composer-to-notice" role="status">
           {`${recipientUnavailableText(snapshot.toNotice)} · switched to your agent`}
@@ -454,130 +402,167 @@ export function Composer({
           {contextChangeNotice(snapshot.state.context_change)}
         </InlineNotice>
       )}
-      <div className="composer-controls">
-        {leading}
-        {/* A new discussion of a shared specification chooses who can read it (REQ-116.1). */}
-        {snapshot.state?.offers_visibility_choice === true && (
-          <VisibilityChoice
-            value={snapshot.draft.visibility}
-            disabled={modeLocked}
-            onChange={(visibility) => {
-              void session.setVisibility(visibility);
-            }}
-          />
-        )}
-        {!starting && (
-          <ToChip
-            to={snapshot.to}
-            name={toName}
-            choices={choices}
-            tint={audience === "Shared" ? tint : null}
-            answerOnly={snapshot.answerOnly}
-            disabled={modeLocked}
-            onChoose={(to) => {
-              session.setTo(to);
-            }}
-            onAnswerOnly={(answerOnly) => {
-              session.setAnswerOnly(answerOnly);
-            }}
-          />
-        )}
-        {/* The controls at the end wrap below the others as one group when the panel is narrow. */}
-        <span className="composer-controls-end">
-          {refining && (
-            <>
-              <span className="composer-progress" role="status" aria-label="Refining prompt" />
+      {/* The field and its controls share one frame. */}
+      <div className="composer-box">
+        <SkillInput
+          editor={session}
+          projection={snapshot.projection}
+          disabled={!snapshot.loaded}
+          readOnly={busy}
+          label="Message"
+          placeholder={
+            placeholder ??
+            placeholderFor(snapshot, toName, advice.resume, {
+              steer: followUps.steerUnavailable === null && !snapshot.stopping ? steerShortcut : null,
+            })
+          }
+          catalog={(operationId) => discoverSkills(operationId, owner)}
+          focusRequest={focusRequest + returnedFocus}
+          onSend={send}
+          onSendAlternate={steer}
+          onRecall={() => {
+            // Up in the empty composer takes the newest follow-up back, as Claude Code does.
+            const newest = followUps.followUps.at(-1);
+            if (newest === undefined || busy || followUps.busy) return false;
+            editFollowUp(newest);
+            return true;
+          }}
+          onEscape={() => {
+            // Esc in the empty composer stops the discussion's own turn.
+            if (!running || hasText || snapshot.stopping) return false;
+            void session.stopRun();
+            return true;
+          }}
+          onFailure={setPasteFailure}
+          sources={sources}
+          catalogs={catalogs}
+          onChooseItem={chooseItem}
+        />
+        <div className="composer-controls">
+          {leading}
+          {/* A new discussion of a shared specification chooses who can read it (REQ-116.1). */}
+          {snapshot.state?.offers_visibility_choice === true && (
+            <VisibilityChoice
+              value={snapshot.draft.visibility}
+              disabled={modeLocked}
+              onChange={(visibility) => {
+                void session.setVisibility(visibility);
+              }}
+            />
+          )}
+          {!starting && (
+            <ToChip
+              to={snapshot.to}
+              name={toName}
+              choices={choices}
+              tint={audience === "Shared" ? tint : null}
+              answerOnly={snapshot.answerOnly}
+              disabled={modeLocked}
+              onChoose={(to) => {
+                session.setTo(to);
+              }}
+              onAnswerOnly={(answerOnly) => {
+                session.setAnswerOnly(answerOnly);
+              }}
+            />
+          )}
+          {/* The controls at the end wrap below the others as one group when the panel is narrow. */}
+          <span className="composer-controls-end">
+            {refining && (
+              <>
+                <span className="composer-progress" role="status" aria-label="Refining prompt" />
+                <IconButton
+                  size="small"
+                  variant="borderless"
+                  label="Cancel prompt refinement"
+                  title="Cancel prompt refinement and keep the draft"
+                  icon={<Icon name="close" size={12} />}
+                  onClick={() => {
+                    session.cancelRefinement();
+                  }}
+                />
+              </>
+            )}
+            {snapshot.refinement.kind === "done" && (
               <IconButton
                 size="small"
                 variant="borderless"
-                label="Cancel prompt refinement"
-                title="Cancel prompt refinement and keep the draft"
-                icon={<Icon name="close" size={12} />}
+                label="Undo refinement"
+                disabled={busy}
+                icon={<Icon name="reopen" size={12} />}
                 onClick={() => {
-                  session.cancelRefinement();
+                  session.undoRefinement();
                 }}
               />
-            </>
-          )}
-          {snapshot.refinement.kind === "done" && (
-            <IconButton
-              size="small"
-              variant="borderless"
-              label="Undo refinement"
-              disabled={busy}
-              icon={<Icon name="reopen" size={12} />}
-              onClick={() => {
-                session.undoRefinement();
-              }}
+            )}
+            {/* While the turn is running a message waits for it (Queue) or steers it now (Steer). */}
+            {destination !== null && (
+              <span className="composer-session-destination" role="status" title={destination}>
+                {destination}
+              </span>
+            )}
+            {conversationId !== null && showsAgentControls && (
+              <ContextMeter
+                conversationId={conversationId}
+                runIds={meterRuns}
+                fallbackProvider={selectedProvider}
+              />
+            )}
+            <ComposerOptions
+              session={session}
+              agentControls={showsAgentControls}
+              hasText={hasText}
+              busy={busy}
             />
-          )}
-          {/* While the turn is running a message waits for it (Queue) or steers it now (Steer). */}
-          {destination !== null && (
-            <span className="composer-session-destination" role="status" title={destination}>
-              {destination}
-            </span>
-          )}
-          {conversationId !== null && showsAgentControls && (
-            <ContextMeter
-              conversationId={conversationId}
-              runIds={meterRuns}
-              fallbackProvider={selectedProvider}
-            />
-          )}
-          <ComposerOptions
-            session={session}
-            agentControls={showsAgentControls}
-            hasText={hasText}
-            busy={busy}
-          />
-          {queues && (
-            <Button
-              size="small"
-              variant="borderless"
-              title={followUps.steerUnavailable ?? `Send into the running turn now (${steerShortcut})`}
-              disabled={!steerable}
-              onClick={steer}
-            >
-              Steer now
-            </Button>
-          )}
-          {/* While the turn is running Stop sits beside Send, which queues or steers a follow-up. */}
-          {running && (
-            <Button
-              size="small"
-              title="Stop the active agent turn (Esc)"
-              disabled={snapshot.stopping}
-              onClick={() => {
-                void session.stopRun();
-              }}
-            >
-              Stop
-            </Button>
-          )}
-          {advice.resume ? (
-            // Play (D4): your agent responds to what was written since its last turn.
-            <IconButton
-              variant="prominent"
-              size="small"
-              label="Continue conversation"
-              title={`${advice.help} (Enter)`}
-              icon={<span className="agent-play-glyph" />}
-              disabled={!advice.canSend}
-              onClick={send}
-            />
-          ) : (
-            // An icon-only Send; what it does for To, and queueing behind a turn, is in the tooltip.
-            <IconButton
-              variant="prominent"
-              size="small"
-              label="Send"
-              title={`${advice.help} (Enter); Shift+Enter adds a line`}
-              icon={<Icon name="send" size={12} />}
-              disabled={!advice.canSend}
-              onClick={send}
-            />
-          )}
-        </span>
+            {queues && (
+              <Button
+                size="small"
+                variant="borderless"
+                title={followUps.steerUnavailable ?? `Send into the running turn now (${steerShortcut})`}
+                disabled={!steerable}
+                onClick={steer}
+              >
+                Steer now
+              </Button>
+            )}
+            {/* While the turn is running Stop sits beside Send, which queues or steers a follow-up. */}
+            {running && (
+              <Button
+                size="small"
+                title="Stop the active agent turn (Esc)"
+                disabled={snapshot.stopping}
+                onClick={() => {
+                  void session.stopRun();
+                }}
+              >
+                Stop
+              </Button>
+            )}
+            {advice.resume ? (
+              // Play (D4): your agent responds to what was written since its last turn.
+              <IconButton
+                variant="prominent"
+                size="small"
+                label="Continue conversation"
+                title={`${advice.help} (Enter)`}
+                icon={<span className="agent-play-glyph" />}
+                disabled={!advice.canSend}
+                onClick={send}
+              />
+            ) : (
+              // An icon-only Send; what it does for To, and queueing behind a turn, is in the tooltip.
+              <IconButton
+                variant="prominent"
+                size="small"
+                label="Send"
+                title={`${advice.help} (Enter); Shift+Enter adds a line`}
+                icon={<Icon name="send" size={12} />}
+                disabled={!advice.canSend}
+                onClick={send}
+              />
+            )}
+          </span>
+        </div>
       </div>
       {worker !== undefined && <WorkerRunArea runId={worker.run.run_id} />}
     </div>

@@ -1,7 +1,7 @@
 import { useCallback, useMemo } from "react";
 
 import { runAppCommand } from "../../app/appCommands";
-import type { AgentRunStatus, ConversationSnapshot } from "../../generated/bindings";
+import type { ConversationSnapshot } from "../../generated/bindings";
 import { describeFailure } from "../../ipc/host";
 import type { RunFailureAction } from "../agent/runPresentation";
 import type { WorkLineModel } from "../agent/workLineModel";
@@ -22,7 +22,7 @@ import type { TranscriptMarkers } from "./transcriptMarkup";
 export function useTranscriptFailure(
   specificationId: string | null,
   conversationId: string | null,
-  working: { runId: string; status: AgentRunStatus; contextRefused: boolean; work: WorkLineModel } | null,
+  working: { runId: string; contextRefused: boolean; work: WorkLineModel } | null,
   snapshot: ConversationSnapshot | null,
   onFailure: (message: string) => void,
 ): { working: TranscriptMarkers["working"]; act: (runId: string, action: RunFailureAction) => void } {

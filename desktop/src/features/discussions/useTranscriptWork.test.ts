@@ -252,7 +252,6 @@ describe("transcript work and streamed activity", () => {
     const state = JSON.parse(view.container.textContent) as { working: unknown };
     expect(state.working).toMatchObject({
       runId: "r1",
-      status: "Failed",
       work: { active: false, failure: "The provider stopped", open: true, interim: null },
     });
     expect(view.container.textContent).not.toContain("I’ll read the workspace.");

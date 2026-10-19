@@ -2,7 +2,6 @@ import type {
   AgentAnswerDelivery,
   AgentQuestion,
   AgentQuestionRequest,
-  AgentRun,
   AgentRunStatus,
   ContainmentProperty,
   Enforcement,
@@ -96,13 +95,6 @@ export function statusLabel(status: AgentRunStatus): string {
     case "Applying":
       return "Applying changes";
   }
-}
-
-/** The model and reasoning effort the run uses: what the provider reported, else what was requested. */
-export function modelAndEffort(run: AgentRun): string {
-  const model = run.effective_model ?? run.requested_model;
-  const effort = run.effective_reasoning_effort ?? run.requested_reasoning_effort;
-  return `${model.model_id} · ${effort}`;
 }
 
 /** Where a question's answers went. */

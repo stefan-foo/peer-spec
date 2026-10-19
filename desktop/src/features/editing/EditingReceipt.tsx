@@ -3,7 +3,7 @@ import type { ReactElement } from "react";
 import { Button } from "../../components";
 import type { EditingJob } from "../../generated/bindings";
 import { useActivityPresenter } from "./ActivityPresenter";
-import { jobStateLabel, pauseAffects, pendingJobsOf } from "./editingModel";
+import { pauseAffects, pendingJobsOf } from "./editingModel";
 import { PendingRequests } from "./PendingRequests";
 import { EditingPausedNotice } from "./QueuePausedNotice";
 import type { EditingState } from "./useEditing";
@@ -13,10 +13,9 @@ import "./activity.css";
 /**
  * What a discussion's composer shows about its agent requests (`agent.md` §2.7, decision 5): its
  * waiting requests as pending items with Edit and Remove; the paused-queue indicator while the
- * pause affects this discussion (decision 3); and actionable states of its newest request with
- * **Retry** when the core allows it. Running and Applied are already represented in the transcript
- * and change cards. The composer's run controls own Show activity; a detached discussion has no
- * Activity popover. The status line is a polite status, so a change is announced.
+ * pause affects this discussion (decision 3); and **Retry** for its newest request when the core
+ * allows it. A request's state is not repeated here as text: the transcript, change cards and
+ * questions already show it. Edit history opens from Agent work in the toolbar.
  */
 export function EditingReceipt({
   editing,
@@ -36,9 +35,8 @@ export function EditingReceipt({
   if (activity === null || actions === null) return null;
   const pending = pendingJobsOf(activity, conversationId);
   const paused = pauseAffects(activity, conversationId);
-  const showStatus = job !== null && job.state !== "Running" && job.state !== "Applied";
   const retry = job !== null && job.can_retry && !paused;
-  if (pending.length === 0 && !showStatus && !retry && !paused) return null;
+  if (pending.length === 0 && !retry && !paused) return null;
 
   const edit = (queued: EditingJob): void => {
     void actions.remove(queued).then((took) => {
@@ -68,26 +66,19 @@ export function EditingReceipt({
         }}
         {...(onEditQueued === undefined ? {} : { onEdit: edit })}
       />
-      {job !== null && (showStatus || retry) && (
-        <div className="editing-receipt" role="group" aria-label="Request status">
-          {showStatus && (
-            <span className="editing-receipt-text" role="status">
-              {jobStateLabel(job.state)}
-            </span>
-          )}
-          {retry && (
-            <Button
-              size="small"
-              variant="borderless"
-              disabled={busy}
-              title="Run the request again with the same instruction"
-              onClick={() => {
-                void actions.retry(job);
-              }}
-            >
-              Retry
-            </Button>
-          )}
+      {retry && (
+        <div className="editing-receipt" role="group" aria-label="Request">
+          <Button
+            size="small"
+            variant="borderless"
+            disabled={busy}
+            title="Run the request again with the same instruction"
+            onClick={() => {
+              void actions.retry(job);
+            }}
+          >
+            Retry
+          </Button>
         </div>
       )}
     </div>

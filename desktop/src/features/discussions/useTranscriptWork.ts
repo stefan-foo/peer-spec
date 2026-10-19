@@ -141,7 +141,6 @@ export function useTranscriptWork(
       (error !== null || (admittedRunId !== null && (isActiveStatus(status) || status === "Completed")))
         ? {
             runId: followedRunId,
-            status,
             contextRefused: ownRun?.context_refused === true,
             work: workLineModel(
               status,
