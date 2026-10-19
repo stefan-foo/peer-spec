@@ -108,6 +108,7 @@ impl LaunchedWorkbench {
             launch::data_directory_argument(self.arguments.iter().cloned()).map_err(failure)?;
         let fresh = Workbench::start_fresh(explicit.as_deref(), INTERFACE_NAME).map_err(failure)?;
         follow_file_events(&fresh.workbench);
+        fresh.workbench.schedule_launch_discovery();
         *self
             .opened
             .write()
@@ -170,6 +171,9 @@ fn open_workbench(arguments: &[OsString]) -> Result<Arc<Workbench>, WorkbenchFai
     launch::data_directory_argument(arguments.iter().cloned())
         .and_then(|data_directory| Workbench::open(data_directory.as_deref(), INTERFACE_NAME))
         .inspect(follow_file_events)
+        // The launch starts the provider discovery right after (`discover_provider`); a window that
+        // asks first waits for it instead of finding no setup.
+        .inspect(Workbench::schedule_launch_discovery)
         .map(Arc::new)
         .map_err(|error| WorkbenchFailure::from(&error))
 }
