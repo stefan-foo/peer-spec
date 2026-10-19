@@ -133,9 +133,30 @@ pub(super) fn notification(method: &str, params: &Value) -> Vec<StepUpdate> {
                 }
             }
         }
+        // Every query and opened page is listed in the run's details (SPEC-026 D6). The query is
+        // empty on `item/started` and reported on `item/completed` (probe 4).
         Some("webSearch") => {
-            if let Some(query) = item["query"].as_str() {
-                steps.push(step(id, Kind::Search, query, None, started, ended, false));
+            let action = &item["action"];
+            let (kind, target) = match action["type"].as_str() {
+                Some("openPage" | "findInPage") => (Kind::WebFetch, action["url"].as_str()),
+                _ => (
+                    Kind::WebSearch,
+                    item["query"]
+                        .as_str()
+                        .filter(|query| !query.is_empty())
+                        .or_else(|| action["query"].as_str()),
+                ),
+            };
+            if let Some(target) = target.filter(|target| !target.is_empty()) {
+                steps.push(step(
+                    id,
+                    kind,
+                    target,
+                    Some(target.to_owned()),
+                    started,
+                    ended,
+                    false,
+                ));
             }
         }
         Some("imageView") => {
@@ -246,8 +267,19 @@ mod tests {
                 json!({"item":{"id":"dynamic","type":"dynamicToolCall","tool":"read_docs","status":"completed"}}),
             ),
             (
+                "item/started",
+                json!({"item":{"id":"web","type":"webSearch","query":"","action":null,"results":null}}),
+            ),
+            (
                 "item/completed",
-                json!({"item":{"id":"web","type":"webSearch","query":"agent protocol"}}),
+                json!({"item":{"id":"web","type":"webSearch","query":"agent protocol",
+                    "action":{"type":"search","query":"agent protocol","queries":null},
+                    "results":[{"type":"text_result","snippet":"PRIVATE RESULT"}]}}),
+            ),
+            (
+                "item/completed",
+                json!({"item":{"id":"page","type":"webSearch","query":"",
+                    "action":{"type":"openPage","url":"https://example.com/spec"}}}),
             ),
         ];
         let mut capture = crate::agent::work_steps::begin(&app.core, &fixture.run_id).unwrap();
@@ -267,9 +299,14 @@ mod tests {
                 Kind::FileEdit,
                 Kind::ToolCall,
                 Kind::ToolCall,
-                Kind::Search
+                Kind::WebSearch,
+                Kind::WebFetch
             ]
         );
+        assert_eq!(steps[7].label, "agent protocol");
+        assert_eq!(steps[7].detail.as_deref(), Some("agent protocol"));
+        assert!(steps[7].ended_at.is_some());
+        assert_eq!(steps[8].detail.as_deref(), Some("https://example.com/spec"));
         assert_eq!(steps[0].detail.as_deref(), Some("Checked the requirements"));
         assert!(steps[0].ended_at.is_some());
         assert!(steps[1].detail.as_ref().unwrap().contains("Exit status: 1"));

@@ -2069,7 +2069,10 @@ fn scheduling_session_dispatch_includes_later_ask_answers_and_comments_under_fro
         );
         assert!(
             capture
-                .additional_context(crate::agent::providers::EditingMeans::ConfinedCommands)
+                .additional_context(
+                    crate::agent::providers::EditingMeans::ConfinedCommands,
+                    true
+                )
                 .unwrap()["peerspec_action"]["value"]
                 .as_str()
                 .unwrap()

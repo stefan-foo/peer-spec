@@ -381,10 +381,12 @@ executable_path = "unused-codex.exe"
 mcp_servers_enabled = true
 plugins_enabled = true
 skills_enabled = false
+web = true
 
 [provider.claude]
 enabled = false
 commands = true
+web = true
 "#,
     )
     .unwrap();
@@ -660,10 +662,12 @@ enabled = true
 mcp_servers_enabled = true
 plugins_enabled = true
 skills_enabled = true
+web = true
 
 [provider.claude]
 enabled = false
 commands = true
+web = true
 "#,
     )
     .unwrap();
