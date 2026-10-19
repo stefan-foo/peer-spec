@@ -271,6 +271,8 @@ pub fn run() {
             commands::agent_settings::save_provider_program,
             commands::agent_settings::claude_code_commands,
             commands::agent_settings::save_claude_code_commands,
+            commands::agent_settings::provider_web_access,
+            commands::agent_settings::save_provider_web_access,
             commands::agent_settings::agent_talk_settings,
             commands::agent_settings::set_agent_talk_policy,
             commands::agent_settings::set_agent_talk_override,

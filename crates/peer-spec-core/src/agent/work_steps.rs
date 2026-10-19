@@ -7,6 +7,9 @@ use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub(super) const STEP_LIMIT: usize = 200;
+/// Web searches and fetches a run retains besides [`STEP_LIMIT`], so its details can list every
+/// query and URL (SPEC-026 D6).
+pub(super) const WEB_STEP_LIMIT: usize = 500;
 pub(super) const DETAIL_LIMIT: usize = 4096;
 const LABEL_LIMIT: usize = 256;
 /// Shortest interval between two persisted writes of a turn's evidence (work steps, context usage).
@@ -22,7 +25,18 @@ pub enum RunWorkStepKind {
     Command,
     FileEdit,
     ToolCall,
+    /// A web search; the label and detail are the query (SPEC-026 D6).
+    WebSearch,
+    /// A fetched page; the label and detail are its URL (SPEC-026 D6).
+    WebFetch,
     Truncated,
+}
+
+impl RunWorkStepKind {
+    /// Web steps count against [`WEB_STEP_LIMIT`] instead of [`STEP_LIMIT`].
+    fn is_web(self) -> bool {
+        matches!(self, Self::WebSearch | Self::WebFetch)
+    }
 }
 
 /// Provider-reported work metadata; no raw reasoning, tool output or file contents are retained.
@@ -207,7 +221,19 @@ impl TurnWorkSteps {
                         .is_none_or(|detail| detail.trim().is_empty()))
             {
                 continue;
-            } else if steps.len() < STEP_LIMIT - 1 {
+            } else if steps
+                .iter()
+                .filter(|record| {
+                    record.step.kind != RunWorkStepKind::Truncated
+                        && record.step.kind.is_web() == update.kind.is_web()
+                })
+                .count()
+                < if update.kind.is_web() {
+                    WEB_STEP_LIMIT
+                } else {
+                    STEP_LIMIT - 1
+                }
+            {
                 let mut step = RunWorkStep {
                     kind: update.kind,
                     label: String::new(),
@@ -315,6 +341,31 @@ mod tests {
             ended: false,
             append_detail: false,
         }
+    }
+
+    /// SPEC-026 D6: web searches and fetches are kept beyond the 200-step bound, up to their own
+    /// 500, so the run's details list every query and URL; other work is still truncated.
+    #[test]
+    fn web_steps_are_exempt_from_the_step_bound_up_to_their_own() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let mut capture = begin(&app.core, &fixture.run_id).unwrap();
+        let web = |id: usize, kind| StepUpdate {
+            kind,
+            label: format!("query {id}"),
+            ..update(id, "detail")
+        };
+        let mut updates: Vec<StepUpdate> = (0..250).map(|id| update(id, "cargo test")).collect();
+        updates.extend((1000..1300).map(|id| web(id, RunWorkStepKind::WebSearch)));
+        updates.extend((2000..2300).map(|id| web(id, RunWorkStepKind::WebFetch)));
+        capture.record(&app.core, &fixture.run_id, updates).unwrap();
+        capture.flush(&app.core, &fixture.run_id).unwrap();
+        let steps = app.run_work_steps(&fixture.run_id).unwrap().unwrap();
+        let count = |kind| steps.iter().filter(|step| step.kind == kind).count();
+        assert_eq!(count(RunWorkStepKind::Command), STEP_LIMIT - 1);
+        assert_eq!(count(RunWorkStepKind::WebSearch), 300);
+        assert_eq!(count(RunWorkStepKind::WebFetch), WEB_STEP_LIMIT - 300);
+        assert_eq!(count(RunWorkStepKind::Truncated), 1);
     }
 
     #[test]

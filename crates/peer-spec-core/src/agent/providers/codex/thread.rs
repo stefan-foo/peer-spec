@@ -64,6 +64,8 @@ pub(in crate::agent) fn turn(
         context_file.flush()?;
     }
     stop.check()?;
+    // Web access is set per thread, not inherited from the user's Codex configuration (SPEC-026 D6).
+    let web = persistence::settings_at(state.directory())?.codex_web;
     let opened = opening::open(
         state.provider_cache(),
         &SessionTarget {
@@ -93,7 +95,7 @@ pub(in crate::agent) fn turn(
                 ProviderKind::Codex,
                 &policy,
                 opened.properties.clone(),
-                opened.integrations.clone(),
+                policy::with_web_access(opened.integrations.clone(), web),
             ),
         )?;
     }
@@ -109,6 +111,7 @@ pub(in crate::agent) fn turn(
         &opened.overrides,
         &opened.integration_settings,
         &policy,
+        web,
         &mut transport,
     )?;
     let thread_id = response["thread"]["id"]
@@ -133,7 +136,7 @@ pub(in crate::agent) fn turn(
     input.extend(capture.skill_inputs.iter().cloned());
     // Codex's commands always run in its OS sandbox (DD-08).
     let additional_context =
-        capture.additional_context(crate::agent::providers::EditingMeans::ConfinedCommands)?;
+        capture.additional_context(crate::agent::providers::EditingMeans::ConfinedCommands, web)?;
     let output_schema = if capture.is_reconciliation()? {
         output::reconciliation_schema()
     } else {
@@ -168,7 +171,9 @@ pub(in crate::agent) fn turn(
 ///
 /// `integration_settings` are the redacted settings read on `transport`; their digest is recorded
 /// in the requested boundary for audit and is not compared on resume. `policy` is the context's
-/// containment policy, whose instructions and overrides the boundary holds.
+/// containment policy, whose instructions and overrides the boundary holds. `web` sets the
+/// thread's web access ([`policy::thread_config`]); it is not part of the boundary, so changing it
+/// never refuses a context.
 #[allow(clippy::too_many_arguments)]
 fn open_thread(
     state: &Arc<CoreState>,
@@ -178,6 +183,7 @@ fn open_thread(
     overrides: &[(String, String)],
     integration_settings: &Value,
     policy: &ContainmentPolicy,
+    web: bool,
     transport: &mut Transport,
 ) -> Result<Value, WorkbenchError> {
     let continuation = continuity::load(
@@ -211,7 +217,7 @@ fn open_thread(
     )?;
     let mut params = json!({"cwd":capture.working_directory(),"model":configuration.model.model_id,
         "approvalPolicy":"never","permissions":"peer-ask","developerInstructions":continuity::DEVELOPER_INSTRUCTIONS,
-        "runtimeWorkspaceRoots":runtime_workspace_roots});
+        "runtimeWorkspaceRoots":runtime_workspace_roots,"config":policy::thread_config(web)});
     let method = if let Some(id) = &continuation.thread_id {
         params["threadId"] = json!(id);
         params["excludeTurns"] = json!(true);
