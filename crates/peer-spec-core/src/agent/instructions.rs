@@ -277,10 +277,8 @@ pub struct AgentRunInput {
 
 /// Records the effective input of `capture`'s turn next to it before the turn is sent, in every
 /// mode (SPEC-020 REQ-132.3): the stable instructions when the turn sent them, `prompt`, every
-/// entry of `context` by name,
-/// kind and size, with the text of Peer Spec's own entries, and `output_schema` when the turn sends
-/// one. Written once per
-/// run; the file is never replaced.
+/// entry of `context` by name, kind and size, with the text of Peer Spec's own entries, and
+/// `output_schema` when the turn sends one. Written once per run; the file is never replaced.
 pub(super) fn record_effective_input(
     capture: &Capture,
     prompt: &str,
@@ -338,9 +336,9 @@ fn recorded_entry(name: &str, entry: &Value) -> Result<AgentInputEntry, Workbenc
 }
 
 impl Workbench {
-    /// The recorded effective input of `run_id`'s turn: stable instructions if sent, prompt, context
-    /// entries by name and size, and the output schema if one was sent. Untrusted entries leave out their text, which
-    /// [`Self::agent_run_input_entry`] returns. `None` when the run sent no turn; an unknown run
+    /// The recorded effective input of `run_id`'s turn: stable instructions if sent, prompt,
+    /// context entries by name and size, and the output schema if one was sent. Untrusted entries
+    /// leave out their text, which [`Self::agent_run_input_entry`] returns. `None` when the run sent no turn; an unknown run
     /// is `NotFound`. Reads only.
     pub fn agent_run_input(&self, run_id: &str) -> Result<Option<AgentRunInput>, WorkbenchError> {
         let path = self.run_directory(run_id)?.join(EFFECTIVE_INPUT_FILE);
