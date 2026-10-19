@@ -43,16 +43,7 @@ pub(super) fn execute(
         .and_then(|output| finish(&state, &run, &output))
         .and_then(|_| super::reconciliation::execute(&state, &run, &cancellation));
     if let Err(error) = outcome {
-        let cancellation_error = stop.check_now().err();
-        run.status = if cancellation.check().is_err() {
-            AgentRunStatus::Stopped
-        } else {
-            AgentRunStatus::Failed
-        };
-        run.error = Some(match cancellation_error {
-            Some(checkpoint) => format!("{error}. Cancellation checkpoint: {checkpoint}"),
-            None => error.to_string(),
-        });
+        record_failure(&mut run, &error, &stop, &cancellation);
         // A failed terminal write leaves its reservation for lease-based recovery and is returned
         // through the owned worker's join result; it must not become a false Stop acknowledgement.
         persist(&state, &run)?;
@@ -65,6 +56,29 @@ pub(super) fn execute(
         scheduling::settle_mode_transition(&state.store, specification_id)?;
     }
     persistence::publish_run(&state, &run.run_id)
+}
+
+/// Ends `run` with `error`: `Stopped` when its cancellation was observed, else `Failed`. A context
+/// the provider cannot continue is marked on the run ([`AgentRun::context_refused`]), which the
+/// interface offers a new agent session for instead of a retry.
+fn record_failure(
+    run: &mut AgentRun,
+    error: &WorkbenchError,
+    stop: &StopCheckpoint,
+    cancellation: &Cancellation,
+) {
+    let cancellation_error = stop.check_now().err();
+    run.status = if cancellation.check().is_err() {
+        AgentRunStatus::Stopped
+    } else {
+        AgentRunStatus::Failed
+    };
+    run.error = Some(match cancellation_error {
+        Some(checkpoint) => format!("{error}. Cancellation checkpoint: {checkpoint}"),
+        None => error.to_string(),
+    });
+    run.context_refused =
+        run.status == AgentRunStatus::Failed && matches!(error, WorkbenchError::ContextRefused(_));
 }
 
 /// One short writer section per persisted run snapshot, published after its commit.
@@ -118,6 +132,35 @@ fn turn(
 mod tests {
     use super::*;
     use crate::review::test_support::ProposalFixture;
+
+    /// SPEC-026: a turn refused because its context cannot continue is marked on the failed run, so
+    /// the interface offers a new agent session instead of a retry that would be refused again;
+    /// any other failure, and a stopped run, carries no such mark.
+    #[test]
+    fn only_a_refused_context_marks_the_failed_run() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let stop = StopCheckpoint::from(&Cancellation::new());
+        let outcome = |error: WorkbenchError, cancellation: &Cancellation| {
+            let mut run = app.agent_run(&fixture.run_id).unwrap();
+            record_failure(&mut run, &error, &stop, cancellation);
+            run
+        };
+        let refused = outcome(crate::agent::continuity::refused(), &Cancellation::new());
+        assert_eq!(refused.status, AgentRunStatus::Failed);
+        assert!(refused.context_refused);
+        let unavailable = outcome(
+            WorkbenchError::Unavailable("The provider stopped.".into()),
+            &Cancellation::new(),
+        );
+        assert_eq!(unavailable.status, AgentRunStatus::Failed);
+        assert!(!unavailable.context_refused);
+        let cancelled = Cancellation::new();
+        cancelled.cancel();
+        let stopped = outcome(crate::agent::continuity::refused(), &cancelled);
+        assert_eq!(stopped.status, AgentRunStatus::Stopped);
+        assert!(!stopped.context_refused);
+    }
 
     /// SCN-252 at run time: a Single worker job that requests compaction from a provider that
     /// cannot compact is blocked before that provider starts; nothing is streamed or asked.

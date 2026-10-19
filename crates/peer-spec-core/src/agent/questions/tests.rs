@@ -48,6 +48,7 @@ impl Fixture {
             discarded_files: Vec::new(),
             workspace_notes: Vec::new(),
             trailer_issue: None,
+            context_refused: false,
             status: AgentRunStatus::WaitingForAnswers,
             requested_model: crate::agent::ModelRef::codex("fixture"),
             requested_reasoning_effort: "high".into(),
