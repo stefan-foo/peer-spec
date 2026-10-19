@@ -58,6 +58,7 @@ fn streamed_answer_case(stop: bool) {
         .write_turn_context(
             &crate::agent::continuity::Continuation::new_context(),
             false,
+            true,
             &[],
         )
         .unwrap();
@@ -239,6 +240,7 @@ fn steering_terminal_case(acknowledge: bool, async_terminal: bool) {
         .write_turn_context(
             &crate::agent::continuity::Continuation::new_context(),
             false,
+            true,
             &[],
         )
         .unwrap();
@@ -265,7 +267,7 @@ fn steering_terminal_case(acknowledge: bool, async_terminal: bool) {
     let rpc = transport
         .begin_request(
             "turn/start",
-            json!({"input":[{"type":"text","text":capture.turn_prompt().unwrap()}],"additionalContext":capture.additional_context(crate::agent::providers::EditingMeans::ConfinedCommands, true).unwrap()}),
+            json!({"input":[{"type":"text","text":capture.turn_prompt().unwrap()}],"additionalContext":capture.additional_context(crate::agent::providers::EditingMeans::ConfinedCommands).unwrap()}),
         )
         .unwrap();
     let (sender, receiver) = mpsc::sync_channel(4);
@@ -594,4 +596,108 @@ fn assert_steering_requests(requests: &Path) {
             json!(["Brief"])
         );
     }
+}
+
+/// SPEC-026 D7: a context compaction Codex reports during a turn clears what the context has
+/// received, recorded when the item completes, so the next turn states it all again.
+#[test]
+fn a_reported_compaction_clears_what_the_context_received() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let mut run = app.agent_run(&fixture.run_id).unwrap();
+    let config = AgentConfiguration {
+        executable_path: "/fixture".into(),
+        model: crate::agent::ModelRef::codex("fixture"),
+        reasoning_effort: "high".into(),
+        mcp_servers_enabled: true,
+        plugins_enabled: true,
+        skills_enabled: true,
+        debug_diagnostics: false,
+    };
+    let capture = {
+        let guard = app.writer().unwrap();
+        capture::prepare(
+            &guard,
+            &run.conversation_id,
+            run.captured_message_version,
+            &run.run_id,
+            &config,
+        )
+        .unwrap()
+    };
+    run.capture = AgentCaptureState::Ready {
+        digest: capture.digest.clone(),
+    };
+    capture
+        .write_turn_context(
+            &crate::agent::continuity::Continuation::new_context(),
+            false,
+            true,
+            &[],
+        )
+        .unwrap();
+    let (thread, turn) = ("fixture-thread", "fixture-turn");
+    let final_item = json!({"id": "final", "type": "agentMessage", "phase": "final_answer",
+        "text": "Answered after compaction"});
+    let executable = crate::test_support::fake_provider::install(
+        &fixture.root,
+        "compaction-provider",
+        &json!({"default": [], "rules": [
+            {"method": "initialize", "steps": [{"respond": {}}]},
+            {"method": "turn/start", "steps": [
+                {"respond": {"turn": {"id": turn}}},
+                {"emit": {"method": "turn/started", "params": {"threadId": thread, "turn": {"id": turn}}}},
+                {"emit": {"method": "item/started", "params": {"threadId": thread, "turnId": turn,
+                    "item": {"id": "compaction", "type": "contextCompaction"}}}},
+                {"emit": {"method": "item/completed", "params": {"threadId": thread, "turnId": turn,
+                    "item": {"id": "compaction", "type": "contextCompaction"}}}},
+                {"emit": {"method": "item/started", "params": {"threadId": thread, "turnId": turn,
+                    "item": {"id": "final", "type": "agentMessage", "phase": "final_answer", "text": ""}}}},
+                {"emit": {"method": "item/completed", "params": {"threadId": thread, "turnId": turn, "item": final_item}}},
+                {"emit": {"method": "turn/completed", "params": {"threadId": thread,
+                    "turn": {"id": turn, "status": "completed"}}}}
+            ]}
+        ]}),
+    );
+    let cancellation = Cancellation::new();
+    let mut transport = Transport::spawn(
+        &executable,
+        &fixture.root,
+        &capture.scratch,
+        &[],
+        &(&cancellation).into(),
+        false,
+    )
+    .unwrap();
+    {
+        let guard = app.writer().unwrap();
+        continuity::pending(&guard.store.connection, &run).unwrap();
+    }
+    let rpc = transport
+        .begin_request("turn/start", json!({"input":[]}))
+        .unwrap();
+    let (_sender, receiver) = mpsc::sync_channel(1);
+    drive_turn(
+        &app.core,
+        &mut run,
+        &capture,
+        &crate::agent::stop::StopCheckpoint::from(&cancellation),
+        &receiver,
+        transport,
+        thread.into(),
+        rpc,
+    )
+    .unwrap();
+    let delivered: Option<String> = app
+        .writer()
+        .unwrap()
+        .store
+        .connection
+        .query_row(
+            "SELECT delivered FROM agent_continuity WHERE context_id=?1",
+            [&run.context_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(delivered, None, "the acknowledged record is cleared");
 }
