@@ -78,7 +78,7 @@ function RunInputParts({ runId, input }: { runId: string; input: AgentRunInput }
           text: entry.text ?? (await entries.load(entry.name)),
         })),
       )),
-      { name: "Output format", text: input.output_schema.text },
+      ...(input.output_schema ? [{ name: "Output format", text: input.output_schema.text }] : []),
     ]);
   return (
     <div className="agent-run-input agent-input-parts" role="region" aria-label="Instructions sent">
@@ -101,11 +101,13 @@ function RunInputParts({ runId, input }: { runId: string; input: AgentRunInput }
           }}
         />
       ))}
-      <TurnInputPart
-        label="Output format"
-        meta={tokenLabel(input.output_schema.bytes)}
-        text={input.output_schema.text}
-      />
+      {input.output_schema && (
+        <TurnInputPart
+          label="Output format"
+          meta={tokenLabel(input.output_schema.bytes)}
+          text={input.output_schema.text}
+        />
+      )}
       <CopyButton read={read} />
     </div>
   );

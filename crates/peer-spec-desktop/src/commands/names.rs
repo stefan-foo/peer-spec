@@ -133,6 +133,7 @@ pub const COMMANDS: &[&str] = &[
     "set_draft_visibility",
     "composer_state_for_draft",
     "submit_and_act",
+    "send_suggested_reply",
     "submission_receipt",
     "queue_follow_up",
     "list_follow_ups",

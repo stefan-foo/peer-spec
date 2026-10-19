@@ -17,6 +17,8 @@ export function excludedReasonText(reason: ExcludedReason): string {
       return "Left out: this entry could not be read";
     case "FileFolderSwap":
       return "Left out: a file and a folder swapped places";
+    case "OutsideCreationFolder":
+      return "Left out: outside the specification folder";
   }
 }
 
