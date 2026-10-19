@@ -14,7 +14,9 @@
 //! - `command_lifecycle` reports a streamed user message starting or being dropped
 //!   ([`Line::Message`], `msg_lifecycle_v1`; SPEC-016 DD-13a).
 //! - `result` ends the turn ([`Finished`]).
-//! - `control_response` acknowledges an interrupt or a cancel; everything else is ignored.
+//! - `control_response` answers one of the turn's control requests (the hook registration, an
+//!   interrupt or a cancel); `control_request` is Claude Code asking the host
+//!   ([`Line::ControlRequest`]: the question hook, SPEC-026 D5); everything else is ignored.
 use super::invocation::PERMISSION_MODE;
 use super::usage::{self, RequestUsage};
 use crate::WorkbenchError;
@@ -49,10 +51,18 @@ pub(super) enum Line {
         progress: MessageProgress,
     },
     Finished(Finished),
-    /// A control response to the request with this identity; `cancelled` is a cancel's outcome.
+    /// A control response to the request with this identity; `cancelled` is a cancel's outcome
+    /// and `error` Claude Code's explanation when it refused the request.
     ControlResponse {
         request_id: String,
         cancelled: Option<bool>,
+        error: Option<String>,
+    },
+    /// Claude Code asks the host something and waits for the `control_response` with this
+    /// `request_id`; `request` is the request as sent (`subtype`, ...).
+    ControlRequest {
+        request_id: String,
+        request: Value,
     },
     Other,
 }
@@ -103,7 +113,7 @@ pub(super) struct Expected<'a> {
     /// alias or context variant, the full identifier it resolves to (`discovery`).
     pub models: &'a [&'a str],
     pub minimum_version: &'a str,
-    /// The exact tools the turn's grant names (`invocation::Grant::tools`).
+    /// The exact tools the turn names (`invocation::turn_tools`).
     pub tools: &'a [&'a str],
 }
 
@@ -190,6 +200,16 @@ impl Stream {
                     .unwrap_or_default()
                     .to_owned(),
                 cancelled: value["response"]["response"]["cancelled"].as_bool(),
+                error: (value["response"]["subtype"] == "error").then(|| {
+                    value["response"]["error"]
+                        .as_str()
+                        .unwrap_or("no reason given")
+                        .to_owned()
+                }),
+            }),
+            Some("control_request") => Ok(Line::ControlRequest {
+                request_id: value["request_id"].as_str().unwrap_or_default().to_owned(),
+                request: value["request"].clone(),
             }),
             _ => Ok(Line::Other),
         }
@@ -457,6 +477,17 @@ fn tool_step(block: &Value, started: bool) -> Option<StepUpdate> {
             input["file_path"].as_str().unwrap_or(name),
             None,
         ),
+        // Every query and URL is listed in the run's details (SPEC-026 D6, probe 4).
+        "WebSearch" => (
+            Kind::WebSearch,
+            input["query"].as_str().unwrap_or(name),
+            input["query"].as_str().map(str::to_owned),
+        ),
+        "WebFetch" => (
+            Kind::WebFetch,
+            input["url"].as_str().unwrap_or(name),
+            input["url"].as_str().map(str::to_owned),
+        ),
         _ => return None,
     };
     Some(StepUpdate {
@@ -472,8 +503,8 @@ fn tool_step(block: &Value, started: bool) -> Option<StepUpdate> {
 
 /// Verifies the session-start report against the invocation contract, the turn's grant and the
 /// admitted model (REQ-065.5, REQ-066.3, REQ-069.2, SPEC-016 DD-08): the permission mode and
-/// exactly the grant's tools, so Bash without the commands setting or a missing edit tool refuses
-/// the turn. A report outside the contract refuses the turn and names what was found.
+/// exactly the turn's tools, so Bash without the commands setting, a web tool with web access off
+/// or a missing edit tool refuses the turn. A report outside the contract refuses the turn and names what was found.
 pub(super) fn verify_init(value: &Value, expected: &Expected<'_>) -> Result<Init, WorkbenchError> {
     let refuse = |what: String| {
         Err(unavailable(&format!(
@@ -696,6 +727,113 @@ mod tests {
         verify_init(&report, &edit_tools).unwrap();
         let error = verify_init(&report, &commands).unwrap_err().to_string();
         assert!(error.contains("missing tools Bash"), "{error}");
+    }
+
+    /// SPEC-026 D5, D6: the session must report exactly the turn's tools, the question tool
+    /// always and the web tools only with web access on; a hook callback decodes as a control
+    /// request and a refused control request names its reason.
+    #[test]
+    fn init_expects_the_turn_tools_and_control_requests_decode() {
+        let workspace = std::path::Path::new("/w");
+        let grant = super::super::invocation::Grant::EditTools { workspace };
+        let off = super::super::invocation::turn_tools(grant, false);
+        let on = super::super::invocation::turn_tools(grant, true);
+        let mut report = init();
+        report["tools"] = json!([
+            "AskUserQuestion",
+            "Edit",
+            "Glob",
+            "Grep",
+            "Read",
+            "StructuredOutput",
+            "WebFetch",
+            "WebSearch",
+            "Write"
+        ]);
+        verify_init(
+            &report,
+            &Expected {
+                tools: &on,
+                ..expected()
+            },
+        )
+        .unwrap();
+        let error = verify_init(
+            &report,
+            &Expected {
+                tools: &off,
+                ..expected()
+            },
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("extra tools WebFetch, WebSearch"), "{error}");
+        report["tools"] = json!(["Edit", "Glob", "Grep", "Read", "Write"]);
+        let error = verify_init(
+            &report,
+            &Expected {
+                tools: &off,
+                ..expected()
+            },
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("missing tools AskUserQuestion"), "{error}");
+
+        let mut stream = Stream::default();
+        let callback = json!({"type": "control_request", "request_id": "r1", "request": {
+            "subtype": "hook_callback", "callback_id": "ask_hook",
+            "input": {"tool_name": "AskUserQuestion"}}});
+        assert_eq!(
+            stream.line(&callback, &expected()).unwrap(),
+            Line::ControlRequest {
+                request_id: "r1".into(),
+                request: callback["request"].clone()
+            }
+        );
+        let refused = json!({"type": "control_response", "response": {"subtype": "error",
+            "request_id": "peer-spec-hooks", "error": "no hooks"}});
+        assert_eq!(
+            stream.line(&refused, &expected()).unwrap(),
+            Line::ControlResponse {
+                request_id: "peer-spec-hooks".into(),
+                cancelled: None,
+                error: Some("no hooks".into())
+            }
+        );
+    }
+
+    /// SPEC-026 D6 (probe 4): web searches and fetches are work steps naming the query and URL.
+    #[test]
+    fn web_tool_calls_are_work_steps_with_their_query_and_url() {
+        let mut stream = Stream::default();
+        let assistant = json!({"type":"assistant","parent_tool_use_id":null,"message":{"content":[
+            {"type":"tool_use","id":"search","name":"WebSearch","input":{"query":"Rust 1.0 release date"}},
+            {"type":"tool_use","id":"fetch","name":"WebFetch","input":{"url":"https://example.com/a","prompt":"Summarize"}},
+            {"type":"tool_use","id":"ask","name":"AskUserQuestion","input":{"questions":[]}}
+        ]}});
+        let Line::WorkSteps(steps) = stream.line(&assistant, &expected()).unwrap() else {
+            panic!("web tools not reported");
+        };
+        let reported: Vec<(Kind, &str, Option<&str>)> = steps
+            .iter()
+            .map(|step| (step.kind, step.label.as_str(), step.detail.as_deref()))
+            .collect();
+        assert_eq!(
+            reported,
+            [
+                (
+                    Kind::WebSearch,
+                    "Rust 1.0 release date",
+                    Some("Rust 1.0 release date")
+                ),
+                (
+                    Kind::WebFetch,
+                    "https://example.com/a",
+                    Some("https://example.com/a")
+                ),
+            ]
+        );
     }
 
     /// The preview follows the structured output's partial answer, ignores sub-agent events and

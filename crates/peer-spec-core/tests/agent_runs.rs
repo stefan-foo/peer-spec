@@ -74,8 +74,8 @@ impl Fixture {
         std::fs::write(
             self.state.join("settings.toml"),
             "[provider]\nmodel_provider = \"codex\"\nmodel = \"gpt-6-astra\"\nreasoning_effort = \"low\"\ndebug_diagnostics = false\n\n\
-             [provider.codex]\nenabled = true\nexecutable_path = \"/missing/codex\"\nmcp_servers_enabled = true\nplugins_enabled = true\nskills_enabled = true\n\n\
-             [provider.claude]\nenabled = false\ncommands = true\n",
+             [provider.codex]\nenabled = true\nexecutable_path = \"/missing/codex\"\nmcp_servers_enabled = true\nplugins_enabled = true\nskills_enabled = true\nweb = true\n\n\
+             [provider.claude]\nenabled = false\ncommands = true\nweb = true\n",
         )
         .unwrap();
     }

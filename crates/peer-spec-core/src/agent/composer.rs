@@ -149,6 +149,10 @@ pub struct ComposerState {
     /// follow-up and Steer now reaches (SPEC-016 D22): its own run, or the Single worker's run of
     /// the job it queued; `None` when none runs.
     pub turn_run_id: Option<String>,
+    /// The next submission runs Claude Code with commands on and no command sandbox on this OS
+    /// (SPEC-026 D9): its commands can change anything the user can, so the composer says so
+    /// before sending.
+    pub unsandboxed_commands: bool,
 }
 
 /// What the cached provider facts say about a configured provider.
@@ -194,6 +198,8 @@ pub(super) struct ComposerFacts {
     pub agents: Vec<PersonAgent>,
     /// Why the persisted To cannot take a message now.
     pub to_unavailable: Option<RecipientUnavailable>,
+    /// Claude Code commands are on and this OS has no command sandbox.
+    pub unsandboxed_claude_commands: bool,
 }
 
 /// Applies the composer rules. A pure function of the gathered facts.
@@ -268,12 +274,16 @@ pub(super) fn compose(facts: &ComposerFacts) -> ComposerState {
         },
         next_submission_queued: queues,
         waiting_job_id: facts.waiting_job_id.clone(),
-        selection,
         send_unavailable,
         agent_mode_unavailable: facts.agent_mode_unavailable,
         offers_visibility_choice: facts.offers_visibility_choice,
         audience: facts.audience,
         turn_run_id: facts.turn_run_id.clone(),
+        unsandboxed_commands: facts.unsandboxed_claude_commands
+            && selection
+                .as_ref()
+                .is_some_and(|selection| selection.model.provider == ProviderKind::ClaudeCode),
+        selection,
     }
 }
 
@@ -538,7 +548,8 @@ impl Workbench {
     }
 
     fn compose_rows(&self, rows: Rows) -> Result<ComposerState, WorkbenchError> {
-        let provider = self.provider_facts(&rows.owner)?;
+        let settings = persistence::settings_at(self.core.directory())?;
+        let provider = self.provider_facts(&settings, &rows.owner)?;
         let agents = self.person_agents(&rows)?;
         let to_unavailable = match &rows.preferences.to {
             ComposerRecipient::PersonAgent { person_id } => Some(
@@ -566,6 +577,8 @@ impl Workbench {
             agent_mode_unavailable: rows.agent_mode_unavailable,
             offers_visibility_choice: rows.offers_visibility_choice,
             audience: rows.audience,
+            unsandboxed_claude_commands: settings.claude_commands
+                && crate::platform::command_sandbox().is_none(),
         }))
     }
 
@@ -620,9 +633,12 @@ impl Workbench {
             .collect()
     }
 
-    /// The saved provider settings and what is known of every registered provider.
-    fn provider_facts(&self, owner: &DiscussionOwner) -> Result<Provider, WorkbenchError> {
-        let settings = persistence::settings_at(self.core.directory())?;
+    /// The saved provider `settings` and what is known of every registered provider.
+    fn provider_facts(
+        &self,
+        settings: &persistence::ProviderSettings,
+        owner: &DiscussionOwner,
+    ) -> Result<Provider, WorkbenchError> {
         if !settings.codex.enabled && !settings.claude.enabled {
             return Ok(Provider::NoneEnabled);
         }

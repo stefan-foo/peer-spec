@@ -155,6 +155,15 @@ fn establish(
     capture: &Capture,
     provider: &Provider,
 ) -> Result<Value, WorkbenchError> {
+    establish_with_web(app, run, capture, provider, true)
+}
+fn establish_with_web(
+    app: &Workbench,
+    run: &AgentRun,
+    capture: &Capture,
+    provider: &Provider,
+    web: bool,
+) -> Result<Value, WorkbenchError> {
     let policy = &context_policy(app, run);
     let mut transport = provider.spawn(capture);
     let settings =
@@ -167,6 +176,7 @@ fn establish(
         &[],
         &settings.boundary,
         policy,
+        web,
         &mut transport,
     );
     provider.assert_thread_requests();
@@ -216,6 +226,52 @@ fn persistent_thread_resumes_after_reopen_with_only_new_content_and_immutable_au
     let calls = std::fs::read_to_string(provider.log).unwrap();
     assert_eq!(calls.matches("thread/start").count(), 1);
     assert_eq!(calls.matches("thread/resume").count(), 1);
+}
+
+/// SPEC-026 D6 (probe 4): every thread opening sets web search explicitly, and web off also
+/// turns apps off; switching it between turns resumes the same context.
+#[test]
+fn web_access_is_set_per_thread_and_switching_it_keeps_the_context() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let run = app.agent_run(&fixture.run_id).unwrap();
+    bind_context(&app, &run);
+    let capture = captured(&app, &run);
+    let provider = Provider::new(&fixture.root, "ok");
+    let first = establish_with_web(&app, &run, &capture, &provider, true).unwrap();
+    continuity::pending(&app.writer().unwrap().store.connection, &run).unwrap();
+    continuity::acknowledged(&app.writer().unwrap().store.connection, &run, &capture).unwrap();
+    let off = next(&app, &run);
+    let off_capture = captured(&app, &off);
+    let resumed = establish_with_web(&app, &off, &off_capture, &provider, false).unwrap();
+    assert_eq!(first["thread"]["id"], resumed["thread"]["id"]);
+    let configs: Vec<(String, Value)> = std::fs::read_to_string(&provider.requests)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|frame| {
+            matches!(
+                frame["method"].as_str(),
+                Some("thread/start" | "thread/resume")
+            )
+        })
+        .map(|frame| {
+            (
+                frame["method"].as_str().unwrap().to_owned(),
+                frame["params"]["config"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        configs,
+        [
+            ("thread/start".to_owned(), json!({"web_search": "live"})),
+            (
+                "thread/resume".to_owned(),
+                json!({"web_search": "disabled", "features": {"apps": false}})
+            ),
+        ]
+    );
 }
 
 #[test]
@@ -477,6 +533,7 @@ fn stopped_during_thread_setup(
         &[],
         &settings.boundary,
         &context_policy(app, run),
+        true,
         &mut transport,
     )
     .unwrap_err();
