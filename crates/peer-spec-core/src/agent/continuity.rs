@@ -6,6 +6,7 @@
 use super::{AgentRun, ModelRef, capture::Capture, policy, unavailable};
 use crate::WorkbenchError;
 use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 pub(crate) const SCHEMA: &str = "
@@ -41,13 +42,51 @@ pub(super) fn upgrade_to_33(connection: &Connection) -> Result<(), WorkbenchErro
     Ok(())
 }
 
+/// Schema 35 → 36 (SPEC-026 D4, D7): what each context has received, as one record
+/// ([`Delivered`]) that a provider compaction clears at once. It replaces the repository
+/// instructions digest of schema 33, which it carries over; the other facts are on record for no
+/// existing context, so its next turn states them.
+pub(super) fn upgrade_to_36(connection: &Connection) -> Result<(), WorkbenchError> {
+    connection.execute_batch(
+        "ALTER TABLE agent_continuity ADD COLUMN delivered TEXT
+             CHECK (delivered IS NULL OR json_valid(delivered));
+         UPDATE agent_continuity SET delivered=json_object(
+                 'instructions_digest',NULL,'repository_instructions_digest',instructions_digest,
+                 'paths_digest',NULL,'inline_digest',NULL,'review_note',json('false'),'web',NULL)
+             WHERE instructions_digest IS NOT NULL;
+         ALTER TABLE agent_continuity DROP COLUMN instructions_digest;",
+    )?;
+    Ok(())
+}
+
+/// What a provider context has received from Peer Spec (SPEC-026 D4, D7), recorded with each
+/// acknowledged turn and compared by the next one, so only what changed is sent again. Each
+/// digest is `None` when the context holds no such text. A provider compaction clears the whole
+/// record ([`compacted`]); the next turn then states everything once.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Delivered {
+    /// The stable instructions ([`DEVELOPER_INSTRUCTIONS`]) the context follows.
+    pub instructions_digest: Option<String>,
+    /// The repository instructions (AGENTS.md, CLAUDE.md) given in full (SPEC-020 decision 3).
+    pub repository_instructions_digest: Option<String>,
+    /// The copy, specification and repository paths the turn context stated.
+    pub paths_digest: Option<String>,
+    /// An inline discussion's selected passage.
+    pub inline_digest: Option<String>,
+    /// Whether the review-comments note was given.
+    pub review_note: bool,
+    /// The web access the context was told; `None` before any.
+    pub web: Option<bool>,
+}
+
 /// The stable instructions of every context under containment policy version 3 (SPEC-016
 /// REQ-105.6, revised by SPEC-020 REQ-132 and SPEC-026): environment facts (the private copy,
 /// the `new-specification` folder), the agent's freedom to answer, change or ask, the reply
 /// contract with its trailer and the boundaries. They name no path, so they are the
 /// same for every turn and cache as the prompt's prefix; per-turn facts are the turn context
-/// (`instructions::turn_context`). They are part of a Codex context's continuity boundary, so a
-/// change refuses existing Codex contexts once (`codex::boundary`). They describe the policy
+/// (`instructions::turn_context`). A provider receives them when its session starts; a running
+/// context receives a changed text once on its next turn ([`Delivered::instructions_digest`],
+/// SPEC-026 D4), so a rewording never refuses a context. They describe the policy
 /// commands run under and name no integration, so a disabled one is never suggested (REQ-053.7,
 /// SCN-225). Users see them read-only in a run's details and cannot edit them (SPEC-020 decision 5, D12).
 pub(super) const DEVELOPER_INSTRUCTIONS: &str = "Peer Spec: people write and review a specification together in discussions; you are an agent in one.
@@ -136,9 +175,9 @@ pub(super) struct Continuation {
     pub thread_id: Option<String>,
     pub boundary: Option<Value>,
     pub sent_messages: Value,
-    /// The digest of the repository instructions the context's latest acknowledged turn gave;
-    /// `None` when it gave none.
-    pub instructions_digest: Option<String>,
+    /// What the context has received; empty when nothing is on record (a new context, or one
+    /// the provider compacted).
+    pub delivered: Delivered,
 }
 
 impl Continuation {
@@ -148,7 +187,7 @@ impl Continuation {
             thread_id: None,
             boundary: None,
             sent_messages: json!([]),
-            instructions_digest: None,
+            delivered: Delivered::default(),
         }
     }
 }
@@ -188,20 +227,23 @@ pub(super) fn load(
         connection.query_row("SELECT provider_thread_id FROM agent_contexts WHERE conversation_id=?1 AND context_id=?2", params![run.conversation_id,run.context_id],|r|r.get(0))?
     };
     let row = connection.query_row(
-        "SELECT provider_thread_id,boundary,pending_run_id,sent_messages,provider,instructions_digest FROM agent_continuity WHERE context_id=?1",
+        "SELECT provider_thread_id,boundary,pending_run_id,sent_messages,provider,delivered FROM agent_continuity WHERE context_id=?1",
         [&run.context_id], |row| Ok((row.get::<_, Option<String>>(0)?, row.get::<_, Option<String>>(1)?, row.get::<_, Option<String>>(2)?, row.get::<_, String>(3)?, row.get::<_, Option<String>>(4)?, row.get::<_, Option<String>>(5)?)),
     ).optional()?;
     let provider = run.requested_model.provider.id();
     match row {
         None if owner.is_none() => Ok(Continuation::new_context()),
-        Some((Some(id), Some(boundary), None, messages, Some(bound), instructions_digest))
+        Some((Some(id), Some(boundary), None, messages, Some(bound), delivered))
             if owner.as_ref() == Some(&id) && bound == provider =>
         {
             Ok(Continuation {
                 thread_id: Some(id),
                 boundary: Some(serde_json::from_str(&boundary)?),
                 sent_messages: serde_json::from_str(&messages)?,
-                instructions_digest,
+                delivered: delivered
+                    .map(|delivered| serde_json::from_str(&delivered))
+                    .transpose()?
+                    .unwrap_or_default(),
             })
         }
         _ => Err(refused()),
@@ -265,17 +307,28 @@ pub(super) fn bind(
 }
 
 /// A provider acknowledgement establishes which exact posted versions are already in its history,
-/// and which repository instructions: those the turn gave, `None` when it gave none.
+/// and what else the context now holds ([`Capture::delivered`]).
 pub(super) fn acknowledged(
     connection: &Connection,
     run: &AgentRun,
     capture: &Capture,
 ) -> Result<(), WorkbenchError> {
-    let changed = connection.execute("UPDATE agent_continuity SET sent_messages=?3,pending_run_id=NULL,instructions_digest=?4 WHERE context_id=?1 AND pending_run_id=?2",
-        params![run.context_id, run.run_id, serde_json::to_string(&capture.message_receipts()?)?, capture.sent_instructions_digest()])?;
+    let changed = connection.execute("UPDATE agent_continuity SET sent_messages=?3,pending_run_id=NULL,delivered=?4 WHERE context_id=?1 AND pending_run_id=?2",
+        params![run.context_id, run.run_id, serde_json::to_string(&capture.message_receipts()?)?, serde_json::to_string(capture.delivered()?)?])?;
     if changed != 1 {
         return Err(refused());
     }
+    Ok(())
+}
+
+/// Records, when the provider reports it, that it compacted `run`'s context: what the context
+/// received is no longer known to be in it, so the next turn states it all again (SPEC-026 D7).
+/// The posted messages it holds stay on record; the provider's summary keeps the discussion.
+pub(super) fn compacted(connection: &Connection, run: &AgentRun) -> Result<(), WorkbenchError> {
+    connection.execute(
+        "UPDATE agent_continuity SET delivered=NULL WHERE context_id=?1",
+        [&run.context_id],
+    )?;
     Ok(())
 }
 

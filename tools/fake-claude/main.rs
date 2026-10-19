@@ -25,6 +25,8 @@
 //!   session, model, permission mode and `--tools` of the command line).
 //! - `output`: the final Markdown message, trailer included (default `Fake Claude answer`).
 //! - `malformed`: print a line that is not JSON after `init`.
+//! - `compact`: after `init`, print a `system/compact_boundary` line, as Claude Code does when it
+//!   compacts the session.
 //! - `wait_for_interrupt`: after streaming, wait for an interrupt control request, acknowledge it
 //!   and end with the error result of an interrupted turn.
 //! - `result`: members that replace those of the terminal `result` line (for example `usage` and
@@ -285,6 +287,12 @@ fn turn(arguments: &[String], script: &Value) {
             "claude_code_version": "2.1.296", "capabilities": ["interrupt_receipt_v1"]}),
         &script["init"],
     ));
+    if script["compact"] == true {
+        emit(
+            &json!({"type": "system", "subtype": "compact_boundary", "session_id": session,
+            "compact_metadata": {"trigger": "auto", "pre_tokens": 150000}}),
+        );
+    }
     if script["malformed"] == true {
         let mut stdout = std::io::stdout().lock();
         writeln!(stdout, "not json").unwrap();

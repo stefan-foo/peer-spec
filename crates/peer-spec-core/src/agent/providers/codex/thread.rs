@@ -137,7 +137,7 @@ pub(in crate::agent) fn turn(
     input.extend(capture.skill_inputs.iter().cloned());
     // Codex's commands always run in its OS sandbox (DD-08).
     let additional_context =
-        capture.additional_context(crate::agent::providers::EditingMeans::ConfinedCommands, web)?;
+        capture.additional_context(crate::agent::providers::EditingMeans::ConfinedCommands)?;
     // Only reconciliation constrains the final message; every other turn replies in Markdown
     // (SPEC-026 D1).
     let output_schema = capture
@@ -192,12 +192,17 @@ fn open_thread(
     web: bool,
     transport: &mut Transport,
 ) -> Result<Value, WorkbenchError> {
-    let continuation = continuity::load(
+    let mut continuation = continuity::load(
         &*state
             .reads()
             .map_err(|_| unavailable("Workbench storage is unavailable."))?,
         run,
     )?;
+    if capture.compact_requested()? {
+        // The worker context is compacted before this turn (`compaction::maintain`), so the turn
+        // states everything again (SPEC-026 D7).
+        continuation.delivered = continuity::Delivered::default();
+    }
     let mut requested = boundary::requested(configuration, capture, overrides, policy)?;
     requested["effectiveSettingsDigest"] = json!(crate::files::digest(&serde_json::to_vec(
         integration_settings
@@ -213,6 +218,7 @@ fn open_thread(
     capture.write_turn_context(
         &continuation,
         continuation.thread_id.is_some() && previous.as_ref().is_some_and(|b| b.input_version == 1),
+        web,
         &policy.denied_reads,
     )?;
     let runtime_workspace_roots = policy::runtime_workspace_roots(
