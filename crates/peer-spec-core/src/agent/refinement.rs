@@ -157,6 +157,8 @@ impl Workbench {
                     .join(uuid::Uuid::new_v4().to_string()),
             )
         };
+        // Web access is the thread's, like a discussion thread's (SPEC-026 D6).
+        let web = persistence::settings_at(self.core.directory())?.codex_web;
         std::fs::create_dir_all(directory.join("scratch"))?;
         std::fs::create_dir(directory.join("capture"))?;
         let result = providers::codex::refinement::execute(
@@ -167,6 +169,7 @@ impl Workbench {
             &crate::platform::canonicalize(&directory)?,
             &settings.instructions,
             draft,
+            web,
             cancellation,
         );
         let cleanup = std::fs::remove_dir_all(&directory);
