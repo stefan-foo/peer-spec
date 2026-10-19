@@ -183,7 +183,7 @@ impl Workbench {
         crate::agent::publish_follow_ups(&state, conversation_id)?;
         drop(state);
         if let Some(context_id) = closed {
-            crate::agent::workspace::remove_closed_files(self.core.directory(), &context_id);
+            crate::agent::workspace::remove_closed_files(&self.core, &context_id);
         }
         Ok(())
     }

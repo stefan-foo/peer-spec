@@ -267,7 +267,7 @@ fn steering_terminal_case(acknowledge: bool, async_terminal: bool) {
     let rpc = transport
         .begin_request(
             "turn/start",
-            json!({"input":[{"type":"text","text":capture.turn_prompt().unwrap()}],"additionalContext":capture.additional_context(crate::agent::providers::EditingMeans::ConfinedCommands).unwrap()}),
+            json!({"input":[{"type":"text","text":capture.turn_prompt().unwrap()}],"additionalContext":capture.additional_context(crate::agent::providers::EditingMeans::ConfinedCommands, None).unwrap()}),
         )
         .unwrap();
     let (sender, receiver) = mpsc::sync_channel(4);
