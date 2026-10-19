@@ -552,12 +552,14 @@ pub(crate) fn remove_files(data_directory: &Path, context_id: &str) -> Result<()
     files::remove_owned_tree(&context_directory(data_directory, context_id)?)
 }
 
-/// Removes a closed context's workspace folder after the commit that forgot its record
-/// (REQ-102.11). A folder that cannot be removed yet (a lingering process holds a file) is left
-/// to storage maintenance, which removes a workspace folder without a record; closing the
-/// context never fails for it.
-pub(crate) fn remove_closed_files(data_directory: &Path, context_id: &str) {
-    if let Err(error) = remove_files(data_directory, context_id) {
+/// Ends a closed context's Claude Code process (SPEC-026 D10), which works in its folder, then
+/// removes the context's workspace folder after the commit that forgot its record (REQ-102.11).
+/// A folder that cannot be removed yet (a lingering process holds a file) is left to storage
+/// maintenance, which removes a workspace folder without a record; closing the context never
+/// fails for it.
+pub(crate) fn remove_closed_files(core: &crate::CoreState, context_id: &str) {
+    core.claude_processes().stop(context_id);
+    if let Err(error) = remove_files(core.directory(), context_id) {
         crate::diagnostics_log::warning(
             "agent workspace",
             format_args!("A closed context's workspace is left for storage maintenance: {error}"),

@@ -77,6 +77,7 @@ pub use policy::{
     IntegrationRecord, IntegrationState, OperatingSystem, PropertyRecord, ProviderState,
     ResidualRisk, RunContainment, SandboxState, ToolClass,
 };
+pub(crate) use providers::claude::live::ClaudeProcesses;
 pub(crate) use providers::claude::model_cache::ClaudeModelCache;
 use providers::claude::model_cache::Freshness;
 pub(crate) use providers::codex::provider_cache::ProviderCache;
@@ -1359,7 +1360,7 @@ impl Workbench {
         } = pending;
         let storage_directory = self.core.directory().to_path_buf();
         if let Some(context_id) = ended_context {
-            workspace::remove_closed_files(&storage_directory, &context_id);
+            workspace::remove_closed_files(&self.core, &context_id);
         }
         let cancellation = Cancellation::new();
         let (commands, receiver) = mpsc::sync_channel(4);
@@ -1706,6 +1707,8 @@ impl Workbench {
         self.core
             .provider_limits()
             .wait_until_refreshes_end(deadline);
+        // Every turn has ended, so each Claude Code process is idle; they end in parallel.
+        self.core.claude_processes().close();
         self.core.close();
         Ok(())
     }
@@ -1721,7 +1724,7 @@ impl Workbench {
         transaction.commit()?;
         drop(state);
         if let Some(context_id) = closed {
-            workspace::remove_closed_files(self.core.directory(), &context_id);
+            workspace::remove_closed_files(&self.core, &context_id);
         }
         Ok(())
     }

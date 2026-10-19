@@ -35,6 +35,13 @@ pub(super) struct Capture {
     /// [`Self::write_turn_context`] decided what the turn states.
     delivered: std::sync::OnceLock<super::continuity::Delivered>,
 }
+/// Where a provider reaches a turn's scratch and `turn-context.json` when they are not the run's
+/// own ([`Capture::additional_context`]).
+#[derive(Clone, Copy)]
+pub(super) struct TurnPaths<'a> {
+    pub scratch: &'a Path,
+    pub turn_context: &'a Path,
+}
 /// Digest and filesystem identity describe inspected bytes, not the truth of an agent answer.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Source {
@@ -1461,10 +1468,13 @@ impl Capture {
     /// context (`peerspec_action`), a project discussion's context, the repository instructions
     /// and the review-comment lookup as [`Self::write_turn_context`] decided, then the untrusted
     /// entries. `means` is how the turn's agent can change its workspace; a turn without a
-    /// workspace never states it.
+    /// workspace never states it. `paths` are the scratch and turn context the provider reaches
+    /// when they are not the run's own (a Claude Code context's stable folder, SPEC-026 D10);
+    /// `None` states the run's scratch and its capture's turn context.
     pub fn additional_context(
         &self,
         means: EditingMeans,
+        paths: Option<TurnPaths<'_>>,
     ) -> Result<serde_json::Value, WorkbenchError> {
         let manifest = turn_context(&self.directory)?;
         let delivery = turn_delivery(&manifest)?;
@@ -1489,6 +1499,7 @@ impl Capture {
             );
         }
         let (specification, repository) = self.constant_paths(&manifest);
+        let own_turn_context = self.directory.join("turn-context.json");
         let action = super::instructions::turn_context(&super::instructions::TurnFacts {
             people,
             intent,
@@ -1499,8 +1510,12 @@ impl Capture {
             paths: delivery.paths,
             specification,
             repository,
-            scratch: &self.scratch,
-            capture: &self.directory,
+            scratch: paths
+                .as_ref()
+                .map_or(self.scratch.as_path(), |paths| paths.scratch),
+            turn_context: paths
+                .as_ref()
+                .map_or(own_turn_context.as_path(), |paths| paths.turn_context),
             means,
             web: delivery.web,
             // What happened since the context's previous turn (SPEC-016 REQ-102.7, DD-07).
@@ -1964,7 +1979,7 @@ mod prompt_tests {
             .write_turn_context(&Continuation::new_context(), false, true, &[])
             .unwrap();
         let context = capture
-            .additional_context(EditingMeans::ConfinedCommands)
+            .additional_context(EditingMeans::ConfinedCommands, None)
             .unwrap();
         assert!(
             context["peerspec_action"]["value"]
@@ -2312,7 +2327,7 @@ mod prompt_tests {
             .unwrap();
         assert!(
             capture
-                .additional_context(EditingMeans::ConfinedCommands)
+                .additional_context(EditingMeans::ConfinedCommands, None)
                 .unwrap()["peerspec_action"]["value"]
                 .as_str()
                 .unwrap()
@@ -2411,7 +2426,7 @@ mod prompt_tests {
         );
         assert_eq!(capture.working_directory(), workspace);
         let action = capture
-            .additional_context(EditingMeans::ConfinedCommands)
+            .additional_context(EditingMeans::ConfinedCommands, None)
             .unwrap()["peerspec_action"]["value"]
             .as_str()
             .unwrap()
@@ -2438,7 +2453,7 @@ mod prompt_tests {
         // SCN-309: without commands the agent is told it cannot delete or rename; unconfined
         // commands are named as such.
         let action_with = |means| {
-            capture.additional_context(means).unwrap()["peerspec_action"]["value"]
+            capture.additional_context(means, None).unwrap()["peerspec_action"]["value"]
                 .as_str()
                 .unwrap()
                 .to_owned()
@@ -2449,7 +2464,7 @@ mod prompt_tests {
                 .contains("Commands are not sandboxed on this computer")
         );
         assert!(matches!(
-            built(None).additional_context(EditingMeans::ConfinedCommands),
+            built(None).additional_context(EditingMeans::ConfinedCommands, None),
             Err(WorkbenchError::RecoveryRequired(_))
         ));
     }
@@ -2518,7 +2533,7 @@ Later.
             .write_turn_context(&Continuation::new_context(), false, true, &[])
             .unwrap();
         let context = capture
-            .additional_context(EditingMeans::ConfinedCommands)
+            .additional_context(EditingMeans::ConfinedCommands, None)
             .unwrap();
         assert_eq!(context["peerspec_references"]["kind"], "untrusted");
         let references: serde_json::Value =
@@ -2612,7 +2627,7 @@ Later.
             format!("Before {} after", selected.body)
         );
         let context = capture
-            .additional_context(EditingMeans::ConfinedCommands)
+            .additional_context(EditingMeans::ConfinedCommands, None)
             .unwrap();
         let messages: serde_json::Value =
             serde_json::from_str(context["peerspec_discussion"]["value"].as_str().unwrap())
@@ -2647,7 +2662,10 @@ Later.
             .unwrap();
         assert!(
             continued
-                .additional_context(crate::agent::providers::EditingMeans::ConfinedCommands)
+                .additional_context(
+                    crate::agent::providers::EditingMeans::ConfinedCommands,
+                    None
+                )
                 .unwrap()
                 .get("peerspec_discussion")
                 .is_none()
@@ -2784,7 +2802,7 @@ Later.
                 .write_turn_context(&continuation, continuing, true, &[])
                 .unwrap();
             let text = capture
-                .additional_context(EditingMeans::ConfinedCommands)
+                .additional_context(EditingMeans::ConfinedCommands, None)
                 .unwrap()["peerspec_repository_instructions"]["value"]
                 .as_str()
                 .unwrap()
@@ -2968,7 +2986,7 @@ Later.
         frozen.manifest.inline_evidence = Some("The selected passage".into());
         let sent = |capture: &Capture| {
             let context = capture
-                .additional_context(EditingMeans::ConfinedCommands)
+                .additional_context(EditingMeans::ConfinedCommands, None)
                 .unwrap();
             let action = context["peerspec_action"]["value"]
                 .as_str()
@@ -3135,7 +3153,7 @@ Later.
             )
             .unwrap();
         let context = capture
-            .additional_context(EditingMeans::ConfinedCommands)
+            .additional_context(EditingMeans::ConfinedCommands, None)
             .unwrap();
         assert_eq!(context["peerspec_discussion"]["kind"], "untrusted");
         let messages: serde_json::Value =

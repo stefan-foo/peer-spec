@@ -53,7 +53,7 @@
 //! published catalog, slow work runs with no lock, and a short `BEGIN IMMEDIATE` transaction on the
 //! writer revalidates generations, revisions and identities before it commits.
 use crate::agent::scheduling::QueueWakeups;
-use crate::agent::{ClaudeModelCache, ProviderCache, ProviderLimitsStore};
+use crate::agent::{ClaudeModelCache, ClaudeProcesses, ProviderCache, ProviderLimitsStore};
 use crate::change_feed::{ChangeFeed, ChangeKind, SettingsArea};
 use crate::diagnostics_log::Attachment;
 use crate::instrumentation::{Histogram, HistogramSnapshot};
@@ -98,6 +98,8 @@ pub(crate) struct CoreState {
     recovery: RecoveryRegistry,
     provider_cache: ProviderCache,
     claude_models: ClaudeModelCache,
+    /// The agent contexts' long-lived Claude Code processes (SPEC-026 D10), ended on close.
+    claude_processes: ClaudeProcesses,
     provider_limits: ProviderLimitsStore,
     writer_hold: Histogram,
     directory: PathBuf,
@@ -231,6 +233,7 @@ impl CoreState {
             recovery,
             provider_cache: ProviderCache::default(),
             claude_models: ClaudeModelCache::default(),
+            claude_processes: ClaudeProcesses::default(),
             provider_limits: ProviderLimitsStore::default(),
             writer_hold: Histogram::new(),
             directory,
@@ -317,6 +320,11 @@ impl CoreState {
     /// Claude Code's discovered models by program identity (SPEC-021 REQ-140.1).
     pub(crate) fn claude_models(&self) -> &ClaudeModelCache {
         &self.claude_models
+    }
+
+    /// The agent contexts' live Claude Code processes.
+    pub(crate) fn claude_processes(&self) -> &ClaudeProcesses {
+        &self.claude_processes
     }
 
     /// Account limits held in memory for every provider.
