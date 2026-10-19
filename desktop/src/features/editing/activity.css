@@ -499,12 +499,6 @@
   color: var(--color-text-secondary);
 }
 
-.editing-receipt-text {
-  /* The caption keeps Segoe UI's descenders inside its line box. */
-  padding-block: var(--clip-bleed);
-  margin-block: calc(-1 * var(--clip-bleed));
-}
-
 @media (forced-colors: active) {
   .activity-panel,
   .activity-options,

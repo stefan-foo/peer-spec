@@ -51,21 +51,6 @@
   color: var(--color-text);
 }
 
-.agent-run-model {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  /* A clipped line box is shorter than the font's ascent plus descent, which cuts descenders in Segoe UI. */
-  padding-block: var(--clip-bleed);
-  margin-block: calc(-1 * var(--clip-bleed));
-}
-
-.agent-run-spacer {
-  flex: 1 1 0;
-  min-width: 0;
-}
-
 /* The label of an enforcement level: always text, tinted by how strong it is. */
 .agent-enforcement {
   --agent-enforcement-tint: var(--color-text-secondary);
