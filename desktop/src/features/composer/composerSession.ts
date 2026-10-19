@@ -1038,13 +1038,22 @@ export class ComposerSession {
     this.patch({ runFailureBusy: true, runFailureActionFailure: null });
     try {
       await this.deps.api.resetAgentContext(conversationId);
-      await this.deps.api.dismissRunFailure(runId);
-      this.requestState();
     } catch (error: unknown) {
       this.patch({
         runFailureActionFailure: `A new session could not be started: ${describeFailure(error)}`,
+        runFailureBusy: false,
+      });
+      return;
+    }
+    // The new session is set up; only the failure's dismissal remains.
+    try {
+      await this.deps.api.dismissRunFailure(runId);
+    } catch (error: unknown) {
+      this.patch({
+        runFailureActionFailure: `The failure could not be dismissed: ${describeFailure(error)}`,
       });
     } finally {
+      this.requestState();
       this.patch({ runFailureBusy: false });
     }
   }
