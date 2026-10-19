@@ -3,7 +3,7 @@ import { useCallback, useMemo } from "react";
 import { runAppCommand } from "../../app/appCommands";
 import type { AgentRunStatus, ConversationSnapshot } from "../../generated/bindings";
 import { describeFailure } from "../../ipc/host";
-import { type RunFailureAction, isDismissibleFailure } from "../agent/runPresentation";
+import type { RunFailureAction } from "../agent/runPresentation";
 import type { WorkLineModel } from "../agent/workLineModel";
 import { useComposerRegistry } from "../composer/ComposerSessions";
 import { useSpecificationEditing } from "../editing/useEditing";
@@ -13,7 +13,8 @@ import type { TranscriptMarkers } from "./transcriptMarkup";
 /**
  * The failed state of the discussion's own agent turn in its transcript (`working` of
  * `useTranscriptWork`): which actions its work line offers, and what each does. A failure the person
- * dismissed (the snapshot's `latest_run_failure_dismissed` for that run) leaves the transcript.
+ * dismissed (the snapshot's `latest_run_failure_dismissed` for that run) leaves the transcript. A turn
+ * the person stopped, or a queued request they removed, is not a failure and offers nothing.
  * Retry, Start new session and Dismiss are the discussion composer's own commands (`retryFailedRun`,
  * `startNewSession`, `dismissRunFailure`), which guard against a second request in flight and report their failures
  * above the composer; Retry is left to a queued request's receipt, which offers its own.
@@ -38,8 +39,7 @@ export function useTranscriptFailure(
     const actions: RunFailureAction[] = [];
     if (working.contextRefused) actions.push("newSession");
     else if (!queued) actions.push("retry");
-    actions.push("openSettings");
-    if (isDismissibleFailure(working.status)) actions.push("dismiss");
+    actions.push("openSettings", "dismiss");
     return { runId: working.runId, work: working.work, actions };
   }, [working, dismissed, queued]);
   const act = useCallback(
