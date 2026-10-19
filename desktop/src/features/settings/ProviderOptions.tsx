@@ -3,7 +3,7 @@ import type { ReactElement } from "react";
 import type { ProviderKind } from "../../generated/bindings";
 import { ClaudeCommandsRow } from "./ClaudeCommandsRow";
 import { IntegrationSwitchRow } from "./IntegrationSwitchRow";
-import { SettingsRow } from "./SettingsRow";
+import { WebAccessRow, webAccessLabel } from "./WebAccessRow";
 
 /** Every switch applies to new agent contexts; a running context keeps what it started with. */
 const appliesToNewContexts =
@@ -21,16 +21,10 @@ const skillsInfo = {
   title: "About skills",
   details: `Include the Codex skills catalog for this session. ${appliesToNewContexts}`,
 };
-const webSearchInfo = {
-  title: "About web search",
-  details:
-    "Peer Spec adds no switch for web search. Codex searches the web when your own Codex configuration allows it.",
-};
 
 /**
  * Codex's own options (SPEC-021 D2): the integrations it may use beyond reading and proposing, each
- * a saved switch that needs no default model, and web search, which follows the person's Codex
- * configuration (D19). MCP servers and plugins run outside the command sandbox and carry the tag
+ * a saved switch that needs no default model, and web access (SPEC-026 D6). MCP servers and plugins run outside the command sandbox and carry the tag
  * while on.
  */
 function CodexOptions(): ReactElement {
@@ -44,16 +38,19 @@ function CodexOptions(): ReactElement {
       />
       <IntegrationSwitchRow label="Plugins" field="plugins_enabled" info={pluginsInfo} runsOutsideSandbox />
       <IntegrationSwitchRow label="Skills" field="skills_enabled" info={skillsInfo} />
-      <SettingsRow label="Web search" info={webSearchInfo}>
-        <span className="settings-secondary">Follows your Codex configuration</span>
-      </SettingsRow>
+      <WebAccessRow provider="codex" />
     </>
   );
 }
 
-/** Claude Code's own option (SPEC-016 DD-08): whether its turns may run commands. */
+/** Claude Code's own options: whether its turns may run commands (SPEC-016 DD-08) and use the web (SPEC-026 D6). */
 function ClaudeCodeOptions(): ReactElement {
-  return <ClaudeCommandsRow />;
+  return (
+    <>
+      <ClaudeCommandsRow />
+      <WebAccessRow provider="claude" />
+    </>
+  );
 }
 
 /** What one provider's details offer besides what every provider shares. */
@@ -67,11 +64,11 @@ interface ProviderOptionsDefinition {
 const options: Readonly<Record<ProviderKind, ProviderOptionsDefinition>> = {
   codex: {
     content: CodexOptions,
-    searchTerms: ["MCP servers", "Plugins", "Skills", "Web search"],
+    searchTerms: ["MCP servers", "Plugins", "Skills", webAccessLabel],
   },
   claude: {
     content: ClaudeCodeOptions,
-    searchTerms: ["Allow Claude Code to run commands", "Commands"],
+    searchTerms: ["Allow Claude Code to run commands", "Commands", webAccessLabel],
   },
 };
 
