@@ -591,6 +591,12 @@ pub struct AgentRun {
     /// completed result is committed.
     #[serde(default)]
     pub trailer_issue: Option<String>,
+    /// Whether the run failed because the discussion's agent context cannot continue
+    /// ([`crate::WorkbenchError::ContextRefused`]). A retry would be refused again; starting a new
+    /// agent context ([`crate::Workbench::reset_agent_context`]) is the way on. Set when the
+    /// failure is recorded.
+    #[serde(default)]
+    pub context_refused: bool,
 }
 
 impl AgentRun {
