@@ -23,10 +23,12 @@ executable_path = {executable:?}
 mcp_servers_enabled = true
 plugins_enabled = true
 skills_enabled = true
+web = true
 
 [provider.claude]
 enabled = false
 commands = true
+web = true
 "#
         ),
     )

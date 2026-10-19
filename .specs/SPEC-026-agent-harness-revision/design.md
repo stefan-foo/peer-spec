@@ -14,7 +14,7 @@ Where a probe contradicts a shape here, the probe wins and the task records the 
 | Reply contract | `agent/output.rs`, `agent/output/preview.rs`, `codex/output_items.rs`, `claude/stream.rs`, `claude/invocation.rs`, `codex/thread.rs` | No output schema for ordinary and project turns (D1); `Reply` parsing with trailer (D15); rationale rule; empty reply typed failure. Reconciliation keeps its schema. |
 | Creation | `agent/workspace.rs`, `agent/policy.rs`, `claude/invocation.rs` (`Grant`), `review/creation/` | `new-specification` folder per project-discussion context (D2); staged files, digests and pasted sources removed. |
 | Scratch | `agent/policy.rs` (`filesystem_entries`), `claude/invocation.rs` | Writable under every grant (D3). |
-| Instruction updates | `codex/thread.rs` (`turn/start` collaboration mode), `codex/boundary.rs`, `claude/turn.rs`, `agent/continuity.rs` | D4; rewording never refuses. |
+| Instruction updates | `agent/capture.rs` (update entry), `codex/boundary.rs`, `agent/continuity.rs` | D4 through one digest-gated application entry for both providers (probes 1, 2); rewording never refuses. |
 | Questions | `claude/stream.rs`, `claude/turn.rs`, `agent/questions.rs` | Claude `AskUserQuestion` into the existing question form (D5). |
 | Web | `agent/persistence.rs` (`[provider.codex] web`, `[provider.claude] web`), `agent/policy.rs`, `codex/policy.rs`, `claude/invocation.rs`, `agent/work_steps.rs`, both providers' work-step mapping | D6. |
 | Commands default | `agent/persistence.rs` (`claude_commands` default), `agent/composer.rs` (`ComposerState`) | D9. |
@@ -31,7 +31,8 @@ The Swift app and `crates/peer-spec-ffi` stay frozen (repository rules).
 
 ## Stable instructions (replaces `DEVELOPER_INSTRUCTIONS`)
 
-The D1 replay gate runs this text. Wording may be tuned by the replay; the structure stays.
+The D1 replay gate ran this text after one revision ([evidence/d1-replay.md](evidence/d1-replay.md)): the first
+wording reached 36 of 42 with 3 wrong edits; the four changes it proposed are applied here.
 
 ```text
 Peer Spec: people write and review a specification together in discussions; you are an agent in one.
@@ -43,11 +44,11 @@ Environment:
 - Everyone in the discussion sees your answer. The turn context says who wrote the message and to whom and what changed since your last turn; turn-context.json holds the discussion and earlier proposals.
 - The repository's AGENTS.md and CLAUDE.md apply.
 
-You decide how to respond: answer questions; make requested changes. When a decision blocks you, ask the person one question with your question tool. When your answer shows the specification is silent, unclear or inconsistent, say briefly what you would change and offer it as a suggested reply instead of an open question. A message marked /ask gets an answer only. Name files by their path inside the specification, never by an absolute path.
+You decide how to respond: answer questions; make requested changes. Change files only when the message asks for a change; a question, remark or opinion gets an answer and no edit. When a decision blocks you, ask the person one question with your question tool. When your answer shows the specification is silent, unclear or inconsistent, say briefly what you would change and offer it as a reply line in the trailer, without making the change and instead of an open question. A message marked /ask gets an answer only. Name files by their path inside the specification, never by an absolute path.
 
-Reply in Markdown. Start with one plain sentence on what you did or found. Peer Spec reads changes from the files; do not paste them. You may end with one trailer that readers do not see:
+Reply in Markdown. Start with one plain sentence on what you did or found. Peer Spec reads changes from the files; do not paste them. When the turn context asks for a title or you offer a reply, end with one trailer that readers do not see. Each title and reply is a single line of at most 120 characters; a reply is a complete message the person could send you:
 <!-- peer-spec
-title: <only when the turn context asks for a title; at most six words>
+title: <required when the turn context asks for a title; at most six words>
 reply: <a short reply the person is likely to send next, written as them; at most three reply lines>
 -->
 
@@ -109,6 +110,7 @@ pub(crate) enum ReplyError { Empty }
 - A reply's `title` goes through `adopt_provider_title`, which only replaces `fallback` titles. Codex's own
   `thread/name/updated` keeps using the same path; whichever arrives first wins.
 - No separate call: see [evidence/naming-research.md](evidence/naming-research.md) for how other tools do it and why.
+  Probe 7: Codex app-server never names threads itself, so the trailer is the only automatic source for both providers.
 
 ## Reasoning and streaming preview (D12, D13)
 
@@ -170,11 +172,15 @@ pub enum ContextChange {
   `{instructions_digest, paths_digest, inline_digest, review_note, web}`. Written with the acknowledged delivery
   (where `instructions_digest` for repository instructions is written today); cleared when the provider reports a
   compaction (Codex context-compaction item, Claude `compact_boundary`), so the next turn resends everything once.
-- Codex: every `turn/start` carries `collaborationMode` with the current stable instructions as its developer
-  instructions (shape from probe 2); `codex::boundary` no longer refuses on `developerInstructions` alone.
-- Claude: when the recorded instructions digest differs from the current text and the session exists, the turn adds an
-  application entry `peerspec_instructions`: "Peer Spec's instructions for this discussion are now:" followed by the
-  text. `--append-system-prompt` stays on every launch (new sessions and after compaction).
+- Both providers (probes 1 and 2): when the recorded stable-instructions digest differs from the current text and the
+  provider session already exists, the turn adds one application entry `peerspec_instructions`: "Peer Spec's
+  instructions for this discussion are now:" followed by the text. Codex receives it through `turn/start`
+  `additionalContext` (it becomes one persisted developer message on that turn only and keeps the cached prefix);
+  Claude in the user message like the other entries. Probe 2 showed `collaborationMode.settings.developer_instructions`
+  is recorded but never reaches the model, so it is not used. `codex::boundary` no longer refuses on
+  `developerInstructions` alone; Codex keeps sending the original text at `thread/start`, Claude keeps the first
+  turn's `--append-system-prompt` on every resume (a changed text there is ignored, probe 1), so a new session starts
+  from the current text and needs no update entry.
 - `turn_context` states copy, specification and repository paths only when `paths_digest` differs; the scratch and
   turn-context paths (per run) every turn; the web line (D6) when `web` differs; the inline passage when
   `inline_digest` differs; the review-comments note once.
@@ -185,10 +191,21 @@ pub enum ContextChange {
 
 ## Questions, web and commands (D5, D6, D9)
 
-- Claude `AskUserQuestion` (mechanism from probe 3) maps to the existing `AgentQuestionRequest` and form; the answer
-  returns through the same `questions::resolve` path; the turn stays open until answered or stopped.
+- Claude `AskUserQuestion` (probe 3): `--tools` includes `AskUserQuestion`, the launch adds `--permission-prompt-tool
+  stdio` and keeps `--permission-mode dontAsk`, and before the first user message the host sends `control_request
+  {subtype:"initialize", hooks:{PreToolUse:[{matcher:"AskUserQuestion", hookCallbackIds:["ask_hook"], timeout:3600}]}}`.
+  Claude Code then sends `control_request {subtype:"hook_callback", callback_id:"ask_hook", input:{tool_name,
+  tool_input:{questions:[{question, header, options:[{label, description}], multiSelect}]}, tool_use_id}}`, which maps
+  to the existing `AgentQuestionRequest` and form; the answer returns as `control_response {subtype:"success",
+  request_id, response:{hookSpecificOutput:{hookEventName:"PreToolUse", permissionDecision:"allow",
+  updatedInput:{…tool_input, answers:{"<question text>":"<answer>"}}}}}` (multi-select: labels joined with ", ").
+  Stop while a question is open denies it (`permissionDecision:"deny"`) and interrupts. Any other `can_use_tool` or
+  hook request is denied.
 - Web switches: `[provider.codex] web = true`, `[provider.claude] web = true` by default. Codex gets an explicit
-  web-search override (probe 4 shape), excluded from the boundary's security comparison. Claude adds `WebSearch`,
+  `config.web_search` = `live` or `disabled` on `thread/start`/`thread/resume` (probe 4), excluded from the
+  boundary's security comparison. Probe 4 showed Codex still reaches the web through its apps (`codex_apps`
+  search service) with web search disabled, so web off also sets `features.apps = false` and the integration record
+  says Apps are off because web access is off. Claude adds `WebSearch`,
   `WebFetch` to `--tools` with allow rules; `verify_init` expects them. Settings > Providers details: a "Web access"
   switch per provider (replacing Codex's "Follows your Codex configuration" row).
 - Work steps gain kinds `WebSearch` (detail: query) and `WebFetch` (detail: URL); they are exempt from the 200-step
@@ -201,7 +218,10 @@ pub enum ContextChange {
 
 - `claude/live.rs`: a registry keyed by agent context: one `ProviderProcess` started with `--input-format
   stream-json` and `--session-id`/`--resume`, kept after `result`. A turn writes one user message (with a `uuid`) and
-  ends on its `result`; acceptance is the message's lifecycle evidence (probe 6), which clears the pending fence.
+  ends on the `result` whose `user_message_uuids` names it; acceptance is that message's `command_lifecycle` `started`
+  event (probe 6), which clears the pending fence (`queued` alone does not). `system/init` repeats per turn and is
+  re-verified. Interrupt answers `still_queued` and ends the turn with `error_during_execution`; the process stays.
+  Idle cost measured at about 200 MB working set per process.
 - Restart with `--resume` when the launch identity changes (tools/grant, deny rules, added directories, Claude Code
   version, append text digest) or after a failure; model and permission changes use control requests.
 - At most 3 live processes (least recently used stops first), idle stop after 5 minutes, all stopped on shutdown.

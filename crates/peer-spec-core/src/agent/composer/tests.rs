@@ -62,6 +62,7 @@ fn facts(to: ComposerRecipient, effective: EditingMode) -> ComposerFacts {
         draft_empty: false,
         agents: Vec::new(),
         to_unavailable: None,
+        unsandboxed_claude_commands: false,
     }
 }
 
@@ -106,6 +107,28 @@ fn an_agent_out_of_reach_moves_an_empty_composer_to_your_agent() {
         (empty.to, empty.to_notice, empty.to_unavailable),
         (OwnAgent, Some(offline), None)
     );
+}
+
+/// SPEC-026 D9: the composer says commands are not sandboxed only when the next submission runs
+/// Claude Code with commands on and no command sandbox on this OS.
+#[test]
+fn unsandboxed_commands_are_named_only_for_claude_code() {
+    let mut facts = facts(OwnAgent, ParallelSessions);
+    facts.unsandboxed_claude_commands = true;
+    assert!(!compose(&facts).unsandboxed_commands, "a Codex model");
+    facts.preferences.model = Some(InlineChatDefaults {
+        model: ModelRef {
+            provider: ProviderKind::ClaudeCode,
+            model_id: "claude-opus-5-5".into(),
+        },
+        reasoning_effort: "high".into(),
+    });
+    assert!(compose(&facts).unsandboxed_commands);
+    facts.unsandboxed_claude_commands = false;
+    assert!(!compose(&facts).unsandboxed_commands, "sandboxed or off");
+    facts.unsandboxed_claude_commands = true;
+    facts.provider = Provider::NotConfigured;
+    assert!(!compose(&facts).unsandboxed_commands, "no selection");
 }
 
 /// Chat and another person's agent run nothing here (REQ-128.2), so no provider matters.

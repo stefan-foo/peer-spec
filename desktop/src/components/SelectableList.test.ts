@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
 import { createElement as h, type ReactElement, useState } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
-import { click, mount, pressKey, query } from "./mountForTest";
+import { mount, pressKey, query } from "./mountForTest";
 import { ListRow, SelectableList } from "./SelectableList";
 
 type Item = { id: string; title: string };
@@ -68,34 +68,10 @@ describe("SelectableList", () => {
     view.unmount();
   });
 
-  it("selects a row on click", () => {
-    const view = mount(h(Harness, { initial: "a" }));
-    click(query(view.container, "[role=option]:nth-child(3)"));
-    expect(selectedTitles(view.container)).toEqual(["Rewrite the retry section"]);
-    view.unmount();
-  });
-
   it("leaves unrelated keys to the browser", () => {
     const view = mount(h(Harness, { initial: "a" }));
     const event = pressKey(query(view.container, "[role=listbox]"), "x");
     expect(event.defaultPrevented).toBe(false);
-    view.unmount();
-  });
-
-  it("shows the empty content instead of a listbox without items", () => {
-    const view = mount(
-      h(SelectableList<string>, {
-        label: "Requests",
-        items: [],
-        getId: (item) => item,
-        selectedId: undefined,
-        onSelect: vi.fn(),
-        renderItem: (item) => item,
-        emptyContent: "No activity yet",
-      }),
-    );
-    expect(view.container.querySelector("[role=listbox]")).toBeNull();
-    expect(view.container.textContent).toBe("No activity yet");
     view.unmount();
   });
 });

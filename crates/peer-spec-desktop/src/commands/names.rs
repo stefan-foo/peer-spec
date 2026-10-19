@@ -172,6 +172,8 @@ pub const COMMANDS: &[&str] = &[
     "save_provider_program",
     "claude_code_commands",
     "save_claude_code_commands",
+    "provider_web_access",
+    "save_provider_web_access",
     "agent_talk_settings",
     "set_agent_talk_policy",
     "set_agent_talk_override",
