@@ -191,57 +191,74 @@ export function ComposerOptions({
   const [first, ...rest] = actions;
   const menu: MenuAction[] = first === undefined ? [] : [{ ...first, separated: false }, ...rest];
 
+  // Claude Code with commands on and no command sandbox: its commands can change anything the
+  // person can, so the composer says so before sending (SPEC-026 D9).
+  const unsandboxed = snapshot.state?.unsandboxed_commands === true && (
+    <span
+      className="composer-tag"
+      title="Claude Code runs commands without a sandbox on this computer. Turn commands off in Settings > Providers."
+    >
+      Not sandboxed
+    </span>
+  );
+
   if (onlyModel && onlyEffort && !models.discovering) {
     return (
-      <span className="composer-options">
-        <span
-          className="composer-chip"
-          data-choice="none"
-          title="Only this model and reasoning level are shown (Settings › Models)"
-        >
-          {chipLabel}
+      <>
+        {unsandboxed}
+        <span className="composer-options">
+          <span
+            className="composer-chip"
+            data-choice="none"
+            title="Only this model and reasoning level are shown (Settings › Models)"
+          >
+            {chipLabel}
+          </span>
         </span>
-      </span>
+      </>
     );
   }
 
   return (
-    <span className="composer-options">
-      <button
-        ref={button}
-        type="button"
-        className="composer-chip"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-label={`Model and options: ${chipText}`}
-        title="Model, reasoning effort and prompt options"
-        onClick={() => {
-          setOpen((shown) => !shown);
-        }}
-        onKeyDown={(event) => {
-          if (event.key === "ArrowDown") {
-            event.preventDefault();
-            setOpen(true);
-          }
-        }}
-      >
-        {chipLabel}
-        <Icon name="menu" size={11} />
-      </button>
-      {open && (
-        <MenuPopup
-          label="Message options"
-          actions={menu}
-          anchor={button}
-          align="end"
-          onDismiss={close}
-          onCloseAll={() => {
-            close();
-            button.current?.focus();
+    <>
+      {unsandboxed}
+      <span className="composer-options">
+        <button
+          ref={button}
+          type="button"
+          className="composer-chip"
+          aria-haspopup="menu"
+          aria-expanded={open}
+          aria-label={`Model and options: ${chipText}`}
+          title="Model, reasoning effort and prompt options"
+          onClick={() => {
+            setOpen((shown) => !shown);
           }}
-        />
-      )}
-    </span>
+          onKeyDown={(event) => {
+            if (event.key === "ArrowDown") {
+              event.preventDefault();
+              setOpen(true);
+            }
+          }}
+        >
+          {chipLabel}
+          <Icon name="menu" size={11} />
+        </button>
+        {open && (
+          <MenuPopup
+            label="Message options"
+            actions={menu}
+            anchor={button}
+            align="end"
+            onDismiss={close}
+            onCloseAll={() => {
+              close();
+              button.current?.focus();
+            }}
+          />
+        )}
+      </span>
+    </>
   );
 }
 
