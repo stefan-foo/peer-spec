@@ -37,9 +37,7 @@ export async function run(app) {
     return { relative_path, expected_revision: snapshot.revision, after_source: snapshot.source + "\n## Review fixture\n\nAccepted in place.\n" };
   }));
   // The provider changes both files in the turn's workspace; the core derives the proposal.
-  await installFakeProvider(app, JSON.stringify({ answer: "Fixture suggestions ready for review.", proposal: {
-    rationale: "Exercise in-place review with disposable source files.",
-  } }), { workspaceSteps: edits.map((edit) => ({ write: { path: edit.relative_path, contents: edit.after_source } })) });
+  await installFakeProvider(app, "Exercise in-place review with disposable source files.\n\nFixture suggestions ready for review.", { workspaceSteps: edits.map((edit) => ({ write: { path: edit.relative_path, contents: edit.after_source } })) });
   await requestEdit(app.window, specification.id, "Suggest the fixture changes for in-place review.", "Review fixture");
   // The change is a card in the discussion's thread; the document shows nothing of it (D8).
   await openRequestThread(app.window, "Review fixture");
