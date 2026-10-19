@@ -27,9 +27,10 @@ use std::time::Instant;
 
 /// The latest provider discovery of one workbench, shared by its interface windows.
 ///
-/// Ownership: part of the agent runtime. Lifecycle: not started until a launch begins it; running
-/// while the launch discovery runs; settled with the latest setup afterwards. Invariant: waiters
-/// are registered only while it runs and are all woken when it settles.
+/// Ownership: part of the agent runtime. Lifecycle: not started until a launch begins it (a host
+/// that will start one first schedules it); running while the launch discovery runs; settled with
+/// the latest setup afterwards. Invariant: waiters are registered only while it is scheduled or
+/// runs and are all woken when it settles.
 #[derive(Default)]
 pub(crate) struct LatestDiscovery {
     slot: Mutex<Slot>,
@@ -54,6 +55,9 @@ enum State {
     /// No discovery was started in this session.
     #[default]
     NotStarted,
+    /// The host will start the launch discovery and has not yet: a window waits for it as it
+    /// does for a running one, instead of finding nothing.
+    Scheduled,
     /// The launch discovery runs under this token.
     Running(Cancellation),
     /// The latest discovery ended; `None` when the launch discovery produced no setup (it was
@@ -69,11 +73,20 @@ impl LatestDiscovery {
             _ => Vec::new(),
         }
     }
+    /// Marks the launch discovery as one the host will start. Does nothing once a discovery was
+    /// scheduled or started.
+    fn schedule(&self) {
+        let mut slot = recover_lock(&self.slot);
+        if matches!(slot.state, State::NotStarted) {
+            slot.state = State::Scheduled;
+        }
+    }
+
     /// Marks the launch discovery running and returns its token; `None` when a discovery already
     /// started, so a launch discovers once.
     fn begin(&self) -> Option<Cancellation> {
         let mut slot = recover_lock(&self.slot);
-        if !matches!(slot.state, State::NotStarted) {
+        if !matches!(slot.state, State::NotStarted | State::Scheduled) {
             return None;
         }
         let cancellation = Cancellation::new();
@@ -100,7 +113,7 @@ impl LatestDiscovery {
         {
             let mut slot = recover_lock(&self.slot);
             match &mut slot.state {
-                State::Running(_) => {
+                State::Scheduled | State::Running(_) => {
                     slot.queued.push(Box::new(change));
                     return true;
                 }
@@ -112,10 +125,19 @@ impl LatestDiscovery {
         true
     }
 
-    /// Cancels a running launch discovery (shutdown).
+    /// Cancels a running launch discovery (shutdown); a scheduled one never starts, so its
+    /// waiting windows are released.
     pub(super) fn cancel(&self) {
-        if let State::Running(cancellation) = &recover_lock(&self.slot).state {
-            cancellation.cancel();
+        let scheduled = match &recover_lock(&self.slot).state {
+            State::Running(cancellation) => {
+                cancellation.cancel();
+                false
+            }
+            State::Scheduled => true,
+            State::NotStarted | State::Settled(_) => false,
+        };
+        if scheduled {
+            self.settle(None, true);
         }
     }
 
@@ -167,7 +189,7 @@ impl LatestDiscovery {
         match &slot.state {
             State::NotStarted => Poll::Ready(None),
             State::Settled(setup) => Poll::Ready(setup.clone()),
-            State::Running(_) => {
+            State::Scheduled | State::Running(_) => {
                 if !slot
                     .waiters
                     .iter()
@@ -192,6 +214,14 @@ impl Drop for Unsettled {
 }
 
 impl Workbench {
+    /// Announces that the host will start this launch's discovery ([`Self::discover_agent_at_launch`]).
+    /// Until it starts, ends or the workbench closes, a window's [`Self::latest_agent_setup`] waits
+    /// for it, so no window finds nothing in the moment between opening and starting. A host that
+    /// never starts a launch discovery does not call this; its windows then find no setup at once.
+    pub fn schedule_launch_discovery(&self) {
+        self.agents.latest_discovery.schedule();
+    }
+
     /// Starts this launch's provider model discovery (SPEC-014 D12) and returns the future that
     /// runs it on the external lane; the host spawns it once after the workbench opens. Only the
     /// first call discovers; later calls return a future that does nothing. The discovery is the
