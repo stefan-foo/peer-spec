@@ -18,7 +18,13 @@ export async function endGuest(guestApp, failures) {
     failures.push(error);
   }
   if (failures.length === 0 && unexpected.length === 0) {
-    guestApp.removeRunDirectory();
+    try {
+      guestApp.removeRunDirectory();
+    } catch (error) {
+      // A process of the exited app can still hold a file for a moment (as in run.mjs); the
+      // leftover directory is disposable and does not fail the scenario.
+      console.log(`    could not remove the guest run directory ${guestApp.runDirectory}: ${error.message}`);
+    }
     return;
   }
   if (unexpected.length > 0) failures.push(new StepFailure(`Guest console errors:\n  ${unexpected.join("\n  ")}`));
