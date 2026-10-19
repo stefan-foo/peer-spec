@@ -581,7 +581,7 @@ const MESSAGES: &[Message] = &[
     },
     Message {
         name: "runFailureAction",
-        purpose: "The person chose Retry, Open settings or Dismiss in the failed state of their own agent's turn in a discussion transcript (the work element `work-<run id>`, which the host emitted with those actions). The host acts on that run: Retry runs its action again, Dismiss acknowledges the failure, Open settings opens Settings.",
+        purpose: "The person chose Retry, Start new session, Open settings or Dismiss in the failed state of their own agent's turn in a discussion transcript (the work element `work-<run id>`, which the host emitted with those actions). The host acts on that run: Retry runs its action again, Start new session ends the discussion's agent context so its next turn reads the whole discussion again, Dismiss acknowledges the failure, Open settings opens Settings.",
         fields: &[
             GENERATION,
             Field::new("runID", Kind::String).limited("maximumIdentifierBytes"),
@@ -1248,7 +1248,7 @@ const POINTER_MODES: &[&str] = &["chat", "own_agent"];
 /// or a whole diagram.
 const COMMENT_TARGET_KINDS: &[&str] = &["word", "selection", "element", "diagram"];
 /// What a `runFailureAction` asks for.
-const RUN_FAILURE_ACTIONS: &[&str] = &["retry", "openSettings", "dismiss"];
+const RUN_FAILURE_ACTIONS: &[&str] = &["retry", "newSession", "openSettings", "dismiss"];
 
 fn one_of(field: &str, value: &Value, allowed: &[&str]) -> Result<(), String> {
     match value.as_str() {

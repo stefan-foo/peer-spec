@@ -169,7 +169,7 @@ If the turn ends with an error, the same line turns into **Failed** (or **Interr
 without an icon, and opens by itself: its last row is the error in red with **Retry**, **Open settings** and
 **Dismiss** under it (Retry is left to a queued request's own receipt; Dismiss only where the core allows it).
 The composer then shows no failure or model caption of its own. Dismiss removes the failed line and the
-discussion no longer needs you; Retry runs the turn's action again, and its new turn replaces the line.
+discussion no longer needs you; Retry runs the turn's action again, and its new turn replaces the line. A turn the agent's context refuses (the session could not be resumed, the repository or permission settings changed, or its containment policy version is not run by this build; the run carries the core's typed `context_refused` mark) offers **Start new session** in place of Retry, since a retry would be refused again; its tooltip reads "Starts a new agent session for this discussion. It reads the whole discussion again." It ends the discussion's agent context (`reset_agent_context`), dismisses the failed line and leaves every message and run; the next turn reads the whole discussion again. Validate with `node scripts/e2e/run.mjs context-refusal`.
 Hovering or focusing an unposted own or peer turn does not treat it as a posted message with a timestamp.
 Another person's answer has no steps. The thread bar lists
 everyone who has written: people connected now first (with a dot), then the others (greyed), then you. A thread with saved messages from another person keeps its participant avatars after sharing ends; live presence and checkout controls remain limited to current sharing. A genuinely solo thread has no participant row or person colours.

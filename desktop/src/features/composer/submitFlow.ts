@@ -51,6 +51,7 @@ const refusalCodes: ReadonlySet<string> = new Set([
   "project_not_trusted",
   "provider_setup_required",
   "shared_discussion_required",
+  "context_refused",
 ]);
 
 /** Whether a call that failed with `code` may still have taken effect (see {@link refusalCodes}). */

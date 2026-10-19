@@ -1894,6 +1894,7 @@ fn populated_schema_27(scratch: &Scratch) {
         discarded_files: Vec::new(),
         workspace_notes: Vec::new(),
         trailer_issue: None,
+        context_refused: false,
         status: crate::agent::AgentRunStatus::Running,
         requested_model: crate::agent::ModelRef::codex("gpt-a"),
         requested_reasoning_effort: "high".into(),

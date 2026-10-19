@@ -1303,6 +1303,7 @@ impl Workbench {
             discarded_files: Vec::new(),
             workspace_notes: Vec::new(),
             trailer_issue: None,
+            context_refused: false,
             status: AgentRunStatus::Preparing,
             requested_model: configuration.model.clone(),
             requested_reasoning_effort: configuration.reasoning_effort.clone(),

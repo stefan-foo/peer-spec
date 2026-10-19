@@ -3,7 +3,7 @@
 //! A context's binding is a provider context reference: the provider that owns it and its thread
 //! identifier, with the provider's boundary record stored opaquely (Codex: `codex::boundary`). A
 //! context bound to one provider is never resumed by another (D22).
-use super::{AgentRun, ModelRef, capture::Capture, policy, unavailable};
+use super::{AgentRun, ModelRef, capture::Capture, policy};
 use crate::WorkbenchError;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -192,9 +192,10 @@ impl Continuation {
     }
 }
 
+/// The typed refusal of a context the provider cannot resume ([`WorkbenchError::ContextRefused`]).
 pub(super) fn refused() -> WorkbenchError {
-    unavailable(
-        "Conversation continuity could not be resumed. Start a new agent context explicitly; the failed run and captured input remain available.",
+    WorkbenchError::ContextRefused(
+        "Conversation continuity could not be resumed. Start a new agent context explicitly; the failed run and captured input remain available.".into(),
     )
 }
 

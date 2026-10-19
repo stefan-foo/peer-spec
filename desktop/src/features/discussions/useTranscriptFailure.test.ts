@@ -10,7 +10,7 @@ import { useTranscriptFailure } from "./useTranscriptFailure";
 const mocks = vi.hoisted(() => ({
   runAppCommand: vi.fn(),
   jobs: [] as { job_id: string }[],
-  session: { retryFailedRun: vi.fn(), dismissRunFailure: vi.fn() },
+  session: { retryFailedRun: vi.fn(), startNewSession: vi.fn(), dismissRunFailure: vi.fn() },
 }));
 vi.mock("../../app/appCommands", () => ({ runAppCommand: mocks.runAppCommand }));
 vi.mock("../editing/useEditing", () => ({
@@ -29,8 +29,21 @@ const report = (result: Result) => {
   seen.result = result;
 };
 
-function Probe({ status, dismissed = false }: { status: AgentRunStatus; dismissed?: boolean }) {
-  const working = { runId: "r1", status, work: workLineModel(status, null, 0, "", "The provider stopped") };
+function Probe({
+  status,
+  dismissed = false,
+  contextRefused = false,
+}: {
+  status: AgentRunStatus;
+  dismissed?: boolean;
+  contextRefused?: boolean;
+}) {
+  const working = {
+    runId: "r1",
+    status,
+    contextRefused,
+    work: workLineModel(status, null, 0, "", "The provider stopped"),
+  };
   const snapshot = { latest_run_id: "r1", latest_run_failure_dismissed: dismissed } as ConversationSnapshot;
   const result = useTranscriptFailure("spec", "c1", working, snapshot, vi.fn());
   useEffect(() => {
@@ -46,6 +59,7 @@ beforeEach(() => {
   mocks.jobs = [];
   mocks.session.retryFailedRun.mockReset();
   mocks.session.dismissRunFailure.mockReset();
+  mocks.session.startNewSession.mockReset();
   mocks.runAppCommand.mockReset();
 });
 
@@ -63,6 +77,17 @@ describe("the transcript's failed agent turn", () => {
     expect(mocks.session.retryFailedRun).toHaveBeenCalledExactlyOnceWith("r1");
     expect(mocks.session.dismissRunFailure).toHaveBeenCalledExactlyOnceWith("r1");
     expect(mocks.runAppCommand).toHaveBeenCalledExactlyOnceWith("open_settings");
+    view.unmount();
+  });
+
+  it("offers Start new session instead of Retry when the agent context cannot continue", async () => {
+    const view = mount(h(Probe, { status: "Failed", contextRefused: true }));
+    expect(actions()).toEqual(["newSession", "openSettings", "dismiss"]);
+    await act(async () => {
+      result()?.act("r1", "newSession");
+      await Promise.resolve();
+    });
+    expect(mocks.session.startNewSession).toHaveBeenCalledExactlyOnceWith("r1", "c1");
     view.unmount();
   });
 

@@ -41,10 +41,11 @@ export function isActiveStatus(status: AgentRunStatus): boolean {
  * What the person can do about their own agent's turn that ended with an error, in the order the
  * failed work line offers it (the renderer message `runFailureAction` names it).
  */
-export type RunFailureAction = "retry" | "openSettings" | "dismiss";
+export type RunFailureAction = "retry" | "newSession" | "openSettings" | "dismiss";
 
 const runFailureActions: readonly string[] = [
   "retry",
+  "newSession",
   "openSettings",
   "dismiss",
 ] satisfies RunFailureAction[];

@@ -86,17 +86,24 @@ function workStepMarkup(step: WorkLineModel["steps"][number]): string {
 /** The labels of the failed work line's actions; the renderer turns each into a button that posts `runFailureAction`. */
 const runFailureActionLabels: Readonly<Record<RunFailureAction, string>> = {
   retry: "Retry",
+  newSession: "Start new session",
   openSettings: "Open settings",
   dismiss: "Dismiss",
+};
+
+/** The tooltip of an action that needs one; the renderer keeps it on the button. */
+const runFailureActionTitles: Readonly<Partial<Record<RunFailureAction, string>>> = {
+  newSession: "Starts a new agent session for this discussion. It reads the whole discussion again.",
 };
 
 /** The failed state's last row: the run's error and its actions, which the renderer makes buttons of. */
 function failureMarkup(failure: string, actions: readonly RunFailureAction[]): string {
   const buttons = actions
-    .map(
-      (action) =>
-        `<span class="discussion-work-action action-${action}">${escapeText(runFailureActionLabels[action])}</span>`,
-    )
+    .map((action) => {
+      const title = runFailureActionTitles[action];
+      const titleAttribute = title === undefined ? "" : ` title="${escapeText(title)}"`;
+      return `<span class="discussion-work-action action-${action}"${titleAttribute}>${escapeText(runFailureActionLabels[action])}</span>`;
+    })
     .join("");
   return (
     `<li class="work-failure"><p class="work-text">${escapeText(failure)}</p>` +
