@@ -35,6 +35,18 @@
   outline-offset: -2px;
 }
 
+/* Instructions a turn did not send: the label and why, aligned with the folded parts' labels. */
+.agent-input-unchanged {
+  display: flex;
+  gap: var(--space-3);
+  align-items: baseline;
+  margin: 0;
+  padding-block: var(--space-1);
+  padding-inline-start: calc(11px + var(--space-2-5));
+  font-size: var(--font-size-caption);
+  color: var(--color-text-tertiary);
+}
+
 .agent-input-meta {
   font-size: var(--font-size-caption);
   font-weight: normal;
