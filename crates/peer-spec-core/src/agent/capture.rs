@@ -27,6 +27,10 @@ pub(super) struct Capture {
     /// the private specification copy the provider works in and may write. `None` for a run
     /// without a workspace (a project discussion).
     pub workspace: Option<PathBuf>,
+    /// The context's `new-specification` folder in a project discussion (SPEC-026 D2), made
+    /// equal to the Pending creation before the turn and writable by the provider; `None` in a
+    /// specification discussion.
+    pub new_specification: Option<PathBuf>,
     /// The digest of the repository instructions this turn gave, set once
     /// [`Self::write_turn_context`] recorded them (`None` inside: it gave none).
     sent_instructions: std::sync::OnceLock<Option<String>>,
@@ -213,6 +217,9 @@ pub(super) struct Manifest {
     /// New ordered sessions may refresh their originating transcript at explicit dispatch.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     queued_session_context: bool,
+    /// The discussion's title was still provisional at admission (SPEC-026 D16).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    provisional_title: bool,
     /// Exact prerequisite argument distinguishes immutable retries from inherited logical links.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     requested_queue_dependency: Option<String>,
@@ -362,6 +369,17 @@ pub(super) struct ReconciliationEvidence {
     pub eligible_paths: Vec<String>,
 }
 impl FrozenInput {
+    /// In a project discussion, the Pending creation proposal this admission froze (`None`
+    /// inside when there is none); `None` in a specification discussion.
+    pub(super) fn project_pending_creation(
+        &self,
+    ) -> Option<Option<&crate::review::creation::CreationProposal>> {
+        self.manifest
+            .project
+            .as_ref()
+            .map(|project| project.pending_creation.as_ref())
+    }
+
     /// The live specification `specification_id` as this admission froze it: the folder its
     /// workspace copies, refused by identity if it was replaced since (SPEC-016 DD-02).
     pub(super) fn specification_root(
@@ -978,6 +996,11 @@ pub(super) fn freeze_prepared(
         AgentActionIntent::Answer | AgentActionIntent::PrepareWorkerRequest => &templates.ask,
         AgentActionIntent::RequestEdit => &templates.request_edit,
     };
+    let provisional_title: bool = state.store.connection.query_row(
+        "SELECT title_origin='fallback' FROM conversations WHERE id=?1",
+        [conversation_id],
+        |row| row.get(0),
+    )?;
     let sent_messages: Option<String> = state
         .store
         .connection
@@ -1066,6 +1089,7 @@ pub(super) fn freeze_prepared(
             submitted_instruction: None,
             intervening_source_operations: Vec::new(),
             queued_session_context: false,
+            provisional_title,
             requested_queue_dependency: None,
             rendered_prompt: None,
             prompt_input: Some(prompt_input),
@@ -1221,28 +1245,6 @@ pub(super) fn build(
     platform::set_access_mode(&run_root, AccessMode::OWNER_ONLY_DIRECTORY)?;
     let directory = platform::canonicalize(&directory)?;
     let scratch = platform::canonicalize(&scratch)?;
-    if let Some(pending) = input
-        .manifest
-        .project
-        .as_ref()
-        .and_then(|project| project.pending_creation.as_ref())
-    {
-        for file in &pending.files {
-            checkpoint()?;
-            let relative = crate::spec_path::SpecPath::parse(&file.relative_path)?;
-            let bytes = crate::review::creation::object(storage_directory, &file.digest)?;
-            if bytes.len() != file.size {
-                return Err(WorkbenchError::RecoveryRequired(
-                    "Pending creation object size differs from evidence.".into(),
-                ));
-            }
-            let target = files::os_path(&directory.join("creation"), &relative);
-            if let Some(parent) = target.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            write_captured(&target, &bytes)?;
-        }
-    }
     // The specification files are the workspace's base, read once by its synchronization
     // (SPEC-016 DD-02); the agent works in the copy, so the capture holds no copy of its own. A
     // project discussion's run has no workspace and captures no source (SPEC-014 §4.3).
@@ -1398,6 +1400,7 @@ pub(super) fn build(
         configuration: input.configuration,
         repository,
         workspace: working_directory,
+        new_specification: None,
         sent_instructions: std::sync::OnceLock::new(),
     })
 }
@@ -1411,21 +1414,6 @@ impl Capture {
             .unwrap_or(&self.repository.working_directory)
     }
 
-    /// Only project RequestEdit uses creation output; Ask and specification contracts stay unchanged.
-    pub fn uses_creation(&self) -> Result<bool, WorkbenchError> {
-        let manifest: Manifest = serde_json::from_str(&self.manifest)?;
-        Ok(manifest.project.is_some() && manifest.action.intent == AgentActionIntent::RequestEdit)
-    }
-
-    /// The admitted owner selects the provider-neutral schema.
-    pub fn output_schema(&self) -> Result<serde_json::Value, WorkbenchError> {
-        let manifest: Manifest = serde_json::from_str(&self.manifest)?;
-        let owner = crate::conversations::DiscussionOwner::from_columns(
-            manifest.specification_id.as_deref(),
-            manifest.project.as_ref().map(|p| p.project_id.as_str()),
-        )?;
-        Ok(super::output::schema_for(&owner, manifest.action.intent))
-    }
     pub(super) fn compact_requested(&self) -> Result<bool, WorkbenchError> {
         let manifest: Manifest = serde_json::from_str(&self.manifest)?;
         Ok(manifest.compact_worker_context)
@@ -1488,6 +1476,7 @@ impl Capture {
                 && manifest.worker_options.as_ref().is_none_or(|options| {
                     options.default_mode != super::scheduling::EditingMode::SingleWorker
                 }),
+            provisional_title: manifest.provisional_title,
         });
         context.insert(
             "peerspec_action".into(),
@@ -1495,23 +1484,21 @@ impl Capture {
         );
         // A project discussion has no specification and no captured source (SPEC-014 §4.5).
         if let Some(project) = &manifest.project {
-            let creation = (intent == AgentActionIntent::RequestEdit).then(|| {
-                super::instructions::CreationFacts {
-                    staging: self
-                        .configuration
-                        .model
-                        .provider
-                        .stages_files()
-                        .then(|| self.scratch.join("proposals")),
-                    roots: &project.roots,
-                    predecessor: project.pending_creation.as_ref().map(|pending| {
-                        (
-                            self.directory.join("creation"),
-                            pending.summary.proposal_id.as_str(),
+            let creation = (intent == AgentActionIntent::RequestEdit)
+                .then(|| {
+                    let folder = self.new_specification.as_deref().ok_or_else(|| {
+                        WorkbenchError::RecoveryRequired(
+                            "This project turn has no new-specification folder. Ask the agent again."
+                                .into(),
                         )
-                    }),
-                }
-            });
+                    })?;
+                    Ok::<_, WorkbenchError>(super::instructions::CreationFacts {
+                        folder,
+                        roots: &project.roots,
+                        pending: project.pending_creation.is_some(),
+                    })
+                })
+                .transpose()?;
             context.insert(
                 "peerspec_project".into(),
                 serde_json::json!({"kind":"application","value":

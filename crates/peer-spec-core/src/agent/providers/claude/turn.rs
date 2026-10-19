@@ -6,7 +6,8 @@
 //! 2. Loads the context's continuity: a bound context resumes its Claude Code session, whose
 //!    boundary must match; a new one gets a session identity chosen here. The continuity fence
 //!    is set before the process starts, as for Codex.
-//! 3. Chooses the turn's grant from its workspace and the user's commands setting, starts one
+//! 3. Chooses the turn's grant from its writable folder (the workspace, or a project
+//!    discussion's `new-specification` folder) and the user's commands setting, starts one
 //!    process per turn in the working directory (`invocation`), sends one user message with the
 //!    turn prompt and the rendered context, and reads its lines (`stream`) until `result`.
 //! 4. At `system/init`: verifies the report, binds a new session, records the posted messages it
@@ -18,15 +19,17 @@
 //!    the open stdin as a user message with the request id as its `uuid` and `priority: "next"`,
 //!    so the model takes it at its next tool boundary without an interrupt. Its `started`
 //!    lifecycle event (or its `uuid` in `result.user_message_uuids`) is the delivery evidence;
-//!    `cancelled`, `discarded` or `refused` returns it to the list. When the final answer starts,
-//!    each message not started yet is cancelled (`cancel_async_message`), and at `result` the turn
-//!    waits a short grace for the outcomes. A cancel not confirmed, or a start after `result`,
+//!    `cancelled`, `discarded` or `refused` returns it to the list. When the model ends its turn
+//!    (the final answer is written), each message not started yet is cancelled
+//!    (`cancel_async_message`), and at `result` the turn waits a short grace for the outcomes.
+//!    A cancel not confirmed, or a start after `result`,
 //!    leaves the request `Sending`, which the terminal save makes `Uncertain`: never re-sent. Such
 //!    a message may still be in the session's history, so the context is fenced as after any
 //!    uncertain delivery (`continuity::pending`): it is not resumed; a new context starts fresh.
 //!    A failure to record an outcome is logged and leaves the request to the terminal save.
 //!
-//! The terminal output goes through the neutral [`FinalOutput`] path. Clarifying questions arrive
+//! The terminal output, the `result` line's Markdown (SPEC-026 D1), goes through the neutral
+//! [`FinalOutput`] path. Clarifying questions arrive
 //! as prose in the answer (E8 end-and-resume is a later increment); answer commands on the run's
 //! channel are ignored, because no question form reaches a Claude Code turn.
 use super::executable;
@@ -97,7 +100,11 @@ pub(in crate::agent) fn turn(
     let configuration = &choice::with_offered_effort(configuration.clone(), &models.models())?;
     let reported_models = models.reported_ids(&configuration.model.model_id);
     let grant = Grant::for_turn(
-        capture.workspace.as_deref(),
+        capture
+            .workspace
+            .as_deref()
+            .or(capture.new_specification.as_deref()),
+        &capture.scratch,
         settings.claude_commands,
         [&capture.repository.root, &capture.directory],
     );
@@ -131,8 +138,7 @@ pub(in crate::agent) fn turn(
         Some(id) => Session::Resume(id),
         None => Session::New(uuid::Uuid::new_v4().to_string()),
     };
-    let schema = capture.output_schema()?;
-    let message = user_message(capture, grant, &schema)?;
+    let message = user_message(capture, grant)?;
     let invocation = Invocation {
         executable: &executable,
         model: &configuration.model.model_id,
@@ -140,8 +146,9 @@ pub(in crate::agent) fn turn(
         session: &session,
         repository: &capture.repository.root,
         capture: &capture.directory,
+        scratch: &capture.scratch,
+        new_specification: capture.new_specification.as_deref(),
         instructions: continuity::DEVELOPER_INSTRUCTIONS,
-        schema: &schema,
         policy: &policy,
         grant,
     };
@@ -186,7 +193,6 @@ pub(in crate::agent) fn turn(
         policy: &policy,
         grant,
         reported_models: &reported_models,
-        creation: capture.uses_creation()?,
         last_persisted: Instant::now(),
         dirty: false,
         interrupt: None,
@@ -220,16 +226,12 @@ fn boundary(capture: &Capture, policy: &ContainmentPolicy) -> Value {
 
 /// The one user message of a turn: the turn prompt, then each application or untrusted context
 /// entry in its own marked section (Codex receives the same entries as structured context). The
-/// turn context states the editing means of `grant`. The prompt, the entries and `schema` are
-/// recorded as the turn's effective input (SPEC-020 REQ-132.3).
-fn user_message(
-    capture: &Capture,
-    grant: Grant<'_>,
-    schema: &Value,
-) -> Result<Value, WorkbenchError> {
+/// turn context states the editing means of `grant`. The prompt and the entries are recorded as
+/// the turn's effective input (SPEC-020 REQ-132.3); no output schema is sent (SPEC-026 D1).
+fn user_message(capture: &Capture, grant: Grant<'_>) -> Result<Value, WorkbenchError> {
     let prompt = capture.turn_prompt()?;
     let context = capture.additional_context(grant.editing_means())?;
-    instructions::record_effective_input(capture, &prompt, &context, schema)?;
+    instructions::record_effective_input(capture, &prompt, &context, None)?;
     let mut text = prompt;
     if let Value::Object(entries) = context {
         for (name, entry) in entries {
@@ -318,7 +320,6 @@ struct Live<'a> {
     grant: Grant<'a>,
     /// What `system/init` may report as the chosen model (`stream::Expected::models`).
     reported_models: &'a [&'a str],
-    creation: bool,
     last_persisted: Instant,
     /// The preview changed since the last persisted snapshot.
     dirty: bool,
@@ -341,7 +342,7 @@ struct Steering {
     sent: Vec<String>,
     /// Cancel control requests awaiting their response, by control request id → request id.
     cancels: Vec<(String, String)>,
-    /// The final answer started: nothing more is sent, and what did not start is cancelled.
+    /// The final answer is written: nothing more is sent, and what did not start is cancelled.
     closed: bool,
     /// The `result` arrived: a message starting now runs after the turn and is not delivered.
     ended: bool,
@@ -473,7 +474,7 @@ impl Live<'_> {
                             ),
                         }));
                     };
-                    return FinalOutput::parse(&output, self.creation);
+                    return FinalOutput::parse(&output, false);
                 }
                 Line::Answering => self.close_steering(),
                 Line::Message { uuid, progress } => {
@@ -631,8 +632,8 @@ impl Live<'_> {
         }
     }
 
-    /// The final answer started: no more messages are sent, and each sent message that did not
-    /// start is cancelled. A cancel that cannot be sent is decided at the terminal save.
+    /// The final answer is written: no more messages are sent, and each sent message that did
+    /// not start is cancelled. A cancel that cannot be sent is decided at the terminal save.
     fn close_steering(&mut self) {
         self.steering.closed = true;
         for id in &self.steering.sent {

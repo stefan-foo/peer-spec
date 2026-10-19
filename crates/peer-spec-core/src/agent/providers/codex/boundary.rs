@@ -49,6 +49,7 @@ pub(in crate::agent) fn requested(
             .workspace
             .as_ref()
             .map(|_| Path::new("/peer-workspace")),
+        capture.new_specification.as_deref(),
         Path::new("/peer-scratch"),
         configuration,
         policy,
@@ -110,7 +111,10 @@ impl Boundary {
         let runtime_workspace_roots = policy::runtime_workspace_roots(
             &capture.repository.root,
             &capture.directory,
-            capture.workspace.as_deref(),
+            capture
+                .workspace
+                .as_deref()
+                .or(capture.new_specification.as_deref()),
             configuration,
         )?;
         let thread = &response["thread"];

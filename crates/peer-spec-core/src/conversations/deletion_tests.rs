@@ -223,6 +223,7 @@ fn discussion_deletion_removes_live_data_without_source_or_provenance_loss_and_n
                 "Late provider callback",
                 "codex:fixture",
                 &reply.id,
+                &[],
             )
             .is_err()
         );

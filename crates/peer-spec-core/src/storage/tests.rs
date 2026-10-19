@@ -1893,6 +1893,7 @@ fn populated_schema_27(scratch: &Scratch) {
         excluded_files: Vec::new(),
         discarded_files: Vec::new(),
         workspace_notes: Vec::new(),
+        trailer_issue: None,
         status: crate::agent::AgentRunStatus::Running,
         requested_model: crate::agent::ModelRef::codex("gpt-a"),
         requested_reasoning_effort: "high".into(),
@@ -2540,6 +2541,37 @@ fn schema_34_upgrade_keeps_rows_and_dismisses_no_failure() {
     assert_eq!(dismissed, 0);
     drop(store);
     assert_eq!(inspect_for(&scratch.0, 33).unwrap(), StoreGeneration::Newer);
+}
+
+/// Schema 35 adds the replies an agent answer suggests (SPEC-026 D15), a nullable column that
+/// existing messages leave empty and a person's message never sets: every existing row is kept and
+/// a schema 34 build refuses the upgraded store.
+#[test]
+fn schema_35_upgrade_keeps_messages_without_suggested_replies() {
+    let scratch = Scratch::new("suggested-replies-upgrade");
+    populated_schema_31(&scratch);
+    let owned = owned_rows(&database(&scratch.0));
+    let store = scratch.open().unwrap();
+    let db = &store.connection;
+    assert_eq!(owned_rows(db), owned);
+    let suggested: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM messages WHERE suggested_replies IS NOT NULL",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(suggested, 0);
+    assert!(
+        db.execute(
+            "UPDATE messages SET suggested_replies='[\"Yes\"]' WHERE id='m3'",
+            []
+        )
+        .is_err(),
+        "a person's message suggests no replies"
+    );
+    drop(store);
+    assert_eq!(inspect_for(&scratch.0, 34).unwrap(), StoreGeneration::Newer);
 }
 
 #[test]

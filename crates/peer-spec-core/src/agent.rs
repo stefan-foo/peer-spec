@@ -13,6 +13,7 @@ mod follow_ups;
 pub mod instructions;
 mod launch_discovery;
 mod limits;
+mod new_specification;
 pub(crate) mod output;
 mod ownership;
 mod persistence;
@@ -101,7 +102,9 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
-pub use submission::{SubmitAction, SubmitReceipt, SubmitRequest, TurnStartReason};
+pub use submission::{
+    SubmitAction, SubmitReceipt, SubmitRequest, SuggestedReplyReceipt, TurnStartReason,
+};
 pub use types::*;
 pub use usage::{
     ContextObservation, ContextScope, ContextState, ContextUsage, TokenCounts, UsageGap,
@@ -1254,6 +1257,7 @@ impl Workbench {
             excluded_files: Vec::new(),
             discarded_files: Vec::new(),
             workspace_notes: Vec::new(),
+            trailer_issue: None,
             status: AgentRunStatus::Preparing,
             requested_model: configuration.model.clone(),
             requested_reasoning_effort: configuration.reasoning_effort.clone(),
@@ -1784,6 +1788,9 @@ fn prepare_run(
     let checkpoint = || stop.check();
     let prepared = (|| {
         capture::discard_pending(&directory, &run.run_id)?;
+        let pending_creation = frozen
+            .project_pending_creation()
+            .map(|pending| pending.cloned());
         let preparation = match &workspace_owner {
             Some(owner) => Some(workspace::prepare_turn(
                 &state,
@@ -1809,6 +1816,13 @@ fn prepare_run(
             &cancellation,
             &checkpoint,
         )?;
+        let mut capture = capture;
+        // A project discussion's folder starts every turn from its Pending creation (D2).
+        capture.new_specification = pending_creation
+            .map(|pending| {
+                new_specification::restore(&directory, &run.context_id, pending.as_ref())
+            })
+            .transpose()?;
         stop.check_now()?;
         let state = state
             .writer()

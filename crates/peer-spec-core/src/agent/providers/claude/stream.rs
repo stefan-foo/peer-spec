@@ -3,14 +3,15 @@
 //! line type, which newer versions add freely.
 //!
 //! - `system/init` is verified against the invocation contract ([`verify_init`]).
-//! - `stream_event` content deltas of the main conversation (no `parent_tool_use_id`) build the
-//!   preview: the partial `answer` of the structured-output tool's JSON input, or plain text.
+//! - `stream_event` text deltas of the main conversation (no `parent_tool_use_id`) build the
+//!   preview: the streamed Markdown without its trailer (SPEC-026 D1, D15).
 //! - Main-conversation tool-use and result reports retain bounded work metadata without tool output.
+//! - A main-conversation `message_delta` stream event that ends the model's turn (`stop_reason`
+//!   `end_turn`) means the final answer is written ([`Line::Answering`]): a plain Markdown answer
+//!   has no earlier sign (SPEC-026 D1).
 //! - Main-conversation `assistant` usage and the `result` line's `modelUsage` are kept for the
 //!   turn's context usage report, before any other handling of the line (SPEC-012 D6);
 //!   `rate_limit_event` reports a limit bucket ([`Line::RateLimit`]).
-//! - The main conversation's `assistant` message calling the structured-output tool starts the
-//!   final answer ([`Line::Answering`]).
 //! - `command_lifecycle` reports a streamed user message starting or being dropped
 //!   ([`Line::Message`], `msg_lifecycle_v1`; SPEC-016 DD-13a).
 //! - `result` ends the turn ([`Finished`]).
@@ -25,8 +26,6 @@ use crate::agent::{output::preview, unavailable};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-/// The tool Claude Code adds for `--json-schema`; its input is the structured result.
-const STRUCTURED_OUTPUT: &str = "StructuredOutput";
 /// Largest preview text kept from plain text deltas.
 const PREVIEW_LIMIT: usize = 256 * 1024;
 
@@ -40,7 +39,7 @@ pub(super) enum Line {
     WorkSteps(Vec<StepUpdate>),
     /// A `rate_limit_event` the account's limits record (SPEC-012 D6).
     RateLimit(LimitBucket),
-    /// The model calls the structured-output tool: the final answer is being written.
+    /// The model ended its turn: the final answer is written and no more messages are taken.
     Answering,
     /// A user message streamed into the turn, identified by the `uuid` it was sent with.
     Message {
@@ -83,7 +82,7 @@ pub(super) struct Finished {
     /// `success`, `error_during_execution`, `error_max_turns`, ...
     pub subtype: String,
     pub session_id: String,
-    /// The structured output as JSON text, else the result text; `None` for an error.
+    /// The final Markdown reply (`result`); `None` for an error.
     pub output: Option<String>,
     /// For an error, Claude Code's own explanation (its `result` text, for example an API or
     /// sign-in failure) on one line, cut with `…` after [`ERROR_TEXT_LIMIT`] characters, when it
@@ -109,8 +108,8 @@ pub(super) struct Expected<'a> {
 /// Accumulates the main conversation's streamed content into a preview.
 #[derive(Default)]
 pub(super) struct Stream {
-    /// Content block index → whether it is the structured-output tool, and its text so far.
-    blocks: BTreeMap<u64, (bool, String)>,
+    /// Text content block index → its text so far.
+    blocks: BTreeMap<u64, String>,
     preview: String,
     /// Bounded partial tool arguments; completed assistant messages provide authoritative input.
     tools: BTreeMap<u64, ToolBlock>,
@@ -144,24 +143,19 @@ impl Stream {
             Some("system") if value["subtype"] == "init" => {
                 verify_init(value, expected).map(Line::Init)
             }
+            Some("stream_event")
+                if value["parent_tool_use_id"].is_null()
+                    && value["event"]["type"] == "message_delta"
+                    && value["event"]["delta"]["stop_reason"] == "end_turn" =>
+            {
+                Ok(Line::Answering)
+            }
             Some("stream_event") if value["parent_tool_use_id"].is_null() => {
                 Ok(if self.event(&value["event"]) {
                     Line::Preview
                 } else {
                     Line::Other
                 })
-            }
-            Some("assistant")
-                if value["parent_tool_use_id"].is_null()
-                    && value["message"]["content"]
-                        .as_array()
-                        .is_some_and(|blocks| {
-                            blocks.iter().any(|block| {
-                                block["type"] == "tool_use" && block["name"] == STRUCTURED_OUTPUT
-                            })
-                        }) =>
-            {
-                Ok(Line::Answering)
             }
             Some("command_lifecycle") => Ok(match value["state"].as_str() {
                 Some("started") => MessageProgress::Started,
@@ -344,35 +338,25 @@ impl Stream {
         };
         match event["type"].as_str() {
             Some("content_block_start") => {
-                let block = &event["content_block"];
-                let structured = block["type"] == "tool_use" && block["name"] == STRUCTURED_OUTPUT;
-                if structured || block["type"] == "text" {
-                    self.blocks.insert(index, (structured, String::new()));
+                if event["content_block"]["type"] == "text" {
+                    self.blocks.insert(index, String::new());
                 }
                 false
             }
-            Some("content_block_delta") => {
-                let Some((structured, text)) = self.blocks.get_mut(&index) else {
-                    return false;
-                };
-                let delta = &event["delta"];
-                let chunk = match (delta["type"].as_str(), *structured) {
-                    (Some("input_json_delta"), true) => delta["partial_json"].as_str(),
-                    (Some("text_delta"), false) => delta["text"].as_str(),
-                    _ => None,
-                };
-                let Some(chunk) = chunk else {
+            Some("content_block_delta") if event["delta"]["type"] == "text_delta" => {
+                let (Some(text), Some(chunk)) =
+                    (self.blocks.get_mut(&index), event["delta"]["text"].as_str())
+                else {
                     return false;
                 };
                 if text.len() + chunk.len() > crate::agent::output::FINAL_LIMIT {
                     return false;
                 }
                 text.push_str(chunk);
-                let next = if *structured {
-                    preview::answer(text).unwrap_or_default()
-                } else {
-                    text.chars().take(PREVIEW_LIMIT).collect()
-                };
+                let next: String = preview::without_trailer(text)
+                    .chars()
+                    .take(PREVIEW_LIMIT)
+                    .collect();
                 if next.is_empty() || next == self.preview {
                     return false;
                 }
@@ -455,7 +439,7 @@ pub(super) fn verify_init(value: &Value, expected: &Expected<'_>) -> Result<Init
     let extra: Vec<&str> = tools
         .iter()
         .copied()
-        .filter(|tool| !expected.tools.contains(tool) && *tool != STRUCTURED_OUTPUT)
+        .filter(|tool| !expected.tools.contains(tool))
         .collect();
     if !extra.is_empty() {
         return refuse(format!("extra tools {}", extra.join(", ")));
@@ -527,8 +511,6 @@ fn finished(value: &Value) -> Result<Finished, WorkbenchError> {
         .to_owned();
     let output = if is_error {
         None
-    } else if !value["structured_output"].is_null() {
-        Some(value["structured_output"].to_string())
     } else {
         value["result"].as_str().map(str::to_owned)
     };
@@ -576,7 +558,7 @@ mod tests {
 
     fn init() -> Value {
         json!({"type":"system","subtype":"init","session_id":"s1","model":"claude-haiku-5-5",
-            "permissionMode":"dontAsk","tools":["Glob","Grep","Read","StructuredOutput"],"mcp_servers":[],
+            "permissionMode":"dontAsk","tools":["Glob","Grep","Read"],"mcp_servers":[],
             "plugins":[{"name":"cc-plugin-agents-md","path":"builtin","source":"cc-plugin-agents-md@builtin"}],
             "claude_code_version":"2.1.293","capabilities":["interrupt_receipt_v1"]})
     }
@@ -624,52 +606,64 @@ mod tests {
     /// is refused; the commands grant expects it, and the edit-tools grant expects Edit and Write.
     #[test]
     fn verify_init_refuses_bash_without_the_setting() {
+        use super::super::invocation::Grant;
         let workspace = std::path::Path::new("/w");
-        let tools = |grant: super::super::invocation::Grant<'_>| Expected {
+        let scratch = std::path::Path::new("/s");
+        let tools = |grant: Grant<'_>| Expected {
             tools: grant.tools(),
             ..expected()
         };
-        let edit_tools = tools(super::super::invocation::Grant::EditTools { workspace });
-        let commands = tools(super::super::invocation::Grant::Commands {
+        let edit_tools = tools(Grant::EditTools { workspace, scratch });
+        let scratch_only = tools(Grant::ScratchOnly { scratch });
+        let commands = tools(Grant::Commands {
             workspace,
+            scratch,
             sandbox: None,
         });
         let mut report = init();
-        report["tools"] = json!([
-            "Bash",
-            "Edit",
-            "Glob",
-            "Grep",
-            "Read",
-            "StructuredOutput",
-            "Write"
-        ]);
+        report["tools"] = json!(["Bash", "Edit", "Glob", "Grep", "Read", "Write"]);
         let error = verify_init(&report, &edit_tools).unwrap_err().to_string();
         assert!(error.contains("extra tools Bash"), "{error}");
         verify_init(&report, &commands).unwrap();
-        report["tools"] = json!(["Edit", "Glob", "Grep", "Read", "StructuredOutput", "Write"]);
+        report["tools"] = json!(["Edit", "Glob", "Grep", "Read", "Write"]);
         verify_init(&report, &edit_tools).unwrap();
+        // SPEC-026 D3: a grant without a workspace still has the edit tools, for scratch.
+        verify_init(&report, &scratch_only).unwrap();
         let error = verify_init(&report, &commands).unwrap_err().to_string();
         assert!(error.contains("missing tools Bash"), "{error}");
+        // SPEC-026 D1: no structured-output tool is expected any more.
+        report["tools"] = json!(["Edit", "Glob", "Grep", "Read", "StructuredOutput", "Write"]);
+        let error = verify_init(&report, &edit_tools).unwrap_err().to_string();
+        assert!(error.contains("extra tools StructuredOutput"), "{error}");
     }
 
-    /// The preview follows the structured output's partial answer, ignores sub-agent events and
-    /// tolerates unknown lines.
+    /// SPEC-026 D1, REQ-155.1: the preview is the streamed Markdown without its trailer; it
+    /// ignores sub-agent events and tolerates unknown lines; the result's text is the output.
     #[test]
-    fn the_preview_follows_the_structured_answer() {
+    fn the_preview_follows_the_streamed_markdown_without_its_trailer() {
         let mut stream = Stream::default();
         let start = json!({"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_start","index":1,
-            "content_block":{"type":"tool_use","name":"StructuredOutput","input":{}}}});
+            "content_block":{"type":"text","text":""}}});
         assert_eq!(stream.line(&start, &expected()).unwrap(), Line::Other);
-        for chunk in ["{\"answer\":\"Blue", " heron\",\"proposal\":null}"] {
+        for chunk in ["## Blue", " heron\n<!-- peer"] {
             let delta = json!({"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":1,
-                "delta":{"type":"input_json_delta","partial_json":chunk}}});
+                "delta":{"type":"text_delta","text":chunk}}});
             assert_eq!(stream.line(&delta, &expected()).unwrap(), Line::Preview);
         }
-        assert_eq!(stream.preview(), "Blue heron");
+        assert_eq!(stream.preview(), "## Blue heron");
+        let trailer = json!({"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":1,
+            "delta":{"type":"text_delta","text":"-spec\nreply: Yes\n-->"}}});
+        assert_eq!(stream.line(&trailer, &expected()).unwrap(), Line::Other);
+        assert_eq!(stream.preview(), "## Blue heron");
         let nested = json!({"type":"stream_event","parent_tool_use_id":"toolu_1","event":{"type":"content_block_delta","index":1,
-            "delta":{"type":"input_json_delta","partial_json":"x"}}});
+            "delta":{"type":"text_delta","text":"x"}}});
         assert_eq!(stream.line(&nested, &expected()).unwrap(), Line::Other);
+        // Only the end of the model's turn closes steering; a tool call's stop does not.
+        for (reason, line) in [("tool_use", Line::Other), ("end_turn", Line::Answering)] {
+            let stop = json!({"type":"stream_event","parent_tool_use_id":null,
+                "event":{"type":"message_delta","delta":{"stop_reason":reason}}});
+            assert_eq!(stream.line(&stop, &expected()).unwrap(), line);
+        }
         assert_eq!(
             stream
                 .line(&json!({"type":"rate_limit_event"}), &expected())
@@ -677,13 +671,13 @@ mod tests {
             Line::Other
         );
         let result = json!({"type":"result","subtype":"success","is_error":false,"session_id":"s1",
-            "structured_output":{"answer":"Blue heron","proposal":null},"result":"ignored"});
+            "result":"## Blue heron\n<!-- peer-spec\nreply: Yes\n-->"});
         let Line::Finished(finished) = stream.line(&result, &expected()).unwrap() else {
             panic!("a result ends the turn");
         };
         assert_eq!(
-            serde_json::from_str::<Value>(finished.output.as_deref().unwrap()).unwrap(),
-            json!({"answer":"Blue heron","proposal":null})
+            finished.output.as_deref(),
+            Some("## Blue heron\n<!-- peer-spec\nreply: Yes\n-->")
         );
     }
 

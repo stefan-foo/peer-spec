@@ -52,6 +52,7 @@ pub(in crate::agent) fn execute(
             repository_root: &repository.root,
             capture: &capture,
             workspace: None,
+            new_specification: None,
             scratch: &scratch,
             contract: if prepared.inputs.is_empty() {
                 ProtocolContract::Context

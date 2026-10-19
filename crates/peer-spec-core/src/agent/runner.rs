@@ -192,11 +192,8 @@ mod tests {
             .unwrap();
         assert!(stop.check_now().is_err());
         assert!(cancellation.check().is_err());
-        let result = serde_json::from_value::<output::CompletedOutput>(
-            json!({"answer":"Late synthetic answer", "proposal":null}),
-        )
-        .unwrap();
-        assert!(finish(&app.core, &run, &output::FinalOutput::Edits(result)).is_err());
+        let result = output::FinalOutput::parse("Late synthetic answer", false).unwrap();
+        assert!(finish(&app.core, &run, &result).is_err());
         assert_eq!(app.list_messages(&run.conversation_id, 0).unwrap().len(), 1);
         assert_eq!(
             database

@@ -459,6 +459,7 @@ fn startup_recovery_interrupts_an_unowned_project_run() {
         excluded_files: Vec::new(),
         discarded_files: Vec::new(),
         workspace_notes: Vec::new(),
+        trailer_issue: None,
         status: AgentRunStatus::Running,
         requested_model: ModelRef::codex("fixture"),
         requested_reasoning_effort: "low".into(),

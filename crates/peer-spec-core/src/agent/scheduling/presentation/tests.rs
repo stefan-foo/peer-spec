@@ -15,6 +15,7 @@ fn run(id: &str) -> AgentRun {
         excluded_files: Vec::new(),
         discarded_files: Vec::new(),
         workspace_notes: Vec::new(),
+        trailer_issue: None,
         status: AgentRunStatus::Queued,
         requested_model: crate::agent::ModelRef::codex("model"),
         requested_reasoning_effort: "high".into(),

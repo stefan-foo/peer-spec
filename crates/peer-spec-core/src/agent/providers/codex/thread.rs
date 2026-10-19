@@ -72,6 +72,7 @@ pub(in crate::agent) fn turn(
             repository_root: &capture.repository.root,
             capture: &capture.directory,
             workspace: capture.workspace.as_deref(),
+            new_specification: capture.new_specification.as_deref(),
             scratch: &capture.scratch,
             contract: if capture.skill_inputs.is_empty() {
                 ProtocolContract::Context
@@ -134,24 +135,29 @@ pub(in crate::agent) fn turn(
     // Codex's commands always run in its OS sandbox (DD-08).
     let additional_context =
         capture.additional_context(crate::agent::providers::EditingMeans::ConfinedCommands)?;
-    let output_schema = if capture.is_reconciliation()? {
-        output::reconciliation_schema()
-    } else {
-        capture.output_schema()?
-    };
-    instructions::record_effective_input(capture, &prompt, &additional_context, &output_schema)?;
+    // Only reconciliation constrains the final message; every other turn replies in Markdown
+    // (SPEC-026 D1).
+    let output_schema = capture
+        .is_reconciliation()?
+        .then(output::reconciliation_schema);
+    instructions::record_effective_input(
+        capture,
+        &prompt,
+        &additional_context,
+        output_schema.as_ref(),
+    )?;
     {
         let guard = state
             .writer()
             .map_err(|_| unavailable("Workbench storage is unavailable."))?;
         continuity::pending(&guard.store.connection, run)?;
     }
-    let start_id = transport.begin_request(
-        "turn/start",
-        json!({"threadId":thread_id,"model":configuration.model.model_id,"effort":configuration.reasoning_effort,
-            "input":input,"additionalContext":additional_context,
-            "clientUserMessageId":run.run_id,"outputSchema":output_schema}),
-    )?;
+    let mut params = json!({"threadId":thread_id,"model":configuration.model.model_id,"effort":configuration.reasoning_effort,
+        "input":input,"additionalContext":additional_context,"clientUserMessageId":run.run_id});
+    if let Some(schema) = output_schema {
+        params["outputSchema"] = schema;
+    }
+    let start_id = transport.begin_request("turn/start", params)?;
     drive_turn(
         state, run, capture, stop, commands, transport, thread_id, start_id,
     )
@@ -206,7 +212,10 @@ fn open_thread(
     let runtime_workspace_roots = policy::runtime_workspace_roots(
         &capture.repository.root,
         &capture.directory,
-        capture.workspace.as_deref(),
+        capture
+            .workspace
+            .as_deref()
+            .or(capture.new_specification.as_deref()),
         configuration,
     )?;
     let mut params = json!({"cwd":capture.working_directory(),"model":configuration.model.model_id,

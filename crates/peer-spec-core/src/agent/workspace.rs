@@ -249,6 +249,9 @@ pub enum ExcludedReason {
     /// A file replaced by a folder of the same name, or a folder by a file: a proposal cannot
     /// install that change, so both sides are left out.
     FileFolderSwap,
+    /// A file in a project discussion's `new-specification` folder outside the one
+    /// `<root>/<folder>` the creation was read from (SPEC-026 D2).
+    OutsideCreationFolder,
 }
 
 /// One workspace entry left out of a derived proposal, with its reason.
@@ -756,7 +759,10 @@ pub(crate) fn held_working_directory(
     }
 }
 
-fn context_directory(data_directory: &Path, context_id: &str) -> Result<PathBuf, WorkbenchError> {
+pub(super) fn context_directory(
+    data_directory: &Path,
+    context_id: &str,
+) -> Result<PathBuf, WorkbenchError> {
     uuid::Uuid::parse_str(context_id).map_err(|_| {
         WorkbenchError::InvalidInput("An agent context needs a UUID identity.".into())
     })?;
