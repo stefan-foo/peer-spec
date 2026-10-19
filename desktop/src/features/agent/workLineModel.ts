@@ -54,6 +54,7 @@ const stepVerbs: Readonly<Record<RunWorkStepKind, string>> = {
   WebSearch: "Searched the web",
   WebFetch: "Fetched",
   Truncated: "",
+  Notice: "",
 };
 
 /** What the agent is doing now, in the present tense the Home and Agent work rows use. */
@@ -67,7 +68,13 @@ const stepActivities: Readonly<Record<RunWorkStepKind, string>> = {
   WebSearch: "searching the web for",
   WebFetch: "fetching",
   Truncated: "",
+  Notice: "",
 };
+
+/** Retention and run notices state a fact about the record; they are not agent activity. */
+function isNotice(kind: RunWorkStepKind): boolean {
+  return kind === "Truncated" || kind === "Notice";
+}
 
 /**
  * The caption of a running agent's latest reported step ("reading storage.rs"), or `null` when it
@@ -75,7 +82,7 @@ const stepActivities: Readonly<Record<RunWorkStepKind, string>> = {
  */
 export function currentActivity(steps: readonly RunWorkStep[] | null): string | null {
   const latest = steps?.at(-1);
-  if (latest === undefined || latest.kind === "Truncated") return null;
+  if (latest === undefined || isNotice(latest.kind)) return null;
   const activity = stepActivities[latest.kind];
   return latest.kind === "ReasoningSummary" ? activity : `${activity} ${latest.label}`;
 }
@@ -123,11 +130,11 @@ export function workLineModel(
   const reported = steps ?? [];
   const starts = reported.flatMap((step) => {
     const time = instant(step.started_at);
-    return time === null || step.kind === "Truncated" ? [] : [time];
+    return time === null || isNotice(step.kind) ? [] : [time];
   });
   const ends = reported.flatMap((step) => {
     const time = instant(step.ended_at);
-    return time === null || step.kind === "Truncated" ? [] : [time];
+    return time === null || isNotice(step.kind) ? [] : [time];
   });
   const start = starts.length === 0 ? null : Math.min(...starts);
   const end = active ? now : ends.length === 0 ? null : Math.max(...ends);
@@ -179,9 +186,9 @@ export function workLineModel(
           : step.kind === "ReasoningSummary" && step.detail !== null
             ? plainReasoning(step.detail)
             : step.detail,
-      live: active && index === reported.length - 1 && step.ended_at === null && step.kind !== "Truncated",
+      live: active && index === reported.length - 1 && step.ended_at === null && !isNotice(step.kind),
       completion:
-        step.kind === "Truncated" || step.ended_at !== null
+        isNotice(step.kind) || step.ended_at !== null
           ? null
           : active
             ? "In progress"
