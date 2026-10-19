@@ -280,18 +280,6 @@ impl ProviderKind {
             Self::Fake => ProviderProtection::Unconfined,
         }
     }
-
-    /// Whether the provider can write a creation proposal's staged files into the run's scratch
-    /// (SPEC-014). Claude Code runs a project discussion with read-only file tools (E13), so its
-    /// instructions ask for the files' full text instead.
-    pub(super) fn stages_files(self) -> bool {
-        match self {
-            Self::Codex => true,
-            Self::ClaudeCode => false,
-            #[cfg(test)]
-            Self::Fake => true,
-        }
-    }
 }
 
 /// How a turn's agent can change its workspace, as a Request edit turn's instructions state it

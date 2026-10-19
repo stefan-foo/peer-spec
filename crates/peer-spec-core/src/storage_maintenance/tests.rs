@@ -177,6 +177,7 @@ fn cleanup_preserves_discussions_drafts_pending_proposals_and_history_after_rest
             "Saved agent answer survives cleanup",
             "codex:fixture",
             &crate::conversations::newest_message_id(&transaction, &fixture.conversation_id),
+            &[],
         )
         .unwrap();
         transaction.commit().unwrap();

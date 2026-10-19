@@ -582,6 +582,10 @@ pub struct AgentRun {
     /// `MayContainRejected` note of this turn's own proposal (REQ-102.6).
     #[serde(default)]
     pub workspace_notes: Vec<super::workspace::WorkspaceNote>,
+    /// Why the reply's trailer was ignored (SPEC-026 D15); the answer was kept. Set when the
+    /// completed result is committed.
+    #[serde(default)]
+    pub trailer_issue: Option<String>,
 }
 
 impl AgentRun {

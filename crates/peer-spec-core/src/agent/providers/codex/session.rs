@@ -49,7 +49,7 @@ pub(in crate::agent) fn drive_turn(
     let work_steps = crate::agent::work_steps::begin(state, &run.run_id)?;
     persist(state, run)?;
     let mut session = TurnSession::new(transport, thread_id, start_id, work_steps);
-    session.creation_output = capture.uses_creation()?;
+    session.reconciliation_output = capture.is_reconciliation()?;
     let result = session.drive(state, run, capture, stop, commands);
     if result.is_err() {
         session.decode_preview(run);
@@ -117,7 +117,7 @@ struct TurnSession {
     work_steps: crate::agent::work_steps::TurnWorkSteps,
     /// The turn's latest context usage report (SPEC-012 D5), persisted like the work steps.
     context_usage: crate::agent::usage::TurnContextUsage,
-    creation_output: bool,
+    reconciliation_output: bool,
     live: LiveRun,
     /// Queued steering may exist; the next idle iteration claims it.
     steering_wanted: bool,
@@ -185,7 +185,7 @@ impl TurnSession {
             output: OutputStream::default(),
             work_steps,
             context_usage: crate::agent::usage::TurnContextUsage::new(),
-            creation_output: false,
+            reconciliation_output: false,
             live: LiveRun {
                 last_persisted: Instant::now(),
                 preview_stale: false,
@@ -613,7 +613,7 @@ impl TurnSession {
         persistence::save_published(&guard, run)?;
         drop(guard);
         self.persisted();
-        let completed = self.output.finish_for(self.creation_output)?;
+        let completed = self.output.finish_for(self.reconciliation_output)?;
         self.transport.terminate();
         Ok(Some(completed))
     }
@@ -724,7 +724,7 @@ impl TurnSession {
         run.status = AgentRunStatus::Running;
         persistence::save_published(&guard, run)?;
         drop(guard);
-        let completed = self.output.finish_for(self.creation_output)?;
+        let completed = self.output.finish_for(self.reconciliation_output)?;
         self.transport.terminate();
         Ok(completed)
     }
@@ -1308,7 +1308,7 @@ mod tests {
         };
         run.status = AgentRunStatus::Running;
         let item = json!({"id": "final", "type": "agentMessage", "phase": "final_answer",
-            "text": json!({"answer": "Acknowledged late", "proposal": null}).to_string()});
+            "text": "Acknowledged late"});
         let executable = crate::test_support::fake_provider::install(
             &fixture.root,
             "late-ack-provider",

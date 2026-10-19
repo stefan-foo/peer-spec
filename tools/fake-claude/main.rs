@@ -23,7 +23,7 @@
 //! - `requests`: a file that gets every stdin line verbatim.
 //! - `init`: members that replace those of the default `system/init` report (which echoes the
 //!   session, model, permission mode and `--tools` of the command line).
-//! - `output`: the structured output (default an answer with `proposal: null`).
+//! - `output`: the final Markdown message, trailer included (default `Fake Claude answer`).
 //! - `malformed`: print a line that is not JSON after `init`.
 //! - `wait_for_interrupt`: after streaming, wait for an interrupt control request, acknowledge it
 //!   and end with the error result of an interrupted turn.
@@ -56,8 +56,9 @@
 //! - `discovery`: `"refuse"` answers with an error control response; `"exit"` exits without an
 //!   answer; `"hang"` never answers and ignores stdin closing (it runs until killed).
 //!
-//! A turn reads one user message, prints `system/init`, streams the output as partial JSON of
-//! the structured-output tool, prints the result, then waits for stdin to close.
+//! A turn reads one user message, prints `system/init`, streams the output as text deltas of
+//! one text block, prints it as the result's `result` (SPEC-026 D1), then waits for stdin to
+//! close.
 
 use serde_json::{Value, json};
 use std::fs::OpenOptions;
@@ -244,10 +245,9 @@ fn turn(arguments: &[String], script: &Value) {
         return;
     };
     append(&script["requests"], &message);
-    let mut tools: Vec<&str> = flag(arguments, "--tools")
+    let tools: Vec<&str> = flag(arguments, "--tools")
         .map(|tools| tools.split(',').collect())
         .unwrap_or_default();
-    tools.push("StructuredOutput");
     emit(&merged(
         json!({"type": "system", "subtype": "init", "session_id": session, "model": model,
             "permissionMode": flag(arguments, "--permission-mode"),
@@ -263,23 +263,25 @@ fn turn(arguments: &[String], script: &Value) {
         for _ in lines.by_ref() {}
         return;
     }
-    let output = if script["output"].is_null() {
-        json!({"answer": "Fake Claude answer", "proposal": null})
-    } else {
-        script["output"].clone()
-    };
-    let text = output.to_string();
-    let (first, second) = text.split_at(text.len() / 2);
+    let text = script["output"]
+        .as_str()
+        .unwrap_or("Fake Claude answer")
+        .to_owned();
+    let middle = (0..=text.len() / 2)
+        .rev()
+        .find(|index| text.is_char_boundary(*index))
+        .unwrap_or_default();
+    let (first, second) = text.split_at(middle);
     emit(
         &json!({"type": "stream_event", "parent_tool_use_id": null, "session_id": session,
         "event": {"type": "content_block_start", "index": 0,
-            "content_block": {"type": "tool_use", "id": "toolu_fake", "name": "StructuredOutput", "input": {}}}}),
+            "content_block": {"type": "text", "text": ""}}}),
     );
     for chunk in [first, second] {
         emit(
             &json!({"type": "stream_event", "parent_tool_use_id": null, "session_id": session,
             "event": {"type": "content_block_delta", "index": 0,
-                "delta": {"type": "input_json_delta", "partial_json": chunk}}}),
+                "delta": {"type": "text_delta", "text": chunk}}}),
         );
     }
     if !script["usage"].is_null() {
@@ -340,8 +342,12 @@ fn turn(arguments: &[String], script: &Value) {
         }
     } else {
         emit(
+            &json!({"type": "stream_event", "parent_tool_use_id": null, "session_id": session,
+            "event": {"type": "message_delta", "delta": {"stop_reason": "end_turn"}}}),
+        );
+        emit(
             &json!({"type": "assistant", "parent_tool_use_id": null, "session_id": session,
-            "message": {"content": [{"type": "tool_use", "name": "StructuredOutput", "input": output}]}}),
+            "message": {"content": [{"type": "text", "text": text}]}}),
         );
         let confirm = script["cancel_queued"] == "confirm";
         let mut cancels = 0;
@@ -363,7 +369,7 @@ fn turn(arguments: &[String], script: &Value) {
         }
         emit(&merged(
             json!({"type": "result", "subtype": "success", "is_error": false, "session_id": session,
-                "structured_output": output, "result": text, "terminal_reason": "completed",
+                "result": text, "terminal_reason": "completed",
                 "user_message_uuids": taken}),
             &script["result"],
         ));
