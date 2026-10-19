@@ -9,7 +9,7 @@ mod reply;
 use super::workspace::{DerivedProposal, PlannedPublication, WorkspaceNote};
 use super::{AgentRun, AgentRunStatus, continuity, persistence, unavailable};
 use crate::{CoreState, WorkbenchError, files, wire::required_option};
-pub(crate) use reply::Reply;
+pub(crate) use reply::{Reply, ReplyError};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -17,11 +17,19 @@ use serde_json::{Value, json};
 pub(super) const ANSWER_LIMIT: usize = 256 * 1024;
 pub(super) const FINAL_LIMIT: usize = 6 * 1024 * 1024;
 
+/// The rationale of a change derived from a turn whose reply had no text (REQ-149.3).
+const EMPTY_REPLY_RATIONALE: &str = "The agent changed files but its reply had no text.";
+
 /// A completed turn's decoded final message: the Markdown reply of an ordinary or project turn,
-/// or a reconciliation turn's structured result.
+/// a reply with no text, or a reconciliation turn's structured result.
 #[derive(Debug)]
 pub(crate) enum FinalOutput {
     Reply(Reply),
+    /// An ordinary or project turn's reply had no text once its trailer was removed
+    /// ([`ReplyError::Empty`]). Its commit still derives the change the turn's folders hold as a
+    /// reviewable proposal with [`EMPTY_REPLY_RATIONALE`], posts no answer and fails the run with
+    /// the empty-reply error (REQ-149.3): the changes are kept and the next turn starts from them.
+    EmptyReply,
     Reconciliation(ReconciliationOutput),
 }
 
@@ -36,7 +44,10 @@ impl FinalOutput {
         if reconciliation {
             return ReconciliationOutput::parse(text).map(Self::Reconciliation);
         }
-        let reply = Reply::parse(text)?;
+        let reply = match Reply::parse(text) {
+            Ok(reply) => reply,
+            Err(ReplyError::Empty) => return Ok(Self::EmptyReply),
+        };
         if reply.answer.len() > ANSWER_LIMIT {
             return Err(unavailable(
                 "The final answer must contain text within 256 KiB.",
@@ -49,12 +60,12 @@ impl FinalOutput {
     /// `new-specification` folder holds; every other turn the change its copy holds, if any.
     pub(crate) fn commit(&self, core: &CoreState, run: &AgentRun) -> Result<(), WorkbenchError> {
         match self {
-            Self::Reply(reply)
+            Self::Reply(_) | Self::EmptyReply
                 if run.project_id.is_some()
                     && output_context(core, run)?.action.intent
                         == super::AgentActionIntent::RequestEdit =>
             {
-                commit_creation(core, run, reply)
+                commit_creation(core, run, self)
             }
             _ => commit(core, run, self),
         }
@@ -63,14 +74,28 @@ impl FinalOutput {
     fn answer(&self) -> &str {
         match self {
             Self::Reply(reply) => &reply.answer,
+            Self::EmptyReply => "",
             Self::Reconciliation(output) => &output.answer,
         }
+    }
+
+    /// The run error of a reply with no text; `None` for every other result.
+    fn failure(&self) -> Option<String> {
+        matches!(self, Self::EmptyReply)
+            .then(|| WorkbenchError::from(ReplyError::Empty).to_string())
+    }
+
+    /// The suggested replies posted with the answer.
+    fn suggested_replies(&self) -> &[String] {
+        self.reply()
+            .map_or(&[][..], |reply| &reply.suggested_replies[..])
     }
 
     /// The published proposal's rationale (D1); a reconciliation result's own when it gave one.
     fn rationale(&self) -> String {
         match self {
             Self::Reply(reply) => reply.rationale(),
+            Self::EmptyReply => EMPTY_REPLY_RATIONALE.into(),
             Self::Reconciliation(output) => match &output.proposal {
                 Some(proposal) => proposal.rationale.clone(),
                 None => Reply::parse(&output.answer)
@@ -83,13 +108,14 @@ impl FinalOutput {
     fn reply(&self) -> Option<&Reply> {
         match self {
             Self::Reply(reply) => Some(reply),
-            Self::Reconciliation(_) => None,
+            Self::EmptyReply | Self::Reconciliation(_) => None,
         }
     }
 
     fn receipt_digest(&self) -> String {
         match self {
             Self::Reply(reply) => reply_digest(reply),
+            Self::EmptyReply => crate::digest::DigestEncoder::new("agent-empty-reply").finish(),
             Self::Reconciliation(output) => output.receipt_digest(),
         }
     }
@@ -132,8 +158,14 @@ fn adopt_title(
 /// files named in the run's details, nothing published when it equals the Pending creation.
 /// Exact replays reconcile before preparation errors are observed; this path never invokes
 /// canonical creation or auto-approval.
-fn commit_creation(core: &CoreState, run: &AgentRun, reply: &Reply) -> Result<(), WorkbenchError> {
-    let digest = reply_digest(reply);
+/// A reply with no text still publishes the creation the folder holds, posts no answer and fails
+/// the run (REQ-149.3).
+fn commit_creation(
+    core: &CoreState,
+    run: &AgentRun,
+    output: &FinalOutput,
+) -> Result<(), WorkbenchError> {
+    let digest = output.receipt_digest();
     if settled(&*core.reads()?, &run.run_id, &digest)? {
         return Ok(());
     }
@@ -161,7 +193,7 @@ fn commit_creation(core: &CoreState, run: &AgentRun, reply: &Reply) -> Result<()
                     core,
                     run,
                     pending_id,
-                    &reply.rationale(),
+                    &output.rationale(),
                     &creation.title(),
                     &creation.root,
                     &creation.folder,
@@ -201,24 +233,32 @@ fn commit_creation(core: &CoreState, run: &AgentRun, reply: &Reply) -> Result<()
     let (prepared, excluded) = found?;
     let mut completed = saved;
     completed.status = AgentRunStatus::Completed;
-    completed.provisional_text = reply.answer.clone();
+    completed.provisional_text = output.answer().to_owned();
     completed.error = None;
     completed.excluded_files = excluded;
-    completed.trailer_issue = reply.trailer_issue.clone();
+    completed.trailer_issue = output.reply().and_then(|reply| reply.trailer_issue.clone());
     persistence::save(&tx, &completed)?;
     let id = prepared
         .map(|prepared| crate::review::creation::publish_prepared(&tx, prepared))
         .transpose()?;
-    crate::conversations::append_agent_message(
-        &tx,
-        &run.conversation_id,
-        &run.run_id,
-        &reply.answer,
-        &run.requested_model.author(),
-        &identity.action.trigger_message_id,
-        &reply.suggested_replies,
-    )?;
-    let retitled = adopt_title(&tx, run, Some(reply))?;
+    if let Some(reply) = output.reply() {
+        crate::conversations::append_agent_message(
+            &tx,
+            &run.conversation_id,
+            &run.run_id,
+            &reply.answer,
+            &run.requested_model.author(),
+            &identity.action.trigger_message_id,
+            &reply.suggested_replies,
+        )?;
+    }
+    let retitled = adopt_title(&tx, run, output.reply())?;
+    // The turn completed, so its creation was published; without a reply it then fails.
+    if let Some(failure) = output.failure() {
+        completed.status = AgentRunStatus::Failed;
+        completed.error = Some(failure);
+        persistence::save(&tx, &completed)?;
+    }
     tx.execute(
         "INSERT INTO agent_result_receipts(run_id,digest,creation_proposal_id) VALUES(?1,?2,?3)",
         params![run.run_id, digest, id],
@@ -501,6 +541,10 @@ pub(super) fn commit(
         completed.error = None;
         completed.question_request = None;
         completed.trailer_issue = output.reply().and_then(|reply| reply.trailer_issue.clone());
+        if output.failure().is_some() {
+            // The change of a reply with no text waits for review; it is never applied at once.
+            identity.automatically_apply_edits = false;
+        }
         // Keep cancellation and provider capacity through automatic source admission.
         if identity.automatically_apply_edits {
             completed.status = AgentRunStatus::Applying;
@@ -570,18 +614,24 @@ pub(super) fn commit(
             }
             super::workspace::record_derivation(&transaction, &plan, proposal_id.as_deref())?;
         }
-        crate::conversations::append_agent_message(
-            &transaction,
-            &run.conversation_id,
-            &run.run_id,
-            output.answer(),
-            &run.requested_model.author(),
-            &identity.action.trigger_message_id,
-            output
-                .reply()
-                .map_or(&[][..], |reply| &reply.suggested_replies[..]),
-        )?;
+        if output.failure().is_none() {
+            crate::conversations::append_agent_message(
+                &transaction,
+                &run.conversation_id,
+                &run.run_id,
+                output.answer(),
+                &run.requested_model.author(),
+                &identity.action.trigger_message_id,
+                output.suggested_replies(),
+            )?;
+        }
         let retitled = adopt_title(&transaction, run, output.reply())?;
+        // The turn completed, so its change was published; without a reply it then fails.
+        if let Some(failure) = output.failure() {
+            completed.status = AgentRunStatus::Failed;
+            completed.error = Some(failure);
+            persistence::save(&transaction, &completed)?;
+        }
         transaction.execute(
             "INSERT INTO agent_result_receipts(run_id,digest,proposal_id) VALUES(?1,?2,?3)",
             params![run.run_id, digest, &proposal_id],
@@ -1217,7 +1267,10 @@ mod tests {
     #[test]
     fn empty_oversized_and_off_contract_results_cannot_become_answers() {
         for text in ["", "  \n", "<!-- peer-spec\ntitle: Only a title\n-->"] {
-            assert!(FinalOutput::parse(text, false).is_err(), "{text:?}");
+            assert!(
+                matches!(FinalOutput::parse(text, false), Ok(FinalOutput::EmptyReply)),
+                "{text:?}"
+            );
         }
         assert!(FinalOutput::parse(&"x".repeat(ANSWER_LIMIT + 1), false).is_err());
         assert!(FinalOutput::parse(&" ".repeat(FINAL_LIMIT + 1), false).is_err());
@@ -1292,6 +1345,38 @@ mod tests {
             commit(&app.core, &run, &changed),
             Err(WorkbenchError::Conflict(_))
         ));
+    }
+
+    /// REQ-149.3: a reply with no text fails the run with a typed error, posts no answer and
+    /// still offers the copy's changes as a change card; an exact replay changes nothing.
+    #[test]
+    fn an_empty_reply_fails_the_run_and_keeps_the_changes_as_a_proposal() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let run = active(&fixture, &app);
+        fixture.edit_workspace(&app, &run);
+        let output = FinalOutput::parse("<!-- peer-spec\nreply: Yes\n-->", false).unwrap();
+        commit(&app.core, &run, &output).unwrap();
+        let ended = app.agent_run(&run.run_id).unwrap();
+        assert_eq!(ended.status, AgentRunStatus::Failed);
+        assert_eq!(
+            ended.error.as_deref(),
+            Some(WorkbenchError::from(ReplyError::Empty).to_string().as_str())
+        );
+        let messages = app.list_messages(&fixture.conversation_id, 0).unwrap();
+        assert_eq!(messages.len(), 1, "no answer is posted");
+        let proposals = app.list_proposals(&fixture.conversation_id, 0).unwrap();
+        assert_eq!(proposals.len(), 1);
+        assert_eq!(proposals[0].status, crate::review::ProposalStatus::Pending);
+        assert_eq!(proposals[0].rationale, EMPTY_REPLY_RATIONALE);
+        assert_eq!(proposals[0].origin.run_id(), Some(run.run_id.as_str()));
+        commit(&app.core, &run, &output).unwrap();
+        assert_eq!(
+            app.list_proposals(&fixture.conversation_id, 0)
+                .unwrap()
+                .len(),
+            1
+        );
     }
 
     #[test]

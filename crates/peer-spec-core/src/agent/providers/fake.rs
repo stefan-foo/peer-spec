@@ -77,19 +77,33 @@ pub(in crate::agent) fn turn(
                 {"path": format!("{base}/adrs/ADR-001.md"), "text": "# Decision\n"}]});
             edit_folder(folder, &reply, default)?;
         }
-        return FinalOutput::parse("Creation ready for review.", false);
+        return FinalOutput::parse(
+            answer(&reply).as_deref().unwrap_or("Creation ready for review."),
+            false,
+        );
     }
     if request_edit {
         let root = workspace::working_directory(state.directory(), &run.context_id)?;
         let default = json!({"write": [{"path": manifest["sources"][0]["relative_path"], "text": "Fake revision\n"}]});
         edit_folder(&root, &reply, default)?;
     }
-    FinalOutput::parse(&format!("Fake answer for {reply}"), false)
+    match answer(&reply) {
+        Some(text) => FinalOutput::parse(&text, false),
+        None => FinalOutput::parse(&format!("Fake answer for {reply}"), false),
+    }
+}
+
+/// The final text a JSON script reply names in `answer`, which replaces the scripted answer
+/// (an empty one tests a reply with no text).
+fn answer(reply: &str) -> Option<String> {
+    let script: Value = serde_json::from_str(reply).ok()?;
+    script["answer"].as_str().map(str::to_owned)
 }
 
 /// Edits `root` (the turn's workspace or `new-specification` folder) as an agent's own tools
 /// would (SPEC-016 A11). A reply that is a JSON script `{"write": [{"path", "text"}], "delete":
-/// [path], "rename": [[from, to]]}` says what, applied in that order; any other reply runs
+/// [path], "rename": [[from, to]]}` says what, applied in that order (its `answer` replaces the
+/// final text, [`answer`]); any other reply runs
 /// `default`. Paths are relative to `root`, which the turn's preparation synchronized.
 fn edit_folder(root: &std::path::Path, reply: &str, default: Value) -> Result<(), WorkbenchError> {
     let script = serde_json::from_str::<Value>(reply)
