@@ -47,7 +47,9 @@ use crate::preferences::InlineChatDefaults;
 use crate::{Cancellation, SettingsArea, Workbench, WorkbenchError, WriterSection};
 pub(crate) use choice::offered_effort;
 pub use choice::{AgentChoice, AgentIntegrations};
-pub use composer::{ComposerSelection, ComposerState, EditingAction, SendUnavailableReason};
+pub use composer::{
+    ComposerSelection, ComposerState, ContextChange, EditingAction, SendUnavailableReason,
+};
 pub(crate) use continuity::discussion_notice as containment_notice;
 pub use follow_ups::{
     FollowUp, FollowUpDelivery, FollowUpHoldReason, FollowUpList, FollowUpMode, FollowUpReceipt,
@@ -440,6 +442,9 @@ struct PendingStart {
     /// Who owns the workspace the run holds; `None` for a project discussion's run, which has
     /// none (SPEC-016 REQ-100.8).
     workspace_owner: Option<workspace::WorkspaceOwner>,
+    /// The discussion's context this admission ended for another provider (SPEC-026 D14), whose
+    /// folder goes after the commit.
+    ended_context: Option<String>,
 }
 impl PendingStart {
     fn run(&self) -> &AgentRun {
@@ -1177,11 +1182,17 @@ impl Workbench {
             }
         }
         let queued_dispatch = queued.is_some();
+        let mut ended_context = None;
         let frozen = match (queued, preparation) {
             (Some(mut input), _) => {
                 scheduling::require_dispatch(state, run_id)?;
                 if !editing_worker {
                     input.refresh_queued_session(state)?;
+                    ended_context = end_context_of_other_provider(
+                        transaction,
+                        conversation_id,
+                        &input.configuration.model,
+                    )?;
                 }
                 input
             }
@@ -1192,6 +1203,14 @@ impl Workbench {
                 )?
                 .model;
                 let configuration = choice?.resolve(saved.as_ref(), None)?;
+                // Before the capture, which reads what the open context was already sent.
+                if !editing_worker {
+                    ended_context = end_context_of_other_provider(
+                        transaction,
+                        conversation_id,
+                        &configuration.model,
+                    )?;
+                }
                 capture::freeze_prepared(
                     state,
                     conversation_id,
@@ -1308,6 +1327,7 @@ impl Workbench {
             lease,
             editing_worker,
             workspace_owner,
+            ended_context,
         })))
     }
 
@@ -1325,8 +1345,12 @@ impl Workbench {
             lease,
             editing_worker,
             workspace_owner,
+            ended_context,
         } = pending;
         let storage_directory = self.core.directory().to_path_buf();
+        if let Some(context_id) = ended_context {
+            workspace::remove_closed_files(&storage_directory, &context_id);
+        }
         let cancellation = Cancellation::new();
         let (commands, receiver) = mpsc::sync_channel(4);
         let worker_state = self.core.clone();
@@ -1683,22 +1707,7 @@ impl Workbench {
             &state.store.connection,
             rusqlite::TransactionBehavior::Immediate,
         )?;
-        let reserved: bool = transaction.query_row(
-            "SELECT EXISTS(SELECT 1 FROM agent_reservations WHERE conversation_id=?1)",
-            [conversation_id],
-            |row| row.get(0),
-        )?;
-        if reserved {
-            return Err(WorkbenchError::Conflict(
-                "Stop the active turn before starting a new agent context.".into(),
-            ));
-        }
-        // The context's workspace goes with it (REQ-102.11).
-        let closed = workspace::forget_conversation_context(&transaction, conversation_id)?;
-        transaction.execute(
-            "DELETE FROM agent_contexts WHERE conversation_id=?1",
-            [conversation_id],
-        )?;
+        let closed = end_discussion_context(&transaction, conversation_id)?;
         transaction.commit()?;
         drop(state);
         if let Some(context_id) = closed {
@@ -1749,6 +1758,53 @@ impl Workbench {
                 .is_some_and(|id| specification_ids.contains(id))
                 && !r.worker.is_finished()
         }))
+    }
+}
+
+/// Ends the discussion's agent context in `transaction`: explicitly
+/// ([`Workbench::reset_agent_context`]) or for a turn with another provider (SPEC-026 D14). Its
+/// workspace record (REQ-102.11) and its context row are removed, so the next turn opens a new
+/// context that receives the whole discussion; its continuity record stays as evidence under its
+/// own identity, and runs, messages and proposals stay. Returns the ended context, whose folder
+/// the caller removes after commit with [`workspace::remove_closed_files`].
+///
+/// Errors: `Conflict` while the discussion's own turn is reserved, which still works in that
+/// context.
+fn end_discussion_context(
+    transaction: &Connection,
+    conversation_id: &str,
+) -> Result<Option<String>, WorkbenchError> {
+    let reserved: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM agent_reservations WHERE conversation_id=?1 AND editing_worker=0)",
+        [conversation_id],
+        |row| row.get(0),
+    )?;
+    if reserved {
+        return Err(WorkbenchError::Conflict(
+            "Stop the active turn before starting a new agent context.".into(),
+        ));
+    }
+    let closed = workspace::forget_conversation_context(transaction, conversation_id)?;
+    transaction.execute(
+        "DELETE FROM agent_contexts WHERE conversation_id=?1",
+        [conversation_id],
+    )?;
+    Ok(closed)
+}
+
+/// Ends the discussion's open agent context when its latest run used another provider than
+/// `model`'s (SPEC-026 D14): a context is bound to one provider, so the turn opens a new one
+/// instead of being refused. Returns the ended context ([`end_discussion_context`]).
+fn end_context_of_other_provider(
+    transaction: &Connection,
+    conversation_id: &str,
+    model: &ModelRef,
+) -> Result<Option<String>, WorkbenchError> {
+    match continuity::last_used_model(transaction, conversation_id)? {
+        Some(last) if last.provider != model.provider => {
+            end_discussion_context(transaction, conversation_id)
+        }
+        _ => Ok(None),
     }
 }
 
