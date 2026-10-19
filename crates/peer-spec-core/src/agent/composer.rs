@@ -48,7 +48,7 @@
 //! the matching typed error, never the other way round.
 use super::{
     AgentConfiguration, AgentModel, ClaudeCodeSettings, CodexSettings, ModelRef, ProviderKind,
-    choice, persistence,
+    choice, continuity, persistence,
     providers::codex::executable,
     repository::RepositoryContext,
     requests::{PersonAgent, RecipientUnavailable, agent_unavailable},
@@ -81,6 +81,21 @@ pub enum EditingAction {
 pub struct ComposerSelection {
     pub model: ModelRef,
     pub reasoning_effort: String,
+}
+
+/// How the composer's choice differs from what the discussion's agent context last used
+/// (SPEC-026 D14): the interface warns before Send. Another reasoning level is no difference.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum ContextChange {
+    /// Same provider, another model: the provider cache is not reused. `from` is the previous
+    /// model's display name, or its identifier when its provider's models are not discovered.
+    Model { from: String },
+    /// Another provider: sending opens a new agent context.
+    Provider {
+        from: ProviderKind,
+        to: ProviderKind,
+    },
 }
 
 /// Why the composer cannot send now. Interfaces map each reason to text and, where it applies, to
@@ -153,6 +168,11 @@ pub struct ComposerState {
     /// (SPEC-026 D9): its commands can change anything the user can, so the composer says so
     /// before sending.
     pub unsandboxed_commands: bool,
+    /// How the next turn to your agent changes the discussion's agent context: another model
+    /// or another provider than its latest run used (SPEC-026 D14). `None` without a context,
+    /// without a selection, for a Single worker submission (it runs in the worker's context) and
+    /// when only the reasoning level differs.
+    pub context_change: Option<ContextChange>,
 }
 
 /// What the cached provider facts say about a configured provider.
@@ -200,6 +220,9 @@ pub(super) struct ComposerFacts {
     pub to_unavailable: Option<RecipientUnavailable>,
     /// Claude Code commands are on and this OS has no command sandbox.
     pub unsandboxed_claude_commands: bool,
+    /// The model the discussion's open agent context last used
+    /// ([`continuity::last_used_model`]).
+    pub last_used_model: Option<ModelRef>,
 }
 
 /// Applies the composer rules. A pure function of the gathered facts.
@@ -262,7 +285,17 @@ pub(super) fn compose(facts: &ComposerFacts) -> ComposerState {
     } else {
         provider_reason(&facts.provider, selection.as_ref())
     };
+    let context_change = if agent && !is_worker_submission {
+        context_change(
+            facts.last_used_model.as_ref(),
+            selection.as_ref(),
+            &facts.provider,
+        )
+    } else {
+        None
+    };
     ComposerState {
+        context_change,
         to,
         to_notice,
         to_unavailable,
@@ -285,6 +318,43 @@ pub(super) fn compose(facts: &ComposerFacts) -> ComposerState {
                 .is_some_and(|selection| selection.model.provider == ProviderKind::ClaudeCode),
         selection,
     }
+}
+
+/// How `selection` differs from `last_used` (D14); the reasoning level is not compared.
+fn context_change(
+    last_used: Option<&ModelRef>,
+    selection: Option<&ComposerSelection>,
+    provider: &Provider,
+) -> Option<ContextChange> {
+    let (last_used, selection) = (last_used?, selection?);
+    if last_used.provider != selection.model.provider {
+        return Some(ContextChange::Provider {
+            from: last_used.provider,
+            to: selection.model.provider,
+        });
+    }
+    if last_used.model_id == selection.model.model_id {
+        return None;
+    }
+    let discovered = match provider {
+        Provider::Configured { readiness, .. } => {
+            readiness
+                .iter()
+                .find_map(|(kind, readiness)| match readiness {
+                    Readiness::Discovered(models) if *kind == last_used.provider => {
+                        models.iter().find(|model| model.is(last_used))
+                    }
+                    _ => None,
+                })
+        }
+        Provider::NoneEnabled | Provider::NotConfigured => None,
+    };
+    Some(ContextChange::Model {
+        from: discovered.map_or_else(
+            || last_used.model_id.clone(),
+            |model| model.display_name.clone(),
+        ),
+    })
 }
 
 fn provider_reason(
@@ -351,6 +421,7 @@ struct Rows {
     agent_mode_unavailable: Option<AgentModeUnavailableReason>,
     offers_visibility_choice: bool,
     audience: DiscussionAudience,
+    last_used_model: Option<ModelRef>,
 }
 
 /// The discussion-specific facts both targets read around their owner's editing state.
@@ -363,6 +434,7 @@ struct DiscussionFacts {
     turn_run_id: Option<String>,
     offers_visibility_choice: bool,
     audience: DiscussionAudience,
+    last_used_model: Option<ModelRef>,
 }
 
 /// Reads a posted discussion's rows. A posted discussion's visibility is fixed, so it offers no
@@ -401,6 +473,7 @@ fn read_conversation_rows(
                 conversation.specification_id.as_deref(),
                 conversation.visibility,
             )?,
+            last_used_model: continuity::last_used_model(connection, conversation_id)?,
         },
     )
 }
@@ -422,6 +495,7 @@ fn read_rows(
         turn_run_id,
         offers_visibility_choice,
         audience,
+        last_used_model,
     } = discussion;
     let specification_id = match &owner {
         DiscussionOwner::Specification { specification_id } => specification_id.clone(),
@@ -439,6 +513,7 @@ fn read_rows(
                 agent_mode_unavailable: None,
                 offers_visibility_choice,
                 audience,
+                last_used_model,
             });
         }
     };
@@ -469,6 +544,7 @@ fn read_rows(
         )?,
         offers_visibility_choice,
         audience,
+        last_used_model,
     })
 }
 
@@ -541,6 +617,7 @@ impl Workbench {
                 visibility: draft.visibility,
                 waiting_job_id: None,
                 turn_run_id: None,
+                last_used_model: None,
             };
             read_rows(&transaction, owner, facts)?
         };
@@ -579,6 +656,7 @@ impl Workbench {
             audience: rows.audience,
             unsandboxed_claude_commands: settings.claude_commands
                 && crate::platform::command_sandbox().is_none(),
+            last_used_model: rows.last_used_model,
         }))
     }
 
