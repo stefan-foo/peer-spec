@@ -180,7 +180,16 @@ export function AgentStatus({
                   <h3>Working · {inbox?.counts.working ?? sections.working.length}</h3>
                   <ul className="home-waiting-list">
                     {sections.working.map((item) => (
-                      <WorkingRow key={item.discussion.id} item={item} now={now} onOpen={openRow} />
+                      <WorkingRow
+                        key={item.discussion.id}
+                        item={item}
+                        now={now}
+                        onOpen={openRow}
+                        // Edit history shows the shown specification only.
+                        {...(presenter !== null && item.specification_id === specificationId
+                          ? { onShowHistory: showHistory }
+                          : {})}
+                      />
                     ))}
                   </ul>
                 </section>
@@ -257,15 +266,21 @@ export function AgentStatus({
 
 const conversationKey = (id: string) => entityKeys.conversation(id);
 
-/** Stop is offered only for the discussion's own active run, as its composer offers it. */
+/**
+ * Stop is offered only for the discussion's own active run, as its composer offers it. A running
+ * edit request also offers, on hover or focus, to show it in Edit history.
+ */
 function WorkingRow({
   item,
   now,
   onOpen,
+  onShowHistory,
 }: {
   item: DiscussionInboxRow;
   now: Date;
   onOpen: (item: DiscussionInboxRow) => void;
+  /** Opens Edit history on a request; absent where Edit history cannot show this row's specification. */
+  onShowHistory?: (jobId: string) => void;
 }) {
   const { cache } = useWorkbenchData();
   const editing = useSpecificationEditing(item.specification_id);
@@ -275,6 +290,13 @@ function WorkingRow({
       job.mode === "SingleWorker" &&
       isActiveStatus(job.run.status),
   );
+  // The running request Edit history can show, when this row's specification is the shown one.
+  const historyRequest =
+    onShowHistory === undefined
+      ? undefined
+      : editing.activity?.jobs.find(
+          (job) => job.conversation_id === item.discussion.id && job.state === "Running",
+        );
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const { run: workerRun } = useAgentRun(worker?.run.run_id ?? null);
   const stopRunId = workerRun !== null && isActiveStatus(workerRun.status) ? workerRun.run_id : activeRunId;
@@ -309,8 +331,19 @@ function WorkingRow({
   };
   return (
     <li>
-      <div className="agent-status-working-row">
+      <div className="agent-status-working-row" data-history={historyRequest !== undefined || undefined}>
         <InboxRow item={item} now={now} onOpen={onOpen} />
+        {onShowHistory !== undefined && historyRequest !== undefined && (
+          <IconButton
+            size="small"
+            variant="borderless"
+            label="Show in edit history"
+            icon={<Icon name="activity" size={12} />}
+            onClick={() => {
+              onShowHistory(historyRequest.job_id);
+            }}
+          />
+        )}
         {stopRunId !== null && (
           <Button
             size="small"

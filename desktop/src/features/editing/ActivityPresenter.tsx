@@ -17,9 +17,8 @@ const ActivityPresenterContext = createContext<ActivityPresenter | null>(null);
 
 /**
  * Owns the state of the main window's edit-history dialog, so Agent Status and
- * the composers whose receipts say "Show activity" agree on it. The detached discussion windows
- * have no popover and no provider: `useActivityPresenter` returns `null` there, and their
- * receipts offer no Show activity.
+ * the notices that link to it agree on it. The detached discussion windows have no dialog and no
+ * provider: `useActivityPresenter` returns `null` there, and nothing in them links to it.
  */
 export function ActivityPresenterProvider({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);

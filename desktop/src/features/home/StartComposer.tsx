@@ -156,35 +156,37 @@ function UnboundComposer({ selector, placeholder }: { selector: ReactNode; place
   return (
     <div className="home-start-composer">
       <div className="composer" data-presentation="start">
-        <div className="composer-field">
-          <textarea
-            className="composer-input"
-            aria-label="Message"
-            placeholder={placeholder}
-            spellCheck
-            rows={2}
-            value={unboundText}
-            onChange={(event) => {
-              setUnboundText(event.target.value);
-            }}
-          />
-        </div>
-        <div className="composer-controls">
-          {selector}
-          <span className="composer-controls-spacer" />
-          {/* The reason is read with the disabled Send; sighted users get it as the tooltip. */}
-          <span id={reason} className="ps-visually-hidden">
-            {chooseProjectReason}
-          </span>
-          <IconButton
-            variant="prominent"
-            size="small"
-            label="Send"
-            title={chooseProjectReason}
-            icon={<Icon name="send" size={12} />}
-            disabled
-            aria-describedby={reason}
-          />
+        <div className="composer-box">
+          <div className="composer-field">
+            <textarea
+              className="composer-input"
+              aria-label="Message"
+              placeholder={placeholder}
+              spellCheck
+              rows={2}
+              value={unboundText}
+              onChange={(event) => {
+                setUnboundText(event.target.value);
+              }}
+            />
+          </div>
+          <div className="composer-controls">
+            {selector}
+            <span className="composer-controls-spacer" />
+            {/* The reason is read with the disabled Send; sighted users get it as the tooltip. */}
+            <span id={reason} className="ps-visually-hidden">
+              {chooseProjectReason}
+            </span>
+            <IconButton
+              variant="prominent"
+              size="small"
+              label="Send"
+              title={chooseProjectReason}
+              icon={<Icon name="send" size={12} />}
+              disabled
+              aria-describedby={reason}
+            />
+          </div>
         </div>
       </div>
     </div>

@@ -118,7 +118,7 @@ function RecoveryBlockerNotice({
                 presenter.show();
               }}
             >
-              Show activity
+              Show edit history
             </Button>
           )}
           {resolving && (

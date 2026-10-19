@@ -1,11 +1,11 @@
-import { type ReactElement, type ReactNode, useLayoutEffect, useRef } from "react";
+import { type ReactElement, useLayoutEffect, useRef } from "react";
 
 import { Button, Icon, InlineNotice } from "../../components";
 import type { AgentRun } from "../../generated/bindings";
 import type { ComposerSession, ComposerSnapshot } from "../composer/composerSession";
 import { QuestionForm } from "./QuestionForm";
 import { useQuestionSessions } from "./QuestionSessions";
-import { isActiveStatus, isProvisionalPlaceholder, modelAndEffort, statusLabel } from "./runPresentation";
+import { isActiveStatus, isProvisionalPlaceholder, statusLabel } from "./runPresentation";
 
 import "./agent.css";
 import { WorkspaceResult } from "./WorkspaceResult";
@@ -21,7 +21,6 @@ export function AgentRunArea({
   snapshot,
   run,
   readFailure,
-  activityAction = null,
 }: {
   session: ComposerSession;
   snapshot: ComposerSnapshot;
@@ -29,8 +28,6 @@ export function AgentRunArea({
   run: AgentRun | null;
   /** Why the run could not be read. */
   readFailure: string | null;
-  /** The receipt's Show activity action. */
-  activityAction?: ReactNode;
 }): ReactElement | null {
   // In the specification's Single worker mode the worker's runs are shown by the activity, so a
   // personal run is shown only while it is active or has failed.
@@ -39,19 +36,15 @@ export function AgentRunArea({
   const shown = run !== null && (!singleWorker || active || run.error !== null) ? run : null;
   const { sessions: questions, failure: questionFailure } = useQuestionSessions(shown);
   const { pendingAction: pending, stopFailure, runFailureActionFailure } = snapshot;
-  // A run that ended with an error is stated by its work line in the transcript.
-  const endedWithError = shown !== null && !active && shown.error !== null;
-  const states =
-    shown !== null && !endedWithError && shown.status !== "Completed" && shown.status !== "Running";
-  const showRunLine = shown !== null && states;
+  // Only a turn in progress has a status line; an ended turn says nothing here ("Stopped", "Interrupted").
+  const showRunLine = shown !== null && active && shown.status !== "Running";
 
   const nothing =
     shown === null &&
     readFailure === null &&
     pending === null &&
     stopFailure === null &&
-    runFailureActionFailure === null &&
-    activityAction === null;
+    runFailureActionFailure === null;
   if (nothing) return null;
 
   return (
@@ -61,19 +54,12 @@ export function AgentRunArea({
           {readFailure}
         </InlineNotice>
       )}
-      {(showRunLine || activityAction !== null) && (
-        <div className="agent-run-line" data-active={active || undefined}>
-          {shown !== null && states && (
-            <>
-              {active && <span className="composer-progress" aria-hidden="true" />}
-              <span key={shown.run_id} className="agent-run-status" role="status">
-                {statusLabel(shown.status)}
-              </span>
-              {!active && <span className="agent-run-model">{modelAndEffort(shown)}</span>}
-            </>
-          )}
-          <span className="agent-run-spacer" />
-          {activityAction}
+      {showRunLine && (
+        <div className="agent-run-line" data-active>
+          <span className="composer-progress" aria-hidden="true" />
+          <span key={shown.run_id} className="agent-run-status" role="status">
+            {statusLabel(shown.status)}
+          </span>
         </div>
       )}
       {shown !== null && (
