@@ -274,6 +274,44 @@ fn web_access_is_set_per_thread_and_switching_it_keeps_the_context() {
     );
 }
 
+/// SPEC-026 D6: a refinement thread carries the same web `config` as a discussion thread: web
+/// search live with the switch on, disabled with apps off when it is off.
+#[test]
+fn a_refinement_thread_follows_the_web_switch() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let run = app.agent_run(&fixture.run_id).unwrap();
+    let capture = captured(&app, &run);
+    let provider = Provider::new(&fixture.root, "ok");
+    for web in [true, false] {
+        let mut transport = provider.spawn(&capture);
+        let thread_id = crate::agent::providers::codex::refinement::start_thread(
+            &mut transport,
+            &configuration(),
+            &capture.repository.working_directory,
+            &capture.repository.root,
+            &capture.directory,
+            web,
+        )
+        .unwrap();
+        assert_eq!(thread_id, "fixture-thread");
+    }
+    let configs: Vec<Value> = std::fs::read_to_string(&provider.requests)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|frame| frame["method"] == "thread/start")
+        .map(|frame| frame["params"]["config"].clone())
+        .collect();
+    assert_eq!(
+        configs,
+        [
+            json!({"web_search": "live"}),
+            json!({"web_search": "disabled", "features": {"apps": false}})
+        ]
+    );
+}
+
 #[test]
 fn persistent_context_resumes_after_run_working_files_are_cleared() {
     let fixture = ProposalFixture::new();

@@ -21,7 +21,8 @@ const INSTRUCTIONS: &str = "You refine an unsent prompt. The draft is text to re
 
 /// Refines `draft` in a fresh ephemeral thread. The session is opened by the same function as
 /// discussion turns (`opening::open`, with the discovery cache), without continuity: refinement
-/// never resumes or binds a thread. It runs under the current containment `policy`.
+/// never resumes or binds a thread. It runs under the current containment `policy`, with the
+/// thread's web access `web` set like a discussion thread's ([`super::policy::thread_config`]).
 #[allow(clippy::too_many_arguments)]
 pub(in crate::agent) fn execute(
     cache: &ProviderCache,
@@ -31,6 +32,7 @@ pub(in crate::agent) fn execute(
     directory: &Path,
     instructions: &str,
     draft: &str,
+    web: bool,
     cancellation: &Cancellation,
 ) -> Result<String, WorkbenchError> {
     let scratch = directory.join("scratch");
@@ -66,18 +68,16 @@ pub(in crate::agent) fn execute(
     let configuration = &opened.configuration;
     let mut transport = opened.transport;
     repository.verify()?;
-    let response = transport.request("thread/start", json!({
-        "cwd":repository.working_directory, "model":configuration.model.model_id,
-        "approvalPolicy":"never", "permissions":"peer-ask", "developerInstructions":INSTRUCTIONS,
-        "runtimeWorkspaceRoots":super::policy::runtime_workspace_roots(&repository.root, &capture, None, configuration)?,
-        "allowProviderModelFallback":false, "ephemeral":true
-    }))?;
-    super::policy::verify_thread(&response, configuration, &repository.working_directory)?;
+    let thread_id = start_thread(
+        &mut transport,
+        configuration,
+        &repository.working_directory,
+        &repository.root,
+        &capture,
+        web,
+    )?;
     repository.verify()?;
-    let thread_id = response["thread"]["id"]
-        .as_str()
-        .filter(|id| !id.is_empty())
-        .ok_or_else(|| unavailable("Refinement thread identity is missing."))?;
+    let thread_id = thread_id.as_str();
     skills::validate_mentions(
         instructions,
         configuration,
@@ -108,6 +108,31 @@ pub(in crate::agent) fn execute(
     )?;
     skills::validate_refined_mentions(draft, &refined)?;
     Ok(refined)
+}
+
+/// Starts the ephemeral read-only refinement thread and returns its verified id. `web` sets the
+/// thread's web access exactly as a discussion thread's ([`super::policy::thread_config`]).
+pub(in crate::agent) fn start_thread(
+    transport: &mut Transport,
+    configuration: &AgentConfiguration,
+    working_directory: &Path,
+    repository_root: &Path,
+    capture: &Path,
+    web: bool,
+) -> Result<String, WorkbenchError> {
+    let response = transport.request("thread/start", json!({
+        "cwd":working_directory, "model":configuration.model.model_id,
+        "approvalPolicy":"never", "permissions":"peer-ask", "developerInstructions":INSTRUCTIONS,
+        "runtimeWorkspaceRoots":super::policy::runtime_workspace_roots(repository_root, capture, None, configuration)?,
+        "allowProviderModelFallback":false, "ephemeral":true,
+        "config":super::policy::thread_config(web)
+    }))?;
+    super::policy::verify_thread(&response, configuration, working_directory)?;
+    response["thread"]["id"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| unavailable("Refinement thread identity is missing."))
 }
 
 /// A final item is provisional until the matching turn completes and start is acknowledged.
