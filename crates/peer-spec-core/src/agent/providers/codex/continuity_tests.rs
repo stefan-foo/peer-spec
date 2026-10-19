@@ -705,7 +705,10 @@ fn changed_instructions_resume_the_codex_context_and_are_sent_once() {
     let first = establish(&app, &run, &capture, &provider).unwrap();
     let update = |capture: &Capture| {
         capture
-            .additional_context(crate::agent::providers::EditingMeans::ConfinedCommands)
+            .additional_context(
+                crate::agent::providers::EditingMeans::ConfinedCommands,
+                None,
+            )
             .unwrap()
             .get("peerspec_instructions")
             .cloned()
