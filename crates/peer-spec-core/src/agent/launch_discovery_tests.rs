@@ -156,7 +156,10 @@ fn a_scheduled_launch_makes_a_window_wait_and_closing_releases_it() {
     let waker = Waker::from(Arc::new(CountingWaker::default()));
     let mut context = Context::from_waker(&waker);
     // Nothing scheduled: a window finds nothing at once.
-    assert!(matches!(discovery.poll_settled(&mut context), Poll::Ready(None)));
+    assert!(matches!(
+        discovery.poll_settled(&mut context),
+        Poll::Ready(None)
+    ));
     discovery.schedule();
     assert!(discovery.poll_settled(&mut context).is_pending());
     // The scheduled launch begins once; it settles with its setup for every window.
@@ -168,8 +171,14 @@ fn a_scheduled_launch_makes_a_window_wait_and_closing_releases_it() {
     closed.schedule();
     assert!(closed.poll_settled(&mut context).is_pending());
     closed.cancel();
-    assert!(matches!(closed.poll_settled(&mut context), Poll::Ready(None)));
-    assert!(closed.begin().is_none(), "a closed workbench starts no launch");
+    assert!(matches!(
+        closed.poll_settled(&mut context),
+        Poll::Ready(None)
+    ));
+    assert!(
+        closed.begin().is_none(),
+        "a closed workbench starts no launch"
+    );
 }
 
 #[test]

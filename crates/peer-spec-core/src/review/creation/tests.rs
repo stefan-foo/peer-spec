@@ -486,7 +486,11 @@ fn an_empty_reply_fails_the_run_and_keeps_the_creation() {
     let ended = fixture.finish(&run, Some(reply));
     assert_eq!(ended.status, AgentRunStatus::Failed);
     assert!(
-        ended.error.as_deref().unwrap().contains("reply had no text"),
+        ended
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("reply had no text"),
         "{:?}",
         ended.error
     );
