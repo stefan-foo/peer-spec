@@ -106,7 +106,7 @@ export async function run(app) {
   // Everything typed on Home and on a project page goes to the agent (SPEC-015 D6): no To chip,
   // and Send needs an agent.
   if ((await toChips(window)) !== 0) throw new StepFailure("The start composer offers a To chip.");
-  await installFakeProvider(app, JSON.stringify({ answer: "I can answer from the project." }));
+  await installFakeProvider(app, "I can answer from the project.");
   await window.waitUntil("Send to be available", async () => (await sendState(window))?.disabled === false);
   await window.screenshot("02-project-page-text-moved");
 

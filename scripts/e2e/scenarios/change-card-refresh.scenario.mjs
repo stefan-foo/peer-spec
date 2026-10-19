@@ -27,7 +27,7 @@ export async function run(app) {
   const original = readFileSync(file, "utf8");
   const revised = original.replace("- A bullet list item.", "- A reworded bullet list item.\n- A new bullet list item.");
   must(revised !== original, "The fixture's bullet list item is missing from requirements.md.");
-  await installFakeProvider(app, JSON.stringify({ answer: "Reworded the bullet list.", proposal: { rationale: "Reword one bullet and add a file." } }), {
+  await installFakeProvider(app, "Reword one bullet and add a file.\n\nReworded the bullet list.", {
     workspaceSteps: [
       { write: { path: "requirements.md", contents: revised } },
       { write: { path: ADDED, contents: "# Notes\n" } },

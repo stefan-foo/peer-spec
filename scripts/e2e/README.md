@@ -107,7 +107,11 @@ built with the Windows MSVC/reviewed SQLite environment. Set `PEER_SPEC_E2E_FAKE
 not in `%LOCALAPPDATA%\peerspec-target\debug`. A focused core test invocation without `--lib`,
 such as `pwsh scripts/test-core.ps1 -p peer-spec-core provider_cache`, builds that binary. The
 scenario copies it and its scripted JSON next to the disposable app state; it never calls a real
-model service or writes proposal rows directly. Its probe response is simulated exactly as in
+model service or writes proposal rows directly. Every turn ends with one fixed final message, plain
+Markdown as a real agent writes it (its first line is a change card's reason; whitespace only is a failed
+reply). `installFakeProvider` takes `workspaceSteps` (run each turn: edit the agent's copy of the
+specification) and `threadSteps` (run on `thread/start` and `thread/resume`: a project discussion writes
+a new specification into its new-specification folder, `${/params/runtimeWorkspaceRoots/2}/<root>/<folder>/...`). Its probe response is simulated exactly as in
 the core provider tests and does not validate containment.
 
 ## How it reaches the window
