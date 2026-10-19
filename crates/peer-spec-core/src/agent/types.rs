@@ -152,8 +152,8 @@ pub struct ClaudeCodeSettings {
 }
 
 /// The "Allow Claude Code to run commands" setting for Settings (SPEC-016 DD-08, changed
-/// 2026-10-14): offered on every OS, on unless the user turns it off, applied from the next
-/// Claude Code turn.
+/// 2026-10-14): offered on every OS, on by default only where the OS confines the commands
+/// (SPEC-026 D9), applied from the next Claude Code turn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ClaudeCodeCommands {
