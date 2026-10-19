@@ -571,8 +571,17 @@ const MESSAGES: &[Message] = &[
         ],
     },
     Message {
+        name: "sendSuggestedReply",
+        purpose: "The person chose a suggested reply under their own agent's latest answer (the buttons the renderer makes of `.discussion-suggested-replies` in `message-<message id>`; `index` is the reply's position in that list). The host sends that reply text to the agent as the person's message, or refuses when the answer is no longer the discussion's latest message.",
+        fields: &[
+            GENERATION,
+            Field::new("messageID", Kind::String).limited("maximumIdentifierBytes"),
+            Field::new("index", Kind::Integer).limited("maximumSpanIndex"),
+        ],
+    },
+    Message {
         name: "runFailureAction",
-        purpose: "The person chose Retry, Open settings or Dismiss in the failed state of their own agent's turn in a discussion transcript (the work element `work-<run id>`, which the host emitted with those actions). The host acts on that run: Retry runs its action again, Dismiss acknowledges the failure, Open settings opens Settings.",
+        purpose: "The person chose Retry, Start new session, Open settings or Dismiss in the failed state of their own agent's turn in a discussion transcript (the work element `work-<run id>`, which the host emitted with those actions). The host acts on that run: Retry runs its action again, Start new session ends the discussion's agent context so its next turn reads the whole discussion again, Dismiss acknowledges the failure, Open settings opens Settings.",
         fields: &[
             GENERATION,
             Field::new("runID", Kind::String).limited("maximumIdentifierBytes"),
@@ -1211,6 +1220,15 @@ fn check_meaning(name: &str, payload: &Map<String, Value>) -> Result<(), String>
         "showInstructions" if payload["messageID"].as_str().unwrap_or_default().is_empty() => {
             Err("messageID is empty".into())
         }
+        "sendSuggestedReply" => {
+            if payload["messageID"].as_str().unwrap_or_default().is_empty() {
+                return Err("messageID is empty".into());
+            }
+            if payload["index"].as_u64().is_none() {
+                return Err("index must be a non-negative integer".into());
+            }
+            Ok(())
+        }
         "runFailureAction" => {
             if payload["runID"].as_str().unwrap_or_default().is_empty() {
                 return Err("runID is empty".into());
@@ -1230,7 +1248,7 @@ const POINTER_MODES: &[&str] = &["chat", "own_agent"];
 /// or a whole diagram.
 const COMMENT_TARGET_KINDS: &[&str] = &["word", "selection", "element", "diagram"];
 /// What a `runFailureAction` asks for.
-const RUN_FAILURE_ACTIONS: &[&str] = &["retry", "openSettings", "dismiss"];
+const RUN_FAILURE_ACTIONS: &[&str] = &["retry", "newSession", "openSettings", "dismiss"];
 
 fn one_of(field: &str, value: &Value, allowed: &[&str]) -> Result<(), String> {
     match value.as_str() {
@@ -1908,7 +1926,7 @@ mod tests {
     }
 
     #[test]
-    fn the_message_names_are_the_twenty_two_the_renderer_and_the_tauri_shim_send() {
+    fn the_message_names_are_the_twenty_three_the_renderer_and_the_tauri_shim_send() {
         let names: Vec<_> = MESSAGES.iter().map(|message| message.name).collect();
         assert_eq!(
             names,
@@ -1931,6 +1949,7 @@ mod tests {
                 "pointerModeRequest",
                 "repairDiagram",
                 "showInstructions",
+                "sendSuggestedReply",
                 "runFailureAction",
                 "scrollOverview",
                 "shortcut",
@@ -2016,6 +2035,34 @@ mod tests {
         }
         assert!(matches!(
             check(json!({ "generation": "2", "messageID": "m-1" })),
+            FrameMessage::Superseded { .. }
+        ));
+    }
+
+    #[test]
+    fn a_suggested_reply_names_its_message_and_a_bounded_position() {
+        let check = |payload: Value| {
+            check_frame_message(
+                &json!({ "peerSpecProtocol": 1, "kind": "message", "name": "sendSuggestedReply", "payload": payload }),
+                "3",
+            )
+        };
+        assert!(matches!(
+            check(json!({ "generation": "3", "messageID": "m-1", "index": 2 })),
+            FrameMessage::RendererMessage { .. }
+        ));
+        for payload in [
+            json!({ "generation": "3", "messageID": "", "index": 0 }),
+            json!({ "generation": "3", "messageID": "m-1", "index": -1 }),
+            json!({ "generation": "3", "messageID": "m-1" }),
+        ] {
+            assert!(
+                matches!(check(payload.clone()), FrameMessage::Rejected { .. }),
+                "{payload}"
+            );
+        }
+        assert!(matches!(
+            check(json!({ "generation": "2", "messageID": "m-1", "index": 0 })),
             FrameMessage::Superseded { .. }
         ));
     }

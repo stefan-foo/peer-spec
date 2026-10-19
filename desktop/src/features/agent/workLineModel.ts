@@ -1,5 +1,6 @@
 import type { AgentRunStatus, RunWorkStep, RunWorkStepKind } from "../../generated/bindings";
 import { pluralize } from "../../components/pluralize";
+import { plainReasoning } from "./plainReasoning";
 import { isActiveStatus } from "./runPresentation";
 
 /** Display metadata for reported work; duration covers observed steps, never an inferred turn. */
@@ -35,6 +36,11 @@ export interface WorkLineModel {
    * the turn settles (the transcript then owns the answer) or while none is streamed.
    */
   interim: string | null;
+  /**
+   * The interim message as the core rendered it (Markdown, like a posted message), which the
+   * transcript shows as it streams; `null` under the same conditions as `interim`.
+   */
+  interimHtml: string | null;
 }
 
 /** The verb the step list shows for each kind of reported work (prototype `.wk-steps .v`). */
@@ -45,7 +51,10 @@ const stepVerbs: Readonly<Record<RunWorkStepKind, string>> = {
   Command: "Ran",
   FileEdit: "Edited",
   ToolCall: "Used",
+  WebSearch: "Searched the web",
+  WebFetch: "Fetched",
   Truncated: "",
+  Notice: "",
 };
 
 /** What the agent is doing now, in the present tense the Home and Agent work rows use. */
@@ -56,8 +65,16 @@ const stepActivities: Readonly<Record<RunWorkStepKind, string>> = {
   Command: "running",
   FileEdit: "editing",
   ToolCall: "using",
+  WebSearch: "searching the web for",
+  WebFetch: "fetching",
   Truncated: "",
+  Notice: "",
 };
+
+/** Retention and run notices state a fact about the record; they are not agent activity. */
+function isNotice(kind: RunWorkStepKind): boolean {
+  return kind === "Truncated" || kind === "Notice";
+}
 
 /**
  * The caption of a running agent's latest reported step ("reading storage.rs"), or `null` when it
@@ -65,7 +82,7 @@ const stepActivities: Readonly<Record<RunWorkStepKind, string>> = {
  */
 export function currentActivity(steps: readonly RunWorkStep[] | null): string | null {
   const latest = steps?.at(-1);
-  if (latest === undefined || latest.kind === "Truncated") return null;
+  if (latest === undefined || isNotice(latest.kind)) return null;
   const activity = stepActivities[latest.kind];
   return latest.kind === "ReasoningSummary" ? activity : `${activity} ${latest.label}`;
 }
@@ -95,7 +112,10 @@ function instant(value: string | null): number | null {
  * `interimText` is the run's streamed provisional answer. It carries no observation time, so while
  * the run is active it is shown after every reported step; a settled run has none.
  *
+ * `interimHtml` is the run's rendered preview (`AgentRun.provisional_html`), shown the same way.
+ *
  * `error` is the run's error (`AgentRun.error`); a run that ended with one is the failed state.
+ * A reasoning step's text is plain prose ({@link plainReasoning}).
  */
 export function workLineModel(
   status: AgentRunStatus | null,
@@ -103,17 +123,18 @@ export function workLineModel(
   now: number,
   interimText = "",
   error: string | null = null,
+  interimHtml: string | null = null,
 ): WorkLineModel {
   const active = status !== null && isActiveStatus(status);
   const failure = active || status === null ? null : error;
   const reported = steps ?? [];
   const starts = reported.flatMap((step) => {
     const time = instant(step.started_at);
-    return time === null || step.kind === "Truncated" ? [] : [time];
+    return time === null || isNotice(step.kind) ? [] : [time];
   });
   const ends = reported.flatMap((step) => {
     const time = instant(step.ended_at);
-    return time === null || step.kind === "Truncated" ? [] : [time];
+    return time === null || isNotice(step.kind) ? [] : [time];
   });
   const start = starts.length === 0 ? null : Math.min(...starts);
   const end = active ? now : ends.length === 0 ? null : Math.max(...ends);
@@ -154,6 +175,7 @@ export function workLineModel(
     // While the agent works the line reads "Working · 0:05"; the counts follow once it settles.
     summary: active ? timing : [timing, ...activities].join(" · "),
     interim: active && interimText.trim() !== "" ? interimText : null,
+    interimHtml: active && interimHtml !== null && interimHtml.trim() !== "" ? interimHtml : null,
     steps: reported.map((step, index) => ({
       kind: step.kind,
       verb: stepVerbs[step.kind],
@@ -161,10 +183,12 @@ export function workLineModel(
       detail:
         step.kind === "Command" && step.detail?.startsWith(`${step.label}\n`) === true
           ? step.detail.slice(step.label.length + 1)
-          : step.detail,
-      live: active && index === reported.length - 1 && step.ended_at === null && step.kind !== "Truncated",
+          : step.kind === "ReasoningSummary" && step.detail !== null
+            ? plainReasoning(step.detail)
+            : step.detail,
+      live: active && index === reported.length - 1 && step.ended_at === null && !isNotice(step.kind),
       completion:
-        step.kind === "Truncated" || step.ended_at !== null
+        isNotice(step.kind) || step.ended_at !== null
           ? null
           : active
             ? "In progress"

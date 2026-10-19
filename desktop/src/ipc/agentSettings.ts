@@ -126,8 +126,9 @@ export function saveProviderProgram(
 }
 
 /**
- * `claude_code_commands`: the "Allow Claude Code to run commands" setting (on unless turned off)
- * and whether this computer has the command sandbox. Reads a file only.
+ * `claude_code_commands`: the "Allow Claude Code to run commands" setting (on by default only
+ * where commands are sandboxed) and whether this computer has the command sandbox. Reads a file
+ * only.
  */
 export function claudeCodeCommands(): Promise<ClaudeCodeCommands> {
   return call("claude_code_commands");
@@ -136,6 +137,16 @@ export function claudeCodeCommands(): Promise<ClaudeCodeCommands> {
 /** `save_claude_code_commands`: saves the setting; it applies from the next Claude Code turn. */
 export function saveClaudeCodeCommands(enabled: boolean): Promise<null> {
   return call("save_claude_code_commands", { enabled });
+}
+
+/** `provider_web_access`: whether `provider`'s turns may use the web (on unless turned off). */
+export function providerWebAccess(provider: ProviderKind): Promise<boolean> {
+  return call("provider_web_access", { provider });
+}
+
+/** `save_provider_web_access`: saves it; it applies from the provider's next turn. */
+export function saveProviderWebAccess(provider: ProviderKind, enabled: boolean): Promise<null> {
+  return call("save_provider_web_access", { provider, enabled });
 }
 
 /**

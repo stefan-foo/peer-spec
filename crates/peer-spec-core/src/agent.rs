@@ -13,6 +13,7 @@ mod follow_ups;
 pub mod instructions;
 mod launch_discovery;
 mod limits;
+mod new_specification;
 pub(crate) mod output;
 mod ownership;
 mod persistence;
@@ -47,7 +48,9 @@ use crate::preferences::InlineChatDefaults;
 use crate::{Cancellation, SettingsArea, Workbench, WorkbenchError, WriterSection};
 pub(crate) use choice::offered_effort;
 pub use choice::{AgentChoice, AgentIntegrations};
-pub use composer::{ComposerSelection, ComposerState, EditingAction, SendUnavailableReason};
+pub use composer::{
+    ComposerSelection, ComposerState, ContextChange, EditingAction, SendUnavailableReason,
+};
 pub(crate) use continuity::discussion_notice as containment_notice;
 pub use follow_ups::{
     FollowUp, FollowUpDelivery, FollowUpHoldReason, FollowUpList, FollowUpMode, FollowUpReceipt,
@@ -74,6 +77,7 @@ pub use policy::{
     IntegrationRecord, IntegrationState, OperatingSystem, PropertyRecord, ProviderState,
     ResidualRisk, RunContainment, SandboxState, ToolClass,
 };
+pub(crate) use providers::claude::live::ClaudeProcesses;
 pub(crate) use providers::claude::model_cache::ClaudeModelCache;
 use providers::claude::model_cache::Freshness;
 pub(crate) use providers::codex::provider_cache::ProviderCache;
@@ -101,7 +105,9 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
-pub use submission::{SubmitAction, SubmitReceipt, SubmitRequest, TurnStartReason};
+pub use submission::{
+    SubmitAction, SubmitReceipt, SubmitRequest, SuggestedReplyReceipt, TurnStartReason,
+};
 pub use types::*;
 pub use usage::{
     ContextObservation, ContextScope, ContextState, ContextUsage, TokenCounts, UsageGap,
@@ -201,6 +207,12 @@ pub(crate) fn upgrade_to_33(connection: &rusqlite::Connection) -> Result<(), Wor
     continuity::upgrade_to_33(connection)
 }
 
+/// The agent tables' part of the schema 35 → 36 upgrade, inside the caller's transaction: what
+/// each context has received (`continuity`).
+pub(crate) fn upgrade_to_36(connection: &rusqlite::Connection) -> Result<(), WorkbenchError> {
+    continuity::upgrade_to_36(connection)
+}
+
 /// The agent tables' part of the schema 14 → 15 upgrade, inside the caller's transaction: run
 /// reservations owned by a specification or a project (`persistence`).
 pub(crate) fn upgrade_to_15(connection: &rusqlite::Connection) -> Result<(), WorkbenchError> {
@@ -228,7 +240,13 @@ pub(crate) struct AgentRuntime {
     latest_discovery: launch_discovery::LatestDiscovery,
     /// The provider sign-in or sign-out in progress (SPEC-021 REQ-135.2).
     sign_in: sign_in::ActiveSignIn,
+    /// The last rendered answer preview of each active run by run id, as (preview text, HTML), so
+    /// the several reads of one persisted snapshot render it once (D13). Bounded by
+    /// [`PREVIEW_CACHE_LIMIT`]; a run's entry goes when it is read settled.
+    previews: Mutex<HashMap<String, (String, String)>>,
 }
+/// At most this many runs keep a rendered preview; more active runs than that start over.
+const PREVIEW_CACHE_LIMIT: usize = 16;
 /// One worker exclusively owns its provider transport; commands are bounded and run-bound.
 struct ActiveRun {
     conversation_id: String,
@@ -440,6 +458,9 @@ struct PendingStart {
     /// Who owns the workspace the run holds; `None` for a project discussion's run, which has
     /// none (SPEC-016 REQ-100.8).
     workspace_owner: Option<workspace::WorkspaceOwner>,
+    /// The discussion's context this admission ended for another provider (SPEC-026 D14), whose
+    /// folder goes after the commit.
+    ended_context: Option<String>,
 }
 impl PendingStart {
     fn run(&self) -> &AgentRun {
@@ -831,8 +852,9 @@ impl Workbench {
         Ok(program)
     }
 
-    /// The "Allow Claude Code to run commands" setting (SPEC-016 DD-08): saved value (on unless
-    /// turned off) and whether this OS confines the commands. Reads the settings file only.
+    /// The "Allow Claude Code to run commands" setting (SPEC-016 DD-08): saved value (by default
+    /// on only where this OS confines the commands, SPEC-026 D9) and whether it does. Reads the
+    /// settings file only.
     pub fn claude_code_commands(&self) -> Result<ClaudeCodeCommands, WorkbenchError> {
         let saved = persistence::settings_at(self.core.directory())?;
         Ok(ClaudeCodeCommands {
@@ -847,6 +869,25 @@ impl Workbench {
     pub fn save_claude_code_commands(&self, enabled: bool) -> Result<(), WorkbenchError> {
         let state = self.writer()?;
         persistence::save_claude_commands(&state.store, enabled)?;
+        state.publish_settings_changed(SettingsArea::Agent)
+    }
+
+    /// Whether `provider`'s turns may use the web (SPEC-026 D6): Codex's web search, Claude Code's
+    /// web search and fetch tools. On unless turned off. Reads the settings file only.
+    pub fn provider_web_access(&self, provider: ProviderKind) -> Result<bool, WorkbenchError> {
+        persistence::settings_at(self.core.directory())?.web_access(provider)
+    }
+
+    /// Saves whether `provider`'s turns may use the web, keeping every other setting. The next
+    /// turn uses it; a running turn keeps its tools, and a context continues either way.
+    /// Publishes [`crate::ChangeKind::SettingsChanged`].
+    pub fn save_provider_web_access(
+        &self,
+        provider: ProviderKind,
+        enabled: bool,
+    ) -> Result<(), WorkbenchError> {
+        let state = self.writer()?;
+        persistence::save_web_access(&state.store, provider, enabled)?;
         state.publish_settings_changed(SettingsArea::Agent)
     }
 
@@ -1157,11 +1198,17 @@ impl Workbench {
             }
         }
         let queued_dispatch = queued.is_some();
+        let mut ended_context = None;
         let frozen = match (queued, preparation) {
             (Some(mut input), _) => {
                 scheduling::require_dispatch(state, run_id)?;
                 if !editing_worker {
                     input.refresh_queued_session(state)?;
+                    ended_context = end_context_of_other_provider(
+                        transaction,
+                        conversation_id,
+                        &input.configuration.model,
+                    )?;
                 }
                 input
             }
@@ -1172,6 +1219,14 @@ impl Workbench {
                 )?
                 .model;
                 let configuration = choice?.resolve(saved.as_ref(), None)?;
+                // Before the capture, which reads what the open context was already sent.
+                if !editing_worker {
+                    ended_context = end_context_of_other_provider(
+                        transaction,
+                        conversation_id,
+                        &configuration.model,
+                    )?;
+                }
                 capture::freeze_prepared(
                     state,
                     conversation_id,
@@ -1254,12 +1309,15 @@ impl Workbench {
             excluded_files: Vec::new(),
             discarded_files: Vec::new(),
             workspace_notes: Vec::new(),
+            trailer_issue: None,
+            context_refused: false,
             status: AgentRunStatus::Preparing,
             requested_model: configuration.model.clone(),
             requested_reasoning_effort: configuration.reasoning_effort.clone(),
             effective_model: None,
             effective_reasoning_effort: None,
             provisional_text: String::new(),
+            provisional_html: None,
             error: None,
             question_request: None,
             capture: AgentCaptureState::Pending,
@@ -1287,6 +1345,7 @@ impl Workbench {
             lease,
             editing_worker,
             workspace_owner,
+            ended_context,
         })))
     }
 
@@ -1304,8 +1363,12 @@ impl Workbench {
             lease,
             editing_worker,
             workspace_owner,
+            ended_context,
         } = pending;
         let storage_directory = self.core.directory().to_path_buf();
+        if let Some(context_id) = ended_context {
+            workspace::remove_closed_files(&self.core, &context_id);
+        }
         let cancellation = Cancellation::new();
         let (commands, receiver) = mpsc::sync_channel(4);
         let worker_state = self.core.clone();
@@ -1397,13 +1460,42 @@ impl Workbench {
     /// storage errors propagate. This does not reserve the UUID against a future submission.
     pub fn find_agent_run(&self, run_id: &str) -> Result<Option<AgentRun>, WorkbenchError> {
         crate::conversations::valid_id(run_id)?;
-        let state = self.writer()?;
-        // The writer fence covers separate Workbench instances as well as this instance's mutex.
-        let transaction = rusqlite::Transaction::new_unchecked(
-            &state.store.connection,
-            rusqlite::TransactionBehavior::Immediate,
-        )?;
-        persistence::load(&transaction, run_id)
+        let run = {
+            let state = self.writer()?;
+            // The writer fence covers separate Workbench instances as well as this instance's mutex.
+            let transaction = rusqlite::Transaction::new_unchecked(
+                &state.store.connection,
+                rusqlite::TransactionBehavior::Immediate,
+            )?;
+            persistence::load(&transaction, run_id)?
+        };
+        run.map(|run| self.with_preview(run)).transpose()
+    }
+
+    /// Fills `provisional_html` of an active run that streams an answer: the preview text without
+    /// a reply trailer, rendered as the posted message is (D13). A settled run, whose answer the
+    /// transcript shows as a message, and a run without text keep `None`.
+    /// The HTML is rendered again only when the preview text changed since the run's last read.
+    fn with_preview(&self, mut run: AgentRun) -> Result<AgentRun, WorkbenchError> {
+        let text = output::preview::without_trailer(&run.provisional_text);
+        if !run.status.is_active() || text.trim().is_empty() {
+            recover_lock(&self.agents.previews).remove(&run.run_id);
+            return Ok(run);
+        }
+        if let Some((rendered, html)) = recover_lock(&self.agents.previews).get(&run.run_id)
+            && rendered == text
+        {
+            run.provisional_html = Some(html.clone());
+            return Ok(run);
+        }
+        let html = self.render_message_preview(run.specification_id.as_deref(), text)?;
+        let mut previews = recover_lock(&self.agents.previews);
+        if previews.len() >= PREVIEW_CACHE_LIMIT && !previews.contains_key(&run.run_id) {
+            previews.clear();
+        }
+        previews.insert(run.run_id.clone(), (text.to_owned(), html.clone()));
+        run.provisional_html = Some(html);
+        Ok(run)
     }
 
     /// What contained the run's provider session: its containment policy and probe versions, the
@@ -1491,8 +1583,9 @@ impl Workbench {
         Ok(ContainmentStatus { expected, provider })
     }
     pub fn agent_run(&self, run_id: &str) -> Result<AgentRun, WorkbenchError> {
-        persistence::load(&self.writer()?.store.connection, run_id)?
-            .ok_or_else(|| unavailable("Agent run is unavailable."))
+        let run = persistence::load(&self.writer()?.store.connection, run_id)?
+            .ok_or_else(|| unavailable("Agent run is unavailable."))?;
+        self.with_preview(run)
     }
     pub fn list_agent_runs(&self, conversation_id: &str) -> Result<Vec<AgentRun>, WorkbenchError> {
         let state = self.writer()?;
@@ -1635,6 +1728,8 @@ impl Workbench {
         self.core
             .provider_limits()
             .wait_until_refreshes_end(deadline);
+        // Every turn has ended, so each Claude Code process is idle; they end in parallel.
+        self.core.claude_processes().close();
         self.core.close();
         Ok(())
     }
@@ -1646,26 +1741,11 @@ impl Workbench {
             &state.store.connection,
             rusqlite::TransactionBehavior::Immediate,
         )?;
-        let reserved: bool = transaction.query_row(
-            "SELECT EXISTS(SELECT 1 FROM agent_reservations WHERE conversation_id=?1)",
-            [conversation_id],
-            |row| row.get(0),
-        )?;
-        if reserved {
-            return Err(WorkbenchError::Conflict(
-                "Stop the active turn before starting a new agent context.".into(),
-            ));
-        }
-        // The context's workspace goes with it (REQ-102.11).
-        let closed = workspace::forget_conversation_context(&transaction, conversation_id)?;
-        transaction.execute(
-            "DELETE FROM agent_contexts WHERE conversation_id=?1",
-            [conversation_id],
-        )?;
+        let closed = end_discussion_context(&transaction, conversation_id)?;
         transaction.commit()?;
         drop(state);
         if let Some(context_id) = closed {
-            workspace::remove_closed_files(self.core.directory(), &context_id);
+            workspace::remove_closed_files(&self.core, &context_id);
         }
         Ok(())
     }
@@ -1712,6 +1792,53 @@ impl Workbench {
                 .is_some_and(|id| specification_ids.contains(id))
                 && !r.worker.is_finished()
         }))
+    }
+}
+
+/// Ends the discussion's agent context in `transaction`: explicitly
+/// ([`Workbench::reset_agent_context`]) or for a turn with another provider (SPEC-026 D14). Its
+/// workspace record (REQ-102.11) and its context row are removed, so the next turn opens a new
+/// context that receives the whole discussion; its continuity record stays as evidence under its
+/// own identity, and runs, messages and proposals stay. Returns the ended context, whose folder
+/// the caller removes after commit with [`workspace::remove_closed_files`].
+///
+/// Errors: `Conflict` while the discussion's own turn is reserved, which still works in that
+/// context.
+fn end_discussion_context(
+    transaction: &Connection,
+    conversation_id: &str,
+) -> Result<Option<String>, WorkbenchError> {
+    let reserved: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM agent_reservations WHERE conversation_id=?1 AND editing_worker=0)",
+        [conversation_id],
+        |row| row.get(0),
+    )?;
+    if reserved {
+        return Err(WorkbenchError::Conflict(
+            "Stop the active turn before starting a new agent context.".into(),
+        ));
+    }
+    let closed = workspace::forget_conversation_context(transaction, conversation_id)?;
+    transaction.execute(
+        "DELETE FROM agent_contexts WHERE conversation_id=?1",
+        [conversation_id],
+    )?;
+    Ok(closed)
+}
+
+/// Ends the discussion's open agent context when its latest run used another provider than
+/// `model`'s (SPEC-026 D14): a context is bound to one provider, so the turn opens a new one
+/// instead of being refused. Returns the ended context ([`end_discussion_context`]).
+fn end_context_of_other_provider(
+    transaction: &Connection,
+    conversation_id: &str,
+    model: &ModelRef,
+) -> Result<Option<String>, WorkbenchError> {
+    match continuity::last_used_model(transaction, conversation_id)? {
+        Some(last) if last.provider != model.provider => {
+            end_discussion_context(transaction, conversation_id)
+        }
+        _ => Ok(None),
     }
 }
 
@@ -1784,6 +1911,9 @@ fn prepare_run(
     let checkpoint = || stop.check();
     let prepared = (|| {
         capture::discard_pending(&directory, &run.run_id)?;
+        let pending_creation = frozen
+            .project_pending_creation()
+            .map(|pending| pending.cloned());
         let preparation = match &workspace_owner {
             Some(owner) => Some(workspace::prepare_turn(
                 &state,
@@ -1809,6 +1939,13 @@ fn prepare_run(
             &cancellation,
             &checkpoint,
         )?;
+        let mut capture = capture;
+        // A project discussion's folder starts every turn from its Pending creation (D2).
+        capture.new_specification = pending_creation
+            .map(|pending| {
+                new_specification::restore(&directory, &run.context_id, pending.as_ref())
+            })
+            .transpose()?;
         stop.check_now()?;
         let state = state
             .writer()

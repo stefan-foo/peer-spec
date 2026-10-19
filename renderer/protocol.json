@@ -914,7 +914,7 @@
           "type": "string"
         }
       },
-      "purpose": "The person chose Retry, Open settings or Dismiss in the failed state of their own agent's turn in a discussion transcript (the work element `work-<run id>`, which the host emitted with those actions). The host acts on that run: Retry runs its action again, Dismiss acknowledges the failure, Open settings opens Settings."
+      "purpose": "The person chose Retry, Start new session, Open settings or Dismiss in the failed state of their own agent's turn in a discussion transcript (the work element `work-<run id>`, which the host emitted with those actions). The host acts on that run: Retry runs its action again, Start new session ends the discussion's agent context so its next turn reads the whole discussion again, Dismiss acknowledges the failure, Open settings opens Settings."
     },
     "scrollOverview": {
       "fields": {
@@ -943,6 +943,22 @@
         }
       },
       "purpose": "Scroll position, viewport and document height, with the discussion marker extents as fractions."
+    },
+    "sendSuggestedReply": {
+      "fields": {
+        "generation": {
+          "type": "string"
+        },
+        "index": {
+          "limit": "maximumSpanIndex",
+          "type": "integer"
+        },
+        "messageID": {
+          "limit": "maximumIdentifierBytes",
+          "type": "string"
+        }
+      },
+      "purpose": "The person chose a suggested reply under their own agent's latest answer (the buttons the renderer makes of `.discussion-suggested-replies` in `message-<message id>`; `index` is the reply's position in that list). The host sends that reply text to the agent as the person's message, or refuses when the answer is no longer the discussion's latest message."
     },
     "shortcut": {
       "fields": {

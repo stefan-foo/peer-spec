@@ -30,14 +30,23 @@ async function checkNavigation(window) {
   if ((await window.evaluate(navigationRing)) !== "solid") throw new StepFailure("The keyboard focus ring is missing on the navigation.");
 }
 
-/** SPEC-016, SPEC-021 D2: "Allow Claude Code to run commands" is in Claude Code's details, on by default, unsandboxed on Windows, and saves at once. */
+/** SPEC-016, SPEC-021 D2, SPEC-026 D9: "Allow Claude Code to run commands" is in Claude Code's details, off by default without a command sandbox (Windows), tagged Not sandboxed when on, and saves at once. */
 async function checkCommandsSwitch(window) {
   await window.waitForSelector(".settings-view .provider-layout [role=option]:nth-child(2)");
   await window.click(".settings-view .provider-layout [role=option]:nth-child(2)");
   const switchSelector = '[role="switch"][aria-label="Allow Claude Code to run commands"]';
   const checked = () => window.evaluate(`document.querySelector(${JSON.stringify(switchSelector)})?.getAttribute("aria-checked")`);
-  await window.waitUntil("the commands switch to be on by default", async () => (await checked()) === "true");
+  await window.waitUntil("the commands switch to be off by default", async () => (await checked()) === "false");
   await window.evaluate(`document.querySelector(${JSON.stringify(switchSelector)}).scrollIntoView({ block: "center" })`);
+  // The row shows "off" before the saved value loads, and loading it replaces an earlier click; click
+  // again until the saved choice reads on.
+  await window.waitUntil("the commands switch to be on", async () => {
+    if ((await checked()) === "true") return true;
+    if (await window.evaluate(`!document.querySelector(${JSON.stringify(switchSelector)}).disabled`)) await window.click(switchSelector);
+    return false;
+  });
+  await window.waitUntil("the write to finish", () => window.evaluate(`!document.querySelector(${JSON.stringify(switchSelector)}).disabled`));
+  if ((await checked()) !== "true") throw new StepFailure("The commands switch did not stay on after its write.");
   const row = await window.evaluate(`(() => {
     const row = document.querySelector(${JSON.stringify(switchSelector)}).closest(".settings-row");
     return { tag: row.querySelector(".settings-tag")?.textContent ?? null, label: row.querySelector(".settings-row-label")?.childNodes[0]?.textContent ?? "" };

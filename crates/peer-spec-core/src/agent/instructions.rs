@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 /// The file next to a run's capture that records the effective input of its turn.
 const EFFECTIVE_INPUT_FILE: &str = "effective-input.json";
 
-const WORKER_REQUEST: &str = "Prepare worker request: write, as answer, a self-contained instruction for a separate editing worker that cannot see this discussion. Include the goal, agreed changes, affected files or passages when known, constraints, acceptance criteria, checks and open questions. Follow later corrections and rejected alternatives; invent nothing. Do not make the changes; the user reviews and submits the instruction. proposal: null.";
+const WORKER_REQUEST: &str = "Prepare worker request: write, as answer, a self-contained instruction for a separate editing worker that cannot see this discussion. Include the goal, agreed changes, affected files or passages when known, constraints, acceptance criteria, checks and open questions. Follow later corrections and rejected alternatives; invent nothing. Do not make the changes; the user reviews and submits the instruction.";
 const QUEUED_SESSION: &str = "Address this queued originating session's pending editing requests together, using its captured decisions, corrections, comments and Ask answers as context. Respect later corrections and rejected alternatives. Other conversations and inline source fragments remain supporting data.";
 
 /// Who a turn's triggering message is from and to, and who wrote in the discussion, as the agent
@@ -44,21 +44,33 @@ pub(super) struct TurnFacts<'a> {
     pub auto_accept: Option<bool>,
     /// The private copy the turn works in, when it holds one.
     pub copy: Option<&'a Path>,
+    /// Whether the turn states the copy, specification and repository paths: the context's first
+    /// turn, after they changed or after a compaction (SPEC-026 D7).
+    pub paths: bool,
     /// The real specification, in a specification discussion.
     pub specification: Option<&'a Path>,
     pub repository: &'a Path,
+    /// The turn's scratch and `turn-context.json`, as the provider can reach them
+    /// ([`super::capture::TurnPaths`]).
     pub scratch: &'a Path,
-    pub capture: &'a Path,
+    pub turn_context: &'a Path,
     pub means: EditingMeans,
+    /// Whether the turn's agent may use its web search and fetch tools (SPEC-026 D6), when the
+    /// turn states it: `None` when the context was already told the same (D7).
+    pub web: Option<bool>,
     /// Whether `workspace.notes` in `turn-context.json` holds what happened to the copy since the
     /// context's previous turn.
     pub copy_changed: bool,
     /// Whether the turn addresses a queued originating session's pending requests together.
     pub queued_session: bool,
+    /// Whether the discussion's title is still the provisional one taken from its first message
+    /// (SPEC-026 D16), so the agent is asked for one.
+    pub provisional_title: bool,
 }
 
 /// The per-turn context of a turn (`peerspec_action`): one line on people and auto-accept, the
-/// paths, then only the flags that apply to this turn. Nothing here fixes Answer versus Request
+/// paths the context does not hold yet and the turn's own (scratch and turn context), then only
+/// the flags that apply to this turn. Nothing here fixes Answer versus Request
 /// edit except `/ask` (an Answer turn), which applies to its own turn only.
 pub(super) fn turn_context(facts: &TurnFacts<'_>) -> String {
     let people = &facts.people;
@@ -76,30 +88,35 @@ pub(super) fn turn_context(facts: &TurnFacts<'_>) -> String {
         None => {}
     }
     let mut lines = vec![heading.join(" ")];
-    if let Some(copy) = facts.copy {
-        lines.push(format!("Copy: {}", copy.display()));
-    }
-    if let Some(specification) = facts.specification {
+    if facts.paths {
+        if let Some(copy) = facts.copy {
+            lines.push(format!("Copy: {}", copy.display()));
+        }
+        if let Some(specification) = facts.specification {
+            lines.push(format!(
+                "Specification (read-only): {}",
+                specification.display()
+            ));
+        }
         lines.push(format!(
-            "Specification (read-only): {}",
-            specification.display()
+            "Repository (read-only): {}",
+            facts.repository.display()
         ));
     }
-    lines.push(format!(
-        "Repository (read-only): {}",
-        facts.repository.display()
-    ));
     lines.push(format!("Scratch: {}", facts.scratch.display()));
-    lines.push(format!(
-        "Turn context: {}",
-        facts.capture.join("turn-context.json").display()
-    ));
+    lines.push(format!("Turn context: {}", facts.turn_context.display()));
+    match facts.web {
+        Some(true) => {
+            lines.push("Web: on — search and fetch tools only; commands have no network.".into())
+        }
+        Some(false) => lines.push("Web: off.".into()),
+        None => {}
+    }
     match facts.intent {
-        AgentActionIntent::Answer if facts.copy.is_some() => lines.push(
-            "/ask: answer only. Leave the copy unchanged; edits are discarded. proposal: null."
-                .into(),
-        ),
-        AgentActionIntent::Answer => lines.push("/ask: answer only. proposal: null.".into()),
+        AgentActionIntent::Answer if facts.copy.is_some() => {
+            lines.push("/ask: answer only. Leave the copy unchanged; edits are discarded.".into())
+        }
+        AgentActionIntent::Answer => lines.push("/ask: answer only.".into()),
         AgentActionIntent::PrepareWorkerRequest => lines.push(WORKER_REQUEST.into()),
         AgentActionIntent::RequestEdit => {}
     }
@@ -123,18 +140,23 @@ pub(super) fn turn_context(facts: &TurnFacts<'_>) -> String {
     if facts.queued_session {
         lines.push(QUEUED_SESSION.into());
     }
+    if facts.provisional_title {
+        lines.push(
+            "Title: this discussion has only a provisional title; give one in the trailer.".into(),
+        );
+    }
     lines.join("\n")
 }
 
-/// How a project discussion's turn may propose a new specification (its creation contract).
+/// How a project discussion's turn may propose a new specification (its creation contract,
+/// SPEC-026 D2).
 pub(super) struct CreationFacts<'a> {
-    /// Where staged files go: the scratch `proposals/` folder; `None` when the provider has no
-    /// tool that writes files.
-    pub staging: Option<PathBuf>,
+    /// The context's `new-specification` folder.
+    pub folder: &'a Path,
     /// The configured specification roots, project-relative.
     pub roots: &'a [String],
-    /// The Pending creation proposal's files and identity, which a revision names.
-    pub predecessor: Option<(PathBuf, &'a str)>,
+    /// Whether a creation proposal is Pending, whose files the folder holds.
+    pub pending: bool,
 }
 
 /// The context of a project discussion's turn (`peerspec_project`); with `creation`, the creation
@@ -144,26 +166,27 @@ pub(super) fn project_context(label: &str, creation: Option<&CreationFacts<'_>>)
         "Project discussion \"{label}\": no specification exists yet; the repository is read-only and paths are repository-relative."
     );
     if let Some(creation) = creation {
-        let files = match &creation.staging {
-            Some(staging) => format!(
-                "write each file in {} and return staged_file with its SHA-256, or return small files as source.",
-                staging.display()
-            ),
-            None => "you have no tool that writes files, so return every file as source; never staged_file.".into(),
-        };
-        let predecessor = match &creation.predecessor {
-            Some((files, id)) => format!(
-                "The Pending creation proposal's files are in {}; a revision sets predecessor_id to {id}.",
-                files.display()
-            ),
-            None => "Set predecessor_id to null; no creation proposal is Pending.".into(),
+        let pending = if creation.pending {
+            "It holds the Pending creation proposal's files; edit them to revise it."
+        } else {
+            "It is empty: no creation proposal is Pending."
         };
         text.push_str(&format!(
-            " To propose a new specification, return creation: {files} root is one of: {}. folder is one new folder under root following this repository's convention. Paths are relative to the new folder (subfolders allowed). Markdown or text only, at most 2 MiB each and 4 MiB in total, at least one Markdown file. {predecessor} Nothing is written until the user creates the specification. Otherwise creation: null.",
+            " New specification folder: {}. {pending} To propose a new specification, write its files under <root>/<folder>/ in it, where <root> is one of: {} and <folder> is one new folder following this repository's convention (subfolders allowed). Markdown or configuration text only, at most 2 MiB each and 4 MiB in total, at least one Markdown file. Nothing is written to the repository until the user creates the specification.",
+            creation.folder.display(),
             creation.roots.join(", ")
         ));
     }
     text
+}
+
+/// The application entry (`peerspec_instructions`) that gives a running context the current
+/// stable instructions once after they changed (SPEC-026 D4, probes 1 and 2).
+pub(super) fn instructions_update() -> String {
+    format!(
+        "Peer Spec's instructions for this discussion are now:\n{}",
+        continuity::DEVELOPER_INSTRUCTIONS
+    )
 }
 
 /// The one-line reference that replaces repository instructions this context already holds
@@ -220,31 +243,47 @@ pub struct AgentInputEntry {
     pub text: Option<String>,
 }
 
+/// How a turn gave its context the stable instructions (SPEC-026 D4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum AgentInstructionsDelivery {
+    /// As the session's instructions, when the turn started the provider session.
+    Initial,
+    /// In the `peerspec_instructions` entry, because they changed since the context received them
+    /// or the provider compacted it.
+    Updated,
+    /// Not at all: the context holds them unchanged from an earlier turn.
+    Unchanged,
+}
+
 /// What a run's agent received for its turn (SPEC-020 REQ-132.3), read-only. Recorded as is in
 /// [`EFFECTIVE_INPUT_FILE`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct AgentRunInput {
-    /// The stable instructions the turn ran under, kept with the run because a later build may
-    /// word them differently.
-    pub instructions: AgentInputText,
+    /// How the turn gave the stable instructions.
+    pub instructions_delivery: AgentInstructionsDelivery,
+    /// The stable instructions the turn sent, kept with the run because a later build may word
+    /// them differently; `None` when they were [`AgentInstructionsDelivery::Unchanged`].
+    pub instructions: Option<AgentInputText>,
     /// The rendered prompt: the user's template around the message.
     pub prompt: AgentInputText,
     /// The context entries in the order sent.
     pub entries: Vec<AgentInputEntry>,
-    /// The output contract, as pretty-printed JSON Schema.
-    pub output_schema: AgentInputText,
+    /// The output contract, as pretty-printed JSON Schema; only a reconciliation turn sends one
+    /// (SPEC-026 D1).
+    pub output_schema: Option<AgentInputText>,
 }
 
 /// Records the effective input of `capture`'s turn next to it before the turn is sent, in every
-/// mode (SPEC-020 REQ-132.3): the stable instructions, `prompt`, every entry of `context` by name,
-/// kind and size, with the text of Peer Spec's own entries, and `output_schema`. Written once per
-/// run; the file is never replaced.
+/// mode (SPEC-020 REQ-132.3): the stable instructions when the turn sent them, `prompt`, every
+/// entry of `context` by name, kind and size, with the text of Peer Spec's own entries, and
+/// `output_schema` when the turn sends one. Written once per run; the file is never replaced.
 pub(super) fn record_effective_input(
     capture: &Capture,
     prompt: &str,
     context: &Value,
-    output_schema: &Value,
+    output_schema: Option<&Value>,
 ) -> Result<(), WorkbenchError> {
     let entries = context
         .as_object()
@@ -254,11 +293,16 @@ pub(super) fn record_effective_input(
         .iter()
         .map(|(name, entry)| recorded_entry(name, entry))
         .collect::<Result<_, _>>()?;
+    let instructions_delivery = capture.instructions_delivery()?;
     let input = AgentRunInput {
-        instructions: String::from(continuity::DEVELOPER_INSTRUCTIONS).into(),
+        instructions_delivery,
+        instructions: (instructions_delivery != AgentInstructionsDelivery::Unchanged)
+            .then(|| String::from(continuity::DEVELOPER_INSTRUCTIONS).into()),
         prompt: String::from(prompt).into(),
         entries,
-        output_schema: serde_json::to_string_pretty(output_schema)?.into(),
+        output_schema: output_schema
+            .map(|schema| serde_json::to_string_pretty(schema).map(AgentInputText::from))
+            .transpose()?,
     };
     let run_root = capture.directory.parent().ok_or_else(|| {
         WorkbenchError::RecoveryRequired("The run's capture has no run folder.".into())
@@ -292,9 +336,9 @@ fn recorded_entry(name: &str, entry: &Value) -> Result<AgentInputEntry, Workbenc
 }
 
 impl Workbench {
-    /// The recorded effective input of `run_id`'s turn: stable instructions, prompt, context
-    /// entries by name and size, and output schema. Untrusted entries leave out their text, which
-    /// [`Self::agent_run_input_entry`] returns. `None` when the run sent no turn; an unknown run
+    /// The recorded effective input of `run_id`'s turn: stable instructions if sent, prompt,
+    /// context entries by name and size, and the output schema if one was sent. Untrusted entries
+    /// leave out their text, which [`Self::agent_run_input_entry`] returns. `None` when the run sent no turn; an unknown run
     /// is `NotFound`. Reads only.
     pub fn agent_run_input(&self, run_id: &str) -> Result<Option<AgentRunInput>, WorkbenchError> {
         let path = self.run_directory(run_id)?.join(EFFECTIVE_INPUT_FILE);

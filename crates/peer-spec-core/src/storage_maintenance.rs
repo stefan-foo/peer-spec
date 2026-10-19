@@ -382,8 +382,9 @@ impl Candidate {
 
 /// Rechecks the workspace under the writer, deletes its record and moves its folder aside before
 /// committing: an admission after the commit finds neither and starts a fresh workspace, and a
-/// workspace that a turn reserved or whose state changed since inventory is kept. The moved
-/// folder is removed after the writer is released; a crash leaves it for the next cleanup.
+/// workspace that a turn reserved or whose state changed since inventory is kept. The context's
+/// idle Claude Code process is ended first. The moved folder is removed after the writer is
+/// released; a crash leaves it for the next cleanup.
 fn remove_workspace(
     core: &CoreState,
     path: &Path,
@@ -418,6 +419,9 @@ fn remove_workspace(
         if !eligible {
             return Ok(false);
         }
+        // An idle Claude Code process of the context works in this folder (SPEC-026 D10); it
+        // must not be reused in a folder moved away, and on Windows it would block the move.
+        core.claude_processes().stop(context_id);
         require_directory(path)?;
         match std::fs::rename(path, &removed) {
             Ok(()) => {}

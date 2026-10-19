@@ -131,9 +131,18 @@ mod tests {
         run.capture = AgentCaptureState::Ready {
             digest: capture.digest.clone(),
         };
+        // As a turn does before `turn/start`; the acknowledgement records what it delivered.
+        capture
+            .write_turn_context(
+                &crate::agent::continuity::Continuation::new_context(),
+                false,
+                true,
+                &[],
+            )
+            .unwrap();
         run.status = AgentRunStatus::Running;
         let item = json!({"id": "final", "type": "agentMessage", "phase": "final_answer",
-            "text": json!({"answer": "Done", "proposal": null}).to_string()});
+            "text": "Done"});
         let mut steps = vec![json!({"respond": {"turn": {"id": TURN}}})];
         steps.extend(events.into_iter().map(|event| json!({"emit": event})));
         steps.push(json!({"emit": {"method": "item/completed", "params": {

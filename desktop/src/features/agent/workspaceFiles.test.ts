@@ -17,6 +17,7 @@ describe("the files a turn left out", () => {
       InvalidPath: "Left out: this name cannot be used in a specification",
       Unreadable: "Left out: this entry could not be read",
       FileFolderSwap: "Left out: a file and a folder swapped places",
+      OutsideCreationFolder: "Left out: outside the specification folder",
     };
     for (const [reason, text] of Object.entries(reasons)) {
       expect(excludedReasonText(reason as ExcludedReason)).toBe(text);

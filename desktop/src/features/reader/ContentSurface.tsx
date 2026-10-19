@@ -143,6 +143,8 @@ interface ContentSurfaceProps {
   onCopyMessage?: (messageId: string) => Promise<string>;
   /** Opens the recorded input of the own-agent message the person chose in its hover row. */
   onShowInstructions?: (messageId: string) => void;
+  /** Sends suggested reply `index` under the own-agent answer the person chose (`sendSuggestedReply`). */
+  onSendSuggestedReply?: (messageId: string, index: number) => void;
   /**
    * Retry, Open settings or Dismiss chosen in the failed state of the person's own agent turn in a
    * transcript (`runFailureAction`), for the run that work line names. Without it the choice does nothing.
@@ -270,6 +272,7 @@ export function ContentSurface({
   onOpenLinkExternally,
   onCopyMessage,
   onShowInstructions,
+  onSendSuggestedReply,
   onRunFailureAction,
   onEscape,
   onFindTarget,
@@ -330,6 +333,7 @@ export function ContentSurface({
     onOpenLinkExternally,
     onCopyMessage,
     onShowInstructions,
+    onSendSuggestedReply,
     onRunFailureAction,
     onEscape,
     discussions,
@@ -348,6 +352,7 @@ export function ContentSurface({
       onOpenLinkExternally,
       onCopyMessage,
       onShowInstructions,
+      onSendSuggestedReply,
       onRunFailureAction,
       onEscape,
       discussions,
@@ -655,6 +660,16 @@ export function ContentSurface({
               typeof messageId === "string"
             )
               latest.current.onShowInstructions?.(messageId);
+          } else if (name === "sendSuggestedReply") {
+            const messageId = payloadField(payload, "messageID");
+            const index = payloadField(payload, "index");
+            if (
+              payloadField(payload, "generation") === channelRef.current?.generation &&
+              !latest.current.hidden &&
+              typeof messageId === "string" &&
+              typeof index === "number"
+            )
+              latest.current.onSendSuggestedReply?.(messageId, index);
           } else if (name === "runFailureAction") {
             const runId = payloadField(payload, "runID");
             const action = payloadField(payload, "action");

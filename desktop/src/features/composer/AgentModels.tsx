@@ -21,7 +21,7 @@ import type {
 } from "../../generated/bindings";
 import { modelPickerState, sessionSwitches } from "../../ipc/agentSettings";
 import { agentConfiguration, discoverAgent, latestAgentSetup } from "../../ipc/composer";
-import { describeFailure, failureCode } from "../../ipc/host";
+import { describeFailure, failureCode, hasHost } from "../../ipc/host";
 import { cancelOperation, newOperationId } from "../../ipc/projects";
 
 /** The core's refusal to start agent turns, as an interface shows it. */
@@ -101,7 +101,8 @@ export function AgentModelsProvider({ children }: { children: ReactNode }) {
   // The setup this window shows, to leave an announced setup that equals it alone.
   const held = useRef<AgentSetup | null>(null);
   const [discovering, setDiscovering] = useState(false);
-  // The launch's discovery is being adopted (D12); composers show it as loading models.
+  // The launch's discovery is being adopted (D12); composers show it as loading models. A window with a
+  // host reads it as soon as it is ready, so it already counts as checking before that.
   const [adopting, setAdopting] = useState(true);
   const [failure, setFailure] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
@@ -279,7 +280,7 @@ export function AgentModelsProvider({ children }: { children: ReactNode }) {
       setup,
       pickable,
       refreshPickable,
-      discovering: discovering || (ready && adopting),
+      discovering: discovering || (adopting && (ready || hasHost())),
       failure,
       revision,
       discoveredAt,

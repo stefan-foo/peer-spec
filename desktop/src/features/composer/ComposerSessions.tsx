@@ -21,6 +21,7 @@ import {
   dismissRunFailure,
   findAgentRun,
   latestHumanMessage,
+  resetAgentContext,
   stopAgent,
 } from "../../ipc/agentRuns";
 import { conversationSnapshot } from "../../ipc/discussions";
@@ -50,6 +51,7 @@ const hostApi: ComposerApi = {
   findAgentRun,
   agentAction,
   dismissRunFailure,
+  resetAgentContext,
   stopAgent,
   locateSkillMentions,
   locatePeerTokens,

@@ -42,7 +42,7 @@ cmd /c "`"$vcvars`" >nul && set" | ForEach-Object {
 }
 $env:PATH = "$(Join-Path $env:USERPROFILE '.cargo\bin');$env:PATH"
 # A caller may give a separate target directory (for example a parallel worktree); the default is shared.
-if (-not $env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR = Join-Path $env:LOCALAPPDATA 'peerspec-target' }
+if (-not $env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR = if ($env:PEER_SPEC_TARGET_DIR) { $env:PEER_SPEC_TARGET_DIR } else { Join-Path $env:LOCALAPPDATA 'peerspec-target' } }
 $sqliteOut = Join-Path $env:LOCALAPPDATA 'peerspec-sqlite'
 $sqliteManifest = Join-Path $Repo 'tools\sqlite-build\Cargo.toml'
 # Reuse the verified build (`env`); build only when it does not verify, so concurrent jobs do not

@@ -116,7 +116,7 @@ describe("full-window Settings", () => {
       "MCP servers",
       "Plugins",
       "Skills",
-      "Web search",
+      "Web access",
       "Protection",
       "Check protection",
     ]) {

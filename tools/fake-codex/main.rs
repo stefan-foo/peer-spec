@@ -35,7 +35,7 @@
 //! - `eof`: steps run when stdin closes (default: exit 0).
 //!
 //! Steps: `{"respond": <result>}`, `{"error": <error>}`, `{"emit": <frame>}`, `{"sleep_ms": n}`,
-//! `{"wait_file": "<path>"}`, `{"touch": "<path>"}`, `{"write": {"path": ..., "contents": ...}}`,
+//! `{"wait_file": "<path>"}`, `{"touch": "<path>"}`, `{"write": {"path": ..., "contents": ...}}` (creating the file's folders),
 //! `{"delete": "<path>"}`, `{"rename": {"from": ..., "to": ...}}` (creating the target's folders),
 //! `{"read": true}` (consume one line, recorded in `requests`; with `{"read": "frame"}` the line
 //! becomes the frame of the following steps), `{"exit": code}`,
@@ -298,11 +298,13 @@ impl Server {
             }
             "write" => {
                 let argument = expand(argument, frame);
-                std::fs::write(
-                    text_of(&argument["path"]),
-                    text_of(&argument["contents"]).as_bytes(),
-                )
-                .unwrap_or_else(|_| fail("cannot write a file"));
+                let path = std::path::PathBuf::from(text_of(&argument["path"]));
+                if let Some(parent) = path.parent() {
+                    std::fs::create_dir_all(parent)
+                        .unwrap_or_else(|_| fail("cannot create a file's folder"));
+                }
+                std::fs::write(&path, text_of(&argument["contents"]).as_bytes())
+                    .unwrap_or_else(|_| fail("cannot write a file"));
             }
             "delete" => {
                 let path = text_of(&expand(argument, frame));

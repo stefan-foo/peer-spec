@@ -35,7 +35,7 @@ export async function run(app) {
   const specification = await fixtureSpecification(window);
   await enableAutoAccept(window, specification.id);
   const original = readFileSync(join(app.projectDirectory, ".specs", FIXTURE_SPECIFICATION, "requirements.md"), "utf8");
-  await installFakeProvider(app, JSON.stringify({ answer: "Added the retries section.", proposal: { rationale: "Retries stop on a hard failure." } }), {
+  await installFakeProvider(app, "Retries stop on a hard failure.\n\nAdded the retries section.", {
     workspaceSteps: [{ write: { path: "requirements.md", contents: `${original}\n## Retries\n\nRetries stop on a hard failure.\n` } }],
   });
 

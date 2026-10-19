@@ -152,8 +152,8 @@ pub struct ClaudeCodeSettings {
 }
 
 /// The "Allow Claude Code to run commands" setting for Settings (SPEC-016 DD-08, changed
-/// 2026-10-14): offered on every OS, on unless the user turns it off, applied from the next
-/// Claude Code turn.
+/// 2026-10-14): offered on every OS, on by default only where the OS confines the commands
+/// (SPEC-026 D9), applied from the next Claude Code turn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ClaudeCodeCommands {
@@ -567,6 +567,11 @@ pub struct AgentRun {
     pub effective_model: Option<ModelRef>,
     pub effective_reasoning_effort: Option<String>,
     pub provisional_text: String,
+    /// `provisional_text` without a reply trailer, rendered as the posted message is (D13). Set
+    /// only when a run is read for presentation (`agent_run`, `find_agent_run`); never stored in
+    /// the snapshot, and `None` while there is no text to show.
+    #[serde(default)]
+    pub provisional_html: Option<String>,
     pub error: Option<String>,
     pub question_request: Option<AgentQuestionRequest>,
     pub capture: AgentCaptureState,
@@ -582,6 +587,16 @@ pub struct AgentRun {
     /// `MayContainRejected` note of this turn's own proposal (REQ-102.6).
     #[serde(default)]
     pub workspace_notes: Vec<super::workspace::WorkspaceNote>,
+    /// Why the reply's trailer was ignored (SPEC-026 D15); the answer was kept. Set when the
+    /// completed result is committed.
+    #[serde(default)]
+    pub trailer_issue: Option<String>,
+    /// Whether the run failed because the discussion's agent context cannot continue
+    /// ([`crate::WorkbenchError::ContextRefused`]). A retry would be refused again; starting a new
+    /// agent context ([`crate::Workbench::reset_agent_context`]) is the way on. Set when the
+    /// failure is recorded.
+    #[serde(default)]
+    pub context_refused: bool,
 }
 
 impl AgentRun {
