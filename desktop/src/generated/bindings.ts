@@ -294,6 +294,11 @@ export type AgentRun = {
 	 *  `MayContainRejected` note of this turn's own proposal (REQ-102.6).
 	 */
 	workspace_notes?: WorkspaceNote[],
+	/**
+	 *  Why the reply's trailer was ignored (SPEC-026 D15); the answer was kept. Set when the
+	 *  completed result is committed.
+	 */
+	trailer_issue?: string | null,
 };
 
 /**
@@ -310,8 +315,11 @@ export type AgentRunInput = {
 	prompt: AgentInputText,
 	/**  The context entries in the order sent. */
 	entries: AgentInputEntry[],
-	/**  The output contract, as pretty-printed JSON Schema. */
-	output_schema: AgentInputText,
+	/**
+	 *  The output contract, as pretty-printed JSON Schema; only a reconciliation turn sends one
+	 *  (SPEC-026 D1).
+	 */
+	output_schema: AgentInputText | null,
 };
 
 /**  Durable execution state. Terminal states cannot accept clarification answers. */
@@ -1681,7 +1689,12 @@ export type ExcludedReason =
  *  A file replaced by a folder of the same name, or a folder by a file: a proposal cannot
  *  install that change, so both sides are left out.
  */
-"FileFolderSwap";
+"FileFolderSwap" | 
+/**
+ *  A file in a project discussion's `new-specification` folder outside the one
+ *  `<root>/<folder>` the creation was read from (SPEC-026 D2).
+ */
+"OutsideCreationFolder";
 
 /**  One message waiting for the discussion's turn to end. */
 export type FollowUp = {
@@ -2322,6 +2335,12 @@ export type Message = {
 	 */
 	replies_to: string | null,
 	recorded_at: string,
+	/**
+	 *  Up to three replies the agent suggested its owner sends next (SPEC-026 D15), in order.
+	 *  Filled only for an answer of the local person's own agent while it is the discussion's
+	 *  latest message; empty otherwise. Never shared with peers.
+	 */
+	suggested_replies: string[],
 };
 
 /**  The agent a message was sent to: its owner and what it was asked to do. */
@@ -4195,6 +4214,17 @@ export type SubmitRequest = {
 	choice: AgentChoice | null,
 	/**  The proposal an editing request refines; refused for any other submission. */
 	refinement_id: string | null,
+};
+
+/**
+ *  The durable outcome of sending a suggested reply (SPEC-026 D15), returned again for the same
+ *  reply.
+ */
+export type SuggestedReplyReceipt = {
+	conversation_id: string,
+	/**  The person's message that carries the reply. */
+	message_id: string,
+	action: SubmitAction,
 };
 
 /**

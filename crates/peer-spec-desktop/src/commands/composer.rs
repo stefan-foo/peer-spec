@@ -9,6 +9,7 @@ use peer_spec_core::agent::skills::{AgentSkill, SkillCatalog};
 use peer_spec_core::agent::{
     AgentConfiguration, AgentRequestReceipt, AgentSetup, ComposerState, FollowUpDelivery,
     FollowUpList, FollowUpReceipt, FollowUpRequest, SteerWithMessage, SubmitReceipt, SubmitRequest,
+    SuggestedReplyReceipt,
 };
 use peer_spec_core::anchors::{AnchorKind, Utf16Range};
 use peer_spec_core::conversations::{
@@ -189,6 +190,23 @@ pub async fn submit_and_act(
 ) -> Result<SubmitReceipt, WorkbenchFailure> {
     let workbench = workbench(&launched)?;
     submit(Lane::Mutation, move |_| workbench.submit_and_act(request)).await
+}
+
+/// Sends suggested reply `index` of the agent answer `message_id` as the person's next message
+/// and acts on it (SPEC-026 D15). Idempotent by `(message_id, index)`; `Conflict` when the reply
+/// is no longer offered.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn send_suggested_reply(
+    launched: State<'_, LaunchedWorkbench>,
+    conversation_id: String,
+    message_id: String,
+    index: u32,
+) -> Result<SuggestedReplyReceipt, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.send_suggested_reply(&conversation_id, &message_id, index)
+    })
+    .await
 }
 
 /// The stored receipt of `submission_id`; `null` means nothing was posted under this identity.

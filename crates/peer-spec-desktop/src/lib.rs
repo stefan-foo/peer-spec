@@ -233,6 +233,7 @@ pub fn run() {
             commands::composer::set_draft_visibility,
             commands::composer::composer_state_for_draft,
             commands::composer::submit_and_act,
+            commands::composer::send_suggested_reply,
             commands::composer::submission_receipt,
             commands::composer::queue_follow_up,
             commands::composer::list_follow_ups,
