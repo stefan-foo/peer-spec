@@ -1,7 +1,7 @@
 import type { AgentRunStatus, RunWorkStep, RunWorkStepKind } from "../../generated/bindings";
 import { pluralize } from "../../components/pluralize";
 import { plainReasoning } from "./plainReasoning";
-import { isActiveStatus } from "./runPresentation";
+import { isActiveStatus, isDismissibleFailure } from "./runPresentation";
 
 /** Display metadata for reported work; duration covers observed steps, never an inferred turn. */
 export interface WorkLineModel {
@@ -12,9 +12,10 @@ export interface WorkLineModel {
   startedAt: number | null;
   active: boolean;
   /**
-   * The failed state: the run's error once its provider turn ended with one (failed, or interrupted or
-   * stopped with a reason), which the line states as its last row with what the person can do about
-   * it; `null` while the run works and for a run that ended without an error.
+   * The failed state: the run's error once its provider turn ended without a result for a reason other
+   * than the person's own Stop or withdrawal (failed or interrupted, {@link isDismissibleFailure}),
+   * which the line states as its last row with what the person can do about it; `null` while the run
+   * works, for a stopped run and for a run that ended without an error.
    */
   failure: string | null;
   /** Whether the line starts expanded: while the agent works, and on a failure, which needs the person. */
@@ -114,7 +115,9 @@ function instant(value: string | null): number | null {
  *
  * `interimHtml` is the run's rendered preview (`AgentRun.provisional_html`), shown the same way.
  *
- * `error` is the run's error (`AgentRun.error`); a run that ended with one is the failed state.
+ * `error` is the run's error (`AgentRun.error`); a failed or interrupted run that ended with one is the
+ * failed state. A stopped run's error records why it stopped (the person's Stop, or a queued request
+ * removed or replaced) and is not a failure.
  * A reasoning step's text is plain prose ({@link plainReasoning}).
  */
 export function workLineModel(
@@ -126,7 +129,7 @@ export function workLineModel(
   interimHtml: string | null = null,
 ): WorkLineModel {
   const active = status !== null && isActiveStatus(status);
-  const failure = active || status === null ? null : error;
+  const failure = status !== null && isDismissibleFailure(status) ? error : null;
   const reported = steps ?? [];
   const starts = reported.flatMap((step) => {
     const time = instant(step.started_at);
