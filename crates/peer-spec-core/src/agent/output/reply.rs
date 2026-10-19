@@ -1,6 +1,7 @@
 //! An agent's final Markdown reply (SPEC-026 D1, D15, D16): the answer, with an optional hidden
 //! trailer at its very end that suggests replies and, when asked, a discussion title. A
-//! malformed trailer is removed and reported, never fatal; only a reply without text fails.
+//! malformed trailer is removed and reported, an invalid line of it is dropped and reported, and
+//! neither is fatal; only a reply without text fails.
 //! The rationale of a derived proposal is read from the answer ([`Reply::rationale`]).
 
 /// The opening of the trailer; the rest of its line must be empty.
@@ -12,6 +13,8 @@ const TITLE_LIMIT: usize = 80;
 const REPLY_LIMIT: usize = 120;
 /// At most this many suggested replies.
 const REPLY_COUNT: usize = 3;
+/// How many characters of a dropped line the note shows.
+const DROPPED_LINE_SHOWN: usize = 40;
 
 /// An agent's final Markdown reply with its optional trailer removed (D1, D15).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -23,7 +26,8 @@ pub(crate) struct Reply {
     /// Up to three replies the person is likely to send next, one line of at most 120
     /// characters each.
     pub suggested_replies: Vec<String>,
-    /// Why a trailer was ignored, recorded in the run's details; the answer is kept.
+    /// Why a trailer or some of its lines were ignored, recorded in the run's details; the
+    /// answer and the valid lines are kept.
     pub trailer_issue: Option<String>,
 }
 
@@ -45,11 +49,13 @@ impl From<ReplyError> for crate::WorkbenchError {
     }
 }
 
-/// What a trailer's lines held.
+/// What a trailer's valid lines held, and the invalid lines that were dropped.
 #[derive(Default)]
 struct Trailer {
     title: Option<String>,
     replies: Vec<String>,
+    /// Each dropped line with its reason.
+    dropped: Vec<String>,
 }
 
 impl Reply {
@@ -77,7 +83,15 @@ impl Reply {
         }
         let (fields, trailer_issue) = match trailer {
             None => (Trailer::default(), None),
-            Some(Ok(fields)) => (fields, None),
+            Some(Ok(fields)) => {
+                let issue = (!fields.dropped.is_empty()).then(|| {
+                    format!(
+                        "The reply's trailer had lines that were ignored: {}.",
+                        fields.dropped.join("; ")
+                    )
+                });
+                (fields, issue)
+            }
             Some(Err(issue)) => (
                 Trailer::default(),
                 Some(format!("The reply's trailer was ignored: {issue}.")),
@@ -99,9 +113,10 @@ impl Reply {
     }
 }
 
-/// The fields of a trailer's body (the text between its opening and `-->`), or why it is
-/// ignored: its opening line holds more, a key is unknown or repeated, a value is empty, too long
-/// or there are more than three replies.
+/// The fields of a trailer's body (the text between its opening and `-->`), or why the whole
+/// trailer is ignored: its opening line holds more. A line that is not `key: value`, has an
+/// unknown key or an empty or overlong value, gives a second title or a fourth reply is dropped
+/// and named in [`Trailer::dropped`]; the valid lines are kept.
 fn trailer(body: &str) -> Result<Trailer, String> {
     let Some(lines) = body
         .strip_prefix("\r\n")
@@ -111,30 +126,43 @@ fn trailer(body: &str) -> Result<Trailer, String> {
     };
     let mut fields = Trailer::default();
     for line in lines.lines().map(str::trim).filter(|line| !line.is_empty()) {
-        let (key, value) = line
+        let Some((key, value)) = line
             .split_once(':')
             .map(|(key, value)| (key.trim(), value.trim()))
-            .ok_or_else(|| format!("the line {line:?} is not key: value"))?;
+        else {
+            fields.ignore(line, "it is not key: value");
+            continue;
+        };
         if value.is_empty() {
-            return Err(format!("{key} has no value"));
+            fields.ignore(line, "it has no value");
+            continue;
         }
         match key {
-            "title" if fields.title.is_some() => return Err("it gives more than one title".into()),
+            "title" if fields.title.is_some() => fields.ignore(line, "the title is given twice"),
             "title" if value.chars().count() > TITLE_LIMIT => {
-                return Err(format!("the title is longer than {TITLE_LIMIT} characters"));
+                fields.ignore(line, &format!("longer than {TITLE_LIMIT} characters"));
             }
             "title" => fields.title = Some(value.to_owned()),
             "reply" if fields.replies.len() == REPLY_COUNT => {
-                return Err(format!("it gives more than {REPLY_COUNT} replies"));
+                fields.ignore(line, &format!("more than {REPLY_COUNT} replies"));
             }
             "reply" if value.chars().count() > REPLY_LIMIT => {
-                return Err(format!("a reply is longer than {REPLY_LIMIT} characters"));
+                fields.ignore(line, &format!("longer than {REPLY_LIMIT} characters"));
             }
             "reply" => fields.replies.push(value.to_owned()),
-            other => return Err(format!("the key {other:?} is unknown")),
+            _ => fields.ignore(line, "the key is unknown"),
         }
     }
     Ok(fields)
+}
+
+impl Trailer {
+    /// Records `line` as dropped for `reason`, shortened to keep the note readable.
+    fn ignore(&mut self, line: &str, reason: &str) {
+        let shown: String = line.chars().take(DROPPED_LINE_SHOWN).collect();
+        let ellipsis = if shown.len() < line.len() { "…" } else { "" };
+        self.dropped.push(format!("\"{shown}{ellipsis}\" ({reason})"));
+    }
 }
 
 /// See [`Reply::rationale`]. `answer` is trimmed and not empty.
@@ -243,25 +271,60 @@ mod tests {
         assert!(plain.title.is_none() && plain.suggested_replies.is_empty());
     }
 
-    /// D15: a malformed trailer is removed whole and reported; the answer stays.
+    /// D15: a trailer with a missing end or text on its opening line is removed whole and
+    /// reported; the answer stays.
     #[test]
     fn a_malformed_trailer_is_removed_and_reported() {
-        let long = "x".repeat(121);
         for trailer in [
-            "<!-- peer-spec\nmood: happy\n-->".to_owned(),
-            "<!-- peer-spec\nreply: a\nreply: b\nreply: c\nreply: d\n-->".into(),
-            format!("<!-- peer-spec\nreply: {long}\n-->"),
-            format!("<!-- peer-spec\ntitle: {}\n-->", "t".repeat(81)),
-            "<!-- peer-spec\ntitle: One\ntitle: Two\n-->".into(),
-            "<!-- peer-spec\nreply:\n-->".into(),
-            "<!-- peer-spec reply: inline\n-->".into(),
-            "<!-- peer-spec\nreply: never closed".into(),
+            "<!-- peer-spec reply: inline\n-->",
+            "<!-- peer-spec\nreply: never closed",
         ] {
             let reply = parsed(&format!("The answer.\n{trailer}"));
             assert_eq!(reply.answer, "The answer.", "{trailer}");
             assert!(reply.suggested_replies.is_empty() && reply.title.is_none());
-            assert!(reply.trailer_issue.is_some(), "{trailer}");
+            assert!(
+                reply
+                    .trailer_issue
+                    .as_deref()
+                    .is_some_and(|issue| issue.starts_with("The reply's trailer was ignored")),
+                "{trailer}"
+            );
         }
+    }
+
+    /// D15: an invalid line is dropped and named; the valid title and replies are kept.
+    #[test]
+    fn an_invalid_trailer_line_is_dropped_and_the_valid_lines_are_kept() {
+        let long = "x".repeat(121);
+        let text = format!(
+            "The answer.\n<!-- peer-spec\nmood: happy\ntitle: First\ntitle: Second\nreply: a\nreply:\nreply: {long}\nnot a field\nreply: b\nreply: c\nreply: d\n-->"
+        );
+        let reply = parsed(&text);
+        assert_eq!(reply.answer, "The answer.");
+        assert_eq!(reply.title.as_deref(), Some("First"));
+        assert_eq!(reply.suggested_replies, ["a", "b", "c"]);
+        let issue = reply.trailer_issue.unwrap();
+        for dropped in [
+            "\"mood: happy\" (the key is unknown)",
+            "\"title: Second\" (the title is given twice)",
+            "\"reply:\" (it has no value)",
+            "(longer than 120 characters)",
+            "\"not a field\" (it is not key: value)",
+            "\"reply: d\" (more than 3 replies)",
+        ] {
+            assert!(issue.contains(dropped), "{dropped} not in {issue}");
+        }
+        let long_title = parsed(&format!(
+            "Done.\n<!-- peer-spec\ntitle: {}\n-->",
+            "t".repeat(81)
+        ));
+        assert!(long_title.title.is_none());
+        assert!(
+            long_title
+                .trailer_issue
+                .unwrap()
+                .contains("(longer than 80 characters)")
+        );
     }
 
     /// A `<!-- peer-spec` comment that is not at the end is part of the answer.

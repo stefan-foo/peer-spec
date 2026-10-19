@@ -1335,10 +1335,9 @@ fn stop_while_a_claude_question_is_open_denies_it_and_interrupts() {
 }
 
 /// SPEC-026 D5: every other control request Claude Code sends is denied (a permission request,
-/// another hook, an unknown subtype) and the turn continues; a refused hook registration ends
-/// the turn with the reason.
+/// another hook, an unknown subtype) and the turn continues.
 #[test]
-fn other_claude_control_requests_are_denied_and_a_refused_hook_ends_the_turn() {
+fn other_claude_control_requests_are_denied_and_the_turn_continues() {
     let claude = Claude::new(json!({"requests_before_ask": [
         {"subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "rm -rf /"},
             "tool_use_id": "toolu_bash"},
@@ -1362,17 +1361,31 @@ fn other_claude_control_requests_are_denied_and_a_refused_hook_ends_the_turn() {
                 "request_id": "other-2", "error": reason}}),
         ]
     );
+}
 
-    let refused = Claude::new(json!({"hooks": "refuse"}));
-    let run = refused.finished(AgentActionIntent::Answer);
-    assert_eq!(run.status, AgentRunStatus::Failed);
-    assert!(
-        run.error
-            .as_deref()
-            .unwrap()
-            .contains("refused Peer Spec's question hook"),
-        "{:?}",
-        run.error
+/// SPEC-026 D5: a refused hook registration does not stop the turn. The run's details say the
+/// agent could not ask questions, and a hook callback that still arrives is denied with the
+/// reason, so no question is published.
+#[test]
+fn a_refused_question_hook_continues_the_turn_with_a_notice() {
+    let claude = Claude::new(json!({"hooks": "refuse", "ask": question_input()}));
+    let run = claude.finished(AgentActionIntent::Answer);
+    assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
+    assert!(run.question_request.is_none());
+    let notice = "Claude Code did not accept Peer Spec's question hook, so the agent could not ask questions in this turn.";
+    let steps = claude.app.run_work_steps(&run.run_id).unwrap().unwrap();
+    let notices: Vec<&str> = steps
+        .iter()
+        .filter(|step| step.kind == RunWorkStepKind::Notice)
+        .map(|step| step.label.as_str())
+        .collect();
+    assert_eq!(notices, [notice]);
+    assert_eq!(
+        control_responses(&claude),
+        [json!({"type": "control_response", "response": {"subtype": "success",
+            "request_id": "ask-1", "response": {"hookSpecificOutput": {
+                "hookEventName": "PreToolUse", "permissionDecision": "deny",
+                "permissionDecisionReason": notice}}}})]
     );
 }
 

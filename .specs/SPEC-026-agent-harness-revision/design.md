@@ -78,9 +78,11 @@ pub(crate) enum ReplyError { Empty }
 ```
 
 - Trailer grammar: the answer's last non-whitespace content is `<!-- peer-spec` NEWLINE, then lines `title: …` (at most
-  one) or `reply: …` (at most three), then `-->`. Blank lines inside are allowed. Anything else inside (unknown key,
-  too many lines, overlong value, missing `-->`) removes the whole trailer from `<!-- peer-spec` to the end and sets
-  `trailer_issue`. A `<!-- peer-spec` that is not at the end is left in the answer (it renders as nothing).
+  one) or `reply: …` (at most three), then `-->`. Blank lines inside are allowed. A missing `-->` or text after
+  `<!-- peer-spec` on its opening line removes the whole trailer from `<!-- peer-spec` to the end and sets
+  `trailer_issue`. Any other invalid line (not `key: value`, unknown key, empty or overlong value, a second title, a
+  fourth reply) is dropped individually and named in `trailer_issue`; the valid title and replies are kept. A
+  `<!-- peer-spec` that is not at the end is left in the answer (it renders as nothing).
 - Empty answer after trailer removal → `ReplyError::Empty`: the changes in the private copy or `new-specification` are
   still derived into a change card ("The agent changed files but its reply had no text."), never auto-applied, no
   answer is posted, and the run fails with the empty-reply error (see requirements, implementation notes).
