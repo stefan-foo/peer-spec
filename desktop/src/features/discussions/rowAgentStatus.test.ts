@@ -29,25 +29,27 @@ const summary = (overrides: Partial<DiscussionSummary> = {}): DiscussionSummary 
   ...overrides,
 });
 
-describe("a row's agent status in words", () => {
+describe("a row's agent status", () => {
   it("says what needs the person first, with the attention and review tones", () => {
     expect(rowAgentStatus(summary({ attention: "Question" }), [])).toEqual({
-      text: "Waiting for your answer",
+      label: "Question",
+      description: "Waiting for your answer",
       tone: "attention",
     });
     expect(
       rowAgentStatus(summary({ attention: "Review" }), [
         job("a", { conversation_id: "c1", state: "Running" }),
       ]),
-    ).toEqual({ text: "Changes to review", tone: "review" });
+    ).toEqual({ label: "Review", description: "Changes to review", tone: "review" });
     expect(rowAgentStatus(summary({ attention: "RunFailed" }), [])?.tone).toBe("error");
     expect(rowAgentStatus(summary({ attention: "AgentRequest" }), [])).toEqual({
-      text: "Waiting for your approval",
+      label: "Approval",
+      description: "Waiting for your approval",
       tone: "attention",
     });
   });
 
-  it("words one at a time: the running edit, then the next one in the queue (SCN-299)", () => {
+  it("says Working for a running request, whether it will answer or edit, then each place in line (SCN-299)", () => {
     const jobs = [
       job("running", { conversation_id: "c1", state: "Running", mode: "SequentialSessions" }),
       job("next", { conversation_id: "c2", state: "Queued", queue_position: 1 }),
@@ -55,25 +57,38 @@ describe("a row's agent status in words", () => {
       job("after", { conversation_id: "c4", state: "Queued", queue_position: 3, requires_job_id: "running" }),
     ];
     expect(rowAgentStatus(summary({ id: "c1", group: "Working" }), jobs)).toEqual({
-      text: "Editing",
+      label: "Working",
+      description: "The agent is working",
       tone: "working",
     });
-    expect(rowAgentStatus(summary({ id: "c2" }), jobs)?.text).toBe("Edit queued · next");
-    expect(rowAgentStatus(summary({ id: "c3" }), jobs)?.text).toBe("Edit queued · 2nd in line");
-    expect(rowAgentStatus(summary({ id: "c4" }), jobs)?.text).toBe("Waits for an earlier edit");
+    expect(rowAgentStatus(summary({ id: "c2" }), jobs)).toMatchObject({
+      label: "Queued · next",
+      tone: "queued",
+    });
+    expect(rowAgentStatus(summary({ id: "c3" }), jobs)?.label).toBe("Queued · 2nd");
+    expect(rowAgentStatus(summary({ id: "c4" }), jobs)).toMatchObject({
+      label: "Queued",
+      description: "Waits for an earlier request",
+    });
   });
 
-  it("words one session: the request in progress and each request's place in line", () => {
+  it("says Working for one session's request in progress and gives each waiting request its place", () => {
     const jobs = [
       job("running", { conversation_id: "c1", state: "Running", session_position: 1, mode: "SingleWorker" }),
       job("second", { conversation_id: "c2", state: "Queued", session_position: 2, mode: "SingleWorker" }),
     ];
-    expect(rowAgentStatus(summary({ id: "c1" }), jobs)?.text).toBe("In session · working");
-    expect(rowAgentStatus(summary({ id: "c2" }), jobs)?.text).toBe("In session · 2nd in line");
+    expect(rowAgentStatus(summary({ id: "c1" }), jobs)).toMatchObject({
+      label: "Working",
+      description: "The agent is working in one session",
+    });
+    expect(rowAgentStatus(summary({ id: "c2" }), jobs)?.label).toBe("Queued · 2nd");
   });
 
-  it("calls a run without an edit request an answer, and says nothing otherwise", () => {
-    expect(rowAgentStatus(summary({ group: "Working" }), [])).toEqual({ text: "Answering", tone: "working" });
+  it("calls a run without a request (an Ask) an answer, and says nothing otherwise", () => {
+    expect(rowAgentStatus(summary({ group: "Working" }), [])).toMatchObject({
+      label: "Answering",
+      tone: "working",
+    });
     expect(
       rowAgentStatus(summary({ group: "Recent" }), [
         job("done", { conversation_id: "c1", state: "Applied" }),
