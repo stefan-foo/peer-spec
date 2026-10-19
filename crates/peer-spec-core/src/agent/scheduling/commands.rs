@@ -419,6 +419,7 @@ impl Workbench {
             discarded_files: Vec::new(),
             workspace_notes: Vec::new(),
             trailer_issue: None,
+            context_refused: false,
             status: AgentRunStatus::Queued,
             requested_model: frozen.configuration.model.clone(),
             requested_reasoning_effort: frozen.configuration.reasoning_effort.clone(),

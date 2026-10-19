@@ -44,6 +44,14 @@ export function dismissRunFailure(runId: string): Promise<null> {
   return call("dismiss_run_failure", { run_id: runId });
 }
 
+/**
+ * `reset_agent_context`: starts a new agent session for the discussion, so its next turn opens a new
+ * context that reads the whole discussion again. Messages and runs stay.
+ */
+export function resetAgentContext(conversationId: string): Promise<null> {
+  return call("reset_agent_context", { conversation_id: conversationId });
+}
+
 /** `agent_action`: the action a run was admitted for. */
 export function agentAction(runId: string): Promise<AgentAction> {
   return call("agent_action", { run_id: runId });

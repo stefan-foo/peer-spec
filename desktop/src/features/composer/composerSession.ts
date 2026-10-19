@@ -85,6 +85,8 @@ export interface ComposerApi extends SubmissionApi {
   agentAction: (runId: string) => Promise<AgentAction>;
   /** `dismiss_run_failure`: the discussion no longer needs the person for the failed run. */
   dismissRunFailure: (runId: string) => Promise<unknown>;
+  /** `reset_agent_context`: the discussion's next turn opens a new agent context. */
+  resetAgentContext: (conversationId: string) => Promise<unknown>;
   stopAgent: (runId: string) => Promise<unknown>;
   locateSkillMentions: (body: string) => Promise<LocatedSkillMention[]>;
   locatePeerTokens: (body: string) => Promise<LocatedPeerToken[]>;
@@ -1020,6 +1022,27 @@ export class ComposerSession {
     } catch (error: unknown) {
       this.patch({
         runFailureActionFailure: `The failure could not be dismissed: ${describeFailure(error)}`,
+      });
+    } finally {
+      this.patch({ runFailureBusy: false });
+    }
+  }
+
+  /**
+   * Start new session on the discussion's own failed run whose agent context cannot continue: the
+   * discussion's next turn opens a new context, and the failure, which a retry would only repeat,
+   * no longer needs the person.
+   */
+  async startNewSession(runId: string, conversationId: string): Promise<void> {
+    if (this.current.runFailureBusy) return;
+    this.patch({ runFailureBusy: true, runFailureActionFailure: null });
+    try {
+      await this.deps.api.resetAgentContext(conversationId);
+      await this.deps.api.dismissRunFailure(runId);
+      this.requestState();
+    } catch (error: unknown) {
+      this.patch({
+        runFailureActionFailure: `A new session could not be started: ${describeFailure(error)}`,
       });
     } finally {
       this.patch({ runFailureBusy: false });

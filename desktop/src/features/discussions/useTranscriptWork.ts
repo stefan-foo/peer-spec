@@ -142,6 +142,7 @@ export function useTranscriptWork(
         ? {
             runId: followedRunId,
             status,
+            contextRefused: ownRun?.context_refused === true,
             work: workLineModel(
               status,
               evidence?.steps ?? null,

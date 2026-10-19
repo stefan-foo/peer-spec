@@ -5,7 +5,6 @@ use super::policy;
 use crate::WorkbenchError;
 use crate::agent::{
     AgentConfiguration, capture::Capture, continuity::refused, policy::ContainmentPolicy,
-    unavailable,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -80,8 +79,8 @@ impl Boundary {
         if security_request(&self.requested)? == security_request(requested)? {
             return Ok(());
         }
-        Err(unavailable(
-            "The repository or agent permission settings changed. Start a new agent context explicitly.",
+        Err(WorkbenchError::ContextRefused(
+            "The repository or agent permission settings changed. Start a new agent context explicitly.".into(),
         ))
     }
 
