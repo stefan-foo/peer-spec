@@ -33,18 +33,20 @@ export function RunInput({ runId, onClose }: { runId: string; onClose: () => voi
               <dl>
                 <dt>Session setup</dt>
                 <dd>
-                  Peer Spec supplies the stable agent instructions when starting or resuming a Codex session,
-                  and on each Claude Code invocation. They are not just a one-time chat message.
+                  Peer Spec supplies the stable agent instructions when the agent’s session starts. When a
+                  Peer Spec update changes them, the next turn sends the new text once.
                 </dd>
                 <dt>Every turn</dt>
                 <dd>
-                  The prompt, current action facts and output format are sent each time. The agent retains the
-                  earlier conversation in its session.
+                  The prompt, current action facts and the turn’s own folders are sent each time. The agent
+                  retains the earlier conversation in its session.
                 </dd>
                 <dt>First turn, then when changed</dt>
                 <dd>
-                  Repository instructions are sent in full on the session’s first turn and whenever they
-                  change. Otherwise, a reference to the instructions already sent replaces the full text.
+                  The copy, specification and repository paths, web access, the selected passage and
+                  repository instructions are sent on the session’s first turn, when they change and after the
+                  agent compacts its session. Otherwise, a reference to the repository instructions already
+                  sent replaces the full text.
                 </dd>
                 <dt>As needed</dt>
                 <dd>
@@ -70,7 +72,7 @@ function RunInputParts({ runId, input }: { runId: string; input: AgentRunInput }
   // Copying is the person asking for everything, so it reads the entries that were not opened.
   const read = async (): Promise<string> =>
     copyText([
-      { name: "Instructions", text: input.instructions.text },
+      ...(input.instructions ? [{ name: "Instructions", text: input.instructions.text }] : []),
       { name: "Prompt", text: input.prompt.text },
       ...(await Promise.all(
         input.entries.map(async (entry) => ({
@@ -82,11 +84,18 @@ function RunInputParts({ runId, input }: { runId: string; input: AgentRunInput }
     ]);
   return (
     <div className="agent-run-input agent-input-parts" role="region" aria-label="Instructions sent">
-      <TurnInputPart
-        label="Instructions"
-        meta={tokenLabel(input.instructions.bytes)}
-        text={input.instructions.text}
-      />
+      {input.instructions ? (
+        <TurnInputPart
+          label="Instructions"
+          meta={tokenLabel(input.instructions.bytes)}
+          text={input.instructions.text}
+        />
+      ) : (
+        <p className="agent-input-unchanged">
+          Instructions
+          <small className="agent-input-meta">Unchanged since an earlier turn</small>
+        </p>
+      )}
       <TurnInputPart label="Prompt" meta={tokenLabel(input.prompt.bytes)} text={input.prompt.text} />
       {input.entries.map((entry) => (
         <TurnInputPart

@@ -18,6 +18,7 @@ vi.mock("./useRunData", () => ({ useRunInput: () => read }));
 vi.mock("../../ipc/agentRuns", () => ({ agentRunInputEntry: vi.fn() }));
 
 const input: AgentRunInput = {
+  instructions_delivery: "Initial",
   instructions: { text: "Stable instructions.", bytes: 20 },
   prompt: { text: "Add a rule.", bytes: 11 },
   entries: [
@@ -64,7 +65,7 @@ describe("the instructions sent to a run's agent", () => {
     const view_ = view();
     expect(query(view_.container, "dialog").getAttribute("aria-labelledby")).not.toBeNull();
     expect(view_.container.textContent).toContain("First turn, then when changed");
-    expect(view_.container.textContent).toContain("starting or resuming a Codex session");
+    expect(view_.container.textContent).toContain("when the agent’s session starts");
     expect(part(view_.container, "Instructions").textContent).toContain(tokenLabel(20));
     // Every foldable part shows the disclosure chevron.
     for (const summary of view_.container.querySelectorAll("details.agent-input-part > summary")) {

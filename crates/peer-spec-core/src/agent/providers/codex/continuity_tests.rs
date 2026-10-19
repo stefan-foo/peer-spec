@@ -630,11 +630,10 @@ fn a_workspace_context_starts_and_resumes_its_thread_in_the_workspace() {
     assert_eq!(resumed["thread"]["cwd"], json!(workspace));
 }
 
-/// SPEC-020 decision 1: a context whose boundary records other developer instructions (an
-/// earlier Peer Spec wording) is refused once with that reason; any other boundary change keeps
-/// the permission-settings reason.
+/// SPEC-026 D4, REQ-150.1: the developer instructions are not part of the boundary, so a
+/// rewording never refuses a context; a changed repository or permission setting does.
 #[test]
-fn changed_instructions_name_the_reason_for_a_new_context() {
+fn only_a_security_change_refuses_the_context() {
     let fixture = ProposalFixture::new();
     let app = fixture.app();
     let run = app.agent_run(&fixture.run_id).unwrap();
@@ -642,16 +641,9 @@ fn changed_instructions_name_the_reason_for_a_new_context() {
     let capture = captured(&app, &run);
     let policy = context_policy(&app, &run);
     let requested = boundary::requested(&configuration(), &capture, &[], &policy).unwrap();
+    assert!(requested.get("developerInstructions").is_none());
     let response = establish(&app, &run, &capture, &Provider::new(&fixture.root, "ok")).unwrap();
     let mut earlier = requested.clone();
-    earlier["developerInstructions"] = json!("Earlier Peer Spec instructions.");
-    let recorded =
-        Boundary::from_response(earlier.clone(), &response, &configuration(), &capture).unwrap();
-    let error = recorded.verify_requested(&requested).unwrap_err();
-    assert!(
-        error.to_string().contains("agent instructions changed"),
-        "{error}"
-    );
     earlier["repository"] = json!("elsewhere");
     let recorded = Boundary::from_response(earlier, &response, &configuration(), &capture).unwrap();
     let error = recorded.verify_requested(&requested).unwrap_err();
@@ -659,4 +651,63 @@ fn changed_instructions_name_the_reason_for_a_new_context() {
         error.to_string().contains("permission settings changed"),
         "{error}"
     );
+}
+
+/// SPEC-026 D4, SCN-419 with Codex: after a rewording the context resumes and its next turn gives
+/// the current instructions once as an application entry (`turn/start` `additionalContext`); the
+/// turn after it does not repeat them.
+#[test]
+fn changed_instructions_resume_the_codex_context_and_are_sent_once() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let run = app.agent_run(&fixture.run_id).unwrap();
+    bind_context(&app, &run);
+    let provider = Provider::new(&fixture.root, "ok");
+    let capture = captured(&app, &run);
+    let first = establish(&app, &run, &capture, &provider).unwrap();
+    let update = |capture: &Capture| {
+        capture
+            .additional_context(crate::agent::providers::EditingMeans::ConfinedCommands)
+            .unwrap()
+            .get("peerspec_instructions")
+            .cloned()
+    };
+    assert_eq!(update(&capture), None);
+    continuity::pending(&app.writer().unwrap().store.connection, &run).unwrap();
+    continuity::acknowledged(&app.writer().unwrap().store.connection, &run, &capture).unwrap();
+    // A Peer Spec update reworded the instructions this context received.
+    app.writer()
+        .unwrap()
+        .store
+        .connection
+        .execute(
+            "UPDATE agent_continuity SET delivered=json_set(delivered,'$.instructions_digest','sha256:earlier') WHERE context_id=?1",
+            [&run.context_id],
+        )
+        .unwrap();
+    let reworded = next(&app, &run);
+    let reworded_capture = captured(&app, &reworded);
+    let resumed = establish(&app, &reworded, &reworded_capture, &provider).unwrap();
+    assert_eq!(first["thread"]["id"], resumed["thread"]["id"]);
+    let entry = update(&reworded_capture).unwrap();
+    assert_eq!(entry["kind"], "application");
+    assert_eq!(
+        entry["value"],
+        format!(
+            "Peer Spec's instructions for this discussion are now:
+{}",
+            continuity::DEVELOPER_INSTRUCTIONS
+        )
+    );
+    continuity::pending(&app.writer().unwrap().store.connection, &reworded).unwrap();
+    continuity::acknowledged(
+        &app.writer().unwrap().store.connection,
+        &reworded,
+        &reworded_capture,
+    )
+    .unwrap();
+    let after = next(&app, &reworded);
+    let after_capture = captured(&app, &after);
+    establish(&app, &after, &after_capture, &provider).unwrap();
+    assert_eq!(update(&after_capture), None);
 }
