@@ -164,8 +164,8 @@ pub struct ComposerState {
     /// follow-up and Steer now reaches (SPEC-016 D22): its own run, or the Single worker's run of
     /// the job it queued; `None` when none runs.
     pub turn_run_id: Option<String>,
-    /// The next submission runs Claude Code with commands on and no command sandbox on this OS
-    /// (SPEC-026 D9): its commands can change anything the user can, so the composer says so
+    /// The next submission goes to your agent and runs Claude Code with commands on and no
+    /// command sandbox on this OS (SPEC-026 D9): its commands can change anything the user can, so the composer says so
     /// before sending.
     pub unsandboxed_commands: bool,
     /// How the next turn to your agent changes the discussion's agent context: another model
@@ -312,7 +312,8 @@ pub(super) fn compose(facts: &ComposerFacts) -> ComposerState {
         offers_visibility_choice: facts.offers_visibility_choice,
         audience: facts.audience,
         turn_run_id: facts.turn_run_id.clone(),
-        unsandboxed_commands: facts.unsandboxed_claude_commands
+        unsandboxed_commands: agent
+            && facts.unsandboxed_claude_commands
             && selection
                 .as_ref()
                 .is_some_and(|selection| selection.model.provider == ProviderKind::ClaudeCode),
