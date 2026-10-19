@@ -48,6 +48,17 @@
 //!   messages names it in `init.capabilities`. An interrupt while waiting ends the turn as
 //!   `wait_for_interrupt` does.
 //!
+//! - `hooks`: `"refuse"` answers the turn's `initialize` control request (the question hook,
+//!   SPEC-026 D5) with an error control response; by default it succeeds. A turn answers an
+//!   `initialize` that arrives before its user message and then reads the message.
+//! - `requests_before_ask`: control request bodies (for example a `can_use_tool`) sent after
+//!   `init`, each as `other-<index>`, each waiting for its `control_response`.
+//! - `ask`: after `init`, call `AskUserQuestion` with this tool input: print its `tool_use`, send
+//!   a `hook_callback` control request (`ask-1`, callback `ask_hook`) and wait for the
+//!   `control_response`; an `allow` prints the tool result with the returned `answers`, a `deny`
+//!   an error tool result. An interrupt while waiting ends the turn as `wait_for_interrupt` does.
+//! - `web`: after `init`, print `WebSearch` (`{"query"}`) and `WebFetch` (`{"url"}`) tool calls
+//!   for `web.query` and `web.url` and their results.
 //! - `discovery_log`: a file that gets one JSON line per discovery: `{"argv", "env", "cwd",
 //!   "request"}` (the line it read), with the variables `log` records.
 //! - `models`: the `models` member of the `initialize` answer, any JSON (default: the curated
@@ -244,6 +255,24 @@ fn turn(arguments: &[String], script: &Value) {
         return;
     };
     append(&script["requests"], &message);
+    let first: Value = serde_json::from_str(&message).unwrap_or(Value::Null);
+    if first["type"] == "control_request" && first["request"]["subtype"] == "initialize" {
+        if script["hooks"] == "refuse" {
+            emit(
+                &json!({"type": "control_response", "response": {"subtype": "error",
+                "request_id": first["request_id"], "error": "Hooks refused by the script"}}),
+            );
+        } else {
+            emit(
+                &json!({"type": "control_response", "response": {"subtype": "success",
+                "request_id": first["request_id"], "response": {"commands": []}}}),
+            );
+        }
+        let Some(Ok(user_message)) = lines.next() else {
+            return;
+        };
+        append(&script["requests"], &user_message);
+    }
     let mut tools: Vec<&str> = flag(arguments, "--tools")
         .map(|tools| tools.split(',').collect())
         .unwrap_or_default();
@@ -262,6 +291,62 @@ fn turn(arguments: &[String], script: &Value) {
         stdout.flush().unwrap();
         for _ in lines.by_ref() {}
         return;
+    }
+    for (index, request) in script["requests_before_ask"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        let id = format!("other-{index}");
+        emit(&json!({"type": "control_request", "request_id": id, "request": request}));
+        if control_response(&mut lines, script, &session, &id).is_none() {
+            return;
+        }
+    }
+    if !script["ask"].is_null() {
+        let input = &script["ask"];
+        emit(
+            &json!({"type": "assistant", "parent_tool_use_id": null, "session_id": session,
+            "message": {"content": [{"type": "tool_use", "id": "toolu_ask",
+                "name": "AskUserQuestion", "input": input}]}}),
+        );
+        emit(
+            &json!({"type": "control_request", "request_id": "ask-1", "request": {
+            "subtype": "hook_callback", "callback_id": "ask_hook", "input": {
+                "session_id": session, "hook_event_name": "PreToolUse",
+                "permission_mode": flag(arguments, "--permission-mode"),
+                "tool_name": "AskUserQuestion", "tool_input": input,
+                "tool_use_id": "toolu_ask"}, "tool_use_id": "toolu_ask"}}),
+        );
+        let Some(response) = control_response(&mut lines, script, &session, "ask-1") else {
+            return;
+        };
+        let output = &response["response"]["response"]["hookSpecificOutput"];
+        let allowed = output["permissionDecision"] == "allow";
+        emit(
+            &json!({"type": "user", "parent_tool_use_id": null, "session_id": session,
+            "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_ask",
+                "is_error": !allowed,
+                "content": if allowed { "Your questions have been answered." } else { "Denied." }}]},
+            "tool_use_result": {"answers": output["updatedInput"]["answers"]}}),
+        );
+    }
+    if !script["web"].is_null() {
+        emit(
+            &json!({"type": "assistant", "parent_tool_use_id": null, "session_id": session,
+            "message": {"content": [
+                {"type": "tool_use", "id": "toolu_search", "name": "WebSearch",
+                    "input": {"query": script["web"]["query"]}},
+                {"type": "tool_use", "id": "toolu_fetch", "name": "WebFetch",
+                    "input": {"url": script["web"]["url"], "prompt": "Summarize"}}]}}),
+        );
+        emit(
+            &json!({"type": "user", "parent_tool_use_id": null, "session_id": session,
+            "message": {"content": [
+                {"type": "tool_result", "tool_use_id": "toolu_search", "content": "results"},
+                {"type": "tool_result", "tool_use_id": "toolu_fetch", "content": "page"}]}}),
+        );
     }
     let output = if script["output"].is_null() {
         json!({"answer": "Fake Claude answer", "proposal": null})
@@ -377,6 +462,31 @@ fn turn(arguments: &[String], script: &Value) {
         let Ok(line) = line else { return };
         append(&script["requests"], &line);
     }
+}
+
+/// Reads stdin until the `control_response` to `request_id` and returns it. An interrupt first
+/// ends the turn as an interrupted one and returns `None`, as does stdin closing.
+fn control_response(
+    lines: &mut impl Iterator<Item = std::io::Result<String>>,
+    script: &Value,
+    session: &str,
+    request_id: &str,
+) -> Option<Value> {
+    for line in lines.by_ref() {
+        let line = line.ok()?;
+        append(&script["requests"], &line);
+        let Ok(value) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        if value["type"] == "control_request" && value["request"]["subtype"] == "interrupt" {
+            interrupted(session, &value);
+            return None;
+        }
+        if value["type"] == "control_response" && value["response"]["request_id"] == request_id {
+            return Some(value);
+        }
+    }
+    None
 }
 
 /// Acknowledges an interrupt `request` and ends with the error result of an interrupted turn.

@@ -17,6 +17,7 @@ fn facts(intent: AgentActionIntent, means: EditingMeans) -> TurnFacts<'static> {
         scratch: Path::new("/scratch"),
         capture: Path::new("/capture"),
         means,
+        web: false,
         copy_changed: false,
         queued_session: false,
     }
@@ -73,6 +74,28 @@ fn a_turn_context_states_only_the_flags_of_its_turn() {
     assert!(worker.contains("self-contained instruction"), "{worker}");
 }
 
+/// SPEC-026 D6: every turn context states whether the web is available.
+#[test]
+fn a_turn_context_states_whether_the_web_is_on() {
+    let off = turn_context(&facts(
+        AgentActionIntent::RequestEdit,
+        EditingMeans::ConfinedCommands,
+    ));
+    assert!(off.lines().any(|line| line == "Web: off."), "{off}");
+    let on = turn_context(&TurnFacts {
+        web: true,
+        ..facts(
+            AgentActionIntent::RequestEdit,
+            EditingMeans::ConfinedCommands,
+        )
+    });
+    assert!(
+        on.contains("Web: on — search and fetch tools only; commands have no network."),
+        "{on}"
+    );
+    assert!(!on.contains("Web: off"), "{on}");
+}
+
 /// SPEC-020 REQ-132.3: a run's effective input is readable in any mode; untrusted entries are
 /// listed by name and size and read on demand.
 #[test]
@@ -112,7 +135,7 @@ fn a_run_records_its_effective_input() {
         )
         .unwrap();
     let context = capture
-        .additional_context(EditingMeans::ConfinedCommands)
+        .additional_context(EditingMeans::ConfinedCommands, true)
         .unwrap();
     let schema = capture.output_schema().unwrap();
     record_effective_input(&capture, "The question", &context, &schema).unwrap();
