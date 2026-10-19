@@ -658,3 +658,55 @@ fn closing_a_context_removes_its_workspace() {
     assert!(record(&fixture, &next.context_id).is_none());
     assert!(!folder.parent().unwrap().exists());
 }
+
+/// SPEC-026 D14, REQ-154.2 (SCN-430, core part): a turn with another provider than the
+/// discussion's agent context last used ends that context and opens a new one instead of being
+/// refused. The old context's workspace goes; the change waiting for review stays pending.
+#[test]
+fn another_provider_opens_a_new_context_and_keeps_pending_changes() {
+    let (fixture, app, first) = pending(serde_json::json!([
+        {"path": "README.md", "text": "# First\r\n"}
+    ]));
+    let previous = proposal_of(&app, &first);
+    let folder = working_directory(app.data_directory(), &first.context_id).unwrap();
+    // Make the context a Codex one: its latest run asked a Codex model.
+    fixture
+        .database()
+        .execute(
+            "UPDATE agent_runs SET snapshot=json_set(snapshot,'$.requested_model',json(?2))
+                 WHERE id=?1",
+            rusqlite::params![
+                first.run_id,
+                serde_json::to_string(&ModelRef::codex("gpt-test")).unwrap()
+            ],
+        )
+        .unwrap();
+    assert_eq!(
+        app.composer_state(&fixture.conversation_id)
+            .unwrap()
+            .context_change,
+        Some(crate::agent::ContextChange::Provider {
+            from: ProviderKind::Codex,
+            to: ProviderKind::Fake,
+        })
+    );
+
+    post(&app, &fixture, "Go on");
+    let second = turn(&app, &fixture, AgentActionIntent::Answer, "README".into());
+    assert_ne!(second.context_id, first.context_id);
+    assert!(record(&fixture, &first.context_id).is_none());
+    assert!(!folder.parent().unwrap().exists());
+    assert_eq!(
+        app.read_proposal(&previous.proposal_id)
+            .unwrap()
+            .summary
+            .status,
+        ProposalStatus::Pending
+    );
+    assert_eq!(
+        app.composer_state(&fixture.conversation_id)
+            .unwrap()
+            .context_change,
+        None
+    );
+}

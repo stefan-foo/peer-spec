@@ -145,6 +145,7 @@ const composerState: ComposerState = {
   audience: "Solo",
   turn_run_id: null,
   unsandboxed_commands: false,
+  context_change: null,
   to_notice: null,
   to_unavailable: null,
   agents: [],

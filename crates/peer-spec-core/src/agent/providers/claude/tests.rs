@@ -1448,3 +1448,68 @@ fn scn_422_claude_web_access_follows_the_switch_and_lists_queries_and_urls() {
         crate::agent::IntegrationState::Disabled
     );
 }
+
+/// SPEC-026 D14, REQ-154.2 (SCN-430, core part): a Claude Code turn in a discussion whose agent
+/// context is bound to Codex opens a new context and runs a new session; the Codex binding
+/// refused it before.
+#[test]
+fn scn_430_a_claude_turn_after_a_codex_context_opens_a_new_context() {
+    let claude = Claude::new(json!({}));
+    let first = claude.finished(AgentActionIntent::Answer);
+    assert_eq!(first.status, AgentRunStatus::Completed, "{:?}", first.error);
+    // Make the context a Codex one: bound to Codex, its latest run asked a Codex model.
+    {
+        let writer = claude.app.writer().unwrap();
+        let connection = &writer.store.connection;
+        assert_eq!(
+            connection
+                .execute(
+                    "UPDATE agent_continuity SET provider='codex' WHERE context_id=?1",
+                    [&first.context_id],
+                )
+                .unwrap(),
+            1
+        );
+        connection
+            .execute(
+                "UPDATE agent_runs SET snapshot=json_set(snapshot,'$.requested_model',json(?2))
+                 WHERE id=?1",
+                rusqlite::params![
+                    first.run_id,
+                    serde_json::to_string(&ModelRef::codex("gpt-test")).unwrap()
+                ],
+            )
+            .unwrap();
+    }
+    assert_eq!(
+        claude
+            .app
+            .composer_state(&claude.fixture.conversation_id)
+            .unwrap()
+            .context_change,
+        Some(crate::agent::ContextChange::Provider {
+            from: ProviderKind::Codex,
+            to: ProviderKind::ClaudeCode,
+        })
+    );
+
+    let second = claude.finished(AgentActionIntent::Answer);
+    assert_eq!(
+        second.status,
+        AgentRunStatus::Completed,
+        "{:?}",
+        second.error
+    );
+    assert_ne!(second.context_id, first.context_id);
+    let second_argv = argv(&claude.invocations()[1]);
+    assert_eq!(after(&second_argv, "--resume"), None);
+    assert!(second_argv.iter().any(|a| a == "--session-id"));
+    assert_eq!(
+        claude
+            .app
+            .composer_state(&claude.fixture.conversation_id)
+            .unwrap()
+            .context_change,
+        None
+    );
+}
