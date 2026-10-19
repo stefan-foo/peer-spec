@@ -299,9 +299,11 @@ pub(in crate::agent) fn turn(
         // The terminal snapshot keeps the latest provisional text.
         turn.stream.preview().clone_into(&mut run.provisional_text);
     }
-    // The process serves the context's next turn only when this one ended on its `result` and
-    // no steered message runs after it.
+    // The process serves the context's next turn only when this one ended on its `result`, its
+    // message was acknowledged (otherwise the fence stays set and the session is not resumed)
+    // and no steered message runs after it.
     let reusable = turn.ended_on_result
+        && turn.acknowledged
         && !turn.steering.started_after_result
         && turn.steering.sent.is_empty();
     turn.work_steps.flush(state, &run.run_id)?;
