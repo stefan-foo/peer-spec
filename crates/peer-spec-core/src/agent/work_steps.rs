@@ -285,9 +285,11 @@ impl TurnWorkSteps {
         text: &str,
     ) -> Result<(), WorkbenchError> {
         let label = bounded(text, LABEL_LIMIT);
-        if !self.steps.iter().any(|record| {
-            record.step.kind == RunWorkStepKind::Notice && record.step.label == label
-        }) {
+        if !self
+            .steps
+            .iter()
+            .any(|record| record.step.kind == RunWorkStepKind::Notice && record.step.label == label)
+        {
             self.steps.push(RecordedStep {
                 id: String::new(),
                 step: RunWorkStep {

@@ -161,7 +161,8 @@ impl Trailer {
     fn ignore(&mut self, line: &str, reason: &str) {
         let shown: String = line.chars().take(DROPPED_LINE_SHOWN).collect();
         let ellipsis = if shown.len() < line.len() { "…" } else { "" };
-        self.dropped.push(format!("\"{shown}{ellipsis}\" ({reason})"));
+        self.dropped
+            .push(format!("\"{shown}{ellipsis}\" ({reason})"));
     }
 }
 
