@@ -49,8 +49,9 @@
 //!   `wait_for_interrupt` does.
 //!
 //! - `hooks`: `"refuse"` answers the turn's `initialize` control request (the question hook,
-//!   SPEC-026 D5) with an error control response; by default it succeeds. A turn answers an
-//!   `initialize` that arrives before its user message and then reads the message.
+//!   SPEC-026 D5) with an error control response; by default it succeeds. The turn goes on after
+//!   a refusal, and an `ask` still sends its `hook_callback` so the denial can be observed. A turn
+//!   answers an `initialize` that arrives before its user message and then reads the message.
 //! - `requests_before_ask`: control request bodies (for example a `can_use_tool`) sent after
 //!   `init`, each as `other-<index>`, each waiting for its `control_response`.
 //! - `ask`: after `init`, call `AskUserQuestion` with this tool input: print its `tool_use`, send
