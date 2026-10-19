@@ -210,7 +210,11 @@ pub(in crate::agent) fn turn(
             live.process.terminate();
         }
     }
-    stop.check()?;
+    if let Err(stopped) = stop.check() {
+        // Nothing was written: an idle process stays for the next turn.
+        lease.keep();
+        return Err(stopped);
+    }
     {
         let guard = state
             .writer()
