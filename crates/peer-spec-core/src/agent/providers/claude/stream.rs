@@ -941,7 +941,8 @@ mod tests {
     }
 
     #[test]
-    fn claude_work_steps_capture_named_tools_and_explicit_results_without_completed_thinking_or_contents() {
+    fn claude_work_steps_capture_named_tools_and_explicit_results_without_completed_thinking_or_contents()
+     {
         let fixture = crate::review::test_support::ProposalFixture::new();
         let app = fixture.app();
         let mut capture = crate::agent::work_steps::begin(&app.core, &fixture.run_id).unwrap();
