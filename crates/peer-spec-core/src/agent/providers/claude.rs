@@ -12,6 +12,8 @@
 //! - `invocation`: the versioned command line and environment of a turn (the contract);
 //! - `stream`: decoding the output lines and verifying the session-start report;
 //! - `usage`: the context usage and limit events of the user's runs (SPEC-012 D6);
+//! - `turn_folder`: the context's stable scratch and turn context folder (SPEC-026 D10);
+//! - `live`: the context's long-lived process, kept across turns (SPEC-026 D10);
 //! - `turn`: one turn from checks to its completed output, with messages steered into it
 //!   (SPEC-016 DD-13a).
 //!
@@ -24,10 +26,12 @@
 pub(in crate::agent) mod discovery;
 pub(in crate::agent) mod executable;
 pub(in crate::agent) mod invocation;
+pub(in crate::agent) mod live;
 pub(in crate::agent) mod model_cache;
 pub(in crate::agent) mod models;
 mod stream;
 pub(in crate::agent) mod turn;
+mod turn_folder;
 mod usage;
 
 #[cfg(test)]

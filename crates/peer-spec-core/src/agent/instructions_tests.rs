@@ -16,7 +16,7 @@ fn facts(intent: AgentActionIntent, means: EditingMeans) -> TurnFacts<'static> {
         specification: Some(Path::new("/repository/spec")),
         repository: Path::new("/repository"),
         scratch: Path::new("/scratch"),
-        capture: Path::new("/capture"),
+        turn_context: Path::new("/capture/turn-context.json"),
         means,
         web: Some(false),
         copy_changed: false,
@@ -170,7 +170,7 @@ fn a_run_records_its_effective_input() {
         )
         .unwrap();
     let context = capture
-        .additional_context(EditingMeans::ConfinedCommands)
+        .additional_context(EditingMeans::ConfinedCommands, None)
         .unwrap();
     record_effective_input(&capture, "The question", &context, None).unwrap();
     let input = app.agent_run_input(&fixture.run_id).unwrap().unwrap();
@@ -258,7 +258,7 @@ fn changed_instructions_reach_a_running_context_once() {
             )
             .unwrap();
         let context = capture
-            .additional_context(EditingMeans::ConfinedCommands)
+            .additional_context(EditingMeans::ConfinedCommands, None)
             .unwrap();
         record_effective_input(&capture, "The question", &context, None).unwrap();
         let recorded: AgentRunInput = serde_json::from_slice(
