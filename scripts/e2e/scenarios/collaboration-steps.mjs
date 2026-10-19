@@ -146,6 +146,9 @@ export async function requestJoin(guest, link) {
   await guest.waitForName("Join a shared specification", { role: "dialog" });
   await guest.click("#join-link-field");
   await guest.type(link);
+  // Join stays disabled until the dialog has read the saved display name; a click before is lost.
+  await guest.waitUntil("Join to be enabled", () =>
+    guest.evaluate(`document.querySelector("dialog.join-dialog form button[type=submit]")?.disabled === false`));
   await guest.click("dialog.join-dialog form button[type=submit]");
   try {
     await guest.waitForSelector(".join-code", { timeout: 30_000 });
