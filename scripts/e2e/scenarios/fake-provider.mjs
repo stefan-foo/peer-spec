@@ -28,8 +28,31 @@ export async function ask(window, specificationId, body) {
     refinement_id: null } });
 }
 
+const STREAM_THREAD = { threadId: "${/params/threadId}", turnId: "fixture-turn" };
+
+/** A turn's streamed reasoning summary and answer chunks, sent before the turn is held (see `installFakeProvider`). */
+function streamSteps({ reasoning = [], answerChunks = [] }) {
+  return [
+    ...(reasoning.length === 0 ? [] : [
+      { emit: { method: "item/started", params: { ...STREAM_THREAD, item: { id: "fixture-reasoning", type: "reasoning", summary: [], content: [] } } } },
+      ...reasoning.map((delta) => ({ emit: { method: "item/reasoning/summaryTextDelta", params: { ...STREAM_THREAD, itemId: "fixture-reasoning", summaryIndex: 0, delta } } })),
+    ]),
+    ...(answerChunks.length === 0 ? [] : [
+      { emit: { method: "item/started", params: { ...STREAM_THREAD, item: { id: "fixture-answer", type: "agentMessage", phase: "final_answer", text: "" } } } },
+      ...answerChunks.map((delta) => ({ emit: { method: "item/agentMessage/delta", params: { ...STREAM_THREAD, itemId: "fixture-answer", delta } } })),
+    ]),
+  ];
+}
+
+/** What follows the hold of a streaming turn: the reasoning summary completes. */
+function streamEndSteps({ reasoning = [] }) {
+  return reasoning.length === 0 ? [] : [
+    { emit: { method: "item/completed", params: { ...STREAM_THREAD, item: { id: "fixture-reasoning", type: "reasoning", summary: [reasoning.join("")], content: [] } } } },
+  ];
+}
+
 /** Mirrors the core tests' scripted provider, including a simulated probe (not containment proof). */
-function providerScript(finalText, { models, workSteps = false, releaseFile = null, usage = null, workspaceSteps = [], threadSteps = [] }) {
+function providerScript(finalText, { models, workSteps = false, releaseFile = null, usage = null, workspaceSteps = [], threadSteps = [], stream = null }) {
   // A started thread gets an id of its own (a request id and the turn's workspace), as Codex gives
   // each thread one: the core keeps one provider thread per agent context. A resumed thread is the one asked for.
   const boundary = (threadId) => ({
@@ -87,7 +110,9 @@ function providerScript(finalText, { models, workSteps = false, releaseFile = nu
             modelContextWindow: usage.window } } } }]),
         ...(workSteps ? [{ emit: { method: "item/started", params: {threadId: "${/params/threadId}", turnId: "fixture-turn",
           item: {id: "fixture-command", type: "commandExecution", command: "fixture reported command"}}}}] : []),
+        ...(stream === null ? [] : streamSteps(stream)),
         ...(releaseFile === null ? [] : [{wait_file: releaseFile}]),
+        ...(stream === null ? [] : streamEndSteps(stream)),
         // Changes to the turn's workspace: the provider's working directory, so paths are relative.
         ...workspaceSteps,
         ...(workSteps ? [{sleep_ms: 1200}, { emit: { method: "item/completed", params: {threadId: "${/params/threadId}", turnId: "fixture-turn",
@@ -112,19 +137,22 @@ const FIXTURE_MODELS = [{ id: "fixture", displayName: "Fixture", efforts: ["high
  * in Unix seconds) makes each turn report its token usage and answers the account limits read.
  * `workspaceSteps` are fake-codex steps (`{"write": {"path", "contents"}}`, `{"delete": path}`,
  * `{"rename": {"from", "to"}}`) each turn runs before its answer; the provider's working directory is
- * the turn's workspace, so relative paths change the agent's copy of the specification. `fileName`
+ * the turn's workspace, so relative paths change the agent's copy of the specification. `stream`
+ * (`{ reasoning, answerChunks }`, lists of text) makes each turn send its reasoning summary deltas and
+ * the first chunks of its answer before `releaseFile` holds it; `answerChunks` are chunks of the
+ * provider's final text, which the turn then completes. `fileName`
  * (default `provider`) names the copied executable and its script, so a scenario can install a second,
  * differently scripted provider that no running process of the first one can be mistaken for.
  * `threadSteps` are fake-codex steps run on `thread/start` and `thread/resume` before they respond; a
  * project discussion uses them to write into its new-specification folder, the third runtime workspace
  * root, as `${/params/runtimeWorkspaceRoots/2}/<root>/<folder>/<relative path>`.
  */
-export async function installFakeProvider(app, finalText, { models = FIXTURE_MODELS, workSteps = false, releaseFile = null, usage = null, workspaceSteps = [], threadSteps = [], fileName = "provider" } = {}) {
+export async function installFakeProvider(app, finalText, { models = FIXTURE_MODELS, workSteps = false, releaseFile = null, usage = null, workspaceSteps = [], threadSteps = [], fileName = "provider", stream = null } = {}) {
   const fake = process.env.PEER_SPEC_E2E_FAKE_CODEX ?? join(targetDirectory(), "debug", "fake-codex.exe");
   if (!existsSync(fake)) throw new Error("Build the repository's fake-codex binary first or set PEER_SPEC_E2E_FAKE_CODEX; this scenario never uses a real provider.");
   const executable = join(app.runDirectory, `${fileName}.exe`);
   copyFileSync(fake, executable);
-  writeFileSync(join(app.runDirectory, `${fileName}.json`), JSON.stringify(providerScript(finalText, { models, workSteps, releaseFile, usage, workspaceSteps, threadSteps })));
+  writeFileSync(join(app.runDirectory, `${fileName}.json`), JSON.stringify(providerScript(finalText, { models, workSteps, releaseFile, usage, workspaceSteps, threadSteps, stream })));
   await invoke(app.window, "save_provider_program", { provider: "codex", program: { enabled: true, executable_path: executable } });
   for (const name of ["mcp_servers_enabled", "plugins_enabled", "skills_enabled"]) {
     await invoke(app.window, "save_session_switch", { switch: name, enabled: false });

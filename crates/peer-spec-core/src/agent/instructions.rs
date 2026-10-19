@@ -50,6 +50,8 @@ pub(super) struct TurnFacts<'a> {
     pub scratch: &'a Path,
     pub capture: &'a Path,
     pub means: EditingMeans,
+    /// Whether the turn's agent may use its web search and fetch tools (SPEC-026 D6).
+    pub web: bool,
     /// Whether `workspace.notes` in `turn-context.json` holds what happened to the copy since the
     /// context's previous turn.
     pub copy_changed: bool,
@@ -97,6 +99,14 @@ pub(super) fn turn_context(facts: &TurnFacts<'_>) -> String {
         "Turn context: {}",
         facts.capture.join("turn-context.json").display()
     ));
+    lines.push(
+        if facts.web {
+            "Web: on — search and fetch tools only; commands have no network."
+        } else {
+            "Web: off."
+        }
+        .into(),
+    );
     match facts.intent {
         AgentActionIntent::Answer if facts.copy.is_some() => {
             lines.push("/ask: answer only. Leave the copy unchanged; edits are discarded.".into())

@@ -135,6 +135,24 @@ describe("interim message of a running turn", () => {
   });
 });
 
+describe("reasoning text", () => {
+  it("is plain prose without Markdown markers, keeping lines and words (SCN-428)", () => {
+    const [thought] = workLineModel(
+      "Running",
+      [
+        step("ReasoningSummary", {
+          detail:
+            "**Checking the retry rules**\n\nThe `timeout` rule is *not* __applied__ to:\n- every _attempt_\n> note\n## Next\n**Unfinished",
+        }),
+      ],
+      Date.parse(start),
+    ).steps;
+    expect(thought?.detail).toBe(
+      "Checking the retry rules\n\nThe timeout rule is not applied to:\nevery attempt\nnote\nNext\nUnfinished",
+    );
+  });
+});
+
 describe("current activity", () => {
   it("names the latest reported step in the present tense, and nothing without one", () => {
     expect(currentActivity([step("FileRead", { label: "storage.rs" })])).toBe("reading storage.rs");

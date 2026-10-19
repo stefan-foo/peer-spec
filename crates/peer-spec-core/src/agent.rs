@@ -834,8 +834,9 @@ impl Workbench {
         Ok(program)
     }
 
-    /// The "Allow Claude Code to run commands" setting (SPEC-016 DD-08): saved value (on unless
-    /// turned off) and whether this OS confines the commands. Reads the settings file only.
+    /// The "Allow Claude Code to run commands" setting (SPEC-016 DD-08): saved value (by default
+    /// on only where this OS confines the commands, SPEC-026 D9) and whether it does. Reads the
+    /// settings file only.
     pub fn claude_code_commands(&self) -> Result<ClaudeCodeCommands, WorkbenchError> {
         let saved = persistence::settings_at(self.core.directory())?;
         Ok(ClaudeCodeCommands {
@@ -850,6 +851,25 @@ impl Workbench {
     pub fn save_claude_code_commands(&self, enabled: bool) -> Result<(), WorkbenchError> {
         let state = self.writer()?;
         persistence::save_claude_commands(&state.store, enabled)?;
+        state.publish_settings_changed(SettingsArea::Agent)
+    }
+
+    /// Whether `provider`'s turns may use the web (SPEC-026 D6): Codex's web search, Claude Code's
+    /// web search and fetch tools. On unless turned off. Reads the settings file only.
+    pub fn provider_web_access(&self, provider: ProviderKind) -> Result<bool, WorkbenchError> {
+        persistence::settings_at(self.core.directory())?.web_access(provider)
+    }
+
+    /// Saves whether `provider`'s turns may use the web, keeping every other setting. The next
+    /// turn uses it; a running turn keeps its tools, and a context continues either way.
+    /// Publishes [`crate::ChangeKind::SettingsChanged`].
+    pub fn save_provider_web_access(
+        &self,
+        provider: ProviderKind,
+        enabled: bool,
+    ) -> Result<(), WorkbenchError> {
+        let state = self.writer()?;
+        persistence::save_web_access(&state.store, provider, enabled)?;
         state.publish_settings_changed(SettingsArea::Agent)
     }
 
@@ -1264,6 +1284,7 @@ impl Workbench {
             effective_model: None,
             effective_reasoning_effort: None,
             provisional_text: String::new(),
+            provisional_html: None,
             error: None,
             question_request: None,
             capture: AgentCaptureState::Pending,
@@ -1401,13 +1422,28 @@ impl Workbench {
     /// storage errors propagate. This does not reserve the UUID against a future submission.
     pub fn find_agent_run(&self, run_id: &str) -> Result<Option<AgentRun>, WorkbenchError> {
         crate::conversations::valid_id(run_id)?;
-        let state = self.writer()?;
-        // The writer fence covers separate Workbench instances as well as this instance's mutex.
-        let transaction = rusqlite::Transaction::new_unchecked(
-            &state.store.connection,
-            rusqlite::TransactionBehavior::Immediate,
-        )?;
-        persistence::load(&transaction, run_id)
+        let run = {
+            let state = self.writer()?;
+            // The writer fence covers separate Workbench instances as well as this instance's mutex.
+            let transaction = rusqlite::Transaction::new_unchecked(
+                &state.store.connection,
+                rusqlite::TransactionBehavior::Immediate,
+            )?;
+            persistence::load(&transaction, run_id)?
+        };
+        run.map(|run| self.with_preview(run)).transpose()
+    }
+
+    /// Fills `provisional_html` of an active run that streams an answer: the preview text without
+    /// a reply trailer, rendered as the posted message is (D13). A settled run, whose answer the
+    /// transcript shows as a message, and a run without text keep `None`.
+    fn with_preview(&self, mut run: AgentRun) -> Result<AgentRun, WorkbenchError> {
+        let text = output::preview::without_trailer(&run.provisional_text);
+        if run.status.is_active() && !text.trim().is_empty() {
+            run.provisional_html =
+                Some(self.render_message_preview(run.specification_id.as_deref(), text)?);
+        }
+        Ok(run)
     }
 
     /// What contained the run's provider session: its containment policy and probe versions, the
@@ -1495,8 +1531,9 @@ impl Workbench {
         Ok(ContainmentStatus { expected, provider })
     }
     pub fn agent_run(&self, run_id: &str) -> Result<AgentRun, WorkbenchError> {
-        persistence::load(&self.writer()?.store.connection, run_id)?
-            .ok_or_else(|| unavailable("Agent run is unavailable."))
+        let run = persistence::load(&self.writer()?.store.connection, run_id)?
+            .ok_or_else(|| unavailable("Agent run is unavailable."))?;
+        self.with_preview(run)
     }
     pub fn list_agent_runs(&self, conversation_id: &str) -> Result<Vec<AgentRun>, WorkbenchError> {
         let state = self.writer()?;

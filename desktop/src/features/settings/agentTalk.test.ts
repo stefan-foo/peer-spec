@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { AgentTalkSettings } from "../../generated/bindings";
-import { hasTalkOverride, overrideForToggle, talkPolicyChoices, talkPolicyFor } from "./agentTalk";
+import { hasTalkOverride, overrideForToggle, talkPolicyFor } from "./agentTalk";
 
 const janaPin = "b".repeat(64);
 const settings = (
@@ -10,13 +10,6 @@ const settings = (
 ): AgentTalkSettings => ({ policy, overrides });
 
 describe("Let others talk to my agent (REQ-115.3, .4)", () => {
-  it("offers Ask me each time first, the default, and Without asking", () => {
-    expect(talkPolicyChoices).toEqual([
-      { value: "ask_each_time", label: "Ask me each time" },
-      { value: "without_asking", label: "Without asking" },
-    ]);
-  });
-
   it("shows a person's own choice, else the global one", () => {
     const withOverride = settings("ask_each_time", [{ pin: janaPin, policy: "without_asking" }]);
     expect(talkPolicyFor(withOverride, janaPin)).toBe("without_asking");

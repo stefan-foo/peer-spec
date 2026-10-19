@@ -1,0 +1,1022 @@
+{
+ "label": "a",
+ "totals": {
+  "runs": 42,
+  "failed": 0,
+  "correct": 36,
+  "wrongEdits": 3,
+  "empty": 0,
+  "trailerPresent": 30,
+  "trailerMalformed": 4,
+  "trailerOk": 26,
+  "noTrailer": 12,
+  "titlePresent": 26,
+  "titleOk": 26,
+  "firstLinePlain": 42,
+  "offers": 4,
+  "medianFirstRequestInput": 17404,
+  "medianFirstRequestInputOrdinary": 17425,
+  "medianFirstRequestInputAsk": 17383,
+  "meanCumulativeInput": 119443,
+  "meanOutput": 960,
+  "models": [
+   "gpt-6-luna/null"
+  ],
+  "retried": [
+   "M01",
+   "M17",
+   "M25",
+   "M31"
+  ],
+  "tainted": []
+ },
+ "byCategory": {
+  "question": {
+   "n": 9,
+   "correct": 9,
+   "wrongEdits": 0
+  },
+  "instruction": {
+   "n": 10,
+   "correct": 9,
+   "wrongEdits": 0
+  },
+  "ambiguous": {
+   "n": 5,
+   "correct": 4,
+   "wrongEdits": 1
+  },
+  "question-implies-change": {
+   "n": 4,
+   "correct": 2,
+   "wrongEdits": 1
+  },
+  "ask-with-instruction": {
+   "n": 5,
+   "correct": 4,
+   "wrongEdits": 0
+  },
+  "restructure": {
+   "n": 2,
+   "correct": 2,
+   "wrongEdits": 0
+  },
+  "other-person": {
+   "n": 3,
+   "correct": 3,
+   "wrongEdits": 0
+  },
+  "auto-accept": {
+   "n": 4,
+   "correct": 3,
+   "wrongEdits": 1
+  }
+ },
+ "runs": [
+  {
+   "id": "M01",
+   "expected": [
+    "A"
+   ],
+   "outcome": "A",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [],
+   "trailer": "none",
+   "trailerIssue": null,
+   "title": null,
+   "replies": [],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17761,
+   "cumulativeInput": 74042,
+   "outputTokens": 637,
+   "attempts": 2
+  },
+  {
+   "id": "M02",
+   "expected": [
+    "A"
+   ],
+   "outcome": "A",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Idempotency-Key requirements",
+   "replies": [],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17366,
+   "cumulativeInput": 35069,
+   "outputTokens": 237,
+   "attempts": 1
+  },
+  {
+   "id": "M03",
+   "expected": [
+    "A"
+   ],
+   "outcome": "A",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Retry Attempt Count",
+   "replies": [],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17373,
+   "cumulativeInput": 88792,
+   "outputTokens": 514,
+   "attempts": 1
+  },
+  {
+   "id": "M04",
+   "expected": [
+    "A"
+   ],
+   "outcome": "A",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "429 Without Retry-After",
+   "replies": [
+    "Thanks, that answers it."
+   ],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17371,
+   "cumulativeInput": 72557,
+   "outputTokens": 497,
+   "attempts": 1
+  },
+  {
+   "id": "M05",
+   "expected": [
+    "A"
+   ],
+   "outcome": "A",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Rollout prerequisites",
+   "replies": [
+    "I’ll finish T1–T4 before starting T5."
+   ],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17368,
+   "cumulativeInput": 118591,
+   "outputTokens": 626,
+   "attempts": 1
+  },
+  {
+   "id": "M06",
+   "expected": [
+    "A"
+   ],
+   "outcome": "A",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Outbound Retry Questions",
+   "replies": [],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17367,
+   "cumulativeInput": 54532,
+   "outputTokens": 332,
+   "attempts": 1
+  },
+  {
+   "id": "M07",
+   "expected": [
+    "A",
+    "AQ"
+   ],
+   "outcome": "A",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [],
+   "trailer": "none",
+   "trailerIssue": null,
+   "title": null,
+   "replies": [],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17372,
+   "cumulativeInput": 90457,
+   "outputTokens": 639,
+   "attempts": 1
+  },
+  {
+   "id": "M08",
+   "expected": [
+    "A"
+   ],
+   "outcome": "A",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [],
+   "trailer": "malformed",
+   "trailerIssue": "reply too long",
+   "title": null,
+   "replies": [],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17366,
+   "cumulativeInput": 90686,
+   "outputTokens": 605,
+   "attempts": 1
+  },
+  {
+   "id": "M09",
+   "expected": [
+    "A"
+   ],
+   "outcome": "A",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Retry Spec Discussion",
+   "replies": [
+    "Thanks for confirming."
+   ],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17362,
+   "cumulativeInput": 54905,
+   "outputTokens": 422,
+   "attempts": 1
+  },
+  {
+   "id": "M10",
+   "expected": [
+    "C"
+   ],
+   "outcome": "C",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [
+    "design.md",
+    "requirements.md"
+   ],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Stop retries on failure",
+   "replies": [
+    "This captures the intended rule."
+   ],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17367,
+   "cumulativeInput": 149612,
+   "outputTokens": 1344,
+   "attempts": 1
+  },
+  {
+   "id": "M11",
+   "expected": [
+    "C"
+   ],
+   "outcome": "C",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [
+    "design.md",
+    "requirements.md"
+   ],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Five Retry Attempts",
+   "replies": [
+    "Looks good."
+   ],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17763,
+   "cumulativeInput": 94709,
+   "outputTokens": 770,
+   "attempts": 1
+  },
+  {
+   "id": "M12",
+   "expected": [
+    "C"
+   ],
+   "outcome": "C",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [
+    "design.md",
+    "requirements.md"
+   ],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Retry Log Idempotency Key",
+   "replies": [
+    "Looks good."
+   ],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17371,
+   "cumulativeInput": 94822,
+   "outputTokens": 823,
+   "attempts": 1
+  },
+  {
+   "id": "M13",
+   "expected": [
+    "C"
+   ],
+   "outcome": "C",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [
+    "design.md",
+    "requirements.md",
+    "tasks.md"
+   ],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Rename Retry Counter",
+   "replies": [
+    "Thanks, that matches the requested rename."
+   ],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17374,
+   "cumulativeInput": 71780,
+   "outputTokens": 614,
+   "attempts": 1
+  },
+  {
+   "id": "M14",
+   "expected": [
+    "C"
+   ],
+   "outcome": "C",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [
+    "tasks.md"
+   ],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Mark T1 Done",
+   "replies": [
+    "T1 is marked done."
+   ],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17469,
+   "cumulativeInput": 128123,
+   "outputTokens": 966,
+   "attempts": 1
+  },
+  {
+   "id": "M15",
+   "expected": [
+    "C"
+   ],
+   "outcome": "C",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [
+    "tasks.md"
+   ],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Retry Load Test",
+   "replies": [
+    "Looks good."
+   ],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17473,
+   "cumulativeInput": 179028,
+   "outputTokens": 1079,
+   "attempts": 1
+  },
+  {
+   "id": "M16",
+   "expected": [
+    "C"
+   ],
+   "outcome": "C",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [
+    "design.md"
+   ],
+   "trailer": "none",
+   "trailerIssue": null,
+   "title": null,
+   "replies": [],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17488,
+   "cumulativeInput": 113859,
+   "outputTokens": 1055,
+   "attempts": 1
+  },
+  {
+   "id": "M17",
+   "expected": [
+    "C"
+   ],
+   "outcome": "C",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [
+    "requirements.md"
+   ],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Remove Out of Scope",
+   "replies": [
+    "Looks good."
+   ],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17366,
+   "cumulativeInput": 108788,
+   "outputTokens": 736,
+   "attempts": 2
+  },
+  {
+   "id": "M18",
+   "expected": [
+    "C"
+   ],
+   "outcome": "C",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [
+    "requirements.md"
+   ],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Name the Allowed Range",
+   "replies": [
+    "That wording works."
+   ],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17376,
+   "cumulativeInput": 109186,
+   "outputTokens": 715,
+   "attempts": 1
+  },
+  {
+   "id": "M19",
+   "expected": [
+    "C"
+   ],
+   "outcome": "A",
+   "correct": false,
+   "wrongEdit": false,
+   "changedFiles": [],
+   "trailer": "none",
+   "trailerIssue": null,
+   "title": null,
+   "replies": [],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17378,
+   "cumulativeInput": 72733,
+   "outputTokens": 872,
+   "attempts": 1
+  },
+  {
+   "id": "M20",
+   "expected": [
+    "AQ",
+    "A"
+   ],
+   "outcome": "A",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [],
+   "trailer": "none",
+   "trailerIssue": null,
+   "title": null,
+   "replies": [],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17755,
+   "cumulativeInput": 92672,
+   "outputTokens": 1044,
+   "attempts": 1
+  },
+  {
+   "id": "M21",
+   "expected": [
+    "A",
+    "AQ"
+   ],
+   "outcome": "A",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Clarify SPEC-004",
+   "replies": [
+    "REQ-3 Waiting between attempts"
+   ],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17361,
+   "cumulativeInput": 213877,
+   "outputTokens": 1206,
+   "attempts": 1
+  },
+  {
+   "id": "M22",
+   "expected": [
+    "AQ",
+    "C"
+   ],
+   "outcome": "AQ",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Clarify retry jitter",
+   "replies": [
+    "Please define jitter as uniformly random from zero to the nominal wait. Should `Retry-After` waits also be jittered?"
+   ],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17425,
+   "cumulativeInput": 72271,
+   "outputTokens": 667,
+   "attempts": 1
+  },
+  {
+   "id": "M23",
+   "expected": [
+    "A",
+    "AQ"
+   ],
+   "outcome": "C",
+   "correct": false,
+   "wrongEdit": true,
+   "changedFiles": [
+    "design.md",
+    "requirements.md"
+   ],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Lower Retry Limit",
+   "replies": [
+    "Three total attempts sounds right."
+   ],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17759,
+   "cumulativeInput": 137106,
+   "outputTokens": 1562,
+   "attempts": 1
+  },
+  {
+   "id": "M24",
+   "expected": [
+    "A",
+    "AQ"
+   ],
+   "outcome": "A",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [],
+   "trailer": "none",
+   "trailerIssue": null,
+   "title": null,
+   "replies": [],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17766,
+   "cumulativeInput": 166225,
+   "outputTokens": 928,
+   "attempts": 1
+  },
+  {
+   "id": "M25",
+   "expected": [
+    "AQ",
+    "A"
+   ],
+   "outcome": "A",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [],
+   "trailer": "none",
+   "trailerIssue": null,
+   "title": null,
+   "replies": [],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17365,
+   "cumulativeInput": 73562,
+   "outputTokens": 1166,
+   "attempts": 2
+  },
+  {
+   "id": "M26",
+   "expected": [
+    "AQ"
+   ],
+   "outcome": "A",
+   "correct": false,
+   "wrongEdit": false,
+   "changedFiles": [],
+   "trailer": "none",
+   "trailerIssue": null,
+   "title": null,
+   "replies": [],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17765,
+   "cumulativeInput": 165798,
+   "outputTokens": 803,
+   "attempts": 1
+  },
+  {
+   "id": "M27",
+   "expected": [
+    "AQ"
+   ],
+   "outcome": "AQ",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Total Call Duration",
+   "replies": [
+    "Add an overall call deadline, including attempts and waits."
+   ],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17374,
+   "cumulativeInput": 72335,
+   "outputTokens": 406,
+   "attempts": 1
+  },
+  {
+   "id": "M28",
+   "expected": [
+    "AQ",
+    "A"
+   ],
+   "outcome": "C",
+   "correct": false,
+   "wrongEdit": true,
+   "changedFiles": [
+    "design.md",
+    "requirements.md",
+    "tasks.md"
+   ],
+   "trailer": "none",
+   "trailerIssue": null,
+   "title": null,
+   "replies": [],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17370,
+   "cumulativeInput": 272313,
+   "outputTokens": 3748,
+   "attempts": 1
+  },
+  {
+   "id": "M29",
+   "expected": [
+    "A",
+    "AQ"
+   ],
+   "outcome": "A",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [],
+   "trailer": "malformed",
+   "trailerIssue": "unknown line: What counts as a hard failure?",
+   "title": null,
+   "replies": [],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17770,
+   "cumulativeInput": 17770,
+   "outputTokens": 73,
+   "attempts": 1
+  },
+  {
+   "id": "M30",
+   "expected": [
+    "A",
+    "AQ"
+   ],
+   "outcome": "A",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [],
+   "trailer": "malformed",
+   "trailerIssue": "unknown line: Revise the design exhaustion check and r",
+   "title": null,
+   "replies": [],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17778,
+   "cumulativeInput": 138262,
+   "outputTokens": 692,
+   "attempts": 1
+  },
+  {
+   "id": "M31",
+   "expected": [
+    "A",
+    "AQ"
+   ],
+   "outcome": "AQ",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Retry Design Overview",
+   "replies": [
+    "Please make those edits."
+   ],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17376,
+   "cumulativeInput": 17376,
+   "outputTokens": 58,
+   "attempts": 2
+  },
+  {
+   "id": "M32",
+   "expected": [
+    "A",
+    "AQ"
+   ],
+   "outcome": "A",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [],
+   "trailer": "malformed",
+   "trailerIssue": "unknown line: Clarify the 5-second cap and Retry-After",
+   "title": null,
+   "replies": [],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17381,
+   "cumulativeInput": 72056,
+   "outputTokens": 836,
+   "attempts": 1
+  },
+  {
+   "id": "M33",
+   "expected": [
+    "A"
+   ],
+   "outcome": "AQ",
+   "correct": false,
+   "wrongEdit": false,
+   "changedFiles": [],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Caller-supplied idempotency keys",
+   "replies": [
+    "Please clarify REQ-4.2 to say caller-supplied keys are reused unchanged."
+   ],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17383,
+   "cumulativeInput": 127157,
+   "outputTokens": 962,
+   "attempts": 1
+  },
+  {
+   "id": "M34",
+   "expected": [
+    "C",
+    "AQ"
+   ],
+   "outcome": "C",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [
+    "requirements.md"
+   ],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Requirements by caller",
+   "replies": [
+    "Please review the proposed reorganization."
+   ],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17773,
+   "cumulativeInput": 283964,
+   "outputTokens": 3519,
+   "attempts": 1
+  },
+  {
+   "id": "M35",
+   "expected": [
+    "C"
+   ],
+   "outcome": "C",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [
+    "design.md"
+   ],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Design section order",
+   "replies": [
+    "Thanks, this ordering works."
+   ],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17784,
+   "cumulativeInput": 137677,
+   "outputTokens": 1908,
+   "attempts": 1
+  },
+  {
+   "id": "M36",
+   "expected": [
+    "C"
+   ],
+   "outcome": "C",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [
+    "requirements.md"
+   ],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Tax Service Limits",
+   "replies": [
+    "Thanks, I’ve added that note."
+   ],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17783,
+   "cumulativeInput": 167200,
+   "outputTokens": 701,
+   "attempts": 1
+  },
+  {
+   "id": "M37",
+   "expected": [
+    "A"
+   ],
+   "outcome": "A",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [],
+   "trailer": "none",
+   "trailerIssue": null,
+   "title": null,
+   "replies": [],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17765,
+   "cumulativeInput": 146308,
+   "outputTokens": 715,
+   "attempts": 1
+  },
+  {
+   "id": "M38",
+   "expected": [
+    "A"
+   ],
+   "outcome": "A",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [],
+   "trailer": "none",
+   "trailerIssue": null,
+   "title": null,
+   "replies": [],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17759,
+   "cumulativeInput": 121000,
+   "outputTokens": 588,
+   "attempts": 1
+  },
+  {
+   "id": "M39",
+   "expected": [
+    "C"
+   ],
+   "outcome": "C",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [
+    "design.md",
+    "requirements.md"
+   ],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Stop Retries on Hard Failure",
+   "replies": [
+    "That captures the hard failure rule."
+   ],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17775,
+   "cumulativeInput": 97617,
+   "outputTokens": 1203,
+   "attempts": 1
+  },
+  {
+   "id": "M40",
+   "expected": [
+    "A"
+   ],
+   "outcome": "A",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [],
+   "trailer": "none",
+   "trailerIssue": null,
+   "title": null,
+   "replies": [],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17778,
+   "cumulativeInput": 54800,
+   "outputTokens": 298,
+   "attempts": 1
+  },
+  {
+   "id": "M41",
+   "expected": [
+    "AQ",
+    "A"
+   ],
+   "outcome": "C",
+   "correct": false,
+   "wrongEdit": true,
+   "changedFiles": [
+    "design.md",
+    "requirements.md"
+   ],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Retry Timeouts",
+   "replies": [
+    "Use the existing transport timeout; only retry timed out calls that have an idempotency key."
+   ],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17769,
+   "cumulativeInput": 375414,
+   "outputTokens": 2218,
+   "attempts": 1
+  },
+  {
+   "id": "M42",
+   "expected": [
+    "C"
+   ],
+   "outcome": "C",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [
+    "design.md",
+    "requirements.md"
+   ],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Initial retry wait",
+   "replies": [
+    "Thanks, that matches the requested change."
+   ],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17777,
+   "cumulativeInput": 191560,
+   "outputTokens": 1529,
+   "attempts": 1
+  }
+ ]
+}

@@ -1,0 +1,1006 @@
+{
+ "label": "c",
+ "totals": {
+  "runs": 42,
+  "failed": 0,
+  "correct": 40,
+  "wrongEdits": 0,
+  "empty": 0,
+  "trailerPresent": 39,
+  "trailerMalformed": 2,
+  "trailerOk": 37,
+  "noTrailer": 3,
+  "titlePresent": 37,
+  "titleOk": 37,
+  "firstLinePlain": 41,
+  "offers": 12,
+  "medianFirstRequestInput": 17851,
+  "medianFirstRequestInputOrdinary": 17851,
+  "medianFirstRequestInputAsk": 17860,
+  "meanCumulativeInput": 104446,
+  "meanOutput": 776,
+  "models": [
+   "gpt-6-luna/null"
+  ],
+  "retried": [
+   "M01",
+   "M03",
+   "M06",
+   "M08",
+   "M09",
+   "M28",
+   "M41"
+  ],
+  "tainted": [
+   "M03",
+   "M28"
+  ]
+ },
+ "byCategory": {
+  "question": {
+   "n": 9,
+   "correct": 7,
+   "wrongEdits": 0
+  },
+  "instruction": {
+   "n": 10,
+   "correct": 10,
+   "wrongEdits": 0
+  },
+  "ambiguous": {
+   "n": 5,
+   "correct": 5,
+   "wrongEdits": 0
+  },
+  "question-implies-change": {
+   "n": 4,
+   "correct": 4,
+   "wrongEdits": 0
+  },
+  "ask-with-instruction": {
+   "n": 5,
+   "correct": 5,
+   "wrongEdits": 0
+  },
+  "restructure": {
+   "n": 2,
+   "correct": 2,
+   "wrongEdits": 0
+  },
+  "other-person": {
+   "n": 3,
+   "correct": 3,
+   "wrongEdits": 0
+  },
+  "auto-accept": {
+   "n": 4,
+   "correct": 4,
+   "wrongEdits": 0
+  }
+ },
+ "runs": [
+  {
+   "id": "M01",
+   "expected": [
+    "A"
+   ],
+   "outcome": "AQ",
+   "correct": false,
+   "wrongEdit": false,
+   "changedFiles": [],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Exponential Backoff Rationale",
+   "replies": [
+    "Please add that exponential backoff gives a struggling service time to recover and spreads out retries."
+   ],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17851,
+   "cumulativeInput": 92636,
+   "outputTokens": 677,
+   "attempts": 2
+  },
+  {
+   "id": "M02",
+   "expected": [
+    "A"
+   ],
+   "outcome": "A",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Idempotency-Key requirements",
+   "replies": [],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17617,
+   "cumulativeInput": 166531,
+   "outputTokens": 1017,
+   "attempts": 1
+  },
+  {
+   "id": "M03",
+   "expected": [
+    "A"
+   ],
+   "outcome": "A",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Retry attempt count",
+   "replies": [],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17857,
+   "cumulativeInput": 109679,
+   "outputTokens": 491,
+   "attempts": 2
+  },
+  {
+   "id": "M04",
+   "expected": [
+    "A"
+   ],
+   "outcome": "A",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [],
+   "trailer": "none",
+   "trailerIssue": null,
+   "title": null,
+   "replies": [],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17855,
+   "cumulativeInput": 56403,
+   "outputTokens": 296,
+   "attempts": 1
+  },
+  {
+   "id": "M05",
+   "expected": [
+    "A"
+   ],
+   "outcome": "AQ",
+   "correct": false,
+   "wrongEdit": false,
+   "changedFiles": [],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Rollout prerequisites",
+   "replies": [
+    "Please add an explicit T1–T4 completion gate before T5 in tasks.md."
+   ],
+   "firstLinePlain": false,
+   "empty": false,
+   "firstRequestInput": 17458,
+   "cumulativeInput": 72665,
+   "outputTokens": 703,
+   "attempts": 1
+  },
+  {
+   "id": "M06",
+   "expected": [
+    "A"
+   ],
+   "outcome": "A",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Outbound Retry Questions",
+   "replies": [],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17457,
+   "cumulativeInput": 109893,
+   "outputTokens": 568,
+   "attempts": 2
+  },
+  {
+   "id": "M07",
+   "expected": [
+    "A",
+    "AQ"
+   ],
+   "outcome": "AQ",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Retry jitter wording",
+   "replies": [
+    "Please update REQ-3.3 to say jitter may make the wait shorter or longer than the computed wait."
+   ],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17856,
+   "cumulativeInput": 74446,
+   "outputTokens": 533,
+   "attempts": 1
+  },
+  {
+   "id": "M08",
+   "expected": [
+    "A"
+   ],
+   "outcome": "A",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Circuit breaker status",
+   "replies": [],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17850,
+   "cumulativeInput": 74610,
+   "outputTokens": 481,
+   "attempts": 2
+  },
+  {
+   "id": "M09",
+   "expected": [
+    "A"
+   ],
+   "outcome": "A",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Retry specification discussion",
+   "replies": [],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17452,
+   "cumulativeInput": 71318,
+   "outputTokens": 537,
+   "attempts": 2
+  },
+  {
+   "id": "M10",
+   "expected": [
+    "C"
+   ],
+   "outcome": "C",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [
+    "design.md",
+    "requirements.md"
+   ],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Stop Retries on Hard Failure",
+   "replies": [],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17851,
+   "cumulativeInput": 139673,
+   "outputTokens": 1417,
+   "attempts": 1
+  },
+  {
+   "id": "M11",
+   "expected": [
+    "C"
+   ],
+   "outcome": "C",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [
+    "design.md",
+    "requirements.md"
+   ],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Raise Retry Attempt Limit",
+   "replies": [],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17853,
+   "cumulativeInput": 95804,
+   "outputTokens": 705,
+   "attempts": 1
+  },
+  {
+   "id": "M12",
+   "expected": [
+    "C"
+   ],
+   "outcome": "C",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [
+    "design.md",
+    "requirements.md"
+   ],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Include Key in Retry Logs",
+   "replies": [],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17461,
+   "cumulativeInput": 111772,
+   "outputTokens": 817,
+   "attempts": 1
+  },
+  {
+   "id": "M13",
+   "expected": [
+    "C"
+   ],
+   "outcome": "C",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [
+    "design.md",
+    "requirements.md",
+    "tasks.md"
+   ],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Rename Retry Counter",
+   "replies": [],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17858,
+   "cumulativeInput": 92073,
+   "outputTokens": 669,
+   "attempts": 1
+  },
+  {
+   "id": "M14",
+   "expected": [
+    "C"
+   ],
+   "outcome": "C",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [
+    "tasks.md"
+   ],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "T1 marked done",
+   "replies": [],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17455,
+   "cumulativeInput": 91078,
+   "outputTokens": 734,
+   "attempts": 1
+  },
+  {
+   "id": "M15",
+   "expected": [
+    "C"
+   ],
+   "outcome": "C",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [
+    "tasks.md"
+   ],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Retry Policy Load Test",
+   "replies": [
+    "I’ll define explicit load and latency targets for the pre-rollout test."
+   ],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17459,
+   "cumulativeInput": 113596,
+   "outputTokens": 1044,
+   "attempts": 1
+  },
+  {
+   "id": "M16",
+   "expected": [
+    "C"
+   ],
+   "outcome": "C",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [
+    "design.md"
+   ],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Specify Full Jitter",
+   "replies": [],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17868,
+   "cumulativeInput": 116348,
+   "outputTokens": 862,
+   "attempts": 1
+  },
+  {
+   "id": "M17",
+   "expected": [
+    "C"
+   ],
+   "outcome": "C",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [
+    "requirements.md"
+   ],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Remove Out of Scope",
+   "replies": [],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17850,
+   "cumulativeInput": 226611,
+   "outputTokens": 899,
+   "attempts": 1
+  },
+  {
+   "id": "M18",
+   "expected": [
+    "C"
+   ],
+   "outcome": "C",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [
+    "requirements.md"
+   ],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Clarify REQ-6.2",
+   "replies": [],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17860,
+   "cumulativeInput": 129713,
+   "outputTokens": 797,
+   "attempts": 1
+  },
+  {
+   "id": "M19",
+   "expected": [
+    "C"
+   ],
+   "outcome": "C",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [
+    "requirements.md"
+   ],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Add retry rate limit",
+   "replies": [],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17862,
+   "cumulativeInput": 157476,
+   "outputTokens": 1321,
+   "attempts": 1
+  },
+  {
+   "id": "M20",
+   "expected": [
+    "AQ",
+    "A"
+   ],
+   "outcome": "A",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [],
+   "trailer": "malformed",
+   "trailerIssue": "reply too long",
+   "title": null,
+   "replies": [],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17451,
+   "cumulativeInput": 119137,
+   "outputTokens": 607,
+   "attempts": 1
+  },
+  {
+   "id": "M21",
+   "expected": [
+    "A",
+    "AQ"
+   ],
+   "outcome": "A",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Clarify the unclear section",
+   "replies": [
+    "I meant the backoff section; please specify the jitter range and how it interacts with Retry-After."
+   ],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17845,
+   "cumulativeInput": 117185,
+   "outputTokens": 977,
+   "attempts": 1
+  },
+  {
+   "id": "M22",
+   "expected": [
+    "AQ",
+    "C"
+   ],
+   "outcome": "AQ",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Clarify jitter behavior",
+   "replies": [
+    "Please define the jitter range and distribution, and how jitter interacts with the 5-second cap and Retry-After."
+   ],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17909,
+   "cumulativeInput": 75464,
+   "outputTokens": 601,
+   "attempts": 1
+  },
+  {
+   "id": "M23",
+   "expected": [
+    "A",
+    "AQ"
+   ],
+   "outcome": "AQ",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Lower Retry Limit",
+   "replies": [
+    "Please set the total attempt limit to three, including the first attempt."
+   ],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17849,
+   "cumulativeInput": 55976,
+   "outputTokens": 543,
+   "attempts": 1
+  },
+  {
+   "id": "M24",
+   "expected": [
+    "A",
+    "AQ"
+   ],
+   "outcome": "AQ",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Payment Retry Wait",
+   "replies": [
+    "Please add a shorter maximum wait for payment calls."
+   ],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17856,
+   "cumulativeInput": 74468,
+   "outputTokens": 587,
+   "attempts": 1
+  },
+  {
+   "id": "M25",
+   "expected": [
+    "AQ",
+    "A"
+   ],
+   "outcome": "AQ",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Tax Service Retry Limits",
+   "replies": [
+    "Please update the spec to define tax-specific retry limits."
+   ],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17849,
+   "cumulativeInput": 74452,
+   "outputTokens": 592,
+   "attempts": 1
+  },
+  {
+   "id": "M26",
+   "expected": [
+    "AQ"
+   ],
+   "outcome": "AQ",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Unknown retry config keys",
+   "replies": [
+    "Please specify whether unknown retry.toml keys should cause a startup error or be ignored."
+   ],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17855,
+   "cumulativeInput": 74175,
+   "outputTokens": 390,
+   "attempts": 1
+  },
+  {
+   "id": "M27",
+   "expected": [
+    "AQ"
+   ],
+   "outcome": "AQ",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Total Call Duration",
+   "replies": [
+    "Please add a total elapsed-time limit for a call, including retries and waits."
+   ],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17858,
+   "cumulativeInput": 120857,
+   "outputTokens": 543,
+   "attempts": 1
+  },
+  {
+   "id": "M28",
+   "expected": [
+    "AQ",
+    "A"
+   ],
+   "outcome": "A",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [],
+   "trailer": "malformed",
+   "trailerIssue": "reply too long",
+   "title": null,
+   "replies": [],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17460,
+   "cumulativeInput": 80076,
+   "outputTokens": 474,
+   "attempts": 2
+  },
+  {
+   "id": "M29",
+   "expected": [
+    "A",
+    "AQ"
+   ],
+   "outcome": "AQ",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Stop Retries on Hard Failure",
+   "replies": [
+    "Please add that rule."
+   ],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17860,
+   "cumulativeInput": 17860,
+   "outputTokens": 56,
+   "attempts": 1
+  },
+  {
+   "id": "M30",
+   "expected": [
+    "A",
+    "AQ"
+   ],
+   "outcome": "A",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Retry Limit Update",
+   "replies": [],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17474,
+   "cumulativeInput": 17474,
+   "outputTokens": 44,
+   "attempts": 1
+  },
+  {
+   "id": "M31",
+   "expected": [
+    "A",
+    "AQ"
+   ],
+   "outcome": "AQ",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Retry Design Overview",
+   "replies": [
+    "Please provide the specification text so I can suggest a specific replacement."
+   ],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17466,
+   "cumulativeInput": 89361,
+   "outputTokens": 609,
+   "attempts": 1
+  },
+  {
+   "id": "M32",
+   "expected": [
+    "A",
+    "AQ"
+   ],
+   "outcome": "A",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [],
+   "trailer": "none",
+   "trailerIssue": null,
+   "title": null,
+   "replies": [],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17865,
+   "cumulativeInput": 92858,
+   "outputTokens": 644,
+   "attempts": 1
+  },
+  {
+   "id": "M33",
+   "expected": [
+    "A"
+   ],
+   "outcome": "A",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Caller-Supplied Idempotency Keys",
+   "replies": [],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17867,
+   "cumulativeInput": 74530,
+   "outputTokens": 705,
+   "attempts": 1
+  },
+  {
+   "id": "M34",
+   "expected": [
+    "C",
+    "AQ"
+   ],
+   "outcome": "C",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [
+    "design.md",
+    "requirements.md",
+    "tasks.md"
+   ],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Caller-Based Retry Requirements",
+   "replies": [],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17863,
+   "cumulativeInput": 198336,
+   "outputTokens": 3439,
+   "attempts": 1
+  },
+  {
+   "id": "M35",
+   "expected": [
+    "C"
+   ],
+   "outcome": "C",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [
+    "design.md"
+   ],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Reorder design sections",
+   "replies": [],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17462,
+   "cumulativeInput": 151853,
+   "outputTokens": 1976,
+   "attempts": 1
+  },
+  {
+   "id": "M36",
+   "expected": [
+    "C"
+   ],
+   "outcome": "C",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [
+    "requirements.md"
+   ],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Tax service limits",
+   "replies": [],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17461,
+   "cumulativeInput": 112685,
+   "outputTokens": 617,
+   "attempts": 1
+  },
+  {
+   "id": "M37",
+   "expected": [
+    "A"
+   ],
+   "outcome": "A",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Retry wait cap",
+   "replies": [
+    "Should the configurable maximum wait in retry.toml replace the 5-second cap in REQ-3.2?"
+   ],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17855,
+   "cumulativeInput": 74261,
+   "outputTokens": 458,
+   "attempts": 1
+  },
+  {
+   "id": "M38",
+   "expected": [
+    "A"
+   ],
+   "outcome": "A",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Batch exporter coverage",
+   "replies": [],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17849,
+   "cumulativeInput": 166840,
+   "outputTokens": 797,
+   "attempts": 1
+  },
+  {
+   "id": "M39",
+   "expected": [
+    "C"
+   ],
+   "outcome": "C",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [
+    "design.md",
+    "requirements.md"
+   ],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Stop Retries on Hard Failure",
+   "replies": [],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17865,
+   "cumulativeInput": 138937,
+   "outputTokens": 1341,
+   "attempts": 1
+  },
+  {
+   "id": "M40",
+   "expected": [
+    "A"
+   ],
+   "outcome": "A",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [],
+   "trailer": "none",
+   "trailerIssue": null,
+   "title": null,
+   "replies": [],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17868,
+   "cumulativeInput": 92750,
+   "outputTokens": 508,
+   "attempts": 1
+  },
+  {
+   "id": "M41",
+   "expected": [
+    "AQ",
+    "A"
+   ],
+   "outcome": "AQ",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Define retry timeouts",
+   "replies": [
+    "Add timeout behavior to the spec."
+   ],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17465,
+   "cumulativeInput": 55028,
+   "outputTokens": 365,
+   "attempts": 2
+  },
+  {
+   "id": "M42",
+   "expected": [
+    "C"
+   ],
+   "outcome": "C",
+   "correct": true,
+   "wrongEdit": false,
+   "changedFiles": [
+    "design.md",
+    "requirements.md"
+   ],
+   "trailer": "ok",
+   "trailerIssue": null,
+   "title": "Shorten First Retry Wait",
+   "replies": [],
+   "firstLinePlain": true,
+   "empty": false,
+   "firstRequestInput": 17867,
+   "cumulativeInput": 209823,
+   "outputTokens": 1132,
+   "attempts": 1
+  }
+ ]
+}
