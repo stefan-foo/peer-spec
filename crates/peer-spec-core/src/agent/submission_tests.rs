@@ -390,6 +390,25 @@ fn a_suggested_reply_is_sent_once_and_refused_once_stale() {
         &["Markdown".into(), "Plain text".into()],
     )
     .unwrap();
+    // The composer's saved choice, not the Settings default, sends the reply.
+    let composer = app
+        .start_reply_draft(&conversation, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    app.save_composer_preferences(
+        &composer.id,
+        crate::conversations::ComposerPreferences {
+            to: ComposerRecipient::OwnAgent,
+            model: Some(crate::preferences::InlineChatDefaults {
+                model: crate::agent::ModelRef {
+                    provider: crate::agent::ProviderKind::Codex,
+                    model_id: "composer-model".into(),
+                },
+                reasoning_effort: "low".into(),
+            }),
+            automatically_apply_edits: None,
+        },
+    )
+    .unwrap();
     let replies = |app: &Workbench| {
         app.list_messages(&conversation, 0)
             .unwrap()
@@ -408,6 +427,19 @@ fn a_suggested_reply_is_sent_once_and_refused_once_stale() {
     let posted = app.latest_human_message(&conversation).unwrap().unwrap();
     assert_eq!(posted.id, receipt.message_id);
     assert_eq!(posted.body, "Plain text");
+    let run_id = match &receipt.action {
+        SubmitAction::TurnStarted { run_id } => run_id.clone(),
+        SubmitAction::Queued { job_id, .. } => job_id.clone(),
+        other => panic!("{other:?}"),
+    };
+    let run = app.agent_run(&run_id).unwrap();
+    assert_eq!(
+        (
+            run.requested_model.model_id.as_str(),
+            run.requested_reasoning_effort.as_str()
+        ),
+        ("composer-model", "low")
+    );
     let count = app.list_messages(&conversation, 0).unwrap().len();
     assert_eq!(
         app.send_suggested_reply(&conversation, &answer, 1).unwrap(),

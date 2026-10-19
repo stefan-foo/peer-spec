@@ -475,6 +475,46 @@ fn revision_captures_predecessor_supersedes_atomically_and_rechecks_folder() {
     ));
 }
 
+/// REQ-149.3: a project turn whose reply has no text fails with a typed error and posts no
+/// answer, but the files it wrote under `new-specification` become a creation card.
+#[test]
+fn an_empty_reply_fails_the_run_and_keeps_the_creation() {
+    let fixture = Fixture::new();
+    let run = fixture.start(None, ComposerRecipient::OwnAgent, false);
+    let mut reply = suggestion();
+    reply["answer"] = json!("  ");
+    let ended = fixture.finish(&run, Some(reply));
+    assert_eq!(ended.status, AgentRunStatus::Failed);
+    assert!(
+        ended.error.as_deref().unwrap().contains("reply had no text"),
+        "{:?}",
+        ended.error
+    );
+    let summary = fixture
+        .app()
+        .list_creation_proposals(&run.conversation_id)
+        .unwrap()
+        .pop()
+        .expect("the creation is kept");
+    assert_eq!(
+        summary.rationale,
+        "The agent changed files but its reply had no text."
+    );
+    assert_eq!(
+        (summary.root.as_str(), summary.folder.as_str()),
+        (".specs", "Exports")
+    );
+    assert_eq!(
+        fixture
+            .app()
+            .list_messages(&run.conversation_id, 0)
+            .unwrap()
+            .len(),
+        1,
+        "no answer is posted"
+    );
+}
+
 #[test]
 fn exact_creation_receipt_replay_reconciles_and_different_result_is_refused() {
     let fixture = Fixture::new();
