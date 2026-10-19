@@ -3633,12 +3633,20 @@ export type RunWorkStep = {
 	ended_at: string | null,
 };
 
-/**  A provider's reported activity class. Truncated is a retention notice, never agent activity. */
+/**
+ *  A provider's reported activity class. Truncated and Notice are notices about the record, never
+ *  agent activity.
+ */
 export type RunWorkStepKind = "ReasoningSummary" | "FileRead" | "Search" | "Command" | "FileEdit" | "ToolCall" | 
 /**  A web search; the label and detail are the query (SPEC-026 D6). */
 "WebSearch" | 
 /**  A fetched page; the label and detail are its URL (SPEC-026 D6). */
-"WebFetch" | "Truncated";
+"WebFetch" | "Truncated" | 
+/**
+ *  What Peer Spec observed about the turn itself, such as a provider refusing a feature it
+ *  asked for; the label is the notice.
+ */
+"Notice";
 
 /**
  *  Whether the provider's own sandbox is set up for Peer Spec's policy (D14). Peer Spec never

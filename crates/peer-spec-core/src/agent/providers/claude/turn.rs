@@ -29,7 +29,8 @@
 //!    A failure to record an outcome is logged and leaves the request to the terminal save.
 //!
 //! 7. Questions (SPEC-026 D5, probe 3): before the user message the turn registers a PreToolUse
-//!    hook for `AskUserQuestion` (`initialize` control request; a refusal ends the turn). Claude
+//!    hook for `AskUserQuestion` (`initialize` control request; a refusal continues the turn
+//!    without questions and notes it in the run's details). Claude
 //!    Code then asks through a `hook_callback` control request, which becomes the run's question
 //!    request in the shared question form; the turn stays open (`WaitingForAnswers`) until the
 //!    admitted answer returns as the hook's `allow` with the answers keyed by question text. The
@@ -75,6 +76,9 @@ const CANCEL_GRACE: Duration = Duration::from_secs(5);
 const HOOK_REQUEST_ID: &str = "peer-spec-hooks";
 /// The callback id Claude Code names when the question tool is called.
 const ASK_HOOK: &str = "ask_hook";
+/// The run-details notice, and the denial reason, when Claude Code refuses the question hook.
+const HOOK_REFUSED_NOTICE: &str =
+    "Claude Code did not accept Peer Spec's question hook, so the agent could not ask questions in this turn.";
 /// How long Claude Code waits for an answer before its hook times out (probe 3: one hour).
 const ASK_HOOK_TIMEOUT_SECONDS: u64 = 3600;
 
@@ -218,6 +222,7 @@ pub(in crate::agent) fn turn(
         interrupt: None,
         steering: Steering::default(),
         initialized: false,
+        hook_registered: true,
         question: None,
         answered: None,
     };
@@ -478,6 +483,9 @@ struct Live<'a> {
     steering: Steering,
     /// `system/init` was verified.
     initialized: bool,
+    /// Claude Code has not refused the question hook; once it did, `AskUserQuestion` is denied
+    /// by `dontAsk` and any later callback is denied with the reason.
+    hook_registered: bool,
     /// The question waiting for the person's answer; Claude Code asks one at a time.
     question: Option<OpenQuestion>,
     /// The answered question's record id and tool use, until Claude Code reports that tool's
@@ -643,12 +651,12 @@ impl Live<'_> {
                 }
                 Line::ControlResponse {
                     request_id,
-                    error: Some(error),
+                    error: Some(_),
                     ..
                 } if request_id == HOOK_REQUEST_ID => {
-                    return Err(unavailable(&format!(
-                        "Claude Code refused Peer Spec's question hook ({error}). The turn was stopped; no answer was published."
-                    )));
+                    self.hook_registered = false;
+                    self.work_steps
+                        .notice(state, &run.run_id, HOOK_REFUSED_NOTICE)?;
                 }
                 Line::ControlResponse {
                     request_id,
@@ -674,6 +682,12 @@ impl Live<'_> {
         request_id: &str,
         request: &Value,
     ) -> Result<(), WorkbenchError> {
+        if !self.hook_registered
+            && request["subtype"] == "hook_callback"
+            && request["callback_id"] == ASK_HOOK
+        {
+            return self.deny(request_id, request, HOOK_REFUSED_NOTICE);
+        }
         let asks = request["subtype"] == "hook_callback"
             && request["callback_id"] == ASK_HOOK
             && request["input"]["tool_name"] == ASK_USER_QUESTION;
