@@ -658,6 +658,42 @@
     });
   }
 
+  // --- Suggested replies ----------------------------------------------------------------------------------------
+  // The host emits an own-agent answer's suggested replies as `span.discussion-suggested-reply` in the bubble's
+  // `div.discussion-suggested-replies` (SPEC-026 D15). Content carries no buttons, so the renderer makes them; a click
+  // posts sendSuggestedReply with the answer and the reply's position, and the buttons stay disabled until the host
+  // renders again (the host marks the list `is-sending` while its send runs). The host decides whether the reply is
+  // still offered.
+  function installSuggestedReplies(root) {
+    root.querySelectorAll(":scope > .discussion-transcript > article.discussion-message[id^='message-'] > .discussion-bubble > div.discussion-suggested-replies").forEach(list => {
+      const messageID = list.closest("article").id.slice("message-".length);
+      if (!identifierPattern.test(messageID)) {
+        list.remove();
+        return;
+      }
+      const sending = list.classList.contains("is-sending");
+      list.querySelectorAll(":scope > span.discussion-suggested-reply").forEach((span, index) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "discussion-suggested-reply";
+        button.textContent = span.textContent;
+        button.disabled = sending;
+        button.peerSpecSuggestedReply = { messageID, index };
+        span.replaceWith(button);
+      });
+    });
+  }
+
+  documentRoot.addEventListener("click", event => {
+    const button = event.target instanceof Element ? event.target.closest("button.discussion-suggested-reply") : null;
+    if (!button?.peerSpecSuggestedReply || button.disabled) return;
+    event.preventDefault();
+    event.stopPropagation();
+    button.parentElement.querySelectorAll("button.discussion-suggested-reply").forEach(other => { other.disabled = true; });
+    const { messageID, index } = button.peerSpecSuggestedReply;
+    window.peerSpecPostToHost("sendSuggestedReply", { generation: sourceGeneration, messageID, index });
+  });
+
   // --- Agent work -----------------------------------------------------------------------------------------------
   // An agent's work steps (`.discussion-work`, emitted with the steps hidden) are opened by a control the renderer
   // makes of text the host emitted, because content carries no buttons: the line "Cooking… 0:42" while the turn runs,
@@ -1085,6 +1121,7 @@
     }
     else carryRunningWork(stage);
     installWorkToggles(stage);
+    installSuggestedReplies(stage);
     refreshRevealedMessageTime(stage);
     const retainedView = retainsSelection ? captureReadingState() : null;
     const retainedPosition = preservePosition && renderedMarkup !== null ? captureRefreshPosition() : null;
