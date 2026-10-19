@@ -63,6 +63,7 @@ fn facts(to: ComposerRecipient, effective: EditingMode) -> ComposerFacts {
         agents: Vec::new(),
         to_unavailable: None,
         unsandboxed_claude_commands: false,
+        last_used_model: None,
     }
 }
 
@@ -630,4 +631,64 @@ fn an_unreadable_stored_recipient_is_an_error_not_a_default() {
     assert!(app.composer_state(&fixture.conversation_id).is_err());
     set_composer_preferences(&fixture, r#"{"model":null}"#);
     assert!(app.composer_state(&fixture.conversation_id).is_err());
+}
+
+/// SPEC-026 D14: the composer reports another model or another provider than the discussion's
+/// agent context last used; no context, the same model at another reasoning level, a Single
+/// worker submission and Chat report nothing.
+#[test]
+fn the_context_change_compares_the_selection_with_the_last_used_model() {
+    let mut facts = facts(OwnAgent, ParallelSessions);
+    facts.preferences.model = saved("default-model", "high");
+    assert_eq!(compose(&facts).context_change, None, "no context");
+
+    facts.last_used_model = Some(ModelRef::codex("default-model"));
+    assert_eq!(compose(&facts).context_change, None, "reasoning level only");
+
+    facts.last_used_model = Some(ModelRef::codex("saved-model"));
+    if let Provider::Configured { readiness, .. } = &mut facts.provider
+        && let Readiness::Discovered(models) = &mut readiness[0].1
+    {
+        models[1].display_name = "Saved model".into();
+    }
+    assert_eq!(
+        compose(&facts).context_change,
+        Some(ContextChange::Model {
+            from: "Saved model".into()
+        })
+    );
+    facts.last_used_model = Some(ModelRef::codex("retired-model"));
+    assert_eq!(
+        compose(&facts).context_change,
+        Some(ContextChange::Model {
+            from: "retired-model".into()
+        }),
+        "a model its provider no longer lists is named by its identifier"
+    );
+
+    facts.last_used_model = Some(ModelRef {
+        provider: ProviderKind::ClaudeCode,
+        model_id: "claude-opus-5-5".into(),
+    });
+    assert_eq!(
+        compose(&facts).context_change,
+        Some(ContextChange::Provider {
+            from: ProviderKind::ClaudeCode,
+            to: ProviderKind::Codex
+        })
+    );
+
+    let mut worker = facts.clone();
+    worker.selected_mode = SingleWorker;
+    worker.effective_mode = SingleWorker;
+    assert_eq!(
+        compose(&worker).context_change,
+        None,
+        "the worker's context"
+    );
+    let mut chat = facts.clone();
+    chat.preferences.to = Chat;
+    assert_eq!(compose(&chat).context_change, None, "Chat runs nothing");
+    facts.provider = Provider::NotConfigured;
+    assert_eq!(compose(&facts).context_change, None, "no selection");
 }
