@@ -148,13 +148,14 @@ pub(in crate::agent) fn turn(
     capture.write_turn_context(
         &continuation,
         continuation.thread_id.is_some(),
+        web,
         &policy.denied_reads,
     )?;
     let session = match continuation.thread_id {
         Some(id) => Session::Resume(id),
         None => Session::New(uuid::Uuid::new_v4().to_string()),
     };
-    let message = user_message(capture, grant, web)?;
+    let message = user_message(capture, grant)?;
     let invocation = Invocation {
         executable: &executable,
         model: &configuration.model.model_id,
@@ -248,13 +249,13 @@ fn boundary(capture: &Capture, policy: &ContainmentPolicy) -> Value {
 }
 
 /// The one user message of a turn: the turn prompt, then each application or untrusted context
-/// entry in its own marked section (Codex receives the same entries as structured context). The
-/// turn context states the editing means of `grant` and whether `web` access is on. The prompt
-/// and the entries are recorded as the turn's effective input (SPEC-020 REQ-132.3); no output
-/// schema is sent (SPEC-026 D1).
-fn user_message(capture: &Capture, grant: Grant<'_>, web: bool) -> Result<Value, WorkbenchError> {
+/// entry in its own marked section (Codex receives the same entries as structured context), changed
+/// stable instructions included (SPEC-026 D4, probe 1). The turn context states the editing means
+/// of `grant`. The prompt and the entries are recorded as the turn's effective input (SPEC-020
+/// REQ-132.3); no output schema is sent (SPEC-026 D1).
+fn user_message(capture: &Capture, grant: Grant<'_>) -> Result<Value, WorkbenchError> {
     let prompt = capture.turn_prompt()?;
-    let context = capture.additional_context(grant.editing_means(), web)?;
+    let context = capture.additional_context(grant.editing_means())?;
     instructions::record_effective_input(capture, &prompt, &context, None)?;
     let mut text = prompt;
     if let Value::Object(entries) = context {
@@ -636,6 +637,12 @@ impl Live<'_> {
                         }));
                     };
                     return FinalOutput::parse(&output, false);
+                }
+                Line::Compacted => {
+                    let guard = state
+                        .writer()
+                        .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+                    continuity::compacted(&guard.store.connection, run)?;
                 }
                 Line::Answering => self.close_steering(),
                 Line::Message { uuid, progress } => {

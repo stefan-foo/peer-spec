@@ -44,14 +44,18 @@ pub(super) struct TurnFacts<'a> {
     pub auto_accept: Option<bool>,
     /// The private copy the turn works in, when it holds one.
     pub copy: Option<&'a Path>,
+    /// Whether the turn states the copy, specification and repository paths: the context's first
+    /// turn, after they changed or after a compaction (SPEC-026 D7).
+    pub paths: bool,
     /// The real specification, in a specification discussion.
     pub specification: Option<&'a Path>,
     pub repository: &'a Path,
     pub scratch: &'a Path,
     pub capture: &'a Path,
     pub means: EditingMeans,
-    /// Whether the turn's agent may use its web search and fetch tools (SPEC-026 D6).
-    pub web: bool,
+    /// Whether the turn's agent may use its web search and fetch tools (SPEC-026 D6), when the
+    /// turn states it: `None` when the context was already told the same (D7).
+    pub web: Option<bool>,
     /// Whether `workspace.notes` in `turn-context.json` holds what happened to the copy since the
     /// context's previous turn.
     pub copy_changed: bool,
@@ -63,7 +67,8 @@ pub(super) struct TurnFacts<'a> {
 }
 
 /// The per-turn context of a turn (`peerspec_action`): one line on people and auto-accept, the
-/// paths, then only the flags that apply to this turn. Nothing here fixes Answer versus Request
+/// paths the context does not hold yet and the turn's own (scratch and turn context), then only
+/// the flags that apply to this turn. Nothing here fixes Answer versus Request
 /// edit except `/ask` (an Answer turn), which applies to its own turn only.
 pub(super) fn turn_context(facts: &TurnFacts<'_>) -> String {
     let people = &facts.people;
@@ -81,32 +86,33 @@ pub(super) fn turn_context(facts: &TurnFacts<'_>) -> String {
         None => {}
     }
     let mut lines = vec![heading.join(" ")];
-    if let Some(copy) = facts.copy {
-        lines.push(format!("Copy: {}", copy.display()));
-    }
-    if let Some(specification) = facts.specification {
+    if facts.paths {
+        if let Some(copy) = facts.copy {
+            lines.push(format!("Copy: {}", copy.display()));
+        }
+        if let Some(specification) = facts.specification {
+            lines.push(format!(
+                "Specification (read-only): {}",
+                specification.display()
+            ));
+        }
         lines.push(format!(
-            "Specification (read-only): {}",
-            specification.display()
+            "Repository (read-only): {}",
+            facts.repository.display()
         ));
     }
-    lines.push(format!(
-        "Repository (read-only): {}",
-        facts.repository.display()
-    ));
     lines.push(format!("Scratch: {}", facts.scratch.display()));
     lines.push(format!(
         "Turn context: {}",
         facts.capture.join("turn-context.json").display()
     ));
-    lines.push(
-        if facts.web {
-            "Web: on — search and fetch tools only; commands have no network."
-        } else {
-            "Web: off."
+    match facts.web {
+        Some(true) => {
+            lines.push("Web: on — search and fetch tools only; commands have no network.".into())
         }
-        .into(),
-    );
+        Some(false) => lines.push("Web: off.".into()),
+        None => {}
+    }
     match facts.intent {
         AgentActionIntent::Answer if facts.copy.is_some() => {
             lines.push("/ask: answer only. Leave the copy unchanged; edits are discarded.".into())
@@ -175,6 +181,15 @@ pub(super) fn project_context(label: &str, creation: Option<&CreationFacts<'_>>)
     text
 }
 
+/// The application entry (`peerspec_instructions`) that gives a running context the current
+/// stable instructions once after they changed (SPEC-026 D4, probes 1 and 2).
+pub(super) fn instructions_update() -> String {
+    format!(
+        "Peer Spec's instructions for this discussion are now:\n{}",
+        continuity::DEVELOPER_INSTRUCTIONS
+    )
+}
+
 /// The one-line reference that replaces repository instructions this context already holds
 /// unchanged (SPEC-020 decision 3). `files` are repository-relative.
 pub(super) fn repository_instructions_reference(root: &Path, files: &[String]) -> String {
@@ -229,14 +244,29 @@ pub struct AgentInputEntry {
     pub text: Option<String>,
 }
 
+/// How a turn gave its context the stable instructions (SPEC-026 D4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum AgentInstructionsDelivery {
+    /// As the session's instructions, when the turn started the provider session.
+    Initial,
+    /// In the `peerspec_instructions` entry, because they changed since the context received them
+    /// or the provider compacted it.
+    Updated,
+    /// Not at all: the context holds them unchanged from an earlier turn.
+    Unchanged,
+}
+
 /// What a run's agent received for its turn (SPEC-020 REQ-132.3), read-only. Recorded as is in
 /// [`EFFECTIVE_INPUT_FILE`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct AgentRunInput {
-    /// The stable instructions the turn ran under, kept with the run because a later build may
-    /// word them differently.
-    pub instructions: AgentInputText,
+    /// How the turn gave the stable instructions.
+    pub instructions_delivery: AgentInstructionsDelivery,
+    /// The stable instructions the turn sent, kept with the run because a later build may word
+    /// them differently; `None` when they were [`AgentInstructionsDelivery::Unchanged`].
+    pub instructions: Option<AgentInputText>,
     /// The rendered prompt: the user's template around the message.
     pub prompt: AgentInputText,
     /// The context entries in the order sent.
@@ -247,7 +277,8 @@ pub struct AgentRunInput {
 }
 
 /// Records the effective input of `capture`'s turn next to it before the turn is sent, in every
-/// mode (SPEC-020 REQ-132.3): the stable instructions, `prompt`, every entry of `context` by name,
+/// mode (SPEC-020 REQ-132.3): the stable instructions when the turn sent them, `prompt`, every
+/// entry of `context` by name,
 /// kind and size, with the text of Peer Spec's own entries, and `output_schema` when the turn sends
 /// one. Written once per
 /// run; the file is never replaced.
@@ -265,8 +296,11 @@ pub(super) fn record_effective_input(
         .iter()
         .map(|(name, entry)| recorded_entry(name, entry))
         .collect::<Result<_, _>>()?;
+    let instructions_delivery = capture.instructions_delivery()?;
     let input = AgentRunInput {
-        instructions: String::from(continuity::DEVELOPER_INSTRUCTIONS).into(),
+        instructions_delivery,
+        instructions: (instructions_delivery != AgentInstructionsDelivery::Unchanged)
+            .then(|| String::from(continuity::DEVELOPER_INSTRUCTIONS).into()),
         prompt: String::from(prompt).into(),
         entries,
         output_schema: output_schema
@@ -305,7 +339,7 @@ fn recorded_entry(name: &str, entry: &Value) -> Result<AgentInputEntry, Workbenc
 }
 
 impl Workbench {
-    /// The recorded effective input of `run_id`'s turn: stable instructions, prompt, context
+    /// The recorded effective input of `run_id`'s turn: stable instructions if sent, prompt, context
     /// entries by name and size, and the output schema if one was sent. Untrusted entries leave out their text, which
     /// [`Self::agent_run_input_entry`] returns. `None` when the run sent no turn; an unknown run
     /// is `NotFound`. Reads only.

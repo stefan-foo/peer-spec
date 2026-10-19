@@ -4,10 +4,7 @@
 use super::policy;
 use crate::WorkbenchError;
 use crate::agent::{
-    AgentConfiguration,
-    capture::Capture,
-    continuity::{DEVELOPER_INSTRUCTIONS, refused},
-    policy::ContainmentPolicy,
+    AgentConfiguration, capture::Capture, continuity::refused, policy::ContainmentPolicy,
     unavailable,
 };
 use serde::{Deserialize, Serialize};
@@ -28,8 +25,9 @@ pub(in crate::agent) struct Boundary {
     instruction_sources: Vec<String>,
 }
 /// The requested boundary of a thread under `policy`: its configuration, repository, working
-/// directory (the context's workspace when it has one, SPEC-016 DD-08), stable overrides and
-/// developer instructions. A context resumes only while these are unchanged. The capture, scratch
+/// directory (the context's workspace when it has one, SPEC-016 DD-08) and stable overrides. A
+/// context resumes only while these are unchanged. The developer instructions are not part of it:
+/// a running context receives a changed text on its next turn (SPEC-026 D4). The capture, scratch
 /// and workspace appear in the permission profile under the symbolic paths `/peer-capture`,
 /// `/peer-scratch` and `/peer-workspace`; the workspace's real path is the recorded `cwd`.
 pub(in crate::agent) fn requested(
@@ -68,8 +66,7 @@ pub(in crate::agent) fn requested(
         .remove("debug_diagnostics");
     Ok(
         json!({"version":2,"configuration":configuration,"repository":capture.repository,
-        "cwd":capture.working_directory(),"overrides":stable,
-        "developerInstructions":DEVELOPER_INSTRUCTIONS}),
+        "cwd":capture.working_directory(),"overrides":stable}),
     )
 }
 
@@ -78,26 +75,14 @@ impl Boundary {
         &self.effective
     }
 
-    /// Requires that `requested` keeps the recorded security boundary. A boundary that differs
-    /// only in its developer instructions (a Peer Spec update that rewords them, SPEC-020
-    /// decision 1) is refused with that reason, so the user knows why the context restarts.
+    /// Requires that `requested` keeps the recorded security boundary.
     pub fn verify_requested(&self, requested: &Value) -> Result<(), WorkbenchError> {
-        let mut recorded = security_request(&self.requested)?;
-        let mut requested = security_request(requested)?;
-        if recorded == requested {
+        if security_request(&self.requested)? == security_request(requested)? {
             return Ok(());
         }
-        for value in [&mut recorded, &mut requested] {
-            value
-                .as_object_mut()
-                .ok_or_else(refused)?
-                .remove("developerInstructions");
-        }
-        Err(unavailable(if recorded == requested {
-            "Peer Spec's agent instructions changed. Start a new agent context explicitly; the discussion and its messages stay."
-        } else {
-            "The repository or agent permission settings changed. Start a new agent context explicitly."
-        }))
+        Err(unavailable(
+            "The repository or agent permission settings changed. Start a new agent context explicitly.",
+        ))
     }
 
     pub fn from_response(

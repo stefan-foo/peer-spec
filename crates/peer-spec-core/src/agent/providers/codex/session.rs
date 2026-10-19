@@ -1101,6 +1101,7 @@ impl TurnSession {
             let guard = state
                 .writer()
                 .map_err(|_| unavailable("Workbench storage unavailable."))?;
+            continuity::compacted(&guard.store.connection, run)?;
             if !continuity::owns_discussion(&guard.store.connection, run)? {
                 guard.store.connection.execute("INSERT INTO editing_context_events(specification_id,run_id,kind) VALUES(?1,?2,'Provider compacted context')",rusqlite::params![run.specification_id,run.run_id])?;
             }
@@ -1306,6 +1307,15 @@ mod tests {
         run.capture = AgentCaptureState::Ready {
             digest: capture.digest.clone(),
         };
+        // As a turn does before `turn/start`; the acknowledgement records what it delivered.
+        capture
+            .write_turn_context(
+                &crate::agent::continuity::Continuation::new_context(),
+                false,
+                true,
+                &[],
+            )
+            .unwrap();
         run.status = AgentRunStatus::Running;
         let item = json!({"id": "final", "type": "agentMessage", "phase": "final_answer",
             "text": "Acknowledged late"});

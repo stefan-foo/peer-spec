@@ -1,6 +1,9 @@
 // Instructions sent (SPEC-020 T2/T3, REQ-132): Settings > Prompts (the three templates) and the run
-// line's "Instructions sent" button after one scripted turn (closed, opened, an untrusted entry opened).
+// line's "Instructions sent" button after one scripted turn (closed, opened, an untrusted entry opened);
+// a second turn in the same discussion shows its instructions as unchanged (SPEC-026 D4, SCN-419).
 // Each state is captured at the default window size and at 900 px.
+
+import { randomUUID } from "node:crypto";
 
 import { StepFailure } from "../window.mjs";
 import { ask, installFakeProvider, invoke } from "./fake-provider.mjs";
@@ -15,7 +18,7 @@ import {
 
 export const name = "agent-instructions";
 export const description =
-  "Settings > Prompts names the three templates; a scripted turn's run line has an Instructions sent button that opens its parts (an untrusted entry opened); screenshots at the default size and at 900 px";
+  "Settings > Prompts names the three templates; a scripted turn's run line has an Instructions sent button that opens its parts (an untrusted entry opened); the next turn's instructions read as unchanged; screenshots at the default size and at 900 px";
 
 const QUESTION = "Question about instructions";
 const VIEW = ".settings-view";
@@ -164,6 +167,33 @@ async function checkInstructionsSent(window, specificationId) {
 
   await window.press("Escape");
   await window.waitUntil("the sheet to close", () => window.evaluate(`document.querySelector(${JSON.stringify(DIALOG)}) === null`));
+
+  // The second answer's turn sent no instructions: one line says so, and no Instructions part.
+  await window.evaluateInFrame(TRANSCRIPT_FRAME, `[...document.querySelectorAll(${JSON.stringify(CONTROL)})].at(-1).click()`);
+  await window.waitForSelector(`${DIALOG} [role=region][aria-label="Instructions sent"]`);
+  const unchanged = await window.evaluate(`document.querySelector(${JSON.stringify(`${SHEET_PARTS} > .agent-input-unchanged`)})?.textContent ?? null`);
+  const laterParts = await window.evaluate(`[...document.querySelectorAll(${JSON.stringify(`${SHEET_PARTS} > details > summary`)})].map((entry) => entry.textContent.trim())`);
+  console.log(`    later parts: ${JSON.stringify(laterParts)}; ${JSON.stringify(unchanged)}`);
+  if (unchanged !== "InstructionsUnchanged since an earlier turn" || !laterParts[0]?.startsWith("Prompt")) {
+    throw new StepFailure(`The second turn's sheet reads ${JSON.stringify(unchanged)} and ${JSON.stringify(laterParts)}.`);
+  }
+  await atBothSizes(window, async (suffix) => {
+    await window.screenshot(`11-run-input-unchanged${suffix}`);
+    await checkControls(window, DIALOG, `Sheet of a later turn${suffix}`);
+  });
+  await window.press("Escape");
+  await window.waitUntil("the sheet to close", () => window.evaluate(`document.querySelector(${JSON.stringify(DIALOG)}) === null`));
+}
+
+/** Asks the discussion's own agent `body` again, in the same discussion. */
+async function askAgain(window, conversationId, body) {
+  let draft = await invoke(window, "start_reply_draft", { conversation_id: conversationId, draft_id: randomUUID() });
+  draft = await invoke(window, "save_draft", { draft_id: draft.id, expected_revision: draft.revision, title: draft.title, body });
+  const id = randomUUID();
+  return invoke(window, "submit_and_act", { request: { draft_id: draft.id, draft_revision: draft.revision,
+    submission_id: id, content_digest: id, to: { kind: "own_agent" }, answer_only: true,
+    choice: { model: { provider: "codex", model_id: "fixture" }, reasoning_effort: "high", integrations: null },
+    refinement_id: null } });
 }
 
 export async function run(app) {
@@ -174,10 +204,13 @@ export async function run(app) {
   if (specification === undefined) throw new StepFailure("No fixture specification");
   await installFakeProvider(app, "Answer for the instructions");
   const turn = await ask(window, specification.id, QUESTION);
-  await window.waitUntil("the answer to arrive", async () => {
+  const answers = async () => {
     const page = await invoke(window, "message_page", { conversation_id: turn.conversation_id, after: 0 });
-    return page.messages.some((message) => message.body === "Answer for the instructions" && message.author !== "LocalHuman");
-  }, { timeout: 60_000 });
+    return page.messages.filter((message) => message.body === "Answer for the instructions" && message.author !== "LocalHuman").length;
+  };
+  await window.waitUntil("the answer to arrive", async () => (await answers()) === 1, { timeout: 60_000 });
+  await askAgain(window, turn.conversation_id, "A second question");
+  await window.waitUntil("the second answer to arrive", async () => (await answers()) === 2, { timeout: 60_000 });
 
   await checkSettingsPrompts(window);
   await checkInstructionsSent(window, specification.id);

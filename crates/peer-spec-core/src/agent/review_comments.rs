@@ -157,6 +157,15 @@ impl Lookup {
             directory.join(&self.index_path).display()
         )
     }
+
+    /// The turn's snapshot path alone, for a context that already received [`Self::instructions`]
+    /// (SPEC-026 D7): the snapshot is per run, the note is not.
+    pub(super) fn reference(&self, directory: &Path) -> String {
+        format!(
+            "Review comments of this specification, snapshot for this turn: {}. Use it as described earlier in this context.",
+            directory.join(&self.index_path).display()
+        )
+    }
 }
 
 /// Caller holds the admission transaction. The snapshot includes complete threads or an explicit limit.

@@ -1521,3 +1521,93 @@ fn scn_430_a_claude_turn_after_a_codex_context_opens_a_new_context() {
         None
     );
 }
+
+/// SPEC-026 D4, D7, SCN-419, SCN-420 with Claude Code: a rewording reaches the resumed session
+/// once, as a marked application section of the next user message, and the run records it as
+/// updated; a later turn carries neither the instructions nor the constant paths. After Claude
+/// Code reports a compaction the next turn states them again.
+#[test]
+fn scn_419_changed_instructions_reach_a_claude_session_once_and_compaction_resends_them() {
+    use crate::agent::instructions::AgentInstructionsDelivery;
+    let claude = Claude::new(json!({}));
+    let delivery = |run: &AgentRun| {
+        claude
+            .app
+            .agent_run_input(&run.run_id)
+            .unwrap()
+            .unwrap()
+            .instructions_delivery
+    };
+    let update = "<peerspec_instructions kind=\"application\">\nPeer Spec's instructions for this discussion are now:\n";
+    let first = claude.finished(AgentActionIntent::Answer);
+    assert_eq!(first.status, AgentRunStatus::Completed, "{:?}", first.error);
+    let text = last_user_text(&claude);
+    assert!(text.contains("Repository (read-only):"), "{text}");
+    assert!(!text.contains(update), "{text}");
+    assert_eq!(delivery(&first), AgentInstructionsDelivery::Initial);
+
+    // A Peer Spec update reworded the instructions the session received.
+    claude
+        .app
+        .writer()
+        .unwrap()
+        .store
+        .connection
+        .execute(
+            "UPDATE agent_continuity SET delivered=json_set(delivered,'$.instructions_digest','sha256:earlier')",
+            [],
+        )
+        .unwrap();
+    let reworded = claude.finished(AgentActionIntent::Answer);
+    assert_eq!(
+        reworded.status,
+        AgentRunStatus::Completed,
+        "{:?}",
+        reworded.error
+    );
+    let text = last_user_text(&claude);
+    assert!(text.contains(update), "{text}");
+    assert!(!text.contains("Repository (read-only):"), "{text}");
+    assert_eq!(delivery(&reworded), AgentInstructionsDelivery::Updated);
+
+    let unchanged = claude.finished(AgentActionIntent::Answer);
+    assert_eq!(
+        unchanged.status,
+        AgentRunStatus::Completed,
+        "{:?}",
+        unchanged.error
+    );
+    let text = last_user_text(&claude);
+    assert!(!text.contains(update), "{text}");
+    assert_eq!(delivery(&unchanged), AgentInstructionsDelivery::Unchanged);
+    assert_eq!(
+        claude
+            .app
+            .agent_run_input(&unchanged.run_id)
+            .unwrap()
+            .unwrap()
+            .instructions,
+        None
+    );
+
+    let script =
+        |compact: bool| json!({"compact": compact, "log": claude.log, "requests": claude.requests});
+    let executable = claude
+        .folder
+        .join(format!("claude{}", std::env::consts::EXE_SUFFIX));
+    fake_provider::write_script(&executable, &script(true));
+    let compacting = claude.finished(AgentActionIntent::Answer);
+    assert_eq!(
+        compacting.status,
+        AgentRunStatus::Completed,
+        "{:?}",
+        compacting.error
+    );
+    fake_provider::write_script(&executable, &script(false));
+    let after = claude.finished(AgentActionIntent::Answer);
+    assert_eq!(after.status, AgentRunStatus::Completed, "{:?}", after.error);
+    let text = last_user_text(&claude);
+    assert!(text.contains(update), "{text}");
+    assert!(text.contains("Repository (read-only):"), "{text}");
+    assert_eq!(delivery(&after), AgentInstructionsDelivery::Updated);
+}

@@ -42,6 +42,9 @@ pub(super) enum Line {
     WorkSteps(Vec<StepUpdate>),
     /// A `rate_limit_event` the account's limits record (SPEC-012 D6).
     RateLimit(LimitBucket),
+    /// Claude Code compacted the session (`compact_boundary`): what Peer Spec gave it earlier
+    /// may no longer be in it (SPEC-026 D7).
+    Compacted,
     /// The model ended its turn: the final answer is written and no more messages are taken.
     Answering,
     /// A user message streamed into the turn, identified by the `uuid` it was sent with.
@@ -158,6 +161,7 @@ impl Stream {
             Some("system") if value["subtype"] == "init" => {
                 verify_init(value, expected).map(Line::Init)
             }
+            Some("system") if value["subtype"] == "compact_boundary" => Ok(Line::Compacted),
             Some("stream_event")
                 if value["parent_tool_use_id"].is_null()
                     && value["event"]["type"] == "message_delta"
