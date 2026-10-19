@@ -172,6 +172,14 @@ impl Drop for Lease<'_> {
     }
 }
 
+/// A registry dropped without [`ClaudeProcesses::close`] (a state that was never closed) still
+/// stops its reaper and ends its idle processes.
+impl Drop for ClaudeProcesses {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
 impl ClaudeProcesses {
     /// The identity of the Claude Code program at `path` (memoized by file identity).
     pub(in crate::agent) fn program(&self, path: &Path) -> Result<ProgramIdentity, WorkbenchError> {
@@ -274,8 +282,9 @@ impl ClaudeProcesses {
         }
     }
 
-    /// Ends the context's process now (its context is reset or closed), or when its turn returns
-    /// it. Waits for the teardown, so the context's folders can be removed afterwards.
+    /// Ends the context's process (its context is reset or closed): an idle one now, waiting for
+    /// the teardown so the context's folders can be removed afterwards; a busy one when its turn
+    /// returns it, without waiting.
     pub(crate) fn stop(&self, context_id: &str) {
         let live = {
             let mut registry = recover_lock(&self.shared.registry);
@@ -296,11 +305,12 @@ impl ClaudeProcesses {
         }
     }
 
-    /// Ends every process (workbench close): refuses later turns, joins the reaper and ends the
-    /// idle processes in parallel, so the whole close takes one teardown bound. A process still
-    /// busy ends when its turn returns it. Idempotent.
+    /// Ends every process (workbench close): refuses later turns, ends the idle and retired
+    /// processes in parallel while the reaper finishes what it is ending, then joins it, so the
+    /// whole close takes one teardown bound. A process still busy ends when its turn returns it.
+    /// Idempotent.
     pub(crate) fn close(&self) {
-        let idle: Vec<LiveProcess> = {
+        let ending: Vec<LiveProcess> = {
             let mut registry = recover_lock(&self.shared.registry);
             registry.closed = true;
             self.shared.changed.notify_all();
@@ -310,13 +320,18 @@ impl ClaudeProcesses {
                 .filter(|(_, slot)| matches!(slot, Slot::Idle { .. }))
                 .map(|(id, _)| id.clone())
                 .collect();
-            ids.into_iter()
+            let mut ending: Vec<LiveProcess> = ids
+                .into_iter()
                 .filter_map(|id| match registry.slots.remove(&id) {
                     Some(Slot::Idle { live, .. }) => Some(live),
                     _ => None,
                 })
-                .collect()
+                .collect();
+            // Closed under this lock, so the reaper takes nothing more.
+            ending.append(&mut registry.retired);
+            ending
         };
+        end_all(ending);
         if let Some(reaper) = recover_lock(&self.reaper).take()
             && reaper.join().is_err()
         {
@@ -325,8 +340,6 @@ impl ClaudeProcesses {
                 "the Claude Code process reaper stopped unexpectedly.",
             );
         }
-        let retired = std::mem::take(&mut recover_lock(&self.shared.registry).retired);
-        end_all(idle.into_iter().chain(retired).collect());
     }
 
     /// Starts the reaper thread unless it runs. Called with the registry locked, so it starts at
