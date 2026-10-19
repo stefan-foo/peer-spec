@@ -78,7 +78,9 @@ pub(in crate::agent) fn turn(
             edit_folder(folder, &reply, default)?;
         }
         return FinalOutput::parse(
-            answer(&reply).as_deref().unwrap_or("Creation ready for review."),
+            answer(&reply)
+                .as_deref()
+                .unwrap_or("Creation ready for review."),
             false,
         );
     }
