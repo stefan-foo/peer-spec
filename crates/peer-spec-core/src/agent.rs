@@ -240,7 +240,13 @@ pub(crate) struct AgentRuntime {
     latest_discovery: launch_discovery::LatestDiscovery,
     /// The provider sign-in or sign-out in progress (SPEC-021 REQ-135.2).
     sign_in: sign_in::ActiveSignIn,
+    /// The last rendered answer preview of each active run by run id, as (preview text, HTML), so
+    /// the several reads of one persisted snapshot render it once (D13). Bounded by
+    /// [`PREVIEW_CACHE_LIMIT`]; a run's entry goes when it is read settled.
+    previews: Mutex<HashMap<String, (String, String)>>,
 }
+/// At most this many runs keep a rendered preview; more active runs than that start over.
+const PREVIEW_CACHE_LIMIT: usize = 16;
 /// One worker exclusively owns its provider transport; commands are bounded and run-bound.
 struct ActiveRun {
     conversation_id: String,
@@ -1469,12 +1475,26 @@ impl Workbench {
     /// Fills `provisional_html` of an active run that streams an answer: the preview text without
     /// a reply trailer, rendered as the posted message is (D13). A settled run, whose answer the
     /// transcript shows as a message, and a run without text keep `None`.
+    /// The HTML is rendered again only when the preview text changed since the run's last read.
     fn with_preview(&self, mut run: AgentRun) -> Result<AgentRun, WorkbenchError> {
         let text = output::preview::without_trailer(&run.provisional_text);
-        if run.status.is_active() && !text.trim().is_empty() {
-            run.provisional_html =
-                Some(self.render_message_preview(run.specification_id.as_deref(), text)?);
+        if !run.status.is_active() || text.trim().is_empty() {
+            recover_lock(&self.agents.previews).remove(&run.run_id);
+            return Ok(run);
         }
+        if let Some((rendered, html)) = recover_lock(&self.agents.previews).get(&run.run_id)
+            && rendered == text
+        {
+            run.provisional_html = Some(html.clone());
+            return Ok(run);
+        }
+        let html = self.render_message_preview(run.specification_id.as_deref(), text)?;
+        let mut previews = recover_lock(&self.agents.previews);
+        if previews.len() >= PREVIEW_CACHE_LIMIT && !previews.contains_key(&run.run_id) {
+            previews.clear();
+        }
+        previews.insert(run.run_id.clone(), (text.to_owned(), html.clone()));
+        run.provisional_html = Some(html);
         Ok(run)
     }
 
