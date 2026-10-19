@@ -7,8 +7,8 @@ Each specification keeps `requirements.md`, `design.md`, `tasks.md`, and where n
 
 The primary application is the Tauri desktop app (`desktop/`, SPEC-008). The Swift macOS app and
 `crates/peer-spec-ffi` are frozen and not updated for core changes. IDs are never reused or renumbered (SPEC-003 to
-SPEC-006 were merged or renumbered into SPEC-002 and SPEC-007 to SPEC-010 on 2026-10-05). Next free IDs: REQ-153,
-SCN-428.
+SPEC-006 were merged or renumbered into SPEC-002 and SPEC-007 to SPEC-010 on 2026-10-05). Next free IDs: REQ-157,
+SCN-433.
 
 ## Decide next
 
@@ -16,15 +16,14 @@ What is waiting on you, in a suggested order. Each line names the decision, not 
 
 | # | Item | What it needs from you |
 |---|---|---|
-| 1 | [SPEC-026](SPEC-026-agent-harness-revision/requirements.md) Agent harness revision | Decisions settled (D1–D11). Next: design and tasks, then authorize; runs the real-provider probes first. |
-| 2 | [SPEC-022](SPEC-022-extensions/requirements.md) Extensions | Decisions settled (D1–D8). Next: design and tasks, then authorize. |
-| 3 | [SPEC-017](SPEC-017-code-review/proposal.md) GitLab review | First extension. Answer its section 9 decisions after SPEC-022; then requirements. |
-| 4 | [SPEC-020](SPEC-020-agent-conversation-model/requirements.md) T6 | Approve or reject Q1 (merge at apply time, conflict card, retire Agent mode). |
-| 6 | [SPEC-024](SPEC-024-design-canvas/proposal.md) Design canvas | D1–D4 settled; answer Q5 (order of work), then requirements. |
-| 7 | [SPEC-023](SPEC-023-agent-provider-plugins/requirements.md) ACP providers | Decisions settled (D1–D9). Next: design and tasks; after SPEC-022. |
-| 8 | [SPEC-019](SPEC-019-guest-change-cards/requirements.md) Guest change cards | Re-specify on SPEC-020's card format, or drop. |
-| 9 | [SPEC-013](SPEC-013-desktop-updater/requirements.md) Updater | Hosting decision (also gates the SPEC-022 catalog). |
-| 10 | [SPEC-011](SPEC-011-macos-interface-alignment/requirements.md) macOS alignment | Re-scope for Tauri or drop. |
+| 1 | [SPEC-022](SPEC-022-extensions/requirements.md) Extensions | Decisions settled (D1–D8). Next: design and tasks, then authorize. |
+| 2 | [SPEC-017](SPEC-017-code-review/proposal.md) GitLab review | First extension. Answer its section 9 decisions after SPEC-022; then requirements. |
+| 3 | [SPEC-020](SPEC-020-agent-conversation-model/requirements.md) T6 | Approve or reject Q1 (merge at apply time, conflict card, retire Agent mode). |
+| 5 | [SPEC-024](SPEC-024-design-canvas/proposal.md) Design canvas | D1–D4 settled; answer Q5 (order of work), then requirements. |
+| 6 | [SPEC-023](SPEC-023-agent-provider-plugins/requirements.md) ACP providers | Decisions settled (D1–D9). Next: design and tasks; after SPEC-022. |
+| 7 | [SPEC-019](SPEC-019-guest-change-cards/requirements.md) Guest change cards | Re-specify on SPEC-020's card format, or drop. |
+| 8 | [SPEC-013](SPEC-013-desktop-updater/requirements.md) Updater | Hosting decision (also gates the SPEC-022 catalog). |
+| 9 | [SPEC-011](SPEC-011-macos-interface-alignment/requirements.md) macOS alignment | Re-scope for Tauri or drop. |
 
 ## Open questions
 
@@ -69,7 +68,6 @@ full text; answering here is enough, the answers are then recorded there.
 | [SPEC-023](SPEC-023-agent-provider-plugins/requirements.md) | Agent providers as plugins | Any ACP agent (OpenCode, Goose, Gemini CLI, local models through them) as a provider; "Less protected" where no OS sandbox exists; registry install from the start. | Draft; decisions settled 2026-10-18. |
 | [SPEC-017](SPEC-017-code-review/proposal.md) | Code review via plugins | Pull and merge request review through code-host plugins, GitLab first. | Proposal; first SPEC-022 extension. |
 | [SPEC-024](SPEC-024-design-canvas/proposal.md) | Design canvas | HTML designs in the reader: point, move, retype, draw and tweak, then review rendered before and after. Interactive proposal: [design/proposal.html](SPEC-024-design-canvas/design/proposal.html). | Proposal; D1–D4 settled 2026-10-18 (named device sizes, Claude Design-like network rules). |
-| [SPEC-026](SPEC-026-agent-harness-revision/requirements.md) | Agent harness revision | Plain Markdown answers (no forced JSON), a `new-specification` folder instead of pasted files, instruction updates reach running Codex and Claude Code conversations, agents may ask, web on by default with logged URLs, only changed input per turn, other agents' answers delivered, Windows commands off by default, one Claude Code process per conversation. Evidence: real sessions, Claude Code docs, eight open-source apps, two reviews. | Draft; decisions settled 2026-10-18. |
 | [SPEC-019](SPEC-019-guest-change-cards/requirements.md) | Guest change cards | Guests see the host's change cards read-only. | Draft; predates SPEC-020's card format. |
 | [SPEC-013](SPEC-013-desktop-updater/requirements.md) | Desktop updater | Signed in-app updates from a pinned release origin, with postpone and disable. | Draft; waits on hosting. |
 | [SPEC-011](SPEC-011-macos-interface-alignment/requirements.md) | macOS interface alignment | Toolbar, menu bar, Settings navigation, VoiceOver for the Swift app. | Draft; targets the frozen Swift app. |
@@ -85,6 +83,7 @@ full text; answering here is enough, the answers are then recorded there.
 | [SPEC-016](SPEC-016-agent-workspace/requirements.md) | Agent workspace | Private agent copy, byte-derived proposals, Revert, Claude Code commands, Steer now. | 2026-10-14. |
 | [SPEC-018](SPEC-018-people-and-agents/requirements.md) | People and agents | Join requests, presence, private discussions, cooking/typing, requests to another person's agent, change cards, `#` references. | 2026-10-15. Prototype: [desktop/design/people-and-agents](../desktop/design/people-and-agents/index.html). |
 | [SPEC-021](SPEC-021-provider-settings/requirements.md) | Provider settings | Settings split into Providers, Models and Agent (with Prompts); sign-in state and method per provider with Codex sign-in in the app; models grouped by provider; a model menu that keeps its size; Claude Code models discovered from the program; protection per provider. | 2026-10-19 on Windows. Not run: macOS, a real Codex browser sign-in end to end. |
+| [SPEC-026](SPEC-026-agent-harness-revision/requirements.md) | Agent harness revision | Plain Markdown answers with a short trailer for titles and up to three suggested replies, a `new-specification` folder, instruction updates reaching running conversations, Claude Code questions, web switches with logged searches, only changed input per turn, other agents' answers delivered, Windows commands off by default, one Claude Code process per conversation, plain reasoning, answers rendered as Markdown while they stream, model and provider switch warnings. | 2026-10-19 on Windows. Not run: macOS; the Claude question hook only against fake-claude. |
 
 ## Frozen
 

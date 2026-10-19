@@ -1,6 +1,6 @@
 # SPEC-026 — Agent harness revision
 
-Status: **Authorized (2026-10-19), in progress.** Decisions D1–D11 settled with the user on 2026-10-18. D12–D17 added
+Status: **Implemented (2026-10-19, Windows).** Decisions D1–D11 settled with the user on 2026-10-18. D12–D17 added
 on 2026-10-19 from the user's implementation request (reasoning and streamed-answer display, model and provider
 switch warnings, suggested replies, discussion titles); the user asked not to be asked, so they were decided during
 design and are marked as such. Design: [design.md](design.md). Tasks: [tasks.md](tasks.md). Evidence: [evidence/research.md](evidence/research.md) (real Claude Code sessions, Claude Code
