@@ -117,6 +117,22 @@ pub async fn dismiss_run_failure(
     .await
 }
 
+/// Starts a new agent session for a discussion whose agent context cannot continue (a failed run
+/// with `context_refused`): its next turn opens a new context that reads the whole discussion
+/// again. Messages, runs and proposals stay. Refused with `Conflict` while the discussion's own
+/// turn is active.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn reset_agent_context(
+    launched: State<'_, LaunchedWorkbench>,
+    conversation_id: String,
+) -> Result<(), WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.reset_agent_context(&conversation_id)
+    })
+    .await
+}
+
 /// The action a run was admitted for: its intent and the exact posted comment version.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn agent_action(

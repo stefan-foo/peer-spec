@@ -950,7 +950,7 @@
   // turn's article, which has no message id yet): "Failed" and the error as its last row, with the actions the
   // host offers as `span.discussion-work-action` marked `action-<name>`. Content carries no buttons, so the
   // renderer makes them; a click posts runFailureAction for the run the element names, and the host acts on it.
-  const failureActionNames = ["retry", "openSettings", "dismiss"];
+  const failureActionNames = ["retry", "newSession", "openSettings", "dismiss"];
   const shownFailedWork = new Set();
 
   function ownFailedWork(message, work) {
@@ -972,6 +972,7 @@
       button.type = "button";
       button.className = "discussion-work-action";
       button.textContent = span.textContent;
+      if (span.title) button.title = span.title;
       button.peerSpecRunFailure = { runID, action };
       span.replaceWith(button);
     });

@@ -686,7 +686,8 @@ fn only_a_security_change_refuses_the_context() {
     let recorded = Boundary::from_response(earlier, &response, &configuration(), &capture).unwrap();
     let error = recorded.verify_requested(&requested).unwrap_err();
     assert!(
-        error.to_string().contains("permission settings changed"),
+        matches!(&error, WorkbenchError::ContextRefused(message)
+            if message.contains("permission settings changed")),
         "{error}"
     );
 }
