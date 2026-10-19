@@ -223,8 +223,9 @@ impl Workbench {
     /// transaction checks that the answer is still the discussion's latest message, written by
     /// the local person's own agent, and offers that reply, then posts its text as the person's
     /// message to their own agent and acts on it as [`Self::submit_and_act`] would (the same
-    /// queueing rules, an answer only where the discussion offers no edits; the saved provider
-    /// choice). Idempotent by `(message_id, index)`: sending the same reply again returns the
+    /// queueing rules, an answer only where the discussion offers no edits) with the choice the
+    /// discussion's composer would send: its saved model and reasoning level, else the Settings
+    /// defaults. Idempotent by `(message_id, index)`: sending the same reply again returns the
     /// stored receipt.
     ///
     /// Errors: `Conflict` when the reply is no longer offered (someone wrote since, or the index
@@ -242,14 +243,17 @@ impl Workbench {
             return Ok(receipt);
         }
         let _in_flight = self.agents.begin_submission(&submission_id);
-        let owner = {
+        let (owner, choice) = {
             let reads = self.core.reads()?;
-            crate::conversations::required_conversation(&reads, conversation_id)?.owner()?
+            (
+                crate::conversations::required_conversation(&reads, conversation_id)?.owner()?,
+                super::requests::discussion_choice(&reads, conversation_id)?,
+            )
         };
         let turn = TurnPreparation::prepare(
             &self.core,
             capture::AdmissionContext::prepare_for_owner(&self.core, &owner),
-            None,
+            choice,
         );
         let state = self.writer()?;
         persistence::recover_published(&state)?;

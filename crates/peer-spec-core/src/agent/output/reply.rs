@@ -30,8 +30,8 @@ pub(crate) struct Reply {
 /// Why a final message cannot be an answer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ReplyError {
-    /// No text remains once the trailer is removed. The turn fails without publishing; what
-    /// the agent wrote stays in its folders until the next turn's preparation.
+    /// No text remains once the trailer is removed. The turn fails without an answer; the files
+    /// the agent changed are still offered as a change for review (REQ-149.3).
     Empty,
 }
 
@@ -39,7 +39,7 @@ impl From<ReplyError> for crate::WorkbenchError {
     fn from(error: ReplyError) -> Self {
         match error {
             ReplyError::Empty => crate::agent::unavailable(
-                "The agent's reply had no text. No answer or change was published.",
+                "The agent's reply had no text, so no answer was posted. Files it changed are offered as a change for review.",
             ),
         }
     }

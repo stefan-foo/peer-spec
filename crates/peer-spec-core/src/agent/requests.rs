@@ -236,7 +236,7 @@ fn intent(action: AddressedAction) -> AgentActionIntent {
 }
 
 /// The owner's model choice for `conversation_id` (its composer's), or `None` for Settings.
-fn discussion_choice(
+pub(super) fn discussion_choice(
     connection: &Connection,
     conversation_id: &str,
 ) -> Result<Option<AgentChoice>, WorkbenchError> {

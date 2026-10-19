@@ -157,3 +157,12 @@ existing platform sandbox.
 | SCN-431 | An answer ends with a trailer offering "Yes, make this change"; the button appears under the answer, the trailer text does not; a click sends "Yes, make this change" to the agent. |
 | SCN-432 | A new discussion titled from its first message ("can you check the retry rules? they seem…") is retitled "Retry rules review" after the first reply; after the person renames it, a later reply's title is ignored. |
 
+
+## Implementation notes (2026-10-19)
+
+- A reply with no text (REQ-149.3) still turns the files the agent changed into a change card (a creation card in a
+  project discussion) with the reason "The agent changed files but its reply had no text."; no answer is posted, the
+  run fails with the empty-reply error and the next turn starts from those changes. Such a change is never applied
+  automatically.
+- A suggested reply (D15) is sent with the discussion composer's current choice (its saved model and reasoning level,
+  else the Settings defaults), as the composer's Send would.
