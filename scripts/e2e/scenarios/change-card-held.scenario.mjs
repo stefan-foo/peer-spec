@@ -27,7 +27,7 @@ export async function run(app) {
   await pinDiscussionsPanel(window);
   const specification = await fixtureSpecification(window);
   await enableAutoAccept(window, specification.id);
-  await installFakeProvider(app, JSON.stringify({ answer: "Removed the design.", proposal: { rationale: "The design is obsolete." } }), {
+  await installFakeProvider(app, "The design is obsolete.\n\nRemoved the design.", {
     workspaceSteps: [{ delete: "design.md" }],
   });
 

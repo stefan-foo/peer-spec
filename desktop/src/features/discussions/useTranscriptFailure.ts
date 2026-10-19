@@ -14,14 +14,14 @@ import type { TranscriptMarkers } from "./transcriptMarkup";
  * The failed state of the discussion's own agent turn in its transcript (`working` of
  * `useTranscriptWork`): which actions its work line offers, and what each does. A failure the person
  * dismissed (the snapshot's `latest_run_failure_dismissed` for that run) leaves the transcript.
- * Retry and Dismiss are the discussion composer's own commands (`retryFailedRun`,
- * `dismissRunFailure`), which guard against a second request in flight and report their failures
+ * Retry, Start new session and Dismiss are the discussion composer's own commands (`retryFailedRun`,
+ * `startNewSession`, `dismissRunFailure`), which guard against a second request in flight and report their failures
  * above the composer; Retry is left to a queued request's receipt, which offers its own.
  */
 export function useTranscriptFailure(
   specificationId: string | null,
   conversationId: string | null,
-  working: { runId: string; status: AgentRunStatus; work: WorkLineModel } | null,
+  working: { runId: string; status: AgentRunStatus; contextRefused: boolean; work: WorkLineModel } | null,
   snapshot: ConversationSnapshot | null,
   onFailure: (message: string) => void,
 ): { working: TranscriptMarkers["working"]; act: (runId: string, action: RunFailureAction) => void } {
@@ -36,7 +36,8 @@ export function useTranscriptFailure(
     if (working === null || working.work.failure === null) return working;
     if (dismissed) return null;
     const actions: RunFailureAction[] = [];
-    if (!queued) actions.push("retry");
+    if (working.contextRefused) actions.push("newSession");
+    else if (!queued) actions.push("retry");
     actions.push("openSettings");
     if (isDismissibleFailure(working.status)) actions.push("dismiss");
     return { runId: working.runId, work: working.work, actions };
@@ -52,7 +53,9 @@ export function useTranscriptFailure(
       replyDraft(conversationId).then(
         (draft) => {
           const session = registry.session(draft);
-          void (action === "retry" ? session.retryFailedRun(runId) : session.dismissRunFailure(runId));
+          if (action === "retry") void session.retryFailedRun(runId);
+          else if (action === "newSession") void session.startNewSession(runId, conversationId);
+          else void session.dismissRunFailure(runId);
         },
         (error: unknown) => {
           onFailure(`The discussion’s composer could not be opened: ${describeFailure(error)}`);

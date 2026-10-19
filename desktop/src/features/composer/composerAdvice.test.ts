@@ -36,6 +36,8 @@ const readyState: ComposerState = {
   offers_visibility_choice: false,
   audience: "Solo",
   turn_run_id: null,
+  unsandboxed_commands: false,
+  context_change: null,
   to_notice: null,
   to_unavailable: null,
   agents: [],
@@ -98,6 +100,7 @@ const comment: Message = {
   addressed: null,
   agent_request: null,
   replies_to: null,
+  suggested_replies: [],
   recorded_at: "2026-10-06T10:00:00Z",
 };
 

@@ -329,6 +329,7 @@ fn an_agent_message_names_whose_agent_wrote_it() {
             "My agent answers",
             "codex:gpt-test",
             &crate::conversations::newest_message_id(&transaction, &fixture.conversation_id),
+            &[],
         )
         .unwrap();
         transaction.commit().unwrap();
@@ -539,6 +540,7 @@ fn an_agent_answer_records_the_message_it_replies_to() {
             "My agent answers",
             "codex:gpt-test",
             &question,
+            &[],
         )
         .unwrap();
         transaction.commit().unwrap();

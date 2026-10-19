@@ -73,6 +73,7 @@ pub(in crate::agent) fn maintain(
                 .writer()
                 .map_err(|_| unavailable("Workbench storage unavailable."))?;
             continuity::clear_pending(&guard.store.connection, run)?;
+            continuity::compacted(&guard.store.connection, run)?;
             guard.store.connection.execute("INSERT INTO editing_context_events(specification_id,run_id,kind) VALUES(?1,?2,'Compacted')",params![run.specification_id,run.run_id])?;
             drop(guard);
             run.provisional_text.clear();

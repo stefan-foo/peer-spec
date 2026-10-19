@@ -3,11 +3,29 @@
 
 import { StepFailure } from "../window.mjs";
 import { invoke } from "./fake-provider.mjs";
-import { PANEL, PANEL_THREAD, recipient, sendButton, showPanelList } from "./fixture-project.mjs";
+import { PANEL, PANEL_THREAD, pinDiscussionsPanel, recipient, sendButton, showDiscussionsPanel, showPanelList } from "./fixture-project.mjs";
 
 /** The open thread's transcript frame, and its composer field. */
 export const TRANSCRIPT = `${PANEL_THREAD} iframe.content-surface-frame`;
 export const FIELD = `${PANEL_THREAD} .composer textarea`;
+
+/** The fixture project's only specification, as the catalog lists it. */
+export async function fixtureSpecification(window) {
+  const catalog = await invoke(window, "catalog_view", { sort: { projects: "LastUpdate", specifications: "LastUpdate", manual_project_order: [] }, query: "", visibility: "Complete" });
+  const specification = catalog.projects[0]?.specifications[0];
+  if (specification === undefined) throw new StepFailure("No fixture specification");
+  return specification;
+}
+
+/** Shows the Discussions panel pinned and opens the thread of the discussion whose row holds `text`. */
+export async function openDiscussionRow(window, text) {
+  await showDiscussionsPanel(window);
+  await pinDiscussionsPanel(window);
+  const rows = `document.querySelectorAll('${PANEL} [role=option]')`;
+  const row = `[...${rows}].find((row) => row.textContent.includes(${JSON.stringify(text)}))`;
+  await window.waitUntil(`the discussion row ${JSON.stringify(text)}`, async () => window.evaluate(`!!${row}`), { timeout: 60_000 });
+  await window.evaluate(`${row}.click()`);
+}
 
 /** Starts a specification-wide discussion from the panel's start field and waits until its composer has the focus. */
 export async function startDiscussion(window) {

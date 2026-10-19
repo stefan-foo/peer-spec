@@ -18,7 +18,13 @@ export async function endGuest(guestApp, failures) {
     failures.push(error);
   }
   if (failures.length === 0 && unexpected.length === 0) {
-    guestApp.removeRunDirectory();
+    try {
+      guestApp.removeRunDirectory();
+    } catch (error) {
+      // A process of the exited app can still hold a file for a moment (as in run.mjs); the
+      // leftover directory is disposable and does not fail the scenario.
+      console.log(`    could not remove the guest run directory ${guestApp.runDirectory}: ${error.message}`);
+    }
     return;
   }
   if (unexpected.length > 0) failures.push(new StepFailure(`Guest console errors:\n  ${unexpected.join("\n  ")}`));
@@ -83,14 +89,14 @@ export async function inviteLink(window, previous = null) {
 export async function choose(window, scope, label, value) {
   // Who a message goes to is the composer's To chip (chat or own_agent), not a native select.
   if (label === "Send to") return setRecipient(window, scope, value);
-  const done = await window.evaluate(`(() => {
+  // A composer offers some pop-ups (Chat visibility) only once the core's state reached the window.
+  await window.waitUntil(`the pop-up named ${JSON.stringify(label)} in ${scope}`, () =>
+    window.evaluate(`document.querySelector(${JSON.stringify(`${scope} select[aria-label=${JSON.stringify(label)}]`)}) !== null`));
+  await window.evaluate(`(() => {
     const select = document.querySelector(${JSON.stringify(`${scope} select[aria-label=${JSON.stringify(label)}]`)});
-    if (select === null) return false;
     select.value = ${JSON.stringify(value)};
     select.dispatchEvent(new Event("change", { bubbles: true }));
-    return true;
   })()`);
-  if (!done) throw new StepFailure(`No pop-up named ${JSON.stringify(label)} in ${scope}.`);
 }
 
 /** The title bar's sharing group as the user sees it: the avatars (tooltips) and the button labels. */
@@ -146,6 +152,9 @@ export async function requestJoin(guest, link) {
   await guest.waitForName("Join a shared specification", { role: "dialog" });
   await guest.click("#join-link-field");
   await guest.type(link);
+  // Join stays disabled until the dialog has read the saved display name; a click before is lost.
+  await guest.waitUntil("Join to be enabled", () =>
+    guest.evaluate(`document.querySelector("dialog.join-dialog form button[type=submit]")?.disabled === false`));
   await guest.click("dialog.join-dialog form button[type=submit]");
   try {
     await guest.waitForSelector(".join-code", { timeout: 30_000 });

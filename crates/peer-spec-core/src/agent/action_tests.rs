@@ -23,10 +23,12 @@ executable_path = {executable:?}
 mcp_servers_enabled = true
 plugins_enabled = true
 skills_enabled = true
+web = true
 
 [provider.claude]
 enabled = false
 commands = true
+web = true
 "#
         ),
     )
@@ -293,6 +295,7 @@ fn stale_or_nonhuman_action_triggers_refuse_admission_without_a_run_or_capture()
         "A fixture agent message",
         "codex:fixture",
         &human.id,
+        &[],
     )
     .unwrap();
     let unknown = uuid::Uuid::new_v4().to_string();
@@ -350,32 +353,8 @@ fn action_output_permissions_and_run_specific_results_are_atomic_and_leave_sourc
             AgentActionIntent::Answer,
         ),
     );
-    let suggestion = CompletedOutput::parse(
-        &json!({"answer":"Fixture changes ready", "proposal":{"rationale":"Fixture suggestion"}})
-            .to_string(),
-    )
-    .unwrap();
-    assert!(matches!(
-        commit(&app.core, &answer_run, &suggestion),
-        Err(WorkbenchError::Conflict(_))
-    ));
-    assert_eq!(
-        app.agent_run(&answer_run.run_id).unwrap().status,
-        AgentRunStatus::Running
-    );
-    assert!(
-        app.agent_run_proposal(&answer_run.run_id)
-            .unwrap()
-            .is_none()
-    );
-    assert_eq!(
-        app.list_messages(&fixture.conversation_id, 0)
-            .unwrap()
-            .len(),
-        1
-    );
-    let answer =
-        CompletedOutput::parse(r#"{"answer":"Fixture answer only", "proposal":null}"#).unwrap();
+    let suggestion = FinalOutput::parse("Fixture changes ready", false).unwrap();
+    let answer = FinalOutput::parse("Fixture answer only", false).unwrap();
     commit(&app.core, &answer_run, &answer).unwrap();
     assert!(
         crate::review::test_support::publish_edits(
@@ -498,6 +477,7 @@ fn latest_human_trigger_is_independent_of_transcript_pages_and_agent_replies() {
         "Newest fixture agent answer",
         "codex:fixture",
         &newest,
+        &[],
     )
     .unwrap();
     assert!(matches!(

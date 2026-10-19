@@ -78,7 +78,7 @@ impl ContainmentPolicy {
         data_directory: &Path,
     ) -> Result<Self, WorkbenchError> {
         if version != CONTAINMENT_POLICY_VERSION {
-            return Err(WorkbenchError::Unavailable(format!(
+            return Err(WorkbenchError::ContextRefused(format!(
                 "This agent context records containment policy version {version}, which this version of Peer Spec does not run. Start a new agent context explicitly."
             )));
         }

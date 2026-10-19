@@ -215,6 +215,34 @@ pub async fn save_claude_code_commands(
     .await
 }
 
+/// Whether `provider`'s turns may use the web (SPEC-026 D6). Reads the settings file only.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn provider_web_access(
+    launched: State<'_, LaunchedWorkbench>,
+    provider: ProviderKind,
+) -> Result<bool, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| {
+        workbench.provider_web_access(provider)
+    })
+    .await
+}
+
+/// Saves whether `provider`'s turns may use the web, keeping every other setting; the next turn
+/// uses it.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn save_provider_web_access(
+    launched: State<'_, LaunchedWorkbench>,
+    provider: ProviderKind,
+    enabled: bool,
+) -> Result<(), WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.save_provider_web_access(provider, enabled)
+    })
+    .await
+}
+
 /// Validates the default model and reasoning effort against the models its provider advertises
 /// (for Codex, a real discovery with the saved executable and switches, which starts the
 /// provider's metadata process but never a turn) and saves them. Running agents keep the

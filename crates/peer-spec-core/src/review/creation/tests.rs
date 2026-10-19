@@ -169,8 +169,17 @@ impl Drop for Fixture {
     }
 }
 
+/// A fake reply script that writes `files` (path inside `.specs/Exports`, text) into the
+/// discussion's `new-specification` folder.
+fn script(files: &[(&str, &str)]) -> Value {
+    json!({"write": files
+        .iter()
+        .map(|(path, text)| json!({"path": format!(".specs/Exports/{path}"), "text": text}))
+        .collect::<Vec<_>>()})
+}
+
 fn suggestion() -> Value {
-    json!({"rationale":"Draft the specification","predecessor_id":null,"title":"Export specification","root":"specs","folder":"Exports","files":[{"relative_path":"requirements.md","source":"# Requirements\n"}]})
+    script(&[("requirements.md", "# Export specification\n")])
 }
 
 #[test]
@@ -189,6 +198,15 @@ fn three_files_are_verified_pending_and_never_automatic_with_review_attention() 
         .unwrap()
         .pop()
         .unwrap();
+    assert_eq!(
+        (summary.root.as_str(), summary.folder.as_str()),
+        (".specs", "Exports")
+    );
+    assert_eq!(
+        summary.title, "Requirements",
+        "requirements.md's first heading"
+    );
+    assert_eq!(summary.rationale, "Creation ready for review.");
     let detail = app.read_creation_proposal(&summary.proposal_id).unwrap();
     assert_eq!(detail.status, CreationProposalStatus::Pending);
     assert_eq!(detail.files.len(), 3);
@@ -221,7 +239,7 @@ fn three_files_are_verified_pending_and_never_automatic_with_review_attention() 
     )
     .unwrap();
     assert_eq!(capture["automatically_apply_edits"], false);
-    assert!(!fixture.root.join("project/specs").exists());
+    assert!(!fixture.root.join("project/.specs").exists());
     // Review attention: the discussion waits in the bell's Ready for review group; the needs-you
     // count covers only NeedsInput (SPEC-015 REQ-091.1).
     let ready_for_review = || {
@@ -247,79 +265,52 @@ fn three_files_are_verified_pending_and_never_automatic_with_review_attention() 
         CreationProposalStatus::Rejected
     );
     assert!(app.reject_creation_proposal(&summary.proposal_id).is_err());
-    assert!(!fixture.root.join("project/specs").exists());
+    assert!(!fixture.root.join("project/.specs").exists());
+}
+
+/// Files the agent leaves outside one `<root>/<folder>`, or that are not text, are named in the
+/// run's details instead of failing the turn (D2).
+#[test]
+fn ignored_files_are_named_and_the_rest_is_proposed() {
+    let fixture = Fixture::new();
+    let run = fixture.start(None, ComposerRecipient::OwnAgent, false);
+    let reply = json!({"write": [
+        {"path": ".specs/Exports/requirements.md", "text": "# Exports\n"},
+        {"path": ".specs/Exports/notes.bin", "text": "binary"},
+        {"path": "loose.md", "text": "# Loose\n"}]});
+    let ended = fixture.finish(&run, Some(reply));
+    assert_eq!(ended.status, AgentRunStatus::Completed, "{:?}", ended.error);
+    let mut ignored: Vec<_> = ended
+        .excluded_files
+        .iter()
+        .map(|file| file.relative_path.as_str())
+        .collect();
+    ignored.sort();
+    assert_eq!(ignored, [".specs/Exports/notes.bin", "loose.md"]);
+    let detail = fixture.app().read_creation_proposal(
+        &fixture
+            .app()
+            .list_creation_proposals(&run.conversation_id)
+            .unwrap()[0]
+            .proposal_id,
+    );
+    assert_eq!(detail.unwrap().files.len(), 1);
 }
 
 #[test]
 fn invalid_creation_checks_fail_the_run_without_partial_answer() {
-    let cases: Vec<(&str, Box<dyn Fn(&mut Value)>)> = vec![
-        (
-            "5 (path)",
-            Box::new(|v| v["files"][0]["relative_path"] = json!("../outside.md")),
-        ),
-        (
-            "5 (path)",
-            Box::new(|v| v["files"][0]["relative_path"] = json!("C:/outside.md")),
-        ),
-        (
-            "5 (duplicate)",
-            Box::new(|v| {
-                v["files"]
-                    .as_array_mut()
-                    .unwrap()
-                    .push(json!({"relative_path":"REQUIREMENTS.md","source":"# Duplicate"}))
-            }),
-        ),
-        (
-            "5 (file/folder clash)",
-            Box::new(|v| {
-                v["files"]
-                    .as_array_mut()
-                    .unwrap()
-                    .push(json!({"relative_path":"requirements.md/child.md","source":"# Clash"}))
-            }),
-        ),
-        (
-            "5 (kind)",
-            Box::new(|v| v["files"][0]["relative_path"] = json!("image.png")),
-        ),
-        (
-            "5 (text)",
-            Box::new(|v| v["files"][0]["source"] = json!("a\0b")),
-        ),
-        (
-            "5 (Markdown)",
-            Box::new(|v| v["files"][0]["relative_path"] = json!("config.json")),
-        ),
-        ("3 (root)", Box::new(|v| v["root"] = json!("other"))),
-        (
-            "4 (folder)",
-            Box::new(|v| v["folder"] = json!(".peer-spec-create-bad")),
-        ),
-        ("4 (folder)", Box::new(|v| v["folder"] = json!("CON"))),
-        (
-            "6 (staged file)",
-            Box::new(
-                |v| v["files"] = json!([{"relative_path":"requirements.md","staged_file":{"relative_path":"outside.md","digest":"wrong"}}]),
-            ),
-        ),
-        (
-            "6 (staged file)",
-            Box::new(
-                |v| v["files"] = json!([{"relative_path":"requirements.md","staged_file":{"relative_path":"proposals/requirements.md","digest":"wrong"}}]),
-            ),
-        ),
+    let long_title = format!("# {}\n", "t".repeat(1025));
+    let cases: Vec<(&str, Value)> = vec![
+        ("5 (Markdown)", script(&[("config.json", "{}")])),
         (
             "2 (title)",
-            Box::new(|v| v["title"] = json!("invalid\ntitle")),
+            script(&[("requirements.md", long_title.as_str())]),
         ),
     ];
     let fixture = Fixture::new();
-    for (check, change) in cases {
+    for (check, reply) in cases {
         let run = fixture.start(None, ComposerRecipient::OwnAgent, false);
-        let mut output = suggestion();
-        change(&mut output);
-        let ended = fixture.finish(&run, Some(output));
+        let ended = fixture.finish(&run, Some(reply));
         assert_eq!(ended.status, AgentRunStatus::Failed, "{check}: {ended:?}");
         assert!(
             ended.error.as_ref().unwrap().contains(check),
@@ -341,7 +332,7 @@ fn invalid_creation_checks_fail_the_run_without_partial_answer() {
                 .is_empty()
         );
     }
-    assert!(!fixture.root.join("project/specs").exists());
+    assert!(!fixture.root.join("project/.specs").exists());
 }
 
 #[test]
@@ -368,7 +359,7 @@ fn limits_and_existing_destination_refuse_publication() {
             None,
             "Rationale",
             "Title",
-            "specs",
+            ".specs",
             "Exports",
             sources,
         )
@@ -379,10 +370,10 @@ fn limits_and_existing_destination_refuse_publication() {
             "{error}"
         );
     }
-    std::fs::create_dir_all(fixture.root.join("project/specs/Exports")).unwrap();
+    std::fs::create_dir_all(fixture.root.join("project/.specs/Exports")).unwrap();
     let ended = fixture.finish(&run, Some(suggestion()));
     assert_eq!(ended.status, AgentRunStatus::Failed);
-    assert!(ended.error.unwrap().contains("specs/Exports"));
+    assert!(ended.error.unwrap().contains(".specs/Exports"));
     assert_eq!(
         fixture
             .app()
@@ -402,26 +393,38 @@ fn revision_captures_predecessor_supersedes_atomically_and_rechecks_folder() {
         ComposerRecipient::OwnAgent,
         false,
     );
-    let capture = fixture
+    // The next turn's folder holds the Pending creation's files where the agent revises them.
+    let folder = fixture
         .root
-        .join("state/agent-runs")
-        .join(&run.run_id)
-        .join("capture/creation");
+        .join("state/agent-workspaces")
+        .join(&run.context_id)
+        .join("new-specification/.specs/Exports");
     for file in &first.files {
         assert_eq!(
-            std::fs::read_to_string(capture.join(&file.relative_path)).unwrap(),
+            std::fs::read_to_string(folder.join(&file.relative_path)).unwrap(),
             file.source
         );
     }
-    let ended = fixture.finish(&run, Some(suggestion()));
-    assert_eq!(ended.status, AgentRunStatus::Failed);
-    assert!(ended.error.unwrap().contains("7 (predecessor)"));
+    // Leaving the files as they are proposes nothing new.
+    let ended = fixture.finish(&run, Some(json!({})));
+    assert_eq!(ended.status, AgentRunStatus::Completed, "{:?}", ended.error);
+    assert_eq!(
+        fixture
+            .app()
+            .list_creation_proposals(&first.summary.conversation_id)
+            .unwrap()
+            .len(),
+        1
+    );
     let run = fixture.start(
         Some(&first.summary.conversation_id),
         ComposerRecipient::OwnAgent,
         false,
     );
-    let ended = fixture.finish(&run, None);
+    let ended = fixture.finish(
+        &run,
+        Some(script(&[("requirements.md", "# Requirements\nRevised\n")])),
+    );
     assert_eq!(ended.status, AgentRunStatus::Completed, "{:?}", ended.error);
     let history = fixture
         .app()
@@ -432,6 +435,16 @@ fn revision_captures_predecessor_supersedes_atomically_and_rechecks_folder() {
     assert_eq!(
         history[1].predecessor_id,
         Some(history[0].proposal_id.clone())
+    );
+    assert_eq!(
+        fixture
+            .app()
+            .read_creation_proposal(&history[1].proposal_id)
+            .unwrap()
+            .files
+            .len(),
+        3,
+        "the revision keeps the files it did not change"
     );
     std::fs::create_dir_all(
         fixture
@@ -462,20 +475,62 @@ fn revision_captures_predecessor_supersedes_atomically_and_rechecks_folder() {
     ));
 }
 
+/// REQ-149.3: a project turn whose reply has no text fails with a typed error and posts no
+/// answer, but the files it wrote under `new-specification` become a creation card.
+#[test]
+fn an_empty_reply_fails_the_run_and_keeps_the_creation() {
+    let fixture = Fixture::new();
+    let run = fixture.start(None, ComposerRecipient::OwnAgent, false);
+    let mut reply = suggestion();
+    reply["answer"] = json!("  ");
+    let ended = fixture.finish(&run, Some(reply));
+    assert_eq!(ended.status, AgentRunStatus::Failed);
+    assert!(
+        ended
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("reply had no text"),
+        "{:?}",
+        ended.error
+    );
+    let summary = fixture
+        .app()
+        .list_creation_proposals(&run.conversation_id)
+        .unwrap()
+        .pop()
+        .expect("the creation is kept");
+    assert_eq!(
+        summary.rationale,
+        "The agent changed files but its reply had no text."
+    );
+    assert_eq!(
+        (summary.root.as_str(), summary.folder.as_str()),
+        (".specs", "Exports")
+    );
+    assert_eq!(
+        fixture
+            .app()
+            .list_messages(&run.conversation_id, 0)
+            .unwrap()
+            .len(),
+        1,
+        "no answer is posted"
+    );
+}
+
 #[test]
 fn exact_creation_receipt_replay_reconciles_and_different_result_is_refused() {
     let fixture = Fixture::new();
     let run = fixture.start(None, ComposerRecipient::OwnAgent, false);
-    let output = suggestion();
-    let ended = fixture.finish(&run, Some(output.clone()));
+    let ended = fixture.finish(&run, Some(suggestion()));
     assert_eq!(ended.status, AgentRunStatus::Completed, "{:?}", ended.error);
-    let final_text = json!({"answer":"Creation ready for review","creation":output});
-    let parsed = crate::agent::output::FinalOutput::parse(&final_text.to_string(), true).unwrap();
-    parsed.commit(&fixture.app().core, &ended).unwrap();
-    let mut different = final_text;
-    different["answer"] = json!("Different");
+    crate::agent::output::FinalOutput::parse("Creation ready for review.", false)
+        .unwrap()
+        .commit(&fixture.app().core, &ended)
+        .unwrap();
     assert!(matches!(
-        crate::agent::output::FinalOutput::parse(&different.to_string(), true)
+        crate::agent::output::FinalOutput::parse("Different", false)
             .unwrap()
             .commit(&fixture.app().core, &ended),
         Err(WorkbenchError::Conflict(_))

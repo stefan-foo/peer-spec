@@ -148,6 +148,39 @@ fn a_provider_change_during_the_launch_discovery_applies_to_its_setup() {
     assert!(!empty.update(|setup| setup.available = true, &changes));
 }
 
+/// A host that will start the launch discovery schedules it first: a window opened in between
+/// waits for it instead of finding nothing, and closing releases it when the discovery never starts.
+#[test]
+fn a_scheduled_launch_makes_a_window_wait_and_closing_releases_it() {
+    let discovery = LatestDiscovery::default();
+    let waker = Waker::from(Arc::new(CountingWaker::default()));
+    let mut context = Context::from_waker(&waker);
+    // Nothing scheduled: a window finds nothing at once.
+    assert!(matches!(
+        discovery.poll_settled(&mut context),
+        Poll::Ready(None)
+    ));
+    discovery.schedule();
+    assert!(discovery.poll_settled(&mut context).is_pending());
+    // The scheduled launch begins once; it settles with its setup for every window.
+    assert!(discovery.begin().is_some());
+    assert!(discovery.begin().is_none(), "a launch discovers once");
+    assert!(discovery.poll_settled(&mut context).is_pending());
+
+    let closed = LatestDiscovery::default();
+    closed.schedule();
+    assert!(closed.poll_settled(&mut context).is_pending());
+    closed.cancel();
+    assert!(matches!(
+        closed.poll_settled(&mut context),
+        Poll::Ready(None)
+    ));
+    assert!(
+        closed.begin().is_none(),
+        "a closed workbench starts no launch"
+    );
+}
+
 #[test]
 fn a_waiting_window_is_woken_and_a_discarded_launch_never_leaves_it_waiting() {
     let discovery = LatestDiscovery::default();

@@ -18,13 +18,16 @@
 //!
 //! The JSON file named like the executable with its platform suffix replaced by `.json`. Keys:
 //!
-//! - `log`: a file that gets one JSON line per turn: `{"argv": [...], "env": {...}, "cwd": ...}`
-//!   with the telemetry, authentication and configuration-location variables it saw.
+//! - `log`: a file that gets one JSON line per turn process: `{"argv": [...], "env": {...},
+//!   "cwd": ..., "pid": ...}` with the telemetry, authentication and configuration-location
+//!   variables it saw. A process serves several turns, so the lines count processes.
 //! - `requests`: a file that gets every stdin line verbatim.
 //! - `init`: members that replace those of the default `system/init` report (which echoes the
 //!   session, model, permission mode and `--tools` of the command line).
-//! - `output`: the structured output (default an answer with `proposal: null`).
+//! - `output`: the final Markdown message, trailer included (default `Fake Claude answer`).
 //! - `malformed`: print a line that is not JSON after `init`.
+//! - `compact`: after `init`, print a `system/compact_boundary` line, as Claude Code does when it
+//!   compacts the session.
 //! - `wait_for_interrupt`: after streaming, wait for an interrupt control request, acknowledge it
 //!   and end with the error result of an interrupted turn.
 //! - `result`: members that replace those of the terminal `result` line (for example `usage` and
@@ -48,6 +51,18 @@
 //!   messages names it in `init.capabilities`. An interrupt while waiting ends the turn as
 //!   `wait_for_interrupt` does.
 //!
+//! - `hooks`: `"refuse"` answers the turn's `initialize` control request (the question hook,
+//!   SPEC-026 D5) with an error control response; by default it succeeds. The turn goes on after
+//!   a refusal, and an `ask` still sends its `hook_callback` so the denial can be observed. A turn
+//!   answers an `initialize` that arrives before its user message and then reads the message.
+//! - `requests_before_ask`: control request bodies (for example a `can_use_tool`) sent after
+//!   `init`, each as `other-<index>`, each waiting for its `control_response`.
+//! - `ask`: after `init`, call `AskUserQuestion` with this tool input: print its `tool_use`, send
+//!   a `hook_callback` control request (`ask-1`, callback `ask_hook`) and wait for the
+//!   `control_response`; an `allow` prints the tool result with the returned `answers`, a `deny`
+//!   an error tool result. An interrupt while waiting ends the turn as `wait_for_interrupt` does.
+//! - `web`: after `init`, print `WebSearch` (`{"query"}`) and `WebFetch` (`{"url"}`) tool calls
+//!   for `web.query` and `web.url` and their results.
 //! - `discovery_log`: a file that gets one JSON line per discovery: `{"argv", "env", "cwd",
 //!   "request"}` (the line it read), with the variables `log` records.
 //! - `models`: the `models` member of the `initialize` answer, any JSON (default: the curated
@@ -56,8 +71,21 @@
 //! - `discovery`: `"refuse"` answers with an error control response; `"exit"` exits without an
 //!   answer; `"hang"` never answers and ignores stdin closing (it runs until killed).
 //!
-//! A turn reads one user message, prints `system/init`, streams the output as partial JSON of
-//! the structured-output tool, prints the result, then waits for stdin to close.
+//! - `turns`: per user message (by its index in the process), members that replace those of the
+//!   script for that message's turn, for example `[{}, {"die": true}]`.
+//! - `die`: after `init`, exit without a result (a process that dies mid-turn).
+//! - `own_lifecycle`: `"queued"` reports the turn's own message `queued` but never `started`.
+//! - `set_model`: `"refuse"` answers a `set_model` control request with an error.
+//!
+//! A turn process (SPEC-026 D10, probe 6) serves user messages until stdin closes. It answers an
+//! `initialize` control request whenever it arrives, a `set_model` by switching the model the
+//! next `system/init` reports (with a replayed `user` line and a success response), and an
+//! interrupt or other control request between turns with an empty success. For each user message
+//! it reports the earlier message `completed`, this one `queued` and `started` (with its
+//! `uuid`), prints `system/init` again, streams the output as text deltas of one text block and
+//! prints it as the result's `result` (SPEC-026 D1) with the message's `uuid` in
+//! `user_message_uuids`. An interrupted turn ends with `error_during_execution` /
+//! `aborted_tools` and reports its message `cancelled`; the process stays.
 
 use serde_json::{Value, json};
 use std::fs::OpenOptions;
@@ -226,28 +254,112 @@ fn discovery(arguments: &[String], script: &Value) {
     for _ in lines {}
 }
 
+/// A turn process: serves user messages until stdin closes; see the module documentation.
 fn turn(arguments: &[String], script: &Value) {
     let env = seen_env();
     append(
         &script["log"],
-        &json!({"argv": arguments, "env": env, "cwd": std::env::current_dir().unwrap()})
-            .to_string(),
+        &json!({"argv": arguments, "env": env, "cwd": std::env::current_dir().unwrap(),
+            "pid": std::process::id()})
+        .to_string(),
     );
     let session = flag(arguments, "--session-id")
         .or_else(|| flag(arguments, "--resume"))
         .unwrap_or_default()
         .to_owned();
-    let model = flag(arguments, "--model").unwrap_or_default().to_owned();
+    let mut model = flag(arguments, "--model").unwrap_or_default().to_owned();
     let stdin = std::io::stdin();
     let mut lines = stdin.lock().lines();
-    let Some(Ok(message)) = lines.next() else {
-        return;
-    };
-    append(&script["requests"], &message);
-    let mut tools: Vec<&str> = flag(arguments, "--tools")
+    let mut served = 0;
+    let mut previous = Value::Null;
+    while let Some(Ok(line)) = lines.next() {
+        append(&script["requests"], &line);
+        let value: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
+        match (value["type"].as_str(), value["request"]["subtype"].as_str()) {
+            (Some("control_request"), Some("initialize")) => {
+                if script["hooks"] == "refuse" {
+                    emit(
+                        &json!({"type": "control_response", "response": {"subtype": "error",
+                        "request_id": value["request_id"], "error": "Hooks refused by the script"}}),
+                    );
+                } else {
+                    emit(
+                        &json!({"type": "control_response", "response": {"subtype": "success",
+                        "request_id": value["request_id"], "response": {"commands": []}}}),
+                    );
+                }
+            }
+            (Some("control_request"), Some("set_model")) => {
+                if script["set_model"] == "refuse" {
+                    emit(
+                        &json!({"type": "control_response", "response": {"subtype": "error",
+                        "request_id": value["request_id"], "error": "Model refused by the script"}}),
+                    );
+                    continue;
+                }
+                model = value["request"]["model"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned();
+                emit(
+                    &json!({"type": "user", "isReplay": true, "session_id": session, "message": {
+                    "role": "user", "content": format!("<local-command-stdout>Set model to {model}</local-command-stdout>")}}),
+                );
+                emit(
+                    &json!({"type": "control_response", "response": {"subtype": "success",
+                    "request_id": value["request_id"]}}),
+                );
+            }
+            // Between turns nothing is queued: an interrupt or a cancel finds nothing.
+            (Some("control_request"), Some("interrupt")) => emit(
+                &json!({"type": "control_response", "response": {"subtype": "success",
+                "request_id": value["request_id"], "response": {"still_queued": []}}}),
+            ),
+            (Some("control_request"), _) => emit(
+                &json!({"type": "control_response", "response": {"subtype": "success",
+                "request_id": value["request_id"], "response": {"cancelled": false}}}),
+            ),
+            (Some("user"), _) => {
+                let turn = merged(script.clone(), &script["turns"][served]);
+                served += 1;
+                if !serve(
+                    &mut lines, arguments, &turn, &session, &model, &value, &previous,
+                ) {
+                    return;
+                }
+                previous = value["uuid"].clone();
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Serves one user `message` with the turn's script `script`: lifecycle events, `system/init`,
+/// the scripted work and the `result`. `false` when the process ends (stdin closed, a scripted
+/// death or a malformed line).
+fn serve(
+    lines: &mut impl Iterator<Item = std::io::Result<String>>,
+    arguments: &[String],
+    script: &Value,
+    session: &str,
+    model: &str,
+    message: &Value,
+    previous: &Value,
+) -> bool {
+    let own = message["uuid"].clone();
+    // The earlier message completes only when the next one arrives (probe 6).
+    if !previous.is_null() {
+        lifecycle(session, previous, "completed");
+    }
+    if !own.is_null() {
+        lifecycle(session, &own, "queued");
+        if script["own_lifecycle"] != "queued" {
+            lifecycle(session, &own, "started");
+        }
+    }
+    let tools: Vec<&str> = flag(arguments, "--tools")
         .map(|tools| tools.split(',').collect())
         .unwrap_or_default();
-    tools.push("StructuredOutput");
     emit(&merged(
         json!({"type": "system", "subtype": "init", "session_id": session, "model": model,
             "permissionMode": flag(arguments, "--permission-mode"),
@@ -256,30 +368,101 @@ fn turn(arguments: &[String], script: &Value) {
             "claude_code_version": "2.1.296", "capabilities": ["interrupt_receipt_v1"]}),
         &script["init"],
     ));
+    if script["die"] == true {
+        std::process::exit(3);
+    }
+    if script["compact"] == true {
+        emit(
+            &json!({"type": "system", "subtype": "compact_boundary", "session_id": session,
+            "compact_metadata": {"trigger": "auto", "pre_tokens": 150000}}),
+        );
+    }
     if script["malformed"] == true {
         let mut stdout = std::io::stdout().lock();
         writeln!(stdout, "not json").unwrap();
         stdout.flush().unwrap();
         for _ in lines.by_ref() {}
-        return;
+        return false;
     }
-    let output = if script["output"].is_null() {
-        json!({"answer": "Fake Claude answer", "proposal": null})
-    } else {
-        script["output"].clone()
-    };
-    let text = output.to_string();
-    let (first, second) = text.split_at(text.len() / 2);
+    for (index, request) in script["requests_before_ask"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        let id = format!("other-{index}");
+        emit(&json!({"type": "control_request", "request_id": id, "request": request}));
+        match control_response(lines, script, session, &own, &id) {
+            Reply::Response(_) => {}
+            Reply::Interrupted => return true,
+            Reply::Closed => return false,
+        }
+    }
+    if !script["ask"].is_null() {
+        let input = &script["ask"];
+        emit(
+            &json!({"type": "assistant", "parent_tool_use_id": null, "session_id": session,
+            "message": {"content": [{"type": "tool_use", "id": "toolu_ask",
+                "name": "AskUserQuestion", "input": input}]}}),
+        );
+        emit(
+            &json!({"type": "control_request", "request_id": "ask-1", "request": {
+            "subtype": "hook_callback", "callback_id": "ask_hook", "input": {
+                "session_id": session, "hook_event_name": "PreToolUse",
+                "permission_mode": flag(arguments, "--permission-mode"),
+                "tool_name": "AskUserQuestion", "tool_input": input,
+                "tool_use_id": "toolu_ask"}, "tool_use_id": "toolu_ask"}}),
+        );
+        let response = match control_response(lines, script, session, &own, "ask-1") {
+            Reply::Response(response) => response,
+            Reply::Interrupted => return true,
+            Reply::Closed => return false,
+        };
+        let output = &response["response"]["response"]["hookSpecificOutput"];
+        let allowed = output["permissionDecision"] == "allow";
+        emit(
+            &json!({"type": "user", "parent_tool_use_id": null, "session_id": session,
+            "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_ask",
+                "is_error": !allowed,
+                "content": if allowed { "Your questions have been answered." } else { "Denied." }}]},
+            "tool_use_result": {"answers": output["updatedInput"]["answers"]}}),
+        );
+    }
+    if !script["web"].is_null() {
+        emit(
+            &json!({"type": "assistant", "parent_tool_use_id": null, "session_id": session,
+            "message": {"content": [
+                {"type": "tool_use", "id": "toolu_search", "name": "WebSearch",
+                    "input": {"query": script["web"]["query"]}},
+                {"type": "tool_use", "id": "toolu_fetch", "name": "WebFetch",
+                    "input": {"url": script["web"]["url"], "prompt": "Summarize"}}]}}),
+        );
+        emit(
+            &json!({"type": "user", "parent_tool_use_id": null, "session_id": session,
+            "message": {"content": [
+                {"type": "tool_result", "tool_use_id": "toolu_search", "content": "results"},
+                {"type": "tool_result", "tool_use_id": "toolu_fetch", "content": "page"}]}}),
+        );
+    }
+    let text = script["output"]
+        .as_str()
+        .unwrap_or("Fake Claude answer")
+        .to_owned();
+    let middle = (0..=text.len() / 2)
+        .rev()
+        .find(|index| text.is_char_boundary(*index))
+        .unwrap_or_default();
+    let (first, second) = text.split_at(middle);
     emit(
         &json!({"type": "stream_event", "parent_tool_use_id": null, "session_id": session,
         "event": {"type": "content_block_start", "index": 0,
-            "content_block": {"type": "tool_use", "id": "toolu_fake", "name": "StructuredOutput", "input": {}}}}),
+            "content_block": {"type": "text", "text": ""}}}),
     );
     for chunk in [first, second] {
         emit(
             &json!({"type": "stream_event", "parent_tool_use_id": null, "session_id": session,
             "event": {"type": "content_block_delta", "index": 0,
-                "delta": {"type": "input_json_delta", "partial_json": chunk}}}),
+                "delta": {"type": "text_delta", "text": chunk}}}),
         );
     }
     if !script["usage"].is_null() {
@@ -303,23 +486,25 @@ fn turn(arguments: &[String], script: &Value) {
     }
     emit(&rate_limit);
     let full = script["lifecycle"].as_str().unwrap_or("full") == "full";
-    let mut taken = Vec::new();
+    let mut taken = vec![own.clone()];
     let mut queued = Vec::new();
-    while taken.len() + queued.len() < script["read_messages"].as_u64().unwrap_or(0) as usize {
-        let Some(Ok(line)) = lines.next() else { return };
+    while taken.len() - 1 + queued.len() < script["read_messages"].as_u64().unwrap_or(0) as usize {
+        let Some(Ok(line)) = lines.next() else {
+            return false;
+        };
         append(&script["requests"], &line);
         let message: Value = serde_json::from_str(&line).unwrap();
         if message["request"]["subtype"] == "interrupt" {
-            interrupted(&session, &message);
-            return;
+            interrupted(session, &own, &message);
+            return true;
         }
         if message["type"] != "user" {
             continue;
         }
         let uuid = message["uuid"].clone();
-        lifecycle(&session, &uuid, "queued");
+        lifecycle(session, &uuid, "queued");
         if full {
-            lifecycle(&session, &uuid, "started");
+            lifecycle(session, &uuid, "started");
             taken.push(uuid);
         } else {
             queued.push(uuid);
@@ -327,68 +512,112 @@ fn turn(arguments: &[String], script: &Value) {
     }
     if script["wait_for_interrupt"] == true {
         for line in lines.by_ref() {
-            let Ok(line) = line else { return };
+            let Ok(line) = line else { return false };
             append(&script["requests"], &line);
             let Ok(request) = serde_json::from_str::<Value>(&line) else {
                 continue;
             };
             if request["type"] == "control_request" && request["request"]["subtype"] == "interrupt"
             {
-                interrupted(&session, &request);
-                break;
+                interrupted(session, &own, &request);
+                return true;
             }
         }
-    } else {
-        emit(
-            &json!({"type": "assistant", "parent_tool_use_id": null, "session_id": session,
-            "message": {"content": [{"type": "tool_use", "name": "StructuredOutput", "input": output}]}}),
-        );
-        let confirm = script["cancel_queued"] == "confirm";
-        let mut cancels = 0;
-        while cancels < queued.len() {
-            let Some(Ok(line)) = lines.next() else { return };
-            append(&script["requests"], &line);
-            let request: Value = serde_json::from_str(&line).unwrap();
-            if request["request"]["subtype"] != "cancel_async_message" {
-                continue;
-            }
-            cancels += 1;
-            if confirm {
-                lifecycle(&session, &request["request"]["message_uuid"], "cancelled");
-            }
-            emit(
-                &json!({"type": "control_response", "response": {"subtype": "success",
-                "request_id": request["request_id"], "response": {"cancelled": confirm}}}),
-            );
-        }
-        emit(&merged(
-            json!({"type": "result", "subtype": "success", "is_error": false, "session_id": session,
-                "structured_output": output, "result": text, "terminal_reason": "completed",
-                "user_message_uuids": taken}),
-            &script["result"],
-        ));
-        if !confirm {
-            for uuid in &queued {
-                lifecycle(&session, uuid, "started");
-            }
-        }
+        return false;
     }
-    for line in lines {
-        let Ok(line) = line else { return };
+    emit(
+        &json!({"type": "stream_event", "parent_tool_use_id": null, "session_id": session,
+        "event": {"type": "message_delta", "delta": {"stop_reason": "end_turn"}}}),
+    );
+    emit(
+        &json!({"type": "assistant", "parent_tool_use_id": null, "session_id": session,
+        "message": {"content": [{"type": "text", "text": text}]}}),
+    );
+    let confirm = script["cancel_queued"] == "confirm";
+    let mut cancels = 0;
+    while cancels < queued.len() {
+        let Some(Ok(line)) = lines.next() else {
+            return false;
+        };
         append(&script["requests"], &line);
+        let request: Value = serde_json::from_str(&line).unwrap();
+        if request["request"]["subtype"] != "cancel_async_message" {
+            continue;
+        }
+        cancels += 1;
+        if confirm {
+            lifecycle(session, &request["request"]["message_uuid"], "cancelled");
+        }
+        emit(
+            &json!({"type": "control_response", "response": {"subtype": "success",
+            "request_id": request["request_id"], "response": {"cancelled": confirm}}}),
+        );
     }
+    emit(&merged(
+        json!({"type": "result", "subtype": "success", "is_error": false, "session_id": session,
+            "result": text, "terminal_reason": "completed",
+            "user_message_uuids": taken.into_iter().filter(|uuid| !uuid.is_null()).collect::<Vec<_>>()}),
+        &script["result"],
+    ));
+    if !confirm {
+        for uuid in &queued {
+            lifecycle(session, uuid, "started");
+        }
+    }
+    true
 }
 
-/// Acknowledges an interrupt `request` and ends with the error result of an interrupted turn.
-fn interrupted(session: &str, request: &Value) {
+/// How waiting for a control response ended.
+enum Reply {
+    Response(Value),
+    /// An interrupt came first; the turn ended as an interrupted one.
+    Interrupted,
+    Closed,
+}
+
+/// Reads stdin until the `control_response` to `request_id`. An interrupt first ends the turn of
+/// message `own` as an interrupted one.
+fn control_response(
+    lines: &mut impl Iterator<Item = std::io::Result<String>>,
+    script: &Value,
+    session: &str,
+    own: &Value,
+    request_id: &str,
+) -> Reply {
+    for line in lines.by_ref() {
+        let Ok(line) = line else { return Reply::Closed };
+        append(&script["requests"], &line);
+        let Ok(value) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        if value["type"] == "control_request" && value["request"]["subtype"] == "interrupt" {
+            interrupted(session, own, &value);
+            return Reply::Interrupted;
+        }
+        if value["type"] == "control_response" && value["response"]["request_id"] == request_id {
+            return Reply::Response(value);
+        }
+    }
+    Reply::Closed
+}
+
+/// Acknowledges an interrupt `request` and ends the turn of message `own` with the error result
+/// of an interrupted turn, then reports the message `cancelled` (probe 6).
+fn interrupted(session: &str, own: &Value, request: &Value) {
     emit(
         &json!({"type": "control_response", "response": {"subtype": "success",
         "request_id": request["request_id"], "response": {"still_queued": []}}}),
     );
+    let uuids: Vec<&Value> = std::iter::once(own)
+        .filter(|uuid| !uuid.is_null())
+        .collect();
     emit(
         &json!({"type": "result", "subtype": "error_during_execution", "is_error": true,
-        "session_id": session, "terminal_reason": "aborted_streaming"}),
+        "session_id": session, "terminal_reason": "aborted_tools", "user_message_uuids": uuids}),
     );
+    if !own.is_null() {
+        lifecycle(session, own, "cancelled");
+    }
 }
 
 /// Reports a streamed user message's `state` as Claude Code's `command_lifecycle` does.

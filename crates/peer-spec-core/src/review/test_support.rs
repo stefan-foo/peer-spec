@@ -100,12 +100,15 @@ impl ProposalFixture {
             excluded_files: Vec::new(),
             discarded_files: Vec::new(),
             workspace_notes: Vec::new(),
+            trailer_issue: None,
+            context_refused: false,
             status: AgentRunStatus::Completed,
             requested_model: crate::agent::ModelRef::codex("fixture"),
             requested_reasoning_effort: "high".into(),
             effective_model: None,
             effective_reasoning_effort: None,
             provisional_text: "Suggested change".into(),
+            provisional_html: None,
             error: None,
             question_request: None,
             capture: crate::agent::AgentCaptureState::Ready {
@@ -218,7 +221,7 @@ impl ProposalFixture {
             &app.core, &run,
         ));
         crate::agent::output::FinalOutput::parse(
-            r#"{"answer":"The changes are in review.","proposal":{"rationale":"Revise the files"}}"#,
+            "Revised the files. The changes are in review.",
             false,
         )
         .unwrap()

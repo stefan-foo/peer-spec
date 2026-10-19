@@ -1893,12 +1893,15 @@ fn populated_schema_27(scratch: &Scratch) {
         excluded_files: Vec::new(),
         discarded_files: Vec::new(),
         workspace_notes: Vec::new(),
+        trailer_issue: None,
+        context_refused: false,
         status: crate::agent::AgentRunStatus::Running,
         requested_model: crate::agent::ModelRef::codex("gpt-a"),
         requested_reasoning_effort: "high".into(),
         effective_model: None,
         effective_reasoning_effort: None,
         provisional_text: String::new(),
+        provisional_html: None,
         error: None,
         question_request: None,
         capture: crate::agent::AgentCaptureState::Ready {
@@ -2512,7 +2515,7 @@ fn schema_33_upgrade_records_no_held_change_and_no_reply() {
     );
     let held_instructions: i64 = db
         .query_row(
-            "SELECT COUNT(*) FROM agent_continuity WHERE instructions_digest IS NOT NULL",
+            "SELECT COUNT(*) FROM agent_continuity WHERE delivered IS NOT NULL",
             [],
             |r| r.get(0),
         )
@@ -2540,6 +2543,87 @@ fn schema_34_upgrade_keeps_rows_and_dismisses_no_failure() {
     assert_eq!(dismissed, 0);
     drop(store);
     assert_eq!(inspect_for(&scratch.0, 33).unwrap(), StoreGeneration::Newer);
+}
+
+/// Schema 35 adds the replies an agent answer suggests (SPEC-026 D15), a nullable column that
+/// existing messages leave empty and a person's message never sets: every existing row is kept and
+/// a schema 34 build refuses the upgraded store.
+#[test]
+fn schema_35_upgrade_keeps_messages_without_suggested_replies() {
+    let scratch = Scratch::new("suggested-replies-upgrade");
+    populated_schema_31(&scratch);
+    let owned = owned_rows(&database(&scratch.0));
+    let store = scratch.open().unwrap();
+    let db = &store.connection;
+    assert_eq!(owned_rows(db), owned);
+    let suggested: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM messages WHERE suggested_replies IS NOT NULL",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(suggested, 0);
+    assert!(
+        db.execute(
+            "UPDATE messages SET suggested_replies='[\"Yes\"]' WHERE id='m3'",
+            []
+        )
+        .is_err(),
+        "a person's message suggests no replies"
+    );
+    drop(store);
+    assert_eq!(inspect_for(&scratch.0, 34).unwrap(), StoreGeneration::Newer);
+}
+
+/// Schema 36 replaces the repository instructions digest of each agent context with the record of
+/// what it has received (SPEC-026 D4, D7), carrying the digest over; a context without one has
+/// nothing on record, and a schema 35 build refuses the upgraded store.
+#[test]
+fn schema_36_upgrade_carries_the_repository_instructions_into_the_delivered_record() {
+    let scratch = Scratch::new("delivered-upgrade");
+    populated_schema_31(&scratch);
+    {
+        let db = database(&scratch.0);
+        db.execute_batch("PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;")
+            .unwrap();
+        for version in 31..35 {
+            (UPGRADES[(version - BASELINE_VERSION) as usize].apply)(&db).unwrap();
+        }
+        db.execute_batch(
+            "INSERT INTO agent_continuity(context_id,instructions_digest) VALUES('held','sha256:rules');
+             INSERT INTO agent_continuity(context_id) VALUES('none');
+             PRAGMA user_version=35; COMMIT; PRAGMA foreign_keys=ON;",
+        )
+        .unwrap();
+    }
+    let owned = owned_rows(&database(&scratch.0));
+    let store = scratch.open().unwrap();
+    let db = &store.connection;
+    assert_eq!(owned_rows(db), owned);
+    let delivered = |context: &str| -> Option<String> {
+        db.query_row(
+            "SELECT delivered FROM agent_continuity WHERE context_id=?1",
+            [context],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    let held: serde_json::Value = serde_json::from_str(&delivered("held").unwrap()).unwrap();
+    assert_eq!(
+        held,
+        serde_json::json!({"instructions_digest": null,
+            "repository_instructions_digest": "sha256:rules", "paths_digest": null,
+            "inline_digest": null, "review_note": false, "web": null})
+    );
+    assert_eq!(delivered("none"), None);
+    assert!(
+        db.prepare("SELECT instructions_digest FROM agent_continuity")
+            .is_err(),
+        "the digest lives in the record only"
+    );
+    drop(store);
+    assert_eq!(inspect_for(&scratch.0, 35).unwrap(), StoreGeneration::Newer);
 }
 
 #[test]

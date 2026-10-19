@@ -23,7 +23,8 @@ async function openProviderSettings(window) {
   await window.press(",", { ctrl: true });
   await window.waitForSelector(".settings-view");
   await window.clickByName("Providers", { role: "option" });
-  await window.waitForSelector(SWITCH("Use Claude Code"));
+  // After a restart the launch's provider discovery may still run (it starts the installed CLIs).
+  await window.waitForSelector(SWITCH("Use Claude Code"), { timeout: 60_000 });
   // The switch is disabled until the saved settings are read.
   await window.waitUntil("the provider settings to be read", () =>
     window.evaluate(`document.querySelector(${JSON.stringify(SWITCH("Use Claude Code"))}).disabled === false`),

@@ -1,10 +1,9 @@
 //! Codex agent-message items and their phases (`commentary`, `final_answer`): the streamed
 //! preview and the one completed final answer, which decodes into the neutral
-//! [`CompletedOutput`].
+//! [`FinalOutput`](crate::agent::output::FinalOutput): plain Markdown, or a reconciliation turn's
+//! JSON (SPEC-026 D1).
 use crate::WorkbenchError;
-#[cfg(test)]
-use crate::agent::output::CompletedOutput;
-use crate::agent::output::{ANSWER_LIMIT, FINAL_LIMIT, preview};
+use crate::agent::output::{ANSWER_LIMIT, FINAL_LIMIT, FinalOutput, preview};
 use crate::agent::unavailable;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -116,9 +115,10 @@ impl OutputStream {
             .iter()
             .filter_map(|id| self.items.get(id))
             .filter(|item| item.phase.as_deref() == Some("final_answer"))
-            .find_map(|item| preview::answer(&item.text).filter(|text| !text.is_empty()))
+            .map(|item| preview::without_trailer(&item.text))
+            .find(|text| !text.is_empty())
         {
-            return answer;
+            return answer.to_owned();
         }
 
         let commentary = self
@@ -126,14 +126,7 @@ impl OutputStream {
             .iter()
             .filter_map(|id| self.items.get(id))
             .filter(|item| item.phase.as_deref() == Some("commentary"))
-            .filter_map(|item| {
-                // The provider may apply the final-output schema to commentary too.
-                if item.text.trim_start().starts_with('{') {
-                    preview::answer(&item.text)
-                } else {
-                    Some(item.text.clone())
-                }
-            })
+            .map(|item| item.text.as_str())
             .collect::<Vec<_>>()
             .join("\n\n");
         if commentary.is_empty() {
@@ -143,23 +136,17 @@ impl OutputStream {
         }
     }
     /// Call only for the matching successfully completed turn, after request/turn validation.
-    pub fn finish_for(
-        &self,
-        creation: bool,
-    ) -> Result<crate::agent::output::FinalOutput, WorkbenchError> {
+    pub fn finish_for(&self, reconciliation: bool) -> Result<FinalOutput, WorkbenchError> {
         let id=self.final_id.as_ref().ok_or_else(||unavailable("The provider completed without an explicit final_answer item. Unknown-phase content remains provisional."))?;
         let item = self
             .items
             .get(id)
             .ok_or_else(|| unavailable("The final provider item is unavailable."))?;
-        crate::agent::output::FinalOutput::parse(&item.text, creation)
+        FinalOutput::parse(&item.text, reconciliation)
     }
 
     #[cfg(test)]
-    pub fn finish(&self) -> Result<CompletedOutput, WorkbenchError> {
-        match self.finish_for(false)? {
-            crate::agent::output::FinalOutput::Edits(output) => Ok(output),
-            crate::agent::output::FinalOutput::Creation(_) => unreachable!(),
-        }
+    pub fn finish(&self) -> Result<FinalOutput, WorkbenchError> {
+        self.finish_for(false)
     }
 }

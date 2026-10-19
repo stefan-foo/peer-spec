@@ -40,7 +40,7 @@ export async function run(app) {
   await showDiscussionsPanel(window);
   await pinDiscussionsPanel(window);
   const specification = await fixtureSpecification(window);
-  await installFakeProvider(app, JSON.stringify({ answer: ANSWER, proposal: null }));
+  await installFakeProvider(app, ANSWER);
 
   // A note runs no agent; with Your agent chosen and nothing typed, Play replaces Send.
   await startDiscussion(window);

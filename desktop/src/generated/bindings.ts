@@ -129,6 +129,18 @@ export type AgentInputText = {
 	bytes: number,
 };
 
+/**  How a turn gave its context the stable instructions (SPEC-026 D4). */
+export type AgentInstructionsDelivery = 
+/**  As the session's instructions, when the turn started the provider session. */
+"Initial" | 
+/**
+ *  In the `peerspec_instructions` entry, because they changed since the context received them
+ *  or the provider compacted it.
+ */
+"Updated" | 
+/**  Not at all: the context holds them unchanged from an earlier turn. */
+"Unchanged";
+
 /**  Integration switches chosen for one turn. */
 export type AgentIntegrations = {
 	mcp_servers_enabled: boolean,
@@ -276,6 +288,12 @@ export type AgentRun = {
 	effective_model: ModelRef | null,
 	effective_reasoning_effort: string | null,
 	provisional_text: string,
+	/**
+	 *  `provisional_text` without a reply trailer, rendered as the posted message is (D13). Set
+	 *  only when a run is read for presentation (`agent_run`, `find_agent_run`); never stored in
+	 *  the snapshot, and `None` while there is no text to show.
+	 */
+	provisional_html?: string | null,
 	error: string | null,
 	question_request: AgentQuestionRequest | null,
 	capture: AgentCaptureState,
@@ -294,6 +312,18 @@ export type AgentRun = {
 	 *  `MayContainRejected` note of this turn's own proposal (REQ-102.6).
 	 */
 	workspace_notes?: WorkspaceNote[],
+	/**
+	 *  Why the reply's trailer was ignored (SPEC-026 D15); the answer was kept. Set when the
+	 *  completed result is committed.
+	 */
+	trailer_issue?: string | null,
+	/**
+	 *  Whether the run failed because the discussion's agent context cannot continue
+	 *  ([`crate::WorkbenchError::ContextRefused`]). A retry would be refused again; starting a new
+	 *  agent context ([`crate::Workbench::reset_agent_context`]) is the way on. Set when the
+	 *  failure is recorded.
+	 */
+	context_refused?: boolean,
 };
 
 /**
@@ -301,17 +331,22 @@ export type AgentRun = {
  *  [`EFFECTIVE_INPUT_FILE`].
  */
 export type AgentRunInput = {
+	/**  How the turn gave the stable instructions. */
+	instructions_delivery: AgentInstructionsDelivery,
 	/**
-	 *  The stable instructions the turn ran under, kept with the run because a later build may
-	 *  word them differently.
+	 *  The stable instructions the turn sent, kept with the run because a later build may word
+	 *  them differently; `None` when they were [`AgentInstructionsDelivery::Unchanged`].
 	 */
-	instructions: AgentInputText,
+	instructions: AgentInputText | null,
 	/**  The rendered prompt: the user's template around the message. */
 	prompt: AgentInputText,
 	/**  The context entries in the order sent. */
 	entries: AgentInputEntry[],
-	/**  The output contract, as pretty-printed JSON Schema. */
-	output_schema: AgentInputText,
+	/**
+	 *  The output contract, as pretty-printed JSON Schema; only a reconciliation turn sends one
+	 *  (SPEC-026 D1).
+	 */
+	output_schema: AgentInputText | null,
 };
 
 /**  Durable execution state. Terminal states cannot accept clarification answers. */
@@ -687,8 +722,8 @@ export type ChosenFolder = {
 
 /**
  *  The "Allow Claude Code to run commands" setting for Settings (SPEC-016 DD-08, changed
- *  2026-10-14): offered on every OS, on unless the user turns it off, applied from the next
- *  Claude Code turn.
+ *  2026-10-14): offered on every OS, on by default only where the OS confines the commands
+ *  (SPEC-026 D9), applied from the next Claude Code turn.
  */
 export type ClaudeCodeCommands = {
 	/**  Whether Claude Code turns in a workspace get Bash besides Edit and Write. */
@@ -893,6 +928,19 @@ export type ComposerState = {
 	 *  the job it queued; `None` when none runs.
 	 */
 	turn_run_id: string | null,
+	/**
+	 *  The next submission runs Claude Code with commands on and no command sandbox on this OS
+	 *  (SPEC-026 D9): its commands can change anything the user can, so the composer says so
+	 *  before sending.
+	 */
+	unsandboxed_commands: boolean,
+	/**
+	 *  How the next turn to your agent changes the discussion's agent context: another model
+	 *  or another provider than its latest run used (SPEC-026 D14). `None` without a context,
+	 *  without a selection, for a Single worker submission (it runs in the worker's context) and
+	 *  when only the reasoning level differs.
+	 */
+	context_change: ContextChange | null,
 };
 
 /**  Additional captured authority, independent of edit approval and execution order. */
@@ -933,6 +981,24 @@ export type ContainmentStatusView = {
 	expected: RunContainmentView,
 	provider: ProviderState,
 };
+
+/**
+ *  How the composer's choice differs from what the discussion's agent context last used
+ *  (SPEC-026 D14): the interface warns before Send. Another reasoning level is no difference.
+ */
+export type ContextChange = 
+/**
+ *  Same provider, another model: the provider cache is not reused. `from` is the previous
+ *  model's display name, or its identifier when its provider's models are not discovered.
+ */
+({ Model: {
+	from: string,
+} }) & { Provider?: never } | 
+/**  Another provider: sending opens a new agent context. */
+({ Provider: {
+	from: ProviderKind,
+	to: ProviderKind,
+} }) & { Model?: never };
 
 /**
  *  One provider report of how full a context was after a request (SPEC-012 D3). Stored in the
@@ -1681,7 +1747,12 @@ export type ExcludedReason =
  *  A file replaced by a folder of the same name, or a folder by a file: a proposal cannot
  *  install that change, so both sides are left out.
  */
-"FileFolderSwap";
+"FileFolderSwap" | 
+/**
+ *  A file in a project discussion's `new-specification` folder outside the one
+ *  `<root>/<folder>` the creation was read from (SPEC-026 D2).
+ */
+"OutsideCreationFolder";
 
 /**  One message waiting for the discussion's turn to end. */
 export type FollowUp = {
@@ -2322,6 +2393,12 @@ export type Message = {
 	 */
 	replies_to: string | null,
 	recorded_at: string,
+	/**
+	 *  Up to three replies the agent suggested its owner sends next (SPEC-026 D15), in order.
+	 *  Filled only for an answer of the local person's own agent while it is the discussion's
+	 *  latest message; empty otherwise. Never shared with peers.
+	 */
+	suggested_replies: string[],
 };
 
 /**  The agent a message was sent to: its owner and what it was asked to do. */
@@ -3566,7 +3643,7 @@ export type RunContainmentView = {
 	weakest_label: Enforcement | null,
 } & RunContainment;
 
-/**  Provider-reported work metadata; no raw reasoning, tool output or file contents are retained. */
+/**  Provider-reported work metadata: reasoning summaries and streamed thinking, but no raw reasoning, tool output or file contents. */
 export type RunWorkStep = {
 	kind: RunWorkStepKind,
 	label: string,
@@ -3577,8 +3654,20 @@ export type RunWorkStep = {
 	ended_at: string | null,
 };
 
-/**  A provider's reported activity class. Truncated is a retention notice, never agent activity. */
-export type RunWorkStepKind = "ReasoningSummary" | "FileRead" | "Search" | "Command" | "FileEdit" | "ToolCall" | "Truncated";
+/**
+ *  A provider's reported activity class. Truncated and Notice are notices about the record, never
+ *  agent activity.
+ */
+export type RunWorkStepKind = "ReasoningSummary" | "FileRead" | "Search" | "Command" | "FileEdit" | "ToolCall" | 
+/**  A web search; the label and detail are the query (SPEC-026 D6). */
+"WebSearch" | 
+/**  A fetched page; the label and detail are its URL (SPEC-026 D6). */
+"WebFetch" | "Truncated" | 
+/**
+ *  What Peer Spec observed about the turn itself, such as a provider refusing a feature it
+ *  asked for; the label is the notice.
+ */
+"Notice";
 
 /**
  *  Whether the provider's own sandbox is set up for Peer Spec's policy (D14). Peer Spec never
@@ -4195,6 +4284,17 @@ export type SubmitRequest = {
 	choice: AgentChoice | null,
 	/**  The proposal an editing request refines; refused for any other submission. */
 	refinement_id: string | null,
+};
+
+/**
+ *  The durable outcome of sending a suggested reply (SPEC-026 D15), returned again for the same
+ *  reply.
+ */
+export type SuggestedReplyReceipt = {
+	conversation_id: string,
+	/**  The person's message that carries the reply. */
+	message_id: string,
+	action: SubmitAction,
 };
 
 /**

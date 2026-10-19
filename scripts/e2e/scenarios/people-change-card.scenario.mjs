@@ -22,7 +22,7 @@ export async function run(app) {
       const original = readFileSync(join(app.projectDirectory, ".specs", FIXTURE_SPECIFICATION, "requirements.md"), "utf8");
       const revised = original.replace("- A bullet list item.", "- A reworded bullet list item.\n- A new bullet list item.");
       must(revised !== original, "The fixture's bullet list item is missing from requirements.md.");
-      await installFakeProvider(app, JSON.stringify({ answer: "Reworded the bullet list.", proposal: { rationale: "Reword one bullet and add another." } }), {
+      await installFakeProvider(app, "Reword one bullet and add another.\n\nReworded the bullet list.", {
         fileName: "provider-edit",
         workspaceSteps: [{ write: { path: "requirements.md", contents: revised } }],
       });

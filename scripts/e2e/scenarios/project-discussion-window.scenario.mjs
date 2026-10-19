@@ -35,7 +35,7 @@ export async function run(app) {
   await addFixtureProject(app);
   await window.waitForSelector(".home-start-composer");
   // The start composer addresses the agent, so Send needs one.
-  await installFakeProvider(app, JSON.stringify({ answer: "It does." }));
+  await installFakeProvider(app, "It does.");
   await window.click(".home-start-composer textarea");
   await window.type(COMMENT);
   await window.waitUntil("Send to be available", () =>

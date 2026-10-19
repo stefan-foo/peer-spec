@@ -163,10 +163,7 @@ export async function run(app) {
   const releaseFile = join(app.runDirectory, "release-steered-turn");
   await installFakeProvider(
     app,
-    JSON.stringify({
-      answer: "Answer with the steered message",
-      proposal: null,
-    }),
+    "Answer with the steered message",
     {
       workSteps: true,
       releaseFile,

@@ -64,6 +64,8 @@ pub(in crate::agent) fn turn(
         context_file.flush()?;
     }
     stop.check()?;
+    // Web access is set per thread, not inherited from the user's Codex configuration (SPEC-026 D6).
+    let web = persistence::settings_at(state.directory())?.codex_web;
     let opened = opening::open(
         state.provider_cache(),
         &SessionTarget {
@@ -72,6 +74,7 @@ pub(in crate::agent) fn turn(
             repository_root: &capture.repository.root,
             capture: &capture.directory,
             workspace: capture.workspace.as_deref(),
+            new_specification: capture.new_specification.as_deref(),
             scratch: &capture.scratch,
             contract: if capture.skill_inputs.is_empty() {
                 ProtocolContract::Context
@@ -93,7 +96,7 @@ pub(in crate::agent) fn turn(
                 ProviderKind::Codex,
                 &policy,
                 opened.properties.clone(),
-                opened.integrations.clone(),
+                policy::with_web_access(opened.integrations.clone(), web),
             ),
         )?;
     }
@@ -109,6 +112,7 @@ pub(in crate::agent) fn turn(
         &opened.overrides,
         &opened.integration_settings,
         &policy,
+        web,
         &mut transport,
     )?;
     let thread_id = response["thread"]["id"]
@@ -132,26 +136,33 @@ pub(in crate::agent) fn turn(
     let mut input = vec![json!({"type":"text","text":prompt})];
     input.extend(capture.skill_inputs.iter().cloned());
     // Codex's commands always run in its OS sandbox (DD-08).
-    let additional_context =
-        capture.additional_context(crate::agent::providers::EditingMeans::ConfinedCommands)?;
-    let output_schema = if capture.is_reconciliation()? {
-        output::reconciliation_schema()
-    } else {
-        capture.output_schema()?
-    };
-    instructions::record_effective_input(capture, &prompt, &additional_context, &output_schema)?;
+    let additional_context = capture.additional_context(
+        crate::agent::providers::EditingMeans::ConfinedCommands,
+        None,
+    )?;
+    // Only reconciliation constrains the final message; every other turn replies in Markdown
+    // (SPEC-026 D1).
+    let output_schema = capture
+        .is_reconciliation()?
+        .then(output::reconciliation_schema);
+    instructions::record_effective_input(
+        capture,
+        &prompt,
+        &additional_context,
+        output_schema.as_ref(),
+    )?;
     {
         let guard = state
             .writer()
             .map_err(|_| unavailable("Workbench storage is unavailable."))?;
         continuity::pending(&guard.store.connection, run)?;
     }
-    let start_id = transport.begin_request(
-        "turn/start",
-        json!({"threadId":thread_id,"model":configuration.model.model_id,"effort":configuration.reasoning_effort,
-            "input":input,"additionalContext":additional_context,
-            "clientUserMessageId":run.run_id,"outputSchema":output_schema}),
-    )?;
+    let mut params = json!({"threadId":thread_id,"model":configuration.model.model_id,"effort":configuration.reasoning_effort,
+        "input":input,"additionalContext":additional_context,"clientUserMessageId":run.run_id});
+    if let Some(schema) = output_schema {
+        params["outputSchema"] = schema;
+    }
+    let start_id = transport.begin_request("turn/start", params)?;
     drive_turn(
         state, run, capture, stop, commands, transport, thread_id, start_id,
     )
@@ -168,7 +179,9 @@ pub(in crate::agent) fn turn(
 ///
 /// `integration_settings` are the redacted settings read on `transport`; their digest is recorded
 /// in the requested boundary for audit and is not compared on resume. `policy` is the context's
-/// containment policy, whose instructions and overrides the boundary holds.
+/// containment policy, whose instructions and overrides the boundary holds. `web` sets the
+/// thread's web access ([`policy::thread_config`]); it is not part of the boundary, so changing it
+/// never refuses a context.
 #[allow(clippy::too_many_arguments)]
 fn open_thread(
     state: &Arc<CoreState>,
@@ -178,14 +191,20 @@ fn open_thread(
     overrides: &[(String, String)],
     integration_settings: &Value,
     policy: &ContainmentPolicy,
+    web: bool,
     transport: &mut Transport,
 ) -> Result<Value, WorkbenchError> {
-    let continuation = continuity::load(
+    let mut continuation = continuity::load(
         &*state
             .reads()
             .map_err(|_| unavailable("Workbench storage is unavailable."))?,
         run,
     )?;
+    if capture.compact_requested()? {
+        // The worker context is compacted before this turn (`compaction::maintain`), so the turn
+        // states everything again (SPEC-026 D7).
+        continuation.delivered = continuity::Delivered::default();
+    }
     let mut requested = boundary::requested(configuration, capture, overrides, policy)?;
     requested["effectiveSettingsDigest"] = json!(crate::files::digest(&serde_json::to_vec(
         integration_settings
@@ -201,17 +220,21 @@ fn open_thread(
     capture.write_turn_context(
         &continuation,
         continuation.thread_id.is_some() && previous.as_ref().is_some_and(|b| b.input_version == 1),
+        web,
         &policy.denied_reads,
     )?;
     let runtime_workspace_roots = policy::runtime_workspace_roots(
         &capture.repository.root,
         &capture.directory,
-        capture.workspace.as_deref(),
+        capture
+            .workspace
+            .as_deref()
+            .or(capture.new_specification.as_deref()),
         configuration,
     )?;
     let mut params = json!({"cwd":capture.working_directory(),"model":configuration.model.model_id,
         "approvalPolicy":"never","permissions":"peer-ask","developerInstructions":continuity::DEVELOPER_INSTRUCTIONS,
-        "runtimeWorkspaceRoots":runtime_workspace_roots});
+        "runtimeWorkspaceRoots":runtime_workspace_roots,"config":policy::thread_config(web)});
     let method = if let Some(id) = &continuation.thread_id {
         params["threadId"] = json!(id);
         params["excludeTurns"] = json!(true);

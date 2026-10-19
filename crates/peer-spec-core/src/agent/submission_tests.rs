@@ -368,3 +368,100 @@ fn ask_and_edit_submissions_record_the_addressed_agent_and_a_post_none() {
             .unwrap()
     );
 }
+
+/// SPEC-026 D15: a suggested reply of the own agent's latest answer is posted once as the
+/// person's message and acted on; sending it again returns the same receipt; once the answer is
+/// no longer the latest message its replies are neither listed nor sendable.
+#[test]
+fn a_suggested_reply_is_sent_once_and_refused_once_stale() {
+    let fixture = ProposalFixture::new();
+    configure(&fixture);
+    let app = fixture.app();
+    let conversation = fixture.conversation_id.clone();
+    let trigger = app.latest_human_message(&conversation).unwrap().unwrap();
+    let answer = uuid::Uuid::new_v4().to_string();
+    crate::conversations::append_agent_message(
+        &app.writer().unwrap().store.connection,
+        &conversation,
+        &answer,
+        "Which format?",
+        "codex:fixture",
+        &trigger.id,
+        &["Markdown".into(), "Plain text".into()],
+    )
+    .unwrap();
+    // The composer's saved choice, not the Settings default, sends the reply.
+    let composer = app
+        .start_reply_draft(&conversation, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    app.save_composer_preferences(
+        &composer.id,
+        crate::conversations::ComposerPreferences {
+            to: ComposerRecipient::OwnAgent,
+            model: Some(crate::preferences::InlineChatDefaults {
+                model: crate::agent::ModelRef {
+                    provider: crate::agent::ProviderKind::Codex,
+                    model_id: "composer-model".into(),
+                },
+                reasoning_effort: "low".into(),
+            }),
+            automatically_apply_edits: None,
+        },
+    )
+    .unwrap();
+    let replies = |app: &Workbench| {
+        app.list_messages(&conversation, 0)
+            .unwrap()
+            .into_iter()
+            .find(|message| message.id == answer)
+            .unwrap()
+            .suggested_replies
+    };
+    assert_eq!(replies(&app), ["Markdown", "Plain text"]);
+    assert!(matches!(
+        app.send_suggested_reply(&conversation, &answer, 2),
+        Err(WorkbenchError::Conflict(_))
+    ));
+
+    let receipt = app.send_suggested_reply(&conversation, &answer, 1).unwrap();
+    let posted = app.latest_human_message(&conversation).unwrap().unwrap();
+    assert_eq!(posted.id, receipt.message_id);
+    assert_eq!(posted.body, "Plain text");
+    let run_id = match &receipt.action {
+        SubmitAction::TurnStarted { run_id } => run_id.clone(),
+        SubmitAction::Queued { job_id, .. } => job_id.clone(),
+        other => panic!("{other:?}"),
+    };
+    let run = app.agent_run(&run_id).unwrap();
+    assert_eq!(
+        (
+            run.requested_model.model_id.as_str(),
+            run.requested_reasoning_effort.as_str()
+        ),
+        ("composer-model", "low")
+    );
+    let count = app.list_messages(&conversation, 0).unwrap().len();
+    assert_eq!(
+        app.send_suggested_reply(&conversation, &answer, 1).unwrap(),
+        receipt,
+        "the same reply returns its receipt"
+    );
+    assert_eq!(app.list_messages(&conversation, 0).unwrap().len(), count);
+
+    assert!(
+        replies(&app).is_empty(),
+        "the answer is no longer the latest"
+    );
+    assert!(matches!(
+        app.send_suggested_reply(&conversation, &answer, 0),
+        Err(WorkbenchError::Conflict(_))
+    ));
+    if let SubmitAction::TurnStarted { run_id } = &receipt.action {
+        await_terminal(&app, run_id);
+    }
+    app.scheduling.stop_and_join().unwrap();
+    assert!(
+        app.wait_for_agents_to_stop(Duration::from_secs(10))
+            .unwrap()
+    );
+}

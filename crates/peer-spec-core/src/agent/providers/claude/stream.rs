@@ -3,18 +3,21 @@
 //! line type, which newer versions add freely.
 //!
 //! - `system/init` is verified against the invocation contract ([`verify_init`]).
-//! - `stream_event` content deltas of the main conversation (no `parent_tool_use_id`) build the
-//!   preview: the partial `answer` of the structured-output tool's JSON input, or plain text.
+//! - `stream_event` text deltas of the main conversation (no `parent_tool_use_id`) build the
+//!   preview: the streamed Markdown without its trailer (SPEC-026 D1, D15).
 //! - Main-conversation tool-use and result reports retain bounded work metadata without tool output.
+//! - A main-conversation `message_delta` stream event that ends the model's turn (`stop_reason`
+//!   `end_turn`) means the final answer is written ([`Line::Answering`]): a plain Markdown answer
+//!   has no earlier sign (SPEC-026 D1).
 //! - Main-conversation `assistant` usage and the `result` line's `modelUsage` are kept for the
 //!   turn's context usage report, before any other handling of the line (SPEC-012 D6);
 //!   `rate_limit_event` reports a limit bucket ([`Line::RateLimit`]).
-//! - The main conversation's `assistant` message calling the structured-output tool starts the
-//!   final answer ([`Line::Answering`]).
 //! - `command_lifecycle` reports a streamed user message starting or being dropped
 //!   ([`Line::Message`], `msg_lifecycle_v1`; SPEC-016 DD-13a).
 //! - `result` ends the turn ([`Finished`]).
-//! - `control_response` acknowledges an interrupt or a cancel; everything else is ignored.
+//! - `control_response` answers one of the turn's control requests (the hook registration, an
+//!   interrupt or a cancel); `control_request` is Claude Code asking the host
+//!   ([`Line::ControlRequest`]: the question hook, SPEC-026 D5); everything else is ignored.
 use super::invocation::PERMISSION_MODE;
 use super::usage::{self, RequestUsage};
 use crate::WorkbenchError;
@@ -25,8 +28,6 @@ use crate::agent::{output::preview, unavailable};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-/// The tool Claude Code adds for `--json-schema`; its input is the structured result.
-const STRUCTURED_OUTPUT: &str = "StructuredOutput";
 /// Largest preview text kept from plain text deltas.
 const PREVIEW_LIMIT: usize = 256 * 1024;
 
@@ -36,11 +37,15 @@ pub(super) enum Line {
     Init(Init),
     /// The preview changed.
     Preview,
-    /// Reported tool invocation metadata or an explicit tool result; no thinking blocks.
+    /// Reported tool invocation metadata, an explicit tool result or streamed thinking (never
+    /// redacted thinking).
     WorkSteps(Vec<StepUpdate>),
     /// A `rate_limit_event` the account's limits record (SPEC-012 D6).
     RateLimit(LimitBucket),
-    /// The model calls the structured-output tool: the final answer is being written.
+    /// Claude Code compacted the session (`compact_boundary`): what Peer Spec gave it earlier
+    /// may no longer be in it (SPEC-026 D7).
+    Compacted,
+    /// The model ended its turn: the final answer is written and no more messages are taken.
     Answering,
     /// A user message streamed into the turn, identified by the `uuid` it was sent with.
     Message {
@@ -48,10 +53,18 @@ pub(super) enum Line {
         progress: MessageProgress,
     },
     Finished(Finished),
-    /// A control response to the request with this identity; `cancelled` is a cancel's outcome.
+    /// A control response to the request with this identity; `cancelled` is a cancel's outcome
+    /// and `error` Claude Code's explanation when it refused the request.
     ControlResponse {
         request_id: String,
         cancelled: Option<bool>,
+        error: Option<String>,
+    },
+    /// Claude Code asks the host something and waits for the `control_response` with this
+    /// `request_id`; `request` is the request as sent (`subtype`, ...).
+    ControlRequest {
+        request_id: String,
+        request: Value,
     },
     Other,
 }
@@ -83,7 +96,7 @@ pub(super) struct Finished {
     /// `success`, `error_during_execution`, `error_max_turns`, ...
     pub subtype: String,
     pub session_id: String,
-    /// The structured output as JSON text, else the result text; `None` for an error.
+    /// The final Markdown reply (`result`); `None` for an error.
     pub output: Option<String>,
     /// For an error, Claude Code's own explanation (its `result` text, for example an API or
     /// sign-in failure) on one line, cut with `…` after [`ERROR_TEXT_LIMIT`] characters, when it
@@ -102,18 +115,22 @@ pub(super) struct Expected<'a> {
     /// alias or context variant, the full identifier it resolves to (`discovery`).
     pub models: &'a [&'a str],
     pub minimum_version: &'a str,
-    /// The exact tools the turn's grant names (`invocation::Grant::tools`).
+    /// The exact tools the turn names (`invocation::turn_tools`).
     pub tools: &'a [&'a str],
 }
 
 /// Accumulates the main conversation's streamed content into a preview.
 #[derive(Default)]
 pub(super) struct Stream {
-    /// Content block index → whether it is the structured-output tool, and its text so far.
-    blocks: BTreeMap<u64, (bool, String)>,
+    /// Text content block index → its text so far.
+    blocks: BTreeMap<u64, String>,
     preview: String,
     /// Bounded partial tool arguments; completed assistant messages provide authoritative input.
     tools: BTreeMap<u64, ToolBlock>,
+    /// Content block index -> the reasoning step of the thinking block that is streaming there.
+    thoughts: BTreeMap<u64, String>,
+    /// Thinking blocks seen this turn; names the next reasoning step.
+    thought_count: u64,
     /// The usage of the last main-conversation request that reported a readable one.
     request_usage: Option<RequestUsage>,
     /// The `result` line's `modelUsage`, for the context window.
@@ -144,24 +161,20 @@ impl Stream {
             Some("system") if value["subtype"] == "init" => {
                 verify_init(value, expected).map(Line::Init)
             }
+            Some("system") if value["subtype"] == "compact_boundary" => Ok(Line::Compacted),
+            Some("stream_event")
+                if value["parent_tool_use_id"].is_null()
+                    && value["event"]["type"] == "message_delta"
+                    && value["event"]["delta"]["stop_reason"] == "end_turn" =>
+            {
+                Ok(Line::Answering)
+            }
             Some("stream_event") if value["parent_tool_use_id"].is_null() => {
                 Ok(if self.event(&value["event"]) {
                     Line::Preview
                 } else {
                     Line::Other
                 })
-            }
-            Some("assistant")
-                if value["parent_tool_use_id"].is_null()
-                    && value["message"]["content"]
-                        .as_array()
-                        .is_some_and(|blocks| {
-                            blocks.iter().any(|block| {
-                                block["type"] == "tool_use" && block["name"] == STRUCTURED_OUTPUT
-                            })
-                        }) =>
-            {
-                Ok(Line::Answering)
             }
             Some("command_lifecycle") => Ok(match value["state"].as_str() {
                 Some("started") => MessageProgress::Started,
@@ -185,6 +198,16 @@ impl Stream {
                     .unwrap_or_default()
                     .to_owned(),
                 cancelled: value["response"]["response"]["cancelled"].as_bool(),
+                error: (value["response"]["subtype"] == "error").then(|| {
+                    value["response"]["error"]
+                        .as_str()
+                        .unwrap_or("no reason given")
+                        .to_owned()
+                }),
+            }),
+            Some("control_request") => Ok(Line::ControlRequest {
+                request_id: value["request_id"].as_str().unwrap_or_default().to_owned(),
+                request: value["request"].clone(),
             }),
             _ => Ok(Line::Other),
         }
@@ -275,6 +298,30 @@ impl Stream {
                     return Vec::new();
                 };
                 match event["type"].as_str() {
+                    Some("content_block_start") if event["content_block"]["type"] == "thinking" => {
+                        if self.thoughts.len() >= 200 {
+                            return Vec::new();
+                        }
+                        let id = format!("thinking-{}", self.thought_count);
+                        self.thought_count += 1;
+                        let step =
+                            reasoning_step(&id, event["content_block"]["thinking"].as_str(), false);
+                        self.thoughts.insert(index, id);
+                        vec![step]
+                    }
+                    Some("content_block_delta") if event["delta"]["type"] == "thinking_delta" => {
+                        match (
+                            self.thoughts.get(&index),
+                            event["delta"]["thinking"].as_str(),
+                        ) {
+                            (Some(id), Some(text)) => vec![reasoning_step(id, Some(text), false)],
+                            _ => Vec::new(),
+                        }
+                    }
+                    Some("content_block_stop") if self.thoughts.contains_key(&index) => {
+                        let id = self.thoughts.remove(&index).expect("checked above");
+                        vec![reasoning_step(&id, None, true)]
+                    }
                     Some("content_block_start") if event["content_block"]["type"] == "tool_use" => {
                         let block = &event["content_block"];
                         let Some(step) = tool_step(block, true) else {
@@ -344,35 +391,25 @@ impl Stream {
         };
         match event["type"].as_str() {
             Some("content_block_start") => {
-                let block = &event["content_block"];
-                let structured = block["type"] == "tool_use" && block["name"] == STRUCTURED_OUTPUT;
-                if structured || block["type"] == "text" {
-                    self.blocks.insert(index, (structured, String::new()));
+                if event["content_block"]["type"] == "text" {
+                    self.blocks.insert(index, String::new());
                 }
                 false
             }
-            Some("content_block_delta") => {
-                let Some((structured, text)) = self.blocks.get_mut(&index) else {
-                    return false;
-                };
-                let delta = &event["delta"];
-                let chunk = match (delta["type"].as_str(), *structured) {
-                    (Some("input_json_delta"), true) => delta["partial_json"].as_str(),
-                    (Some("text_delta"), false) => delta["text"].as_str(),
-                    _ => None,
-                };
-                let Some(chunk) = chunk else {
+            Some("content_block_delta") if event["delta"]["type"] == "text_delta" => {
+                let (Some(text), Some(chunk)) =
+                    (self.blocks.get_mut(&index), event["delta"]["text"].as_str())
+                else {
                     return false;
                 };
                 if text.len() + chunk.len() > crate::agent::output::FINAL_LIMIT {
                     return false;
                 }
                 text.push_str(chunk);
-                let next = if *structured {
-                    preview::answer(text).unwrap_or_default()
-                } else {
-                    text.chars().take(PREVIEW_LIMIT).collect()
-                };
+                let next: String = preview::without_trailer(text)
+                    .chars()
+                    .take(PREVIEW_LIMIT)
+                    .collect();
                 if next.is_empty() || next == self.preview {
                     return false;
                 }
@@ -381,6 +418,22 @@ impl Stream {
             }
             _ => false,
         }
+    }
+}
+
+/// A streamed thinking block as a reasoning step, like a Codex reasoning summary: the text appends
+/// as it arrives, bounded by the step's detail limit. Redacted thinking has no such block.
+fn reasoning_step(id: &str, text: Option<&str>, ended: bool) -> StepUpdate {
+    StepUpdate {
+        id: id.into(),
+        kind: Kind::ReasoningSummary,
+        label: "Reasoning summary".into(),
+        detail: text
+            .filter(|text| !text.is_empty())
+            .map(|text| bounded(text, DETAIL_LIMIT)),
+        started: !ended,
+        ended,
+        append_detail: true,
     }
 }
 
@@ -412,6 +465,17 @@ fn tool_step(block: &Value, started: bool) -> Option<StepUpdate> {
             input["file_path"].as_str().unwrap_or(name),
             None,
         ),
+        // Every query and URL is listed in the run's details (SPEC-026 D6, probe 4).
+        "WebSearch" => (
+            Kind::WebSearch,
+            input["query"].as_str().unwrap_or(name),
+            input["query"].as_str().map(str::to_owned),
+        ),
+        "WebFetch" => (
+            Kind::WebFetch,
+            input["url"].as_str().unwrap_or(name),
+            input["url"].as_str().map(str::to_owned),
+        ),
         _ => return None,
     };
     Some(StepUpdate {
@@ -427,8 +491,8 @@ fn tool_step(block: &Value, started: bool) -> Option<StepUpdate> {
 
 /// Verifies the session-start report against the invocation contract, the turn's grant and the
 /// admitted model (REQ-065.5, REQ-066.3, REQ-069.2, SPEC-016 DD-08): the permission mode and
-/// exactly the grant's tools, so Bash without the commands setting or a missing edit tool refuses
-/// the turn. A report outside the contract refuses the turn and names what was found.
+/// exactly the turn's tools, so Bash without the commands setting, a web tool with web access off
+/// or a missing edit tool refuses the turn. A report outside the contract refuses the turn and names what was found.
 pub(super) fn verify_init(value: &Value, expected: &Expected<'_>) -> Result<Init, WorkbenchError> {
     let refuse = |what: String| {
         Err(unavailable(&format!(
@@ -455,7 +519,7 @@ pub(super) fn verify_init(value: &Value, expected: &Expected<'_>) -> Result<Init
     let extra: Vec<&str> = tools
         .iter()
         .copied()
-        .filter(|tool| !expected.tools.contains(tool) && *tool != STRUCTURED_OUTPUT)
+        .filter(|tool| !expected.tools.contains(tool))
         .collect();
     if !extra.is_empty() {
         return refuse(format!("extra tools {}", extra.join(", ")));
@@ -527,8 +591,6 @@ fn finished(value: &Value) -> Result<Finished, WorkbenchError> {
         .to_owned();
     let output = if is_error {
         None
-    } else if !value["structured_output"].is_null() {
-        Some(value["structured_output"].to_string())
     } else {
         value["result"].as_str().map(str::to_owned)
     };
@@ -576,7 +638,7 @@ mod tests {
 
     fn init() -> Value {
         json!({"type":"system","subtype":"init","session_id":"s1","model":"claude-haiku-5-5",
-            "permissionMode":"dontAsk","tools":["Glob","Grep","Read","StructuredOutput"],"mcp_servers":[],
+            "permissionMode":"dontAsk","tools":["Glob","Grep","Read"],"mcp_servers":[],
             "plugins":[{"name":"cc-plugin-agents-md","path":"builtin","source":"cc-plugin-agents-md@builtin"}],
             "claude_code_version":"2.1.293","capabilities":["interrupt_receipt_v1"]})
     }
@@ -624,52 +686,171 @@ mod tests {
     /// is refused; the commands grant expects it, and the edit-tools grant expects Edit and Write.
     #[test]
     fn verify_init_refuses_bash_without_the_setting() {
+        use super::super::invocation::Grant;
         let workspace = std::path::Path::new("/w");
-        let tools = |grant: super::super::invocation::Grant<'_>| Expected {
+        let scratch = std::path::Path::new("/s");
+        let tools = |grant: Grant<'_>| Expected {
             tools: grant.tools(),
             ..expected()
         };
-        let edit_tools = tools(super::super::invocation::Grant::EditTools { workspace });
-        let commands = tools(super::super::invocation::Grant::Commands {
+        let edit_tools = tools(Grant::EditTools { workspace, scratch });
+        let scratch_only = tools(Grant::ScratchOnly { scratch });
+        let commands = tools(Grant::Commands {
             workspace,
+            scratch,
             sandbox: None,
         });
         let mut report = init();
+        report["tools"] = json!(["Bash", "Edit", "Glob", "Grep", "Read", "Write"]);
+        let error = verify_init(&report, &edit_tools).unwrap_err().to_string();
+        assert!(error.contains("extra tools Bash"), "{error}");
+        verify_init(&report, &commands).unwrap();
+        report["tools"] = json!(["Edit", "Glob", "Grep", "Read", "Write"]);
+        verify_init(&report, &edit_tools).unwrap();
+        // SPEC-026 D3: a grant without a workspace still has the edit tools, for scratch.
+        verify_init(&report, &scratch_only).unwrap();
+        let error = verify_init(&report, &commands).unwrap_err().to_string();
+        assert!(error.contains("missing tools Bash"), "{error}");
+        // SPEC-026 D1: no structured-output tool is expected any more.
+        report["tools"] = json!(["Edit", "Glob", "Grep", "Read", "StructuredOutput", "Write"]);
+        let error = verify_init(&report, &edit_tools).unwrap_err().to_string();
+        assert!(error.contains("extra tools StructuredOutput"), "{error}");
+    }
+
+    /// SPEC-026 D5, D6: the session must report exactly the turn's tools, the question tool
+    /// always and the web tools only with web access on; a hook callback decodes as a control
+    /// request and a refused control request names its reason.
+    #[test]
+    fn init_expects_the_turn_tools_and_control_requests_decode() {
+        let workspace = std::path::Path::new("/w");
+        let scratch = std::path::Path::new("/s");
+        let grant = super::super::invocation::Grant::EditTools { workspace, scratch };
+        let off = super::super::invocation::turn_tools(grant, false);
+        let on = super::super::invocation::turn_tools(grant, true);
+        let mut report = init();
         report["tools"] = json!([
-            "Bash",
+            "AskUserQuestion",
             "Edit",
             "Glob",
             "Grep",
             "Read",
-            "StructuredOutput",
+            "WebFetch",
+            "WebSearch",
             "Write"
         ]);
-        let error = verify_init(&report, &edit_tools).unwrap_err().to_string();
-        assert!(error.contains("extra tools Bash"), "{error}");
-        verify_init(&report, &commands).unwrap();
-        report["tools"] = json!(["Edit", "Glob", "Grep", "Read", "StructuredOutput", "Write"]);
-        verify_init(&report, &edit_tools).unwrap();
-        let error = verify_init(&report, &commands).unwrap_err().to_string();
-        assert!(error.contains("missing tools Bash"), "{error}");
+        verify_init(
+            &report,
+            &Expected {
+                tools: &on,
+                ..expected()
+            },
+        )
+        .unwrap();
+        let error = verify_init(
+            &report,
+            &Expected {
+                tools: &off,
+                ..expected()
+            },
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("extra tools WebFetch, WebSearch"), "{error}");
+        report["tools"] = json!(["Edit", "Glob", "Grep", "Read", "Write"]);
+        let error = verify_init(
+            &report,
+            &Expected {
+                tools: &off,
+                ..expected()
+            },
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("missing tools AskUserQuestion"), "{error}");
+
+        let mut stream = Stream::default();
+        let callback = json!({"type": "control_request", "request_id": "r1", "request": {
+            "subtype": "hook_callback", "callback_id": "ask_hook",
+            "input": {"tool_name": "AskUserQuestion"}}});
+        assert_eq!(
+            stream.line(&callback, &expected()).unwrap(),
+            Line::ControlRequest {
+                request_id: "r1".into(),
+                request: callback["request"].clone()
+            }
+        );
+        let refused = json!({"type": "control_response", "response": {"subtype": "error",
+            "request_id": "peer-spec-hooks", "error": "no hooks"}});
+        assert_eq!(
+            stream.line(&refused, &expected()).unwrap(),
+            Line::ControlResponse {
+                request_id: "peer-spec-hooks".into(),
+                cancelled: None,
+                error: Some("no hooks".into())
+            }
+        );
     }
 
-    /// The preview follows the structured output's partial answer, ignores sub-agent events and
-    /// tolerates unknown lines.
+    /// SPEC-026 D6 (probe 4): web searches and fetches are work steps naming the query and URL.
     #[test]
-    fn the_preview_follows_the_structured_answer() {
+    fn web_tool_calls_are_work_steps_with_their_query_and_url() {
+        let mut stream = Stream::default();
+        let assistant = json!({"type":"assistant","parent_tool_use_id":null,"message":{"content":[
+            {"type":"tool_use","id":"search","name":"WebSearch","input":{"query":"Rust 1.0 release date"}},
+            {"type":"tool_use","id":"fetch","name":"WebFetch","input":{"url":"https://example.com/a","prompt":"Summarize"}},
+            {"type":"tool_use","id":"ask","name":"AskUserQuestion","input":{"questions":[]}}
+        ]}});
+        let Line::WorkSteps(steps) = stream.line(&assistant, &expected()).unwrap() else {
+            panic!("web tools not reported");
+        };
+        let reported: Vec<(Kind, &str, Option<&str>)> = steps
+            .iter()
+            .map(|step| (step.kind, step.label.as_str(), step.detail.as_deref()))
+            .collect();
+        assert_eq!(
+            reported,
+            [
+                (
+                    Kind::WebSearch,
+                    "Rust 1.0 release date",
+                    Some("Rust 1.0 release date")
+                ),
+                (
+                    Kind::WebFetch,
+                    "https://example.com/a",
+                    Some("https://example.com/a")
+                ),
+            ]
+        );
+    }
+
+    /// SPEC-026 D1, REQ-155.1: the preview is the streamed Markdown without its trailer; it
+    /// ignores sub-agent events and tolerates unknown lines; the result's text is the output.
+    #[test]
+    fn the_preview_follows_the_streamed_markdown_without_its_trailer() {
         let mut stream = Stream::default();
         let start = json!({"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_start","index":1,
-            "content_block":{"type":"tool_use","name":"StructuredOutput","input":{}}}});
+            "content_block":{"type":"text","text":""}}});
         assert_eq!(stream.line(&start, &expected()).unwrap(), Line::Other);
-        for chunk in ["{\"answer\":\"Blue", " heron\",\"proposal\":null}"] {
+        for chunk in ["## Blue", " heron\n<!-- peer"] {
             let delta = json!({"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":1,
-                "delta":{"type":"input_json_delta","partial_json":chunk}}});
+                "delta":{"type":"text_delta","text":chunk}}});
             assert_eq!(stream.line(&delta, &expected()).unwrap(), Line::Preview);
         }
-        assert_eq!(stream.preview(), "Blue heron");
+        assert_eq!(stream.preview(), "## Blue heron");
+        let trailer = json!({"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":1,
+            "delta":{"type":"text_delta","text":"-spec\nreply: Yes\n-->"}}});
+        assert_eq!(stream.line(&trailer, &expected()).unwrap(), Line::Other);
+        assert_eq!(stream.preview(), "## Blue heron");
         let nested = json!({"type":"stream_event","parent_tool_use_id":"toolu_1","event":{"type":"content_block_delta","index":1,
-            "delta":{"type":"input_json_delta","partial_json":"x"}}});
+            "delta":{"type":"text_delta","text":"x"}}});
         assert_eq!(stream.line(&nested, &expected()).unwrap(), Line::Other);
+        // Only the end of the model's turn closes steering; a tool call's stop does not.
+        for (reason, line) in [("tool_use", Line::Other), ("end_turn", Line::Answering)] {
+            let stop = json!({"type":"stream_event","parent_tool_use_id":null,
+                "event":{"type":"message_delta","delta":{"stop_reason":reason}}});
+            assert_eq!(stream.line(&stop, &expected()).unwrap(), line);
+        }
         assert_eq!(
             stream
                 .line(&json!({"type":"rate_limit_event"}), &expected())
@@ -677,13 +858,13 @@ mod tests {
             Line::Other
         );
         let result = json!({"type":"result","subtype":"success","is_error":false,"session_id":"s1",
-            "structured_output":{"answer":"Blue heron","proposal":null},"result":"ignored"});
+            "result":"## Blue heron\n<!-- peer-spec\nreply: Yes\n-->"});
         let Line::Finished(finished) = stream.line(&result, &expected()).unwrap() else {
             panic!("a result ends the turn");
         };
         assert_eq!(
-            serde_json::from_str::<Value>(finished.output.as_deref().unwrap()).unwrap(),
-            json!({"answer":"Blue heron","proposal":null})
+            finished.output.as_deref(),
+            Some("## Blue heron\n<!-- peer-spec\nreply: Yes\n-->")
         );
     }
 
@@ -758,7 +939,8 @@ mod tests {
     }
 
     #[test]
-    fn claude_work_steps_capture_named_tools_and_explicit_results_without_thinking_or_contents() {
+    fn claude_work_steps_capture_named_tools_and_explicit_results_without_completed_thinking_or_contents()
+     {
         let fixture = crate::review::test_support::ProposalFixture::new();
         let app = fixture.app();
         let mut capture = crate::agent::work_steps::begin(&app.core, &fixture.run_id).unwrap();
@@ -829,8 +1011,39 @@ mod tests {
             "a successful tool result is not a reported exit code"
         );
         assert!(steps[0].ended);
-        let thinking = json!({"type":"stream_event","event":{"type":"content_block_delta","index":2,"delta":{"type":"thinking_delta","thinking":"PRIVATE"}}});
-        assert_eq!(stream.line(&thinking, &expected()).unwrap(), Line::Other);
+    }
+
+    #[test]
+    fn claude_thinking_streams_as_a_reasoning_step_and_redacted_thinking_stays_hidden() {
+        let fixture = crate::review::test_support::ProposalFixture::new();
+        let app = fixture.app();
+        let mut capture = crate::agent::work_steps::begin(&app.core, &fixture.run_id).unwrap();
+        let mut stream = Stream::default();
+        let events = [
+            json!({"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}),
+            json!({"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"**Checking** the "}}),
+            json!({"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"retry rules"}}),
+            json!({"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"PRIVATE SIGNATURE"}}),
+            json!({"type":"content_block_stop","index":0}),
+            json!({"type":"content_block_start","index":1,"content_block":{"type":"redacted_thinking","data":"PRIVATE REDACTED"}}),
+            json!({"type":"content_block_delta","index":1,"delta":{"type":"thinking_delta","thinking":"PRIVATE REDACTED DELTA"}}),
+            json!({"type":"content_block_stop","index":1}),
+        ];
+        for event in events {
+            let line = json!({"type":"stream_event","parent_tool_use_id":null,"event":event});
+            if let Line::WorkSteps(steps) = stream.line(&line, &expected()).unwrap() {
+                capture.record(&app.core, &fixture.run_id, steps).unwrap();
+            }
+        }
+        let steps = app.run_work_steps(&fixture.run_id).unwrap().unwrap();
+        assert_eq!(steps.len(), 1);
+        assert_eq!(steps[0].kind, Kind::ReasoningSummary);
+        assert_eq!(
+            steps[0].detail.as_deref(),
+            Some("**Checking** the retry rules")
+        );
+        assert!(steps[0].started_at.is_some() && steps[0].ended_at.is_some());
+        assert!(!serde_json::to_string(&steps).unwrap().contains("PRIVATE"));
     }
 
     #[test]

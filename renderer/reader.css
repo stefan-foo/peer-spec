@@ -213,7 +213,9 @@ body {
   border-left: 1px solid color-mix(in srgb, CanvasText 15%, Canvas); color: color-mix(in srgb, CanvasText 60%, Canvas);
 }
 .discussion-work.is-expanded .discussion-work-steps { display: grid; }
-.discussion-work-interim { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* The streamed answer is laid out as the posted message will be: the blocks of its body, the last one without a margin. */
+.discussion-work-interim { overflow-wrap: anywhere; }
+.discussion-transcript .discussion-message-body .discussion-work-interim > :last-child { margin-bottom: 0; }
 /* Spacing: these outweigh the transcript's block rules for message text above. */
 .discussion-transcript .discussion-message-body .discussion-work-summary { margin: 0; }
 .discussion-transcript .discussion-message-body .discussion-work-steps { margin: 4px 0 6px 4px; padding: 0 0 0 12px; }
@@ -243,6 +245,17 @@ body {
 }
 .discussion-work-action:hover { color: CanvasText; background: color-mix(in srgb, CanvasText 9%, transparent); }
 .discussion-work-action:focus-visible { outline: 2px solid LinkText; outline-offset: 1px; }
+/* SPEC-026 D15: the suggested replies under your agent's latest answer; compact secondary buttons that wrap to the
+   next line in a narrow window. The renderer makes them of `span.discussion-suggested-reply`. */
+.discussion-suggested-replies { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 2px; }
+button.discussion-suggested-reply {
+  min-height: 22px; max-width: 100%; padding: 2px 10px; border: 1px solid color-mix(in srgb, CanvasText 22%, Canvas);
+  border-radius: 6px; background: transparent; color: CanvasText; font: 500 12px/16px system-ui, sans-serif;
+  text-align: start; overflow-wrap: anywhere; cursor: default;
+}
+button.discussion-suggested-reply:hover:not(:disabled) { background: color-mix(in srgb, CanvasText 9%, transparent); }
+button.discussion-suggested-reply:focus-visible { outline: 2px solid LinkText; outline-offset: 1px; }
+button.discussion-suggested-reply:disabled { color: color-mix(in srgb, CanvasText 45%, Canvas); }
 /* "Cooking…" shimmers slowly while the turn runs; Reduce Motion keeps it still, and forced colours keep it readable. */
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
   .discussion-work.is-running .discussion-work-label {

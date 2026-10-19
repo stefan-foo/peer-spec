@@ -46,6 +46,7 @@ describe("live discussion work", () => {
     const workUpdates = [{ runId: "new-run", markup: "Preparing" }];
     await act(async () => {
       view.rerender(h(ContentSurface, { ...props, content: null, workUpdates }));
+      await Promise.resolve();
     });
     await act(async () => {
       rejectPrevious?.(false);

@@ -155,6 +155,15 @@ fn establish(
     capture: &Capture,
     provider: &Provider,
 ) -> Result<Value, WorkbenchError> {
+    establish_with_web(app, run, capture, provider, true)
+}
+fn establish_with_web(
+    app: &Workbench,
+    run: &AgentRun,
+    capture: &Capture,
+    provider: &Provider,
+    web: bool,
+) -> Result<Value, WorkbenchError> {
     let policy = &context_policy(app, run);
     let mut transport = provider.spawn(capture);
     let settings =
@@ -167,6 +176,7 @@ fn establish(
         &[],
         &settings.boundary,
         policy,
+        web,
         &mut transport,
     );
     provider.assert_thread_requests();
@@ -216,6 +226,90 @@ fn persistent_thread_resumes_after_reopen_with_only_new_content_and_immutable_au
     let calls = std::fs::read_to_string(provider.log).unwrap();
     assert_eq!(calls.matches("thread/start").count(), 1);
     assert_eq!(calls.matches("thread/resume").count(), 1);
+}
+
+/// SPEC-026 D6 (probe 4): every thread opening sets web search explicitly, and web off also
+/// turns apps off; switching it between turns resumes the same context.
+#[test]
+fn web_access_is_set_per_thread_and_switching_it_keeps_the_context() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let run = app.agent_run(&fixture.run_id).unwrap();
+    bind_context(&app, &run);
+    let capture = captured(&app, &run);
+    let provider = Provider::new(&fixture.root, "ok");
+    let first = establish_with_web(&app, &run, &capture, &provider, true).unwrap();
+    continuity::pending(&app.writer().unwrap().store.connection, &run).unwrap();
+    continuity::acknowledged(&app.writer().unwrap().store.connection, &run, &capture).unwrap();
+    let off = next(&app, &run);
+    let off_capture = captured(&app, &off);
+    let resumed = establish_with_web(&app, &off, &off_capture, &provider, false).unwrap();
+    assert_eq!(first["thread"]["id"], resumed["thread"]["id"]);
+    let configs: Vec<(String, Value)> = std::fs::read_to_string(&provider.requests)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|frame| {
+            matches!(
+                frame["method"].as_str(),
+                Some("thread/start" | "thread/resume")
+            )
+        })
+        .map(|frame| {
+            (
+                frame["method"].as_str().unwrap().to_owned(),
+                frame["params"]["config"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        configs,
+        [
+            ("thread/start".to_owned(), json!({"web_search": "live"})),
+            (
+                "thread/resume".to_owned(),
+                json!({"web_search": "disabled", "features": {"apps": false}})
+            ),
+        ]
+    );
+}
+
+/// SPEC-026 D6: a refinement thread carries the same web `config` as a discussion thread: web
+/// search live with the switch on, disabled with apps off when it is off.
+#[test]
+fn a_refinement_thread_follows_the_web_switch() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let run = app.agent_run(&fixture.run_id).unwrap();
+    let capture = captured(&app, &run);
+    let provider = Provider::new(&fixture.root, "ok");
+    for web in [true, false] {
+        let mut transport = provider.spawn(&capture);
+        let thread_id = crate::agent::providers::codex::refinement::start_thread(
+            &mut transport,
+            &configuration(),
+            &capture.repository.working_directory,
+            &capture.repository.root,
+            &capture.directory,
+            web,
+        )
+        .unwrap();
+        assert_eq!(thread_id, "fixture-thread");
+    }
+    let configs: Vec<Value> = std::fs::read_to_string(&provider.requests)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|frame| frame["method"] == "thread/start")
+        .map(|frame| frame["params"]["config"].clone())
+        .collect();
+    assert_eq!(
+        configs,
+        [
+            json!({"web_search": "live"}),
+            json!({"web_search": "disabled", "features": {"apps": false}})
+        ]
+    );
 }
 
 #[test]
@@ -477,6 +571,7 @@ fn stopped_during_thread_setup(
         &[],
         &settings.boundary,
         &context_policy(app, run),
+        true,
         &mut transport,
     )
     .unwrap_err();
@@ -573,11 +668,10 @@ fn a_workspace_context_starts_and_resumes_its_thread_in_the_workspace() {
     assert_eq!(resumed["thread"]["cwd"], json!(workspace));
 }
 
-/// SPEC-020 decision 1: a context whose boundary records other developer instructions (an
-/// earlier Peer Spec wording) is refused once with that reason; any other boundary change keeps
-/// the permission-settings reason.
+/// SPEC-026 D4, REQ-150.1: the developer instructions are not part of the boundary, so a
+/// rewording never refuses a context; a changed repository or permission setting does.
 #[test]
-fn changed_instructions_name_the_reason_for_a_new_context() {
+fn only_a_security_change_refuses_the_context() {
     let fixture = ProposalFixture::new();
     let app = fixture.app();
     let run = app.agent_run(&fixture.run_id).unwrap();
@@ -585,21 +679,77 @@ fn changed_instructions_name_the_reason_for_a_new_context() {
     let capture = captured(&app, &run);
     let policy = context_policy(&app, &run);
     let requested = boundary::requested(&configuration(), &capture, &[], &policy).unwrap();
+    assert!(requested.get("developerInstructions").is_none());
     let response = establish(&app, &run, &capture, &Provider::new(&fixture.root, "ok")).unwrap();
     let mut earlier = requested.clone();
-    earlier["developerInstructions"] = json!("Earlier Peer Spec instructions.");
-    let recorded =
-        Boundary::from_response(earlier.clone(), &response, &configuration(), &capture).unwrap();
-    let error = recorded.verify_requested(&requested).unwrap_err();
-    assert!(
-        error.to_string().contains("agent instructions changed"),
-        "{error}"
-    );
     earlier["repository"] = json!("elsewhere");
     let recorded = Boundary::from_response(earlier, &response, &configuration(), &capture).unwrap();
     let error = recorded.verify_requested(&requested).unwrap_err();
     assert!(
-        error.to_string().contains("permission settings changed"),
+        matches!(&error, WorkbenchError::ContextRefused(message)
+            if message.contains("permission settings changed")),
         "{error}"
     );
+}
+
+/// SPEC-026 D4, SCN-419 with Codex: after a rewording the context resumes and its next turn gives
+/// the current instructions once as an application entry (`turn/start` `additionalContext`); the
+/// turn after it does not repeat them.
+#[test]
+fn changed_instructions_resume_the_codex_context_and_are_sent_once() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let run = app.agent_run(&fixture.run_id).unwrap();
+    bind_context(&app, &run);
+    let provider = Provider::new(&fixture.root, "ok");
+    let capture = captured(&app, &run);
+    let first = establish(&app, &run, &capture, &provider).unwrap();
+    let update = |capture: &Capture| {
+        capture
+            .additional_context(
+                crate::agent::providers::EditingMeans::ConfinedCommands,
+                None,
+            )
+            .unwrap()
+            .get("peerspec_instructions")
+            .cloned()
+    };
+    assert_eq!(update(&capture), None);
+    continuity::pending(&app.writer().unwrap().store.connection, &run).unwrap();
+    continuity::acknowledged(&app.writer().unwrap().store.connection, &run, &capture).unwrap();
+    // A Peer Spec update reworded the instructions this context received.
+    app.writer()
+        .unwrap()
+        .store
+        .connection
+        .execute(
+            "UPDATE agent_continuity SET delivered=json_set(delivered,'$.instructions_digest','sha256:earlier') WHERE context_id=?1",
+            [&run.context_id],
+        )
+        .unwrap();
+    let reworded = next(&app, &run);
+    let reworded_capture = captured(&app, &reworded);
+    let resumed = establish(&app, &reworded, &reworded_capture, &provider).unwrap();
+    assert_eq!(first["thread"]["id"], resumed["thread"]["id"]);
+    let entry = update(&reworded_capture).unwrap();
+    assert_eq!(entry["kind"], "application");
+    assert_eq!(
+        entry["value"],
+        format!(
+            "Peer Spec's instructions for this discussion are now:
+{}",
+            continuity::DEVELOPER_INSTRUCTIONS
+        )
+    );
+    continuity::pending(&app.writer().unwrap().store.connection, &reworded).unwrap();
+    continuity::acknowledged(
+        &app.writer().unwrap().store.connection,
+        &reworded,
+        &reworded_capture,
+    )
+    .unwrap();
+    let after = next(&app, &reworded);
+    let after_capture = captured(&app, &after);
+    establish(&app, &after, &after_capture, &provider).unwrap();
+    assert_eq!(update(&after_capture), None);
 }

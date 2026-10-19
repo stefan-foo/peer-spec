@@ -21,6 +21,7 @@ import { runAppCommand } from "../../app/appCommands";
 import { currentPlatform, shortcutLabel } from "../../theme/platform";
 import {
   canSteerNow,
+  contextChangeNotice,
   hasDiscussionTurn,
   isModeChangePending,
   needsAgentSettings,
@@ -447,6 +448,11 @@ export function Composer({
         <p className="composer-to-notice" role="status">
           {`${recipientUnavailableText(snapshot.toNotice)} · switched to your agent`}
         </p>
+      )}
+      {showsAgentControls && snapshot.state?.context_change != null && (
+        <InlineNotice severity="warning" density="compact">
+          {contextChangeNotice(snapshot.state.context_change)}
+        </InlineNotice>
       )}
       <div className="composer-controls">
         {leading}

@@ -126,6 +126,17 @@ pub struct SubmitReceipt {
     pub action: SubmitAction,
 }
 
+/// The durable outcome of sending a suggested reply (SPEC-026 D15), returned again for the same
+/// reply.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct SuggestedReplyReceipt {
+    pub conversation_id: String,
+    /// The person's message that carries the reply.
+    pub message_id: String,
+    pub action: SubmitAction,
+}
+
 impl SubmitRequest {
     pub(super) fn validate(&self) -> Result<(), WorkbenchError> {
         crate::conversations::valid_id(&self.draft_id)?;
@@ -206,6 +217,109 @@ impl Workbench {
             )
         });
         self.commit_submission(&request, turn)
+    }
+
+    /// Sends suggested reply `index` of the agent answer `message_id` (SPEC-026 D15): in one
+    /// transaction checks that the answer is still the discussion's latest message, written by
+    /// the local person's own agent, and offers that reply, then posts its text as the person's
+    /// message to their own agent and acts on it as [`Self::submit_and_act`] would (the same
+    /// queueing rules, an answer only where the discussion offers no edits) with the choice the
+    /// discussion's composer would send: its saved model and reasoning level, else the Settings
+    /// defaults. Idempotent by `(message_id, index)`: sending the same reply again returns the
+    /// stored receipt.
+    ///
+    /// Errors: `Conflict` when the reply is no longer offered (someone wrote since, or the index
+    /// names none), so the interface re-reads; those of [`Self::submit_and_act`].
+    pub fn send_suggested_reply(
+        &self,
+        conversation_id: &str,
+        message_id: &str,
+        index: u32,
+    ) -> Result<SuggestedReplyReceipt, WorkbenchError> {
+        crate::conversations::valid_id(conversation_id)?;
+        crate::conversations::valid_id(message_id)?;
+        let submission_id = suggested_reply_identity(message_id, index);
+        if let Some(receipt) = stored_reply_receipt(&*self.core.reads()?, &submission_id)? {
+            return Ok(receipt);
+        }
+        let _in_flight = self.agents.begin_submission(&submission_id);
+        let (owner, choice) = {
+            let reads = self.core.reads()?;
+            (
+                crate::conversations::required_conversation(&reads, conversation_id)?.owner()?,
+                super::requests::discussion_choice(&reads, conversation_id)?,
+            )
+        };
+        let turn = TurnPreparation::prepare(
+            &self.core,
+            capture::AdmissionContext::prepare_for_owner(&self.core, &owner),
+            choice,
+        );
+        let state = self.writer()?;
+        persistence::recover_published(&state)?;
+        let transaction = rusqlite::Transaction::new_unchecked(
+            &state.store.connection,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        if let Some(receipt) = stored_reply_receipt(&transaction, &submission_id)? {
+            return Ok(receipt);
+        }
+        let text = crate::conversations::offered_reply(
+            &transaction,
+            conversation_id,
+            message_id,
+            index as usize,
+        )?
+        .ok_or_else(|| {
+            WorkbenchError::Conflict(
+                "This suggested reply is no longer offered: the discussion changed.".into(),
+            )
+        })?;
+        let posted = uuid::Uuid::new_v4().to_string();
+        crate::conversations::post_question_answer(&transaction, conversation_id, &posted, &text)?;
+        let conversation =
+            crate::conversations::required_conversation(&transaction, conversation_id)?;
+        let intent = if crate::conversations::agent_mode_unavailable(
+            &transaction,
+            conversation.specification_id.as_deref(),
+            conversation.visibility,
+        )?
+        .is_some()
+        {
+            AgentActionIntent::Answer
+        } else {
+            AgentActionIntent::RequestEdit
+        };
+        let (action, effect) = started_or_queued(
+            self.act(
+                &state,
+                &transaction,
+                &submission_id,
+                (conversation_id, &posted, conversation.message_version),
+                intent,
+                None,
+                Some(turn),
+            )?,
+            None,
+        );
+        let receipt = SuggestedReplyReceipt {
+            conversation_id: conversation_id.to_owned(),
+            message_id: posted.clone(),
+            action,
+        };
+        transaction.execute(
+            "INSERT INTO submission_receipts(submission_id,content_digest,message_id,receipt) VALUES(?1,?2,?3,?4)",
+            params![
+                submission_id,
+                SUGGESTED_REPLY_DIGEST,
+                posted,
+                serde_json::to_string(&receipt)?
+            ],
+        )?;
+        transaction.commit()?;
+        crate::conversations::publish_changed(&state, conversation_id)?;
+        self.apply_effect(state, effect)?;
+        Ok(receipt)
     }
 
     /// The stored receipt of `submission_id`, read after any submission that holds the writer
@@ -498,6 +612,45 @@ pub(super) fn started_or_queued(
             (action, Effect::Queued(enqueued))
         }
     }
+}
+
+/// The content digest a suggested reply's receipt records; its identity names the reply.
+const SUGGESTED_REPLY_DIGEST: &str = "suggested-reply";
+
+/// The submission identity of suggested reply `index` of `message_id`: a UUID-shaped digest, so
+/// the same reply always names the same receipt and run.
+fn suggested_reply_identity(message_id: &str, index: u32) -> String {
+    let digest = crate::files::digest(format!("suggested-reply\n{message_id}\n{index}").as_bytes());
+    let hex: String = digest
+        .chars()
+        .filter(char::is_ascii_hexdigit)
+        .rev()
+        .take(32)
+        .collect();
+    format!(
+        "{}-{}-{}-{}-{}",
+        &hex[..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..32]
+    )
+}
+
+/// The stored receipt of a suggested reply's identity.
+fn stored_reply_receipt(
+    connection: &Connection,
+    submission_id: &str,
+) -> Result<Option<SuggestedReplyReceipt>, WorkbenchError> {
+    connection
+        .query_row(
+            "SELECT receipt FROM submission_receipts WHERE submission_id=?1 AND content_digest=?2",
+            params![submission_id, SUGGESTED_REPLY_DIGEST],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?
+        .map(|receipt| serde_json::from_str(&receipt).map_err(Into::into))
+        .transpose()
 }
 
 fn identity_in_use() -> WorkbenchError {

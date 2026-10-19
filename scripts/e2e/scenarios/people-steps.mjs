@@ -462,7 +462,7 @@ export async function withPeopleSession(app, scenario, body, { admit = true } = 
   // Turns of the scripted Codex wait for this file while it does not exist: absent holds, present releases.
   const releaseFile = join(app.runDirectory, "release-host-agent");
   rmSync(releaseFile, { force: true });
-  await installFakeProvider(app, JSON.stringify({ answer: HOST_ANSWER, proposal: null }), { workSteps: true, releaseFile });
+  await installFakeProvider(app, HOST_ANSWER, { workSteps: true, releaseFile });
   const link = await startSharing(host, FIXTURE_SPECIFICATION);
 
   const guestApp = await launchApp(`${scenario}-guest`, join(REPOSITORY, ".build", "e2e", scenario, "guest"));
