@@ -108,12 +108,12 @@ export async function openDiscussion(window, marker, timeout = 30_000) {
   await window.waitForSelector(`${PANEL_THREAD} .composer`, { timeout: 20_000 });
 }
 
-/** The panel list's rows as text, with whether each carries the lock and its status line. */
+/** The panel list's rows as text, with whether each carries the lock and its status badge (its full wording). */
 export const listRows = (window) =>
   window.evaluate(`[...document.querySelectorAll(${JSON.stringify(`${PANEL_LIST} [role=option]`)})].map((row) => ({
     text: row.textContent,
     lock: row.querySelector(".discussion-lock") !== null,
-    status: row.querySelector(".discussion-row-status")?.textContent ?? null,
+    status: row.querySelector(".discussion-row-status")?.getAttribute("title") ?? null,
   }))`);
 
 export const transcriptText = (window) => window.evaluateInFrame(THREAD_FRAME, "document.body.innerText");

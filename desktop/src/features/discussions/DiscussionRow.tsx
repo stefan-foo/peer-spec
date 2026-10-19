@@ -15,11 +15,12 @@ import {
 import type { RowAgentStatus } from "./rowAgentStatus";
 
 /**
- * The row of a posted discussion in the Discussions panel (SPEC-015 REQ-089.2, D14): at most two
- * lines. The first is the title, bolder while unread, with the time of the last activity; the
- * second is the agent's status in words (`status`, coloured, with one dot when it needs the person
- * or has changes to review) or else the newest message, with the place at the right ("Whole spec"
- * or the passage's file). Every value is the core's; `anchor` is the inline discussion's current
+ * The row of a posted discussion in the Discussions panel (SPEC-015 REQ-089.2, D14): a mark at the
+ * start and at most two lines. The mark shows the agent's state (`status`): a spinner while it
+ * works, a ring while a request waits, a dot when the discussion needs the person. The first line is
+ * the title, bolder while unread, with the status as a short badge, or else the time of the last
+ * activity; the second is the newest message, with the place at the right ("Whole spec" or the
+ * passage's file). Every value is the core's; `anchor` is the inline discussion's current
  * attachment, absent for a specification-wide one or while it is read. A discussion only you can
  * see (SPEC-018 REQ-116.2) shows a lock before its title.
  */
@@ -54,6 +55,7 @@ export const PostedDiscussionRow = memo(function PostedDiscussionRow({
       data-unread={summary.is_unread || undefined}
       data-resolved={summary.resolved || undefined}
     >
+      <span className="discussion-row-mark" data-tone={status?.tone} aria-hidden="true" />
       <span className="discussion-row-heading">
         {summary.visibility === "OnlyMe" && (
           <span className="discussion-lock" title={onlyYouCanSee}>
@@ -61,23 +63,27 @@ export const PostedDiscussionRow = memo(function PostedDiscussionRow({
           </span>
         )}
         <span className="discussion-row-title">{displayTitle(summary.title)}</span>
-        {time !== null && (
-          <span className="discussion-row-time" title={time.full}>
-            <span aria-hidden="true">{time.text}</span>
-            <span className="ps-visually-hidden">, last activity {time.full}</span>
+        {status !== null ? (
+          <span className="discussion-row-status" data-tone={status.tone} title={status.description}>
+            <span aria-hidden="true">{status.label}</span>
+            <span className="ps-visually-hidden">
+              , {status.description}
+              {time === null ? "" : `, last activity ${time.full}`}
+            </span>
           </span>
+        ) : (
+          time !== null && (
+            <span className="discussion-row-time" title={time.full}>
+              <span aria-hidden="true">{time.text}</span>
+              <span className="ps-visually-hidden">, last activity {time.full}</span>
+            </span>
+          )
         )}
       </span>
       <span className="discussion-row-detail">
-        {status !== null ? (
-          <span className="discussion-row-status" data-tone={status.tone}>
-            {status.text}
-          </span>
-        ) : (
-          <span className="discussion-row-preview" aria-hidden="true">
-            {problem === null ? preview : `${problem} · ${preview}`}
-          </span>
-        )}
+        <span className="discussion-row-preview" aria-hidden="true">
+          {problem === null ? preview : `${problem} · ${preview}`}
+        </span>
         {place !== null && (
           <span className="discussion-row-place" aria-hidden="true" title={location ?? place}>
             {place}
@@ -86,8 +92,7 @@ export const PostedDiscussionRow = memo(function PostedDiscussionRow({
         {/* Spoken in full: the visible line leaves Open, Unread and the lines to the weight and tooltip. */}
         <span className="ps-visually-hidden">
           {summary.visibility === "OnlyMe" ? `, ${onlyYouCanSee}` : ""},{" "}
-          {location === null ? kind : `${kind} at ${location}`}, {rowStatus(summary, attachment)}
-          {status === null ? `, ${preview}` : ""}
+          {location === null ? kind : `${kind} at ${location}`}, {rowStatus(summary, attachment)}, {preview}
         </span>
       </span>
     </div>
