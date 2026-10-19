@@ -91,10 +91,18 @@ describe("the transcript's failed agent turn", () => {
     view.unmount();
   });
 
-  it("leaves Retry to a queued request's receipt and Dismiss to the states the core dismisses", () => {
+  it("leaves Retry to a queued request's receipt", () => {
+    mocks.jobs = [{ job_id: "r1" }];
+    const view = mount(h(Probe, { status: "Failed" }));
+    expect(actions()).toEqual(["openSettings", "dismiss"]);
+    view.unmount();
+  });
+
+  it("offers nothing for a turn the person stopped or a queued request they removed", () => {
     mocks.jobs = [{ job_id: "r1" }];
     const view = mount(h(Probe, { status: "Stopped" }));
-    expect(actions()).toEqual(["openSettings"]);
+    expect(result()?.working?.work.failure).toBeNull();
+    expect(actions()).toBeUndefined();
     view.unmount();
   });
 

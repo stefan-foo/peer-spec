@@ -97,7 +97,15 @@ describe("failed state", () => {
     expect(worked.summary).toBe("Failed for 1m 12s · 1 file");
     expect(worked.failure).toBe(reason);
   });
-  it("is the state of every run that ended with an error, worded by its status", () => {
+  it("is not entered for a run the person stopped or a queued request they removed", () => {
+    expect(
+      workLineModel("Stopped", null, Date.parse(end), "", "Removed before it started."),
+    ).toMatchObject({ failure: null, open: false, visible: false });
+    expect(
+      workLineModel("Stopped", [step("FileEdit")], Date.parse(end), "", "Turn cancelled."),
+    ).toMatchObject({ summary: "Stopped for 1m 12s · 1 edit", failure: null, open: false, visible: true });
+  });
+  it("is the state of a failed or interrupted run that ended with an error, worded by its status", () => {
     expect(workLineModel("Interrupted", null, Date.parse(end), "", reason)).toMatchObject({
       summary: "Interrupted",
       failure: reason,

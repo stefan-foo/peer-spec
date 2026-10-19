@@ -12,7 +12,7 @@ import "./workLine.css";
  * interim message of a running turn stays visible below the steps, folded or not, and before the
  * steps are read. Only the summary's clock re-renders every second.
  *
- * A run that ended with an error is the line's failed state: it opens on its own, with the provider's
+ * A failed or interrupted run that ended with an error is the line's failed state: it opens on its own, with the provider's
  * reason as its last row and Open settings under it. (A discussion's own turn shows its failed state,
  * with Retry and Dismiss, in the transcript.)
  */
