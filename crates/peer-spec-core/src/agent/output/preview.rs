@@ -2,19 +2,20 @@
 //! the hidden trailer, complete or still arriving. This never validates or publishes a result.
 use super::reply::TRAILER_START;
 
-/// `text` without a trailing `<!-- peer-spec` trailer, complete or partial, including an
-/// unfinished `<!-- peer-spec` opening at its very end, so the trailer never shows while it
-/// streams. A trailer followed by more text is part of the answer and stays.
+/// A streaming reply without its trailer, for display: a complete or unfinished trailer at the end
+/// is removed from its `<!-- peer-spec` on, and so is a marker that has only begun to arrive
+/// (down to a lone `<` at the very end); trailing whitespace is never shown. A marker followed by
+/// other content after its closing `-->` is not a trailer and stays. This does not validate a
+/// trailer; the finished reply's parser owns that.
 pub(crate) fn without_trailer(text: &str) -> &str {
     if let Some(start) = text.rfind(TRAILER_START) {
-        let rest = &text[start + TRAILER_START.len()..];
-        let followed = rest
+        let after = &text[start + TRAILER_START.len()..];
+        let followed = after
             .find("-->")
-            .is_some_and(|end| !rest[end + 3..].trim().is_empty());
+            .is_some_and(|end| !after[end + 3..].trim().is_empty());
         if !followed {
             return text[..start].trim_end();
         }
-        return text;
     }
     let partial = (1..TRAILER_START.len())
         .rev()
@@ -37,11 +38,14 @@ mod tests {
         }
         assert_eq!(without_trailer("Plain text"), "Plain text");
         assert_eq!(without_trailer("a < b"), "a < b");
+        assert_eq!(without_trailer("Café <"), "Café");
     }
 
     #[test]
     fn a_comment_followed_by_text_stays() {
         let text = "Before\n<!-- peer-spec\nreply: Yes\n-->\nAfter";
         assert_eq!(without_trailer(text), text);
+        let inline = "Use <!-- peer-spec\ntitle: x\n--> in a note, then more.";
+        assert_eq!(without_trailer(inline), inline);
     }
 }

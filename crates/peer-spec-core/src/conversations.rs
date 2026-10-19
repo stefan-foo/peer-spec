@@ -1655,14 +1655,38 @@ impl Workbench {
         connection: &Connection,
         conversation: &Conversation,
     ) -> Result<MessageReaders, WorkbenchError> {
+        self.readers_for(connection, conversation.specification_id.as_deref())
+    }
+
+    fn readers_for(
+        &self,
+        connection: &Connection,
+        specification_id: Option<&str>,
+    ) -> Result<MessageReaders, WorkbenchError> {
         Ok(MessageReaders {
             tokens: crate::peer_tokens::PeerTokenReader::load(connection, self.data_directory())?,
             references: crate::spec_references::MessageReferences::new(
                 &self.core.catalog(),
                 connection,
-                conversation.specification_id.as_deref(),
+                specification_id,
             ),
         })
+    }
+
+    /// Renders `markdown` as the posted message of a discussion of `specification_id` (or of a
+    /// project when `None`) would be, read now: a running turn's answer preview (D13).
+    pub(crate) fn render_message_preview(
+        &self,
+        specification_id: Option<&str>,
+        markdown: &str,
+    ) -> Result<String, WorkbenchError> {
+        let reads = self.core.reads()?;
+        let readers = self.readers_for(&reads, specification_id)?;
+        Ok(crate::reader::render_discussion_message(
+            markdown,
+            &readers.tokens,
+            &readers.references,
+        ))
     }
 }
 fn submission_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Submission> {

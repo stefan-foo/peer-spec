@@ -213,7 +213,9 @@ body {
   border-left: 1px solid color-mix(in srgb, CanvasText 15%, Canvas); color: color-mix(in srgb, CanvasText 60%, Canvas);
 }
 .discussion-work.is-expanded .discussion-work-steps { display: grid; }
-.discussion-work-interim { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* The streamed answer is laid out as the posted message will be: the blocks of its body, the last one without a margin. */
+.discussion-work-interim { overflow-wrap: anywhere; }
+.discussion-transcript .discussion-message-body .discussion-work-interim > :last-child { margin-bottom: 0; }
 /* Spacing: these outweigh the transcript's block rules for message text above. */
 .discussion-transcript .discussion-message-body .discussion-work-summary { margin: 0; }
 .discussion-transcript .discussion-message-body .discussion-work-steps { margin: 4px 0 6px 4px; padding: 0 0 0 12px; }

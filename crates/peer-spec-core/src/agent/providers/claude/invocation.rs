@@ -8,22 +8,27 @@
 //! ```text
 //! claude -p --input-format stream-json --output-format stream-json --verbose
 //!   --include-partial-messages --permission-mode dontAsk --restricted --strict-mcp-config
-//!   --model <id> --effort <level> --tools <the grant's tools>
+//!   --model <id> --effort <level> --tools <the turn's tools>
+//!   --permission-prompt-tool stdio
 //!   --add-dir <repository root> --add-dir <capture> --add-dir <scratch>
 //!   [--add-dir <new-specification>]
-//!   --append-system-prompt <instructions> --settings <the grant's settings>
+//!   --append-system-prompt <instructions> --settings <the turn's settings>
 //!   (--session-id <new uuid> | --resume <session id>)
 //! ```
 //!
 //! with `DISABLE_TELEMETRY=1` and `DISABLE_ERROR_REPORTING=1` added to the user's environment.
 //! The final answer is the `result` line's plain Markdown `result` text; no output schema is
-//! passed (SPEC-026 D1). The [`Grant`] decides the tools and the settings. Every grant denies the
-//! policy's credential locations with `Read` rules (Claude Code applies them to its search tools
-//! too). Under `dontAsk` a tool call that no rule allows is refused, never asked, so one `Edit`
-//! allow rule per writable folder (the workspace or `new-specification`, and scratch in every
-//! grant, SPEC-026 D3, probe 5) confines Edit and Write to them; a junction inside the workspace,
-//! another case, an 8.3 short name or another separator spelling of a path outside it is refused
-//! (proven).
+//! passed (SPEC-026 D1). The [`Grant`] decides the tools and the settings; every turn also names
+//! `AskUserQuestion`, and `WebSearch` and `WebFetch` with allow rules while web access is on
+//! ([`turn_tools`], SPEC-026 D5, D6). `--permission-prompt-tool stdio` offers `AskUserQuestion`
+//! under `dontAsk`; the turn admits it through a PreToolUse hook it registers on stdin (`turn`),
+//! and `dontAsk` still refuses every other call no rule allows, without asking (probe 3). Every
+//! grant denies the policy's credential locations with `Read` rules (Claude Code applies them to
+//! its search tools too). Under `dontAsk` a tool call that no rule allows is refused, never asked,
+//! so one `Edit` allow rule per writable folder (the workspace or `new-specification`, and scratch
+//! in every grant, SPEC-026 D3, probe 5) confines Edit and Write to them; a junction inside the
+//! workspace, another case, an 8.3 short name or another separator spelling of a path outside it
+//! is refused (proven).
 //! `--restricted` stays in every grant: it removes the command-running tools that `--tools` does
 //! not name, ignores user, project and local settings files (their hooks, MCP servers and `env`
 //! blocks), confines the file tools to the working directories and refuses bypass permissions;
@@ -51,6 +56,21 @@ use std::process::Command;
 pub(in crate::agent) const CONTRACT_VERSION: u32 = 2;
 /// The permission mode every turn passes explicitly: anything not allowed is denied, never asked.
 pub(in crate::agent) const PERMISSION_MODE: &str = "dontAsk";
+/// The question tool every turn names (SPEC-026 D5).
+pub(in crate::agent) const ASK_USER_QUESTION: &str = "AskUserQuestion";
+/// The web tools a turn names while web access is on (SPEC-026 D6).
+const WEB_TOOLS: [&str; 2] = ["WebSearch", "WebFetch"];
+
+/// The exact tools a turn names in `--tools` and `system/init` must report: `grant`'s, the
+/// question tool, and the web tools when `web` is on.
+pub(in crate::agent) fn turn_tools(grant: Grant<'_>, web: bool) -> Vec<&'static str> {
+    let mut tools = grant.tools().to_vec();
+    tools.push(ASK_USER_QUESTION);
+    if web {
+        tools.extend(WEB_TOOLS);
+    }
+    tools
+}
 
 /// Which session a turn continues.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -198,13 +218,15 @@ pub(in crate::agent) struct Invocation<'a> {
     pub instructions: &'a str,
     pub policy: &'a ContainmentPolicy,
     pub grant: Grant<'a>,
+    /// Whether the turn gets the web tools (SPEC-026 D6).
+    pub web: bool,
 }
 
 impl Invocation<'_> {
     /// The command of the module documentation; the caller's process owner adds the working
     /// directory, the temporary-file variables and stdio.
     pub(in crate::agent) fn command(&self) -> Command {
-        let tools = self.grant.tools().join(",");
+        let tools = turn_tools(self.grant, self.web).join(",");
         let mut command = headless(self.executable);
         command.args([
             "--model",
@@ -213,6 +235,8 @@ impl Invocation<'_> {
             self.effort,
             "--tools",
             tools.as_str(),
+            "--permission-prompt-tool",
+            "stdio",
         ]);
         for directory in [self.repository, self.capture, self.scratch]
             .into_iter()
@@ -233,13 +257,30 @@ impl Invocation<'_> {
         command
     }
 
-    /// The inline `--settings` of the turn: the policy's `Read` deny rules; one `Edit` allow rule
-    /// per writable folder (the workspace, if any, and scratch), which confines Edit and Write to
-    /// them (an `Edit` rule covers Write, proven); without a command sandbox, `Bash` allowed
-    /// outright; with one, Claude Code's sandbox, required, allowing sandboxed commands only, with
-    /// the repository and the capture (added only for reading) denied for writes;
-    /// [`Grant::for_turn`] never gives commands to a workspace inside them.
+    /// The inline `--settings` of the turn: [`Self::grant_settings`], with `WebSearch` and
+    /// `WebFetch` allowed while web access is on (`dontAsk` refuses them otherwise, probe 4).
     fn settings(&self) -> Value {
+        let mut settings = self.grant_settings();
+        if self.web {
+            let allow = settings["permissions"]
+                .as_object_mut()
+                .expect("the grant's settings hold permissions")
+                .entry("allow")
+                .or_insert_with(|| json!([]));
+            if let Value::Array(rules) = allow {
+                rules.extend(WEB_TOOLS.map(Value::from));
+            }
+        }
+        settings
+    }
+
+    /// The grant's part of the turn's settings: the policy's `Read` deny rules; one `Edit` allow
+    /// rule per writable folder (the workspace, if any, and scratch), which confines Edit and
+    /// Write to them (an `Edit` rule covers Write, proven); without a command sandbox, `Bash`
+    /// allowed outright; with one, Claude Code's sandbox, required, allowing sandboxed commands
+    /// only, with the repository and the capture (added only for reading) denied for writes;
+    /// [`Grant::for_turn`] never gives commands to a workspace inside them.
+    fn grant_settings(&self) -> Value {
         let mut permissions = json!({"deny": read_rules(self.policy)});
         let mut allow: Vec<String> = self
             .grant
@@ -354,9 +395,9 @@ mod tests {
         }
     }
 
-    /// The argv of `grant`, with the repository `/repo`, the capture `/data/run/capture`, scratch
-    /// [`SCRATCH`] and `new_specification`.
-    fn argv_with(grant: Grant<'_>, new_specification: Option<&Path>) -> Vec<String> {
+    /// The argv of `grant` with web access `web`, with the repository `/repo`, the capture
+    /// `/data/run/capture`, scratch [`SCRATCH`] and `new_specification`.
+    fn argv_full(grant: Grant<'_>, new_specification: Option<&Path>, web: bool) -> Vec<String> {
         let policy = policy();
         let session = Session::New("s".into());
         Invocation {
@@ -371,6 +412,7 @@ mod tests {
             instructions: "i",
             policy: &policy,
             grant,
+            web,
         }
         .command()
         .get_args()
@@ -379,7 +421,15 @@ mod tests {
     }
 
     fn argv(grant: Grant<'_>) -> Vec<String> {
-        argv_with(grant, None)
+        argv_full(grant, None, false)
+    }
+
+    fn argv_with(grant: Grant<'_>, new_specification: Option<&Path>) -> Vec<String> {
+        argv_full(grant, new_specification, false)
+    }
+
+    fn argv_web(grant: Grant<'_>) -> Vec<String> {
+        argv_full(grant, None, true)
     }
 
     fn after<'a>(argv: &'a [String], flag: &str) -> &'a str {
@@ -426,7 +476,10 @@ mod tests {
         assert_eq!(after(&edit, "--permission-mode"), "dontAsk");
         assert!(edit.iter().any(|a| a == "--restricted"));
         assert!(edit.iter().any(|a| a == "--strict-mcp-config"));
-        assert_eq!(after(&edit, "--tools"), "Read,Grep,Glob,Edit,Write");
+        assert_eq!(
+            after(&edit, "--tools"),
+            "Read,Grep,Glob,Edit,Write,AskUserQuestion"
+        );
         assert_eq!(added(&edit), ["/repo", "/data/run/capture", SCRATCH]);
         assert_eq!(
             settings(&edit),
@@ -439,7 +492,10 @@ mod tests {
         }
 
         let scratch_only = argv(Grant::ScratchOnly { scratch });
-        assert_eq!(after(&scratch_only, "--tools"), "Read,Grep,Glob,Edit,Write");
+        assert_eq!(
+            after(&scratch_only, "--tools"),
+            "Read,Grep,Glob,Edit,Write,AskUserQuestion"
+        );
         assert_eq!(
             settings(&scratch_only),
             json!({"permissions": {"deny": ["Read(//home/a/.ssh)", "Read(//home/a/.ssh/**)"],
@@ -474,6 +530,49 @@ mod tests {
         );
     }
 
+    /// SPEC-026 D5, D6 (probes 3, 4): every turn offers `AskUserQuestion` through
+    /// `--permission-prompt-tool stdio` and keeps `dontAsk`; web access adds `WebSearch` and
+    /// `WebFetch` to the tools with allow rules, and off leaves both out. The question tool gets
+    /// no allow rule: the turn's hook admits it.
+    #[test]
+    fn every_turn_offers_the_question_tool_and_web_tools_follow_the_switch() {
+        let workspace = Path::new("/data/agent-workspaces/c/specification");
+        let scratch = Path::new(SCRATCH);
+        let on = argv_web(Grant::EditTools { workspace, scratch });
+        assert_eq!(after(&on, "--permission-prompt-tool"), "stdio");
+        assert_eq!(after(&on, "--permission-mode"), "dontAsk");
+        assert_eq!(
+            after(&on, "--tools"),
+            "Read,Grep,Glob,Edit,Write,AskUserQuestion,WebSearch,WebFetch"
+        );
+        assert_eq!(
+            settings(&on)["permissions"]["allow"],
+            json!([
+                "Edit(//data/agent-workspaces/c/specification/**)",
+                SCRATCH_RULE,
+                "WebSearch",
+                "WebFetch"
+            ])
+        );
+        let scratch_only = argv_web(Grant::ScratchOnly { scratch });
+        assert_eq!(
+            settings(&scratch_only)["permissions"]["allow"],
+            json!([SCRATCH_RULE, "WebSearch", "WebFetch"])
+        );
+        let off = argv(Grant::EditTools { workspace, scratch });
+        assert_eq!(after(&off, "--permission-prompt-tool"), "stdio");
+        assert!(!after(&off, "--tools").contains("Web"));
+        assert!(!after(&off, "--settings").contains("Web"));
+        assert!(!after(&off, "--settings").contains(ASK_USER_QUESTION));
+        // Discovery starts no turn and offers no question tool.
+        let discovery: Vec<String> = discovery_command(Path::new("claude"))
+            .get_args()
+            .map(|argument| argument.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(after(&discovery, "--tools"), "Read,Grep,Glob");
+        assert!(!discovery.iter().any(|a| a == "--permission-prompt-tool"));
+    }
+
     /// SPEC-016 DD-08 as changed 2026-10-14: the commands grant keeps `--restricted` (Claude Code
     /// 2.1.296 keeps a command tool that `--tools` names) and adds Bash. Without a command
     /// sandbox (Windows) Bash is allowed outright and runs unconfined; with one (macOS) the
@@ -493,7 +592,7 @@ mod tests {
         assert_eq!(after(&unconfined, "--permission-mode"), "dontAsk");
         assert_eq!(
             after(&unconfined, "--tools"),
-            "Read,Grep,Glob,Edit,Write,Bash"
+            "Read,Grep,Glob,Edit,Write,Bash,AskUserQuestion"
         );
         let settings_unconfined = settings(&unconfined);
         assert_eq!(

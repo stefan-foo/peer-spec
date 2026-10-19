@@ -28,12 +28,20 @@
 //!    uncertain delivery (`continuity::pending`): it is not resumed; a new context starts fresh.
 //!    A failure to record an outcome is logged and leaves the request to the terminal save.
 //!
+//! 7. Questions (SPEC-026 D5, probe 3): before the user message the turn registers a PreToolUse
+//!    hook for `AskUserQuestion` (`initialize` control request; a refusal ends the turn). Claude
+//!    Code then asks through a `hook_callback` control request, which becomes the run's question
+//!    request in the shared question form; the turn stays open (`WaitingForAnswers`) until the
+//!    admitted answer returns as the hook's `allow` with the answers keyed by question text. The
+//!    answer is delivered when Claude Code reports that tool's result. Stop while a question is
+//!    open denies it, then interrupts. Every other control request Claude Code sends is denied.
+//!
 //! The terminal output, the `result` line's Markdown (SPEC-026 D1), goes through the neutral
-//! [`FinalOutput`] path. Clarifying questions arrive
-//! as prose in the answer (E8 end-and-resume is a later increment); answer commands on the run's
-//! channel are ignored, because no question form reaches a Claude Code turn.
+//! [`FinalOutput`] path.
 use super::executable;
-use super::invocation::{CONTRACT_VERSION, Grant, Invocation, Session};
+use super::invocation::{
+    ASK_USER_QUESTION, CONTRACT_VERSION, Grant, Invocation, Session, turn_tools,
+};
 use super::model_cache::Freshness;
 use super::stream::{Expected, Line, MessageProgress, Stream};
 use crate::agent::policy::{
@@ -43,9 +51,10 @@ use crate::agent::policy::{
 use crate::agent::providers::process::ProviderProcess;
 use crate::agent::runner::{Command, persist};
 use crate::agent::{
-    AgentConfiguration, AgentRun, AgentRunStatus, AgentSteeringStatus, Capability, ModelRef,
+    AgentAnswer, AgentAnswerDelivery, AgentConfiguration, AgentQuestion, AgentQuestionOption,
+    AgentQuestionRequest, AgentRun, AgentRunStatus, AgentSteeringStatus, Capability, ModelRef,
     ProviderKind, capture::Capture, choice, continuity, instructions, output::FinalOutput,
-    persistence, steering, stop::StopCheckpoint, unavailable,
+    persistence, questions, steering, stop::StopCheckpoint, unavailable,
 };
 use crate::{Cancellation, CoreState, WorkbenchError};
 use serde_json::{Value, json};
@@ -62,6 +71,12 @@ const SNAPSHOT_INTERVAL: Duration = Duration::from_secs(1);
 const STEERING_RECHECK: Duration = Duration::from_secs(1);
 /// How long a finished turn waits for the outcome of cancelling messages that did not start.
 const CANCEL_GRACE: Duration = Duration::from_secs(5);
+/// The id of the control request that registers the question hook.
+const HOOK_REQUEST_ID: &str = "peer-spec-hooks";
+/// The callback id Claude Code names when the question tool is called.
+const ASK_HOOK: &str = "ask_hook";
+/// How long Claude Code waits for an answer before its hook times out (probe 3: one hour).
+const ASK_HOOK_TIMEOUT_SECONDS: u64 = 3600;
 
 /// Runs one admitted Claude Code turn of `run` to its completed output.
 pub(in crate::agent) fn turn(
@@ -108,6 +123,7 @@ pub(in crate::agent) fn turn(
         settings.claude_commands,
         [&capture.repository.root, &capture.directory],
     );
+    let web = settings.claude_web;
     let policy = {
         let reads = state
             .reads()
@@ -138,7 +154,7 @@ pub(in crate::agent) fn turn(
         Some(id) => Session::Resume(id),
         None => Session::New(uuid::Uuid::new_v4().to_string()),
     };
-    let message = user_message(capture, grant)?;
+    let message = user_message(capture, grant, web)?;
     let invocation = Invocation {
         executable: &executable,
         model: &configuration.model.model_id,
@@ -151,6 +167,7 @@ pub(in crate::agent) fn turn(
         instructions: continuity::DEVELOPER_INSTRUCTIONS,
         policy: &policy,
         grant,
+        web,
     };
     stop.check()?;
     {
@@ -168,6 +185,7 @@ pub(in crate::agent) fn turn(
         "Claude Code",
     )
     .and_then(|mut process| {
+        process.send(&hook_registration(), stop.cancellation())?;
         process.send(&message, stop.cancellation())?;
         Ok(process)
     });
@@ -192,11 +210,16 @@ pub(in crate::agent) fn turn(
         requested,
         policy: &policy,
         grant,
+        tools: turn_tools(grant, web),
+        web,
         reported_models: &reported_models,
         last_persisted: Instant::now(),
         dirty: false,
         interrupt: None,
         steering: Steering::default(),
+        initialized: false,
+        question: None,
+        answered: None,
     };
     let result = live.drive(state, run, configuration, capture, stop, commands);
     if result.is_err() && run.provisional_text != live.stream.preview() {
@@ -226,11 +249,12 @@ fn boundary(capture: &Capture, policy: &ContainmentPolicy) -> Value {
 
 /// The one user message of a turn: the turn prompt, then each application or untrusted context
 /// entry in its own marked section (Codex receives the same entries as structured context). The
-/// turn context states the editing means of `grant`. The prompt and the entries are recorded as
-/// the turn's effective input (SPEC-020 REQ-132.3); no output schema is sent (SPEC-026 D1).
-fn user_message(capture: &Capture, grant: Grant<'_>) -> Result<Value, WorkbenchError> {
+/// turn context states the editing means of `grant` and whether `web` access is on. The prompt
+/// and the entries are recorded as the turn's effective input (SPEC-020 REQ-132.3); no output
+/// schema is sent (SPEC-026 D1).
+fn user_message(capture: &Capture, grant: Grant<'_>, web: bool) -> Result<Value, WorkbenchError> {
     let prompt = capture.turn_prompt()?;
-    let context = capture.additional_context(grant.editing_means())?;
+    let context = capture.additional_context(grant.editing_means(), web)?;
     instructions::record_effective_input(capture, &prompt, &context, None)?;
     let mut text = prompt;
     if let Value::Object(entries) = context {
@@ -297,16 +321,138 @@ pub(in crate::agent) fn matrix(
     rows
 }
 
-/// The integrations of a verified session start: none is available.
-fn integrations() -> Vec<IntegrationRecord> {
-    [
-        Integration::McpServers,
-        Integration::Plugins,
-        Integration::WebSearch,
+/// The integrations of a verified session start: no MCP server or plugin; web search (and
+/// fetch) exactly when the turn named the web tools.
+fn integrations(web: bool) -> Vec<IntegrationRecord> {
+    let web = if web {
+        IntegrationState::Enabled
+    } else {
+        IntegrationState::Disabled
+    };
+    vec![
+        IntegrationRecord::new(Integration::McpServers, IntegrationState::Disabled),
+        IntegrationRecord::new(Integration::Plugins, IntegrationState::Disabled),
+        IntegrationRecord::new(Integration::WebSearch, web),
     ]
-    .into_iter()
-    .map(|integration| IntegrationRecord::new(integration, IntegrationState::Disabled))
-    .collect()
+}
+
+/// The control request that registers the PreToolUse hook for the question tool, sent before
+/// the user message (probe 3).
+fn hook_registration() -> Value {
+    json!({"type": "control_request", "request_id": HOOK_REQUEST_ID, "request": {
+        "subtype": "initialize",
+        "hooks": {"PreToolUse": [{"matcher": ASK_USER_QUESTION,
+            "hookCallbackIds": [ASK_HOOK], "timeout": ASK_HOOK_TIMEOUT_SECONDS}]}}})
+}
+
+/// A question Claude Code asked through the hook and the person has not answered yet.
+#[derive(Debug)]
+struct OpenQuestion {
+    /// The hook callback's control request id, also the question record's request id.
+    request_id: String,
+    tool_use_id: String,
+    /// The tool input as Claude Code sent it; the answer returns it with `answers` added.
+    input: Value,
+    /// The question texts in order; the answers are keyed by them.
+    texts: Vec<String>,
+}
+
+/// The question record's id of the question at `index`.
+fn question_id(index: usize) -> String {
+    format!("question-{index}")
+}
+
+/// The question form's request for the question tool's `input` (probe 3: `questions` with
+/// `question`, `header`, `options` of `label` and `description`, `multiSelect`). Every question
+/// also takes a written answer, as Claude Code's own form does. A shape the form cannot show is
+/// refused with the reason, which Claude Code receives as the hook's denial; the bounds are
+/// checked when the request is recorded.
+fn question_request(
+    request_id: &str,
+    input: &Value,
+) -> Result<(AgentQuestionRequest, Vec<String>), String> {
+    let malformed =
+        || "Peer Spec could not show this question: its shape is not supported.".to_owned();
+    let asked = input["questions"]
+        .as_array()
+        .filter(|asked| !asked.is_empty())
+        .ok_or_else(malformed)?;
+    let mut questions = Vec::new();
+    let mut texts = Vec::new();
+    for (index, asked) in asked.iter().enumerate() {
+        let text = asked["question"].as_str().ok_or_else(malformed)?;
+        let options = match &asked["options"] {
+            Value::Null => Vec::new(),
+            Value::Array(options) => options
+                .iter()
+                .map(|option| {
+                    Ok(AgentQuestionOption {
+                        label: option["label"].as_str().ok_or_else(malformed)?.to_owned(),
+                        description: option["description"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_owned(),
+                    })
+                })
+                .collect::<Result<_, String>>()?,
+            _ => return Err(malformed()),
+        };
+        questions.push(AgentQuestion {
+            id: question_id(index),
+            header: asked["header"].as_str().unwrap_or_default().to_owned(),
+            question: text.to_owned(),
+            options,
+            is_secret: false,
+            is_other: true,
+        });
+        texts.push(text.to_owned());
+    }
+    Ok((
+        AgentQuestionRequest {
+            request_id: request_id.to_owned(),
+            questions,
+            is_blocking: true,
+            is_async_message: false,
+        },
+        texts,
+    ))
+}
+
+/// The hook's answer to `open` with the admitted `answers`: `allow`, with the tool input as sent
+/// plus `answers` keyed by question text (several chosen labels joined with ", ", a written
+/// answer as given; probe 3).
+fn answer_response(open: &OpenQuestion, answers: &[AgentAnswer]) -> Value {
+    let mut answered = serde_json::Map::new();
+    for (index, text) in open.texts.iter().enumerate() {
+        if let Some(answer) = answers
+            .iter()
+            .find(|answer| answer.question_id == question_id(index))
+        {
+            answered.insert(text.clone(), json!(answer.answers.join(", ")));
+        }
+    }
+    let mut input = open.input.clone();
+    input["answers"] = Value::Object(answered);
+    json!({"type": "control_response", "response": {"subtype": "success",
+        "request_id": open.request_id, "response": {"hookSpecificOutput": {
+            "hookEventName": "PreToolUse", "permissionDecision": "allow",
+            "permissionDecisionReason": "Peer Spec answered", "updatedInput": input}}}})
+}
+
+/// The denial of the control request `request_id` (`request` as sent) with `reason`: a hook
+/// callback's `deny`, a permission request's `deny`, else an error response.
+fn denial(request_id: &str, request: &Value, reason: &str) -> Value {
+    let response = match request["subtype"].as_str() {
+        Some("hook_callback") => json!({"hookSpecificOutput": {"hookEventName": "PreToolUse",
+            "permissionDecision": "deny", "permissionDecisionReason": reason}}),
+        Some("can_use_tool") => json!({"behavior": "deny", "message": reason}),
+        _ => {
+            return json!({"type": "control_response", "response": {"subtype": "error",
+                "request_id": request_id, "error": reason}});
+        }
+    };
+    json!({"type": "control_response", "response": {"subtype": "success",
+        "request_id": request_id, "response": response}})
 }
 
 /// A started turn's process and what its stream has shown so far.
@@ -318,6 +464,10 @@ struct Live<'a> {
     requested: Value,
     policy: &'a ContainmentPolicy,
     grant: Grant<'a>,
+    /// The tools the turn named, which `system/init` must report (`invocation::turn_tools`).
+    tools: Vec<&'static str>,
+    /// Whether the turn named the web tools.
+    web: bool,
     /// What `system/init` may report as the chosen model (`stream::Expected::models`).
     reported_models: &'a [&'a str],
     last_persisted: Instant,
@@ -326,6 +476,13 @@ struct Live<'a> {
     /// When the interrupt was sent, with the stop that caused it.
     interrupt: Option<(Instant, WorkbenchError)>,
     steering: Steering,
+    /// `system/init` was verified.
+    initialized: bool,
+    /// The question waiting for the person's answer; Claude Code asks one at a time.
+    question: Option<OpenQuestion>,
+    /// The answered question's record id and tool use, until Claude Code reports that tool's
+    /// result (the delivery evidence).
+    answered: Option<(String, String)>,
 }
 
 /// The messages steered into the running turn that are not decided yet (SPEC-016 DD-13a). The
@@ -361,13 +518,15 @@ impl Live<'_> {
         commands: &mpsc::Receiver<Command>,
     ) -> Result<FinalOutput, WorkbenchError> {
         let started = Instant::now();
-        let mut initialized = false;
         loop {
             self.work_steps.flush_due(state, &run.run_id)?;
-            // Answer commands are dropped: no question form reaches a Claude Code turn.
             while let Ok(command) = commands.try_recv() {
-                if matches!(command, Command::Steering) {
-                    self.steering.wanted = true;
+                match command {
+                    Command::Steering => self.steering.wanted = true,
+                    Command::Answers {
+                        request_id,
+                        admission_id,
+                    } => self.answer(state, run, &request_id, &admission_id)?,
                 }
             }
             if let Some((sent, _)) = &self.interrupt {
@@ -375,9 +534,10 @@ impl Live<'_> {
                     return Err(self.stopped());
                 }
             } else if let Err(error) = stop.check() {
+                self.deny_open_question();
                 self.interrupt(error);
             }
-            if !initialized && started.elapsed() >= INIT_TIMEOUT && self.interrupt.is_none() {
+            if !self.initialized && started.elapsed() >= INIT_TIMEOUT && self.interrupt.is_none() {
                 return Err(unavailable(&format!(
                     "Claude Code did not start its session within {} seconds.",
                     INIT_TIMEOUT.as_secs()
@@ -410,14 +570,14 @@ impl Live<'_> {
                 session_id: self.session.id(),
                 models: self.reported_models,
                 minimum_version: executable::MINIMUM_VERSION,
-                tools: self.grant.tools(),
+                tools: &self.tools,
             };
             match self.stream.line(&line, &expected)? {
                 Line::Init(init) => {
-                    if initialized {
+                    if self.initialized {
                         return Err(unavailable("Claude Code started its session twice."));
                     }
-                    initialized = true;
+                    self.initialized = true;
                     self.started(state, run, capture, &init.capabilities)?;
                     run.effective_model = Some(ModelRef {
                         provider: ProviderKind::ClaudeCode,
@@ -430,11 +590,12 @@ impl Live<'_> {
                     self.dirty = true;
                 }
                 Line::WorkSteps(steps) => {
-                    if !initialized {
+                    if !self.initialized {
                         return Err(unavailable(
                             "Claude Code reported work before its session was verified.",
                         ));
                     }
+                    self.answer_delivered(state, run, &steps)?;
                     self.work_steps.record(state, &run.run_id, steps)?;
                 }
                 // Limits come only from the user's own runs (REQ-068.4, SPEC-012 D6).
@@ -448,7 +609,7 @@ impl Live<'_> {
                     if self.interrupt.is_some() {
                         return Err(self.stopped());
                     }
-                    if !initialized || finished.session_id != self.session.id() {
+                    if !self.initialized || finished.session_id != self.session.id() {
                         return Err(unavailable(
                             "Claude Code's result does not belong to this turn's session.",
                         ));
@@ -482,11 +643,202 @@ impl Live<'_> {
                 }
                 Line::ControlResponse {
                     request_id,
+                    error: Some(error),
+                    ..
+                } if request_id == HOOK_REQUEST_ID => {
+                    return Err(unavailable(&format!(
+                        "Claude Code refused Peer Spec's question hook ({error}). The turn was stopped; no answer was published."
+                    )));
+                }
+                Line::ControlResponse {
+                    request_id,
                     cancelled,
+                    ..
                 } => self.cancel_response(state, run, &request_id, cancelled),
+                Line::ControlRequest {
+                    request_id,
+                    request,
+                } => self.control_request(state, run, &request_id, &request)?,
                 Line::Other => {}
             }
         }
+    }
+
+    /// A control request from Claude Code: the question hook's callback for `AskUserQuestion`
+    /// becomes the run's open question; anything else, or a question while one is open or the
+    /// turn is stopping, is denied.
+    fn control_request(
+        &mut self,
+        state: &Arc<CoreState>,
+        run: &mut AgentRun,
+        request_id: &str,
+        request: &Value,
+    ) -> Result<(), WorkbenchError> {
+        let asks = request["subtype"] == "hook_callback"
+            && request["callback_id"] == ASK_HOOK
+            && request["input"]["tool_name"] == ASK_USER_QUESTION;
+        if !asks || !self.initialized || self.question.is_some() || self.interrupt.is_some() {
+            return self.deny(
+                request_id,
+                request,
+                "Peer Spec does not allow this request in a discussion turn.",
+            );
+        }
+        let input = &request["input"]["tool_input"];
+        let (question, texts) = match question_request(request_id, input) {
+            Ok(asked) => asked,
+            Err(reason) => return self.deny(request_id, request, &reason),
+        };
+        self.preview_into(run);
+        run.question_request = Some(question);
+        run.status = AgentRunStatus::WaitingForAnswers;
+        let recorded = {
+            let guard = state
+                .writer()
+                .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+            let transaction = guard.store.connection.unchecked_transaction()?;
+            match questions::record(&transaction, run) {
+                Ok(()) => {
+                    persistence::save(&transaction, run)?;
+                    transaction.commit()?;
+                    persistence::publish_run(&guard, &run.run_id)?;
+                    Ok(())
+                }
+                Err(error) => Err(error),
+            }
+        };
+        if let Err(error) = recorded {
+            run.question_request = None;
+            run.status = AgentRunStatus::Running;
+            return match error {
+                // Bounds the form cannot show go back to Claude Code as the reason.
+                WorkbenchError::InvalidInput(reason) | WorkbenchError::Limit(reason) => {
+                    self.deny(request_id, request, &reason)
+                }
+                error => Err(error),
+            };
+        }
+        self.question = Some(OpenQuestion {
+            request_id: request_id.to_owned(),
+            tool_use_id: request["input"]["tool_use_id"]
+                .as_str()
+                .or_else(|| request["tool_use_id"].as_str())
+                .unwrap_or_default()
+                .to_owned(),
+            input: input.clone(),
+            texts,
+        });
+        Ok(())
+    }
+
+    /// Sends the denial of a control request. A request that cannot be answered leaves Claude
+    /// Code waiting, so a failed send ends the turn.
+    fn deny(
+        &mut self,
+        request_id: &str,
+        request: &Value,
+        reason: &str,
+    ) -> Result<(), WorkbenchError> {
+        self.process
+            .send(&denial(request_id, request, reason), &Cancellation::new())
+    }
+
+    /// Answers the open question with the admitted answers of `admission_id` (the command can
+    /// outlive a failed admission commit; only the durable receipt permits delivery), then
+    /// resolves it and lets the turn continue.
+    fn answer(
+        &mut self,
+        state: &Arc<CoreState>,
+        run: &mut AgentRun,
+        request_id: &str,
+        admission_id: &str,
+    ) -> Result<(), WorkbenchError> {
+        if self
+            .question
+            .as_ref()
+            .is_none_or(|open| open.request_id != request_id)
+        {
+            return Ok(());
+        }
+        let answers = {
+            let guard = state
+                .writer()
+                .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+            let Some(answers) = questions::admitted_answers(
+                &guard.store.connection,
+                &run.run_id,
+                request_id,
+                admission_id,
+            )?
+            else {
+                return Ok(());
+            };
+            questions::validate_answers(&guard.store.connection, run, request_id, &answers)?;
+            answers
+        };
+        let open = self.question.take().expect("the open question was checked");
+        self.process
+            .send(&answer_response(&open, &answers), &Cancellation::new())?;
+        self.answered = Some((open.request_id, open.tool_use_id));
+        self.preview_into(run);
+        run.question_request = None;
+        run.status = AgentRunStatus::Running;
+        let guard = state
+            .writer()
+            .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+        let transaction = guard.store.connection.unchecked_transaction()?;
+        questions::resolve(&transaction, &run.run_id, request_id)?;
+        persistence::save(&transaction, run)?;
+        transaction.commit()?;
+        persistence::publish_run(&guard, &run.run_id)
+    }
+
+    /// Records the answer as delivered when Claude Code reports the question tool's result.
+    fn answer_delivered(
+        &mut self,
+        state: &Arc<CoreState>,
+        run: &AgentRun,
+        steps: &[crate::agent::work_steps::StepUpdate],
+    ) -> Result<(), WorkbenchError> {
+        let Some((request_id, tool_use_id)) = &self.answered else {
+            return Ok(());
+        };
+        if !steps
+            .iter()
+            .any(|step| step.ended && &step.id == tool_use_id)
+        {
+            return Ok(());
+        }
+        let guard = state
+            .writer()
+            .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+        questions::mark_answer_delivery(
+            &guard.store.connection,
+            &run.run_id,
+            request_id,
+            AgentAnswerDelivery::Delivered,
+        )?;
+        persistence::publish_run(&guard, &run.run_id)?;
+        self.answered = None;
+        Ok(())
+    }
+
+    /// Denies the open question when the turn stops. The interrupt follows; a failed send leaves
+    /// the teardown to end the tree, and the terminal save resolves the question's record.
+    fn deny_open_question(&mut self) {
+        if let Some(open) = self.question.take() {
+            let request = json!({"subtype": "hook_callback"});
+            let _ = self.process.send(
+                &denial(&open.request_id, &request, "The person stopped the turn."),
+                &Cancellation::new(),
+            );
+        }
+    }
+
+    /// Copies the current preview into `run` before a snapshot is saved outside [`Self::flush`].
+    fn preview_into(&mut self, run: &mut AgentRun) {
+        self.stream.preview().clone_into(&mut run.provisional_text);
+        self.dirty = false;
     }
 
     /// Records a verified session start: binds a new session, records which posted messages the
@@ -516,7 +868,7 @@ impl Live<'_> {
                 ProviderKind::ClaudeCode,
                 self.policy,
                 matrix(self.policy, self.grant),
-                integrations(),
+                integrations(self.web),
             ),
         )?;
         let listed = steering::record_session(
@@ -753,6 +1105,7 @@ impl Live<'_> {
                 Line::ControlResponse {
                     request_id,
                     cancelled,
+                    ..
                 } => self.cancel_response(state, run, &request_id, cancelled),
                 _ => {}
             }

@@ -440,7 +440,14 @@ describe("markers of messages to an agent (SPEC-018 §4.4)", () => {
     ];
     const working = {
       runId: "run-1",
-      work: workLineModel("Running", steps, Date.parse("2026-10-05T10:00:42Z"), "I’ll inspect <the file>."),
+      work: workLineModel(
+        "Running",
+        steps,
+        Date.parse("2026-10-05T10:00:42Z"),
+        "I’ll inspect <the file>.",
+        null,
+        "<p>I’ll inspect &lt;the file&gt;.</p>",
+      ),
     };
     const markup = transcriptMarkup([message({})], new Map(), new Map(), false, { working });
     expect(markup).toContain(
@@ -455,7 +462,7 @@ describe("markers of messages to an agent (SPEC-018 §4.4)", () => {
     expect(markup).toContain('<div class="discussion-work is-running" id="work-run-1">');
     expect(update?.markup).toContain("cat a.md");
     expect(update?.markup).toContain(
-      '</ol></div><p class="discussion-work-interim">I’ll inspect &lt;the file&gt;.</p>',
+      '</ol></div><div class="discussion-work-interim"><p>I’ll inspect &lt;the file&gt;.</p></div>',
     );
     expect(markup).not.toContain("cat a.md");
     expect(markup).not.toContain("discussion-work-interim");
@@ -474,11 +481,15 @@ describe("markers of messages to an agent (SPEC-018 §4.4)", () => {
         [...steps, ...steps.map((step) => ({ ...step, label: "cat b.md" }))],
         Date.now(),
         "More progress.",
+        null,
+        "<h2>More progress</h2>",
       ),
     };
     expect(transcriptMarkup([message({})], new Map(), new Map(), false, { working: nextWork })).toBe(markup);
     expect(transcriptWorkUpdates(new Map(), nextWork)[0]?.markup).toContain("cat b.md");
-    expect(transcriptWorkUpdates(new Map(), nextWork)[0]?.markup).toContain("More progress.");
+    expect(transcriptWorkUpdates(new Map(), nextWork)[0]?.markup).toContain(
+      '<div class="discussion-work-interim"><h2>More progress</h2></div>',
+    );
   });
 
   it("turns your agent's turn that failed into the failed state of its work line, where Cooking was", () => {
