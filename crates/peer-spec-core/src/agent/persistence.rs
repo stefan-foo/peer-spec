@@ -177,8 +177,9 @@ pub(super) fn require_reservation(
 ///
 /// - `[provider]`: the default model (`model_provider`, `model`, `reasoning_effort`, all three
 ///   or none) and the shared switches ([`AgentSwitches`]);
-/// - `[provider.codex]`: [`CodexSettings`] (on, executable, integration switches);
-/// - `[provider.claude]`: [`ClaudeCodeSettings`] and `commands` (SPEC-016 DD-08).
+/// - `[provider.codex]`: [`CodexSettings`] (on, executable, integration switches) and `web`
+///   (SPEC-026 D6);
+/// - `[provider.claude]`: [`ClaudeCodeSettings`], `commands` (SPEC-016 DD-08) and `web`.
 ///
 /// A store without the file reads as the documented defaults of a fresh store; a file that exists
 /// must hold every section and every required key, and anything else in them is refused with
@@ -192,18 +193,25 @@ pub(super) struct ProviderSettings {
     pub claude: ClaudeCodeSettings,
     /// Whether Claude Code turns may run commands (SPEC-016 DD-08).
     pub claude_commands: bool,
+    /// Whether Codex turns may search the web (`[provider.codex] web`, SPEC-026 D6).
+    pub codex_web: bool,
+    /// Whether Claude Code turns get its web search and fetch tools (`[provider.claude] web`).
+    pub claude_web: bool,
 }
 
 impl Default for ProviderSettings {
     /// A fresh store: no default model, diagnostics off, Codex on with its integrations, Claude
-    /// Code off with commands allowed.
+    /// Code off, web access on for both, and Claude Code commands allowed only where a command
+    /// sandbox confines them (SPEC-026 D9: off on Windows).
     fn default() -> Self {
         Self {
             default_model: None,
             switches: AgentSwitches::default(),
             codex: CodexSettings::default(),
             claude: ClaudeCodeSettings::default(),
-            claude_commands: true,
+            claude_commands: crate::platform::command_sandbox().is_some(),
+            codex_web: true,
+            claude_web: true,
         }
     }
 }
@@ -226,6 +234,25 @@ impl ProviderSettings {
             enabled,
             executable_path: executable_path.clone(),
         })
+    }
+
+    /// Whether `provider`'s turns may use the web (SPEC-026 D6).
+    pub fn web_access(&self, provider: ProviderKind) -> Result<bool, WorkbenchError> {
+        match provider {
+            ProviderKind::Codex => Ok(self.codex_web),
+            ProviderKind::ClaudeCode => Ok(self.claude_web),
+            #[cfg(test)]
+            ProviderKind::Fake => Err(no_program(provider)),
+        }
+    }
+
+    fn web_access_mut(&mut self, provider: ProviderKind) -> Result<&mut bool, WorkbenchError> {
+        match provider {
+            ProviderKind::Codex => Ok(&mut self.codex_web),
+            ProviderKind::ClaudeCode => Ok(&mut self.claude_web),
+            #[cfg(test)]
+            ProviderKind::Fake => Err(no_program(provider)),
+        }
     }
 
     /// The saved default model as a turn configuration ([`Self::configuration_for`]); `None`
@@ -391,6 +418,17 @@ pub(super) fn save_claude_commands(store: &Store, commands: bool) -> Result<(), 
     write_settings(store, &settings)
 }
 
+/// Atomically saves whether `provider`'s turns may use the web, keeping every other setting.
+pub(super) fn save_web_access(
+    store: &Store,
+    provider: ProviderKind,
+    enabled: bool,
+) -> Result<(), WorkbenchError> {
+    let mut settings = settings(store)?;
+    *settings.web_access_mut(provider)? = enabled;
+    write_settings(store, &settings)
+}
+
 /// Writes every provider section of `settings`; other sections of the file are not kept (this
 /// file holds only provider settings).
 fn write_settings(store: &Store, settings: &ProviderSettings) -> Result<(), WorkbenchError> {
@@ -416,15 +454,18 @@ fn write_settings(store: &Store, settings: &ProviderSettings) -> Result<(), Work
     ));
     push_executable_path(&mut body, codex.executable_path.as_deref())?;
     body.push_str(&format!(
-        "mcp_servers_enabled = {}\nplugins_enabled = {}\nskills_enabled = {}\n",
-        codex.mcp_servers_enabled, codex.plugins_enabled, codex.skills_enabled,
+        "mcp_servers_enabled = {}\nplugins_enabled = {}\nskills_enabled = {}\nweb = {}\n",
+        codex.mcp_servers_enabled, codex.plugins_enabled, codex.skills_enabled, settings.codex_web,
     ));
     body.push_str(&format!(
         "\n[{CLAUDE_SECTION}]\nenabled = {}\n",
         settings.claude.enabled
     ));
     push_executable_path(&mut body, settings.claude.executable_path.as_deref())?;
-    body.push_str(&format!("commands = {}\n", settings.claude_commands));
+    body.push_str(&format!(
+        "commands = {}\nweb = {}\n",
+        settings.claude_commands, settings.claude_web
+    ));
     crate::storage::write_personal_settings(&store.directory, SETTINGS_FILE, body.as_bytes())
 }
 
@@ -580,6 +621,7 @@ fn parse_settings(source: &str) -> Result<ProviderSettings, WorkbenchError> {
         plugins_enabled: codex.boolean("plugins_enabled")?,
         skills_enabled: codex.boolean("skills_enabled")?,
     };
+    let codex_web = codex.boolean("web")?;
     codex.finish()?;
 
     let mut claude = SectionValues::take(&mut sections, CLAUDE_SECTION)?;
@@ -588,6 +630,7 @@ fn parse_settings(source: &str) -> Result<ProviderSettings, WorkbenchError> {
         executable_path: claude.optional_string("executable_path")?,
     };
     let claude_commands = claude.boolean("commands")?;
+    let claude_web = claude.boolean("web")?;
     claude.finish()?;
 
     Ok(ProviderSettings {
@@ -596,6 +639,8 @@ fn parse_settings(source: &str) -> Result<ProviderSettings, WorkbenchError> {
         codex: codex_settings,
         claude: claude_settings,
         claude_commands,
+        codex_web,
+        claude_web,
     })
 }
 
@@ -956,6 +1001,13 @@ mod tests {
         let store = fixture.store();
         assert_eq!(settings(store).unwrap(), ProviderSettings::default());
         assert_eq!(configuration(store).unwrap(), None);
+        // SPEC-026 D6, D9: web access on for both; Claude Code commands only where sandboxed.
+        let fresh = ProviderSettings::default();
+        assert!(fresh.codex_web && fresh.claude_web);
+        assert_eq!(
+            fresh.claude_commands,
+            crate::platform::command_sandbox().is_some()
+        );
 
         let codex = CodexSettings {
             enabled: true,
@@ -982,20 +1034,23 @@ mod tests {
         save_default_model(store, &default_model()).unwrap();
         save_program(store, ProviderKind::ClaudeCode, &program("/fixture/claude")).unwrap();
         save_claude_commands(store, false).unwrap();
+        save_web_access(store, ProviderKind::Codex, false).unwrap();
         let expected = ProviderSettings {
             default_model: Some(default_model()),
             switches,
             codex: codex.clone(),
             claude: claude.clone(),
             claude_commands: false,
+            codex_web: false,
+            claude_web: true,
         };
         assert_eq!(settings(store).unwrap(), expected);
         assert_eq!(
             fixture.source(),
             "# Peer Spec user settings. Other sections may be added without changing provider settings.\n\n\
              [provider]\nmodel_provider = \"codex\"\nmodel = \"gpt-6-astra\"\nreasoning_effort = \"high\"\ndebug_diagnostics = true\n\n\
-             [provider.codex]\nenabled = true\nexecutable_path = \"/fixture/codex\"\nmcp_servers_enabled = false\nplugins_enabled = true\nskills_enabled = false\n\n\
-             [provider.claude]\nenabled = true\nexecutable_path = \"/fixture/claude\"\ncommands = false\n"
+             [provider.codex]\nenabled = true\nexecutable_path = \"/fixture/codex\"\nmcp_servers_enabled = false\nplugins_enabled = true\nskills_enabled = false\nweb = false\n\n\
+             [provider.claude]\nenabled = true\nexecutable_path = \"/fixture/claude\"\ncommands = false\nweb = true\n"
         );
 
         // The session switches combine Codex's integrations with the shared switches, and the
@@ -1030,7 +1085,16 @@ mod tests {
         assert_eq!(saved.codex, reset);
         assert_eq!(saved.switches, AgentSwitches::default());
         assert_eq!(saved.default_model, Some(default_model()));
+        assert!(!saved.web_access(ProviderKind::Codex).unwrap());
         assert_eq!((saved.claude, saved.claude_commands), (claude, false));
+        save_web_access(store, ProviderKind::ClaudeCode, false).unwrap();
+        save_web_access(store, ProviderKind::Codex, true).unwrap();
+        let saved = settings(store).unwrap();
+        assert_eq!((saved.codex_web, saved.claude_web), (true, false));
+        assert!(
+            !saved.claude_commands,
+            "saving web access keeps the commands setting"
+        );
         assert!(
             !fixture
                 .source()
@@ -1044,10 +1108,11 @@ mod tests {
     #[test]
     fn invalid_or_missing_provider_settings_are_typed_errors() {
         let valid = "[provider]\nmodel_provider = \"codex\"\nmodel = \"m\"\nreasoning_effort = \"high\"\ndebug_diagnostics = false\n\n\
-            [provider.codex]\nenabled = true\nmcp_servers_enabled = true\nplugins_enabled = true\nskills_enabled = true\n\n\
-            [provider.claude]\nenabled = false\ncommands = true\n\n[appearance]\ntheme = \"dark\"\n";
+            [provider.codex]\nenabled = true\nmcp_servers_enabled = true\nplugins_enabled = true\nskills_enabled = true\nweb = true\n\n\
+            [provider.claude]\nenabled = false\ncommands = true\nweb = false\n\n[appearance]\ntheme = \"dark\"\n";
         let parsed = parse_settings(valid).unwrap();
         assert_eq!(parsed.codex, CodexSettings::default());
+        assert_eq!((parsed.codex_web, parsed.claude_web), (true, false));
         assert_eq!(
             parse_settings(&valid.replace(
                 "model_provider = \"codex\"\nmodel = \"m\"\nreasoning_effort = \"high\"\n",
@@ -1077,6 +1142,10 @@ mod tests {
                 "",
             ),
             ("commands = true", "commands = sometimes"),
+            ("web = true\n", ""),
+            ("web = false\n", ""),
+            ("web = true", "web = \"live\""),
+            ("web = false", "web = off"),
             ("commands = true", "commands = true\ncolor = \"blue\""),
             ("enabled = false", "enabled = false\nenabled = true"),
             ("[appearance]", "[provider.codex]"),

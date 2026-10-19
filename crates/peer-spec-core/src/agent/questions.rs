@@ -166,7 +166,8 @@ fn validate_request(request: &AgentQuestionRequest) -> Result<(), WorkbenchError
     if request.request_id.is_empty()
         || request.request_id.len() > 4096
         || request.questions.is_empty()
-        || request.questions.len() > 3
+        // Claude Code's question tool asks up to four at once; Codex's adapter admits three.
+        || request.questions.len() > 4
         || request.questions.iter().any(|q| {
             let mut labels = HashSet::new();
             !ids.insert(&q.id)

@@ -831,8 +831,9 @@ impl Workbench {
         Ok(program)
     }
 
-    /// The "Allow Claude Code to run commands" setting (SPEC-016 DD-08): saved value (on unless
-    /// turned off) and whether this OS confines the commands. Reads the settings file only.
+    /// The "Allow Claude Code to run commands" setting (SPEC-016 DD-08): saved value (by default
+    /// on only where this OS confines the commands, SPEC-026 D9) and whether it does. Reads the
+    /// settings file only.
     pub fn claude_code_commands(&self) -> Result<ClaudeCodeCommands, WorkbenchError> {
         let saved = persistence::settings_at(self.core.directory())?;
         Ok(ClaudeCodeCommands {
@@ -847,6 +848,25 @@ impl Workbench {
     pub fn save_claude_code_commands(&self, enabled: bool) -> Result<(), WorkbenchError> {
         let state = self.writer()?;
         persistence::save_claude_commands(&state.store, enabled)?;
+        state.publish_settings_changed(SettingsArea::Agent)
+    }
+
+    /// Whether `provider`'s turns may use the web (SPEC-026 D6): Codex's web search, Claude Code's
+    /// web search and fetch tools. On unless turned off. Reads the settings file only.
+    pub fn provider_web_access(&self, provider: ProviderKind) -> Result<bool, WorkbenchError> {
+        persistence::settings_at(self.core.directory())?.web_access(provider)
+    }
+
+    /// Saves whether `provider`'s turns may use the web, keeping every other setting. The next
+    /// turn uses it; a running turn keeps its tools, and a context continues either way.
+    /// Publishes [`crate::ChangeKind::SettingsChanged`].
+    pub fn save_provider_web_access(
+        &self,
+        provider: ProviderKind,
+        enabled: bool,
+    ) -> Result<(), WorkbenchError> {
+        let state = self.writer()?;
+        persistence::save_web_access(&state.store, provider, enabled)?;
         state.publish_settings_changed(SettingsArea::Agent)
     }
 

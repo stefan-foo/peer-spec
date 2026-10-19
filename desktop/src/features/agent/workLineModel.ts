@@ -51,6 +51,8 @@ const stepVerbs: Readonly<Record<RunWorkStepKind, string>> = {
   Command: "Ran",
   FileEdit: "Edited",
   ToolCall: "Used",
+  WebSearch: "Searched the web",
+  WebFetch: "Fetched",
   Truncated: "",
 };
 
@@ -62,6 +64,8 @@ const stepActivities: Readonly<Record<RunWorkStepKind, string>> = {
   Command: "running",
   FileEdit: "editing",
   ToolCall: "using",
+  WebSearch: "searching the web for",
+  WebFetch: "fetching",
   Truncated: "",
 };
 

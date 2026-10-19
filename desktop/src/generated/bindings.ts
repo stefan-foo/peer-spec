@@ -693,8 +693,8 @@ export type ChosenFolder = {
 
 /**
  *  The "Allow Claude Code to run commands" setting for Settings (SPEC-016 DD-08, changed
- *  2026-10-14): offered on every OS, on unless the user turns it off, applied from the next
- *  Claude Code turn.
+ *  2026-10-14): offered on every OS, on by default only where the OS confines the commands
+ *  (SPEC-026 D9), applied from the next Claude Code turn.
  */
 export type ClaudeCodeCommands = {
 	/**  Whether Claude Code turns in a workspace get Bash besides Edit and Write. */
@@ -899,6 +899,12 @@ export type ComposerState = {
 	 *  the job it queued; `None` when none runs.
 	 */
 	turn_run_id: string | null,
+	/**
+	 *  The next submission runs Claude Code with commands on and no command sandbox on this OS
+	 *  (SPEC-026 D9): its commands can change anything the user can, so the composer says so
+	 *  before sending.
+	 */
+	unsandboxed_commands: boolean,
 };
 
 /**  Additional captured authority, independent of edit approval and execution order. */
@@ -3584,7 +3590,11 @@ export type RunWorkStep = {
 };
 
 /**  A provider's reported activity class. Truncated is a retention notice, never agent activity. */
-export type RunWorkStepKind = "ReasoningSummary" | "FileRead" | "Search" | "Command" | "FileEdit" | "ToolCall" | "Truncated";
+export type RunWorkStepKind = "ReasoningSummary" | "FileRead" | "Search" | "Command" | "FileEdit" | "ToolCall" | 
+/**  A web search; the label and detail are the query (SPEC-026 D6). */
+"WebSearch" | 
+/**  A fetched page; the label and detail are its URL (SPEC-026 D6). */
+"WebFetch" | "Truncated";
 
 /**
  *  Whether the provider's own sandbox is set up for Peer Spec's policy (D14). Peer Spec never
