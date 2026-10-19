@@ -60,6 +60,7 @@ const comment = {
   addressed: null,
   agent_request: null,
   replies_to: null,
+  suggested_replies: [],
   recorded_at: "2026-10-06T10:00:00Z",
 } satisfies Message;
 

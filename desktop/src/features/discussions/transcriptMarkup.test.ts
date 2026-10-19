@@ -26,6 +26,7 @@ const message = (overrides: Partial<Message>): Message => ({
   addressed: null,
   agent_request: null,
   replies_to: null,
+  suggested_replies: [],
   recorded_at: "2026-10-05T10:42:00.000Z",
   ...overrides,
 });

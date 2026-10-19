@@ -21,7 +21,7 @@ use peer_spec_core::agent::{
     AgentAction, AgentActionIntent, AgentAnswer, AgentConfiguration, AgentQuestionDraft, AgentRun,
     AgentSetup, ClaudeCodeCommands, ComposerState, ConversationRunWorkSteps, FollowUpDelivery,
     FollowUpList, FollowUpReceipt, FollowUpRequest, ProviderProgram, RunWorkStep, RunWorkStepKind,
-    SessionSwitch, SessionSwitches, SubmitReceipt, SubmitRequest,
+    SessionSwitch, SessionSwitches, SubmitReceipt, SubmitRequest, SuggestedReplyReceipt,
 };
 use peer_spec_core::anchors::{AnchorKind, AnchorResolution, AttachmentBasis, UnattachedReason};
 use peer_spec_core::conversations::{
@@ -160,6 +160,7 @@ fn types() -> Types {
         .register::<ComposerState>()
         .register::<SubmitRequest>()
         .register::<SubmitReceipt>()
+        .register::<SuggestedReplyReceipt>()
         .register::<FollowUpRequest>()
         .register::<FollowUpReceipt>()
         .register::<FollowUpList>()

@@ -19,6 +19,7 @@ import type {
   SteerWithMessage,
   SubmitReceipt,
   SubmitRequest,
+  SuggestedReplyReceipt,
 } from "../generated/bindings";
 import { call, describeFailure } from "./host";
 
@@ -129,6 +130,18 @@ export function composerStateForDraft(draftId: string): Promise<ComposerState> {
 /** `submit_and_act`: posts a saved draft revision and acts on it, idempotently by `submission_id`. */
 export function submitAndAct(request: SubmitRequest): Promise<SubmitReceipt> {
   return call("submit_and_act", { request });
+}
+
+/**
+ * `send_suggested_reply`: sends suggested reply `index` of the agent answer `messageId` as the
+ * person's next message and acts on it; a `Conflict` failure means the reply is no longer offered.
+ */
+export function sendSuggestedReply(
+  conversationId: string,
+  messageId: string,
+  index: number,
+): Promise<SuggestedReplyReceipt> {
+  return call("send_suggested_reply", { conversation_id: conversationId, message_id: messageId, index });
 }
 
 /** `submission_receipt`: the stored receipt of a submission; `null` means nothing was posted. */
