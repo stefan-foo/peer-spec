@@ -36,9 +36,9 @@ const REQUEST = "Propose a specification for exporting reviews";
 const FOLDER = "E2E-002-exports";
 const EXISTING = "E2E-001-reading-fixture";
 
-/** The proposed files, exactly as the agent returns them. */
+/** The proposed files, exactly as the agent writes them into its new-specification folder. */
 const FILES = [
-  { relative_path: "requirements.md", source: "# E2E-002 Exports\n\n## Requirements\n\n- Export a review as Markdown.\n" },
+  { relative_path: "requirements.md", source: "# Exports\n\n## Requirements\n\n- Export a review as Markdown.\n" },
   { relative_path: "design.md", source: "# E2E-002 Design\n\nOne exporter per format.\n" },
   { relative_path: "adrs/ADR-001-format.md", source: "# ADR-001 Markdown first\n\nMarkdown is the first format.\n" },
 ];
@@ -121,10 +121,12 @@ export async function run(app) {
   const root = catalog.projects[0]?.roots[0];
   if (root === undefined) throw new Error("The fixture project has no specification location.");
   const releaseFile = join(app.runDirectory, "release-work-steps");
-  await installFakeProvider(app, JSON.stringify({ answer: "I propose an exports specification.", creation: {
-    rationale: "Reviews need an export format before sharing.", predecessor_id: null, title: "Exports",
-    root, folder: FOLDER, files: FILES,
-  } }), {workSteps: true, releaseFile});
+  // The agent proposes a specification by writing its files to <new-specification folder>/<root>/<folder>/
+  // (the third runtime workspace root) on every thread start or resume; the answer's first line is the rationale.
+  const threadSteps = FILES.map((file) => ({ write: {
+    path: "${/params/runtimeWorkspaceRoots/2}/" + root + "/" + FOLDER + "/" + file.relative_path, contents: file.source,
+  } }));
+  await installFakeProvider(app, "Reviews need an export format before sharing.\n\nI propose an exports specification.", {workSteps: true, releaseFile, threadSteps});
 
   const destination = join(app.projectDirectory, root, FOLDER);
 
@@ -243,7 +245,7 @@ export async function run(app) {
     }
   }
   await window.waitUntil("the new specification's requirements in the reader", () =>
-    window.evaluateInFrame(`main.reader ${READER_FRAME}`, `document.querySelector("h1")?.textContent.includes("E2E-002 Exports") ?? false`),
+    window.evaluateInFrame(`main.reader ${READER_FRAME}`, `document.querySelector("h1")?.textContent.includes("Exports") ?? false`),
     { timeout: 30_000 });
   const tab = await selectedFileTab(window);
   if (tab !== "Requirements") throw new StepFailure(`The file strip selects ${JSON.stringify(tab)}; expected Requirements.`);

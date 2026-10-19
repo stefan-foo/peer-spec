@@ -157,7 +157,7 @@ export async function run(app) {
   const { window } = app;
   await addFixtureProject(app);
   await openFixtureDocument(window, "requirements.md", "E2E-001 Reading fixture");
-  await installFakeProvider(app, "{}", {
+  await installFakeProvider(app, "A short answer.", {
     models: [
       { id: "astra", displayName: "Astra", efforts: ["low", "high"], defaultEffort: "high" },
       { id: "borealis", displayName: "Borealis", efforts: ["high"], defaultEffort: "high" },

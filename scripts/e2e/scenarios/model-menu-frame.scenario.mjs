@@ -135,7 +135,7 @@ async function themedShots(window) {
 
 export async function run(app) {
   await addFixtureProject(app);
-  await installFakeProvider(app, "{}", { models: CODEX_MODELS });
+  await installFakeProvider(app, "A short answer.", { models: CODEX_MODELS });
   await installFakeClaude(app, { wait_for_interrupt: true });
 
   // The launch discovers the models of both providers.

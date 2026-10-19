@@ -154,7 +154,7 @@ export async function run(app) {
   const catalog = await invoke(window, "catalog_view", { sort: { projects: "LastUpdate", specifications: "LastUpdate", manual_project_order: [] }, query: "", visibility: "Complete" });
   const specification = catalog.projects[0]?.specifications[0];
   if (specification === undefined) throw new StepFailure("No fixture specification");
-  await installFakeProvider(app, JSON.stringify({ answer: "Answer for the instructions", proposal: null }));
+  await installFakeProvider(app, "Answer for the instructions");
   const turn = await ask(window, specification.id, QUESTION);
   await window.waitUntil("the answer to arrive", async () => {
     const page = await invoke(window, "message_page", { conversation_id: turn.conversation_id, after: 0 });

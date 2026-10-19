@@ -37,8 +37,8 @@ export async function run(app) {
   const catalog = await invoke(window, "catalog_view", { sort: { projects: "LastUpdate", specifications: "LastUpdate", manual_project_order: [] }, query: "", visibility: "Complete" });
   const specification = catalog.projects[0]?.specifications[0];
   if (specification === undefined) throw new StepFailure("No fixture specification");
-  // A final answer that is not the structured result the core asks for fails the turn.
-  await installFakeProvider(app, "this is not the structured answer");
+  // A reply with no text (only whitespace) is not an answer: it fails the turn.
+  await installFakeProvider(app, "   ");
 
   await openFixtureDocument(window, "requirements.md", "E2E-001 Reading fixture");
   const turn = await ask(window, specification.id, QUESTION);
@@ -74,7 +74,7 @@ export async function run(app) {
       overflow: document.documentElement.scrollWidth > innerWidth,
     };
   })()`);
-  if (!shape.expanded || shape.label !== "Failed" || shape.icons !== 0 || shape.cooking || !shape.red || shape.reason === ""
+  if (!shape.expanded || shape.label !== "Failed" || shape.icons !== 0 || shape.cooking || !shape.red || shape.reason === "" || !/no text/i.test(shape.reason)
     || shape.reasonWidth < shape.line * 0.6
     || JSON.stringify(shape.buttons) !== JSON.stringify(["Retry", "Open settings", "Dismiss"]) || shape.overflow) {
     throw new StepFailure(`The failed work line reads ${JSON.stringify(shape)}.`);

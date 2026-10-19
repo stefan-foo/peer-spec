@@ -82,7 +82,7 @@ async function chooseAppearance(window, appearance) {
 export async function run(app) {
   const { window } = app;
   await window.waitForText("No projects", { timeout: 20_000 });
-  await installFakeProvider(app, "{}", { models: CODEX_MODELS });
+  await installFakeProvider(app, "A short answer.", { models: CODEX_MODELS });
   await installFakeClaude(app, { auth: { loggedIn: true, authMethod: "claude.ai", subscriptionType: "max" } });
   // The launch discovers the models of both providers.
   await app.restart();

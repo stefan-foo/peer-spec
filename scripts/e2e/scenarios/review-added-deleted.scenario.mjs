@@ -53,12 +53,7 @@ export async function run(app) {
   const revised = `${original.requirements}\n## Scope\n\nReviewed as blocks.\n`;
   await installFakeProvider(
     app,
-    JSON.stringify({
-      answer: "Files changed in the workspace.",
-      proposal: {
-        rationale: "Change, add, delete and rename files together.",
-      },
-    }),
+    "Change, add, delete and rename files together.\n\nFiles changed in the workspace.",
     {
       workspaceSteps: [
         { write: { path: "requirements.md", contents: revised } },

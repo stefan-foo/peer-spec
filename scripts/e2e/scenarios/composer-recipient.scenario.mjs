@@ -55,7 +55,7 @@ export async function run(app) {
   const original = readFileSync(join(app.projectDirectory, ".specs", FIXTURE_SPECIFICATION, "requirements.md"), "utf8");
 
   // The agent that adds the rule: it edits the specification's copy and proposes the change.
-  await installFakeProvider(app, JSON.stringify({ answer: "Added the retry rule.", proposal: { rationale: "Retries stop on a hard failure." } }), {
+  await installFakeProvider(app, "Retries stop on a hard failure.\n\nAdded the retry rule.", {
     fileName: "provider-edit",
     workspaceSteps: [{ write: { path: "requirements.md", contents: `${original}\n## Retries\n\nRetries stop on a hard failure.\n` } }],
   });
@@ -114,7 +114,7 @@ export async function run(app) {
   await window.screenshot("03-instruction-yields-a-change");
 
   // The next message needs no tag and no new choice; this agent only answers.
-  await installFakeProvider(app, JSON.stringify({ answer: "Timeouts are retried like other failures.", proposal: null }), { fileName: "provider-answer" });
+  await installFakeProvider(app, "Timeouts are retried like other failures.", { fileName: "provider-answer" });
   await sendMessage(window, QUESTION);
   await transcriptShows(window, "Timeouts are retried like other failures.");
   await expectRecipient(window, "own_agent");

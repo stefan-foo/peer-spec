@@ -77,7 +77,7 @@ async function checkLayout(window, side) {
 export async function run(app) {
   const { window } = app;
   await window.waitForText("No projects", { timeout: 20_000 });
-  await installFakeProvider(app, "{}", {
+  await installFakeProvider(app, "A short answer.", {
     usage: {
       footprint: 65_000, window: 272_000,
       fiveHourPercent: 38, fiveHourResetsAt: Math.floor(Date.now() / 1000) + 7_200,
