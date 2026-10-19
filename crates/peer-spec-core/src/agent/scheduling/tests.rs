@@ -820,7 +820,7 @@ fn scheduling_dispatch_captures_predecessor_saved_source_and_waits_for_full_revi
         &run,
         &[("README.md", "# First saved result\r\nCafé 🚀\r\n")],
     );
-    let output=output::CompletedOutput::parse(&serde_json::json!({"answer":"Proposed first change","proposal":{"rationale":"Update title"}}).to_string()).unwrap();
+    let output = output::FinalOutput::parse("Proposed first change", false).unwrap();
     output::commit(&app.core, &run, &output).unwrap();
     assert!(
         app.dispatch_editing_head(&fixture.specification_id)
@@ -1175,11 +1175,7 @@ fn scheduling_reconciliation_is_one_fresh_attempt_and_rejects_scope_expansion() 
         "# Competing title\r\nCafé 🚀\r\n",
     )
     .unwrap();
-    let output = output::CompletedOutput::parse(
-        &serde_json::json!({"answer":"Original proposal","proposal":{"rationale":"Change title"}})
-            .to_string(),
-    )
-    .unwrap();
+    let output = output::FinalOutput::parse("Original proposal", false).unwrap();
     output::commit(&app.core, &run, &output).unwrap();
     assert_eq!(
         app.agent_run(&run.run_id).unwrap().status,
@@ -1240,7 +1236,7 @@ fn scheduling_reconciliation_is_one_fresh_attempt_and_rejects_scope_expansion() 
     persistence::save(&app.writer().unwrap().store.connection, &child).unwrap();
     // A derived entry outside the original proposal's files expands its scope.
     let workspace = edit_workspace(&app, &child, &[("rules.yaml", "enabled: true\n")]);
-    let expanded=output::CompletedOutput::parse(&serde_json::json!({"answer":"Invalid expansion","reconciliation_decision":"Compatible","proposal":{"rationale":"Expands scope"}}).to_string()).unwrap();
+    let expanded=output::FinalOutput::parse(&serde_json::json!({"answer": "Invalid expansion", "reconciliation_decision": "Compatible", "proposal": {"rationale": "Expands scope"}}).to_string(), true).unwrap();
     assert!(matches!(
         output::commit(&app.core, &child, &expanded),
         Err(crate::WorkbenchError::Conflict(_))
@@ -1250,7 +1246,7 @@ fn scheduling_reconciliation_is_one_fresh_attempt_and_rejects_scope_expansion() 
         std::fs::read_to_string(fixture.root.join("spec/rules.yaml")).unwrap(),
         "enabled: false\n"
     );
-    let clarify=output::CompletedOutput::parse(&serde_json::json!({"answer":"Which title must remain?","proposal":null,"reconciliation_decision":"NeedsClarification"}).to_string()).unwrap();
+    let clarify=output::FinalOutput::parse(&serde_json::json!({"answer": "Which title must remain?", "proposal": null, "reconciliation_decision": "NeedsClarification"}).to_string(), true).unwrap();
     output::commit(&app.core, &child, &clarify).unwrap();
     let view = app.editing_activity(&fixture.specification_id).unwrap();
     let job = view.jobs.iter().find(|j| j.job_id == run.run_id).unwrap();
@@ -1278,7 +1274,7 @@ fn scheduling_partial_review_and_rejection_retain_saved_subset_and_block_depende
     run.status = AgentRunStatus::Running;
     persistence::save(&app.writer().unwrap().store.connection, &run).unwrap();
     fixture.edit_workspace(&app, &run);
-    let output=output::CompletedOutput::parse(&serde_json::json!({"answer":"Review both files","proposal":{"rationale":"Complete result requires both changes"}}).to_string()).unwrap();
+    let output = output::FinalOutput::parse("Review both files", false).unwrap();
     output::commit(&app.core, &run, &output).unwrap();
     app.dispatch_editing_head(&fixture.specification_id)
         .unwrap();
@@ -1651,7 +1647,7 @@ fn scheduling_run_now_parallel_review_does_not_block_independent_queue_and_retai
         &run,
         &[("README.md", "# Bypassed result\r\nCafé 🚀\r\n")],
     );
-    let result=output::CompletedOutput::parse(&serde_json::json!({"answer":"Proposed bypass change","proposal":{"rationale":"Update title"}}).to_string()).unwrap();
+    let result = output::FinalOutput::parse("Proposed bypass change", false).unwrap();
     output::commit(&app.core, &run, &result).unwrap();
     unpause_without_dispatch(&app, &fixture.specification_id);
     assert!(
@@ -1984,10 +1980,8 @@ fn scheduling_session_dispatch_includes_later_ask_answers_and_comments_under_fro
         output::commit(
             &app.core,
             &ask,
-            &output::CompletedOutput::parse(
-                r#"{"answer":"Ask answer: cancellation keeps verified history","proposal":null}"#,
-            )
-            .unwrap(),
+            &output::FinalOutput::parse("Ask answer: cancellation keeps verified history", false)
+                .unwrap(),
         )
         .unwrap();
         let job = enqueue(&app, &fixture.conversation_id, None);
@@ -2634,8 +2628,7 @@ fn seed_native_editing_fixture() {
     let mut run = action_tests::await_terminal(&app, &run.run_id);
     run.status = AgentRunStatus::Running;
     persistence::save(&app.writer().unwrap().store.connection, &run).unwrap();
-    output::commit(&app.core, &run, &output::CompletedOutput::parse(
-        r###"{"answer":"## Goal\nRefine README.md cancellation and ordering rules.\n\n## Constraints\nPreserve source history and keep Ask context separate.\n\n## Acceptance criteria\nRetain rejected history and verify queue ordering.","proposal":null}"###).unwrap()).unwrap();
+    output::commit(&app.core, &run, &output::FinalOutput::parse("## Goal\nRefine README.md cancellation and ordering rules.\n\n## Constraints\nPreserve source history and keep Ask context separate.\n\n## Acceptance criteria\nRetain rejected history and verify queue ordering.", false).unwrap()).unwrap();
     let other = fixture.root.join("another-spec");
     std::fs::create_dir(&other).unwrap();
     std::fs::write(other.join("README.md"), "# Independent specification\n").unwrap();
@@ -3703,11 +3696,7 @@ fn complete_job(app: &Workbench, job: &AgentRun, files: &[(&str, &str)]) {
     run.status = AgentRunStatus::Running;
     persistence::save(&app.writer().unwrap().store.connection, &run).unwrap();
     edit_workspace(app, &run, files);
-    let output = output::CompletedOutput::parse(
-        &serde_json::json!({"answer":"Revised","proposal":{"rationale":"Revise the overview"}})
-            .to_string(),
-    )
-    .unwrap();
+    let output = output::FinalOutput::parse("Revised", false).unwrap();
     output::commit(&app.core, &run, &output).unwrap();
 }
 

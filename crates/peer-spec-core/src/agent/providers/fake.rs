@@ -4,9 +4,9 @@
 //!
 //! Every turn follows one script: it streams its answer as provisional text in two snapshots,
 //! asks one blocking clarification question and waits for the admitted answer on the run's
-//! command channel, then completes with an answer that quotes the reply and, for Request edit,
-//! edits its workspace ([`edit_workspace`]) and returns a rationale; the core derives the
-//! proposal. It cannot compact context
+//! command channel, then completes with a Markdown answer that quotes the reply and, for Request
+//! edit, edits its workspace or, in a project discussion, its `new-specification` folder
+//! ([`edit_folder`]); the core derives the proposal or the creation. It cannot compact context
 //! ([`ProviderKind::compact_context`](super::ProviderKind::compact_context)).
 use crate::agent::{
     AgentAnswerDelivery, AgentModel, AgentQuestion, AgentQuestionOption, AgentQuestionRequest,
@@ -61,52 +61,41 @@ pub(in crate::agent) fn turn(
     }
     let reply = ask(state, run, stop, commands)?;
     let manifest: Value = serde_json::from_str(&capture.manifest)?;
-    if capture.uses_creation()? {
-        std::fs::create_dir_all(capture.scratch.join("proposals"))?;
-        let source = "# Requirements\nExact staged bytes\r\n";
-        std::fs::write(capture.scratch.join("proposals/requirements.md"), source)?;
-        // JSON answers supply bounded failure cases in creation tests. The ordinary script
-        // returns one staged and two inline files, including a subfolder.
-        let creation = serde_json::from_str::<Value>(&reply).unwrap_or_else(|_| json!({
-            "rationale":"Create the reviewed specification", "predecessor_id":manifest["project"]["pending_creation"]["summary"]["proposal_id"],
-            "title":"Export specification", "root":manifest["project"]["roots"][0], "folder":"Exports",
-            "files":[{"relative_path":"requirements.md","staged_file":{"relative_path":"proposals/requirements.md","digest":crate::files::digest(source.as_bytes())}},
-                     {"relative_path":"design.md","source":"# Design\n"}, {"relative_path":"adrs/ADR-001.md","source":"# Decision\n"}]
-        }));
-        return FinalOutput::parse(
-            &json!({"answer": "Creation ready for review", "creation": creation}).to_string(),
-            true,
-        );
-    }
     let request_edit = manifest["action"]["intent"] == "RequestEdit";
-    if request_edit {
-        edit_workspace(state, run, &manifest, &reply)?;
+    if let Some(folder) = capture.new_specification.as_deref()
+        && request_edit
+    {
+        {
+            let base = format!(
+                "{}/Exports",
+                manifest["project"]["roots"][0].as_str().unwrap_or_default()
+            );
+            // The ordinary script writes three files, including a subfolder.
+            let default = json!({"write": [
+                {"path": format!("{base}/requirements.md"), "text": "# Requirements\nExact staged bytes\r\n"},
+                {"path": format!("{base}/design.md"), "text": "# Design\n"},
+                {"path": format!("{base}/adrs/ADR-001.md"), "text": "# Decision\n"}]});
+            edit_folder(folder, &reply, default)?;
+        }
+        return FinalOutput::parse("Creation ready for review.", false);
     }
-    let proposal = request_edit.then(|| json!({"rationale": "Proposed by the fake provider"}));
-    FinalOutput::parse(
-        &json!({"answer": format!("Fake answer for {reply}"), "proposal": proposal}).to_string(),
-        false,
-    )
+    if request_edit {
+        let root = workspace::working_directory(state.directory(), &run.context_id)?;
+        let default = json!({"write": [{"path": manifest["sources"][0]["relative_path"], "text": "Fake revision\n"}]});
+        edit_folder(&root, &reply, default)?;
+    }
+    FinalOutput::parse(&format!("Fake answer for {reply}"), false)
 }
 
-/// Edits the turn's workspace as an agent's own tools would (SPEC-016 A11). A reply that is a
-/// JSON script `{"write": [{"path", "text"}], "delete": [path], "rename": [[from, to]]}` says
-/// what, applied in that order; any other reply writes "Fake revision\n" over the first captured
-/// file. Paths are specification paths relative to the workspace, which the turn's preparation
-/// synchronized.
-fn edit_workspace(
-    state: &Arc<CoreState>,
-    run: &AgentRun,
-    manifest: &Value,
-    reply: &str,
-) -> Result<(), WorkbenchError> {
-    let root = workspace::working_directory(state.directory(), &run.context_id)?;
+/// Edits `root` (the turn's workspace or `new-specification` folder) as an agent's own tools
+/// would (SPEC-016 A11). A reply that is a JSON script `{"write": [{"path", "text"}], "delete":
+/// [path], "rename": [[from, to]]}` says what, applied in that order; any other reply runs
+/// `default`. Paths are relative to `root`, which the turn's preparation synchronized.
+fn edit_folder(root: &std::path::Path, reply: &str, default: Value) -> Result<(), WorkbenchError> {
     let script = serde_json::from_str::<Value>(reply)
         .ok()
         .filter(Value::is_object)
-        .unwrap_or_else(|| {
-            json!({"write": [{"path": manifest["sources"][0]["relative_path"], "text": "Fake revision\n"}]})
-        });
+        .unwrap_or(default);
     let path = |value: &Value| -> Result<std::path::PathBuf, WorkbenchError> {
         let relative = SpecPath::parse(value.as_str().unwrap_or_default())?;
         Ok(root.join(relative.as_str()))

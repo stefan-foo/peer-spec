@@ -67,7 +67,7 @@ fn streamed_answer_case(stop: bool) {
     let requests = fixture.root.join("pre-ack-requests");
     let (thread, turn) = ("fixture-thread", "fixture-turn");
     let final_item = json!({"id": "final", "type": "agentMessage", "phase": "final_answer",
-        "text": json!({"answer": "Completed before acknowledgement", "proposal": null}).to_string()});
+        "text": "Completed before acknowledgement"});
     let executable = crate::test_support::fake_provider::install(
         &fixture.root,
         "pre-ack-provider",
@@ -78,7 +78,7 @@ fn streamed_answer_case(stop: bool) {
                 {"emit": {"method": "item/started", "params": {"threadId": thread, "turnId": turn,
                     "item": {"id": "final", "type": "agentMessage", "phase": "final_answer", "text": ""}}}},
                 {"emit": {"method": "item/agentMessage/delta", "params": {"threadId": thread,
-                    "turnId": turn, "itemId": "final", "delta": "{\"answer\":\"Completed before"}}},
+                    "turnId": turn, "itemId": "final", "delta": "Completed before"}}},
                 {"wait_file": release_final},
                 {"emit": {"method": "item/completed", "params": {"threadId": thread, "turnId": turn, "item": final_item}}},
                 {"emit": {"method": "turn/completed", "params": {"threadId": thread,
@@ -523,7 +523,7 @@ fn steering_provider(requests: &Path, acknowledge: bool, async_terminal: bool) -
             "item/completed",
             json!({"turnId": turn, "item": {"id": "final",
             "type": "agentMessage", "phase": "final_answer",
-            "text": json!({"answer": "Completed after steering", "proposal": null}).to_string()}}),
+            "text": "Completed after steering"}}),
         ),
         event(
             "turn/completed",
@@ -561,6 +561,10 @@ fn assert_steering_requests(requests: &Path) {
         .collect();
     let start = frames.iter().find(|f| f["method"] == "turn/start").unwrap();
     assert_eq!(start["params"]["input"][0]["text"], "Suggest exact changes");
+    assert!(
+        start["params"].get("outputSchema").is_none(),
+        "only reconciliation constrains the final message (SPEC-026 D1)"
+    );
     let context = &start["params"]["additionalContext"];
     assert_eq!(context["peerspec_action"]["kind"], "application");
     assert!(

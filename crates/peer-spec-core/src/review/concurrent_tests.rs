@@ -287,6 +287,7 @@ fn committed_agent_answer_owns_suggestion_placement_and_draft_edits_keep_it_pend
             "Suggested changes are ready.",
             "codex:fixture",
             &crate::conversations::newest_message_id(&transaction, &fixture.conversation_id),
+            &[],
         )
         .unwrap();
         transaction.commit().unwrap();

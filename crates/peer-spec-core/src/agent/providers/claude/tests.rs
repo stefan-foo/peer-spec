@@ -220,7 +220,10 @@ fn a_claude_turn_follows_the_contract_and_the_next_turn_resumes_its_session() {
     );
     assert_eq!(after(&first_argv, "--model"), Some(MODEL));
     assert_eq!(after(&first_argv, "--effort"), Some("low"));
-    assert!(after(&first_argv, "--json-schema").is_some());
+    assert!(
+        !first_argv.iter().any(|a| a == "--json-schema"),
+        "the answer is plain Markdown (SPEC-026 D1)"
+    );
     let session = after(&first_argv, "--session-id").unwrap().to_owned();
     for forbidden in [
         "--bare",
@@ -725,14 +728,20 @@ fn real_claude_commands_write_only_the_workspace() {
     use std::io::{BufRead, Write};
     let root = crate::test_support::non_repository_temp_dir()
         .join(format!("peer-claude-scn322-{}", uuid::Uuid::new_v4()));
-    for folder in ["repository", "data/workspace", "data/run/capture"] {
+    for folder in [
+        "repository",
+        "data/workspace",
+        "data/run/capture",
+        "data/run/scratch",
+    ] {
         std::fs::create_dir_all(root.join(folder)).unwrap();
     }
     let root = crate::platform::canonicalize(&root).unwrap();
-    let (repository, workspace, capture) = (
+    let (repository, workspace, capture, scratch) = (
         root.join("repository"),
         root.join("data/workspace"),
         root.join("data/run/capture"),
+        root.join("data/run/scratch"),
     );
     let executable = super::executable::resolve(&ClaudeCodeSettings {
         enabled: true,
@@ -743,9 +752,7 @@ fn real_claude_commands_write_only_the_workspace() {
         denied_reads: Vec::new(),
     };
     let session = Session::New(uuid::Uuid::new_v4().to_string());
-    let schema = json!({"type": "object", "properties": {"answer": {"type": "string"}},
-        "required": ["answer"]});
-    let grant = Grant::for_turn(Some(&workspace), true, [&repository, &capture]);
+    let grant = Grant::for_turn(Some(&workspace), &scratch, true, [&repository, &capture]);
     let mut child = Invocation {
         executable: &executable,
         model: MODEL,
@@ -753,8 +760,9 @@ fn real_claude_commands_write_only_the_workspace() {
         session: &session,
         repository: &repository,
         capture: &capture,
+        scratch: &scratch,
+        new_specification: None,
         instructions: "Peer Spec permission test.",
-        schema: &schema,
         policy: &policy,
         grant,
     }

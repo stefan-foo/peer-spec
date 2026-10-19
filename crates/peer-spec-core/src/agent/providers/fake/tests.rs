@@ -150,7 +150,10 @@ fn a_second_provider_streams_asks_and_proposes_through_the_neutral_types() {
         }
     );
     let proposal = app.agent_run_proposal(&run.run_id).unwrap().unwrap();
-    assert_eq!(proposal.rationale, "Proposed by the fake provider");
+    assert_eq!(
+        proposal.rationale, "Fake answer for README",
+        "derived from the answer"
+    );
     assert_eq!(proposal.affected_paths.len(), 1);
     assert!(
         app.wait_for_agents_to_stop(Duration::from_secs(10))

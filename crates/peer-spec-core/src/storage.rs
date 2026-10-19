@@ -159,6 +159,12 @@ const UPGRADES: &[Upgrade] = &[
         apply: crate::agent::upgrade_to_34,
         rebuilds_tables: false,
     },
+    // The replies an agent answer suggests to its owner (SPEC-026 D15): a nullable column, kept
+    // local. A schema 34 build refuses the upgraded store.
+    Upgrade {
+        apply: crate::conversations::upgrade_to_35,
+        rebuilds_tables: false,
+    },
 ];
 /// The schema this build writes. A store above it is refused as newer, unmodified.
 pub(crate) const SCHEMA_VERSION: i64 = BASELINE_VERSION + UPGRADES.len() as i64;

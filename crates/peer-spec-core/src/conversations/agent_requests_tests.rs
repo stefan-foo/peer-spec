@@ -174,6 +174,7 @@ fn only_an_approved_request_of_this_agent_becomes_unfinished() {
         "The answer",
         "codex:fixture",
         &answered,
+        &[],
     )
     .unwrap();
     assert!(!record_unfinished(db, &answered).unwrap());

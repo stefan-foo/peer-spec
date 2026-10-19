@@ -751,7 +751,7 @@ fn agent_instruction_views_have_a_pinned_shape() {
                 bytes: 3,
                 text: None,
             }],
-            output_schema: AgentInputText::from(String::from("{}")),
+            output_schema: Some(AgentInputText::from(String::from("{}"))),
         },
         json!({
             "instructions": {"text": "i", "bytes": 1},

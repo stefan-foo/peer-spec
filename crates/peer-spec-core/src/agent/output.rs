@@ -1,11 +1,15 @@
-//! The pinned provider's constrained final message is decoded once, then committed atomically with
-//! its answer and the immutable proposal the core derives from the turn's workspace (SPEC-016
-//! DD-03). Streamed answer previews grant no publication or proposal authority. Human messages
-//! never enter this parser.
-pub(super) mod preview;
+//! A completed turn's final message is decoded once, then committed atomically with its answer
+//! and the immutable proposal the core derives from the turn's folders (SPEC-016 DD-03): a
+//! specification discussion's private copy, or a project discussion's `new-specification`
+//! folder (SPEC-026 D2). Ordinary and project turns reply in plain Markdown ([`Reply`], D1);
+//! only reconciliation keeps its schema-constrained JSON. Streamed previews grant no publication
+//! or proposal authority. Human messages never enter this parser.
+pub(crate) mod preview;
+mod reply;
 use super::workspace::{DerivedProposal, PlannedPublication, WorkspaceNote};
-use super::{AgentRun, AgentRunStatus, persistence, unavailable};
+use super::{AgentRun, AgentRunStatus, continuity, persistence, unavailable};
 use crate::{CoreState, WorkbenchError, files, wire::required_option};
+pub(crate) use reply::Reply;
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -13,196 +17,164 @@ use serde_json::{Value, json};
 pub(super) const ANSWER_LIMIT: usize = 256 * 1024;
 pub(super) const FINAL_LIMIT: usize = 6 * 1024 * 1024;
 
-/// The admitted owner and action select the terminal contract; transports carry either form.
+/// A completed turn's decoded final message: the Markdown reply of an ordinary or project turn,
+/// or a reconciliation turn's structured result.
 #[derive(Debug)]
 pub(crate) enum FinalOutput {
-    Edits(CompletedOutput),
-    Creation(CreationOutput),
+    Reply(Reply),
+    Reconciliation(ReconciliationOutput),
 }
 
 impl FinalOutput {
-    pub(crate) fn parse(text: &str, creation: bool) -> Result<Self, WorkbenchError> {
-        if creation {
-            CreationOutput::parse(text).map(Self::Creation)
-        } else {
-            CompletedOutput::parse(text).map(Self::Edits)
+    /// Decodes `text`: a reconciliation turn's JSON (`reconciliation`), else the Markdown reply.
+    pub(crate) fn parse(text: &str, reconciliation: bool) -> Result<Self, WorkbenchError> {
+        if text.len() > FINAL_LIMIT {
+            return Err(unavailable(
+                "The final result exceeded its 6 MiB encoded limit.",
+            ));
         }
+        if reconciliation {
+            return ReconciliationOutput::parse(text).map(Self::Reconciliation);
+        }
+        let reply = Reply::parse(text)?;
+        if reply.answer.len() > ANSWER_LIMIT {
+            return Err(unavailable(
+                "The final answer must contain text within 256 KiB.",
+            ));
+        }
+        Ok(Self::Reply(reply))
     }
+
+    /// Commits the result: a project discussion's Request edit turn publishes the creation its
+    /// `new-specification` folder holds; every other turn the change its copy holds, if any.
     pub(crate) fn commit(&self, core: &CoreState, run: &AgentRun) -> Result<(), WorkbenchError> {
         match self {
-            Self::Edits(output) => commit(core, run, output),
-            Self::Creation(output) => commit_creation(core, run, output),
+            Self::Reply(reply)
+                if run.project_id.is_some()
+                    && output_context(core, run)?.action.intent
+                        == super::AgentActionIntent::RequestEdit =>
+            {
+                commit_creation(core, run, reply)
+            }
+            _ => commit(core, run, self),
         }
     }
-}
 
-/// Project RequestEdit results have an explicitly nullable creation, never edit authority.
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct CreationOutput {
-    answer: String,
-    #[serde(deserialize_with = "required_option")]
-    creation: Option<CreationSuggestion>,
-}
-
-/// Destination and relative files supplied by the provider; all authority is revalidated locally.
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct CreationSuggestion {
-    rationale: String,
-    #[serde(deserialize_with = "required_option")]
-    predecessor_id: Option<String>,
-    title: String,
-    root: String,
-    folder: String,
-    files: Vec<CreationReplacement>,
-}
-
-/// Exactly one inline or staged source representation is required per new file.
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct CreationReplacement {
-    relative_path: String,
-    #[serde(
-        default,
-        deserialize_with = "present_value",
-        skip_serializing_if = "Option::is_none"
-    )]
-    source: Option<String>,
-    #[serde(
-        default,
-        deserialize_with = "present_value",
-        skip_serializing_if = "Option::is_none"
-    )]
-    staged_file: Option<crate::review::creation::StagedFile>,
-}
-
-/// Strict provider-neutral creation schema (SPEC-014 §6.1).
-pub(super) fn creation_schema() -> Value {
-    json!({"type":"object","additionalProperties":false,"required":["answer","creation"],"properties":{
-    "answer":{"type":"string"},"creation":{"anyOf":[{"type":"null"},{"type":"object","additionalProperties":false,
-    "required":["rationale","predecessor_id","title","root","folder","files"],"properties":{
-    "rationale":{"type":"string"},"predecessor_id":{"type":["string","null"]},"title":{"type":"string"},"root":{"type":"string"},"folder":{"type":"string"},
-    "files":{"type":"array","items":{"anyOf":[
-      {"type":"object","additionalProperties":false,"required":["relative_path","staged_file"],"properties":{
-        "relative_path":{"type":"string"},"staged_file":{"type":"object","additionalProperties":false,"required":["relative_path","digest"],"properties":{"relative_path":{"type":"string"},"digest":{"type":"string"}}}}},
-      {"type":"object","additionalProperties":false,"required":["relative_path","source"],"properties":{"relative_path":{"type":"string"},"source":{"type":"string"}}}
-    ]}}}}]}}})
-}
-
-pub(super) fn schema_for(
-    owner: &crate::conversations::DiscussionOwner,
-    intent: super::AgentActionIntent,
-) -> Value {
-    if matches!(owner, crate::conversations::DiscussionOwner::Project { .. })
-        && intent == super::AgentActionIntent::RequestEdit
-    {
-        creation_schema()
-    } else {
-        schema()
+    fn answer(&self) -> &str {
+        match self {
+            Self::Reply(reply) => &reply.answer,
+            Self::Reconciliation(output) => &output.answer,
+        }
     }
-}
 
-impl CreationOutput {
-    pub(super) fn parse(text: &str) -> Result<Self, WorkbenchError> {
-        if text.len() > FINAL_LIMIT {
-            return Err(WorkbenchError::Limit(
-                "Creation result exceeds its 6 MiB encoded limit.".into(),
-            ));
+    /// The published proposal's rationale (D1); a reconciliation result's own when it gave one.
+    fn rationale(&self) -> String {
+        match self {
+            Self::Reply(reply) => reply.rationale(),
+            Self::Reconciliation(output) => match &output.proposal {
+                Some(proposal) => proposal.rationale.clone(),
+                None => Reply::parse(&output.answer)
+                    .map(|reply| reply.rationale())
+                    .unwrap_or_default(),
+            },
         }
-        let output: Self = serde_json::from_str(text).map_err(|error| {
-            WorkbenchError::InvalidInput(format!(
-                "Creation contract check: {error}. No answer or creation was published."
-            ))
-        })?;
-        if output.answer.trim().is_empty() || output.answer.len() > ANSWER_LIMIT {
-            return Err(WorkbenchError::InvalidInput(
-                "Creation answer check: use text within 256 KiB.".into(),
-            ));
+    }
+
+    fn reply(&self) -> Option<&Reply> {
+        match self {
+            Self::Reply(reply) => Some(reply),
+            Self::Reconciliation(_) => None,
         }
-        if output.creation.as_ref().is_some_and(|p| {
-            p.files
-                .iter()
-                .any(|f| f.source.is_some() == f.staged_file.is_some())
-        }) {
-            return Err(WorkbenchError::InvalidInput("Creation check 6 (representation): choose exactly one source or staged_file per file.".into()));
-        }
-        Ok(output)
     }
 
     fn receipt_digest(&self) -> String {
-        let mut encoder = crate::digest::DigestEncoder::new("agent-creation-result");
-        encoder.text(&self.answer);
-        match &self.creation {
-            None => {
-                encoder.optional_text(None);
-            }
-            Some(p) => {
-                encoder
-                    .text(&p.rationale)
-                    .optional_text(p.predecessor_id.as_deref())
-                    .text(&p.title)
-                    .text(&p.root)
-                    .text(&p.folder)
-                    .list(&p.files, |encoder, file| {
-                        encoder
-                            .text(&file.relative_path)
-                            .optional_text(file.source.as_deref());
-                        match &file.staged_file {
-                            Some(staged) => staged.encode(encoder),
-                            None => {
-                                encoder.optional_text(None);
-                            }
-                        }
-                    });
-            }
+        match self {
+            Self::Reply(reply) => reply_digest(reply),
+            Self::Reconciliation(output) => output.receipt_digest(),
         }
-        encoder.finish()
     }
 }
 
-/// Creation publication is atomic with the answer and receipt. Exact replays reconcile before
-/// preparation errors are observed; this path never invokes canonical creation or auto-approval.
-fn commit_creation(
-    core: &CoreState,
+/// `digest-v2` of a decoded reply in the `agent-reply` domain, stored as the run's result
+/// receipt: the answer, the title and the suggested replies.
+fn reply_digest(reply: &Reply) -> String {
+    let mut encoder = crate::digest::DigestEncoder::new("agent-reply");
+    encoder
+        .text(&reply.answer)
+        .optional_text(reply.title.as_deref())
+        .list(&reply.suggested_replies, |encoder, text| {
+            encoder.text(text);
+        });
+    encoder.finish()
+}
+
+/// Adopts the reply's title for the discussion while its title is provisional (D16), in the
+/// result's transaction; only the discussion's own agent context names it. Whether it changed.
+fn adopt_title(
+    connection: &rusqlite::Connection,
     run: &AgentRun,
-    output: &CreationOutput,
-) -> Result<(), WorkbenchError> {
-    let digest = output.receipt_digest();
-    let prepared = output.creation.as_ref().map(|p| {
-        let sources = p.files.iter().map(|file| {
-            let source = match (&file.source, &file.staged_file) {
-                (Some(source), None) => source.clone(),
-                (None, Some(staged)) => crate::review::creation::read_staged(core.directory(), &run.run_id, staged)
-                    .map_err(|error| error.with_diagnostic("Creation check 6 (staged file)."))?,
-                _ => return Err(WorkbenchError::InvalidInput("Creation check 6 (representation): choose exactly one source or staged_file.".into())),
-            };
-            Ok((file.relative_path.clone(), source))
-        }).collect::<Result<Vec<_>,WorkbenchError>>()?;
-        crate::review::creation::prepare_publication(core, run, p.predecessor_id.clone(), &p.rationale, &p.title, &p.root, &p.folder, sources)
-    }).transpose();
+    reply: Option<&Reply>,
+) -> Result<bool, WorkbenchError> {
+    let Some(title) = reply.and_then(|reply| reply.title.as_deref()) else {
+        return Ok(false);
+    };
+    if !continuity::owns_discussion(connection, run)? {
+        return Ok(false);
+    }
+    Ok(
+        crate::conversations::adopt_provider_title(connection, &run.conversation_id, title)?
+            .is_some(),
+    )
+}
+
+/// Creation publication is atomic with the answer and receipt. The creation is read from the
+/// context's `new-specification` folder (D2) without the writer: one `<root>/<folder>`, ignored
+/// files named in the run's details, nothing published when it equals the Pending creation.
+/// Exact replays reconcile before preparation errors are observed; this path never invokes
+/// canonical creation or auto-approval.
+fn commit_creation(core: &CoreState, run: &AgentRun, reply: &Reply) -> Result<(), WorkbenchError> {
+    let digest = reply_digest(reply);
+    if settled(&*core.reads()?, &run.run_id, &digest)? {
+        return Ok(());
+    }
+    let found = crate::review::creation::capture(core, run).and_then(|(capture, _)| {
+        let project = capture.project.ok_or_else(|| {
+            WorkbenchError::InvalidInput(
+                "Creation check 1 (run): a project capture is required.".into(),
+            )
+        })?;
+        let found = super::new_specification::read(
+            &super::new_specification::path(core.directory(), &run.context_id)?,
+            &project.roots,
+            project.pending_creation.as_ref(),
+            &crate::Cancellation::new(),
+        )?;
+        let pending_id = project
+            .pending_creation
+            .as_ref()
+            .map(|pending| pending.summary.proposal_id.clone());
+        let prepared = found
+            .creation
+            .as_ref()
+            .map(|creation| {
+                crate::review::creation::prepare_publication(
+                    core,
+                    run,
+                    pending_id,
+                    &reply.rationale(),
+                    &creation.title(),
+                    &creation.root,
+                    &creation.folder,
+                    creation.files.clone(),
+                )
+            })
+            .transpose()?;
+        Ok((prepared, found.excluded))
+    });
     let state = core.writer()?;
     let tx = state.store.connection.unchecked_transaction()?;
-    let prior: Option<String> = tx
-        .query_row(
-            "SELECT digest FROM agent_result_receipts WHERE run_id=?1",
-            [&run.run_id],
-            |r| r.get(0),
-        )
-        .optional()?;
-    if let Some(prior) = prior {
-        return if prior == digest {
-            Ok(())
-        } else {
-            Err(WorkbenchError::Conflict(
-                "This run already retains a different completed result.".into(),
-            ))
-        };
-    }
-    if persistence::cancellation_requested(&tx, &run.run_id)? {
-        return Err(WorkbenchError::Conflict(
-            "The run was stopped before its terminal result committed.".into(),
-        ));
+    if settled(&tx, &run.run_id, &digest)? {
+        return Ok(());
     }
     let saved = persistence::load(&tx, &run.run_id)?
         .ok_or_else(|| unavailable("The creation result has no admitted provider run."))?;
@@ -226,22 +198,27 @@ fn commit_creation(
         return Err(WorkbenchError::Conflict("Only a project RequestEdit capture without automatic approval can publish creation evidence.".into()));
     }
     crate::conversations::deletion::require_live(&tx, &run.conversation_id)?;
+    let (prepared, excluded) = found?;
     let mut completed = saved;
     completed.status = AgentRunStatus::Completed;
-    completed.provisional_text = output.answer.clone();
+    completed.provisional_text = reply.answer.clone();
     completed.error = None;
+    completed.excluded_files = excluded;
+    completed.trailer_issue = reply.trailer_issue.clone();
     persistence::save(&tx, &completed)?;
-    let id = prepared?
+    let id = prepared
         .map(|prepared| crate::review::creation::publish_prepared(&tx, prepared))
         .transpose()?;
     crate::conversations::append_agent_message(
         &tx,
         &run.conversation_id,
         &run.run_id,
-        &output.answer,
+        &reply.answer,
         &run.requested_model.author(),
         &identity.action.trigger_message_id,
+        &reply.suggested_replies,
     )?;
+    let retitled = adopt_title(&tx, run, Some(reply))?;
     tx.execute(
         "INSERT INTO agent_result_receipts(run_id,digest,creation_proposal_id) VALUES(?1,?2,?3)",
         params![run.run_id, digest, id],
@@ -253,20 +230,23 @@ fn commit_creation(
             &crate::review::creation::load(&state.store.connection, &id)?,
         )?;
     }
+    if retitled {
+        crate::conversations::publish_changed(&state, &run.conversation_id)?;
+    }
     persistence::publish_run(&state, &run.run_id)
 }
 
-/// A final result has a required answer and an explicitly nullable suggestion. It carries no
-/// edits and no predecessor (SPEC-016 REQ-101.6): the core derives the changes from the turn's
-/// workspace and decides the predecessor itself, so a result naming either is off-contract.
+/// A reconciliation turn's schema-constrained result: an answer, an explicitly nullable
+/// suggestion and the compatibility decision. It carries no edits and no predecessor (SPEC-016
+/// REQ-101.6): the core derives the changes from the turn's workspace and decides the
+/// predecessor itself, so a result naming either is off-contract.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct CompletedOutput {
+pub(crate) struct ReconciliationOutput {
     answer: String,
     #[serde(deserialize_with = "required_option")]
     proposal: Option<Suggestion>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    reconciliation_decision: Option<ReconciliationDecision>,
+    reconciliation_decision: ReconciliationDecision,
 }
 /// Model assessment does not prove semantics; uncertain decisions never authorize automatic source application.
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -281,29 +261,24 @@ enum ReconciliationDecision {
 struct Suggestion {
     rationale: String,
 }
-fn present_value<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-    T: Deserialize<'de>,
-{
-    T::deserialize(deserializer).map(Some)
-}
 
-/// Installed TurnStartParams.outputSchema accepts a JSON Schema constraining the final message.
-/// Keep the wire schema to strict objects, arrays, strings and nullable unions; size checks are local.
-pub(super) fn schema() -> Value {
-    json!({"type":"object","additionalProperties":false,"required":["answer","proposal"],"properties":{
+/// The output schema of a reconciliation turn, the only turn that sends one (D1). Installed
+/// TurnStartParams.outputSchema accepts a JSON Schema constraining the final message; the wire
+/// schema keeps to strict objects, arrays, strings and nullable unions; size checks are local.
+pub(super) fn reconciliation_schema() -> Value {
+    json!({"type":"object","additionalProperties":false,
+        "required":["answer","proposal","reconciliation_decision"],"properties":{
         "answer":{"type":"string"},
         "proposal":{"anyOf":[{"type":"null"},{"type":"object","additionalProperties":false,
-            "required":["rationale"],"properties":{"rationale":{"type":"string"}}}]}
+            "required":["rationale"],"properties":{"rationale":{"type":"string"}}}]},
+        "reconciliation_decision":{"type":"string",
+            "enum":["Compatible","NeedsClarification","InsufficientEvidence"]}
     }})
 }
 
-impl CompletedOutput {
+impl ReconciliationOutput {
     /// `digest-v2` of the decoded result in the `agent-result-v2` domain (SPEC-016 A2), stored as
-    /// the run's result receipt: the answer, the optional rationale and the optional
-    /// reconciliation decision. Contexts of earlier policy versions no longer run, so no result is
-    /// committed in the earlier `agent-result` domain.
+    /// the run's result receipt: the answer, the optional rationale and the decision.
     fn receipt_digest(&self) -> String {
         let rationale = self
             .proposal
@@ -313,25 +288,16 @@ impl CompletedOutput {
         encoder
             .text(&self.answer)
             .optional_text(rationale)
-            .optional_text(
-                self.reconciliation_decision
-                    .as_ref()
-                    .map(|decision| match decision {
-                        ReconciliationDecision::Compatible => "Compatible",
-                        ReconciliationDecision::NeedsClarification => "NeedsClarification",
-                        ReconciliationDecision::InsufficientEvidence => "InsufficientEvidence",
-                    }),
-            );
+            .optional_text(Some(match self.reconciliation_decision {
+                ReconciliationDecision::Compatible => "Compatible",
+                ReconciliationDecision::NeedsClarification => "NeedsClarification",
+                ReconciliationDecision::InsufficientEvidence => "InsufficientEvidence",
+            }));
         encoder.finish()
     }
 
-    pub(super) fn parse(text: &str) -> Result<Self, WorkbenchError> {
-        if text.len() > FINAL_LIMIT {
-            return Err(unavailable(
-                "The final result exceeded its 6 MiB encoded limit.",
-            ));
-        }
-        let output: Self = serde_json::from_str(text).map_err(|_|unavailable("The completed provider message did not match the required answer/proposal contract. No answer or proposal was committed."))?;
+    fn parse(text: &str) -> Result<Self, WorkbenchError> {
+        let output: Self = serde_json::from_str(text).map_err(|_| unavailable("The completed reconciliation message did not match its required contract. No answer or proposal was committed."))?;
         if output.answer.trim().is_empty() || output.answer.len() > ANSWER_LIMIT {
             return Err(unavailable(
                 "The final answer must contain text within 256 KiB.",
@@ -347,25 +313,6 @@ impl CompletedOutput {
         }
         Ok(output)
     }
-
-    /// The published proposal's rationale: the result's own, else the answer's first paragraph
-    /// within the rationale limit.
-    fn rationale(&self) -> String {
-        if let Some(proposal) = &self.proposal {
-            return proposal.rationale.clone();
-        }
-        let answer = self.answer.replace("\r\n", "\n");
-        let paragraph = answer
-            .split("\n\n")
-            .map(str::trim)
-            .find(|paragraph| !paragraph.is_empty())
-            .unwrap_or_default();
-        let mut end = paragraph.len().min(crate::review::RATIONALE_LIMIT);
-        while !paragraph.is_char_boundary(end) {
-            end -= 1;
-        }
-        paragraph[..end].to_owned()
-    }
 }
 
 /// The application-generated output identity and the action frozen in the run's capture.
@@ -373,6 +320,21 @@ impl CompletedOutput {
 struct OutputContext {
     proposal_id: String,
     action: super::AgentAction,
+}
+
+/// The verified output context of `run`'s capture.
+fn output_context(core: &CoreState, run: &AgentRun) -> Result<OutputContext, WorkbenchError> {
+    let (manifest, digest) = core.reads()?.query_row(
+        "SELECT manifest,digest FROM agent_captures WHERE run_id=?1",
+        [&run.run_id],
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+    )?;
+    if files::digest(manifest.as_bytes()) != digest || digest != run.capture.digest()? {
+        return Err(unavailable(
+            "The result's captured context failed verification.",
+        ));
+    }
+    Ok(serde_json::from_str(&manifest)?)
 }
 
 /// A Request edit turn's change, derived from its workspace before the commit transaction.
@@ -388,22 +350,8 @@ struct TurnDerivation {
 /// whose workspace is not held by it (`RecoveryRequired`) has no edits that can be attributed to
 /// it: admission reserves the workspace and only the run's terminal save releases it.
 fn derive_turn(core: &CoreState, run: &AgentRun) -> Result<Option<TurnDerivation>, WorkbenchError> {
-    let (manifest, digest, record) = {
-        let reads = core.reads()?;
-        let (manifest, digest) = reads.query_row(
-            "SELECT manifest,digest FROM agent_captures WHERE run_id=?1",
-            [&run.run_id],
-            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
-        )?;
-        let record = super::workspace::load(&reads, &run.context_id)?;
-        (manifest, digest, record)
-    };
-    if files::digest(manifest.as_bytes()) != digest || digest != run.capture.digest()? {
-        return Err(unavailable(
-            "The result's captured context failed verification.",
-        ));
-    }
-    let context: OutputContext = serde_json::from_str(&manifest)?;
+    let context = output_context(core, run)?;
+    let record = super::workspace::load(&*core.reads()?, &run.context_id)?;
     if context.action.intent != super::AgentActionIntent::RequestEdit {
         return Ok(None);
     }
@@ -468,7 +416,7 @@ fn settled(
 pub(super) fn commit(
     core: &CoreState,
     run: &AgentRun,
-    output: &CompletedOutput,
+    output: &FinalOutput,
 ) -> Result<(), WorkbenchError> {
     let digest = output.receipt_digest();
     if settled(&*core.reads()?, &run.run_id, &digest)? {
@@ -512,9 +460,12 @@ pub(super) fn commit(
             });
         let mut identity = super::capture::identity(&state, &saved)?;
         if let Some(evidence) = &identity.reconciliation {
-            let decision = output.reconciliation_decision.as_ref().ok_or_else(|| {
-                unavailable("Reconciliation requires an explicit compatibility decision.")
-            })?;
+            let FinalOutput::Reconciliation(reconciliation) = output else {
+                return Err(unavailable(
+                    "Reconciliation requires an explicit compatibility decision.",
+                ));
+            };
+            let decision = &reconciliation.reconciliation_decision;
             if derived_entries.is_some_and(|entries| {
                 entries
                     .iter()
@@ -532,8 +483,13 @@ pub(super) fn commit(
                 params![run.run_id, serde_json::to_string(decision)?],
             )?;
         }
-        if output.proposal.is_some()
-            && identity.action.intent != super::AgentActionIntent::RequestEdit
+        if matches!(
+            output,
+            FinalOutput::Reconciliation(ReconciliationOutput {
+                proposal: Some(_),
+                ..
+            })
+        ) && identity.action.intent != super::AgentActionIntent::RequestEdit
         {
             return Err(WorkbenchError::Conflict(
                 "Only a Request edit action can publish proposed source changes.".into(),
@@ -541,9 +497,10 @@ pub(super) fn commit(
         }
         let mut completed = run.clone();
         completed.status = AgentRunStatus::Completed;
-        completed.provisional_text = output.answer.clone();
+        completed.provisional_text = output.answer().to_owned();
         completed.error = None;
         completed.question_request = None;
+        completed.trailer_issue = output.reply().and_then(|reply| reply.trailer_issue.clone());
         // Keep cancellation and provider capacity through automatic source admission.
         if identity.automatically_apply_edits {
             completed.status = AgentRunStatus::Applying;
@@ -617,15 +574,22 @@ pub(super) fn commit(
             &transaction,
             &run.conversation_id,
             &run.run_id,
-            &output.answer,
+            output.answer(),
             &run.requested_model.author(),
             &identity.action.trigger_message_id,
+            output
+                .reply()
+                .map_or(&[][..], |reply| &reply.suggested_replies[..]),
         )?;
+        let retitled = adopt_title(&transaction, run, output.reply())?;
         transaction.execute(
             "INSERT INTO agent_result_receipts(run_id,digest,proposal_id) VALUES(?1,?2,?3)",
             params![run.run_id, digest, &proposal_id],
         )?;
         transaction.commit()?;
+        if retitled {
+            crate::conversations::publish_changed(&state, &run.conversation_id)?;
+        }
         persistence::publish_run(&state, &run.run_id)?;
         (completed, identity, proposal_id)
     };
@@ -717,8 +681,8 @@ mod tests {
         )
     }
     /// A Request edit result whose changes the run made in its workspace.
-    fn proposed() -> CompletedOutput {
-        CompletedOutput::parse(&json!({"answer":"The exact changes are ready for your review.","proposal":{"rationale":"Align the documents"}}).to_string()).unwrap()
+    fn proposed() -> FinalOutput {
+        FinalOutput::parse("The exact changes are ready for your review.", false).unwrap()
     }
 
     fn automatic_run(fixture: &ProposalFixture, app: &Workbench, enabled: bool) -> AgentRun {
@@ -832,7 +796,7 @@ mod tests {
         let completed = app.agent_run(&run.run_id).unwrap();
         assert_eq!(completed.status, AgentRunStatus::Completed);
         assert!(completed.error.is_none());
-        assert_eq!(completed.provisional_text, output.answer);
+        assert_eq!(completed.provisional_text, output.answer());
         assert_eq!(
             app.agent_run_proposal(&run.run_id).unwrap().unwrap().status,
             crate::review::ProposalStatus::Conflicted
@@ -1039,12 +1003,7 @@ mod tests {
             });
         });
         delete_in_workspace(&fixture, &app, &run);
-        let unsure = CompletedOutput::parse(
-            &json!({"answer":"Which title must remain?",
-            "proposal":{"rationale":"Align the documents"},
-            "reconciliation_decision":"NeedsClarification"})
-            .to_string(),
-        )
+        let unsure = FinalOutput::parse(&serde_json::json!({"answer": "Which title must remain?", "proposal": {"rationale": "Align the documents"}, "reconciliation_decision": "NeedsClarification"}).to_string(), true)
         .unwrap();
         commit(&app.core, &run, &unsure).unwrap();
         assert_eq!(
@@ -1127,19 +1086,7 @@ mod tests {
                 run.capture = super::super::AgentCaptureState::Ready { digest };
                 persistence::save(&state.store.connection, &run).unwrap();
             }
-            assert!(commit(&app.core, &run, &proposed()).is_err());
-            assert!(
-                app.list_proposals(&run.conversation_id, 0)
-                    .unwrap()
-                    .is_empty()
-            );
-            assert_eq!(app.list_messages(&run.conversation_id, 0).unwrap().len(), 1);
-            assert_eq!(
-                std::fs::read_to_string(fixture.root.join("spec/rules.yaml")).unwrap(),
-                "enabled: false\n"
-            );
-            let answer =
-                CompletedOutput::parse(r#"{"answer":"Answer only","proposal":null}"#).unwrap();
+            let answer = FinalOutput::parse("Answer only", false).unwrap();
             commit(&app.core, &run, &answer).unwrap();
             assert_eq!(
                 app.agent_run(&run.run_id).unwrap().status,
@@ -1213,30 +1160,18 @@ mod tests {
     }
 
     #[test]
-    fn structured_commentary_shows_only_answer_and_never_commits_a_result() {
+    fn commentary_shows_as_written_and_never_commits_a_result() {
         let mut output = OutputStream::default();
         output
             .started(&json!({"id":"progress","phase":"commentary","text":""}))
             .unwrap();
-        let text = json!({"answer":"Reading **source**.\nNext step.","proposal":null}).to_string();
-        let mut saw_partial_answer = false;
-        for character in text.chars().take(text.chars().count() - 1) {
-            output.delta("progress", &character.to_string()).unwrap();
-            let preview = output.provisional();
-            if preview != "Preparing response and suggested changes…" {
-                assert!("Reading **source**.\nNext step.".starts_with(&preview));
-                saw_partial_answer |= preview == "Reading";
-            }
-            assert!(output.finish().is_err());
-        }
-        assert!(saw_partial_answer);
-        output.delta("progress", "}").unwrap();
-        assert_eq!(output.provisional(), "Reading **source**.\nNext step.");
+        output.delta("progress", "Reading **source**.").unwrap();
+        assert_eq!(output.provisional(), "Reading **source**.");
         assert!(output.finish().is_err());
     }
 
     #[test]
-    fn final_answer_streams_without_publishing_or_exposing_json() {
+    fn final_answer_streams_without_its_trailer() {
         let mut output = OutputStream::default();
         output
             .started(&json!({"id":"commentary","phase":"commentary","text":""}))
@@ -1249,18 +1184,29 @@ mod tests {
         output
             .started(&json!({"id":"final","phase":"final_answer","text":""}))
             .unwrap();
-        output.delta("final", r#"{"answer":"Rea"#).unwrap();
+        output.delta("final", "Rea").unwrap();
         assert_eq!(output.provisional(), "Rea");
         assert!(output.finish().is_err());
-        output.delta("final", r#"dy","proposal":null}"#).unwrap();
+        output.delta("final", "dy\n\n<!-- peer-spec\ntit").unwrap();
         assert_eq!(output.provisional(), "Ready");
-        assert!(output.finish().is_err());
-        output.completed(&json!({"id":"final","phase":"final_answer","text":r#"{"answer":"Ready","proposal":null}"#})).unwrap();
-        assert_eq!(output.finish().unwrap().answer, "Ready");
-        assert!(!output.provisional().contains("proposal"));
-        assert!(output.completed(&json!({"id":"other-final","phase":"final_answer","text":r#"{"answer":"Other","proposal":null}"#})).is_err());
+        let text = "Ready\n\n<!-- peer-spec\ntitle: Ready state\n-->";
+        output
+            .completed(&json!({"id":"final","phase":"final_answer","text":text}))
+            .unwrap();
+        let FinalOutput::Reply(reply) = output.finish().unwrap() else {
+            panic!("a reply");
+        };
+        assert_eq!(reply.answer, "Ready");
+        assert_eq!(reply.title.as_deref(), Some("Ready state"));
+        assert!(
+            output
+                .completed(&json!({"id":"other-final","phase":"final_answer","text":"Other"}))
+                .is_err()
+        );
         let mut unknown = OutputStream::default();
-        unknown.completed(&json!({"id":"unknown","phase":null,"text":r#"{"answer":"Ready","proposal":null}"#})).unwrap();
+        unknown
+            .completed(&json!({"id":"unknown","phase":null,"text":"Ready"}))
+            .unwrap();
         assert!(unknown.finish().is_err());
         assert_eq!(
             unknown.provisional(),
@@ -1269,24 +1215,28 @@ mod tests {
     }
 
     #[test]
-    fn malformed_and_oversized_final_contracts_cannot_become_answers_or_proposals() {
+    fn empty_oversized_and_off_contract_results_cannot_become_answers() {
+        for text in ["", "  \n", "<!-- peer-spec\ntitle: Only a title\n-->"] {
+            assert!(FinalOutput::parse(text, false).is_err(), "{text:?}");
+        }
+        assert!(FinalOutput::parse(&"x".repeat(ANSWER_LIMIT + 1), false).is_err());
+        assert!(FinalOutput::parse(&" ".repeat(FINAL_LIMIT + 1), false).is_err());
         for text in [
             r#"Just ordinary text"#,
-            r#"{"answer":"Ready"}"#,
-            r#"{"answer":"Ready","proposal":null,"accept":true}"#,
-            r#"{"answer":"","proposal":null}"#,
-            r#"{"answer":"Ready","proposal":{"rationale":""}}"#,
-            r#"{"answer":"Ready","proposal":{"rationale":"x","predecessor_id":null,"edits":[{"relative_path":"README.md","expected_revision":"x","after_source":"y","write":true}]}}"#,
+            r#"{"answer":"Ready","proposal":null}"#,
+            r#"{"answer":" ","proposal":null,"reconciliation_decision":"Compatible"}"#,
+            r#"{"answer":"Ready","proposal":{"rationale":""},"reconciliation_decision":"Compatible"}"#,
+            r#"{"answer":"Ready","proposal":{"rationale":"x","edits":[]},"reconciliation_decision":"Compatible"}"#,
         ] {
-            assert!(CompletedOutput::parse(text).is_err(), "{text}");
+            assert!(FinalOutput::parse(text, true).is_err(), "{text}");
         }
         assert!(
-            CompletedOutput::parse(
-                &json!({"answer":"x".repeat(ANSWER_LIMIT+1),"proposal":null}).to_string()
+            FinalOutput::parse(
+                r#"{"answer":"Ready","proposal":{"rationale":"x"},"reconciliation_decision":"Compatible"}"#,
+                true
             )
-            .is_err()
+            .is_ok()
         );
-        assert!(CompletedOutput::parse(&" ".repeat(FINAL_LIMIT + 1)).is_err());
     }
 
     #[test]
@@ -1337,10 +1287,7 @@ mod tests {
                 .len(),
             1
         );
-        let changed = CompletedOutput::parse(
-            r#"{"answer":"The exact changes are ready for your review.","proposal":null}"#,
-        )
-        .unwrap();
+        let changed = FinalOutput::parse("A different answer.", false).unwrap();
         assert!(matches!(
             commit(&app.core, &run, &changed),
             Err(WorkbenchError::Conflict(_))
@@ -1632,23 +1579,52 @@ mod tests {
 
     /// REQ-101.6: the result carries no edits and no predecessor; naming either is off-contract,
     /// and the provider schema has no place for them.
+    /// SPEC-026 D15, D16: the trailer's title names the discussion only while its title is
+    /// provisional, and its suggested replies are kept on the answer; neither shows in the text.
     #[test]
-    fn edits_in_the_result_are_off_contract() {
-        for text in [
-            r#"{"answer":"Ready","proposal":{"rationale":"x","edits":[]}}"#,
-            r#"{"answer":"Ready","proposal":{"rationale":"x","predecessor_id":null}}"#,
-            r#"{"answer":"Ready","proposal":{"rationale":"x","predecessor_id":null,"edits":[{"relative_path":"README.md","expected_revision":"x","after_source":"y"}]}}"#,
-            r#"{"answer":"Ready","proposal":null,"edits":[]}"#,
-        ] {
-            assert!(CompletedOutput::parse(text).is_err(), "{text}");
+    fn a_reply_trailer_titles_a_provisional_discussion_and_keeps_its_replies() {
+        let text = "Answered.\n\n<!-- peer-spec\ntitle: Retry rules\nreply: Shorten it\n-->";
+        for (origin, expected) in [("fallback", "Retry rules"), ("user", "Chosen title")] {
+            let fixture = ProposalFixture::new();
+            let app = fixture.app();
+            let run = active(&fixture, &app);
+            fixture.edit_workspace(&app, &run);
+            app.writer()
+                .unwrap()
+                .store
+                .connection
+                .execute(
+                    "UPDATE conversations SET title='Chosen title',title_origin=?2 WHERE id=?1",
+                    params![fixture.conversation_id, origin],
+                )
+                .unwrap();
+            FinalOutput::parse(text, false)
+                .unwrap()
+                .commit(&app.core, &run)
+                .unwrap();
+            assert_eq!(
+                app.read_conversation(&fixture.conversation_id)
+                    .unwrap()
+                    .title,
+                expected,
+                "{origin}"
+            );
+            let answer = app
+                .list_messages(&fixture.conversation_id, 0)
+                .unwrap()
+                .pop()
+                .unwrap();
+            assert_eq!(answer.body, "Answered.");
+            assert_eq!(answer.suggested_replies, ["Shorten it"]);
         }
-        assert!(
-            CompletedOutput::parse(r#"{"answer":"Ready","proposal":{"rationale":"x"}}"#).is_ok()
-        );
-        let schema = schema();
+    }
+
+    #[test]
+    fn only_reconciliation_has_an_output_schema() {
+        let schema = reconciliation_schema();
         assert_eq!(
-            schema["properties"]["proposal"]["anyOf"][1]["required"],
-            json!(["rationale"])
+            schema["required"],
+            json!(["answer", "proposal", "reconciliation_decision"])
         );
         assert_eq!(
             schema["properties"]["proposal"]["anyOf"][1]["additionalProperties"],
@@ -1664,15 +1640,3 @@ pub(crate) mod action_tests;
 #[cfg(test)]
 #[path = "preparation_tests.rs"]
 mod preparation_tests;
-
-/// Requires a compatibility disposition only for an explicitly authorized replacement turn.
-pub(super) fn reconciliation_schema() -> Value {
-    let mut value = schema();
-    value["required"]
-        .as_array_mut()
-        .expect("static schema required list")
-        .push(json!("reconciliation_decision"));
-    value["properties"]["reconciliation_decision"] =
-        json!({"type":"string","enum":["Compatible","NeedsClarification","InsufficientEvidence"]});
-    value
-}

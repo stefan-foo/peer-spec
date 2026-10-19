@@ -19,6 +19,7 @@ fn facts(intent: AgentActionIntent, means: EditingMeans) -> TurnFacts<'static> {
         means,
         copy_changed: false,
         queued_session: false,
+        provisional_title: false,
     }
 }
 
@@ -114,8 +115,7 @@ fn a_run_records_its_effective_input() {
     let context = capture
         .additional_context(EditingMeans::ConfinedCommands)
         .unwrap();
-    let schema = capture.output_schema().unwrap();
-    record_effective_input(&capture, "The question", &context, &schema).unwrap();
+    record_effective_input(&capture, "The question", &context, None).unwrap();
     let input = app.agent_run_input(&fixture.run_id).unwrap().unwrap();
     assert_eq!(input.instructions.text, continuity::DEVELOPER_INSTRUCTIONS);
     assert_eq!(
@@ -125,8 +125,8 @@ fn a_run_records_its_effective_input() {
     assert_eq!(input.prompt.text, "The question");
     assert_eq!(input.prompt.bytes, 12);
     assert_eq!(
-        input.output_schema.text,
-        serde_json::to_string_pretty(&schema).unwrap()
+        input.output_schema, None,
+        "only reconciliation sends a schema"
     );
     let entry = |name: &str| {
         input
