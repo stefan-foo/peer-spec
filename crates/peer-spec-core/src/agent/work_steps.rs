@@ -15,7 +15,8 @@ const LABEL_LIMIT: usize = 256;
 /// Shortest interval between two persisted writes of a turn's evidence (work steps, context usage).
 pub(super) const PERSIST_INTERVAL: Duration = Duration::from_millis(250);
 
-/// A provider's reported activity class. Truncated is a retention notice, never agent activity.
+/// A provider's reported activity class. Truncated and Notice are notices about the record, never
+/// agent activity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum RunWorkStepKind {
@@ -30,6 +31,9 @@ pub enum RunWorkStepKind {
     /// A fetched page; the label and detail are its URL (SPEC-026 D6).
     WebFetch,
     Truncated,
+    /// What Peer Spec observed about the turn itself, such as a provider refusing a feature it
+    /// asked for; the label is the notice.
+    Notice,
 }
 
 impl RunWorkStepKind {
@@ -224,8 +228,10 @@ impl TurnWorkSteps {
             } else if steps
                 .iter()
                 .filter(|record| {
-                    record.step.kind != RunWorkStepKind::Truncated
-                        && record.step.kind.is_web() == update.kind.is_web()
+                    !matches!(
+                        record.step.kind,
+                        RunWorkStepKind::Truncated | RunWorkStepKind::Notice
+                    ) && record.step.kind.is_web() == update.kind.is_web()
                 })
                 .count()
                 < if update.kind.is_web() {
@@ -269,6 +275,32 @@ impl TurnWorkSteps {
         } else {
             self.flush_due(core, run_id)
         }
+    }
+
+    /// Records `text` as a notice in the run's details, once per turn, and persists it.
+    pub(super) fn notice(
+        &mut self,
+        core: &CoreState,
+        run_id: &str,
+        text: &str,
+    ) -> Result<(), WorkbenchError> {
+        let label = bounded(text, LABEL_LIMIT);
+        if !self.steps.iter().any(|record| {
+            record.step.kind == RunWorkStepKind::Notice && record.step.label == label
+        }) {
+            self.steps.push(RecordedStep {
+                id: String::new(),
+                step: RunWorkStep {
+                    kind: RunWorkStepKind::Notice,
+                    label,
+                    detail: None,
+                    started_at: None,
+                    ended_at: None,
+                },
+            });
+            self.dirty = true;
+        }
+        self.flush(core, run_id)
     }
 
     pub(super) fn flush_due(
