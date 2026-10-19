@@ -3,7 +3,7 @@
 //! A context's binding is a provider context reference: the provider that owns it and its thread
 //! identifier, with the provider's boundary record stored opaquely (Codex: `codex::boundary`). A
 //! context bound to one provider is never resumed by another (D22).
-use super::{AgentRun, capture::Capture, policy, unavailable};
+use super::{AgentRun, ModelRef, capture::Capture, policy, unavailable};
 use crate::WorkbenchError;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
@@ -101,6 +101,29 @@ pub(crate) fn discussion_notice(
     Ok(version.and_then(policy::ContainmentPolicyNotice::for_context))
 }
 
+/// The model the discussion's open agent context last used: the requested model of the latest
+/// run admitted under it (SPEC-026 D14). `None` when the discussion has no open context or its
+/// context has no run yet.
+pub(super) fn last_used_model(
+    connection: &Connection,
+    conversation_id: &str,
+) -> Result<Option<ModelRef>, WorkbenchError> {
+    let model: Option<String> = connection
+        .query_row(
+            "SELECT json_extract(r.snapshot,'$.requested_model') FROM agent_contexts a
+             JOIN agent_runs r ON r.conversation_id=a.conversation_id
+                 AND json_extract(r.snapshot,'$.context_id')=a.context_id
+             WHERE a.conversation_id=?1 AND a.closed_reason IS NULL
+             ORDER BY r.ordinal DESC LIMIT 1",
+            [conversation_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(model
+        .map(|model| serde_json::from_str(&model))
+        .transpose()?)
+}
+
 /// Loaded under the conversation reservation. Missing verified evidence is never an implicit new thread.
 /// The boundary is the binding provider's own record, which that provider decodes and verifies.
 pub(super) struct Continuation {
@@ -131,7 +154,8 @@ pub(super) fn refused() -> WorkbenchError {
 }
 
 /// The context of `run` as its own provider may resume it. A context bound to another provider
-/// is refused like any other continuity mismatch.
+/// is refused like any other continuity mismatch; a discussion's admission ends such a context
+/// before its turn (SPEC-026 D14).
 pub(super) fn load(
     connection: &Connection,
     run: &AgentRun,
