@@ -110,8 +110,8 @@ fn an_agent_out_of_reach_moves_an_empty_composer_to_your_agent() {
     );
 }
 
-/// SPEC-026 D9: the composer says commands are not sandboxed only when the next submission runs
-/// Claude Code with commands on and no command sandbox on this OS.
+/// SPEC-026 D9: the composer says commands are not sandboxed only when the next submission goes to
+/// your agent and runs Claude Code with commands on and no command sandbox on this OS.
 #[test]
 fn unsandboxed_commands_are_named_only_for_claude_code() {
     let mut facts = facts(OwnAgent, ParallelSessions);
@@ -125,6 +125,12 @@ fn unsandboxed_commands_are_named_only_for_claude_code() {
         reasoning_effort: "high".into(),
     });
     assert!(compose(&facts).unsandboxed_commands);
+    facts.preferences.to = Chat;
+    assert!(
+        !compose(&facts).unsandboxed_commands,
+        "a Chat message runs no agent"
+    );
+    facts.preferences.to = OwnAgent;
     facts.unsandboxed_claude_commands = false;
     assert!(!compose(&facts).unsandboxed_commands, "sandboxed or off");
     facts.unsandboxed_claude_commands = true;
