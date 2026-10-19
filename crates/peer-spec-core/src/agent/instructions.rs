@@ -50,8 +50,10 @@ pub(super) struct TurnFacts<'a> {
     /// The real specification, in a specification discussion.
     pub specification: Option<&'a Path>,
     pub repository: &'a Path,
+    /// The turn's scratch and `turn-context.json`, as the provider can reach them
+    /// ([`super::capture::TurnPaths`]).
     pub scratch: &'a Path,
-    pub capture: &'a Path,
+    pub turn_context: &'a Path,
     pub means: EditingMeans,
     /// Whether the turn's agent may use its web search and fetch tools (SPEC-026 D6), when the
     /// turn states it: `None` when the context was already told the same (D7).
@@ -102,10 +104,7 @@ pub(super) fn turn_context(facts: &TurnFacts<'_>) -> String {
         ));
     }
     lines.push(format!("Scratch: {}", facts.scratch.display()));
-    lines.push(format!(
-        "Turn context: {}",
-        facts.capture.join("turn-context.json").display()
-    ));
+    lines.push(format!("Turn context: {}", facts.turn_context.display()));
     match facts.web {
         Some(true) => {
             lines.push("Web: on — search and fetch tools only; commands have no network.".into())

@@ -1,16 +1,17 @@
 //! The versioned invocation contract of a Claude Code turn (SPEC-010 REQ-066.5, SPEC-016 DD-08).
 //!
 //! **Contract 2** (proven with Claude Code 2.1.296 on Windows, SPEC-016 evidence "T7"): one
-//! process per turn, started without a shell in the turn's working directory (the context's
-//! workspace when the run holds one, else the repository context's working directory) with
-//! `TMPDIR`/`TEMP`/`TMP` in the run's scratch (the shared process owner sets them), as
+//! process per agent context that serves its turns (SPEC-026 D10, `live`), started without a
+//! shell in the turn's working directory (the context's workspace when the run holds one, else
+//! the repository context's working directory) with `TMPDIR`/`TEMP`/`TMP` in the context's
+//! stable scratch (`turn_folder`; the shared process owner sets them), as
 //!
 //! ```text
 //! claude -p --input-format stream-json --output-format stream-json --verbose
 //!   --include-partial-messages --permission-mode dontAsk --restricted --strict-mcp-config
 //!   --model <id> --effort <level> --tools <the turn's tools>
 //!   --permission-prompt-tool stdio
-//!   --add-dir <repository root> --add-dir <capture> --add-dir <scratch>
+//!   --add-dir <repository root> --add-dir <turn context folder> --add-dir <scratch>
 //!   [--add-dir <new-specification>]
 //!   --append-system-prompt <instructions> --settings <the turn's settings>
 //!   (--session-id <new uuid> | --resume <session id>)
@@ -120,7 +121,7 @@ pub(in crate::agent) enum Grant<'a> {
 impl<'a> Grant<'a> {
     /// The grant of a turn that may write `workspace` (if any) and `scratch`, with the commands
     /// setting `commands`, on this OS. `readable` are the folders added for reading only (the
-    /// repository and the capture).
+    /// repository and the turn context folder).
     pub(in crate::agent) fn for_turn(
         workspace: Option<&'a Path>,
         scratch: &'a Path,
@@ -208,9 +209,10 @@ pub(in crate::agent) struct Invocation<'a> {
     pub session: &'a Session,
     /// The repository root, readable besides the working directory.
     pub repository: &'a Path,
-    /// The run's capture directory, readable besides the working directory.
-    pub capture: &'a Path,
-    /// The run's scratch, writable under every grant (D3).
+    /// The context's folder holding the current turn's `turn-context.json`, readable besides the
+    /// working directory (`turn_folder`). No run's capture is added: it changes every run.
+    pub context: &'a Path,
+    /// The context's scratch, writable under every grant (D3).
     pub scratch: &'a Path,
     /// A project discussion's `new-specification` folder, added besides the working directory
     /// (D2); `None` in a specification discussion, whose workspace is the working directory.
@@ -238,7 +240,7 @@ impl Invocation<'_> {
             "--permission-prompt-tool",
             "stdio",
         ]);
-        for directory in [self.repository, self.capture, self.scratch]
+        for directory in [self.repository, self.context, self.scratch]
             .into_iter()
             .chain(self.new_specification)
         {
@@ -255,6 +257,29 @@ impl Invocation<'_> {
         };
         opt_out(&mut command);
         command
+    }
+
+    /// The arguments of [`Self::command`] without `--model` and the session, which a running
+    /// process keeps across turns (`live::LaunchIdentity`): the model changes with `set_model`,
+    /// and a process runs one session.
+    pub(in crate::agent) fn launch_arguments(&self) -> Vec<std::ffi::OsString> {
+        let command = self.command();
+        let mut arguments = Vec::new();
+        let mut skip = false;
+        for argument in command.get_args() {
+            if std::mem::take(&mut skip) {
+                continue;
+            }
+            if ["--model", "--session-id", "--resume"]
+                .map(std::ffi::OsStr::new)
+                .contains(&argument)
+            {
+                skip = true;
+                continue;
+            }
+            arguments.push(argument.to_owned());
+        }
+        arguments
     }
 
     /// The inline `--settings` of the turn: [`Self::grant_settings`], with `WebSearch` and
@@ -278,7 +303,7 @@ impl Invocation<'_> {
     /// rule per writable folder (the workspace, if any, and scratch), which confines Edit and
     /// Write to them (an `Edit` rule covers Write, proven); without a command sandbox, `Bash`
     /// allowed outright; with one, Claude Code's sandbox, required, allowing sandboxed commands
-    /// only, with the repository and the capture (added only for reading) denied for writes;
+    /// only, with the repository and the turn context folder (added only for reading) denied for writes;
     /// [`Grant::for_turn`] never gives commands to a workspace inside them.
     fn grant_settings(&self) -> Value {
         let mut permissions = json!({"deny": read_rules(self.policy)});
@@ -303,7 +328,7 @@ impl Invocation<'_> {
                 "failIfUnavailable": true,
                 "autoAllowBashIfSandboxed": true,
                 "allowUnsandboxedCommands": false,
-                "filesystem": {"denyWrite": [self.repository, self.capture]},
+                "filesystem": {"denyWrite": [self.repository, self.context]},
             });
         }
         settings
@@ -395,8 +420,8 @@ mod tests {
         }
     }
 
-    /// The argv of `grant` with web access `web`, with the repository `/repo`, the capture
-    /// `/data/run/capture`, scratch [`SCRATCH`] and `new_specification`.
+    /// The argv of `grant` with web access `web`, with the repository `/repo`, the turn context folder
+    /// `/data/c/claude-turn/context`, scratch [`SCRATCH`] and `new_specification`.
     fn argv_full(grant: Grant<'_>, new_specification: Option<&Path>, web: bool) -> Vec<String> {
         let policy = policy();
         let session = Session::New("s".into());
@@ -406,7 +431,7 @@ mod tests {
             effort: "low",
             session: &session,
             repository: Path::new("/repo"),
-            capture: Path::new("/data/run/capture"),
+            context: Path::new("/data/c/claude-turn/context"),
             scratch: Path::new(SCRATCH),
             new_specification,
             instructions: "i",
@@ -466,7 +491,7 @@ mod tests {
 
     /// SPEC-016 DD-08, SPEC-026 D1 and D3: the edit-tools grant adds Edit and Write, allowed only
     /// inside the workspace and scratch under `dontAsk`, and keeps `--restricted`; the
-    /// repository and the capture are added for reading only, scratch for writing; no output
+    /// repository and the turn context folder are added for reading only, scratch for writing; no output
     /// schema is passed. Without a workspace the edit tools may write scratch only.
     #[test]
     fn contract_2_argv_for_edit_tools() {
@@ -480,7 +505,10 @@ mod tests {
             after(&edit, "--tools"),
             "Read,Grep,Glob,Edit,Write,AskUserQuestion"
         );
-        assert_eq!(added(&edit), ["/repo", "/data/run/capture", SCRATCH]);
+        assert_eq!(
+            added(&edit),
+            ["/repo", "/data/c/claude-turn/context", SCRATCH]
+        );
         assert_eq!(
             settings(&edit),
             json!({"permissions": {
@@ -503,20 +531,57 @@ mod tests {
         );
     }
 
+    /// SPEC-026 D10: a running process keeps its launch arguments across turns; only the model
+    /// and the session are left out of them, so another effort, grant or web switch differs.
+    #[test]
+    fn launch_arguments_leave_out_only_the_model_and_the_session() {
+        let policy = policy();
+        let scratch = Path::new(SCRATCH);
+        let arguments = |model: &str, session: &Session, web: bool| {
+            Invocation {
+                executable: Path::new("claude"),
+                model,
+                effort: "low",
+                session,
+                repository: Path::new("/repo"),
+                context: Path::new("/data/c/claude-turn/context"),
+                scratch,
+                new_specification: None,
+                instructions: "i",
+                policy: &policy,
+                grant: Grant::ScratchOnly { scratch },
+                web,
+            }
+            .launch_arguments()
+        };
+        let new = Session::New("a".into());
+        let resumed = Session::Resume("a".into());
+        let launch = arguments("m", &new, false);
+        assert_eq!(launch, arguments("other", &resumed, false));
+        assert_ne!(launch, arguments("m", &new, true));
+        for left_out in ["--model", "m", "--session-id", "--resume", "a"] {
+            assert!(
+                !launch.iter().any(|argument| argument == left_out),
+                "{left_out}"
+            );
+        }
+        assert!(launch.iter().any(|argument| argument == "--effort"));
+    }
+
     /// SPEC-026 D2: a project discussion's `new-specification` folder is added besides the
     /// working directory and is the grant's writable folder.
     #[test]
     fn a_project_turn_adds_and_allows_the_new_specification_folder() {
         let folder = Path::new("/data/agent-workspaces/c/new-specification");
         let scratch = Path::new(SCRATCH);
-        let readable = [Path::new("/repo"), Path::new("/data/run/capture")];
+        let readable = [Path::new("/repo"), Path::new("/data/c/claude-turn/context")];
         let grant = Grant::for_turn(Some(folder), scratch, false, readable);
         let project = argv_with(grant, Some(folder));
         assert_eq!(
             added(&project),
             [
                 "/repo",
-                "/data/run/capture",
+                "/data/c/claude-turn/context",
                 SCRATCH,
                 "/data/agent-workspaces/c/new-specification"
             ]
@@ -576,7 +641,7 @@ mod tests {
     /// SPEC-016 DD-08 as changed 2026-10-14: the commands grant keeps `--restricted` (Claude Code
     /// 2.1.296 keeps a command tool that `--tools` names) and adds Bash. Without a command
     /// sandbox (Windows) Bash is allowed outright and runs unconfined; with one (macOS) the
-    /// sandbox is required, only sandboxed commands run, and the repository and capture are
+    /// sandbox is required, only sandboxed commands run, and the repository and turn context folder are
     /// denied for writes. A workspace inside the repository (a data directory inside it) cannot
     /// be confined that way, so it keeps the edit tools only.
     #[test]
@@ -621,9 +686,9 @@ mod tests {
             sandboxed["sandbox"],
             json!({"enabled": true, "failIfUnavailable": true, "autoAllowBashIfSandboxed": true,
                 "allowUnsandboxedCommands": false,
-                "filesystem": {"denyWrite": ["/repo", "/data/run/capture"]}})
+                "filesystem": {"denyWrite": ["/repo", "/data/c/claude-turn/context"]}})
         );
-        let readable = [Path::new("/repo"), Path::new("/data/run/capture")];
+        let readable = [Path::new("/repo"), Path::new("/data/c/claude-turn/context")];
         let inside = Path::new("/repo/.build/data/agent-workspaces/c/specification");
         let seatbelt = Some(CommandSandbox::Seatbelt);
         assert_eq!(

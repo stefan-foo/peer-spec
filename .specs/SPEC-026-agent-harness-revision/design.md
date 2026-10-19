@@ -229,6 +229,11 @@ pub enum ContextChange {
   version, append text digest) or after a failure; model and permission changes use control requests.
 - At most 3 live processes (least recently used stops first), idle stop after 5 minutes, all stopped on shutdown.
   Stop sends `interrupt` and keeps the process.
+- Implementation (T11): a run's capture and scratch change every run, so a Claude Code context uses a stable folder
+  `agent-workspaces/<context>/claude-turn/` with `scratch/` (`TMPDIR`, `--add-dir`, `Edit` rule; kept between turns,
+  removed with the workspace) and `context/turn-context.json` (copied from the run's capture before each turn); the
+  turn context names these paths, no run's capture is an added folder, and per-run folders are not in the launch
+  identity. Effort has no control request, so it is part of the launch identity.
 
 ## Order and lanes
 
