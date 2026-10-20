@@ -184,9 +184,7 @@ pub(super) fn require_reservation(
 ///
 /// A store without the file reads as the documented defaults of a fresh store; a file that exists
 /// must hold every section and every required key, and anything else in them is refused with
-/// [`WorkbenchError::InvalidInput`]. `auto_review` is the one optional key: a file written before
-/// it existed has none, and its absence reads as off. Writes always include it. Older layouts are
-/// not read (the app has no users).
+/// [`WorkbenchError::InvalidInput`]. Older layouts are not read (the app has no users).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct ProviderSettings {
     /// The default model and reasoning effort; `None` until one is saved.
@@ -571,15 +569,6 @@ impl<'a> SectionValues<'a> {
         value.parse().map_err(|_| self.invalid(key))
     }
 
-    /// The boolean `key`, or `absent` when the section does not name it. Only for a key that a
-    /// file written before it existed lacks.
-    fn boolean_or(&mut self, key: &str, absent: bool) -> Result<bool, WorkbenchError> {
-        match self.values.remove(key) {
-            Some(value) => value.parse().map_err(|_| self.invalid(key)),
-            None => Ok(absent),
-        }
-    }
-
     /// The optional JSON string `key`; `None` when absent.
     fn optional_string(&mut self, key: &str) -> Result<Option<String>, WorkbenchError> {
         self.values
@@ -679,8 +668,7 @@ fn parse_settings(source: &str) -> Result<ProviderSettings, WorkbenchError> {
         skills_enabled: codex.boolean("skills_enabled")?,
     };
     let codex_web = codex.boolean("web")?;
-    // Auto review is opt-in; a file written before the setting existed names no key.
-    let codex_auto_review = codex.boolean_or("auto_review", false)?;
+    let codex_auto_review = codex.boolean("auto_review")?;
     codex.finish()?;
 
     let mut claude = SectionValues::take(&mut sections, CLAUDE_SECTION)?;
@@ -690,7 +678,7 @@ fn parse_settings(source: &str) -> Result<ProviderSettings, WorkbenchError> {
     };
     let claude_commands = claude.boolean("commands")?;
     let claude_web = claude.boolean("web")?;
-    let claude_auto_review = claude.boolean_or("auto_review", false)?;
+    let claude_auto_review = claude.boolean("auto_review")?;
     claude.finish()?;
 
     Ok(ProviderSettings {
@@ -1178,21 +1166,13 @@ mod tests {
     #[test]
     fn invalid_or_missing_provider_settings_are_typed_errors() {
         let valid = "[provider]\nmodel_provider = \"codex\"\nmodel = \"m\"\nreasoning_effort = \"high\"\ndebug_diagnostics = false\n\n\
-            [provider.codex]\nenabled = true\nmcp_servers_enabled = true\nplugins_enabled = true\nskills_enabled = true\nweb = true\n\n\
-            [provider.claude]\nenabled = false\ncommands = true\nweb = false\n\n[appearance]\ntheme = \"dark\"\n";
+            [provider.codex]\nenabled = true\nmcp_servers_enabled = true\nplugins_enabled = true\nskills_enabled = true\nweb = true\nauto_review = false\n\n\
+            [provider.claude]\nenabled = false\ncommands = true\nweb = false\nauto_review = true\n\n[appearance]\ntheme = \"dark\"\n";
         let parsed = parse_settings(valid).unwrap();
         assert_eq!(parsed.codex, CodexSettings::default());
         assert_eq!((parsed.codex_web, parsed.claude_web), (true, false));
-        // `auto_review` is the one optional key: a file without it reads as off.
         assert_eq!(
             (parsed.codex_auto_review, parsed.claude_auto_review),
-            (false, false)
-        );
-        let reviewed =
-            parse_settings(&valid.replace("web = false\n", "web = false\nauto_review = true\n"))
-                .unwrap();
-        assert_eq!(
-            (reviewed.codex_auto_review, reviewed.claude_auto_review),
             (false, true)
         );
         assert_eq!(
@@ -1228,10 +1208,12 @@ mod tests {
             ("web = false\n", ""),
             ("web = true", "web = \"live\""),
             ("web = false", "web = off"),
-            ("web = false", "web = false\nauto_review = sometimes"),
+            ("auto_review = false\n", ""),
+            ("auto_review = true\n", ""),
+            ("auto_review = true", "auto_review = sometimes"),
             (
-                "web = false",
-                "web = false\nauto_review = true\nauto_review = false",
+                "auto_review = true",
+                "auto_review = true\nauto_review = false",
             ),
             ("commands = true", "commands = true\ncolor = \"blue\""),
             ("enabled = false", "enabled = false\nenabled = true"),
@@ -1329,6 +1311,7 @@ mod tests {
                 Integration::WebSearch,
                 IntegrationState::Enabled,
             )],
+            false,
         );
         record_containment(&fixture.database(), &fixture.run_id, &record).unwrap();
         let stored = app.agent_run_containment(&fixture.run_id).unwrap().unwrap();

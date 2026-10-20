@@ -70,8 +70,7 @@ export type AgentApprovalKind =
 
 /**
  *  What an approval request asks the person to allow (`agent::approvals`). Every text is the
- *  provider's own, untrusted and bounded to 4 KiB: a longer text is cut and ends with
- *  ` … [truncated]`.
+ *  provider's own, untrusted and bounded to 4 KiB: a longer text is cut and ends with `…`.
  */
 export type AgentApprovalRequest = {
 	kind: AgentApprovalKind,

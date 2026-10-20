@@ -32,7 +32,7 @@ export function WorkerRunArea({ runId }: { runId: string }) {
         <>
           {isActiveStatus(run.status) && (
             <div className="agent-run-line" data-active>
-              <span role="status">{statusLabel(run.status, run.question_request)}</span>
+              <span role="status">{statusLabel(run.status, run.question_request?.approval != null)}</span>
             </div>
           )}
           <WorkLine run={run} />

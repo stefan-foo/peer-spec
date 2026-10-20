@@ -1,11 +1,8 @@
-import { type ReactElement, useEffect, useState } from "react";
+import type { ReactElement } from "react";
 
-import { Switch } from "../../components";
 import type { ProviderKind } from "../../generated/bindings";
 import { providerWebAccess, saveProviderWebAccess } from "../../ipc/agentSettings";
-import { describeFailure } from "../../ipc/host";
-import { useSavedChoice } from "./savedChoice";
-import { SettingsRow } from "./SettingsRow";
+import { ProviderSwitchRow } from "./ProviderSwitchRow";
 
 /** The row's label in Settings > Providers (SPEC-026 D6). */
 export const webAccessLabel = "Web access";
@@ -30,39 +27,13 @@ const webAccessInfo: Readonly<Record<ProviderKind, { title: string; details: str
  * off, they have none.
  */
 export function WebAccessRow({ provider }: { provider: ProviderKind }): ReactElement {
-  const [readFailure, setReadFailure] = useState<string | null>(null);
-  const choice = useSavedChoice<boolean>(async (enabled) => {
-    await saveProviderWebAccess(provider, enabled);
-  });
-  const { load } = choice;
-  useEffect(() => {
-    let current = true;
-    providerWebAccess(provider).then(
-      (enabled) => {
-        if (current) load(enabled);
-      },
-      (error: unknown) => {
-        if (current) setReadFailure(describeFailure(error));
-      },
-    );
-    return () => {
-      current = false;
-    };
-  }, [provider, load]);
-
   return (
-    <SettingsRow
+    <ProviderSwitchRow
+      provider={provider}
       label={webAccessLabel}
       info={webAccessInfo[provider]}
-      status={readFailure === null ? choice.status : { kind: "failed", message: readFailure }}
-      {...(readFailure === null ? { onRetry: choice.retry } : {})}
-    >
-      <Switch
-        label={webAccessLabel}
-        checked={choice.value === true}
-        disabled={choice.busy}
-        onChange={choice.choose}
-      />
-    </SettingsRow>
+      read={providerWebAccess}
+      save={saveProviderWebAccess}
+    />
   );
 }

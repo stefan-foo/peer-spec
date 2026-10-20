@@ -866,7 +866,7 @@ impl TurnSession {
             return Ok(());
         };
         let params = &frame.params;
-        let approval = codex_approvals::parse(method, params);
+        let approves = codex_approvals::is_approval_method(method);
         if let Some(id) = &frame.id {
             // Peer Spec shows no MCP form; declining lets the turn continue without it.
             if method == codex_approvals::ELICITATION {
@@ -874,7 +874,7 @@ impl TurnSession {
                     .send(&json!({"id":id,"result":codex_approvals::elicitation_decline()}))?;
                 return Ok(());
             }
-            if method != "item/tool/requestUserInput" && approval.is_none() {
+            if method != "item/tool/requestUserInput" && !approves {
                 self.transport.send(&json!({"id":id,"error":{"code":-32601,"message":"Peer Spec does not implement this provider callback."}}))?;
                 return Ok(());
             }
@@ -930,7 +930,7 @@ impl TurnSession {
             return Ok(());
         }
         if let Some(id) = frame.id {
-            match approval {
+            match codex_approvals::parse(method, params) {
                 Some((method, request)) => {
                     self.record_approval_request(state, run, id, method, request)?
                 }
@@ -976,11 +976,6 @@ impl TurnSession {
         id: Value,
         params: Value,
     ) -> Result<(), WorkbenchError> {
-        if self.pending_questions.len() >= 100 {
-            return Err(unavailable(
-                "The provider exceeded 100 pending clarification requests.",
-            ));
-        }
         let request: QuestionRequest = serde_json::from_value(params)?;
         if request.thread_id != self.thread_id || Some(request.turn_id.as_str()) != self.turn_id() {
             return Ok(());
@@ -1050,11 +1045,6 @@ impl TurnSession {
         method: ApprovalMethod,
         request: AgentApprovalRequest,
     ) -> Result<(), WorkbenchError> {
-        if self.pending_questions.len() >= 100 {
-            return Err(unavailable(
-                "The provider exceeded 100 pending approval requests.",
-            ));
-        }
         let request_id = serde_json::to_string(&id)?;
         self.hold_request(
             state,
@@ -1069,7 +1059,7 @@ impl TurnSession {
     }
 
     /// Keeps `pending` until its answer arrives and publishes `request` as the run's open question
-    /// request.
+    /// request. At most 100 questions and approvals wait at once.
     fn hold_request(
         &mut self,
         state: &Arc<CoreState>,
@@ -1077,6 +1067,11 @@ impl TurnSession {
         pending: PendingRequest,
         request: AgentQuestionRequest,
     ) -> Result<(), WorkbenchError> {
+        if self.pending_questions.len() >= 100 {
+            return Err(unavailable(
+                "The provider exceeded 100 pending questions and approvals.",
+            ));
+        }
         if self
             .pending_questions
             .insert(request.request_id.clone(), pending)

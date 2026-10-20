@@ -1,35 +1,41 @@
 import { type ReactElement, useId, useSyncExternalStore } from "react";
 
 import { Button, InlineNotice } from "../../components";
-import type { AgentApprovalRequest } from "../../generated/bindings";
+import type { AgentApprovalRequest, AgentQuestion } from "../../generated/bindings";
 import type { QuestionSession } from "./questionSession";
-import { approvalTitle } from "./runPresentation";
 
-/** The two answers the core offers every approval request (`agent::approvals`). */
+/** The label of the option that lets the agent go ahead (`agent::approvals`); it is the prominent one. */
 const allow = "Allow";
-const deny = "Deny";
 
 /**
- * The card for a provider's request to do something outside the turn's rules: what it would do, in
- * the provider's own words, and Deny and Allow. Choosing sends the answer at once through the
- * request's question session, so the session's failure handling (a stale revision, a request that is
- * no longer live) shows here as the form's does. Stop on the run denies an open approval.
+ * The card for a provider's request to do something outside the turn's rules: the core's question,
+ * what the action would do in the provider's own words, and one button per offered option, the
+ * allowing one prominent and last. Choosing sends the answer at once through the request's question
+ * session, so the session's failure handling (a stale revision, a request that is no longer live)
+ * shows here as the form's does. Stop on the run denies an open approval.
  */
 export function ApprovalCard({
   session,
+  question,
   approval,
 }: {
   session: QuestionSession;
+  /** The request's one question: its text is the title and its options are the answers. */
+  question: AgentQuestion;
   approval: AgentApprovalRequest;
 }): ReactElement {
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const titleId = useId();
   const busy = !state.canEdit || state.submitting;
   const hasTarget = approval.command !== null || approval.tool !== null;
+  const options = [
+    ...question.options.filter((option) => option.label !== allow),
+    ...question.options.filter((option) => option.label === allow),
+  ];
   return (
     <section className="agent-question agent-approval" aria-labelledby={titleId}>
       <h3 className="agent-question-title" id={titleId}>
-        {approvalTitle(approval)}
+        {question.question}
       </h3>
       <div className="agent-approval-body">
         {approval.command !== null && <pre className="agent-approval-code">{approval.command}</pre>}
@@ -61,25 +67,19 @@ export function ApprovalCard({
       </div>
       <div className="agent-question-footer">
         <span className="agent-question-spacer" />
-        <Button
-          size="small"
-          disabled={busy}
-          onClick={() => {
-            void session.decide(deny);
-          }}
-        >
-          {deny}
-        </Button>
-        <Button
-          size="small"
-          variant="prominent"
-          disabled={busy}
-          onClick={() => {
-            void session.decide(allow);
-          }}
-        >
-          {allow}
-        </Button>
+        {options.map((option) => (
+          <Button
+            key={option.label}
+            size="small"
+            variant={option.label === allow ? "prominent" : "bordered"}
+            disabled={busy}
+            onClick={() => {
+              void session.decide(option.label);
+            }}
+          >
+            {option.label}
+          </Button>
+        ))}
       </div>
       {state.failure !== null && <InlineNotice>{state.failure}</InlineNotice>}
     </section>

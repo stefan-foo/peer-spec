@@ -1572,15 +1572,12 @@ impl Workbench {
         let _temporary_files = self.temporary_files_lease()?;
         let policy = policy::ContainmentPolicy::current(self.core.directory())?;
         let settings = persistence::settings_at(self.core.directory())?;
-        // With web access on, a turn's commands have the network, so it claims no such row.
         let mut expected = RunContainment::new(
             ProviderKind::Codex,
             &policy,
-            policy::for_command_network(
-                providers::codex::policy::matrix(&policy, crate::platform::HOST_OS),
-                settings.codex_web,
-            ),
+            providers::codex::policy::matrix(&policy, crate::platform::HOST_OS),
             Vec::new(),
+            settings.codex_web,
         );
         let directory = self.agent_setup_directory()?;
         let read = providers::codex::executable::require_enabled(&settings.codex)

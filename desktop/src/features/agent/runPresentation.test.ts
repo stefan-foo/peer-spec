@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import type { AgentApprovalRequest, AgentQuestionRequest, AgentRunStatus } from "../../generated/bindings";
+import type { AgentQuestionRequest, AgentRunStatus } from "../../generated/bindings";
 import {
-  approvalTitle,
   deliveryLabel,
   enforcementLabel,
   isActiveStatus,
@@ -24,7 +23,7 @@ const everyStatus: readonly AgentRunStatus[] = [
 
 describe("run status", () => {
   it("names every core state as the native app does", () => {
-    expect(everyStatus.map((status) => statusLabel(status))).toEqual([
+    expect(everyStatus.map((status) => statusLabel(status, false))).toEqual([
       "Preparing the agent",
       "The agent is working",
       "Waiting for your answer",
@@ -38,21 +37,8 @@ describe("run status", () => {
   });
 
   it("says an approval is waiting for approval, not an answer", () => {
-    const approval: AgentApprovalRequest = {
-      kind: "Command",
-      command: "glab mr view 7",
-      tool: null,
-      input: null,
-      cwd: null,
-      paths: [],
-      network_host: null,
-      reason: null,
-    };
-    const request: AgentQuestionRequest = { request_id: "q", questions: [], approval };
-    expect(statusLabel("WaitingForAnswers", request)).toBe("Waiting for your approval");
-    expect(statusLabel("WaitingForAnswers", { ...request, approval: null })).toBe("Waiting for your answer");
-    expect(approvalTitle(approval)).toBe("Allow this command?");
-    expect(approvalTitle({ ...approval, kind: "ProviderTool", tool: "WebFetch" })).toBe("Allow WebFetch?");
+    expect(statusLabel("WaitingForAnswers", true)).toBe("Waiting for your approval");
+    expect(statusLabel("WaitingForAnswers", false)).toBe("Waiting for your answer");
   });
 
   it("treats exactly the states with a provider turn in progress as active", () => {

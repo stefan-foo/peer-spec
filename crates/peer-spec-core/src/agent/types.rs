@@ -503,8 +503,7 @@ pub struct AgentQuestionRequest {
     pub approval: Option<AgentApprovalRequest>,
 }
 /// What an approval request asks the person to allow (`agent::approvals`). Every text is the
-/// provider's own, untrusted and bounded to 4 KiB: a longer text is cut and ends with
-/// ` … [truncated]`.
+/// provider's own, untrusted and bounded to 4 KiB: a longer text is cut and ends with `…`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct AgentApprovalRequest {

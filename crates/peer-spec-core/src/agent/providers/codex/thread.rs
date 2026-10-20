@@ -101,8 +101,9 @@ pub(in crate::agent) fn turn(
             &RunContainment::new(
                 ProviderKind::Codex,
                 &policy,
-                crate::agent::policy::for_command_network(opened.properties.clone(), web),
+                opened.properties.clone(),
                 policy::with_web_access(opened.integrations.clone(), web),
+                web,
             ),
         )?;
     }
@@ -285,7 +286,7 @@ fn open_thread(
         .is_some_and(|id| id != &thread_id)
         || previous
             .as_ref()
-            .is_some_and(|previous| !previous.same_effective_boundary(&boundary))
+            .is_some_and(|previous| previous.effective_boundary() != boundary.effective_boundary())
     {
         return Err(continuity::refused());
     }
