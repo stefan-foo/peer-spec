@@ -18,7 +18,7 @@ import type { RowAgentStatus } from "./rowAgentStatus";
  * The row of a posted discussion in the Discussions panel (SPEC-015 REQ-089.2, D14): a mark at the
  * start and at most two lines. The mark shows the agent's state (`status`): a spinner while it
  * works, a ring while a request waits, a dot when the discussion needs the person. The first line is
- * the title, bolder while unread, with the status as a short badge, or else the time of the last
+ * the title, bolder while unread, with the status as plain text, or else the time of the last
  * activity; the second is the newest message, with the place at the right ("Whole spec" or the
  * passage's file). Every value is the core's; `anchor` is the inline discussion's current
  * attachment, absent for a specification-wide one or while it is read. A discussion only you can
