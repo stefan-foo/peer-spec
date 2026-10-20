@@ -742,6 +742,19 @@
   margin-top: var(--space-2-5);
 }
 
+/* The Use API key sheet: the masked field with its Show button, or the command of a program's own key login. */
+.provider-key-dialog {
+  --modal-width: 400px;
+}
+
+.provider-key-field input {
+  font-family: var(--font-family-mono);
+}
+
+.provider-key-dialog .provider-key-command {
+  margin-top: 0;
+}
+
 /* The command to run in a terminal, with Copy. */
 .provider-command {
   display: flex;

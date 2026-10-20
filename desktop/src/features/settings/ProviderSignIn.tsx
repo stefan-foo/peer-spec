@@ -1,9 +1,10 @@
-import type { ReactElement } from "react";
+import { type ReactElement, useState } from "react";
 
 import { Button, InfoButton } from "../../components";
 import type { ProviderStatus } from "../../generated/bindings";
-import { CopyButton } from "../agent/CopyButton";
 import { DetailRow } from "./DetailRow";
+import { ProviderApiKeyDialog } from "./ProviderApiKeyDialog";
+import { ProviderCommand } from "./ProviderCommand";
 import { signInLabel } from "./providerState";
 import type { ProviderSignInControl } from "./useProviderSignIn";
 
@@ -12,7 +13,7 @@ import "../agent/turnInput.css";
 /** Props of {@link ProviderSignIn}. */
 export interface ProviderSignInProps {
   status: ProviderStatus;
-  /** The sign-in buttons' calls; used for a provider whose `sign_in_support.in_app` is set. */
+  /** The sign-in buttons' calls; used for a provider whose `sign_in_support` offers them in the app. */
   signIn: ProviderSignInControl;
 }
 
@@ -29,16 +30,31 @@ function signInValue(status: ProviderStatus): { text: string; warning: boolean }
 }
 
 /**
- * The Sign-in block of a provider's details (SPEC-021 D3). The state is the program's own report,
- * "Unknown" with its reason behind an info icon when it was not read. A provider Peer Spec can sign
- * in offers Sign in, Cancel while the program's browser flow waits, and Sign out; any other provider
- * shows the command to run in a terminal with Copy, and no in-app login.
+ * The Sign-in block of a provider's details (SPEC-021 D3). The state is the program's own report
+ * ("Signed in · API key", "Signed in · ChatGPT plan (Plus)"), "Unknown" with its reason behind an
+ * info icon when it was not read. While signed out, a provider that offers an API key gets Use API
+ * key…, which opens the key sheet; a provider Peer Spec can sign in offers Sign in, Cancel while
+ * the program's browser flow waits, and Sign out; any other provider shows the command to run in a
+ * terminal with Copy, and no in-app login.
  */
 export function ProviderSignIn({ status, signIn: control }: ProviderSignInProps): ReactElement {
+  const [keySheet, setKeySheet] = useState(false);
   const value = signInValue(status);
   const { sign_in: signIn, sign_in_support: support } = status;
   const signedIn = typeof signIn === "object" && "SignedIn" in signIn;
+  const installed = status.state !== "NotInstalled";
+  const offersKey = support.api_key !== "NotOffered" && installed && !signedIn;
   const name = status.display_name;
+  const useKey = offersKey && !control.inProgress && (
+    <Button
+      size="small"
+      onClick={() => {
+        setKeySheet(true);
+      }}
+    >
+      Use API key…
+    </Button>
+  );
   return (
     <>
       <DetailRow
@@ -65,22 +81,33 @@ export function ProviderSignIn({ status, signIn: control }: ProviderSignInProps)
                 Sign out
               </Button>
             ) : (
-              <Button size="small" variant="prominent" onClick={control.signIn}>
-                Sign in
-              </Button>
+              <>
+                {useKey}
+                <Button size="small" variant="prominent" onClick={control.signIn}>
+                  Sign in
+                </Button>
+              </>
             )
-          ) : undefined
+          ) : (
+            useKey || undefined
+          )
         }
       />
-      {support.command !== null && !signedIn && status.state !== "NotInstalled" && (
-        <div className="provider-command">
-          <code>{support.command}</code>
-          <CopyButton read={() => support.command ?? ""} />
-          <InfoButton
-            title={`How to sign in to ${name}`}
-            details={`Run this command in a terminal, then come back: ${name} reports the sign-in, and the state here refreshes when this window regains focus or when you choose Check again. Peer Spec never asks for your credentials.`}
-          />
-        </div>
+      {support.command !== null && !signedIn && installed && (
+        <ProviderCommand
+          command={support.command}
+          infoTitle={`How to sign in to ${name}`}
+          info={`Run this command in a terminal, then come back: ${name} reports the sign-in, and the state here refreshes when this window regains focus or when you choose Check again. ${name} keeps the sign-in; Peer Spec never sees your credentials.`}
+        />
+      )}
+      {keySheet && (
+        <ProviderApiKeyDialog
+          status={status}
+          signIn={control}
+          onClose={() => {
+            setKeySheet(false);
+          }}
+        />
       )}
     </>
   );

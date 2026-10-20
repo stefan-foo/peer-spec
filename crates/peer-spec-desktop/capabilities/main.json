@@ -160,6 +160,7 @@
     "allow-configure-agent",
     "allow-check-provider",
     "allow-sign-in-provider",
+    "allow-sign-in-with-api-key",
     "allow-refresh-sign-in",
     "allow-sign-out-provider",
     "allow-session-switches",

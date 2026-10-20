@@ -3,8 +3,15 @@
 //! Only a provider with an [`AccountAdapter`] ([`ProviderKind::account_adapter`]) signs in here,
 //! which is what its [`ProviderKind::sign_in_support`] reports as `in_app`: Codex, through its
 //! app-server's own browser login (`providers::codex::account`). Claude Code offers only its own
-//! command to copy (REQ-135.3) and is refused with it. Peer Spec never reads, holds or passes a
+//! command to copy (REQ-135.3) and is refused with it. Peer Spec never reads or holds a stored
 //! credential; the provider's program owns the browser flow and its stored sign-in.
+//!
+//! A provider whose [`ApiKeySignIn`] is `InApp` (Codex) also signs in with an API key the person
+//! pastes ([`Workbench::sign_in_with_api_key`]): the key, an [`ApiKey`], is checked for shape,
+//! passed once to the program's own key login, which stores it, and wiped from memory when the
+//! call returns. It is never written to the database, settings, logs, diagnostics or an error, and
+//! never leaves this computer: no peer message carries it. Claude Code's API-key sign-in is its
+//! own Console login command, so no key passes through Peer Spec for it.
 //!
 //! A sign-in is one long operation: it starts the provider's metadata process, hands the page the
 //! person opens to the interface's opener, waits for the provider's own completion (bounded by
@@ -16,11 +23,52 @@
 //! Dependency direction: uses the provider modules, the saved settings and the latest setup; used
 //! by interface commands only.
 use super::stop::StopCheckpoint;
-use super::{ProviderKind, ProviderStatus, persistence, providers};
+use super::{ApiKeySignIn, ProviderKind, ProviderStatus, persistence, providers};
 use crate::execution::recover_lock;
 use crate::{Cancellation, Workbench, WorkbenchError};
 use std::path::Path;
 use std::sync::Mutex;
+use zeroize::Zeroizing;
+
+/// The longest API key accepted; real OpenAI keys are far shorter.
+const API_KEY_MAX_LENGTH: usize = 1024;
+
+/// An API key a person pasted, on its way to the provider's own key login.
+///
+/// Invariant: non-empty printable ASCII without spaces, at most [`API_KEY_MAX_LENGTH`] bytes, with
+/// surrounding whitespace (a paste's line break) removed. Its `Debug` never shows the key and it is
+/// not `Serialize`, so it cannot reach a log, an error or a stored record; the memory is wiped when
+/// it is dropped.
+pub struct ApiKey(Zeroizing<String>);
+
+impl ApiKey {
+    /// The key as pasted, without surrounding whitespace. Errors: `InvalidInput` for an empty key
+    /// or one with spaces or characters no API key has; the message never quotes the key.
+    pub fn new(pasted: String) -> Result<Self, WorkbenchError> {
+        let pasted = Zeroizing::new(pasted);
+        let key = pasted.trim();
+        if key.is_empty() {
+            return Err(WorkbenchError::InvalidInput("Enter an API key.".into()));
+        }
+        if key.len() > API_KEY_MAX_LENGTH || !key.bytes().all(|byte| byte.is_ascii_graphic()) {
+            return Err(WorkbenchError::InvalidInput(
+                "This is not an API key: it has spaces or characters API keys do not have. Paste the key again.".into(),
+            ));
+        }
+        Ok(Self(Zeroizing::new(key.to_owned())))
+    }
+
+    /// The key, for the one request that hands it to the provider's program.
+    pub(super) fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for ApiKey {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("ApiKey(redacted)")
+    }
+}
 
 /// How Peer Spec signs one provider in and out through the provider's own program.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,6 +95,30 @@ impl AccountAdapter {
                     directory,
                     &settings.session_switches(),
                     open_sign_in_page,
+                    stop,
+                )?;
+                Ok(codex_status(&executable, after))
+            }
+        }
+    }
+
+    /// Signs in with `key` through the provider's own key login, which stores it, and returns
+    /// its status read afterwards on the same process.
+    fn sign_in_with_api_key(
+        self,
+        settings: &persistence::ProviderSettings,
+        directory: &Path,
+        key: &ApiKey,
+        stop: &StopCheckpoint,
+    ) -> Result<ProviderStatus, WorkbenchError> {
+        match self {
+            Self::Codex => {
+                let executable = codex_executable(settings)?;
+                let after = providers::codex::account::sign_in_with_api_key(
+                    &executable,
+                    directory,
+                    &settings.session_switches(),
+                    key,
                     stop,
                 )?;
                 Ok(codex_status(&executable, after))
@@ -153,6 +225,44 @@ impl Workbench {
             cancellation,
             |account, settings, directory, stop| {
                 account.sign_in(settings, directory, open_sign_in_page, stop)
+            },
+        )
+    }
+
+    /// Signs in to `provider` with the API key `key` through the program's own key login, which
+    /// stores the key, and returns the provider's status read afterwards. Peer Spec keeps nothing
+    /// of the key. Only a provider whose [`ApiKeySignIn`] is `InApp` signs in this way.
+    ///
+    /// Errors: `InvalidInput` for a provider without in-app key sign-in (the message names its own
+    /// command, when it has one); `Conflict` while another sign-in runs; `Unavailable` when the
+    /// provider is off, cannot start or refuses the key (never quoting the key); `Cancelled` after
+    /// a cancellation of `cancellation`.
+    pub fn sign_in_with_api_key(
+        &self,
+        provider: ProviderKind,
+        key: ApiKey,
+        cancellation: &Cancellation,
+    ) -> Result<ProviderStatus, WorkbenchError> {
+        match provider.sign_in_support().api_key {
+            ApiKeySignIn::InApp => {}
+            ApiKeySignIn::Command { command } => {
+                return Err(WorkbenchError::InvalidInput(format!(
+                    "{} takes no API key in Peer Spec. Run `{command}` in a terminal, then check again.",
+                    provider.display_name()
+                )));
+            }
+            ApiKeySignIn::NotOffered => {
+                return Err(WorkbenchError::InvalidInput(format!(
+                    "{} has no API key sign-in.",
+                    provider.display_name()
+                )));
+            }
+        }
+        self.change_sign_in(
+            provider,
+            cancellation,
+            |account, settings, directory, stop| {
+                account.sign_in_with_api_key(settings, directory, &key, stop)
             },
         )
     }
