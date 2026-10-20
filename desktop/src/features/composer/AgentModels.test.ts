@@ -151,7 +151,7 @@ describe("AgentModelsProvider (SPEC-014 D12)", () => {
           version: null,
           state: "Disabled",
           sign_in: { Unknown: { reason: "Codex is turned off, so its sign-in was not read." } },
-          sign_in_support: { in_app: false, command: null },
+          sign_in_support: { in_app: false, command: null, api_key: "NotOffered" },
           protection: { Sandboxed: { check: "OnRequest" } },
           model_source: "Program",
         },
