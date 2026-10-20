@@ -70,7 +70,7 @@ const finishSteps = (finalText) => [
 const PERSON_APPROVALS = { policy: "on-request", reviewer: "user" };
 
 /** Mirrors the core tests' scripted provider, including a simulated probe (not containment proof). */
-function providerScript(finalText, { models, workSteps = false, releaseFile = null, usage = null, workspaceSteps = [], threadSteps = [], stream = null, approval = null, approvals }) {
+function providerScript(finalText, { models, workSteps = false, releaseFile = null, usage = null, workspaceSteps = [], threadSteps = [], stream = null, accountRules = [], approval = null, approvals }) {
   // A started thread gets an id of its own (a request id and the turn's workspace), as Codex gives
   // each thread one: the core keeps one provider thread per agent context. A resumed thread is the one asked for.
   const boundary = (threadId) => ({
@@ -103,6 +103,7 @@ function providerScript(finalText, { models, workSteps = false, releaseFile = nu
       },
     } } },
     rules: [
+      ...accountRules,
       { method: "model/list", steps: [{ respond: { data: models.map((model) => ({ model: model.id, displayName: model.displayName, description: "",
         supportedReasoningEfforts: model.efforts.map((reasoningEffort) => ({ reasoningEffort })), defaultReasoningEffort: model.defaultEffort, hidden: false })), nextCursor: null } }] },
       { method: "config/read", steps: [{ respond: { config: { windows: { sandbox: "elevated" }, web_search: "disabled", features: {} } } }] },
@@ -174,13 +175,15 @@ const FIXTURE_MODELS = [{ id: "fixture", displayName: "Fixture", efforts: ["high
  * `threadSteps` are fake-codex steps run on `thread/start` and `thread/resume` before they respond; a
  * project discussion uses them to write into its new-specification folder, the third runtime workspace
  * root, as `${/params/runtimeWorkspaceRoots/2}/<root>/<folder>/<relative path>`.
+ * `accountRules` are fake-codex rules matched before all others, for a scenario that scripts the
+ * sign-in (`account/read`, `account/login/start`, `account/logout`); see `codexKeyAccount`.
  */
-export async function installFakeProvider(app, finalText, { models = FIXTURE_MODELS, workSteps = false, releaseFile = null, usage = null, workspaceSteps = [], threadSteps = [], fileName = "provider", stream = null, approval = null, approvals = PERSON_APPROVALS } = {}) {
+export async function installFakeProvider(app, finalText, { models = FIXTURE_MODELS, workSteps = false, releaseFile = null, usage = null, workspaceSteps = [], threadSteps = [], fileName = "provider", stream = null, accountRules = [], approval = null, approvals = PERSON_APPROVALS } = {}) {
   const fake = process.env.PEER_SPEC_E2E_FAKE_CODEX ?? join(targetDirectory(), "debug", "fake-codex.exe");
   if (!existsSync(fake)) throw new Error("Build the repository's fake-codex binary first or set PEER_SPEC_E2E_FAKE_CODEX; this scenario never uses a real provider.");
   const executable = join(app.runDirectory, `${fileName}.exe`);
   copyFileSync(fake, executable);
-  writeFileSync(join(app.runDirectory, `${fileName}.json`), JSON.stringify(providerScript(finalText, { models, workSteps, releaseFile, usage, workspaceSteps, threadSteps, stream, approval, approvals })));
+  writeFileSync(join(app.runDirectory, `${fileName}.json`), JSON.stringify(providerScript(finalText, { models, workSteps, releaseFile, usage, workspaceSteps, threadSteps, stream, accountRules, approval, approvals })));
   await invoke(app.window, "save_provider_program", { provider: "codex", program: { enabled: true, executable_path: executable } });
   for (const name of ["mcp_servers_enabled", "plugins_enabled", "skills_enabled"]) {
     await invoke(app.window, "save_session_switch", { switch: name, enabled: false });
@@ -202,4 +205,35 @@ export async function installFakeClaude(app, script, { enabled = true } = {}) {
   writeFileSync(join(app.runDirectory, "claude.json"), JSON.stringify(script));
   await invoke(app.window, "save_provider_program", { provider: "claude", program: { enabled, executable_path: executable } });
   return executable;
+}
+
+/**
+ * `accountRules` for a fake Codex that signs in with an API key as Codex does: `account/login/start`
+ * with `apiKey` equal to `acceptedKey` stores it (a marker file in the run directory) and answers
+ * `{type: "apiKey"}`; any other key is refused with an RPC error that quotes the key, as a careless
+ * program might, so a scenario can check that Peer Spec never shows it. `account/read` reports the
+ * stored key, else no sign-in; `account/logout` removes it.
+ */
+export function codexKeyAccount(app, acceptedKey) {
+  const stored = join(app.runDirectory, "codex-key-stored");
+  return [
+    { method: "account/read", when: [{ exists: stored }], steps: [{ respond: { account: { type: "apiKey" }, requiresOpenaiAuth: true } }] },
+    { method: "account/read", steps: [{ respond: { account: null, requiresOpenaiAuth: true } }] },
+    { method: "account/login/start", when: [{ pointer: "/params/type", equals: "apiKey" }, { pointer: "/params/apiKey", equals: acceptedKey }],
+      steps: [{ touch: stored }, { respond: { type: "apiKey" } }] },
+    { method: "account/login/start", steps: [{ error: { code: -32600, message: "Invalid API key ${/params/apiKey}" } }] },
+    { method: "account/logout", steps: [{ delete: stored }, { respond: {} }] },
+  ];
+}
+
+/** The text of the element at `selector`, or `null` when there is none. */
+export const text = (window, selector) =>
+  window.evaluate(`document.querySelector(${JSON.stringify(selector)})?.textContent ?? null`);
+
+/** Waits until the text of the element at `selector` contains every part. */
+export async function waitForParts(window, description, selector, ...parts) {
+  await window.waitUntil(description, async () => {
+    const shown = await text(window, selector);
+    return shown !== null && parts.every((part) => shown.includes(part));
+  }, { timeout: 60_000 });
 }

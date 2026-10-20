@@ -11,7 +11,7 @@ const ready: ProviderStatus = {
   version: "0.130.0",
   state: "Ready",
   sign_in: { SignedIn: { method: { Subscription: { plan: "plus" } } } },
-  sign_in_support: { in_app: true, command: null },
+  sign_in_support: { in_app: true, command: null, api_key: "InApp" },
   protection: { Sandboxed: { check: "OnRequest" } },
   model_source: "Program",
 };

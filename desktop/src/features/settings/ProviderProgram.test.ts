@@ -17,7 +17,11 @@ const missing: ProviderStatus = {
   version: null,
   state: "NotInstalled",
   sign_in: { Unknown: { reason: "not read" } },
-  sign_in_support: { in_app: false, command: "claude auth login" },
+  sign_in_support: {
+    in_app: false,
+    command: "claude auth login",
+    api_key: { Command: { command: "claude auth login --console" } },
+  },
   protection: "Unconfined",
   model_source: "Program",
 };
