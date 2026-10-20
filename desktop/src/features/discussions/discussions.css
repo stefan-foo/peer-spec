@@ -220,7 +220,8 @@
 .discussion-list-filters {
   display: flex;
   flex: 0 0 auto;
-  gap: var(--space-1);
+  flex-wrap: wrap;
+  gap: 0 var(--space-1);
   align-items: center;
   padding: var(--space-1) var(--space-2-5) 0;
 }

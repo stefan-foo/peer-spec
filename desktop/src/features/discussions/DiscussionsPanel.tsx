@@ -1,6 +1,16 @@
-import { type KeyboardEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  type KeyboardEvent,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import { runAppCommand, useAppCommand } from "../../app/appCommands";
+import { switcherPaths } from "../../app/fileStripModel";
+import { useSpecificationDocuments } from "../../app/useSpecificationDocuments";
 import { Icon, IconButton, type MenuAction, MenuButton } from "../../components";
 import { useSpecificationEditing } from "../editing/useEditing";
 import { tokenMilliseconds } from "../../app/panelMotion";
@@ -14,7 +24,13 @@ import {
   useUnpostedDrafts,
 } from "./DiscussionsContext";
 import { attachmentOf } from "./discussionModel";
-import { countLabel, draftIdOf, openDiscussionCount, type PlaceFilter } from "./discussionsViewModel";
+import {
+  countLabel,
+  type DiscussionOrder,
+  draftIdOf,
+  openDiscussionCount,
+  type PlaceFilter,
+} from "./discussionsViewModel";
 import { DiscussionThread } from "./DiscussionThread";
 import { type PanelChrome, PanelControls } from "./PanelControls";
 import type { ThreadPanelControls } from "./ThreadBar";
@@ -97,6 +113,13 @@ export function DiscussionsPanel({
   const listRows = useRef<HTMLDivElement>(null);
   const threadArea = useRef<HTMLDivElement>(null);
   const [place, setPlace] = useState<PlaceFilter>("all");
+  const [order, setOrder] = useState<DiscussionOrder>("activity");
+  // The documents are only needed to order passages by document.
+  const documents = useSpecificationDocuments(order === "document" ? specificationId : null);
+  const documentPaths = useMemo(
+    () => (documents.kind === "loaded" ? switcherPaths(documents.entries) : []),
+    [documents],
+  );
   const [menuOpen, setMenuOpen] = useState(false);
   const [resolvingAll, setResolvingAll] = useState(false);
   const editing = useSpecificationEditing(specificationId);
@@ -258,6 +281,9 @@ export function DiscussionsPanel({
             shownPath={shownPath}
             place={place}
             onPlaceChange={setPlace}
+            order={order}
+            onOrderChange={setOrder}
+            documentPaths={documentPaths}
             listRef={listRows}
             onOpen={openEntry}
           />

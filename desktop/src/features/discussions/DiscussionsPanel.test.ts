@@ -20,6 +20,9 @@ vi.mock("../../app/appCommands", async (original) => ({
 vi.mock("../editing/useEditing", () => ({
   useSpecificationEditing: () => ({ activity: null, busy: false }),
 }));
+vi.mock("../../app/useSpecificationDocuments", () => ({
+  useSpecificationDocuments: () => ({ kind: "loading" }),
+}));
 vi.mock("./useDiscussionList", () => ({ useDiscussionList: () => ({ items: [], hasMore: false }) }));
 vi.mock("./DiscussionsContext", () => ({
   useDiscussionActions: () => ({
