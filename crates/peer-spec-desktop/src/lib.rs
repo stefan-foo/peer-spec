@@ -261,6 +261,7 @@ pub fn run() {
             commands::agent_settings::check_provider,
             commands::agent_settings::refresh_sign_in,
             commands::agent_settings::sign_in_provider,
+            commands::agent_settings::sign_in_with_api_key,
             commands::agent_settings::sign_out_provider,
             commands::agent_settings::session_switches,
             commands::agent_settings::save_session_switch,
