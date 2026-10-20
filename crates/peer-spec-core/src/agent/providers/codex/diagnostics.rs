@@ -191,7 +191,7 @@ mod tests {
             )
             .unwrap();
             let overrides = policy::run_overrides(
-                policy::base_overrides(),
+                policy::base_overrides(policy::Approvals::Never),
                 &root.join("capture"),
                 &repository,
                 None,
@@ -199,6 +199,7 @@ mod tests {
                 &root.join("scratch"),
                 &configuration,
                 &containment,
+                false,
             )
             .unwrap();
             let mut transport = Transport::spawn(

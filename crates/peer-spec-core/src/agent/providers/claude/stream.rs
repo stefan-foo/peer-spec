@@ -18,7 +18,7 @@
 //! - `control_response` answers one of the turn's control requests (the hook registration, an
 //!   interrupt or a cancel); `control_request` is Claude Code asking the host
 //!   ([`Line::ControlRequest`]: the question hook, SPEC-026 D5); everything else is ignored.
-use super::invocation::PERMISSION_MODE;
+use super::invocation::PermissionMode;
 use super::usage::{self, RequestUsage};
 use crate::WorkbenchError;
 use crate::agent::limits::LimitBucket;
@@ -117,6 +117,8 @@ pub(super) struct Expected<'a> {
     pub minimum_version: &'a str,
     /// The exact tools the turn names (`invocation::turn_tools`).
     pub tools: &'a [&'a str],
+    /// The permission mode the turn passed.
+    pub permission_mode: PermissionMode,
 }
 
 /// Accumulates the main conversation's streamed content into a preview.
@@ -437,6 +439,33 @@ fn reasoning_step(id: &str, text: Option<&str>, ended: bool) -> StepUpdate {
     }
 }
 
+/// What a Claude Code tool does, by its name: the one classification of the work steps
+/// ([`tool_step`]) and of permission requests (`turn::approval_request`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ToolKind {
+    FileRead,
+    Search,
+    Command,
+    FileEdit,
+    WebSearch,
+    WebFetch,
+    /// A tool Peer Spec does not classify.
+    Other,
+}
+
+/// The [`ToolKind`] of the tool `name`.
+pub(super) fn tool_kind(name: &str) -> ToolKind {
+    match name {
+        "Read" => ToolKind::FileRead,
+        "Grep" | "Glob" => ToolKind::Search,
+        "Bash" | "PowerShell" | "Monitor" => ToolKind::Command,
+        "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => ToolKind::FileEdit,
+        "WebSearch" => ToolKind::WebSearch,
+        "WebFetch" => ToolKind::WebFetch,
+        _ => ToolKind::Other,
+    }
+}
+
 /// Maps the provider's named file/command tools without retaining edited contents or raw output.
 fn tool_step(block: &Value, started: bool) -> Option<StepUpdate> {
     let id = block["id"]
@@ -444,39 +473,39 @@ fn tool_step(block: &Value, started: bool) -> Option<StepUpdate> {
         .filter(|id| !id.is_empty() && id.len() <= 1024)?;
     let name = block["name"].as_str()?;
     let input = &block["input"];
-    let (kind, label, detail) = match name {
-        "Read" => (
+    let (kind, label, detail) = match tool_kind(name) {
+        ToolKind::FileRead => (
             Kind::FileRead,
             input["file_path"].as_str().unwrap_or(name),
             None,
         ),
-        "Grep" | "Glob" => (
+        ToolKind::Search => (
             Kind::Search,
             input["pattern"].as_str().unwrap_or(name),
             input["path"].as_str().map(str::to_owned),
         ),
-        "Bash" => (
+        ToolKind::Command => (
             Kind::Command,
             input["command"].as_str().unwrap_or(name),
             input["command"].as_str().map(str::to_owned),
         ),
-        "Edit" | "Write" => (
+        ToolKind::FileEdit => (
             Kind::FileEdit,
             input["file_path"].as_str().unwrap_or(name),
             None,
         ),
         // Every query and URL is listed in the run's details (SPEC-026 D6, probe 4).
-        "WebSearch" => (
+        ToolKind::WebSearch => (
             Kind::WebSearch,
             input["query"].as_str().unwrap_or(name),
             input["query"].as_str().map(str::to_owned),
         ),
-        "WebFetch" => (
+        ToolKind::WebFetch => (
             Kind::WebFetch,
             input["url"].as_str().unwrap_or(name),
             input["url"].as_str().map(str::to_owned),
         ),
-        _ => return None,
+        ToolKind::Other => return None,
     };
     Some(StepUpdate {
         id: id.into(),
@@ -509,7 +538,16 @@ pub(super) fn verify_init(value: &Value, expected: &Expected<'_>) -> Result<Init
             expected.models.first().copied().unwrap_or_default()
         ));
     }
-    if value["permissionMode"].as_str() != Some(PERMISSION_MODE) {
+    let mode = value["permissionMode"].as_str();
+    if mode != Some(expected.permission_mode.as_str()) {
+        // Claude Code starts in another mode when auto mode is not available to the account,
+        // model or organization.
+        if expected.permission_mode == PermissionMode::Auto {
+            return Err(unavailable(&format!(
+                "Claude Code's auto mode is not available here: Claude Code started in {} mode instead. Turn off Auto review in Settings > Providers to let the person decide Claude Code's requests. The turn was refused; no answer was published.",
+                mode.unwrap_or("another")
+            )));
+        }
         return refuse("its permission mode is not the one Peer Spec passed".into());
     }
     let tools: Vec<&str> = value["tools"]
@@ -633,12 +671,13 @@ mod tests {
             models: &["claude-haiku-5-5"],
             minimum_version: "2.1.293",
             tools: &["Read", "Grep", "Glob"],
+            permission_mode: PermissionMode::Default,
         }
     }
 
     fn init() -> Value {
         json!({"type":"system","subtype":"init","session_id":"s1","model":"claude-haiku-5-5",
-            "permissionMode":"dontAsk","tools":["Glob","Grep","Read"],"mcp_servers":[],
+            "permissionMode":"default","tools":["Glob","Grep","Read"],"mcp_servers":[],
             "plugins":[{"name":"cc-plugin-agents-md","path":"builtin","source":"cc-plugin-agents-md@builtin"}],
             "claude_code_version":"2.1.293","capabilities":["interrupt_receipt_v1"]})
     }
@@ -715,6 +754,32 @@ mod tests {
         report["tools"] = json!(["Edit", "Glob", "Grep", "Read", "StructuredOutput", "Write"]);
         let error = verify_init(&report, &edit_tools).unwrap_err().to_string();
         assert!(error.contains("extra tools StructuredOutput"), "{error}");
+    }
+
+    /// The session must report the mode the turn passed. Asking for `auto` and getting another
+    /// mode means auto mode is not available, which refuses the turn naming the setting to turn
+    /// off.
+    #[test]
+    fn init_expects_the_chosen_permission_mode() {
+        let auto = Expected {
+            permission_mode: PermissionMode::Auto,
+            ..expected()
+        };
+        let mut report = init();
+        report["permissionMode"] = json!("auto");
+        verify_init(&report, &auto).unwrap();
+        assert!(verify_init(&report, &expected()).is_err());
+        report["permissionMode"] = json!("default");
+        verify_init(&report, &expected()).unwrap();
+        let error = verify_init(&report, &auto).unwrap_err().to_string();
+        assert!(
+            error.contains("auto mode is not available")
+                && error.contains("Turn off Auto review in Settings > Providers"),
+            "{error}"
+        );
+        report["permissionMode"] = json!("dontAsk");
+        let error = verify_init(&report, &expected()).unwrap_err().to_string();
+        assert!(error.contains("permission mode"), "{error}");
     }
 
     /// SPEC-026 D5, D6: the session must report exactly the turn's tools, the question tool

@@ -1,6 +1,7 @@
 import type { ReactElement } from "react";
 
 import type { ProviderKind } from "../../generated/bindings";
+import { AutoReviewRow, autoReviewLabel } from "./AutoReviewRow";
 import { ClaudeCommandsRow } from "./ClaudeCommandsRow";
 import { IntegrationSwitchRow } from "./IntegrationSwitchRow";
 import { WebAccessRow, webAccessLabel } from "./WebAccessRow";
@@ -24,7 +25,7 @@ const skillsInfo = {
 
 /**
  * Codex's own options (SPEC-021 D2): the integrations it may use beyond reading and proposing, each
- * a saved switch that needs no default model, and web access (SPEC-026 D6). MCP servers and plugins run outside the command sandbox and carry the tag
+ * a saved switch that needs no default model, web access (SPEC-026 D6) and auto review. MCP servers and plugins run outside the command sandbox and carry the tag
  * while on.
  */
 function CodexOptions(): ReactElement {
@@ -39,16 +40,18 @@ function CodexOptions(): ReactElement {
       <IntegrationSwitchRow label="Plugins" field="plugins_enabled" info={pluginsInfo} runsOutsideSandbox />
       <IntegrationSwitchRow label="Skills" field="skills_enabled" info={skillsInfo} />
       <WebAccessRow provider="codex" />
+      <AutoReviewRow provider="codex" />
     </>
   );
 }
 
-/** Claude Code's own options: whether its turns may run commands (SPEC-016 DD-08) and use the web (SPEC-026 D6). */
+/** Claude Code's own options: whether its turns may run commands (SPEC-016 DD-08) use the web (SPEC-026 D6) and have actions outside its rules reviewed. */
 function ClaudeCodeOptions(): ReactElement {
   return (
     <>
       <ClaudeCommandsRow />
       <WebAccessRow provider="claude" />
+      <AutoReviewRow provider="claude" />
     </>
   );
 }
@@ -64,11 +67,11 @@ interface ProviderOptionsDefinition {
 const options: Readonly<Record<ProviderKind, ProviderOptionsDefinition>> = {
   codex: {
     content: CodexOptions,
-    searchTerms: ["MCP servers", "Plugins", "Skills", webAccessLabel],
+    searchTerms: ["MCP servers", "Plugins", "Skills", webAccessLabel, autoReviewLabel],
   },
   claude: {
     content: ClaudeCodeOptions,
-    searchTerms: ["Allow Claude Code to run commands", "Commands", webAccessLabel],
+    searchTerms: ["Allow Claude Code to run commands", "Commands", webAccessLabel, autoReviewLabel],
   },
 };
 

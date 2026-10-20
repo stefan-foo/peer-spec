@@ -58,7 +58,7 @@ export function AgentRunArea({
         <div className="agent-run-line" data-active>
           <span className="composer-progress" aria-hidden="true" />
           <span key={shown.run_id} className="agent-run-status" role="status">
-            {statusLabel(shown.status)}
+            {statusLabel(shown.status, shown.question_request?.approval != null)}
           </span>
         </div>
       )}

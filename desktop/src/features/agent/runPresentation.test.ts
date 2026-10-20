@@ -23,7 +23,7 @@ const everyStatus: readonly AgentRunStatus[] = [
 
 describe("run status", () => {
   it("names every core state as the native app does", () => {
-    expect(everyStatus.map(statusLabel)).toEqual([
+    expect(everyStatus.map((status) => statusLabel(status, false))).toEqual([
       "Preparing the agent",
       "The agent is working",
       "Waiting for your answer",
@@ -34,6 +34,11 @@ describe("run status", () => {
       "Queued",
       "Applying changes",
     ]);
+  });
+
+  it("says an approval is waiting for approval, not an answer", () => {
+    expect(statusLabel("WaitingForAnswers", true)).toBe("Waiting for your approval");
+    expect(statusLabel("WaitingForAnswers", false)).toBe("Waiting for your answer");
   });
 
   it("treats exactly the states with a provider turn in progress as active", () => {

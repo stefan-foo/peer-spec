@@ -177,9 +177,10 @@ pub(super) fn require_reservation(
 ///
 /// - `[provider]`: the default model (`model_provider`, `model`, `reasoning_effort`, all three
 ///   or none) and the shared switches ([`AgentSwitches`]);
-/// - `[provider.codex]`: [`CodexSettings`] (on, executable, integration switches) and `web`
-///   (SPEC-026 D6);
-/// - `[provider.claude]`: [`ClaudeCodeSettings`], `commands` (SPEC-016 DD-08) and `web`.
+/// - `[provider.codex]`: [`CodexSettings`] (on, executable, integration switches), `web`
+///   (SPEC-026 D6) and `auto_review`;
+/// - `[provider.claude]`: [`ClaudeCodeSettings`], `commands` (SPEC-016 DD-08), `web` and
+///   `auto_review`.
 ///
 /// A store without the file reads as the documented defaults of a fresh store; a file that exists
 /// must hold every section and every required key, and anything else in them is refused with
@@ -197,12 +198,18 @@ pub(super) struct ProviderSettings {
     pub codex_web: bool,
     /// Whether Claude Code turns get its web search and fetch tools (`[provider.claude] web`).
     pub claude_web: bool,
+    /// Whether Codex's own reviewer, instead of the person, decides Codex's approval requests
+    /// (`[provider.codex] auto_review`).
+    pub codex_auto_review: bool,
+    /// Whether Claude Code turns run in its auto mode, where its classifier decides what the
+    /// allow rules do not cover, instead of asking the person (`[provider.claude] auto_review`).
+    pub claude_auto_review: bool,
 }
 
 impl Default for ProviderSettings {
     /// A fresh store: no default model, diagnostics off, Codex on with its integrations, Claude
-    /// Code off, web access on for both, and Claude Code commands allowed only where a command
-    /// sandbox confines them (SPEC-026 D9: off on Windows).
+    /// Code off, web access on and auto review off for both, and Claude Code commands allowed only
+    /// where a command sandbox confines them (SPEC-026 D9: off on Windows).
     fn default() -> Self {
         Self {
             default_model: None,
@@ -212,6 +219,8 @@ impl Default for ProviderSettings {
             claude_commands: crate::platform::command_sandbox().is_some(),
             codex_web: true,
             claude_web: true,
+            codex_auto_review: false,
+            claude_auto_review: false,
         }
     }
 }
@@ -250,6 +259,27 @@ impl ProviderSettings {
         match provider {
             ProviderKind::Codex => Ok(&mut self.codex_web),
             ProviderKind::ClaudeCode => Ok(&mut self.claude_web),
+            #[cfg(test)]
+            ProviderKind::Fake => Err(no_program(provider)),
+        }
+    }
+
+    /// Whether `provider`'s own reviewer decides its approval requests (auto review): Codex's
+    /// `auto_review` approvals reviewer, Claude Code's auto mode. Off unless turned on; off, the
+    /// person decides them in the discussion.
+    pub fn auto_review(&self, provider: ProviderKind) -> Result<bool, WorkbenchError> {
+        match provider {
+            ProviderKind::Codex => Ok(self.codex_auto_review),
+            ProviderKind::ClaudeCode => Ok(self.claude_auto_review),
+            #[cfg(test)]
+            ProviderKind::Fake => Err(no_program(provider)),
+        }
+    }
+
+    fn auto_review_mut(&mut self, provider: ProviderKind) -> Result<&mut bool, WorkbenchError> {
+        match provider {
+            ProviderKind::Codex => Ok(&mut self.codex_auto_review),
+            ProviderKind::ClaudeCode => Ok(&mut self.claude_auto_review),
             #[cfg(test)]
             ProviderKind::Fake => Err(no_program(provider)),
         }
@@ -429,6 +459,18 @@ pub(super) fn save_web_access(
     write_settings(store, &settings)
 }
 
+/// Atomically saves whether `provider`'s own reviewer decides its approval requests, keeping
+/// every other setting.
+pub(super) fn save_auto_review(
+    store: &Store,
+    provider: ProviderKind,
+    enabled: bool,
+) -> Result<(), WorkbenchError> {
+    let mut settings = settings(store)?;
+    *settings.auto_review_mut(provider)? = enabled;
+    write_settings(store, &settings)
+}
+
 /// Writes every provider section of `settings`; other sections of the file are not kept (this
 /// file holds only provider settings).
 fn write_settings(store: &Store, settings: &ProviderSettings) -> Result<(), WorkbenchError> {
@@ -454,8 +496,12 @@ fn write_settings(store: &Store, settings: &ProviderSettings) -> Result<(), Work
     ));
     push_executable_path(&mut body, codex.executable_path.as_deref())?;
     body.push_str(&format!(
-        "mcp_servers_enabled = {}\nplugins_enabled = {}\nskills_enabled = {}\nweb = {}\n",
-        codex.mcp_servers_enabled, codex.plugins_enabled, codex.skills_enabled, settings.codex_web,
+        "mcp_servers_enabled = {}\nplugins_enabled = {}\nskills_enabled = {}\nweb = {}\nauto_review = {}\n",
+        codex.mcp_servers_enabled,
+        codex.plugins_enabled,
+        codex.skills_enabled,
+        settings.codex_web,
+        settings.codex_auto_review,
     ));
     body.push_str(&format!(
         "\n[{CLAUDE_SECTION}]\nenabled = {}\n",
@@ -463,8 +509,8 @@ fn write_settings(store: &Store, settings: &ProviderSettings) -> Result<(), Work
     ));
     push_executable_path(&mut body, settings.claude.executable_path.as_deref())?;
     body.push_str(&format!(
-        "commands = {}\nweb = {}\n",
-        settings.claude_commands, settings.claude_web
+        "commands = {}\nweb = {}\nauto_review = {}\n",
+        settings.claude_commands, settings.claude_web, settings.claude_auto_review
     ));
     crate::storage::write_personal_settings(&store.directory, SETTINGS_FILE, body.as_bytes())
 }
@@ -622,6 +668,7 @@ fn parse_settings(source: &str) -> Result<ProviderSettings, WorkbenchError> {
         skills_enabled: codex.boolean("skills_enabled")?,
     };
     let codex_web = codex.boolean("web")?;
+    let codex_auto_review = codex.boolean("auto_review")?;
     codex.finish()?;
 
     let mut claude = SectionValues::take(&mut sections, CLAUDE_SECTION)?;
@@ -631,6 +678,7 @@ fn parse_settings(source: &str) -> Result<ProviderSettings, WorkbenchError> {
     };
     let claude_commands = claude.boolean("commands")?;
     let claude_web = claude.boolean("web")?;
+    let claude_auto_review = claude.boolean("auto_review")?;
     claude.finish()?;
 
     Ok(ProviderSettings {
@@ -641,6 +689,8 @@ fn parse_settings(source: &str) -> Result<ProviderSettings, WorkbenchError> {
         claude_commands,
         codex_web,
         claude_web,
+        codex_auto_review,
+        claude_auto_review,
     })
 }
 
@@ -1043,14 +1093,22 @@ mod tests {
             claude_commands: false,
             codex_web: false,
             claude_web: true,
+            codex_auto_review: false,
+            claude_auto_review: true,
         };
+        assert!(
+            !ProviderSettings::default()
+                .auto_review(ProviderKind::Codex)
+                .unwrap()
+        );
+        save_auto_review(store, ProviderKind::ClaudeCode, true).unwrap();
         assert_eq!(settings(store).unwrap(), expected);
         assert_eq!(
             fixture.source(),
             "# Peer Spec user settings. Other sections may be added without changing provider settings.\n\n\
              [provider]\nmodel_provider = \"codex\"\nmodel = \"gpt-6-astra\"\nreasoning_effort = \"high\"\ndebug_diagnostics = true\n\n\
-             [provider.codex]\nenabled = true\nexecutable_path = \"/fixture/codex\"\nmcp_servers_enabled = false\nplugins_enabled = true\nskills_enabled = false\nweb = false\n\n\
-             [provider.claude]\nenabled = true\nexecutable_path = \"/fixture/claude\"\ncommands = false\nweb = true\n"
+             [provider.codex]\nenabled = true\nexecutable_path = \"/fixture/codex\"\nmcp_servers_enabled = false\nplugins_enabled = true\nskills_enabled = false\nweb = false\nauto_review = false\n\n\
+             [provider.claude]\nenabled = true\nexecutable_path = \"/fixture/claude\"\ncommands = false\nweb = true\nauto_review = true\n"
         );
 
         // The session switches combine Codex's integrations with the shared switches, and the
@@ -1108,11 +1166,15 @@ mod tests {
     #[test]
     fn invalid_or_missing_provider_settings_are_typed_errors() {
         let valid = "[provider]\nmodel_provider = \"codex\"\nmodel = \"m\"\nreasoning_effort = \"high\"\ndebug_diagnostics = false\n\n\
-            [provider.codex]\nenabled = true\nmcp_servers_enabled = true\nplugins_enabled = true\nskills_enabled = true\nweb = true\n\n\
-            [provider.claude]\nenabled = false\ncommands = true\nweb = false\n\n[appearance]\ntheme = \"dark\"\n";
+            [provider.codex]\nenabled = true\nmcp_servers_enabled = true\nplugins_enabled = true\nskills_enabled = true\nweb = true\nauto_review = false\n\n\
+            [provider.claude]\nenabled = false\ncommands = true\nweb = false\nauto_review = true\n\n[appearance]\ntheme = \"dark\"\n";
         let parsed = parse_settings(valid).unwrap();
         assert_eq!(parsed.codex, CodexSettings::default());
         assert_eq!((parsed.codex_web, parsed.claude_web), (true, false));
+        assert_eq!(
+            (parsed.codex_auto_review, parsed.claude_auto_review),
+            (false, true)
+        );
         assert_eq!(
             parse_settings(&valid.replace(
                 "model_provider = \"codex\"\nmodel = \"m\"\nreasoning_effort = \"high\"\n",
@@ -1146,6 +1208,13 @@ mod tests {
             ("web = false\n", ""),
             ("web = true", "web = \"live\""),
             ("web = false", "web = off"),
+            ("auto_review = false\n", ""),
+            ("auto_review = true\n", ""),
+            ("auto_review = true", "auto_review = sometimes"),
+            (
+                "auto_review = true",
+                "auto_review = true\nauto_review = false",
+            ),
             ("commands = true", "commands = true\ncolor = \"blue\""),
             ("enabled = false", "enabled = false\nenabled = true"),
             ("[appearance]", "[provider.codex]"),
@@ -1242,6 +1311,7 @@ mod tests {
                 Integration::WebSearch,
                 IntegrationState::Enabled,
             )],
+            false,
         );
         record_containment(&fixture.database(), &fixture.run_id, &record).unwrap();
         let stored = app.agent_run_containment(&fixture.run_id).unwrap().unwrap();

@@ -63,6 +63,29 @@ async function checkCommandsSwitch(window) {
   await window.waitUntil("the commands switch to be on again", async () => (await checked()) === "true");
 }
 
+/** The "Auto review" row in the details of the provider at `position` in the list (1 Codex, 2 Claude Code): off by default, an info button, and it saves at once. */
+async function checkAutoReviewSwitch(window, position, provider) {
+  await window.click(`.settings-view .provider-layout [role=option]:nth-child(${position})`);
+  const switchSelector = '[role="switch"][aria-label="Auto review"]';
+  const checked = () => window.evaluate(`document.querySelector(${JSON.stringify(switchSelector)})?.getAttribute("aria-checked")`);
+  const idle = () => window.evaluate(`!document.querySelector(${JSON.stringify(switchSelector)}).disabled`);
+  await window.waitUntil(`${provider}'s auto review switch to be off by default`, async () => (await checked()) === "false");
+  const row = await window.evaluate(`(() => {
+    const row = document.querySelector(${JSON.stringify(switchSelector)}).closest(".settings-row");
+    return { label: row.querySelector(".settings-row-label")?.childNodes[0]?.textContent ?? "", buttons: [...row.querySelectorAll("button")].map((button) => button.getAttribute("aria-label")), previous: row.previousElementSibling?.querySelector(".settings-row-label")?.childNodes[0]?.textContent ?? "" };
+  })()`);
+  if (row.label !== "Auto review" || row.previous !== "Web access" || !row.buttons.some((label) => /about/i.test(label ?? ""))) {
+    throw new StepFailure(`${provider}'s auto review row reads ${JSON.stringify(row)}; expected the label Auto review right after Web access with an About info button.`);
+  }
+  await window.waitUntil("the write to be possible", idle);
+  await window.click(switchSelector);
+  await window.waitUntil(`${provider}'s auto review switch to be on`, async () => (await checked()) === "true");
+  await window.waitUntil("the write to finish", idle);
+  await window.click(switchSelector);
+  await window.waitUntil(`${provider}'s auto review switch to be off again`, async () => (await checked()) === "false");
+  await window.waitUntil("the write to finish", idle);
+}
+
 export async function run(app) {
   const { window } = app;
   await window.waitForText("No projects", { timeout: 20_000 });
@@ -83,7 +106,11 @@ export async function run(app) {
         })`),
       );
     }
-    if (page === "Providers") await checkCommandsSwitch(window);
+    if (page === "Providers") {
+      await checkCommandsSwitch(window);
+      await checkAutoReviewSwitch(window, 2, "Claude Code");
+      await checkAutoReviewSwitch(window, 1, "Codex");
+    }
     const slug = page.toLowerCase().replaceAll(" ", "-");
     await window.screenshot(`${String(index + 1).padStart(2, "0")}-${slug}`);
   }
