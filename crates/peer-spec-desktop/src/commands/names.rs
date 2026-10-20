@@ -161,6 +161,7 @@ pub const COMMANDS: &[&str] = &[
     "check_provider",
     "refresh_sign_in",
     "sign_in_provider",
+    "sign_in_with_api_key",
     "sign_out_provider",
     "session_switches",
     "save_session_switch",

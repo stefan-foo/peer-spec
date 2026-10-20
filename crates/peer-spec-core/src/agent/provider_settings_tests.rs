@@ -635,7 +635,8 @@ fn codex_sign_in_completes_on_codex_notification_and_reads_status_again() {
         ProviderKind::Codex.sign_in_support(),
         SignInSupport {
             in_app: true,
-            command: None
+            command: None,
+            api_key: ApiKeySignIn::InApp,
         }
     );
     let before = app.discover_agent().unwrap();
@@ -850,4 +851,132 @@ fn codex_sign_out_reads_status_again_and_claude_code_is_refused() {
             "{refused:?}"
         );
     }
+}
+
+/// The API key the fake Codex accepts, and one it refuses.
+const GOOD_KEY: &str = "sk-proj-fixture-good-0123";
+const BAD_KEY: &str = "sk-proj-fixture-bad-4567";
+
+/// Use API key: the pasted key (a paste's line break trimmed) goes once to Codex's own key login
+/// (`account/login/start` with `apiKey`), which stores it; the status Codex then reports on the
+/// same process is signed in with an API key and replaces Codex's status in the latest setup. The
+/// key reaches nothing but Codex's stdin: not the returned status, the setup or Peer Spec's files.
+#[test]
+fn codex_api_key_sign_in_passes_the_key_to_codex_and_reads_status_again() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let folder = fixture.root.join("api-key");
+    std::fs::create_dir_all(&folder).unwrap();
+    let (swap, key_account) = SignInCodex::changed(
+        &folder,
+        serde_json::json!({"account": {"type": "apiKey"}, "requiresOpenaiAuth": true}),
+    );
+    let codex = SignInCodex::install(
+        &folder,
+        signed_out(),
+        serde_json::json!([key_account, {"method": "account/login/start",
+            "when": [{"pointer": "/params/type", "equals": "apiKey"},
+                {"pointer": "/params/apiKey", "equals": GOOD_KEY}],
+            "steps": [swap, {"respond": {"type": "apiKey"}},
+                {"emit": {"method": "account/login/completed",
+                    "params": {"loginId": null, "success": true, "error": null}}}]}]),
+    );
+    configure(&app, codex.executable.clone());
+    // A settled setup to update; without one the sign-in would also discover every provider.
+    app.record_test_models(Vec::new());
+
+    let key = ApiKey::new(format!("  {GOOD_KEY}\r\n")).unwrap();
+    assert_eq!(format!("{key:?}"), "ApiKey(redacted)");
+    let signed = app
+        .sign_in_with_api_key(ProviderKind::Codex, key, &Cancellation::new())
+        .unwrap();
+    assert_eq!(signed.state, InstallState::Ready);
+    assert_eq!(
+        signed.sign_in,
+        SignInState::SignedIn {
+            method: SignInMethod::ApiKey
+        }
+    );
+    assert_eq!(
+        codex.spawns(),
+        1,
+        "the sign-in is read on the login's own process"
+    );
+    let latest = crate::execution::tests::block_on(app.latest_agent_setup()).unwrap();
+    assert_eq!(status(&latest, ProviderKind::Codex), &signed);
+    let requests = std::fs::read_to_string(&codex.requests).unwrap();
+    assert_eq!(requests.matches(GOOD_KEY).count(), 1, "{requests}");
+    assert!(!requests.contains(r#""type":"chatgpt""#));
+    assert!(!format!("{latest:?}").contains(GOOD_KEY));
+    let stored = std::fs::read_dir(fixture.root.join("state"))
+        .unwrap()
+        .flatten()
+        .filter(|entry| entry.path().is_file())
+        .any(|entry| {
+            String::from_utf8_lossy(&std::fs::read(entry.path()).unwrap_or_default())
+                .contains(GOOD_KEY)
+        });
+    assert!(!stored, "no file of the data folder holds the key");
+}
+
+/// A key Codex refuses is an error that names neither the key nor Codex's own text, and nothing
+/// is read again; an empty key or one with spaces is refused before Codex starts; Claude Code
+/// takes no key in Peer Spec and is refused with its own Console login command.
+#[test]
+fn a_refused_or_malformed_api_key_is_an_error_without_the_key() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let folder = fixture.root.join("api-key-refused");
+    std::fs::create_dir_all(&folder).unwrap();
+    let codex = SignInCodex::install(
+        &folder,
+        signed_out(),
+        serde_json::json!([{"method": "account/login/start",
+            "when": [{"pointer": "/params/type", "equals": "apiKey"}],
+            "steps": [{"error": {"code": -32600,
+                "message": "${/params/apiKey} is not a valid key"}}]}]),
+    );
+    configure(&app, codex.executable.clone());
+    let error = app
+        .sign_in_with_api_key(
+            ProviderKind::Codex,
+            ApiKey::new(BAD_KEY.into()).unwrap(),
+            &Cancellation::new(),
+        )
+        .unwrap_err();
+    assert!(
+        matches!(&error, WorkbenchError::Unavailable(message)
+            if message.contains("refused the API key")
+                && !message.contains(BAD_KEY)
+                && !message.contains("not a valid key")),
+        "{error:?}"
+    );
+    assert!(!codex.requested("account/read"), "nothing was read again");
+
+    for malformed in ["", "  \n", "sk-proj two parts", "sk-proj\u{7f}control"] {
+        let refused = ApiKey::new(malformed.into()).unwrap_err();
+        assert!(
+            matches!(&refused, WorkbenchError::InvalidInput(message)
+                if !message.contains("sk-proj") && !message.contains("control")),
+            "{refused:?}"
+        );
+    }
+    assert_eq!(codex.spawns(), 1, "a malformed key starts no Codex");
+
+    assert_eq!(
+        ProviderKind::ClaudeCode.sign_in_support().api_key,
+        ApiKeySignIn::Command {
+            command: "claude auth login --console".into()
+        }
+    );
+    let refused = app.sign_in_with_api_key(
+        ProviderKind::ClaudeCode,
+        ApiKey::new(GOOD_KEY.into()).unwrap(),
+        &Cancellation::new(),
+    );
+    assert!(
+        matches!(&refused, Err(WorkbenchError::InvalidInput(message))
+            if message.contains("claude auth login --console") && !message.contains(GOOD_KEY)),
+        "{refused:?}"
+    );
 }

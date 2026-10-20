@@ -108,6 +108,7 @@ use std::time::{Duration, Instant};
 pub use submission::{
     SubmitAction, SubmitReceipt, SubmitRequest, SuggestedReplyReceipt, TurnStartReason,
 };
+pub use sign_in::ApiKey;
 pub use types::*;
 pub use usage::{
     ContextObservation, ContextScope, ContextState, ContextUsage, TokenCounts, UsageGap,
