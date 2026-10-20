@@ -384,22 +384,15 @@
   color: var(--color-text-secondary);
 }
 
-/* The agent's state as a short badge where the time sits, tinted by its tone. */
+/* The agent's state as plain text where the time sits, tinted by its tone. */
 .discussion-row-status {
   --discussion-status-tint: var(--color-text-secondary);
 
   flex: 0 0 auto;
-  padding: 0 var(--space-2-5);
   font-size: var(--font-size-caption);
   line-height: 16px;
   color: var(--discussion-status-tint);
   white-space: nowrap;
-  background: color-mix(in srgb, var(--discussion-status-tint) 14%, transparent);
-  border-radius: var(--radius-round);
-}
-
-.discussion-row-status[data-tone="queued"] {
-  background: var(--surface-selected);
 }
 
 .discussion-row-status[data-tone="attention"],
