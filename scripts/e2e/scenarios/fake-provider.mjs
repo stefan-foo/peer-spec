@@ -66,13 +66,16 @@ const finishSteps = (finalText) => [
   { emit: { method: "turn/completed", params: { threadId: "${/params/threadId}", turn: { id: "fixture-turn", status: "completed" } } } },
 ];
 
+/** The approval policy and reviewer a discussion turn requests with auto review off. */
+const PERSON_APPROVALS = { policy: "on-request", reviewer: "user" };
+
 /** Mirrors the core tests' scripted provider, including a simulated probe (not containment proof). */
-function providerScript(finalText, { models, workSteps = false, releaseFile = null, usage = null, workspaceSteps = [], threadSteps = [], stream = null, approval = null }) {
+function providerScript(finalText, { models, workSteps = false, releaseFile = null, usage = null, workspaceSteps = [], threadSteps = [], stream = null, approval = null, approvals }) {
   // A started thread gets an id of its own (a request id and the turn's workspace), as Codex gives
   // each thread one: the core keeps one provider thread per agent context. A resumed thread is the one asked for.
   const boundary = (threadId) => ({
     model: "${/params/model}", reasoningEffort: "high", modelProvider: "fixture",
-    approvalPolicy: "${/params/approvalPolicy}", approvalsReviewer: "${/params/approvalsReviewer}", activePermissionProfile: { id: "${/params/permissions}", extends: null },
+    approvalPolicy: approvals.policy, approvalsReviewer: approvals.reviewer, activePermissionProfile: { id: "${/params/permissions}", extends: null },
     cwd: "${/params/cwd}", runtimeWorkspaceRoots: "${/params/runtimeWorkspaceRoots}", instructionSources: [],
     thread: { id: threadId, ephemeral: false, cwd: "${/params/cwd}", environments: [{
       environmentId: "local", cwd: "${/params/cwd}", runtimeWorkspaceRoots: "${/params/runtimeWorkspaceRoots}",
@@ -165,17 +168,19 @@ const FIXTURE_MODELS = [{ id: "fixture", displayName: "Fixture", efforts: ["high
  * differently scripted provider that no running process of the first one can be mistaken for.
  * `approval` (`{ command, host, allowedText, deniedText }`) makes each turn ask the person to run
  * `command` with network access to `host` and hold until the answer: Allow finishes the turn with
- * `allowedText`, Deny with `deniedText` (`finalText` is then not used).
+ * `allowedText`, Deny with `deniedText` (`finalText` is then not used). `approvals` (`{ policy, reviewer }`)
+ * is the approval policy and reviewer every thread reports, which the core verifies against what it
+ * requested: by default what a discussion turn requests with auto review off.
  * `threadSteps` are fake-codex steps run on `thread/start` and `thread/resume` before they respond; a
  * project discussion uses them to write into its new-specification folder, the third runtime workspace
  * root, as `${/params/runtimeWorkspaceRoots/2}/<root>/<folder>/<relative path>`.
  */
-export async function installFakeProvider(app, finalText, { models = FIXTURE_MODELS, workSteps = false, releaseFile = null, usage = null, workspaceSteps = [], threadSteps = [], fileName = "provider", stream = null, approval = null } = {}) {
+export async function installFakeProvider(app, finalText, { models = FIXTURE_MODELS, workSteps = false, releaseFile = null, usage = null, workspaceSteps = [], threadSteps = [], fileName = "provider", stream = null, approval = null, approvals = PERSON_APPROVALS } = {}) {
   const fake = process.env.PEER_SPEC_E2E_FAKE_CODEX ?? join(targetDirectory(), "debug", "fake-codex.exe");
   if (!existsSync(fake)) throw new Error("Build the repository's fake-codex binary first or set PEER_SPEC_E2E_FAKE_CODEX; this scenario never uses a real provider.");
   const executable = join(app.runDirectory, `${fileName}.exe`);
   copyFileSync(fake, executable);
-  writeFileSync(join(app.runDirectory, `${fileName}.json`), JSON.stringify(providerScript(finalText, { models, workSteps, releaseFile, usage, workspaceSteps, threadSteps, stream, approval })));
+  writeFileSync(join(app.runDirectory, `${fileName}.json`), JSON.stringify(providerScript(finalText, { models, workSteps, releaseFile, usage, workspaceSteps, threadSteps, stream, approval, approvals })));
   await invoke(app.window, "save_provider_program", { provider: "codex", program: { enabled: true, executable_path: executable } });
   for (const name of ["mcp_servers_enabled", "plugins_enabled", "skills_enabled"]) {
     await invoke(app.window, "save_session_switch", { switch: name, enabled: false });

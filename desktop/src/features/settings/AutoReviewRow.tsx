@@ -1,11 +1,8 @@
-import { type ReactElement, useEffect, useState } from "react";
+import type { ReactElement } from "react";
 
-import { Switch } from "../../components";
 import type { ProviderKind } from "../../generated/bindings";
 import { providerAutoReview, saveProviderAutoReview } from "../../ipc/agentSettings";
-import { describeFailure } from "../../ipc/host";
-import { useSavedChoice } from "./savedChoice";
-import { SettingsRow } from "./SettingsRow";
+import { ProviderSwitchRow } from "./ProviderSwitchRow";
 
 /** The row's label in Settings > Providers. */
 export const autoReviewLabel = "Auto review";
@@ -30,39 +27,13 @@ const autoReviewInfo: Readonly<Record<ProviderKind, { title: string; details: st
  * first; what it cannot decide, and every such action when off, asks the person.
  */
 export function AutoReviewRow({ provider }: { provider: ProviderKind }): ReactElement {
-  const [readFailure, setReadFailure] = useState<string | null>(null);
-  const choice = useSavedChoice<boolean>(async (enabled) => {
-    await saveProviderAutoReview(provider, enabled);
-  });
-  const { load } = choice;
-  useEffect(() => {
-    let current = true;
-    providerAutoReview(provider).then(
-      (enabled) => {
-        if (current) load(enabled);
-      },
-      (error: unknown) => {
-        if (current) setReadFailure(describeFailure(error));
-      },
-    );
-    return () => {
-      current = false;
-    };
-  }, [provider, load]);
-
   return (
-    <SettingsRow
+    <ProviderSwitchRow
+      provider={provider}
       label={autoReviewLabel}
       info={autoReviewInfo[provider]}
-      status={readFailure === null ? choice.status : { kind: "failed", message: readFailure }}
-      {...(readFailure === null ? { onRetry: choice.retry } : {})}
-    >
-      <Switch
-        label={autoReviewLabel}
-        checked={choice.value === true}
-        disabled={choice.busy}
-        onChange={choice.choose}
-      />
-    </SettingsRow>
+      read={providerAutoReview}
+      save={saveProviderAutoReview}
+    />
   );
 }

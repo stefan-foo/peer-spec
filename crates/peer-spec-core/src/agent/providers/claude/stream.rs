@@ -439,6 +439,33 @@ fn reasoning_step(id: &str, text: Option<&str>, ended: bool) -> StepUpdate {
     }
 }
 
+/// What a Claude Code tool does, by its name: the one classification of the work steps
+/// ([`tool_step`]) and of permission requests (`turn::approval_request`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ToolKind {
+    FileRead,
+    Search,
+    Command,
+    FileEdit,
+    WebSearch,
+    WebFetch,
+    /// A tool Peer Spec does not classify.
+    Other,
+}
+
+/// The [`ToolKind`] of the tool `name`.
+pub(super) fn tool_kind(name: &str) -> ToolKind {
+    match name {
+        "Read" => ToolKind::FileRead,
+        "Grep" | "Glob" => ToolKind::Search,
+        "Bash" | "PowerShell" | "Monitor" => ToolKind::Command,
+        "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => ToolKind::FileEdit,
+        "WebSearch" => ToolKind::WebSearch,
+        "WebFetch" => ToolKind::WebFetch,
+        _ => ToolKind::Other,
+    }
+}
+
 /// Maps the provider's named file/command tools without retaining edited contents or raw output.
 fn tool_step(block: &Value, started: bool) -> Option<StepUpdate> {
     let id = block["id"]
@@ -446,39 +473,39 @@ fn tool_step(block: &Value, started: bool) -> Option<StepUpdate> {
         .filter(|id| !id.is_empty() && id.len() <= 1024)?;
     let name = block["name"].as_str()?;
     let input = &block["input"];
-    let (kind, label, detail) = match name {
-        "Read" => (
+    let (kind, label, detail) = match tool_kind(name) {
+        ToolKind::FileRead => (
             Kind::FileRead,
             input["file_path"].as_str().unwrap_or(name),
             None,
         ),
-        "Grep" | "Glob" => (
+        ToolKind::Search => (
             Kind::Search,
             input["pattern"].as_str().unwrap_or(name),
             input["path"].as_str().map(str::to_owned),
         ),
-        "Bash" => (
+        ToolKind::Command => (
             Kind::Command,
             input["command"].as_str().unwrap_or(name),
             input["command"].as_str().map(str::to_owned),
         ),
-        "Edit" | "Write" => (
+        ToolKind::FileEdit => (
             Kind::FileEdit,
             input["file_path"].as_str().unwrap_or(name),
             None,
         ),
         // Every query and URL is listed in the run's details (SPEC-026 D6, probe 4).
-        "WebSearch" => (
+        ToolKind::WebSearch => (
             Kind::WebSearch,
             input["query"].as_str().unwrap_or(name),
             input["query"].as_str().map(str::to_owned),
         ),
-        "WebFetch" => (
+        ToolKind::WebFetch => (
             Kind::WebFetch,
             input["url"].as_str().unwrap_or(name),
             input["url"].as_str().map(str::to_owned),
         ),
-        _ => return None,
+        ToolKind::Other => return None,
     };
     Some(StepUpdate {
         id: id.into(),

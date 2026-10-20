@@ -16,20 +16,10 @@ const CARD = `${PANEL_THREAD} .agent-approval`;
 const COMMAND = "glab mr view 7";
 const HOST = "gitlab.com";
 
-/** Clicks the card's button named `label` once it is enabled. */
-async function decide(window, label) {
-  const button = `[...document.querySelectorAll(${JSON.stringify(`${CARD} button`)})].find((button) => button.textContent.trim() === ${JSON.stringify(label)})`;
-  await window.waitUntil(`${label} to be enabled`, async () => window.evaluate(`${button}?.disabled === false`));
-  await window.evaluate(`${button}.click()`);
-}
-
-/** Waits for the card and checks what it shows. */
+/** Waits for the card with the core's question, the command and the host, and its answers enabled. */
 async function expectCard(window) {
-  await window.waitForSelector(CARD, { timeout: 60_000 });
-  const card = await window.evaluate(`document.querySelector(${JSON.stringify(CARD)}).innerText`);
-  for (const text of ["Allow network access?", COMMAND, HOST, "Deny", "Allow"]) {
-    if (!card.includes(text)) throw new StepFailure(`The approval card lacks ${JSON.stringify(text)}: ${JSON.stringify(card)}.`);
-  }
+  await window.waitForSelector(`${CARD} button:enabled`, { timeout: 60_000 });
+  for (const text of ["Allow this network access?", COMMAND, HOST]) await window.waitForText(text);
 }
 
 export async function run(app) {
@@ -50,14 +40,14 @@ export async function run(app) {
   await window.setAppearance("Dark");
   await window.screenshot("02-approval-dark");
   await window.setAppearance("Light");
-  await decide(window, "Allow");
+  await window.clickByName("Allow", { role: "button" });
   await transcriptShows(window, "The merge request was read.");
   await window.waitUntil("the approval card to go", async () => window.evaluate(`document.querySelector(${JSON.stringify(CARD)}) === null`), { timeout: 30_000 });
 
   await ask(window, specification.id, "Read merge request 8");
   await openDiscussionRow(window, "Read merge request 8");
   await expectCard(window);
-  await decide(window, "Deny");
+  await window.clickByName("Deny", { role: "button" });
   await transcriptShows(window, "Not read: the network was refused.");
   await window.waitUntil("the approval card to go", async () => window.evaluate(`document.querySelector(${JSON.stringify(CARD)}) === null`), { timeout: 30_000 });
   await window.screenshot("03-after-deny");

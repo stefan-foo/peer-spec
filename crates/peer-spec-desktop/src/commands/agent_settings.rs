@@ -243,8 +243,8 @@ pub async fn save_provider_web_access(
     .await
 }
 
-/// Whether `provider`'s own auto mode reviews actions outside its allowed rules instead of
-/// refusing them (off unless turned on). Reads the settings file only.
+/// Whether `provider`'s own reviewer decides actions outside its allowed rules (auto review);
+/// off, the person decides them in the discussion. Reads the settings file only.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn provider_auto_review(
     launched: State<'_, LaunchedWorkbench>,
@@ -257,8 +257,8 @@ pub async fn provider_auto_review(
     .await
 }
 
-/// Saves whether `provider`'s own auto mode reviews actions outside its allowed rules, keeping
-/// every other setting; the next turn uses it.
+/// Saves whether `provider`'s own reviewer, instead of the person, decides actions outside its
+/// allowed rules, keeping every other setting; the next turn uses it.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn save_provider_auto_review(
     launched: State<'_, LaunchedWorkbench>,

@@ -56,8 +56,9 @@ export function QuestionForm({
   }, [questionIndex]);
 
   if (!state.showsForm) return null;
-  if (saved.request.approval != null)
-    return <ApprovalCard session={session} approval={saved.request.approval} />;
+  const approval = saved.request.approval;
+  if (approval != null && question !== undefined)
+    return <ApprovalCard session={session} question={question} approval={approval} />;
 
   const advanceOnEnter = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key !== "Enter" || guard.owns(event.nativeEvent)) return;

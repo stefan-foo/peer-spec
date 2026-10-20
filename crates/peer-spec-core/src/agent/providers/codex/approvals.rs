@@ -24,6 +24,15 @@ pub(super) fn elicitation_decline() -> Value {
     json!({"action": "decline"})
 }
 
+const COMMAND_EXECUTION: &str = "item/commandExecution/requestApproval";
+const FILE_CHANGE: &str = "item/fileChange/requestApproval";
+const PERMISSIONS: &str = "item/permissions/requestApproval";
+
+/// Whether `method` is one of Codex's approval request methods, which [`parse`] reads.
+pub(super) fn is_approval_method(method: &str) -> bool {
+    matches!(method, COMMAND_EXECUTION | FILE_CHANGE | PERMISSIONS)
+}
+
 /// A Codex approval request method and what its response needs.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum ApprovalMethod {
@@ -67,7 +76,7 @@ pub(super) fn parse(
             .map(str::to_owned)
     };
     match method {
-        "item/commandExecution/requestApproval" => {
+        COMMAND_EXECUTION => {
             let host = text("/networkApprovalContext/host");
             Some((
                 ApprovalMethod::CommandExecution,
@@ -90,7 +99,7 @@ pub(super) fn parse(
                 },
             ))
         }
-        "item/fileChange/requestApproval" => Some((
+        FILE_CHANGE => Some((
             ApprovalMethod::FileChange,
             AgentApprovalRequest {
                 kind: AgentApprovalKind::FileChange,
@@ -103,7 +112,7 @@ pub(super) fn parse(
                 reason: text("/reason"),
             },
         )),
-        "item/permissions/requestApproval" => {
+        PERMISSIONS => {
             let requested = params.get("permissions").cloned().unwrap_or(Value::Null);
             Some((
                 ApprovalMethod::Permissions {
@@ -207,6 +216,12 @@ mod tests {
 
         for other in ["item/tool/requestUserInput", ELICITATION, "item/tool/call"] {
             assert!(parse(other, &json!({})).is_none(), "{other}");
+            assert!(!is_approval_method(other), "{other}");
         }
+        assert!(
+            [COMMAND_EXECUTION, FILE_CHANGE, PERMISSIONS]
+                .into_iter()
+                .all(is_approval_method)
+        );
     }
 }

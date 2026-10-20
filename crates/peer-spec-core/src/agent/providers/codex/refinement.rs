@@ -123,19 +123,17 @@ pub(in crate::agent) fn start_thread(
     web: bool,
 ) -> Result<String, WorkbenchError> {
     // Refinement has no one to ask: nothing escalates.
-    let response = transport.request("thread/start", json!({
+    let approvals = super::policy::Approvals::Never;
+    let mut params = json!({
         "cwd":working_directory, "model":configuration.model.model_id,
-        "approvalPolicy":"never", "permissions":"peer-ask", "developerInstructions":INSTRUCTIONS,
+        "permissions":"peer-ask", "developerInstructions":INSTRUCTIONS,
         "runtimeWorkspaceRoots":super::policy::runtime_workspace_roots(repository_root, capture, None, configuration)?,
         "allowProviderModelFallback":false, "ephemeral":true,
         "config":super::policy::thread_config(web)
-    }))?;
-    super::policy::verify_thread(
-        &response,
-        configuration,
-        working_directory,
-        super::policy::Approvals::Never,
-    )?;
+    });
+    approvals.thread_params(&mut params);
+    let response = transport.request("thread/start", params)?;
+    super::policy::verify_thread(&response, configuration, working_directory, approvals)?;
     response["thread"]["id"]
         .as_str()
         .filter(|id| !id.is_empty())
