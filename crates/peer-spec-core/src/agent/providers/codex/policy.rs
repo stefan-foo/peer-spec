@@ -100,7 +100,7 @@ fn run_probe(
     let probe_policy = fixture.policy(policy);
     let plan = fixture.plan(platform::HOST_OS);
     // The probe checks the network-off profile: it proves the sandbox every property relies
-    // on, whatever a turn's web setting is (`policy::for_command_network`).
+    // on, whatever a turn's web setting is (`RunContainment::new`).
     let overrides = run_overrides(
         base_overrides(Approvals::Never),
         &fixture.capture(),
@@ -194,13 +194,13 @@ fn verify_disabled_integrations(
     Ok(())
 }
 
-/// Codex's enforcement matrix for `policy` on `os` once the probe passed (T0.9, design §5.2); a
-/// turn whose commands have the network records it without the no-network rows
-/// (`policy::for_command_network`):
+/// Codex's enforcement matrix for `policy` on `os` once the probe passed (T0.9, design §5.2), as
+/// the probe proves it with network off; a turn whose commands have the network (Web access on)
+/// records it without the no-network rows (`RunContainment::new`):
 ///
 /// - shell commands, probed: Seatbelt (macOS) or the elevated sandbox (Windows) enforces denied
-///   reads, writes only to the workspace and scratch, and no network, except that on Windows
-///   loopback stays reachable (partial, P2);
+///   reads, writes only to the workspace and scratch, and, with Web access off, no network, except
+///   that on Windows loopback stays reachable (partial, P2);
 /// - file tools (`apply_patch`, `view_image`): Codex's own filesystem layer, which the probe
 ///   cannot exercise without a turn (provider-enforced, not probed);
 /// - integrations: the disabled switches, checked from the session's settings

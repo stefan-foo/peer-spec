@@ -2,24 +2,37 @@
 use super::*;
 use crate::review::test_support::ProposalFixture;
 
+/// The approval policy and reviewer a discussion turn requests with auto review off.
+const PERSON: (&str, &str) = ("on-request", "user");
+/// The approval policy and reviewer a discussion turn requests with auto review on.
+const AUTO_REVIEW: (&str, &str) = ("on-request", "auto_review");
+/// The approval policy of a refinement thread, which sets no reviewer (Codex reports its default).
+const NEVER: (&str, &str) = ("never", "user");
+
 /// Each spawn is a distinct process; the script records RPCs and echoes the requested execution
-/// boundary. `mode` varies the thread response: `stall`, `reject` (resume), `wrong-id`, `write`,
-/// `wrong-cwd` or `named`.
+/// boundary, except the approval policy and reviewer, which it reports as fixed. `mode` varies the
+/// thread response: `stall`, `reject` (resume), `wrong-id`, `write`, `wrong-cwd` or `named`.
 struct Provider {
     path: std::path::PathBuf,
     log: std::path::PathBuf,
     requests: std::path::PathBuf,
 }
 impl Provider {
+    /// A provider whose threads report the approvals of a turn with auto review off.
     fn new(root: &Path, mode: &str) -> Self {
+        Self::with_approvals(root, mode, PERSON, PERSON)
+    }
+    /// A provider whose `thread/start` reports the approval policy and reviewer `start` and whose
+    /// `thread/resume` reports `resume`.
+    fn with_approvals(root: &Path, mode: &str, start: (&str, &str), resume: (&str, &str)) -> Self {
         let log = root.join(format!("calls-{mode}"));
         let requests = root.join(format!("requests-{mode}"));
-        let thread = |method: &str, id: Value| {
+        let thread = |method: &str, id: Value, (approval_policy, reviewer): (&str, &str)| {
             let mut result = json!({"model": "${/params/model}", "reasoningEffort": "high",
-                "modelProvider": "fixture", "approvalPolicy": "${/params/approvalPolicy}",
+                "modelProvider": "fixture", "approvalPolicy": approval_policy,
                 "activePermissionProfile": {"id": "peer-ask", "extends": null},
                 "cwd": "${/params/cwd}", "runtimeWorkspaceRoots": "${/params/runtimeWorkspaceRoots}",
-                "instructionSources": [], "approvalsReviewer": "${/params/approvalsReviewer}",
+                "instructionSources": [], "approvalsReviewer": reviewer,
                 "thread": {"id": id, "ephemeral": false, "cwd": "${/params/cwd}",
                     "environments": [{"environmentId": "local", "cwd": "${/params/cwd}",
                         "runtimeWorkspaceRoots": "${/params/runtimeWorkspaceRoots}"}]}});
@@ -49,8 +62,8 @@ impl Provider {
                 {"method": "config/read",
                     "steps": [{"respond": {"config": {"features": {}, "web_search": "disabled"}}}]},
                 {"method": "skills/list", "steps": [{"respond": {"data": []}}]},
-                thread("thread/start", start_id),
-                thread("thread/resume", resume_id)
+                thread("thread/start", start_id, start),
+                thread("thread/resume", resume_id, resume)
             ]}),
         );
         Self {
@@ -240,7 +253,7 @@ fn web_access_is_set_per_thread_and_switching_it_keeps_the_context() {
     let run = app.agent_run(&fixture.run_id).unwrap();
     bind_context(&app, &run);
     let capture = captured(&app, &run);
-    let provider = Provider::new(&fixture.root, "ok");
+    let provider = Provider::with_approvals(&fixture.root, "ok", PERSON, AUTO_REVIEW);
     let first = establish_with(
         &app,
         &run,
@@ -310,7 +323,7 @@ fn a_refinement_thread_follows_the_web_switch() {
     let app = fixture.app();
     let run = app.agent_run(&fixture.run_id).unwrap();
     let capture = captured(&app, &run);
-    let provider = Provider::new(&fixture.root, "ok");
+    let provider = Provider::with_approvals(&fixture.root, "ok", NEVER, NEVER);
     for web in [true, false] {
         let mut transport = provider.spawn(&capture);
         let thread_id = crate::agent::providers::codex::refinement::start_thread(
@@ -554,7 +567,19 @@ fn model_and_instruction_updates_preserve_context_but_repository_changes_do_not(
     different["configuration"]["executable_path"] = json!("/updated/codex");
     assert!(boundary.verify_requested(&different).is_ok());
     // The per-turn settings are not part of the boundary: auto review changes the approval
-    // overrides, and the web setting the profile's network, which the boundary records as off.
+    // overrides, which it leaves out, and the web setting the profile's network, which it
+    // records as off. A record that still holds approval overrides compares without them.
+    let reviewed_request = boundary::requested(
+        &configuration(),
+        &capture,
+        &[
+            ("approval_policy".into(), "\"on-request\"".into()),
+            ("approvals_reviewer".into(), "\"auto_review\"".into()),
+        ],
+        &policy,
+    )
+    .unwrap();
+    assert_eq!(reviewed_request, requested);
     let mut reviewed = requested.clone();
     for (key, value) in [
         ("approval_policy", "\"on-request\""),

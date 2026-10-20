@@ -10,6 +10,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::Path;
 
+/// The `-c` overrides that follow each turn's auto review setting: neither recorded in nor
+/// compared with the boundary, so changing auto review keeps the context.
+const PER_TURN_OVERRIDES: [&str; 2] = ["approval_policy", "approvals_reviewer"];
+/// The network of the recorded permission profile. A turn's network follows its web setting, so
+/// the boundary records it as off and changing web access keeps the context.
+const RECORDED_NETWORK: bool = false;
+
 /// Only per-action capture and scratch locators vary; all policy roles, instructions and identities remain fixed.
 ///
 /// Records written before SPEC-008 T1.23 also hold digests of the provider-reported instruction
@@ -29,9 +36,9 @@ pub(in crate::agent) struct Boundary {
 /// a running context receives a changed text on its next turn (SPEC-026 D4). The capture, scratch
 /// and workspace appear in the permission profile under the symbolic paths `/peer-capture`,
 /// `/peer-scratch` and `/peer-workspace`; the workspace's real path is the recorded `cwd`. The
-/// per-turn settings are not part of it either: the profile's network (the web setting) is
-/// recorded as off, and the approval policy and reviewer (auto review) are not compared
-/// ([`Boundary::verify_requested`]); each turn sets and verifies them itself.
+/// per-turn settings are not part of it either: the profile's network is recorded as
+/// [`RECORDED_NETWORK`] and the [`PER_TURN_OVERRIDES`] are left out; each turn sets and verifies
+/// them itself.
 pub(in crate::agent) fn requested(
     configuration: &AgentConfiguration,
     capture: &Capture,
@@ -40,7 +47,7 @@ pub(in crate::agent) fn requested(
 ) -> Result<Value, WorkbenchError> {
     // Construct policy with symbolic per-action locations rather than rewriting arbitrary strings.
     let mut stable = overrides.to_vec();
-    stable.retain(|(key, _)| key != "permissions");
+    stable.retain(|(key, _)| key != "permissions" && !PER_TURN_OVERRIDES.contains(&key.as_str()));
     let normalized = policy::run_overrides(
         Vec::new(),
         Path::new("/peer-capture"),
@@ -53,7 +60,7 @@ pub(in crate::agent) fn requested(
         Path::new("/peer-scratch"),
         configuration,
         policy,
-        false,
+        RECORDED_NETWORK,
     )?;
     stable.extend(
         normalized
@@ -74,18 +81,11 @@ pub(in crate::agent) fn requested(
 }
 
 impl Boundary {
-    /// Whether `other` reports the same effective boundary: the model provider, the permission
-    /// profile and the environment. The approvals reviewer is recorded but not compared: it follows
-    /// the auto review setting of each turn, which [`policy::verify_thread`] checks.
-    pub fn same_effective_boundary(&self, other: &Self) -> bool {
-        let compared = |effective: &Value| {
-            let mut effective = effective.clone();
-            if let Some(object) = effective.as_object_mut() {
-                object.remove("approvalsReviewer");
-            }
-            effective
-        };
-        compared(&self.effective) == compared(&other.effective)
+    /// The effective boundary the provider reported: the model provider, the permission profile
+    /// and the environment. The approvals reviewer is not part of it: it follows each turn's auto
+    /// review setting, which [`policy::verify_thread`] checks.
+    pub fn effective_boundary(&self) -> &Value {
+        &self.effective
     }
 
     /// Requires that `requested` keeps the recorded security boundary.
@@ -139,7 +139,7 @@ impl Boundary {
             requested,
             input_version: 1,
             effective: json!({"modelProvider":response["modelProvider"],"permissionProfile":response["activePermissionProfile"],
-                "approvalsReviewer":response["approvalsReviewer"],"environmentId":thread["environments"][0]["environmentId"]}),
+                "environmentId":thread["environments"][0]["environmentId"]}),
             instruction_sources: sources,
         })
     }
@@ -166,12 +166,12 @@ fn security_request(value: &Value) -> Result<Value, WorkbenchError> {
         .get_mut("overrides")
         .and_then(Value::as_array_mut)
         .ok_or_else(refused)?;
-    // The effort and the per-turn approval settings (auto review) may change between turns.
+    // The effort may change between turns; records written before the per-turn overrides were
+    // left out still hold them.
     overrides.retain(|entry| {
-        !matches!(
-            entry[0].as_str(),
-            Some("model_reasoning_effort" | "approval_policy" | "approvals_reviewer")
-        )
+        !entry[0]
+            .as_str()
+            .is_some_and(|key| key == "model_reasoning_effort" || PER_TURN_OVERRIDES.contains(&key))
     });
     Ok(value)
 }

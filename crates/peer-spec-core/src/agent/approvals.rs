@@ -10,6 +10,7 @@
 //! request's own response shape. A stopped turn answers its open approvals as denied.
 //!
 //! Dependency direction: uses the neutral types only; providers call it.
+use super::work_steps::bounded;
 use super::{
     AgentAnswer, AgentApprovalKind, AgentApprovalRequest, AgentQuestion, AgentQuestionOption,
     AgentQuestionRequest,
@@ -26,8 +27,6 @@ pub(in crate::agent) const DENY: &str = "Deny";
 const TEXT_LIMIT: usize = 4096;
 /// The most paths an approval request lists.
 const PATH_LIMIT: usize = 32;
-/// Ends a text cut at [`TEXT_LIMIT`].
-const TRUNCATION_MARKER: &str = " … [truncated]";
 
 /// The person's answer to an approval request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,7 +40,7 @@ pub(in crate::agent) fn question_request(
     request_id: String,
     approval: AgentApprovalRequest,
 ) -> AgentQuestionRequest {
-    let approval = bounded(approval);
+    let approval = bounded_request(approval);
     let question = match approval.kind {
         AgentApprovalKind::Command => "Allow this command?",
         AgentApprovalKind::FileChange => "Allow these file changes?",
@@ -93,22 +92,9 @@ fn invalid() -> WorkbenchError {
     WorkbenchError::InvalidInput("An approval takes exactly one answer: Allow or Deny.".into())
 }
 
-/// `text` cut to [`TEXT_LIMIT`] bytes at a character boundary, ending with
-/// [`TRUNCATION_MARKER`] when cut.
-pub(in crate::agent) fn bounded_text(text: &str) -> String {
-    if text.len() <= TEXT_LIMIT {
-        return text.to_owned();
-    }
-    let mut end = TEXT_LIMIT - TRUNCATION_MARKER.len();
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}{TRUNCATION_MARKER}", &text[..end])
-}
-
 /// `approval` with every text bounded and at most [`PATH_LIMIT`] paths.
-fn bounded(approval: AgentApprovalRequest) -> AgentApprovalRequest {
-    let text = |value: Option<String>| value.map(|value| bounded_text(&value));
+fn bounded_request(approval: AgentApprovalRequest) -> AgentApprovalRequest {
+    let text = |value: Option<String>| value.map(|value| bounded(&value, TEXT_LIMIT));
     AgentApprovalRequest {
         kind: approval.kind,
         command: text(approval.command),
@@ -119,7 +105,7 @@ fn bounded(approval: AgentApprovalRequest) -> AgentApprovalRequest {
             .paths
             .iter()
             .take(PATH_LIMIT)
-            .map(|path| bounded_text(path))
+            .map(|path| bounded(path, TEXT_LIMIT))
             .collect(),
         network_host: text(approval.network_host),
         reason: text(approval.reason),
@@ -162,7 +148,7 @@ mod tests {
         assert!(!question.is_other && !question.is_secret && request.is_blocking);
         let approval = request.approval.unwrap();
         let command = approval.command.unwrap();
-        assert!(command.len() <= TEXT_LIMIT && command.ends_with(TRUNCATION_MARKER));
+        assert!(command.len() <= TEXT_LIMIT && command.ends_with('…'));
         assert_eq!(approval.paths.len(), PATH_LIMIT);
         assert_eq!(approval.reason.as_deref(), Some("needs network"));
 
