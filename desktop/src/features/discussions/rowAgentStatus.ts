@@ -16,11 +16,11 @@ import { ordinal } from "../editing/oneSessionModel";
  */
 export type RowAgentStatusTone = "attention" | "review" | "working" | "error" | "queued";
 
-/** A row's agent status: a short badge where the time sits, and its full wording. */
+/** A row's agent status: a short label where the time sits, and its full wording. */
 export interface RowAgentStatus {
-  /** The badge ("Working", "Answering", "Queued · next", "Review"). */
+  /** The label ("Working", "Answering", "Queued · next", "Review"). */
   label: string;
-  /** What the badge means in a sentence, for the tooltip and assistive technology. */
+  /** What the label means in a sentence, for the tooltip and assistive technology. */
   description: string;
   tone: RowAgentStatusTone;
 }
