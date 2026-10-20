@@ -344,6 +344,51 @@
   outline-offset: 0;
 }
 
+/* The approval card: the provider's command or tool in monospace, the rest as secondary text. */
+.agent-approval-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  max-height: min(240px, 35vh);
+  padding: 0 4px;
+  overflow-y: auto;
+  user-select: text;
+}
+
+.agent-approval-code {
+  margin: 0;
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-caption);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.agent-approval-tool {
+  margin: 0;
+  font-weight: var(--font-weight-semibold);
+}
+
+.agent-approval-detail {
+  margin: 0;
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.agent-approval-value {
+  font-family: var(--font-family-mono);
+}
+
+.agent-approval-paths {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+}
+
 .agent-question-footer {
   display: flex;
   flex-wrap: wrap;
