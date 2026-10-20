@@ -1,22 +1,21 @@
 // SPEC-026 D15 (SCN-431) on the real window: a fake-Codex answer ends with the hidden trailer
-// offering "Yes, make this change". The transcript shows the reply as a button under the answer
-// and none of the trailer's text; a click sends the text to the agent as the person's message, a
-// new turn starts, and only the newest answer carries the button. Light, dark and 420 px
+// offering "Yes, make this change". The empty composer shows it as its placeholder, and the
+// transcript shows no reply buttons or trailer text. Tab takes it into the draft without sending;
+// Enter sends it and the next answer offers a new placeholder. Light, dark and 420 px
 // screenshots. Needs fake-codex.exe.
 
 import { StepFailure } from "../window.mjs";
 import { ask, installFakeProvider, invoke } from "./fake-provider.mjs";
 import { addFixtureProject, openFixtureDocument } from "./fixture-project.mjs";
-import { TRANSCRIPT, fixtureSpecification, openDiscussionRow } from "./conversation-steps.mjs";
+import { FIELD, TRANSCRIPT, fixtureSpecification, openDiscussionRow } from "./conversation-steps.mjs";
 
 export const name = "suggested-replies";
 export const description =
-  "an answer's hidden trailer becomes a suggested reply button under the answer (no trailer text shown); a click sends it as the person's message, starts a new turn and leaves the button on the newest answer only; light, dark and 420 px";
+  "an answer's hidden trailer becomes the empty composer's placeholder; Tab accepts it without sending, Enter sends it and the next answer offers a new placeholder; light, dark and 420 px";
 
 const QUESTION = "Should the retry rules change?";
 const REPLY = "Yes, make this change";
 const ANSWER = `The timeout rule is too long for the last attempt. Shall I tighten it?\n\n<!-- peer-spec\nreply: ${REPLY}\n-->`;
-const BUTTON = "button.discussion-suggested-reply";
 
 /** The discussion's messages as the core holds them: author kind and body, in order. */
 async function messages(window, specificationId) {
@@ -35,17 +34,10 @@ export async function run(app) {
   await ask(window, specification.id, QUESTION);
   await openDiscussionRow(window, QUESTION);
 
-  await window.waitUntil("the suggested reply button", async () => window.evaluateInFrame(TRANSCRIPT, `document.querySelectorAll(${JSON.stringify(BUTTON)}).length === 1`).catch(() => false), { timeout: 60_000 });
-  const shown = await window.evaluateInFrame(TRANSCRIPT, `(() => {
-    const button = document.querySelector(${JSON.stringify(BUTTON)});
-    return { text: button.textContent, disabled: button.disabled, cursor: getComputedStyle(button).cursor,
-      transcript: document.body.innerText, inBubble: button.closest(".discussion-bubble") !== null };
-  })()`);
-  if (shown.text !== REPLY || shown.disabled || shown.cursor !== "default" || !shown.inBubble) {
-    throw new StepFailure(`The suggested reply reads ${JSON.stringify(shown)}.`);
-  }
-  if (!shown.transcript.includes("Shall I tighten it?") || /peer-spec|reply:|<!--/.test(shown.transcript)) {
-    throw new StepFailure(`The answer shows the trailer or lost its text: ${JSON.stringify(shown.transcript)}.`);
+  await window.waitUntil("the suggested reply placeholder", () => window.evaluate(`document.querySelector(${JSON.stringify(FIELD)})?.placeholder === ${JSON.stringify(REPLY)}`), { timeout: 60_000 });
+  const shown = await window.evaluateInFrame(TRANSCRIPT, `({ text: document.body.innerText, replies: document.querySelectorAll(".discussion-suggested-replies").length })`);
+  if (shown.replies !== 0 || !shown.text.includes("Shall I tighten it?") || /peer-spec|reply:|<!--/.test(shown.text)) {
+    throw new StepFailure(`The answer shows reply controls or trailer text, or lost its body: ${JSON.stringify(shown)}.`);
   }
   const held = await messages(window, specification.id);
   if (held.length !== 2 || held[1].human || held[1].replies.join("|") !== REPLY || held[1].body.includes("peer-spec")) {
@@ -57,16 +49,26 @@ export async function run(app) {
   await window.screenshot("02-dark");
   await window.setAppearance("Light");
   await window.emulateViewport(420);
-  const narrow = await window.evaluateInFrame(TRANSCRIPT, `(() => {
-    const rect = document.querySelector(${JSON.stringify(BUTTON)}).getBoundingClientRect();
-    return { right: rect.right, width: window.innerWidth, height: rect.height };
+  const narrow = await window.evaluate(`(() => {
+    const field = document.querySelector(${JSON.stringify(FIELD)});
+    const rect = field.getBoundingClientRect();
+    return { right: rect.right, width: window.innerWidth, placeholder: field.placeholder, value: field.value };
   })()`);
-  if (narrow.right > narrow.width) throw new StepFailure(`The button leaves the frame at 420 px: ${JSON.stringify(narrow)}.`);
+  if (narrow.right > narrow.width || narrow.placeholder !== REPLY || narrow.value !== "") {
+    throw new StepFailure(`The empty suggestion field is incorrect at 420 px: ${JSON.stringify(narrow)}.`);
+  }
   await window.screenshot("03-narrow");
   await window.emulateViewport(1200);
 
-  // The click sends the text as the person's message and the agent answers it.
-  await window.evaluateInFrame(TRANSCRIPT, `document.querySelector(${JSON.stringify(BUTTON)}).click()`);
+  // Tab accepts the suggestion without posting; Enter sends the resulting editable draft.
+  await window.click(FIELD);
+  await window.press("Tab");
+  const accepted = await window.evaluate(`document.querySelector(${JSON.stringify(FIELD)}).value`);
+  if (accepted !== REPLY || (await messages(window, specification.id)).length !== 2) {
+    throw new StepFailure(`Tab did not accept the suggestion without sending: ${JSON.stringify(accepted)}.`);
+  }
+  await window.screenshot("04-accepted-draft");
+  await window.press("Enter");
   const after = await window.waitUntil("the reply and the second answer", async () => {
     const now = await messages(window, specification.id);
     return now.length === 4 ? now : null;
@@ -78,10 +80,9 @@ export async function run(app) {
   if (!after[2].human || after[2].body !== REPLY || after[3].human) {
     throw new StepFailure(`The conversation reads ${JSON.stringify(after)}; expected the reply from the person and a new answer.`);
   }
-  await window.waitUntil("the button on the newest answer only", async () => window.evaluateInFrame(TRANSCRIPT, `(() => {
-    const buttons = document.querySelectorAll(${JSON.stringify(BUTTON)});
-    const articles = document.querySelectorAll("article.discussion-message[id^=message-]");
-    return buttons.length === 1 && buttons[0].closest("article") === articles[articles.length - 1];
-  })()`).catch(() => false), { timeout: 30_000 });
-  await window.screenshot("04-after-click");
+  await window.waitUntil("a new suggestion in the empty composer", () => window.evaluate(`(() => {
+    const field = document.querySelector(${JSON.stringify(FIELD)});
+    return field.value === "" && field.placeholder === ${JSON.stringify(REPLY)};
+  })()`), { timeout: 30_000 });
+  await window.screenshot("05-after-send");
 }

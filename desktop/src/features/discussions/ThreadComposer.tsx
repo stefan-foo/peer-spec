@@ -15,11 +15,14 @@ export function ThreadComposer({
   conversationId,
   presentation,
   onPosted,
+  suggestedPrompt,
 }: {
   conversationId: string;
   presentation: ComposerPresentation;
   /** Called once the core recorded a message; the thread reads the discussion again. */
   onPosted: (receipt: SubmitReceipt) => void;
+  /** The newest agent answer's suggested next message; never replaces a saved draft. */
+  suggestedPrompt: string | null;
 }) {
   const drafts = useOwnerDrafts();
   const { canComment } = useDiscussionScope();
@@ -67,5 +70,12 @@ export function ThreadComposer({
       </div>
     );
   }
-  return <Composer draft={reply.draft} presentation={presentation} onPosted={onPosted} />;
+  return (
+    <Composer
+      draft={reply.draft}
+      presentation={presentation}
+      onPosted={onPosted}
+      suggestedPrompt={suggestedPrompt}
+    />
+  );
 }
