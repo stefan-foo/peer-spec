@@ -5,7 +5,10 @@
 //! **Version 3** is the only policy this build runs: reads of everything the user can read
 //! except a per-OS credential catalog (with the user's additions and the store's own files)
 //! (D21, DR-05, DR-06); writes only to the context's workspace (the private specification copy,
-//! SPEC-016 DD-08) and the run's scratch; no network for commands. A session without a workspace
+//! SPEC-016 DD-08) and the run's scratch; no network for commands unless the provider's web
+//! setting is on, which gives its commands the network too ([`for_command_network`]). Escalations
+//! beyond this reach the person as approval requests (`agent::approvals`), or the provider's
+//! reviewer with auto review on. A session without a workspace
 //! (a project discussion, prompt refinement) writes only to scratch. Peer Spec does not filter
 //! the environment: commands get what the provider builds from the user's own configuration;
 //! only `TMPDIR`, `TEMP` and `TMP` point to the run's scratch.
@@ -572,6 +575,24 @@ impl RunContainment {
             .chain(self.integrations.iter().map(|record| record.enforcement))
             .min_by_key(|enforcement| enforcement.strength())
     }
+}
+
+/// The enforcement matrix `properties` of a run whose commands may open network connections when
+/// `network` is set (the provider's web setting is on): its [`ContainmentProperty::NoNetwork`]
+/// rows are left out then, so the record never claims a property the run does not have. The
+/// enforcement probe still checks the property, with network off, because it proves the sandbox
+/// that the other properties rely on.
+pub(in crate::agent) fn for_command_network(
+    properties: Vec<PropertyRecord>,
+    network: bool,
+) -> Vec<PropertyRecord> {
+    if !network {
+        return properties;
+    }
+    properties
+        .into_iter()
+        .filter(|row| row.property != ContainmentProperty::NoNetwork)
+        .collect()
 }
 
 /// Whether the provider's own sandbox is set up for Peer Spec's policy (D14). Peer Spec never

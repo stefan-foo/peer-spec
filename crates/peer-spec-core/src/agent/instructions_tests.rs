@@ -84,7 +84,11 @@ fn a_turn_context_states_whether_the_web_is_on() {
         AgentActionIntent::RequestEdit,
         EditingMeans::ConfinedCommands,
     ));
-    assert!(off.lines().any(|line| line == "Web: off."), "{off}");
+    assert!(
+        off.lines()
+            .any(|line| line == "Web: off — no web tools and no network access."),
+        "{off}"
+    );
     let on = turn_context(&TurnFacts {
         web: Some(true),
         ..facts(
@@ -93,7 +97,8 @@ fn a_turn_context_states_whether_the_web_is_on() {
         )
     });
     assert!(
-        on.contains("Web: on — search and fetch tools only; commands have no network."),
+        on.lines()
+            .any(|line| line == "Web: on — web search and fetch tools and network access."),
         "{on}"
     );
     assert!(!on.contains("Web: off"), "{on}");

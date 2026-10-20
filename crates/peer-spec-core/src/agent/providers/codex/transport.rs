@@ -116,6 +116,7 @@ impl Transport {
                 "threadId",
                 "permissions",
                 "approvalPolicy",
+                "approvalsReviewer",
                 "runtimeWorkspaceRoots",
                 "ephemeral",
             ] {

@@ -8,7 +8,7 @@
 //!
 //! ```text
 //! claude -p --input-format stream-json --output-format stream-json --verbose
-//!   --include-partial-messages --permission-mode dontAsk --restricted --strict-mcp-config
+//!   --include-partial-messages --permission-mode (default | auto) --restricted --strict-mcp-config
 //!   --model <id> --effort <level> --tools <the turn's tools>
 //!   --permission-prompt-tool stdio
 //!   --add-dir <repository root> --add-dir <turn context folder> --add-dir <scratch>
@@ -21,15 +21,21 @@
 //! The final answer is the `result` line's plain Markdown `result` text; no output schema is
 //! passed (SPEC-026 D1). The [`Grant`] decides the tools and the settings; every turn also names
 //! `AskUserQuestion`, and `WebSearch` and `WebFetch` with allow rules while web access is on
-//! ([`turn_tools`], SPEC-026 D5, D6). `--permission-prompt-tool stdio` offers `AskUserQuestion`
-//! under `dontAsk`; the turn admits it through a PreToolUse hook it registers on stdin (`turn`),
-//! and `dontAsk` still refuses every other call no rule allows, without asking (probe 3). Every
-//! grant denies the policy's credential locations with `Read` rules (Claude Code applies them to
-//! its search tools too). Under `dontAsk` a tool call that no rule allows is refused, never asked,
-//! so one `Edit` allow rule per writable folder (the workspace or `new-specification`, and scratch
-//! in every grant, SPEC-026 D3, probe 5) confines Edit and Write to them; a junction inside the
-//! workspace, another case, an 8.3 short name or another separator spelling of a path outside it
-//! is refused (proven).
+//! ([`turn_tools`], SPEC-026 D5, D6). The turn admits `AskUserQuestion` through a PreToolUse hook
+//! it registers on stdin (`turn`, probe 3). The permission mode follows the auto review setting
+//! ([`PermissionMode`]): `default` asks through `--permission-prompt-tool stdio` for every call no
+//! rule allows, and the turn shows that request to the person as an approval
+//! (`agent::approvals`); `auto` lets Claude Code's classifier decide it instead. Every grant
+//! denies the policy's credential locations with `Read` rules (Claude Code applies them to its
+//! search tools too). One `Edit` allow rule per writable folder (the workspace or
+//! `new-specification`, and scratch in every grant, SPEC-026 D3, probe 5) lets Edit and Write
+//! change them without asking. `Edit` and `Write` deny rules for the repository and the turn
+//! context folder keep the canonical specification out of reach in both modes: deny rules win
+//! over an approval and over the classifier, so canonical files change only through reviewed
+//! acceptance. A turn whose writable folder lies inside one of them cannot be protected that way
+//! and is refused ([`Invocation::verify_protected`]). Under the former `dontAsk` contract a
+//! junction inside the workspace, another case, an 8.3 short name or another separator spelling
+//! of a path outside it was refused (proven); the deny rules use the same rule form.
 //! `--restricted` stays in every grant: it removes the command-running tools that `--tools` does
 //! not name, ignores user, project and local settings files (their hooks, MCP servers and `env`
 //! blocks), confines the file tools to the working directories and refuses bypass permissions;
@@ -55,8 +61,40 @@ use std::process::Command;
 
 /// The version of this contract, recorded in each context's boundary.
 pub(in crate::agent) const CONTRACT_VERSION: u32 = 2;
-/// The permission mode every turn passes explicitly: anything not allowed is denied, never asked.
-pub(in crate::agent) const PERMISSION_MODE: &str = "dontAsk";
+/// The permission mode a Claude Code process is started with, passed explicitly and verified in
+/// `system/init` (`stream::verify_init`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::agent) enum PermissionMode {
+    /// `dontAsk`: anything no rule allows is refused without asking. Model discovery, which runs
+    /// no turn.
+    DontAsk,
+    /// `default`: anything no rule allows is asked through the permission prompt tool; the person
+    /// decides it in the discussion. A turn with auto review off.
+    Default,
+    /// `auto`: Claude Code's classifier decides what no rule allows. A turn with auto review on;
+    /// it needs a plan and model that offer auto mode.
+    Auto,
+}
+
+impl PermissionMode {
+    /// The mode of a discussion turn with Claude Code's auto review setting `auto_review`.
+    pub(in crate::agent) fn for_turn(auto_review: bool) -> Self {
+        if auto_review {
+            Self::Auto
+        } else {
+            Self::Default
+        }
+    }
+
+    /// The value of `--permission-mode` and of `system/init`'s `permissionMode`.
+    pub(in crate::agent) fn as_str(self) -> &'static str {
+        match self {
+            Self::DontAsk => "dontAsk",
+            Self::Default => "default",
+            Self::Auto => "auto",
+        }
+    }
+}
 /// The question tool every turn names (SPEC-026 D5).
 pub(in crate::agent) const ASK_USER_QUESTION: &str = "AskUserQuestion";
 /// The web tools a turn names while web access is on (SPEC-026 D6).
@@ -220,8 +258,11 @@ pub(in crate::agent) struct Invocation<'a> {
     pub instructions: &'a str,
     pub policy: &'a ContainmentPolicy,
     pub grant: Grant<'a>,
-    /// Whether the turn gets the web tools (SPEC-026 D6).
+    /// Whether the turn gets the web tools and, where a command sandbox confines Bash, the
+    /// network for its commands (SPEC-026 D6).
     pub web: bool,
+    /// The turn's permission mode: who decides what no rule allows.
+    pub permission_mode: PermissionMode,
 }
 
 impl Invocation<'_> {
@@ -229,7 +270,7 @@ impl Invocation<'_> {
     /// directory, the temporary-file variables and stdio.
     pub(in crate::agent) fn command(&self) -> Command {
         let tools = turn_tools(self.grant, self.web).join(",");
-        let mut command = headless(self.executable);
+        let mut command = headless(self.executable, self.permission_mode);
         command.args([
             "--model",
             self.model,
@@ -282,8 +323,31 @@ impl Invocation<'_> {
         arguments
     }
 
+    /// Refuses a turn whose writable folders lie inside the repository or the turn context
+    /// folder (a data directory inside the repository): their `Edit` and `Write` deny rules would
+    /// also deny the workspace, and without them the canonical specification could change through
+    /// an approval or the classifier.
+    pub(in crate::agent) fn verify_protected(&self) -> Result<(), crate::WorkbenchError> {
+        let protected = [self.repository, self.context];
+        if self
+            .grant
+            .writable()
+            .into_iter()
+            .any(|folder| protected.iter().any(|root| folder.starts_with(root)))
+        {
+            return Err(crate::WorkbenchError::Unavailable(
+                "Peer Spec's data folder is inside the repository, so Claude Code could not be kept from changing the repository. Move the data folder outside the repository. No agent turn was started.".into(),
+            ));
+        }
+        Ok(())
+    }
+
     /// The inline `--settings` of the turn: [`Self::grant_settings`], with `WebSearch` and
-    /// `WebFetch` allowed while web access is on (`dontAsk` refuses them otherwise, probe 4).
+    /// `WebFetch` allowed while web access is on (the person or the classifier would decide them
+    /// otherwise, probe 4). With web access on and Claude Code's command sandbox confining Bash
+    /// (macOS), `WebFetch(domain:*)` also lets sandboxed commands reach every host: the sandbox
+    /// pre-allows the domains of `WebFetch` allow rules, and a bare `*` matches every host (Claude
+    /// Code 2.1.186 or later). Unverified on macOS here.
     fn settings(&self) -> Value {
         let mut settings = self.grant_settings();
         if self.web {
@@ -294,19 +358,32 @@ impl Invocation<'_> {
                 .or_insert_with(|| json!([]));
             if let Value::Array(rules) = allow {
                 rules.extend(WEB_TOOLS.map(Value::from));
+                if let Grant::Commands {
+                    sandbox: Some(CommandSandbox::Seatbelt),
+                    ..
+                } = self.grant
+                {
+                    rules.push(json!("WebFetch(domain:*)"));
+                }
             }
         }
         settings
     }
 
-    /// The grant's part of the turn's settings: the policy's `Read` deny rules; one `Edit` allow
-    /// rule per writable folder (the workspace, if any, and scratch), which confines Edit and
-    /// Write to them (an `Edit` rule covers Write, proven); without a command sandbox, `Bash`
+    /// The grant's part of the turn's settings: the policy's `Read` deny rules and `Edit` and
+    /// `Write` deny rules for the repository and the turn context folder; one `Edit` allow rule
+    /// per writable folder (the workspace, if any, and scratch), so Edit and Write change them
+    /// without asking (an `Edit` rule covers Write, proven); without a command sandbox, `Bash`
     /// allowed outright; with one, Claude Code's sandbox, required, allowing sandboxed commands
     /// only, with the repository and the turn context folder (added only for reading) denied for writes;
     /// [`Grant::for_turn`] never gives commands to a workspace inside them.
     fn grant_settings(&self) -> Value {
-        let mut permissions = json!({"deny": read_rules(self.policy)});
+        let mut deny = read_rules(self.policy);
+        for folder in [self.repository, self.context] {
+            let rule = rule_path(folder);
+            deny.extend([format!("Edit({rule}/**)"), format!("Write({rule}/**)")]);
+        }
+        let mut permissions = json!({ "deny": deny });
         let mut allow: Vec<String> = self
             .grant
             .writable()
@@ -338,15 +415,16 @@ impl Invocation<'_> {
 /// The command of a model discovery: see the module documentation. The caller's process owner adds
 /// the working directory, the temporary-file variables and stdio.
 pub(in crate::agent) fn discovery_command(executable: &Path) -> Command {
-    let mut command = headless(executable);
+    let mut command = headless(executable, PermissionMode::DontAsk);
     command.arg("--tools").arg(READ_TOOLS.join(","));
     opt_out(&mut command);
     command
 }
 
 /// `executable` with the leading arguments every Claude Code process Peer Spec starts shares:
-/// headless stream-json on stdio, the explicit permission mode, `--restricted` and no MCP server.
-fn headless(executable: &Path) -> Command {
+/// headless stream-json on stdio, the explicit permission `mode`, `--restricted` and no MCP
+/// server.
+fn headless(executable: &Path, mode: PermissionMode) -> Command {
     let mut command = Command::new(executable);
     command.args([
         "-p",
@@ -357,7 +435,7 @@ fn headless(executable: &Path) -> Command {
         "--verbose",
         "--include-partial-messages",
         "--permission-mode",
-        PERMISSION_MODE,
+        mode.as_str(),
         "--restricted",
         "--strict-mcp-config",
     ]);
@@ -413,6 +491,16 @@ mod tests {
 
     const SCRATCH: &str = "/data/run/scratch";
     const SCRATCH_RULE: &str = "Edit(//data/run/scratch/**)";
+    /// Every turn's deny rules: the policy's reads, and edits of the repository and the turn
+    /// context folder.
+    const DENY: [&str; 6] = [
+        "Read(//home/a/.ssh)",
+        "Read(//home/a/.ssh/**)",
+        "Edit(//repo/**)",
+        "Write(//repo/**)",
+        "Edit(//data/c/claude-turn/context/**)",
+        "Write(//data/c/claude-turn/context/**)",
+    ];
 
     fn policy() -> ContainmentPolicy {
         ContainmentPolicy {
@@ -438,6 +526,7 @@ mod tests {
             policy: &policy,
             grant,
             web,
+            permission_mode: PermissionMode::Default,
         }
         .command()
         .get_args()
@@ -489,8 +578,9 @@ mod tests {
         );
     }
 
-    /// SPEC-016 DD-08, SPEC-026 D1 and D3: the edit-tools grant adds Edit and Write, allowed only
-    /// inside the workspace and scratch under `dontAsk`, and keeps `--restricted`; the
+    /// SPEC-016 DD-08, SPEC-026 D1 and D3: the edit-tools grant adds Edit and Write, allowed
+    /// without asking inside the workspace and scratch and denied for the repository and the turn
+    /// context folder, and keeps `--restricted`; the
     /// repository and the turn context folder are added for reading only, scratch for writing; no output
     /// schema is passed. Without a workspace the edit tools may write scratch only.
     #[test]
@@ -498,7 +588,7 @@ mod tests {
         let workspace = Path::new("/data/agent-workspaces/c/specification");
         let scratch = Path::new(SCRATCH);
         let edit = argv(Grant::EditTools { workspace, scratch });
-        assert_eq!(after(&edit, "--permission-mode"), "dontAsk");
+        assert_eq!(after(&edit, "--permission-mode"), "default");
         assert!(edit.iter().any(|a| a == "--restricted"));
         assert!(edit.iter().any(|a| a == "--strict-mcp-config"));
         assert_eq!(
@@ -512,7 +602,7 @@ mod tests {
         assert_eq!(
             settings(&edit),
             json!({"permissions": {
-                "deny": ["Read(//home/a/.ssh)", "Read(//home/a/.ssh/**)"],
+                "deny": DENY,
                 "allow": ["Edit(//data/agent-workspaces/c/specification/**)", SCRATCH_RULE]}})
         );
         for forbidden in ["--bare", "--dangerously-skip-permissions", "--json-schema"] {
@@ -526,18 +616,19 @@ mod tests {
         );
         assert_eq!(
             settings(&scratch_only),
-            json!({"permissions": {"deny": ["Read(//home/a/.ssh)", "Read(//home/a/.ssh/**)"],
+            json!({"permissions": {"deny": DENY,
                 "allow": [SCRATCH_RULE]}})
         );
     }
 
     /// SPEC-026 D10: a running process keeps its launch arguments across turns; only the model
-    /// and the session are left out of them, so another effort, grant or web switch differs.
+    /// and the session are left out of them, so another effort, grant, web switch or permission
+    /// mode differs.
     #[test]
     fn launch_arguments_leave_out_only_the_model_and_the_session() {
         let policy = policy();
         let scratch = Path::new(SCRATCH);
-        let arguments = |model: &str, session: &Session, web: bool| {
+        let arguments = |model: &str, session: &Session, web: bool, permission_mode| {
             Invocation {
                 executable: Path::new("claude"),
                 model,
@@ -551,14 +642,20 @@ mod tests {
                 policy: &policy,
                 grant: Grant::ScratchOnly { scratch },
                 web,
+                permission_mode,
             }
             .launch_arguments()
         };
         let new = Session::New("a".into());
         let resumed = Session::Resume("a".into());
-        let launch = arguments("m", &new, false);
-        assert_eq!(launch, arguments("other", &resumed, false));
-        assert_ne!(launch, arguments("m", &new, true));
+        let launch = arguments("m", &new, false, PermissionMode::Default);
+        assert_eq!(
+            launch,
+            arguments("other", &resumed, false, PermissionMode::Default)
+        );
+        assert_ne!(launch, arguments("m", &new, true, PermissionMode::Default));
+        // Turning auto review on or off restarts the process with the other mode.
+        assert_ne!(launch, arguments("m", &new, false, PermissionMode::Auto));
         for left_out in ["--model", "m", "--session-id", "--resume", "a"] {
             assert!(
                 !launch.iter().any(|argument| argument == left_out),
@@ -596,7 +693,7 @@ mod tests {
     }
 
     /// SPEC-026 D5, D6 (probes 3, 4): every turn offers `AskUserQuestion` through
-    /// `--permission-prompt-tool stdio` and keeps `dontAsk`; web access adds `WebSearch` and
+    /// `--permission-prompt-tool stdio` in the turn's mode; web access adds `WebSearch` and
     /// `WebFetch` to the tools with allow rules, and off leaves both out. The question tool gets
     /// no allow rule: the turn's hook admits it.
     #[test]
@@ -605,7 +702,7 @@ mod tests {
         let scratch = Path::new(SCRATCH);
         let on = argv_web(Grant::EditTools { workspace, scratch });
         assert_eq!(after(&on, "--permission-prompt-tool"), "stdio");
-        assert_eq!(after(&on, "--permission-mode"), "dontAsk");
+        assert_eq!(after(&on, "--permission-mode"), "default");
         assert_eq!(
             after(&on, "--tools"),
             "Read,Grep,Glob,Edit,Write,AskUserQuestion,WebSearch,WebFetch"
@@ -654,7 +751,7 @@ mod tests {
             sandbox: None,
         });
         assert!(unconfined.iter().any(|a| a == "--restricted"));
-        assert_eq!(after(&unconfined, "--permission-mode"), "dontAsk");
+        assert_eq!(after(&unconfined, "--permission-mode"), "default");
         assert_eq!(
             after(&unconfined, "--tools"),
             "Read,Grep,Glob,Edit,Write,Bash,AskUserQuestion"
@@ -732,5 +829,110 @@ mod tests {
             Grant::for_turn(None, scratch, true, readable),
             Grant::ScratchOnly { scratch }
         );
+    }
+
+    /// Auto review chooses `auto` instead of `default`; discovery keeps `dontAsk`. With web
+    /// access on, sandboxed commands (macOS) get every host through `WebFetch(domain:*)`;
+    /// unconfined commands and web off add no such rule.
+    #[test]
+    fn auto_review_and_web_access_set_the_mode_and_the_sandbox_network() {
+        let workspace = Path::new("/data/agent-workspaces/c/specification");
+        let scratch = Path::new(SCRATCH);
+        let policy = policy();
+        let session = Session::New("s".into());
+        let invocation = |grant, web, permission_mode| Invocation {
+            executable: Path::new("claude"),
+            model: "m",
+            effort: "low",
+            session: &session,
+            repository: Path::new("/repo"),
+            context: Path::new("/data/c/claude-turn/context"),
+            scratch,
+            new_specification: None,
+            instructions: "i",
+            policy: &policy,
+            grant,
+            web,
+            permission_mode,
+        };
+        let argv = |invocation: Invocation<'_>| -> Vec<String> {
+            invocation
+                .command()
+                .get_args()
+                .map(|argument| argument.to_string_lossy().into_owned())
+                .collect()
+        };
+        assert_eq!(PermissionMode::for_turn(true), PermissionMode::Auto);
+        assert_eq!(PermissionMode::for_turn(false), PermissionMode::Default);
+        let edit = Grant::EditTools { workspace, scratch };
+        let auto = argv(invocation(edit, false, PermissionMode::Auto));
+        assert_eq!(after(&auto, "--permission-mode"), "auto");
+        assert_eq!(settings(&auto)["permissions"]["deny"], json!(DENY));
+        let discovery: Vec<String> = discovery_command(Path::new("claude"))
+            .get_args()
+            .map(|argument| argument.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(after(&discovery, "--permission-mode"), "dontAsk");
+
+        let sandboxed = Grant::Commands {
+            workspace,
+            scratch,
+            sandbox: Some(CommandSandbox::Seatbelt),
+        };
+        let allow = |grant, web| {
+            settings(&argv(invocation(grant, web, PermissionMode::Default)))["permissions"]["allow"]
+                .clone()
+        };
+        assert_eq!(
+            allow(sandboxed, true),
+            json!([
+                "Edit(//data/agent-workspaces/c/specification/**)",
+                SCRATCH_RULE,
+                "WebSearch",
+                "WebFetch",
+                "WebFetch(domain:*)"
+            ])
+        );
+        assert!(!allow(sandboxed, false).to_string().contains("domain"));
+        let unconfined = Grant::Commands {
+            workspace,
+            scratch,
+            sandbox: None,
+        };
+        assert!(!allow(unconfined, true).to_string().contains("domain"));
+    }
+
+    /// The repository and turn context deny rules would also deny a writable folder inside them,
+    /// so such a turn is refused instead of running without them.
+    #[test]
+    fn a_writable_folder_inside_the_repository_is_refused() {
+        let policy = policy();
+        let session = Session::New("s".into());
+        let invocation = |workspace: &'static str| {
+            Invocation {
+                executable: Path::new("claude"),
+                model: "m",
+                effort: "low",
+                session: &session,
+                repository: Path::new("/repo"),
+                context: Path::new("/data/c/claude-turn/context"),
+                scratch: Path::new(SCRATCH),
+                new_specification: None,
+                instructions: "i",
+                policy: &policy,
+                grant: Grant::EditTools {
+                    workspace: Path::new(workspace),
+                    scratch: Path::new(SCRATCH),
+                },
+                web: false,
+                permission_mode: PermissionMode::Default,
+            }
+            .verify_protected()
+        };
+        invocation("/data/agent-workspaces/c/specification").unwrap();
+        assert!(matches!(
+            invocation("/repo/.build/data/agent-workspaces/c/specification"),
+            Err(crate::WorkbenchError::Unavailable(message)) if message.contains("inside the repository")
+        ));
     }
 }

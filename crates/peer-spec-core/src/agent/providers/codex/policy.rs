@@ -99,8 +99,10 @@ fn run_probe(
 ) -> Result<(), WorkbenchError> {
     let probe_policy = fixture.policy(policy);
     let plan = fixture.plan(platform::HOST_OS);
+    // The probe checks the network-off profile: it proves the sandbox every property relies
+    // on, whatever a turn's web setting is (`policy::for_command_network`).
     let overrides = run_overrides(
-        base_overrides(),
+        base_overrides(Approvals::Never),
         &fixture.capture(),
         &fixture.repository(),
         Some(&fixture.workspace()),
@@ -108,6 +110,7 @@ fn run_probe(
         &fixture.scratch(),
         configuration,
         &probe_policy,
+        false,
     )?;
     let mut transport = Transport::spawn(
         executable,
@@ -191,7 +194,9 @@ fn verify_disabled_integrations(
     Ok(())
 }
 
-/// Codex's enforcement matrix for `policy` on `os` once the probe passed (T0.9, design §5.2):
+/// Codex's enforcement matrix for `policy` on `os` once the probe passed (T0.9, design §5.2); a
+/// turn whose commands have the network records it without the no-network rows
+/// (`policy::for_command_network`):
 ///
 /// - shell commands, probed: Seatbelt (macOS) or the elevated sandbox (Windows) enforces denied
 ///   reads, writes only to the workspace and scratch, and no network, except that on Windows
@@ -243,18 +248,84 @@ const ELEVATED_SANDBOX_GUIDANCE: &str = "Codex's Windows sandbox is not set up i
 /// The overrides of a provider spawn that runs no agent command (discovery, `skills/list`,
 /// schema generation): the base overrides and the integration `switches` (DR-07).
 pub(in crate::agent) fn spawn_overrides(switches: &SessionSwitches) -> Vec<(String, String)> {
-    let mut overrides = base_overrides();
+    let mut overrides = base_overrides(Approvals::Never);
     overrides.extend(integration_overrides(switches));
     overrides
 }
 
-pub(in crate::agent) fn base_overrides() -> Vec<(String, String)> {
-    vec![
+/// Who answers the approval requests of a Codex thread: escalations of its sandbox (a command
+/// outside it, blocked network access, writes outside the writable folders, more permissions).
+/// The `-c` overrides ([`base_overrides`]), the thread parameters ([`Approvals::thread_params`])
+/// and the verification of the started thread ([`verify_thread`]) all follow one value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::agent) enum Approvals {
+    /// `approval_policy = "never"`: nothing escalates and a blocked action fails. Processes that
+    /// run no discussion turn (discovery, the probe) and prompt refinement, which has no one to
+    /// ask.
+    Never,
+    /// `on-request` with the `user` reviewer: each escalation reaches Peer Spec, where the person
+    /// decides it in the discussion (`agent::approvals`).
+    Person,
+    /// `on-request` with the `auto_review` reviewer: Codex's reviewer subagent decides each
+    /// escalation (the provider's auto review setting).
+    AutoReview,
+}
+
+impl Approvals {
+    /// The approvals of a discussion turn with Codex's auto review setting `auto_review`.
+    pub(in crate::agent) fn for_turn(auto_review: bool) -> Self {
+        if auto_review {
+            Self::AutoReview
+        } else {
+            Self::Person
+        }
+    }
+
+    /// The `approvalPolicy` (and `approval_policy`) value.
+    fn policy(self) -> &'static str {
+        match self {
+            Self::Never => "never",
+            Self::Person | Self::AutoReview => "on-request",
+        }
+    }
+
+    /// The `approvalsReviewer` (and `approvals_reviewer`) value; `None` for [`Self::Never`],
+    /// which sets none, as before reviewers existed.
+    fn reviewer(self) -> Option<&'static str> {
+        match self {
+            Self::Never => None,
+            Self::Person => Some("user"),
+            Self::AutoReview => Some("auto_review"),
+        }
+    }
+
+    /// Adds the approval policy and reviewer to the parameters of a `thread/start` or
+    /// `thread/resume`.
+    pub(in crate::agent) fn thread_params(self, params: &mut Value) {
+        params["approvalPolicy"] = json!(self.policy());
+        if let Some(reviewer) = self.reviewer() {
+            params["approvalsReviewer"] = json!(reviewer);
+        }
+    }
+}
+
+/// The overrides every provider process starts with, with `approvals`' policy and reviewer.
+pub(in crate::agent) fn base_overrides(approvals: Approvals) -> Vec<(String, String)> {
+    let mut overrides = vec![
         ("notify".into(), "[]".into()),
-        ("approval_policy".into(), "\"never\"".into()),
+        (
+            "approval_policy".into(),
+            format!("\"{}\"", approvals.policy()),
+        ),
+    ];
+    if let Some(reviewer) = approvals.reviewer() {
+        overrides.push(("approvals_reviewer".into(), format!("\"{reviewer}\"")));
+    }
+    overrides.extend([
         ("allow_login_shell".into(), "false".into()),
         ("check_for_update_on_startup".into(), "false".into()),
-    ]
+    ]);
+    overrides
 }
 /// Lists the advertised models with the same `switches` as a turn (F-03): user-disabled MCP
 /// servers, plugins and skills stay disabled during discovery too, whether or not a default model
@@ -359,8 +430,9 @@ fn list_models(transport: &mut Transport) -> Result<Vec<AgentModel>, WorkbenchEr
 /// The `-c` overrides of a turn's provider process under `policy` (SPEC-016 DD-08): the
 /// `peer-ask` permission profile (reads, a `deny` entry per denied location, writes only to the
 /// context's `workspace`, a project discussion's `new_specification` folder (SPEC-026 D2) and the
-/// run's scratch, no network), the reasoning effort and the integration switches of
-/// `configuration`. A session without either folder (prompt refinement) writes only to scratch. The environment of agent commands is whatever Codex
+/// run's scratch, and network for commands exactly when `network` is set: the provider's web
+/// setting), the reasoning effort and the integration switches of `configuration`. A process
+/// serves one turn, so a changed web setting applies from the next turn. A session without either folder (prompt refinement) writes only to scratch. The environment of agent commands is whatever Codex
 /// builds from the user's own configuration; Peer Spec adds no environment policy.
 pub(in crate::agent) fn run_overrides(
     mut overrides: Vec<(String, String)>,
@@ -371,6 +443,7 @@ pub(in crate::agent) fn run_overrides(
     scratch: &Path,
     configuration: &AgentConfiguration,
     policy: &ContainmentPolicy,
+    network: bool,
 ) -> Result<Vec<(String, String)>, WorkbenchError> {
     if [Some(capture), workspace, new_specification, Some(scratch)]
         .into_iter()
@@ -415,7 +488,7 @@ pub(in crate::agent) fn run_overrides(
         .join(",");
     overrides.push((
         "permissions".into(),
-        format!("{{peer-ask={{filesystem={{{filesystem}}},network={{enabled=false}}}}}}"),
+        format!("{{peer-ask={{filesystem={{{filesystem}}},network={{enabled={network}}}}}}}"),
     ));
     overrides.push(("default_permissions".into(), "\"peer-ask\"".into()));
     overrides.push((
@@ -739,15 +812,21 @@ fn integration_record(settings: &Value) -> Vec<IntegrationRecord> {
         IntegrationRecord::new(Integration::ImageGeneration, feature("image_generation")),
     ]
 }
+/// Verifies a started or resumed thread: the selected model and effort, the `peer-ask` profile,
+/// the working directory, and the approval policy and reviewer of `approvals`.
 pub(in crate::agent) fn verify_thread(
     value: &Value,
     configuration: &AgentConfiguration,
     cwd: &Path,
+    approvals: Approvals,
 ) -> Result<(), WorkbenchError> {
     if value["model"] != configuration.model.model_id
         || value["reasoningEffort"] != configuration.reasoning_effort
         || value["activePermissionProfile"]["id"] != "peer-ask"
-        || value["approvalPolicy"] != "never"
+        || value["approvalPolicy"] != approvals.policy()
+        || approvals
+            .reviewer()
+            .is_some_and(|reviewer| value["approvalsReviewer"] != reviewer)
         || value["cwd"] != json!(cwd)
     {
         return Err(unavailable(
@@ -810,6 +889,7 @@ mod tests {
                 &base.join("scratch"),
                 &configuration(Path::new("/fixture"), true),
                 &catalog(vec![base.join("denied")]),
+                false,
             )
             .unwrap()
         };
@@ -852,10 +932,100 @@ mod tests {
                 &base.join("scratch"),
                 &configuration(Path::new("/fixture"), true),
                 &catalog(Vec::new()),
+                false,
             )
             .is_err(),
             "a workspace in a global temporary directory is refused"
         );
+    }
+
+    /// The `peer-ask` profile gives commands the network exactly when the web setting is on.
+    #[test]
+    fn command_network_follows_the_web_setting() {
+        let base = std::env::temp_dir().join(format!("peer-network-{}", uuid::Uuid::new_v4()));
+        let permissions = |network: bool| {
+            run_overrides(
+                Vec::new(),
+                &base.join("capture"),
+                &base.join("repository"),
+                Some(&base.join("workspace")),
+                None,
+                &base.join("scratch"),
+                &configuration(Path::new("/fixture"), true),
+                &catalog(Vec::new()),
+                network,
+            )
+            .unwrap()
+            .remove(0)
+        };
+        assert_eq!(permissions(true).0, "permissions");
+        assert!(permissions(true).1.ends_with(",network={enabled=true}}}"));
+        assert!(permissions(false).1.ends_with(",network={enabled=false}}}"));
+    }
+
+    /// A discussion turn lets escalations reach the person (`on-request`, reviewer `user`) or,
+    /// with auto review on, Codex's reviewer; processes without a discussion keep `never`. The
+    /// overrides, the thread parameters and the verification of the started thread agree.
+    #[test]
+    fn approvals_set_the_policy_and_reviewer_consistently() {
+        let value = |overrides: Vec<(String, String)>, key: &str| {
+            overrides
+                .into_iter()
+                .find(|(name, _)| name == key)
+                .map(|(_, value)| value)
+        };
+        assert_eq!(
+            value(base_overrides(Approvals::Never), "approval_policy").as_deref(),
+            Some(r#""never""#)
+        );
+        assert_eq!(
+            value(base_overrides(Approvals::Never), "approvals_reviewer"),
+            None
+        );
+        for (approvals, reviewer) in [
+            (Approvals::for_turn(false), "user"),
+            (Approvals::for_turn(true), "auto_review"),
+        ] {
+            assert_eq!(
+                value(base_overrides(approvals), "approval_policy").as_deref(),
+                Some(r#""on-request""#)
+            );
+            assert_eq!(
+                value(base_overrides(approvals), "approvals_reviewer"),
+                Some(format!("\"{reviewer}\""))
+            );
+            let mut params = json!({});
+            approvals.thread_params(&mut params);
+            assert_eq!(
+                params,
+                json!({"approvalPolicy": "on-request", "approvalsReviewer": reviewer})
+            );
+        }
+        let mut never = json!({});
+        Approvals::Never.thread_params(&mut never);
+        assert_eq!(never, json!({"approvalPolicy": "never"}));
+
+        let configuration = configuration(Path::new("/fixture"), true);
+        let cwd = Path::new("/workspace");
+        let thread = |policy: &str, reviewer: &str| {
+            json!({"model": "fixture", "reasoningEffort": "high", "cwd": cwd,
+                "activePermissionProfile": {"id": "peer-ask"}, "approvalPolicy": policy,
+                "approvalsReviewer": reviewer, "thread": {"environments": [{}]},
+                "instructionSources": []})
+        };
+        let verify =
+            |value: &Value, approvals| verify_thread(value, &configuration, cwd, approvals);
+        verify(&thread("on-request", "user"), Approvals::Person).unwrap();
+        verify(&thread("on-request", "auto_review"), Approvals::AutoReview).unwrap();
+        verify(&thread("never", "user"), Approvals::Never).unwrap();
+        for (value, approvals) in [
+            (thread("on-request", "user"), Approvals::AutoReview),
+            (thread("on-request", "auto_review"), Approvals::Person),
+            (thread("never", "user"), Approvals::Person),
+            (thread("on-request", "user"), Approvals::Never),
+        ] {
+            assert!(verify(&value, approvals).is_err(), "{value} {approvals:?}");
+        }
     }
 
     #[test]
@@ -871,6 +1041,7 @@ mod tests {
             &base.join("scratch"),
             &configuration(Path::new("/fixture"), true),
             &catalog(vec![denied.clone()]),
+            false,
         )
         .unwrap();
         let value = |key: &str| {
@@ -902,6 +1073,7 @@ mod tests {
                 &base.join("scratch"),
                 &configuration(Path::new("/fixture"), true),
                 &catalog(vec![base.join("workspace")]),
+                false,
             ),
             Err(WorkbenchError::InvalidInput(_))
         ));
@@ -1246,7 +1418,7 @@ mod tests {
     /// either setting.
     #[test]
     fn base_overrides_preserve_codex_capability_configuration() {
-        let overrides = base_overrides();
+        let overrides = base_overrides(Approvals::Never);
         assert!(!overrides.iter().any(|(key, _)| {
             key == "web_search"
                 || key == "skills.config"
@@ -1318,6 +1490,7 @@ mod tests {
             &base.join("scratch"),
             &configuration,
             &catalog(Vec::new()),
+            false,
         )
         .unwrap();
         std::fs::remove_dir_all(base).unwrap();
@@ -1496,7 +1669,7 @@ mod tests {
         )
         .unwrap();
         let overrides = run_overrides(
-            base_overrides(),
+            base_overrides(Approvals::Never),
             &base.join("capture"),
             &repository,
             Some(&workspace),
@@ -1504,6 +1677,7 @@ mod tests {
             &base.join("scratch"),
             &configuration,
             &policy,
+            false,
         )
         .unwrap();
         let mut transport = Transport::spawn(
@@ -1534,7 +1708,7 @@ mod tests {
                 }),
             )
             .unwrap();
-        verify_thread(&thread, &configuration, &workspace).unwrap();
+        verify_thread(&thread, &configuration, &workspace, Approvals::Never).unwrap();
         assert_eq!(thread["runtimeWorkspaceRoots"], json!(roots));
         let sources = thread["instructionSources"].as_array().unwrap();
         eprintln!("instructionSources: {sources:?}");

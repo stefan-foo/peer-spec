@@ -16,10 +16,10 @@ impl Provider {
         let requests = root.join(format!("requests-{mode}"));
         let thread = |method: &str, id: Value| {
             let mut result = json!({"model": "${/params/model}", "reasoningEffort": "high",
-                "modelProvider": "fixture", "approvalPolicy": "never",
+                "modelProvider": "fixture", "approvalPolicy": "${/params/approvalPolicy}",
                 "activePermissionProfile": {"id": "peer-ask", "extends": null},
                 "cwd": "${/params/cwd}", "runtimeWorkspaceRoots": "${/params/runtimeWorkspaceRoots}",
-                "instructionSources": [], "approvalsReviewer": "user",
+                "instructionSources": [], "approvalsReviewer": "${/params/approvalsReviewer}",
                 "thread": {"id": id, "ephemeral": false, "cwd": "${/params/cwd}",
                     "environments": [{"environmentId": "local", "cwd": "${/params/cwd}",
                         "runtimeWorkspaceRoots": "${/params/runtimeWorkspaceRoots}"}]}});
@@ -155,14 +155,15 @@ fn establish(
     capture: &Capture,
     provider: &Provider,
 ) -> Result<Value, WorkbenchError> {
-    establish_with_web(app, run, capture, provider, true)
+    establish_with(app, run, capture, provider, true, policy::Approvals::Person)
 }
-fn establish_with_web(
+fn establish_with(
     app: &Workbench,
     run: &AgentRun,
     capture: &Capture,
     provider: &Provider,
     web: bool,
+    approvals: policy::Approvals,
 ) -> Result<Value, WorkbenchError> {
     let policy = &context_policy(app, run);
     let mut transport = provider.spawn(capture);
@@ -177,6 +178,7 @@ fn establish_with_web(
         &settings.boundary,
         policy,
         web,
+        approvals,
         &mut transport,
     );
     provider.assert_thread_requests();
@@ -229,7 +231,8 @@ fn persistent_thread_resumes_after_reopen_with_only_new_content_and_immutable_au
 }
 
 /// SPEC-026 D6 (probe 4): every thread opening sets web search explicitly, and web off also
-/// turns apps off; switching it between turns resumes the same context.
+/// turns apps off; switching it between turns resumes the same context. So does switching auto
+/// review: the approval reviewer is set per thread and verified, but not part of the boundary.
 #[test]
 fn web_access_is_set_per_thread_and_switching_it_keeps_the_context() {
     let fixture = ProposalFixture::new();
@@ -238,14 +241,30 @@ fn web_access_is_set_per_thread_and_switching_it_keeps_the_context() {
     bind_context(&app, &run);
     let capture = captured(&app, &run);
     let provider = Provider::new(&fixture.root, "ok");
-    let first = establish_with_web(&app, &run, &capture, &provider, true).unwrap();
+    let first = establish_with(
+        &app,
+        &run,
+        &capture,
+        &provider,
+        true,
+        policy::Approvals::Person,
+    )
+    .unwrap();
     continuity::pending(&app.writer().unwrap().store.connection, &run).unwrap();
     continuity::acknowledged(&app.writer().unwrap().store.connection, &run, &capture).unwrap();
     let off = next(&app, &run);
     let off_capture = captured(&app, &off);
-    let resumed = establish_with_web(&app, &off, &off_capture, &provider, false).unwrap();
+    let resumed = establish_with(
+        &app,
+        &off,
+        &off_capture,
+        &provider,
+        false,
+        policy::Approvals::AutoReview,
+    )
+    .unwrap();
     assert_eq!(first["thread"]["id"], resumed["thread"]["id"]);
-    let configs: Vec<(String, Value)> = std::fs::read_to_string(&provider.requests)
+    let configs: Vec<(String, Value, Value, Value)> = std::fs::read_to_string(&provider.requests)
         .unwrap()
         .lines()
         .map(|line| serde_json::from_str::<Value>(line).unwrap())
@@ -259,16 +278,25 @@ fn web_access_is_set_per_thread_and_switching_it_keeps_the_context() {
             (
                 frame["method"].as_str().unwrap().to_owned(),
                 frame["params"]["config"].clone(),
+                frame["params"]["approvalPolicy"].clone(),
+                frame["params"]["approvalsReviewer"].clone(),
             )
         })
         .collect();
     assert_eq!(
         configs,
         [
-            ("thread/start".to_owned(), json!({"web_search": "live"})),
+            (
+                "thread/start".to_owned(),
+                json!({"web_search": "live"}),
+                json!("on-request"),
+                json!("user")
+            ),
             (
                 "thread/resume".to_owned(),
-                json!({"web_search": "disabled", "features": {"apps": false}})
+                json!({"web_search": "disabled", "features": {"apps": false}}),
+                json!("on-request"),
+                json!("auto_review")
             ),
         ]
     );
@@ -490,8 +518,14 @@ fn model_and_instruction_updates_preserve_context_but_repository_changes_do_not(
     let instructions = fixture.root.join("AGENTS.md");
     std::fs::write(&instructions, "Original instruction").unwrap();
     response["instructionSources"] = json!([instructions]);
-    let boundary =
-        Boundary::from_response(requested.clone(), &response, &configuration(), &capture).unwrap();
+    let boundary = Boundary::from_response(
+        requested.clone(),
+        &response,
+        &configuration(),
+        &capture,
+        policy::Approvals::Person,
+    )
+    .unwrap();
     boundary.verify_requested(&requested).unwrap();
     let mut restricted_request = requested.clone();
     for entry in restricted_request["overrides"].as_array_mut().unwrap() {
@@ -509,6 +543,7 @@ fn model_and_instruction_updates_preserve_context_but_repository_changes_do_not(
         &response,
         &configuration(),
         &capture,
+        policy::Approvals::Person,
     )
     .unwrap();
     assert!(restricted_boundary.verify_requested(&requested).is_err());
@@ -518,17 +553,55 @@ fn model_and_instruction_updates_preserve_context_but_repository_changes_do_not(
     different["configuration"]["reasoning_effort"] = json!("low");
     different["configuration"]["executable_path"] = json!("/updated/codex");
     assert!(boundary.verify_requested(&different).is_ok());
+    // The per-turn settings are not part of the boundary: auto review changes the approval
+    // overrides, and the web setting the profile's network, which the boundary records as off.
+    let mut reviewed = requested.clone();
+    for (key, value) in [
+        ("approval_policy", "\"on-request\""),
+        ("approvals_reviewer", "\"auto_review\""),
+    ] {
+        reviewed["overrides"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!([key, value]));
+    }
+    assert!(boundary.verify_requested(&reviewed).is_ok());
+    let with_network = boundary::requested(
+        &configuration(),
+        &capture,
+        &[(
+            "permissions".into(),
+            "{peer-ask={network={enabled=true}}}".into(),
+        )],
+        &policy,
+    )
+    .unwrap();
+    assert_eq!(with_network, requested);
     let mut different = requested.clone();
     different["repository"]["identity"] = json!("replaced");
     assert!(boundary.verify_requested(&different).is_err());
     std::fs::write(&instructions, "Changed instruction").unwrap();
     assert!(boundary.verify_requested(&requested).is_ok());
     std::fs::remove_file(&instructions).unwrap();
-    Boundary::from_response(requested.clone(), &response, &configuration(), &capture).unwrap();
+    Boundary::from_response(
+        requested.clone(),
+        &response,
+        &configuration(),
+        &capture,
+        policy::Approvals::Person,
+    )
+    .unwrap();
     // An instruction file whose read would block is not opened. Only Unix can create one.
     if crate::platform::fixtures::create_fifo(&instructions) {
         let started = Instant::now();
-        Boundary::from_response(requested, &response, &configuration(), &capture).unwrap();
+        Boundary::from_response(
+            requested,
+            &response,
+            &configuration(),
+            &capture,
+            policy::Approvals::Person,
+        )
+        .unwrap();
         assert!(started.elapsed() < Duration::from_secs(1));
     }
     // A working directory in the context's workspace is another boundary (SPEC-016 REQ-105.1).
@@ -572,6 +645,7 @@ fn stopped_during_thread_setup(
         &settings.boundary,
         &context_policy(app, run),
         true,
+        policy::Approvals::Person,
         &mut transport,
     )
     .unwrap_err();
@@ -683,7 +757,14 @@ fn only_a_security_change_refuses_the_context() {
     let response = establish(&app, &run, &capture, &Provider::new(&fixture.root, "ok")).unwrap();
     let mut earlier = requested.clone();
     earlier["repository"] = json!("elsewhere");
-    let recorded = Boundary::from_response(earlier, &response, &configuration(), &capture).unwrap();
+    let recorded = Boundary::from_response(
+        earlier,
+        &response,
+        &configuration(),
+        &capture,
+        policy::Approvals::Person,
+    )
+    .unwrap();
     let error = recorded.verify_requested(&requested).unwrap_err();
     assert!(
         matches!(&error, WorkbenchError::ContextRefused(message)
