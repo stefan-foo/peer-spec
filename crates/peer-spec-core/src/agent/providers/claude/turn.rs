@@ -43,17 +43,23 @@
 //!    request in the shared question form; the turn stays open (`WaitingForAnswers`) until the
 //!    admitted answer returns as the hook's `allow` with the answers keyed by question text. The
 //!    answer is delivered when Claude Code reports that tool's result. Stop while a question is
-//!    open denies it, then interrupts. Every other control request Claude Code sends is denied.
+//!    open denies it, then interrupts.
+//! 8. Approvals: with auto review off the turn runs in `default` mode, so a tool call no rule
+//!    allows reaches the turn as a `can_use_tool` control request; it becomes the run's approval
+//!    request (`agent::approvals`) and returns as `allow` with the tool input unchanged, or `deny`.
+//!    With auto review on the turn runs in `auto` mode and Claude Code's classifier decides; a
+//!    request that still arrives is shown the same way. Stop denies an open approval. Every other
+//!    control request Claude Code sends is denied.
 //!
 //! The terminal output, the `result` line's Markdown (SPEC-026 D1), goes through the neutral
 //! [`FinalOutput`] path.
 use super::executable;
 use super::invocation::{
-    ASK_USER_QUESTION, CONTRACT_VERSION, Grant, Invocation, Session, turn_tools,
+    ASK_USER_QUESTION, CONTRACT_VERSION, Grant, Invocation, PermissionMode, Session, turn_tools,
 };
 use super::live::{LaunchIdentity, LiveProcess};
 use super::model_cache::Freshness;
-use super::stream::{Expected, Line, MessageProgress, Stream};
+use super::stream::{Expected, Line, MessageProgress, Stream, ToolKind, tool_kind};
 use super::turn_folder;
 use crate::agent::policy::{
     ContainmentPolicy, ContainmentProperty, Enforcement, Integration, IntegrationRecord,
@@ -62,9 +68,9 @@ use crate::agent::policy::{
 use crate::agent::providers::process::ProviderProcess;
 use crate::agent::runner::{Command, persist};
 use crate::agent::{
-    AgentAnswer, AgentAnswerDelivery, AgentConfiguration, AgentQuestion, AgentQuestionOption,
-    AgentQuestionRequest, AgentRun, AgentRunStatus, AgentSteeringStatus, Capability, ModelRef,
-    ProviderKind,
+    AgentAnswer, AgentAnswerDelivery, AgentApprovalKind, AgentApprovalRequest, AgentConfiguration,
+    AgentQuestion, AgentQuestionOption, AgentQuestionRequest, AgentRun, AgentRunStatus,
+    AgentSteeringStatus, Capability, ModelRef, ProviderKind, approvals,
     capture::{Capture, TurnPaths},
     choice, continuity, instructions,
     output::FinalOutput,
@@ -133,6 +139,7 @@ pub(in crate::agent) fn turn(
     let configuration = &choice::with_offered_effort(configuration.clone(), &models.models())?;
     let reported_models = models.reported_ids(&configuration.model.model_id);
     let web = settings.claude_web;
+    let permission_mode = PermissionMode::for_turn(settings.claude_auto_review);
     let policy = {
         let reads = state
             .reads()
@@ -194,7 +201,9 @@ pub(in crate::agent) fn turn(
         policy: &policy,
         grant,
         web,
+        permission_mode,
     };
+    invocation.verify_protected()?;
     let launch = LaunchIdentity {
         program: state.claude_processes().program(&executable)?,
         working_directory: capture.working_directory().to_owned(),
@@ -282,6 +291,7 @@ pub(in crate::agent) fn turn(
         grant,
         tools: turn_tools(grant, web),
         web,
+        permission_mode,
         reported_models: &reported_models,
         last_persisted: Instant::now(),
         dirty: false,
@@ -434,17 +444,42 @@ fn hook_registration() -> Value {
             "hookCallbackIds": [ASK_HOOK], "timeout": ASK_HOOK_TIMEOUT_SECONDS}]}}})
 }
 
-/// A question Claude Code asked through the hook and the person has not answered yet.
+/// A request of Claude Code the person has not answered yet: a question asked through the hook,
+/// or a tool call to approve.
 #[derive(Debug)]
 struct OpenQuestion {
-    /// The hook callback's control request id, also the question record's request id.
+    /// The control request id, also the question record's request id.
     request_id: String,
     tool_use_id: String,
-    /// The tool input as Claude Code sent it; the answer returns it with `answers` added.
+    /// The tool input as Claude Code sent it; the answer returns it (with `answers` added for a
+    /// question).
     input: Value,
-    /// The question texts in order; the answers are keyed by them.
-    texts: Vec<String>,
+    kind: OpenKind,
 }
+
+/// What an [`OpenQuestion`] asks.
+#[derive(Debug)]
+enum OpenKind {
+    /// The question tool's hook callback; the question texts in order, which key the answers.
+    Question { texts: Vec<String> },
+    /// A `can_use_tool` permission request (`agent::approvals`).
+    Approval,
+}
+
+impl OpenKind {
+    /// The subtype of the control request it came as, which decides the form of its denial.
+    fn subtype(&self) -> &'static str {
+        match self {
+            Self::Question { .. } => HOOK_CALLBACK,
+            Self::Approval => CAN_USE_TOOL,
+        }
+    }
+}
+
+/// The control request subtype of the question hook's callback.
+const HOOK_CALLBACK: &str = "hook_callback";
+/// The control request subtype of a permission request.
+const CAN_USE_TOOL: &str = "can_use_tool";
 
 /// The question record's id of the question at `index`.
 fn question_id(index: usize) -> String {
@@ -502,17 +537,23 @@ fn question_request(
             questions,
             is_blocking: true,
             is_async_message: false,
+            approval: None,
         },
         texts,
     ))
 }
 
-/// The hook's answer to `open` with the admitted `answers`: `allow`, with the tool input as sent
-/// plus `answers` keyed by question text (several chosen labels joined with ", ", a written
-/// answer as given; probe 3).
-fn answer_response(open: &OpenQuestion, answers: &[AgentAnswer]) -> Value {
+/// The hook's answer to the question request `request_id` with the admitted `answers`: `allow`,
+/// with the tool `input` as sent plus `answers` keyed by question text (several chosen labels
+/// joined with ", ", a written answer as given; probe 3).
+fn answer_response(
+    request_id: &str,
+    mut input: Value,
+    texts: &[String],
+    answers: &[AgentAnswer],
+) -> Value {
     let mut answered = serde_json::Map::new();
-    for (index, text) in open.texts.iter().enumerate() {
+    for (index, text) in texts.iter().enumerate() {
         if let Some(answer) = answers
             .iter()
             .find(|answer| answer.question_id == question_id(index))
@@ -520,21 +561,78 @@ fn answer_response(open: &OpenQuestion, answers: &[AgentAnswer]) -> Value {
             answered.insert(text.clone(), json!(answer.answers.join(", ")));
         }
     }
-    let mut input = open.input.clone();
     input["answers"] = Value::Object(answered);
     json!({"type": "control_response", "response": {"subtype": "success",
-        "request_id": open.request_id, "response": {"hookSpecificOutput": {
+        "request_id": request_id, "response": {"hookSpecificOutput": {
             "hookEventName": "PreToolUse", "permissionDecision": "allow",
             "permissionDecisionReason": "Peer Spec answered", "updatedInput": input}}}})
 }
 
-/// The denial of the control request `request_id` (`request` as sent) with `reason`: a hook
-/// callback's `deny`, a permission request's `deny`, else an error response.
-fn denial(request_id: &str, request: &Value, reason: &str) -> Value {
-    let response = match request["subtype"].as_str() {
-        Some("hook_callback") => json!({"hookSpecificOutput": {"hookEventName": "PreToolUse",
+/// The answer to the permission request `request_id` for `decision`: `allow` with the tool input
+/// unchanged, or `deny`.
+fn approval_response(
+    request_id: &str,
+    input: Value,
+    decision: approvals::ApprovalDecision,
+) -> Value {
+    match decision {
+        approvals::ApprovalDecision::Allow => json!({"type": "control_response", "response": {
+            "subtype": "success", "request_id": request_id,
+            "response": {"behavior": "allow", "updatedInput": input}}}),
+        approvals::ApprovalDecision::Deny => {
+            denial(request_id, Some(CAN_USE_TOOL), "The person denied this.")
+        }
+    }
+}
+
+/// The approval request of a `can_use_tool` permission request: what the tool would do, from its
+/// name and input, with the path Claude Code names as blocked and its stated reason.
+fn approval_request(request: &Value) -> AgentApprovalRequest {
+    let tool = request["tool_name"].as_str().unwrap_or_default();
+    let input = &request["input"];
+    let text = |value: &Value| value.as_str().map(str::to_owned);
+    let mut paths: Vec<String> = [
+        &input["file_path"],
+        &input["notebook_path"],
+        &request["blocked_path"],
+    ]
+    .into_iter()
+    .filter_map(text)
+    .collect();
+    paths.dedup();
+    let (kind, command, host) = match tool_kind(tool) {
+        ToolKind::Command => (AgentApprovalKind::Command, text(&input["command"]), None),
+        ToolKind::FileEdit => (AgentApprovalKind::FileChange, None, None),
+        ToolKind::WebFetch => (
+            AgentApprovalKind::NetworkAccess,
+            None,
+            input["url"]
+                .as_str()
+                .and_then(|url| url.split("://").nth(1))
+                .and_then(|rest| rest.split(['/', '?', '#']).next())
+                .map(str::to_owned),
+        ),
+        _ => (AgentApprovalKind::ProviderTool, None, None),
+    };
+    AgentApprovalRequest {
+        kind,
+        command,
+        tool: Some(tool.to_owned()).filter(|tool| !tool.is_empty()),
+        input: (!input.is_null()).then(|| input.to_string()),
+        cwd: None,
+        paths,
+        network_host: host,
+        reason: text(&request["decision_reason"]).or_else(|| text(&request["description"])),
+    }
+}
+
+/// The denial of the control request `request_id` of `subtype` with `reason`: a hook callback's
+/// `deny`, a permission request's `deny`, else an error response.
+fn denial(request_id: &str, subtype: Option<&str>, reason: &str) -> Value {
+    let response = match subtype {
+        Some(HOOK_CALLBACK) => json!({"hookSpecificOutput": {"hookEventName": "PreToolUse",
             "permissionDecision": "deny", "permissionDecisionReason": reason}}),
-        Some("can_use_tool") => json!({"behavior": "deny", "message": reason}),
+        Some(CAN_USE_TOOL) => json!({"behavior": "deny", "message": reason}),
         _ => {
             return json!({"type": "control_response", "response": {"subtype": "error",
                 "request_id": request_id, "error": reason}});
@@ -561,8 +659,10 @@ struct Live<'a> {
     grant: Grant<'a>,
     /// The tools the turn named, which `system/init` must report (`invocation::turn_tools`).
     tools: Vec<&'static str>,
-    /// Whether the turn named the web tools.
+    /// Whether the turn named the web tools; its commands have the network too.
     web: bool,
+    /// The mode the process was started with, which `system/init` must report.
+    permission_mode: PermissionMode,
     /// What `system/init` may report as the chosen model (`stream::Expected::models`).
     reported_models: &'a [&'a str],
     last_persisted: Instant,
@@ -673,6 +773,7 @@ impl Live<'_> {
                 models: self.reported_models,
                 minimum_version: executable::MINIMUM_VERSION,
                 tools: &self.tools,
+                permission_mode: self.permission_mode,
             };
             match self.stream.line(&line, &expected)? {
                 Line::Init(init) => {
@@ -807,43 +908,93 @@ impl Live<'_> {
                 Line::ControlRequest {
                     request_id,
                     request,
-                } => self.control_request(state, run, &request_id, &request)?,
+                } => self.control_request(state, run, &request_id, request)?,
                 Line::Other => {}
             }
         }
     }
 
     /// A control request from Claude Code: the question hook's callback for `AskUserQuestion`
-    /// becomes the run's open question; anything else, or a question while one is open or the
-    /// turn is stopping, is denied.
+    /// becomes the run's open question and a permission request (`can_use_tool`) its approval
+    /// request; anything else, or a request while one is open or the turn is stopping, is denied.
     fn control_request(
         &mut self,
         state: &Arc<CoreState>,
         run: &mut AgentRun,
         request_id: &str,
-        request: &Value,
+        mut request: Value,
     ) -> Result<(), WorkbenchError> {
         if !self.live.hook_registered
-            && request["subtype"] == "hook_callback"
+            && request["subtype"] == HOOK_CALLBACK
             && request["callback_id"] == ASK_HOOK
         {
-            return self.deny(request_id, request, HOOK_REFUSED_NOTICE);
+            return self.deny(request_id, Some(HOOK_CALLBACK), HOOK_REFUSED_NOTICE);
         }
-        let asks = request["subtype"] == "hook_callback"
+        let asks = request["subtype"] == HOOK_CALLBACK
             && request["callback_id"] == ASK_HOOK
             && request["input"]["tool_name"] == ASK_USER_QUESTION;
-        if !asks || !self.initialized || self.question.is_some() || self.interrupt.is_some() {
+        let approves = request["subtype"] == CAN_USE_TOOL
+            && request["tool_name"] != ASK_USER_QUESTION
+            && request["tool_name"].is_string();
+        let holds = self.initialized && self.question.is_none() && self.interrupt.is_none();
+        if approves && holds {
+            let approval =
+                approvals::question_request(request_id.to_owned(), approval_request(&request));
+            let open = OpenQuestion {
+                request_id: request_id.to_owned(),
+                tool_use_id: request["tool_use_id"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+                input: request["input"].take(),
+                kind: OpenKind::Approval,
+            };
+            return self.hold(state, run, approval, open);
+        }
+        // Parallel tool calls can ask while another request waits for the person; say so, so the
+        // agent asks again after that answer instead of reading a policy refusal.
+        if (asks || approves) && self.initialized && self.question.is_some() {
             return self.deny(
                 request_id,
-                request,
+                request["subtype"].as_str(),
+                "Another request is waiting for the person's answer. Ask again after it is answered.",
+            );
+        }
+        if !asks || !holds {
+            return self.deny(
+                request_id,
+                request["subtype"].as_str(),
                 "Peer Spec does not allow this request in a discussion turn.",
             );
         }
-        let input = &request["input"]["tool_input"];
-        let (question, texts) = match question_request(request_id, input) {
+        let (question, texts) = match question_request(request_id, &request["input"]["tool_input"])
+        {
             Ok(asked) => asked,
-            Err(reason) => return self.deny(request_id, request, &reason),
+            Err(reason) => return self.deny(request_id, Some(HOOK_CALLBACK), &reason),
         };
+        let open = OpenQuestion {
+            request_id: request_id.to_owned(),
+            tool_use_id: request["input"]["tool_use_id"]
+                .as_str()
+                .or_else(|| request["tool_use_id"].as_str())
+                .unwrap_or_default()
+                .to_owned(),
+            input: request["input"]["tool_input"].take(),
+            kind: OpenKind::Question { texts },
+        };
+        self.hold(state, run, question, open)
+    }
+
+    /// Records `question` as the run's open request and holds `open` until the person answers.
+    /// Bounds the form cannot show (`questions::record` refuses them as invalid or over a limit)
+    /// restore the run and go back to Claude Code as the request's denial with the reason.
+    fn hold(
+        &mut self,
+        state: &Arc<CoreState>,
+        run: &mut AgentRun,
+        question: AgentQuestionRequest,
+        open: OpenQuestion,
+    ) -> Result<(), WorkbenchError> {
         self.preview_into(run);
         run.question_request = Some(question);
         run.status = AgentRunStatus::WaitingForAnswers;
@@ -866,23 +1017,13 @@ impl Live<'_> {
             run.question_request = None;
             run.status = AgentRunStatus::Running;
             return match error {
-                // Bounds the form cannot show go back to Claude Code as the reason.
                 WorkbenchError::InvalidInput(reason) | WorkbenchError::Limit(reason) => {
-                    self.deny(request_id, request, &reason)
+                    self.deny(&open.request_id, Some(open.kind.subtype()), &reason)
                 }
                 error => Err(error),
             };
         }
-        self.question = Some(OpenQuestion {
-            request_id: request_id.to_owned(),
-            tool_use_id: request["input"]["tool_use_id"]
-                .as_str()
-                .or_else(|| request["tool_use_id"].as_str())
-                .unwrap_or_default()
-                .to_owned(),
-            input: input.clone(),
-            texts,
-        });
+        self.question = Some(open);
         Ok(())
     }
 
@@ -891,12 +1032,12 @@ impl Live<'_> {
     fn deny(
         &mut self,
         request_id: &str,
-        request: &Value,
+        subtype: Option<&str>,
         reason: &str,
     ) -> Result<(), WorkbenchError> {
         self.live
             .process
-            .send(&denial(request_id, request, reason), &Cancellation::new())
+            .send(&denial(request_id, subtype, reason), &Cancellation::new())
     }
 
     /// Answers the open question with the admitted answers of `admission_id` (the command can
@@ -932,11 +1073,20 @@ impl Live<'_> {
             questions::validate_answers(&guard.store.connection, run, request_id, &answers)?;
             answers
         };
-        let open = self.question.take().expect("the open question was checked");
-        self.live
-            .process
-            .send(&answer_response(&open, &answers), &Cancellation::new())?;
-        self.answered = Some((open.request_id, open.tool_use_id));
+        let OpenQuestion {
+            request_id: open_id,
+            tool_use_id,
+            input,
+            kind,
+        } = self.question.take().expect("the open question was checked");
+        let response = match kind {
+            OpenKind::Question { texts } => answer_response(&open_id, input, &texts, &answers),
+            OpenKind::Approval => {
+                approval_response(&open_id, input, approvals::decision(&answers)?)
+            }
+        };
+        self.live.process.send(&response, &Cancellation::new())?;
+        self.answered = Some((open_id, tool_use_id));
         self.preview_into(run);
         run.question_request = None;
         run.status = AgentRunStatus::Running;
@@ -980,13 +1130,17 @@ impl Live<'_> {
         Ok(())
     }
 
-    /// Denies the open question when the turn stops. The interrupt follows; a failed send leaves
-    /// the teardown to end the tree, and the terminal save resolves the question's record.
+    /// Denies the open question or approval when the turn stops. The interrupt follows; a failed
+    /// send leaves the teardown to end the tree, and the terminal save resolves the question's
+    /// record.
     fn deny_open_question(&mut self) {
         if let Some(open) = self.question.take() {
-            let request = json!({"subtype": "hook_callback"});
             let _ = self.live.process.send(
-                &denial(&open.request_id, &request, "The person stopped the turn."),
+                &denial(
+                    &open.request_id,
+                    Some(open.kind.subtype()),
+                    "The person stopped the turn.",
+                ),
                 &Cancellation::new(),
             );
         }
@@ -1025,6 +1179,7 @@ impl Live<'_> {
                 self.policy,
                 matrix(self.policy, self.grant),
                 integrations(self.web),
+                self.web,
             ),
         )?;
         let listed = steering::record_session(
@@ -1279,6 +1434,7 @@ impl Live<'_> {
                 models: &[],
                 minimum_version: executable::MINIMUM_VERSION,
                 tools: &[],
+                permission_mode: self.permission_mode,
             };
             match self.stream.line(&line, &expected)? {
                 Line::Message { uuid, progress } => {

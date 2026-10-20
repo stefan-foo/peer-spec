@@ -11,6 +11,7 @@ import {
 import { Button, Icon, IconButton, InlineNotice } from "../../components";
 import type { AgentQuestion } from "../../generated/bindings";
 import { ImeGuard } from "../composer/imeGuard";
+import { ApprovalCard } from "./ApprovalCard";
 import type { QuestionSession } from "./questionSession";
 import { allowsOtherAnswer, questionTitle } from "./runPresentation";
 
@@ -55,6 +56,9 @@ export function QuestionForm({
   }, [questionIndex]);
 
   if (!state.showsForm) return null;
+  const approval = saved.request.approval;
+  if (approval != null && question !== undefined)
+    return <ApprovalCard session={session} question={question} approval={approval} />;
 
   const advanceOnEnter = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key !== "Enter" || guard.owns(event.nativeEvent)) return;

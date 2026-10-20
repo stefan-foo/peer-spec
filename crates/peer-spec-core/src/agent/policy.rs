@@ -5,7 +5,10 @@
 //! **Version 3** is the only policy this build runs: reads of everything the user can read
 //! except a per-OS credential catalog (with the user's additions and the store's own files)
 //! (D21, DR-05, DR-06); writes only to the context's workspace (the private specification copy,
-//! SPEC-016 DD-08) and the run's scratch; no network for commands. A session without a workspace
+//! SPEC-016 DD-08) and the run's scratch; no network for commands unless the provider's web
+//! setting is on, which gives its commands the network too ([`RunContainment::new`]). Escalations
+//! beyond this reach the person as approval requests (`agent::approvals`), or the provider's
+//! reviewer with auto review on. A session without a workspace
 //! (a project discussion, prompt refinement) writes only to scratch. Peer Spec does not filter
 //! the environment: commands get what the provider builds from the user's own configuration;
 //! only `TMPDIR`, `TEMP` and `TMP` point to the run's scratch.
@@ -549,13 +552,21 @@ pub struct RunContainment {
 
 impl RunContainment {
     /// The record of a `provider` session on this host under `policy`, with the matrix that
-    /// passed the probe and the integrations the provider reported.
+    /// passed the probe and the integrations the provider reported. When `command_network` is
+    /// set (the provider's web setting is on), the run's commands may open network connections,
+    /// so the matrix's [`ContainmentProperty::NoNetwork`] rows are left out: the record never
+    /// claims a property the run does not have. The enforcement probe still checks that property,
+    /// with network off, because it proves the sandbox the other properties rely on.
     pub(in crate::agent) fn new(
         provider: ProviderKind,
         policy: &ContainmentPolicy,
-        properties: Vec<PropertyRecord>,
+        mut properties: Vec<PropertyRecord>,
         integrations: Vec<IntegrationRecord>,
+        command_network: bool,
     ) -> Self {
+        if command_network {
+            properties.retain(|row| row.property != ContainmentProperty::NoNetwork);
+        }
         Self {
             provider,
             operating_system: platform::HOST_OS.into(),
@@ -832,7 +843,19 @@ mod tests {
                 Integration::McpServers,
                 IntegrationState::Disabled,
             )],
+            false,
         );
+        // Commands with the network: the record claims no no-network row.
+        let networked = RunContainment::new(
+            ProviderKind::Codex,
+            &ContainmentPolicy {
+                denied_reads: Vec::new(),
+            },
+            record.properties.clone(),
+            Vec::new(),
+            true,
+        );
+        assert!(networked.properties.is_empty());
         assert_eq!(record.policy_version, 3);
         assert_eq!(record.probe_version, peer_spec_probe::PROBE_VERSION);
         assert_eq!(record.weakest_label(), Some(Enforcement::ProviderEnforced));

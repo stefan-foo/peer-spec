@@ -243,6 +243,35 @@ pub async fn save_provider_web_access(
     .await
 }
 
+/// Whether `provider`'s own reviewer decides actions outside its allowed rules (auto review);
+/// off, the person decides them in the discussion. Reads the settings file only.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn provider_auto_review(
+    launched: State<'_, LaunchedWorkbench>,
+    provider: ProviderKind,
+) -> Result<bool, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| {
+        workbench.provider_auto_review(provider)
+    })
+    .await
+}
+
+/// Saves whether `provider`'s own reviewer, instead of the person, decides actions outside its
+/// allowed rules, keeping every other setting; the next turn uses it.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn save_provider_auto_review(
+    launched: State<'_, LaunchedWorkbench>,
+    provider: ProviderKind,
+    enabled: bool,
+) -> Result<(), WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.save_provider_auto_review(provider, enabled)
+    })
+    .await
+}
+
 /// Validates the default model and reasoning effort against the models its provider advertises
 /// (for Codex, a real discovery with the saved executable and switches, which starts the
 /// provider's metadata process but never a turn) and saves them. Running agents keep the

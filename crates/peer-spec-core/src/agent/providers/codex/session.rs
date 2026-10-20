@@ -13,6 +13,7 @@
 //! Steering is claimed when a `Command::Steering` wake-up arrives, after `turn/start` is
 //! acknowledged, and at a fallback re-check once per [`STEERING_RECHECK`] (a read-pool query, for
 //! wake-ups lost to a full command channel); there is no database poll per iteration.
+use super::approvals::{self as codex_approvals, ApprovalMethod};
 use super::output_items::OutputStream;
 use super::skill_steering;
 use super::transport::{self, Frame, LATE_FRAME_BOUND, Transport};
@@ -95,6 +96,16 @@ fn blocking_question() -> bool {
     true
 }
 
+/// A provider request waiting for the person's answer: a clarification question, or an approval
+/// request answered in its method's response shape.
+struct PendingRequest {
+    /// The provider's JSON-RPC request id.
+    id: Value,
+    blocking: bool,
+    /// Set for an approval request (`agent::approvals`).
+    approval: Option<ApprovalMethod>,
+}
+
 /// Owns the live protocol state for one admitted provider turn.
 ///
 /// The worker alone mutates this state. Durable questions, steering receipts and continuity
@@ -105,7 +116,7 @@ struct TurnSession {
     thread_id: String,
     start_id: u64,
     start: StartState,
-    pending_questions: HashMap<String, (Value, bool)>,
+    pending_questions: HashMap<String, PendingRequest>,
     answered_requests: HashSet<String>,
     steering: SteeringState,
     async_items: HashSet<String>,
@@ -382,6 +393,14 @@ impl TurnSession {
         let Err(error) = stop.check() else {
             return Ok(());
         };
+        // Open approvals are answered as denied before the interrupt; the process ends either way,
+        // so a failed send changes nothing.
+        for pending in self.pending_questions.values() {
+            if let Some(method) = &pending.approval {
+                let _ = self.transport.send(&json!({"id":pending.id,
+                    "result":method.response(approvals::ApprovalDecision::Deny)}));
+            }
+        }
         if let Some(turn_id) = self.turn_id().map(str::to_owned) {
             let _ = self.transport.begin_request(
                 "turn/interrupt",
@@ -454,7 +473,7 @@ impl TurnSession {
                     }
                     // A provider resolution can race a queued answer. Keep its retained draft;
                     // do not fail the whole turn or answer a different live request.
-                    let Some((request, _)) = self.pending_questions.remove(&request_id) else {
+                    let Some(pending) = self.pending_questions.remove(&request_id) else {
                         continue;
                     };
                     questions::validate_answers(
@@ -463,16 +482,22 @@ impl TurnSession {
                         &request_id,
                         &answers,
                     )?;
-                    let mut values = serde_json::Map::new();
-                    for answer in &answers {
-                        values.insert(
-                            answer.question_id.clone(),
-                            json!({"answers":answer.answers}),
-                        );
-                    }
+                    let result = match &pending.approval {
+                        Some(method) => method.response(approvals::decision(&answers)?),
+                        None => {
+                            let mut values = serde_json::Map::new();
+                            for answer in &answers {
+                                values.insert(
+                                    answer.question_id.clone(),
+                                    json!({"answers":answer.answers}),
+                                );
+                            }
+                            json!({"answers":values})
+                        }
+                    };
                     drop(state_guard);
                     self.transport
-                        .send(&json!({"id":request,"result":{"answers":values}}))?;
+                        .send(&json!({"id":pending.id,"result":result}))?;
                     if self.answered_requests.len() >= 100 {
                         return Err(unavailable("Provider exceeded 100 unacknowledged answers."));
                     }
@@ -498,7 +523,7 @@ impl TurnSession {
         run.status = if self
             .pending_questions
             .values()
-            .any(|(_, blocking)| *blocking)
+            .any(|pending| pending.blocking)
         {
             AgentRunStatus::WaitingForAnswers
         } else {
@@ -841,11 +866,18 @@ impl TurnSession {
             return Ok(());
         };
         let params = &frame.params;
-        if let Some(id) = &frame.id
-            && method != "item/tool/requestUserInput"
-        {
-            self.transport.send(&json!({"id":id,"error":{"code":-32601,"message":"Peer Spec does not implement this provider callback."}}))?;
-            return Ok(());
+        let approves = codex_approvals::is_approval_method(method);
+        if let Some(id) = &frame.id {
+            // Peer Spec shows no MCP form; declining lets the turn continue without it.
+            if method == codex_approvals::ELICITATION {
+                self.transport
+                    .send(&json!({"id":id,"result":codex_approvals::elicitation_decline()}))?;
+                return Ok(());
+            }
+            if method != "item/tool/requestUserInput" && !approves {
+                self.transport.send(&json!({"id":id,"error":{"code":-32601,"message":"Peer Spec does not implement this provider callback."}}))?;
+                return Ok(());
+            }
         }
         // Account-wide and thread-less (SPEC-012 U3): a sparse update merges into the held account
         // limits. It never starts a read and never fails the turn.
@@ -898,7 +930,12 @@ impl TurnSession {
             return Ok(());
         }
         if let Some(id) = frame.id {
-            self.record_question_request(state, run, id, frame.params)?;
+            match codex_approvals::parse(method, params) {
+                Some((method, request)) => {
+                    self.record_approval_request(state, run, id, method, request)?
+                }
+                None => self.record_question_request(state, run, id, frame.params)?,
+            }
             return Ok(());
         }
         self.handle_notification(state, run, method, params)
@@ -939,11 +976,6 @@ impl TurnSession {
         id: Value,
         params: Value,
     ) -> Result<(), WorkbenchError> {
-        if self.pending_questions.len() >= 100 {
-            return Err(unavailable(
-                "The provider exceeded 100 pending clarification requests.",
-            ));
-        }
         let request: QuestionRequest = serde_json::from_value(params)?;
         if request.thread_id != self.thread_id || Some(request.turn_id.as_str()) != self.turn_id() {
             return Ok(());
@@ -985,21 +1017,71 @@ impl TurnSession {
             });
         }
         let request_id = serde_json::to_string(&id)?;
+        self.hold_request(
+            state,
+            run,
+            PendingRequest {
+                id,
+                blocking: request.is_blocking,
+                approval: None,
+            },
+            AgentQuestionRequest {
+                request_id,
+                questions,
+                is_blocking: request.is_blocking,
+                is_async_message: false,
+                approval: None,
+            },
+        )
+    }
+
+    /// Holds an approval request of the active turn for the person's answer
+    /// (`agent::approvals`): the run waits for it like for a blocking question.
+    fn record_approval_request(
+        &mut self,
+        state: &Arc<CoreState>,
+        run: &mut AgentRun,
+        id: Value,
+        method: ApprovalMethod,
+        request: AgentApprovalRequest,
+    ) -> Result<(), WorkbenchError> {
+        let request_id = serde_json::to_string(&id)?;
+        self.hold_request(
+            state,
+            run,
+            PendingRequest {
+                id,
+                blocking: true,
+                approval: Some(method),
+            },
+            approvals::question_request(request_id, request),
+        )
+    }
+
+    /// Keeps `pending` until its answer arrives and publishes `request` as the run's open question
+    /// request. At most 100 questions and approvals wait at once.
+    fn hold_request(
+        &mut self,
+        state: &Arc<CoreState>,
+        run: &mut AgentRun,
+        pending: PendingRequest,
+        request: AgentQuestionRequest,
+    ) -> Result<(), WorkbenchError> {
+        if self.pending_questions.len() >= 100 {
+            return Err(unavailable(
+                "The provider exceeded 100 pending questions and approvals.",
+            ));
+        }
         if self
             .pending_questions
-            .insert(request_id.clone(), (id, request.is_blocking))
+            .insert(request.request_id.clone(), pending)
             .is_some()
         {
             return Err(unavailable(
                 "Provider reused a live question request identity.",
             ));
         }
-        run.question_request = Some(AgentQuestionRequest {
-            request_id,
-            questions,
-            is_blocking: request.is_blocking,
-            is_async_message: false,
-        });
+        run.question_request = Some(request);
         self.refresh_question_status(run);
         self.decode_preview(run);
         let state = state
@@ -1214,6 +1296,7 @@ fn async_question_request(item: &Value) -> Result<AgentQuestionRequest, Workbenc
         questions,
         is_blocking: false,
         is_async_message: true,
+        approval: None,
     })
 }
 
@@ -1275,6 +1358,110 @@ mod tests {
             .to_string();
         assert!(error.contains("usage limit was reached"));
         assert!(!error.contains("SECRET"));
+    }
+
+    /// An approval request of the active turn waits for the person as the run's question request
+    /// with its approval; the admitted Allow answers in the method's response shape. Stop answers
+    /// a still open approval as declined; an MCP elicitation is declined at once.
+    #[test]
+    fn approvals_wait_for_the_person_and_stop_declines_them() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let mut run = app.agent_run(&fixture.run_id).unwrap();
+        let requests = fixture.root.join("approval-requests");
+        let executable = crate::test_support::fake_provider::install(
+            &fixture.root,
+            "approval-provider",
+            &json!({"requests": requests, "rules": [
+                {"method": "initialize", "steps": [{"respond": {}}]}], "default": []}),
+        );
+        let cancellation = Cancellation::new();
+        let stop = StopCheckpoint::from(&cancellation);
+        let transport =
+            Transport::spawn(&executable, &fixture.root, &fixture.root, &[], &stop, false).unwrap();
+        let work_steps = crate::agent::work_steps::begin(&app.core, &run.run_id).unwrap();
+        let mut session = TurnSession::new(transport, "thread".into(), 1, work_steps);
+        session.acknowledge("turn".into());
+        let request = |id: u64, method: &str, params: Value| -> Frame {
+            serde_json::from_value(json!({"id": id, "method": method, "params": params})).unwrap()
+        };
+        let command = json!({"threadId": "thread", "turnId": "turn", "itemId": "i",
+            "startedAtMs": 1, "command": "glab mr view 7", "cwd": "/w",
+            "networkApprovalContext": {"host": "gitlab.com", "protocol": "https"}});
+        session
+            .handle_provider_frame(
+                &app.core,
+                &mut run,
+                request(5, "item/commandExecution/requestApproval", command.clone()),
+            )
+            .unwrap();
+        assert_eq!(run.status, AgentRunStatus::WaitingForAnswers);
+        let asked = run.question_request.clone().unwrap();
+        let approval = asked.approval.clone().unwrap();
+        assert_eq!(approval.kind, AgentApprovalKind::NetworkAccess);
+        assert_eq!(approval.network_host.as_deref(), Some("gitlab.com"));
+        let draft = app
+            .read_agent_question_draft(&run.run_id, &asked.request_id)
+            .unwrap();
+        assert!(draft.is_live && draft.request.approval.is_some());
+
+        app.writer()
+            .unwrap()
+            .store
+            .connection
+            .execute(
+                "INSERT INTO agent_answers(run_id,request_id,answers,admission_id,delivery) VALUES(?1,?2,?3,'admission','queued')",
+                rusqlite::params![
+                    run.run_id,
+                    asked.request_id,
+                    serde_json::to_string(&[AgentAnswer {
+                        question_id: approvals::QUESTION_ID.into(),
+                        answers: vec![approvals::ALLOW.into()],
+                    }])
+                    .unwrap()
+                ],
+            )
+            .unwrap();
+        let (commands, receiver) = mpsc::sync_channel(1);
+        commands
+            .send(Command::Answers {
+                request_id: asked.request_id.clone(),
+                admission_id: "admission".into(),
+            })
+            .unwrap();
+        session
+            .deliver_commands(&app.core, &mut run, &receiver)
+            .unwrap();
+        assert_eq!(run.status, AgentRunStatus::Running);
+
+        session
+            .handle_provider_frame(
+                &app.core,
+                &mut run,
+                request(6, "item/fileChange/requestApproval", command.clone()),
+            )
+            .unwrap();
+        session
+            .handle_provider_frame(
+                &app.core,
+                &mut run,
+                request(7, "mcpServer/elicitation/request", command),
+            )
+            .unwrap();
+        cancellation.cancel();
+        assert!(session.stop_if_cancelled(&stop).is_err());
+        let sent: Vec<Value> = std::fs::read_to_string(&requests)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        let answer = |id: u64| {
+            sent.iter()
+                .find(|frame| frame["id"] == id && frame.get("method").is_none())
+        };
+        assert_eq!(answer(5).unwrap()["result"], json!({"decision": "accept"}));
+        assert_eq!(answer(6).unwrap()["result"], json!({"decision": "decline"}));
+        assert_eq!(answer(7).unwrap()["result"], json!({"action": "decline"}));
     }
 
     /// C-07: an acknowledgement that arrived while the worker was busy past the 30 s deadline is
