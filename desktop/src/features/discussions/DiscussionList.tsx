@@ -18,13 +18,16 @@ import {
 import { placePath, rowPlace } from "./discussionModel";
 import {
   type DiscussionEntry,
+  type DiscussionOrder,
   type PlaceFilter,
   discussionEntries,
+  discussionOrderLabels,
   draftEntryId,
   draftIdOf,
   entryId,
   countLabel,
   groupHeadingAt,
+  inDocumentOrder,
   inPlace,
   placeFilterLabels,
 } from "./discussionsViewModel";
@@ -48,6 +51,10 @@ const placeOptions: ReadonlyArray<{ value: PlaceFilter; label: string }> = (
   ["all", "document", "specification"] as const
 ).map((value) => ({ value, label: placeFilterLabels[value] }));
 
+const orderOptions: ReadonlyArray<{ value: DiscussionOrder; label: string }> = (
+  ["activity", "document"] as const
+).map((value) => ({ value, label: discussionOrderLabels[value] }));
+
 /**
  * The list of the Discussions panel (SPEC-015 REQ-089.1): the start field of a specification-wide
  * discussion, the status and place filters, then every discussion of the specification, inline and
@@ -65,6 +72,9 @@ export function DiscussionList({
   shownPath,
   place,
   onPlaceChange,
+  order,
+  onOrderChange,
+  documentPaths,
   listRef,
   onOpen,
 }: {
@@ -74,6 +84,10 @@ export function DiscussionList({
   shownPath: string | null;
   place: PlaceFilter;
   onPlaceChange: (place: PlaceFilter) => void;
+  order: DiscussionOrder;
+  onOrderChange: (order: DiscussionOrder) => void;
+  /** The specification's documents in the switcher's order, which document order follows. */
+  documentPaths: ReadonlyArray<string>;
   /** The list box, which takes focus when the panel returns to the list. */
   listRef: Ref<HTMLDivElement>;
   /**
@@ -95,16 +109,22 @@ export function DiscussionList({
   const jobs = editing.activity?.jobs ?? [];
   const now = useMinuteClock();
 
-  const entries = discussionEntries(
+  const anchorOf = (entry: DiscussionEntry) =>
+    entry.kind === "draft" ? draftAnchors.get(entry.draft.id) : anchors.anchors.get(entry.summary.id);
+  const listed = discussionEntries(
     needsYou.items,
     open.items,
     showResolved ? resolved.items : null,
     unposted,
   ).filter((entry) =>
-    entry.kind === "draft"
-      ? inPlace(place, entry.draft.scope, placePath(draftAnchors.get(entry.draft.id)), shownPath)
-      : inPlace(place, entry.summary.scope, placePath(anchors.anchors.get(entry.summary.id)), shownPath),
+    inPlace(
+      place,
+      entry.kind === "draft" ? entry.draft.scope : entry.summary.scope,
+      placePath(anchorOf(entry)),
+      shownPath,
+    ),
   );
+  const entries = order === "document" ? inDocumentOrder(listed, anchorOf, documentPaths) : listed;
   // The discussions the list holds, which name the One session strip's requests.
   const summaries = useMemo(
     () =>
@@ -170,6 +190,12 @@ export function DiscussionList({
           options={placeOptions}
           value={place}
           onChange={onPlaceChange}
+        />
+        <FilterMenu<DiscussionOrder>
+          label="Order"
+          options={orderOptions}
+          value={order}
+          onChange={onOrderChange}
         />
       </div>
       {creationFailure !== null && (
