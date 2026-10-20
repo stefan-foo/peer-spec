@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { createElement as h } from "react";
+import { act, createElement as h, useSyncExternalStore } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import { fire, mount, pressKey, queryOf } from "../../components/mountForTest";
@@ -77,6 +77,94 @@ function mountInput(send: () => void, submitsOnReturn = true, readOnly = false) 
 }
 
 describe("SkillInput", () => {
+  function suggestedInput({
+    text = "",
+    suggestedPrompt = "Yes, make this change",
+    readOnly = false,
+    disabled = false,
+  }: {
+    text?: string;
+    suggestedPrompt?: string | null;
+    readOnly?: boolean;
+    disabled?: boolean;
+  } = {}) {
+    const session = offlineSession();
+    session.setProjection({ text, mentions: [] });
+    const send = vi.fn();
+    function Input() {
+      const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
+      return h(SkillInput, {
+        editor: session,
+        projection: snapshot.projection,
+        disabled,
+        readOnly,
+        label: "Message",
+        placeholder: "Message your agent",
+        suggestedPrompt,
+        catalog: () => Promise.reject(new Error("no host in this test")),
+        focusRequest: 0,
+        onSend: send,
+        onFailure: () => undefined,
+      });
+    }
+    const view = mount(h(Input));
+    return { view, session, send, field: queryOf(view.container, "textarea", HTMLTextAreaElement) };
+  }
+
+  it("offers a reply as a placeholder and accepts it as an editable draft with Tab, without sending", () => {
+    const { view, session, send, field } = suggestedInput();
+    field.focus();
+    expect(field.placeholder).toBe("Yes, make this change");
+    expect(field.value).toBe("");
+    expect(session.getProjection().text).toBe("");
+    expect(pressKey(field, "Tab").defaultPrevented).toBe(true);
+    expect(field.value).toBe("Yes, make this change");
+    expect(field.selectionStart).toBe(field.value.length);
+    expect(document.activeElement).toBe(field);
+    expect(send).not.toHaveBeenCalled();
+    act(() => {
+      session.setProjection({ text: `${field.value}, with tests`, mentions: [] });
+    });
+    expect(field.value).toBe("Yes, make this change, with tests");
+    pressKey(field, "Enter");
+    expect(send).toHaveBeenCalledOnce();
+    view.unmount();
+  });
+
+  it.each([
+    { shiftKey: true },
+    { altKey: true },
+    { ctrlKey: true },
+    { metaKey: true },
+    { isComposing: true },
+    { keyCode: 229 },
+  ])("does not accept a suggested prompt with modified or composing Tab: %j", (keys) => {
+    const { view, field, session } = suggestedInput();
+    expect(pressKey(field, "Tab", keys).defaultPrevented).toBe(false);
+    expect(session.getProjection().text).toBe("");
+    view.unmount();
+  });
+
+  it.each([{ readOnly: true }, { disabled: true }, { text: "My draft" }, { suggestedPrompt: null }])(
+    "leaves Tab and existing text alone when the suggestion cannot be accepted: %j",
+    (options) => {
+      const { view, field, session } = suggestedInput(options);
+      expect(pressKey(field, "Tab").defaultPrevented).toBe(false);
+      expect(session.getProjection().text).toBe("text" in options ? options.text : "");
+      if ("suggestedPrompt" in options) expect(field.placeholder).toBe("Message your agent");
+      view.unmount();
+    },
+  );
+
+  it("leaves Tab to an active input-method composition", () => {
+    const { view, field, session } = suggestedInput();
+    fire(field, "compositionstart");
+    expect(pressKey(field, "Tab").defaultPrevented).toBe(false);
+    expect(session.getProjection().text).toBe("");
+    fire(field, "compositionend");
+    view.unmount();
+  });
+
   it("sends on Enter and adds a line on Shift+Enter", () => {
     const send = vi.fn();
     const view = mountInput(send);

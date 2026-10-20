@@ -6,6 +6,7 @@ import type {
   DiscussionPreview,
   DiscussionScope,
   DiscussionSummary,
+  Message,
   PersonRef,
   UnattachedReason,
 } from "../../generated/bindings";
@@ -18,6 +19,13 @@ import { calendarDaysBetween, shortDate } from "../../components/localTime";
  * the core's; this file only words what the core reported and formats times. The reader maps a
  * verified location to the renderer's source spans (`reader/anchoredSpans`).
  */
+
+/** The latest own-agent answer's first suggested reply, or none once anyone writes again. */
+export function suggestedPromptFor(messages: readonly Message[]): string | null {
+  const latest = messages.at(-1);
+  if (latest === undefined || latest.author === "LocalHuman" || !latest.person.is_self) return null;
+  return latest.suggested_replies[0] ?? null;
+}
 
 /** Where the core found an inline discussion’s passage in the current source of its file. */
 export type Attachment =
