@@ -951,6 +951,15 @@ impl Live<'_> {
             };
             return self.hold(state, run, approval, open);
         }
+        // Parallel tool calls can ask while another request waits for the person; say so, so the
+        // agent asks again after that answer instead of reading a policy refusal.
+        if (asks || approves) && self.initialized && self.question.is_some() {
+            return self.deny(
+                request_id,
+                request["subtype"].as_str(),
+                "Another request is waiting for the person's answer. Ask again after it is answered.",
+            );
+        }
         if !asks || !holds {
             return self.deny(
                 request_id,

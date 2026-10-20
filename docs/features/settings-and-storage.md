@@ -133,8 +133,8 @@ by default (`provider_auto_review`, `save_provider_auto_review`). It is stored a
 `[provider.codex]` and `[provider.claude]` in `settings.toml`. It saves at once and
 applies from the provider's next turn. Off, an action outside the allowed rules asks you in the discussion
 (Allow or Deny, see [Approvals](agent-and-proposals.md#approvals)). On, the provider's own reviewer decides
-first (Codex's reviewer subagent; Claude Code's auto mode, which never changes the specification directly),
-and anything it cannot decide still asks you. Its (i) popover explains both and, for Claude Code, that a
+instead (Codex's reviewer subagent; Claude Code's auto mode, which never changes the specification directly;
+a request Claude Code still sends asks you). Its (i) popover explains both and, for Claude Code, that a
 model without auto mode stops the turn with a message to turn it off. Settings search finds the row by "Auto review". Focused validation, from
 `desktop/`: `npx vitest run src/features/settings`; with the real window: `node scripts/e2e/run.mjs settings`.
 
