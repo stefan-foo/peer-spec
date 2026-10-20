@@ -56,14 +56,15 @@ function streamEndSteps({ reasoning = [] }) {
   ];
 }
 
-/** The id of the approval request the fake provider raises (see `installFakeProvider`'s `approval`). */
-const APPROVAL_REQUEST_ID = 900;
-
-/** The end of a turn: its final answer and completion. */
-const finishSteps = (finalText) => [
-  { emit: { method: "item/completed", params: { threadId: "${/params/threadId}", turnId: "fixture-turn",
+/**
+ * The end of a turn: its final answer and completion, on the thread at `thread` (a template). A reply
+ * to the fake's own request carries no params, so the approval request's id is the thread id and its
+ * reply reads the thread as `${/id}`.
+ */
+const finishSteps = (finalText, thread = "${/params/threadId}") => [
+  { emit: { method: "item/completed", params: { threadId: thread, turnId: "fixture-turn",
     item: { id: "fixture-answer", type: "agentMessage", phase: "final_answer", text: finalText } } } },
-  { emit: { method: "turn/completed", params: { threadId: "${/params/threadId}", turn: { id: "fixture-turn", status: "completed" } } } },
+  { emit: { method: "turn/completed", params: { threadId: thread, turn: { id: "fixture-turn", status: "completed" } } } },
 ];
 
 /** The approval policy and reviewer a discussion turn requests with auto review off. */
@@ -136,14 +137,14 @@ function providerScript(finalText, { models, workSteps = false, releaseFile = nu
         ...workspaceSteps,
         ...(workSteps ? [{sleep_ms: 1200}, { emit: { method: "item/completed", params: {threadId: "${/params/threadId}", turnId: "fixture-turn",
           item: {id: "fixture-command", type: "commandExecution", command: "fixture reported command", exitCode: 0}}}}] : []),
-        ...(approval === null ? finishSteps(finalText) : [{ emit: { id: APPROVAL_REQUEST_ID, method: "item/commandExecution/requestApproval", params: {
+        ...(approval === null ? finishSteps(finalText) : [{ emit: { id: "${/params/threadId}", method: "item/commandExecution/requestApproval", params: {
           threadId: "${/params/threadId}", turnId: "fixture-turn", itemId: "fixture-approval", startedAtMs: 1,
           command: approval.command, cwd: "${/params/cwd}", networkApprovalContext: { host: approval.host, protocol: "https" } } } }]),
       ] },
       // The person's answer to the approval releases the held turn, which answers by the decision.
       ...(approval === null ? [] : [
-        { reply: true, id: APPROVAL_REQUEST_ID, when: [{ pointer: "/result/decision", equals: "accept" }], steps: finishSteps(approval.allowedText) },
-        { reply: true, id: APPROVAL_REQUEST_ID, when: [{ pointer: "/result/decision", equals: "decline" }], steps: finishSteps(approval.deniedText) },
+        { reply: true, when: [{ pointer: "/result/decision", equals: "accept" }], steps: finishSteps(approval.allowedText, "${/id}") },
+        { reply: true, when: [{ pointer: "/result/decision", equals: "decline" }], steps: finishSteps(approval.deniedText, "${/id}") },
       ]),
     ],
   };
