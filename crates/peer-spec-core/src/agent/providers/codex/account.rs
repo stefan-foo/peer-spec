@@ -4,19 +4,23 @@
 //!
 //! Only the account's `type`, its `planType` and `requiresOpenaiAuth` are read. The e-mail and
 //! every routing or account identifier are never decoded, held or logged; no credential passes
-//! through Peer Spec. Sign-in uses only the ChatGPT browser login (`account/login/start` with
-//! `{"type": "chatgpt"}`), in which Codex runs the callback server and keeps the tokens; the
-//! host-held token login (`chatgptAuthTokens`) and API-key logins are never used. A login's
-//! completion is only Codex's `account/login/completed` notification, never inferred from timing.
+//! through Peer Spec but an API key the person pastes. Sign-in uses the ChatGPT browser login
+//! (`account/login/start` with `{"type": "chatgpt"}`), in which Codex runs the callback server and
+//! keeps the tokens, or the API-key login (`{"type": "apiKey", "apiKey": ...}`), in which Codex
+//! stores the key the person pasted; Peer Spec passes that key once on the login request's stdin
+//! frame and never keeps, logs or echoes it. The host-held token login (`chatgptAuthTokens`) is
+//! never used. A browser login's completion is only Codex's `account/login/completed`
+//! notification, never inferred from timing; a key login is complete when Codex answers it, and
+//! its effect is what `account/read` reports on the same process.
 //!
 //! Dependency direction: uses the transport and the neutral sign-in types of `agent`; used by
-//! discovery (`policy::discover_with_sign_in`) and by `Workbench::sign_in_provider` and
-//! `Workbench::sign_out_provider` (`agent::sign_in`).
+//! discovery (`policy::discover_with_sign_in`) and by `Workbench::sign_in_provider`,
+//! `Workbench::sign_in_with_api_key` and `Workbench::sign_out_provider` (`agent::sign_in`).
 use super::policy::spawn_metadata_server;
 use super::transport::{Transport, rpc_rejection};
 use crate::WorkbenchError;
 use crate::agent::stop::StopCheckpoint;
-use crate::agent::{SessionSwitches, SignInMethod, SignInState, unavailable};
+use crate::agent::{ApiKey, SessionSwitches, SignInMethod, SignInState, unavailable};
 use serde_json::{Value, json};
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -25,6 +29,8 @@ use std::time::{Duration, Instant};
 pub(in crate::agent) const LOGIN_TIMEOUT: Duration = Duration::from_secs(600);
 /// How long Codex has to answer `account/login/cancel` before its process is ended anyway.
 const CANCEL_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long Codex has to answer its API-key login, which only stores the key.
+const KEY_LOGIN_TIMEOUT: Duration = Duration::from_secs(30);
 /// How often the login wait looks at the stop checkpoint and the deadline.
 const LOGIN_POLL: Duration = Duration::from_millis(100);
 
@@ -71,6 +77,53 @@ pub(in crate::agent) fn sign_in_with_chatgpt(
         return Err(error);
     }
     await_login(&mut transport, &login, stop, LOGIN_TIMEOUT)?;
+    read_after(&mut transport, stop)
+}
+
+/// Signs in to Codex with the API key `key` on a metadata app-server: Codex's own key login
+/// (`account/login/start` with `apiKey`) stores the key, then the sign-in is read on the same
+/// process. Codex's refusal is an error that names neither the key nor Codex's own text, which
+/// could quote it. Codex does not check the key with OpenAI here; a key OpenAI rejects fails the
+/// first turn with Codex's own authentication error.
+pub(in crate::agent) fn sign_in_with_api_key(
+    executable: &Path,
+    directory: &Path,
+    switches: &SessionSwitches,
+    key: &ApiKey,
+    stop: &StopCheckpoint,
+) -> Result<AccountAfter, WorkbenchError> {
+    let mut transport = spawn_metadata_server(executable, directory, directory, switches, stop)?;
+    let id = transport.begin_request(
+        "account/login/start",
+        json!({"type": "apiKey", "apiKey": key.expose()}),
+    )?;
+    let deadline = Instant::now() + KEY_LOGIN_TIMEOUT;
+    let response = loop {
+        stop.check()?;
+        if Instant::now() >= deadline {
+            return Err(unavailable(&format!(
+                "Codex did not answer the API key sign-in within {} seconds. Check again to see Codex's sign-in.",
+                KEY_LOGIN_TIMEOUT.as_secs()
+            )));
+        }
+        let Some(frame) = transport.receive(LOGIN_POLL)? else {
+            continue;
+        };
+        if frame.id != Some(json!(id)) || frame.method.is_some() {
+            continue;
+        }
+        if frame.error.is_some() {
+            return Err(unavailable(
+                "Codex refused the API key. Check that it is a complete OpenAI API key, then try again.",
+            ));
+        }
+        break frame.result.unwrap_or(Value::Null);
+    };
+    if response["type"].as_str() != Some("apiKey") {
+        return Err(unavailable(
+            "Codex answered the API key sign-in in a form Peer Spec does not read. Check again to see Codex's sign-in.",
+        ));
+    }
     read_after(&mut transport, stop)
 }
 

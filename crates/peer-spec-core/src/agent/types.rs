@@ -327,7 +327,7 @@ pub enum InstallState {
 }
 
 /// What a provider's own program reports about its sign-in (SPEC-021 D3, D8). Peer Spec never
-/// reads, holds or passes the credential.
+/// reads or holds the stored credential.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum SignInState {
@@ -368,6 +368,23 @@ pub struct SignInSupport {
     /// The command a person runs in a terminal to sign in, offered with Copy (Claude Code,
     /// REQ-135.3); `None` when none is offered.
     pub command: Option<String>,
+    /// How a person signs in with an API key of their own API account instead.
+    pub api_key: ApiKeySignIn,
+}
+
+/// How a person signs in to a provider with an API key, so usage bills their own API account
+/// (REQ-135.4). The provider's own program stores the key; Peer Spec never keeps it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum ApiKeySignIn {
+    /// The person pastes a key and Peer Spec passes it once to the program's own key login, which
+    /// stores it (Codex: `account/login/start` with `apiKey`, `Workbench::sign_in_with_api_key`).
+    InApp,
+    /// The program's own command signs in with an API account and stores the key it creates;
+    /// offered with Copy (Claude Code's Console login).
+    Command { command: String },
+    /// The provider offers no API-key sign-in.
+    NotOffered,
 }
 
 /// What confines a provider's commands on this computer (SPEC-021 D10, REQ-142). Known from the
