@@ -5,7 +5,7 @@
 //! `composer.rs` commands, shared with the composers. The core validates every value and owns the
 //! files; these commands only forward its calls on the lane the native app's FFI uses.
 
-use peer_spec_core::agent::ModelRef;
+use peer_spec_core::agent::{ApiKey, ModelRef};
 use peer_spec_core::agent::{
     ClaudeCodeCommands, ContainmentStatus, ProviderKind, ProviderProgram, ProviderState,
     ProviderStatus, SessionSwitch, SessionSwitches,
@@ -20,7 +20,7 @@ use serde::Serialize;
 use tauri::State;
 
 use super::agent_runs::RunContainmentView;
-use super::{run_operation, submit, workbench};
+use super::{failure, run_operation, submit, workbench};
 use crate::external_launch::ShellAction;
 use crate::state::LaunchedWorkbench;
 
@@ -312,6 +312,27 @@ pub async fn sign_in_provider(
         move |workbench, cancellation| {
             workbench.sign_in_provider(provider, &mut open_sign_in_page, &cancellation)
         },
+    )
+    .await
+}
+
+/// Use API key: passes the pasted `api_key` once to the provider's own key login, which stores it,
+/// and returns the provider's status read again. Peer Spec keeps nothing of the key, and no error
+/// quotes it. Only a provider whose status offers in-app API-key sign-in signs in here; others are
+/// refused with their own command. Cancellable under `operation_id`.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn sign_in_with_api_key(
+    launched: State<'_, LaunchedWorkbench>,
+    provider: ProviderKind,
+    api_key: String,
+    operation_id: String,
+) -> Result<ProviderStatus, WorkbenchFailure> {
+    let key = ApiKey::new(api_key).map_err(failure)?;
+    run_operation(
+        workbench(&launched)?,
+        Lane::External,
+        operation_id,
+        move |workbench, cancellation| workbench.sign_in_with_api_key(provider, key, &cancellation),
     )
     .await
 }

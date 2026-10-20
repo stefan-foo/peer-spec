@@ -417,6 +417,26 @@ export type AnchorKind = "Passage" | "WholeDiagram";
 /**  A conservative current attachment result that preserves the original anchor either way. */
 export type AnchorResolution = ({ Attached: AnchorAttachment }) & { Unattached?: never } | ({ Unattached: UnattachedReason }) & { Attached?: never };
 
+/**
+ *  How a person signs in to a provider with an API key, so usage bills their own API account
+ *  (REQ-135.4). The provider's own program stores the key; Peer Spec never keeps it.
+ */
+export type ApiKeySignIn = 
+/**
+ *  The person pastes a key and Peer Spec passes it once to the program's own key login, which
+ *  stores it (Codex: `account/login/start` with `apiKey`, `Workbench::sign_in_with_api_key`).
+ */
+"InApp" | 
+/**
+ *  The program's own command signs in with an API account and stores the key it creates;
+ *  offered with Copy (Claude Code's Console login).
+ */
+{ Command: {
+	command: string,
+} } | 
+/**  The provider offers no API-key sign-in. */
+"NotOffered";
+
 /**  What the interface shows about the running application. */
 export type AppInfo = {
 	/**  The application version from the package manifest. */
@@ -929,8 +949,8 @@ export type ComposerState = {
 	 */
 	turn_run_id: string | null,
 	/**
-	 *  The next submission runs Claude Code with commands on and no command sandbox on this OS
-	 *  (SPEC-026 D9): its commands can change anything the user can, so the composer says so
+	 *  The next submission goes to your agent and runs Claude Code with commands on and no
+	 *  command sandbox on this OS (SPEC-026 D9): its commands can change anything the user can, so the composer says so
 	 *  before sending.
 	 */
 	unsandboxed_commands: boolean,
@@ -3955,7 +3975,7 @@ export type SignInMethod =
 
 /**
  *  What a provider's own program reports about its sign-in (SPEC-021 D3, D8). Peer Spec never
- *  reads, holds or passes the credential.
+ *  reads or holds the stored credential.
  */
 export type SignInState = 
 /**  The program reports a sign-in with `method`; the account itself is never read. */
@@ -3989,6 +4009,8 @@ export type SignInSupport = {
 	 *  REQ-135.3); `None` when none is offered.
 	 */
 	command: string | null,
+	/**  How a person signs in with an API key of their own API account instead. */
+	api_key: ApiKeySignIn,
 };
 
 /**  Metadata discovery reports unavailable packages individually rather than hiding failed work. */
