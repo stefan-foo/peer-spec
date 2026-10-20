@@ -8,7 +8,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { StepFailure } from "../window.mjs";
-import { codexKeyAccount, installFakeClaude, installFakeProvider } from "./fake-provider.mjs";
+import { codexKeyAccount, installFakeClaude, installFakeProvider, text, waitForParts } from "./fake-provider.mjs";
 
 export const name = "claude-api-key";
 export const description =
@@ -18,16 +18,6 @@ const VIEW = ".settings-view";
 const CLAUDE_ROW = `${VIEW} .provider-layout [role=option]:nth-child(2)`;
 const DETAILS = `${VIEW} .provider-details`;
 const SHEET = "dialog.provider-key-dialog";
-
-const text = (window, selector) =>
-  window.evaluate(`document.querySelector(${JSON.stringify(selector)})?.textContent ?? null`);
-
-async function waitForParts(window, description, selector, ...parts) {
-  await window.waitUntil(description, async () => {
-    const shown = await text(window, selector);
-    return shown !== null && parts.every((part) => shown.includes(part));
-  }, { timeout: 60_000 });
-}
 
 export async function run(app) {
   const { window } = app;

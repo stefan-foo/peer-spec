@@ -5,7 +5,7 @@
 // key in clear text: light, dark and 900 px.
 
 import { StepFailure } from "../window.mjs";
-import { codexKeyAccount, installFakeProvider } from "./fake-provider.mjs";
+import { codexKeyAccount, installFakeProvider, text, waitForParts } from "./fake-provider.mjs";
 
 export const name = "codex-api-key";
 export const description =
@@ -17,16 +17,6 @@ const CODEX_ROW = `${VIEW} .provider-layout [role=option]:nth-child(1)`;
 const DETAILS = `${VIEW} .provider-details`;
 const SHEET = "dialog.provider-key-dialog";
 const FIELD = `${SHEET} input`;
-
-const text = (window, selector) =>
-  window.evaluate(`document.querySelector(${JSON.stringify(selector)})?.textContent ?? null`);
-
-async function waitForParts(window, description, selector, ...parts) {
-  await window.waitUntil(description, async () => {
-    const shown = await text(window, selector);
-    return shown !== null && parts.every((part) => shown.includes(part));
-  }, { timeout: 60_000 });
-}
 
 /** Fails when the key is anywhere in the page: a field's value, text or an attribute. */
 async function expectKeyGone(window, when) {

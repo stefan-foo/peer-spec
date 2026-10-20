@@ -26,7 +26,7 @@ const subscriptionNames: Readonly<Record<ProviderKind, string>> = {
 };
 
 /** Who publishes each provider's program, whose terms apply to the person's own sign-in (SPEC-021 D9). */
-const vendorNames: Readonly<Record<ProviderKind, string>> = { codex: "OpenAI", claude: "Anthropic" };
+export const vendorNames: Readonly<Record<ProviderKind, string>> = { codex: "OpenAI", claude: "Anthropic" };
 
 /** How Peer Spec looks for each provider's program, for the Program row's info popover. */
 export const executableInfo: Readonly<Record<ProviderKind, string>> = {
