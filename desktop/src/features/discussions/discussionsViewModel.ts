@@ -1,4 +1,5 @@
-import type { DiscussionScope, DiscussionSummary, Draft } from "../../generated/bindings";
+import type { DiscussionAnchor, DiscussionScope, DiscussionSummary, Draft } from "../../generated/bindings";
+import { attachmentOf } from "./discussionModel";
 
 /**
  * Presentation of the Discussions panel's list (SPEC-015 REQ-089): the one list of every discussion
@@ -97,6 +98,89 @@ export function openDiscussionCount(
   open: ReadonlyArray<DiscussionSummary>,
 ): number {
   return new Set([...needsYou, ...open].map((summary) => summary.id)).size;
+}
+
+/**
+ * How the rows of each group are ordered: the core's order (newest activity first), or the order
+ * of the passages in the specification.
+ */
+export type DiscussionOrder = "activity" | "document";
+
+export const discussionOrderLabels: Readonly<Record<DiscussionOrder, string>> = {
+  activity: "Last activity",
+  document: "Document order",
+};
+
+/**
+ * Where an entry sits in the specification: a specification-wide discussion spans all of it and
+ * comes first; an inline one follows by its document, then by its located lines (one the core
+ * cannot locate follows the located ones of the document it was started in; one whose anchor is not
+ * read yet comes last).
+ */
+type DocumentPosition =
+  | { kind: "specification" }
+  | { kind: "passage"; path: string; located: { firstLine: number; start: number } | null }
+  | { kind: "unknown" };
+
+function documentPosition(entry: DiscussionEntry, anchor: DiscussionAnchor | undefined): DocumentPosition {
+  const scope = entry.kind === "draft" ? entry.draft.scope : entry.summary.scope;
+  if (scope === "Global") return { kind: "specification" };
+  if (anchor === undefined) return { kind: "unknown" };
+  const attachment = attachmentOf(anchor);
+  return attachment.kind === "attached"
+    ? {
+        kind: "passage",
+        path: attachment.path,
+        located: { firstLine: attachment.firstLine, start: attachment.start },
+      }
+    : { kind: "passage", path: anchor.original.relative_path, located: null };
+}
+
+const positionKinds: Readonly<Record<DocumentPosition["kind"], number>> = {
+  specification: 0,
+  passage: 1,
+  unknown: 2,
+};
+
+/**
+ * The entries of each group in document order: specification-wide discussions first, then inline
+ * ones by `documentPaths` (the specification's documents in their switcher order; a path not in it
+ * follows them, by name), then by line. The groups stay in their order, and entries at the same
+ * place keep their given order, so newest activity breaks ties.
+ */
+export function inDocumentOrder(
+  entries: ReadonlyArray<DiscussionEntry>,
+  anchorOf: (entry: DiscussionEntry) => DiscussionAnchor | undefined,
+  documentPaths: ReadonlyArray<string>,
+): DiscussionEntry[] {
+  const groupRank: Readonly<Record<DiscussionGroup, number>> = { needsYou: 0, open: 1, resolved: 2 };
+  const pathRank = new Map(documentPaths.map((path, index) => [path, index]));
+  const keyed = entries.map((entry, index) => ({
+    entry,
+    index,
+    position: documentPosition(entry, anchorOf(entry)),
+  }));
+  const compare = (a: DocumentPosition, b: DocumentPosition): number => {
+    if (a.kind !== "passage" || b.kind !== "passage") return positionKinds[a.kind] - positionKinds[b.kind];
+    if (a.path !== b.path) {
+      const rankA = pathRank.get(a.path) ?? Number.POSITIVE_INFINITY;
+      const rankB = pathRank.get(b.path) ?? Number.POSITIVE_INFINITY;
+      if (rankA !== rankB) return rankA < rankB ? -1 : 1;
+      return a.path < b.path ? -1 : 1;
+    }
+    if (a.located === null || b.located === null) {
+      return Number(a.located === null) - Number(b.located === null);
+    }
+    return a.located.firstLine - b.located.firstLine || a.located.start - b.located.start;
+  };
+  return keyed
+    .sort(
+      (a, b) =>
+        groupRank[a.entry.group] - groupRank[b.entry.group] ||
+        compare(a.position, b.position) ||
+        a.index - b.index,
+    )
+    .map(({ entry }) => entry);
 }
 
 /** Which discussions the list shows by where they are (REQ-089.1). */

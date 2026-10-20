@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import type { DiscussionSummary, Draft } from "../../generated/bindings";
+import type { DiscussionAnchor, DiscussionSummary, Draft } from "../../generated/bindings";
 import {
   discussionEntries,
   entryId,
   groupHeadingAt,
+  inDocumentOrder,
   inPlace,
   needsYouCountLabel,
   openDiscussionCount,
@@ -87,5 +88,101 @@ describe("the one list", () => {
     const needs = [summary("q"), summary("p")];
     expect(openDiscussionCount(needs, [summary("p"), summary("a")])).toBe(3);
     expect(openDiscussionCount([], [])).toBe(0);
+  });
+});
+
+describe("document order", () => {
+  const attached = (path: string, firstLine: number, start = firstLine * 10): DiscussionAnchor =>
+    ({
+      original: { relative_path: path },
+      current: {
+        Located: {
+          Attached: {
+            relative_path: path,
+            revision: "r",
+            range: { start, end: start + 5 },
+            lines: { first: firstLine, last: firstLine },
+          },
+        },
+      },
+    }) as unknown as DiscussionAnchor;
+  const unattached = (path: string): DiscussionAnchor =>
+    ({
+      original: { relative_path: path },
+      current: { Located: { Unattached: "RemovedContent" } },
+    }) as unknown as DiscussionAnchor;
+
+  const order = (
+    summaries: DiscussionSummary[],
+    anchors: Record<string, DiscussionAnchor>,
+    paths: string[] = ["requirements.md", "design.md"],
+    resolved: DiscussionSummary[] | null = null,
+  ) => {
+    const entries = discussionEntries([], summaries, resolved, []);
+    return inDocumentOrder(entries, (entry) => anchors[entryId(entry)], paths).map(entryId);
+  };
+  const inline = (id: string) => summary(id, { scope: "Inline" });
+
+  it("puts specification-wide discussions first, then passages by document and line", () => {
+    const anchors = {
+      a: attached("design.md", 3),
+      b: attached("requirements.md", 40),
+      c: attached("requirements.md", 7),
+    };
+    expect(order([inline("a"), inline("b"), summary("g"), inline("c")], anchors)).toEqual([
+      "g",
+      "c",
+      "b",
+      "a",
+    ]);
+  });
+
+  it("follows the switcher order of the documents, then the name of an unlisted one", () => {
+    const anchors = {
+      a: attached("z.md", 1),
+      b: attached("adrs/x.md", 1),
+      c: attached("design.md", 9),
+    };
+    expect(order([inline("a"), inline("b"), inline("c")], anchors, ["design.md", "adrs/x.md"])).toEqual([
+      "c",
+      "b",
+      "a",
+    ]);
+    expect(order([inline("a"), inline("b")], anchors, [])).toEqual(["b", "a"]);
+  });
+
+  it("places an unlocated passage after the located ones of its document, and unread anchors last", () => {
+    const anchors = {
+      a: unattached("requirements.md"),
+      b: attached("requirements.md", 50),
+      c: attached("design.md", 1),
+    };
+    expect(order([inline("a"), inline("b"), inline("c"), inline("d")], anchors)).toEqual([
+      "b",
+      "a",
+      "c",
+      "d",
+    ]);
+  });
+
+  it("keeps the groups and the given order at the same place", () => {
+    const anchors = {
+      a: attached("design.md", 1),
+      b: attached("design.md", 1),
+      r: attached("requirements.md", 1),
+    };
+    const entries = discussionEntries(
+      [{ ...inline("a"), attention: "Question" }],
+      [summary("g"), inline("b")],
+      [{ ...inline("r"), resolved: true }],
+      [],
+    );
+    expect(
+      inDocumentOrder(entries, (entry) => anchors[entryId(entry) as keyof typeof anchors], [
+        "requirements.md",
+        "design.md",
+      ]).map(entryId),
+    ).toEqual(["a", "g", "b", "r"]);
+    expect(order([inline("b"), inline("a")], anchors).join()).toBe("b,a");
   });
 });

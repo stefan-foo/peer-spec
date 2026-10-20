@@ -106,6 +106,11 @@ export function switcherSections(entries: readonly DocumentEntry[], query = ""):
   ].filter((section) => section.documents.length > 0);
 }
 
+/** The paths of every document, in the switcher's order. */
+export function switcherPaths(entries: readonly DocumentEntry[]): string[] {
+  return switcherSections(entries).flatMap((section) => section.documents.map(({ path }) => path));
+}
+
 /**
  * The document Ctrl+Tab (`next`) or Ctrl+Shift+Tab (`previous`) moves to from `shownPath`, in the
  * switcher's order, wrapping around. With no document shown (or one the inventory does not list)
@@ -116,7 +121,7 @@ export function adjacentDocument(
   shownPath: string | null,
   direction: "next" | "previous",
 ): string | null {
-  const paths = switcherSections(entries).flatMap((section) => section.documents.map(({ path }) => path));
+  const paths = switcherPaths(entries);
   const index = paths.findIndex((path) => path === shownPath);
   if (paths.length === 0 || (index >= 0 && paths.length === 1)) return null;
   if (index < 0) return (direction === "next" ? paths[0] : paths[paths.length - 1]) ?? null;
