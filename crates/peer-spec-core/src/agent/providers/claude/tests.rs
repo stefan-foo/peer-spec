@@ -217,7 +217,7 @@ fn a_claude_turn_follows_the_contract_and_the_next_turn_resumes_its_session() {
     ] {
         assert!(first_argv.iter().any(|a| a == expected), "{expected}");
     }
-    assert_eq!(after(&first_argv, "--permission-mode"), Some("dontAsk"));
+    assert_eq!(after(&first_argv, "--permission-mode"), Some("default"));
     assert_eq!(after(&first_argv, "--input-format"), Some("stream-json"));
     assert_eq!(after(&first_argv, "--output-format"), Some("stream-json"));
     // A specification turn works in its workspace with the commands setting on; the question
@@ -463,7 +463,8 @@ fn deletion_is_unavailable_without_commands() {
         .filter(|row| row.tool_class == crate::agent::ToolClass::ShellCommands)
         .map(|row| row.enforcement)
         .collect();
-    assert_eq!(commands.len(), 3, "denied reads, workspace writes, network");
+    // Web access is on (the default), so commands have the network and no such row is claimed.
+    assert_eq!(commands.len(), 2, "denied reads, workspace writes");
     let expected = if sandboxed {
         Enforcement::Unverified
     } else {
@@ -827,6 +828,8 @@ fn real_claude_commands_write_only_the_workspace() {
         policy: &policy,
         grant,
         web: false,
+        // Without a person to answer, nothing the rules do not allow may be asked.
+        permission_mode: super::invocation::PermissionMode::DontAsk,
     }
     .command()
     .current_dir(&workspace)
@@ -1375,32 +1378,110 @@ fn stop_while_a_claude_question_is_open_denies_it_and_interrupts() {
     assert!(!claude.app.list_agent_question_drafts(&run.run_id).unwrap()[0].is_live);
 }
 
-/// SPEC-026 D5: every other control request Claude Code sends is denied (a permission request,
-/// another hook, an unknown subtype) and the turn continues.
+/// A permission request (`can_use_tool`) waits for the person as the run's approval request; the
+/// admitted answer returns as `allow` with the input unchanged, or `deny`. Every other control
+/// request Claude Code sends (another hook, an unknown subtype) is denied and the turn continues.
 #[test]
-fn other_claude_control_requests_are_denied_and_the_turn_continues() {
+fn claude_permission_requests_wait_for_the_person_and_other_requests_are_denied() {
+    for (label, expected) in [
+        (
+            crate::agent::approvals::ALLOW,
+            json!({"behavior": "allow", "updatedInput": {"command": "glab mr view 7"}}),
+        ),
+        (
+            crate::agent::approvals::DENY,
+            json!({"behavior": "deny", "message": "The person denied this."}),
+        ),
+    ] {
+        let claude = Claude::new(json!({"requests_before_ask": [
+            {"subtype": "can_use_tool", "tool_name": "Bash",
+                "input": {"command": "glab mr view 7"}, "tool_use_id": "toolu_bash",
+                "decision_reason": "Network access"},
+            {"subtype": "hook_callback", "callback_id": "other_hook",
+                "input": {"tool_name": "Bash", "tool_input": {}}},
+            {"subtype": "mcp_message", "server_name": "x", "message": {}}
+        ]}));
+        let run = claude.ask(AgentActionIntent::Answer);
+        let waiting = claude.await_run(&run.run_id, |run| {
+            run.status == AgentRunStatus::WaitingForAnswers
+        });
+        let request = waiting.question_request.unwrap();
+        let approval = request.approval.clone().unwrap();
+        assert_eq!(approval.kind, crate::agent::AgentApprovalKind::Command);
+        assert_eq!(approval.command.as_deref(), Some("glab mr view 7"));
+        assert_eq!(approval.tool.as_deref(), Some("Bash"));
+        assert_eq!(approval.reason.as_deref(), Some("Network access"));
+        assert!(control_responses(&claude).is_empty(), "the turn waits");
+        let draft = claude
+            .app
+            .save_agent_question_draft(
+                &run.run_id,
+                &request.request_id,
+                0,
+                vec![crate::agent::AgentAnswer {
+                    question_id: crate::agent::approvals::QUESTION_ID.into(),
+                    answers: vec![label.into()],
+                }],
+            )
+            .unwrap();
+        claude
+            .app
+            .answer_agent_questions(&run.run_id, &request.request_id, draft.revision)
+            .unwrap();
+        let finished = claude.await_run(&run.run_id, |run| !run.status.is_active());
+        assert_eq!(
+            finished.status,
+            AgentRunStatus::Completed,
+            "{:?}",
+            finished.error
+        );
+        let reason = "Peer Spec does not allow this request in a discussion turn.";
+        assert_eq!(
+            control_responses(&claude),
+            [
+                json!({"type": "control_response", "response": {"subtype": "success",
+                    "request_id": "other-0", "response": expected}}),
+                json!({"type": "control_response", "response": {"subtype": "success",
+                    "request_id": "other-1", "response": {"hookSpecificOutput": {
+                        "hookEventName": "PreToolUse", "permissionDecision": "deny",
+                        "permissionDecisionReason": reason}}}}),
+                json!({"type": "control_response", "response": {"subtype": "error",
+                    "request_id": "other-2", "error": reason}}),
+            ]
+        );
+    }
+}
+
+/// Stop while an approval is open denies it, then interrupts; the run stops.
+#[test]
+fn stop_while_a_claude_approval_is_open_denies_it() {
     let claude = Claude::new(json!({"requests_before_ask": [
-        {"subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "rm -rf /"},
-            "tool_use_id": "toolu_bash"},
-        {"subtype": "hook_callback", "callback_id": "other_hook",
-            "input": {"tool_name": "Bash", "tool_input": {}}},
-        {"subtype": "mcp_message", "server_name": "x", "message": {}}
+        {"subtype": "can_use_tool", "tool_name": "WebFetch",
+            "input": {"url": "https://gitlab.com/group/project"}, "tool_use_id": "toolu_fetch"}
     ]}));
-    let run = claude.finished(AgentActionIntent::Answer);
-    assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
-    let reason = "Peer Spec does not allow this request in a discussion turn.";
+    let run = claude.ask(AgentActionIntent::Answer);
+    let waiting = claude.await_run(&run.run_id, |run| {
+        run.status == AgentRunStatus::WaitingForAnswers
+    });
+    let approval = waiting.question_request.unwrap().approval.unwrap();
     assert_eq!(
-        control_responses(&claude),
-        [
-            json!({"type": "control_response", "response": {"subtype": "success",
-                "request_id": "other-0", "response": {"behavior": "deny", "message": reason}}}),
-            json!({"type": "control_response", "response": {"subtype": "success",
-                "request_id": "other-1", "response": {"hookSpecificOutput": {
-                    "hookEventName": "PreToolUse", "permissionDecision": "deny",
-                    "permissionDecisionReason": reason}}}}),
-            json!({"type": "control_response", "response": {"subtype": "error",
-                "request_id": "other-2", "error": reason}}),
-        ]
+        approval.kind,
+        crate::agent::AgentApprovalKind::NetworkAccess
+    );
+    assert_eq!(approval.network_host.as_deref(), Some("gitlab.com"));
+    claude.app.stop_agent(&run.run_id).unwrap();
+    let stopped = claude.await_run(&run.run_id, |run| !run.status.is_active());
+    assert_eq!(
+        stopped.status,
+        AgentRunStatus::Stopped,
+        "{:?}",
+        stopped.error
+    );
+    assert_eq!(
+        control_responses(&claude)[0],
+        json!({"type": "control_response", "response": {"subtype": "success",
+            "request_id": "other-0", "response": {"behavior": "deny",
+                "message": "The person stopped the turn."}}})
     );
 }
 
@@ -1506,7 +1587,7 @@ fn scn_422_claude_web_access_follows_the_switch_and_lists_queries_and_urls() {
     let second_argv = argv(&claude.invocations()[1]);
     assert!(!after(&second_argv, "--tools").unwrap().contains("Web"));
     assert!(!after(&second_argv, "--settings").unwrap().contains("Web"));
-    assert!(last_user_text(&claude).contains("Web: off."));
+    assert!(last_user_text(&claude).contains("Web: off —"));
     assert_eq!(
         web_search(&second.run_id),
         crate::agent::IntegrationState::Disabled

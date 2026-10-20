@@ -14,18 +14,20 @@ export const webAccessLabel = "Web access";
 const webAccessInfo: Readonly<Record<ProviderKind, { title: string; details: string }>> = {
   codex: {
     title: "About web access",
-    details: "Codex may search the web. Off also turns off Codex apps, which can reach the web.",
+    details:
+      "Codex may search the web, and its commands may use the network (for example git or glab). Off also turns off Codex apps, which can reach the web.",
   },
   claude: {
     title: "About web access",
     details:
-      "Claude Code may search the web and fetch pages. Every query and address is listed in the run's work steps.",
+      "Claude Code may search the web and fetch pages, and its commands may use the network. Every query and address is listed in the run's work steps.",
   },
 };
 
 /**
  * "Web access" of one provider (SPEC-026 D6): on unless turned off, saved at once and applied from
- * the provider's next turn. Shell commands get no network from this switch.
+ * the provider's next turn. It also decides whether the provider's commands may use the network;
+ * off, they have none.
  */
 export function WebAccessRow({ provider }: { provider: ProviderKind }): ReactElement {
   const [readFailure, setReadFailure] = useState<string | null>(null);

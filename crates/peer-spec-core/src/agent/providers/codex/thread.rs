@@ -64,8 +64,12 @@ pub(in crate::agent) fn turn(
         context_file.flush()?;
     }
     stop.check()?;
-    // Web access is set per thread, not inherited from the user's Codex configuration (SPEC-026 D6).
-    let web = persistence::settings_at(state.directory())?.codex_web;
+    // Web access is set per thread, not inherited from the user's Codex configuration (SPEC-026
+    // D6), and gives commands the network too; approvals go to the person or, with auto review
+    // on, to Codex's reviewer. Both apply from the next turn: each turn starts its own process.
+    let settings = persistence::settings_at(state.directory())?;
+    let web = settings.codex_web;
+    let approvals = policy::Approvals::for_turn(settings.codex_auto_review);
     let opened = opening::open(
         state.provider_cache(),
         &SessionTarget {
@@ -82,6 +86,8 @@ pub(in crate::agent) fn turn(
                 ProtocolContract::Skills
             },
             policy: &policy,
+            network: web,
+            approvals,
         },
         stop,
     )?;
@@ -95,7 +101,7 @@ pub(in crate::agent) fn turn(
             &RunContainment::new(
                 ProviderKind::Codex,
                 &policy,
-                opened.properties.clone(),
+                crate::agent::policy::for_command_network(opened.properties.clone(), web),
                 policy::with_web_access(opened.integrations.clone(), web),
             ),
         )?;
@@ -113,6 +119,7 @@ pub(in crate::agent) fn turn(
         &opened.integration_settings,
         &policy,
         web,
+        approvals,
         &mut transport,
     )?;
     let thread_id = response["thread"]["id"]
@@ -180,8 +187,8 @@ pub(in crate::agent) fn turn(
 /// `integration_settings` are the redacted settings read on `transport`; their digest is recorded
 /// in the requested boundary for audit and is not compared on resume. `policy` is the context's
 /// containment policy, whose instructions and overrides the boundary holds. `web` sets the
-/// thread's web access ([`policy::thread_config`]); it is not part of the boundary, so changing it
-/// never refuses a context.
+/// thread's web access ([`policy::thread_config`]) and `approvals` its approval policy and
+/// reviewer; neither is part of the boundary, so changing them never refuses a context.
 #[allow(clippy::too_many_arguments)]
 fn open_thread(
     state: &Arc<CoreState>,
@@ -192,6 +199,7 @@ fn open_thread(
     integration_settings: &Value,
     policy: &ContainmentPolicy,
     web: bool,
+    approvals: policy::Approvals,
     transport: &mut Transport,
 ) -> Result<Value, WorkbenchError> {
     let mut continuation = continuity::load(
@@ -233,8 +241,9 @@ fn open_thread(
         configuration,
     )?;
     let mut params = json!({"cwd":capture.working_directory(),"model":configuration.model.model_id,
-        "approvalPolicy":"never","permissions":"peer-ask","developerInstructions":continuity::DEVELOPER_INSTRUCTIONS,
+        "permissions":"peer-ask","developerInstructions":continuity::DEVELOPER_INSTRUCTIONS,
         "runtimeWorkspaceRoots":runtime_workspace_roots,"config":policy::thread_config(web)});
+    approvals.thread_params(&mut params);
     let method = if let Some(id) = &continuation.thread_id {
         params["threadId"] = json!(id);
         params["excludeTurns"] = json!(true);
@@ -260,7 +269,7 @@ fn open_thread(
             return Err(error);
         }
     };
-    let boundary = Boundary::from_response(requested, &response, configuration, capture)
+    let boundary = Boundary::from_response(requested, &response, configuration, capture, approvals)
         .map_err(|_| continuity::refused())?;
     capture
         .repository
@@ -276,7 +285,7 @@ fn open_thread(
         .is_some_and(|id| id != &thread_id)
         || previous
             .as_ref()
-            .is_some_and(|previous| previous.effective_boundary() != boundary.effective_boundary())
+            .is_some_and(|previous| !previous.same_effective_boundary(&boundary))
     {
         return Err(continuity::refused());
     }

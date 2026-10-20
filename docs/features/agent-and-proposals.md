@@ -48,7 +48,16 @@ When the composer's model differs from the one the discussion's agent context la
 
 ## Web access
 
-Both providers may use the web by default (SPEC-026 D6); Settings → Providers → each provider has a **Web access** switch (see [Settings and storage](settings-and-storage.md)). Claude Code is offered `WebSearch` and `WebFetch`; Codex web search is set by Peer Spec. Every search query and fetched address is a work step of the run (labelled "Searched the web" with the query and "Fetched" with the address) in the transcript's opened work line and in the run's details. The switch gives shell commands no network. Focused validation: `node scripts/e2e/run.mjs web-steps`.
+Both providers may use the web by default (SPEC-026 D6); Settings → Providers → each provider has a **Web access** switch (see [Settings and storage](settings-and-storage.md)). Claude Code is offered `WebSearch` and `WebFetch`; Codex web search is set by Peer Spec. Every search query and fetched address is a work step of the run (labelled "Searched the web" with the query and "Fetched" with the address) in the transcript's opened work line and in the run's details. The switch also decides whether the provider's commands (for example `git`, `gh`, `glab` or `curl`) may use the network: on, they may; off, there is no web search or fetch and commands have no network. Focused validation: `node scripts/e2e/run.mjs web-steps`.
+
+## Auto review
+
+Settings → Providers → Codex and Claude Code each have an **Auto review** switch, off by default (`[provider.codex] auto_review`, `[provider.claude] auto_review`; a missing key reads as off). Off, an action outside the provider's allowed rules is refused. On, the provider's own auto mode decides it:
+
+- **Codex:** actions outside its sandbox (for example a command that needs the network while Web access is off, or a write outside the private copy) go to Codex's own reviewer, which approves or denies them.
+- **Claude Code:** its auto mode reviews each action outside the allowed rules and allows the safe ones. It never changes the specification directly; edits still go through proposals. If the account's model does not offer auto mode, the turn stops with a message to turn Auto review off.
+
+The choice applies from the next turn. See [Settings and storage](settings-and-storage.md).
 
 ## Claude Code commands
 
@@ -56,7 +65,7 @@ Settings → Providers → Claude Code has **Allow Claude Code to run commands**
 
 - **macOS:** Bash runs in Claude Code's own sandbox, which allows writes only in the workspace and temporary folders and denies them in the repository and the turn context folder. This is written but not yet run on a Mac; the run's matrix labels those rows Unverified until it is.
 - **Windows:** Claude Code has no sandbox on Windows, so Bash runs **unconfined**: a command can change files outside the workspace, including the real repository, without review (it wrote to the repository in the probe). The Settings row carries a **Not sandboxed** tag and its info popover says so, and the run's matrix labels the Bash rows Not sandboxed.
-- Codex has no such switch; its sandbox always confines commands to the workspace and scratch folder.
+- Codex has no such switch; its sandbox always confines commands to the workspace and scratch folder, and its network follows Web access.
 
 Focused validation: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- claude persistence::tests::the_claude_code_section`, and with a real signed-in Claude Code `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- --ignored --nocapture real_claude_commands_write_only_the_workspace` (macOS: `./scripts/test-core.sh -p peer-spec-core -- --ignored real_claude_commands_write_only_the_workspace`); from `desktop/` `npx vitest run src/features/settings`. See also [Settings and storage](settings-and-storage.md).
 

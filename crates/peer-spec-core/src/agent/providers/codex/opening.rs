@@ -45,6 +45,12 @@ pub(in crate::agent) struct SessionTarget<'a> {
     /// The containment policy of the session: the context's recorded version for a turn, the
     /// current version for a refinement.
     pub policy: &'a ContainmentPolicy,
+    /// Whether the session's commands may open network connections: a turn's web setting; off
+    /// for a refinement, which runs no command.
+    pub network: bool,
+    /// Who answers the session's approval requests: the person or Codex's reviewer for a turn,
+    /// nobody (`never`) for a refinement.
+    pub approvals: policy::Approvals,
 }
 
 /// A provider process that passed every setup check, ready for `thread/start` or
@@ -91,7 +97,7 @@ pub(in crate::agent) fn open(
     )?;
     stop.check()?;
     let overrides = policy::run_overrides(
-        policy::base_overrides(),
+        policy::base_overrides(target.approvals),
         target.capture,
         target.repository_root,
         target.workspace,
@@ -99,6 +105,7 @@ pub(in crate::agent) fn open(
         target.scratch,
         configuration,
         target.policy,
+        target.network,
     )?;
     let mut transport = Transport::spawn(
         executable,

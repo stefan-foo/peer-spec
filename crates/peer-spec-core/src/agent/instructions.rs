@@ -106,10 +106,8 @@ pub(super) fn turn_context(facts: &TurnFacts<'_>) -> String {
     lines.push(format!("Scratch: {}", facts.scratch.display()));
     lines.push(format!("Turn context: {}", facts.turn_context.display()));
     match facts.web {
-        Some(true) => {
-            lines.push("Web: on — search and fetch tools only; commands have no network.".into())
-        }
-        Some(false) => lines.push("Web: off.".into()),
+        Some(true) => lines.push("Web: on — web search and fetch tools and network access.".into()),
+        Some(false) => lines.push("Web: off — no web tools and no network access.".into()),
         None => {}
     }
     match facts.intent {

@@ -62,6 +62,8 @@ pub(in crate::agent) fn execute(
                 ProtocolContract::Skills
             },
             policy,
+            network: false,
+            approvals: super::policy::Approvals::Never,
         },
         &stop,
     )?;
@@ -120,6 +122,7 @@ pub(in crate::agent) fn start_thread(
     capture: &Path,
     web: bool,
 ) -> Result<String, WorkbenchError> {
+    // Refinement has no one to ask: nothing escalates.
     let response = transport.request("thread/start", json!({
         "cwd":working_directory, "model":configuration.model.model_id,
         "approvalPolicy":"never", "permissions":"peer-ask", "developerInstructions":INSTRUCTIONS,
@@ -127,7 +130,12 @@ pub(in crate::agent) fn start_thread(
         "allowProviderModelFallback":false, "ephemeral":true,
         "config":super::policy::thread_config(web)
     }))?;
-    super::policy::verify_thread(&response, configuration, working_directory)?;
+    super::policy::verify_thread(
+        &response,
+        configuration,
+        working_directory,
+        super::policy::Approvals::Never,
+    )?;
     response["thread"]["id"]
         .as_str()
         .filter(|id| !id.is_empty())

@@ -5,6 +5,7 @@
 //! ([`choice`]), one worker thread per admitted run owns its provider session (`runner`), stops
 //! are signals that return at once (the worker settles the run), and `Workbench::close` joins
 //! workers with a bound before it releases the data directory.
+mod approvals;
 mod capture;
 mod choice;
 mod composer;
@@ -891,6 +892,27 @@ impl Workbench {
         state.publish_settings_changed(SettingsArea::Agent)
     }
 
+    /// Whether `provider`'s own reviewer decides the approval requests of its discussion turns
+    /// (auto review): Codex's `auto_review` approvals reviewer, Claude Code's auto mode. Off
+    /// unless turned on; off, each request waits for the person's answer in the discussion. Reads
+    /// the settings file only.
+    pub fn provider_auto_review(&self, provider: ProviderKind) -> Result<bool, WorkbenchError> {
+        persistence::settings_at(self.core.directory())?.auto_review(provider)
+    }
+
+    /// Saves whether `provider`'s own reviewer decides its approval requests, keeping every other
+    /// setting. The next turn uses it; a running turn keeps its mode, and a context continues
+    /// either way. Publishes [`crate::ChangeKind::SettingsChanged`].
+    pub fn save_provider_auto_review(
+        &self,
+        provider: ProviderKind,
+        enabled: bool,
+    ) -> Result<(), WorkbenchError> {
+        let state = self.writer()?;
+        persistence::save_auto_review(&state.store, provider, enabled)?;
+        state.publish_settings_changed(SettingsArea::Agent)
+    }
+
     /// Marks the provider's held account limits stale after its settings were saved, since they
     /// may belong to another executable or account, and lets the next opened usage view read again
     /// (SPEC-012 D4, R5.4).
@@ -1549,13 +1571,17 @@ impl Workbench {
         cancellation.check()?;
         let _temporary_files = self.temporary_files_lease()?;
         let policy = policy::ContainmentPolicy::current(self.core.directory())?;
+        let settings = persistence::settings_at(self.core.directory())?;
+        // With web access on, a turn's commands have the network, so it claims no such row.
         let mut expected = RunContainment::new(
             ProviderKind::Codex,
             &policy,
-            providers::codex::policy::matrix(&policy, crate::platform::HOST_OS),
+            policy::for_command_network(
+                providers::codex::policy::matrix(&policy, crate::platform::HOST_OS),
+                settings.codex_web,
+            ),
             Vec::new(),
         );
-        let settings = persistence::settings_at(self.core.directory())?;
         let directory = self.agent_setup_directory()?;
         let read = providers::codex::executable::require_enabled(&settings.codex)
             .and_then(|()| persistence::codex_executable(&settings.codex))

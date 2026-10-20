@@ -15,6 +15,7 @@
 //!
 //! [`ProviderKind`]: super::ProviderKind
 pub(in crate::agent) mod account;
+mod approvals;
 pub(in crate::agent) mod boundary;
 pub(in crate::agent) mod compaction;
 mod diagnostics;
