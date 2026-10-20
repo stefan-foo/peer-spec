@@ -2,9 +2,9 @@ import { type ReactElement, useState } from "react";
 
 import { Button, InfoButton } from "../../components";
 import type { ProviderStatus } from "../../generated/bindings";
-import { CopyButton } from "../agent/CopyButton";
 import { DetailRow } from "./DetailRow";
 import { ProviderApiKeyDialog } from "./ProviderApiKeyDialog";
+import { ProviderCommand } from "./ProviderCommand";
 import { signInLabel } from "./providerState";
 import type { ProviderSignInControl } from "./useProviderSignIn";
 
@@ -94,14 +94,11 @@ export function ProviderSignIn({ status, signIn: control }: ProviderSignInProps)
         }
       />
       {support.command !== null && !signedIn && installed && (
-        <div className="provider-command">
-          <code>{support.command}</code>
-          <CopyButton read={() => support.command ?? ""} />
-          <InfoButton
-            title={`How to sign in to ${name}`}
-            details={`Run this command in a terminal, then come back: ${name} reports the sign-in, and the state here refreshes when this window regains focus or when you choose Check again. ${name} keeps the sign-in; Peer Spec never sees your credentials.`}
-          />
-        </div>
+        <ProviderCommand
+          command={support.command}
+          infoTitle={`How to sign in to ${name}`}
+          info={`Run this command in a terminal, then come back: ${name} reports the sign-in, and the state here refreshes when this window regains focus or when you choose Check again. ${name} keeps the sign-in; Peer Spec never sees your credentials.`}
+        />
       )}
       {keySheet && (
         <ProviderApiKeyDialog

@@ -202,3 +202,15 @@ export function codexKeyAccount(app, acceptedKey) {
     { method: "account/logout", steps: [{ delete: stored }, { respond: {} }] },
   ];
 }
+
+/** The text of the element at `selector`, or `null` when there is none. */
+export const text = (window, selector) =>
+  window.evaluate(`document.querySelector(${JSON.stringify(selector)})?.textContent ?? null`);
+
+/** Waits until the text of the element at `selector` contains every part. */
+export async function waitForParts(window, description, selector, ...parts) {
+  await window.waitUntil(description, async () => {
+    const shown = await text(window, selector);
+    return shown !== null && parts.every((part) => shown.includes(part));
+  }, { timeout: 60_000 });
+}
