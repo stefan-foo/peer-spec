@@ -35,6 +35,7 @@ import { FilterMenu } from "./FilterMenu";
 import { OneSessionStrip } from "./OneSessionStrip";
 import { rowAgentStatus } from "./rowAgentStatus";
 import { type DiscussionList as LoadedList, useDiscussionList } from "./useDiscussionList";
+import { useEveryPage } from "./useEveryPage";
 
 /** The longest first line of an unposted discussion’s text shown in its row. */
 const draftPreviewCharacters = 80;
@@ -108,6 +109,14 @@ export function DiscussionList({
   const editing = useSpecificationEditing(specificationId);
   const jobs = editing.activity?.jobs ?? [];
   const now = useMinuteClock();
+  // Document order sorts every discussion, so it loads every page and shows the rows once they are in.
+  const allLoaded = useEveryPage(
+    needsYou,
+    open,
+    showResolved ? resolved : null,
+    order === "document",
+    specificationId,
+  );
 
   const anchorOf = (entry: DiscussionEntry) =>
     entry.kind === "draft" ? draftAnchors.get(entry.draft.id) : anchors.anchors.get(entry.summary.id);
@@ -124,7 +133,8 @@ export function DiscussionList({
       shownPath,
     ),
   );
-  const entries = order === "document" ? inDocumentOrder(listed, anchorOf, documentPaths) : listed;
+  const entries =
+    order === "activity" ? listed : allLoaded ? inDocumentOrder(listed, anchorOf, documentPaths) : [];
   // The discussions the list holds, which name the One session strip's requests.
   const summaries = useMemo(
     () =>
@@ -138,7 +148,7 @@ export function DiscussionList({
   );
   const selectedEntryId =
     selectedDraftId === null ? (selectedId ?? undefined) : draftEntryId(selectedDraftId);
-  const loading = needsYou.loading || open.loading;
+  const loading = needsYou.loading || open.loading || !allLoaded;
   const failures = [needsYou.failure, open.failure, showResolved ? resolved.failure : null].filter(
     (failure): failure is string => failure !== null,
   );
@@ -156,7 +166,8 @@ export function DiscussionList({
       if (selectedEntryId !== undefined) onOpen("keyboard", selectedEntryId);
     }
   };
-  const hasMore = open.hasMore || (showResolved && resolved.hasMore);
+  // Document order has loaded every page.
+  const hasMore = order === "activity" && (open.hasMore || (showResolved && resolved.hasMore));
   const loadMore = () => {
     if (open.hasMore) open.loadMore();
     else resolved.loadMore();
