@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { Message, PersonRef } from "../../generated/bindings";
 import { workLineModel } from "../agent/workLineModel";
 import { personColor } from "../collaboration/personColor";
+import { suggestedPromptFor } from "./discussionModel";
 import {
   addressedLabel,
   messageInstant,
@@ -32,6 +33,25 @@ const message = (overrides: Partial<Message>): Message => ({
 });
 
 describe("transcriptMarkup", () => {
+  it("keeps suggested replies out of the answer and offers only the latest own-agent answer's first prompt", () => {
+    const answer = message({
+      author: { Provider: { provider: "codex", model: "gpt" } },
+      suggested_replies: ["Yes, make this change", "Explain the tradeoffs"],
+    });
+    expect(suggestedPromptFor([answer])).toBe("Yes, make this change");
+    const markup = transcriptMarkup([answer]);
+    expect(markup).not.toContain("discussion-suggested-repl");
+    expect(markup).not.toContain("Yes, make this change");
+    expect(markup).toContain("<p>Hello</p>");
+    expect(suggestedPromptFor([answer, message({ id: "m2" })])).toBeNull();
+    expect(suggestedPromptFor([])).toBeNull();
+    expect(suggestedPromptFor([message({})])).toBeNull();
+    expect(suggestedPromptFor([{ ...answer, suggested_replies: [] }])).toBeNull();
+    expect(
+      suggestedPromptFor([{ ...answer, person: { id: "anna", label: "Anna", is_self: false, pin: null } }]),
+    ).toBeNull();
+  });
+
   it("offers instructions only beside the own agent's message actions", () => {
     const agent = { Provider: { provider: "codex", model: "gpt" } } as const;
     const own = transcriptMarkup([message({ author: agent })]);

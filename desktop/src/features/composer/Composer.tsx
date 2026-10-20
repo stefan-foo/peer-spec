@@ -78,6 +78,7 @@ export function Composer({
   onPosted,
   focusRequest = 0,
   placeholder,
+  suggestedPrompt = null,
   leading,
 }: {
   draft: Draft;
@@ -87,6 +88,8 @@ export function Composer({
   focusRequest?: number;
   /** Replaces the mode's prompt in the empty input (Home: "Start a discussion…"). */
   placeholder?: string;
+  /** The latest own-agent answer's first suggested reply, accepted into an empty draft with Tab. */
+  suggestedPrompt?: string | null;
   /** A control at the start of the control row (Home: the project the discussion starts in). */
   leading?: ReactNode;
 }) {
@@ -410,6 +413,7 @@ export function Composer({
           disabled={!snapshot.loaded}
           readOnly={busy}
           label="Message"
+          suggestedPrompt={snapshot.to.kind === "own_agent" && !running ? suggestedPrompt : null}
           placeholder={
             placeholder ??
             placeholderFor(snapshot, toName, advice.resume, {

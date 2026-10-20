@@ -12,8 +12,7 @@ import {
   setConversationResolved,
 } from "../../ipc/discussions";
 import { listDocuments } from "../../ipc/documents";
-import { sendSuggestedReply } from "../../ipc/composer";
-import { describeFailure, failureCode } from "../../ipc/host";
+import { describeFailure } from "../../ipc/host";
 import { openReference } from "../../ipc/references";
 
 import { RunInput } from "../agent/RunInput";
@@ -40,6 +39,7 @@ import {
   hasOtherParticipants,
   onlyYouCanSee,
   rowLocation,
+  suggestedPromptFor,
   transcriptParticipants,
 } from "./discussionModel";
 import { useTetheredQuote } from "./tetherEnds";
@@ -289,8 +289,6 @@ export function DiscussionThread({
     reportReadingFailure,
   );
   const working = failure.working;
-  // The answer whose suggested reply is being sent (SPEC-026 D15): its buttons stay disabled meanwhile.
-  const [sendingReplyFor, setSendingReplyFor] = useState<string | null>(null);
   const markup =
     selectedId === null || messages === undefined || (messages.length === 0 && working === null)
       ? null
@@ -300,7 +298,6 @@ export function DiscussionThread({
           ownPin,
           checkouts,
           peerTurns,
-          sendingReplyFor,
         });
   // Active steps and progress travel separately, so their updates keep this document and its slots intact.
   const content = useMemo(
@@ -451,23 +448,6 @@ export function DiscussionThread({
       )
       .finally(() => {
         setResolving(false);
-      });
-  };
-
-  const sendReply = (messageId: string, index: number) => {
-    if (sendingReplyFor !== null) return;
-    setSendingReplyFor(messageId);
-    setActionFailure(null);
-    sendSuggestedReply(selectedId, messageId, index)
-      .catch((error: unknown) => {
-        // A conflict means the reply is no longer offered (someone wrote since): reading again drops the buttons.
-        if (failureCode(error) !== "conflict") {
-          setActionFailure(`The reply could not be sent: ${describeFailure(error)}`);
-        }
-      })
-      .finally(() => {
-        setSendingReplyFor(null);
-        state.reload();
       });
   };
 
@@ -788,7 +768,6 @@ export function DiscussionThread({
           onOpenFileCitation={openCitation}
           onCopyMessage={copyMessage}
           onShowInstructions={showInstructions}
-          onSendSuggestedReply={sendReply}
           onRunFailureAction={failure.act}
           onEscape={panel?.onBack}
           onFindTarget={setFindTarget}
@@ -844,7 +823,12 @@ export function DiscussionThread({
       )}
       <CreationProposals conversationId={selectedId} presentation={presentation} />
       {proposals.footer}
-      <ThreadComposer conversationId={selectedId} presentation={presentation} onPosted={state.reload} />
+      <ThreadComposer
+        conversationId={selectedId}
+        presentation={presentation}
+        onPosted={state.reload}
+        suggestedPrompt={working === null ? suggestedPromptFor(messages ?? noMessages) : null}
+      />
       {editing && editable !== undefined && (
         <EditMessageDialog
           message={editable}

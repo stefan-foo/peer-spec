@@ -139,6 +139,7 @@ export function SkillInput({
   readOnly = false,
   label,
   placeholder,
+  suggestedPrompt = null,
   catalog,
   focusRequest,
   submitsOnReturn = true,
@@ -160,6 +161,8 @@ export function SkillInput({
   label: string;
   /** What the empty input suggests. */
   placeholder: string;
+  /** Suggested reply shown only in an empty field; plain Tab copies it into the editable draft. */
+  suggestedPrompt?: string | null;
   /** Discovers the skills the text may mention; called when the first `$` token is typed. */
   catalog: SkillCatalogSource;
   /** Increases to ask for the focus. */
@@ -333,6 +336,23 @@ export function SkillInput({
           return;
       }
     }
+    if (
+      event.key === "Tab" &&
+      !owned &&
+      !disabled &&
+      !readOnly &&
+      !event.shiftKey &&
+      !event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      event.currentTarget.value === "" &&
+      editor.getProjection().text === "" &&
+      suggestedPrompt !== null
+    ) {
+      event.preventDefault();
+      apply({ text: suggestedPrompt, mentions: [] }, suggestedPrompt.length);
+      return;
+    }
     if (event.key === "Escape" && owned) {
       // Cancelling a composition must not close the pane or card around the composer.
       event.preventDefault();
@@ -439,7 +459,12 @@ export function SkillInput({
         ref={field}
         className="composer-input"
         aria-label={label}
-        placeholder={placeholder}
+        placeholder={suggestedPrompt ?? placeholder}
+        aria-description={
+          suggestedPrompt !== null && projection.text === ""
+            ? "Press Tab to use this suggested reply"
+            : undefined
+        }
         aria-autocomplete="list"
         aria-controls={frame === null ? undefined : popupId}
         aria-activedescendant={frame === null ? undefined : `${popupId}-${String(completion.selectedIndex)}`}

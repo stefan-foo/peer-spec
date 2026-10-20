@@ -228,8 +228,6 @@ export interface TranscriptMarkers {
   checkouts?: ReadonlyMap<string, string> | undefined;
   /** Other people's agents cooking in the discussion (presence), each where its answer will appear. */
   peerTurns?: ReadonlyArray<PeerAgentTurn> | undefined;
-  /** The answer whose suggested reply is being sent; its buttons are disabled meanwhile (SPEC-026 D15). */
-  sendingReplyFor?: string | null | undefined;
 }
 
 const noMarkers: TranscriptMarkers = { working: null };
@@ -271,7 +269,6 @@ function messageMarkup(
   effort: string | undefined,
   byId: ReadonlyMap<string, Message>,
   checkouts: ReadonlyMap<string, string> | undefined,
-  sendingReply: boolean,
 ): string {
   const agent = message.author !== "LocalHuman";
   const own = message.person.is_self;
@@ -327,20 +324,12 @@ function messageMarkup(
     instant === null
       ? ""
       : `<time class="discussion-message-time" datetime="${instant.datetime}" title="${escapeText(instant.full)}"></time>`;
-  // The core fills these only for your own agent's latest answer; the renderer makes buttons of them (content
-  // carries none), in this order, which is the index a click posts.
-  const suggested =
-    message.suggested_replies.length === 0
-      ? ""
-      : `<div class="discussion-suggested-replies${sendingReply ? " is-sending" : ""}">${message.suggested_replies
-          .map((reply) => `<span class="discussion-suggested-reply">${escapeText(reply)}</span>`)
-          .join("")}</div>`;
   const instructions = agent && own ? '<span class="discussion-instructions">Instructions sent</span>' : "";
   const actions = `<div class="discussion-message-actions">${time}${instructions}</div>`;
   const body = `<div class="discussion-message-body">${agent ? staticWorkMarkup(message.id, agentWork) : ""}${message.html}</div>`;
   const open = `<article id="message-${escapeText(message.id)}" class="${classes.join(" ")}" tabindex="0"${spanIndex === undefined ? "" : ` data-ps-source="${String(spanIndex)}"`}>`;
   // Agent answers are unboxed under their name; people's messages are bubbles with the avatar beside.
-  return `${open}${avatar}<div class="discussion-bubble">${header}${body}${status}${suggested}</div>${actions}</article>`;
+  return `${open}${avatar}<div class="discussion-bubble">${header}${body}${status}</div>${actions}</article>`;
 }
 
 /**
@@ -406,7 +395,6 @@ export function transcriptMarkup(
         markers.reasoning?.get(message.id),
         byId,
         markers.checkouts,
-        markers.sendingReplyFor === message.id,
       ),
     )
     .join("");
