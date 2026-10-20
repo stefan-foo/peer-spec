@@ -20,6 +20,7 @@ export const providersSearchTerms: readonly string[] = [
   "Program",
   "Sign in",
   "Sign out",
+  "API key",
   "Check again",
   "Protection",
   "Check protection",
