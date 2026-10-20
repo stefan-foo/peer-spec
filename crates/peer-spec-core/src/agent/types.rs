@@ -496,6 +496,48 @@ pub struct AgentQuestionRequest {
     /// Async message questions receive answers as explicit user messages, not RPC responses.
     #[serde(default)]
     pub is_async_message: bool,
+    /// Set when the provider asks the person to approve an action outside what the turn allows
+    /// (`agent::approvals`). The request then holds exactly one question, `approval`, offering
+    /// the options `Allow` and `Deny`; it is answered like any other question.
+    #[serde(default)]
+    pub approval: Option<AgentApprovalRequest>,
+}
+/// What an approval request asks the person to allow (`agent::approvals`). Every text is the
+/// provider's own, untrusted and bounded to 4 KiB: a longer text is cut and ends with
+/// ` … [truncated]`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct AgentApprovalRequest {
+    pub kind: AgentApprovalKind,
+    /// The command line a command would run; `None` when the provider named none.
+    pub command: Option<String>,
+    /// The provider tool's name (Claude Code's tool, for example `WebFetch` or `Edit`).
+    pub tool: Option<String>,
+    /// A compact JSON summary of the tool input or of the requested permissions.
+    pub input: Option<String>,
+    /// The working directory the action would run in.
+    pub cwd: Option<String>,
+    /// The files or folders the action would touch, at most 32.
+    pub paths: Vec<String>,
+    /// The network host the action would reach.
+    pub network_host: Option<String>,
+    /// Why the provider asks, in its own words.
+    pub reason: Option<String>,
+}
+/// The kind of action an [`AgentApprovalRequest`] asks about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum AgentApprovalKind {
+    /// Run a command outside the sandbox or with more access than the turn has.
+    Command,
+    /// Write files the turn may not write.
+    FileChange,
+    /// Reach a network host the turn may not reach.
+    NetworkAccess,
+    /// Grant the turn additional filesystem or network permissions.
+    Permissions,
+    /// Use a provider tool the turn's rules do not allow.
+    ProviderTool,
 }
 /// Explicit submitted text; empty or stale answers are never inferred as consent.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

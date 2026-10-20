@@ -117,6 +117,7 @@ describe("full-window Settings", () => {
       "Plugins",
       "Skills",
       "Web access",
+      "Auto review",
       "Protection",
       "Check protection",
     ]) {

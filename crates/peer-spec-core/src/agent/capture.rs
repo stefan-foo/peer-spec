@@ -3045,7 +3045,7 @@ Later.
         // The web switch changed: only the web line is stated again.
         let switched = continued_turn(&fixture, &frozen, Some(held.clone()), false);
         let (_, action) = sent(&switched);
-        assert!(action.contains("Web: off."), "{action}");
+        assert!(action.contains("Web: off —"), "{action}");
         assert!(!action.contains("Copy:"), "{action}");
 
         // After a compaction nothing is on record: everything is stated once more.

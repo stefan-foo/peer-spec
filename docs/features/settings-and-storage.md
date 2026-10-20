@@ -119,10 +119,23 @@ Focused validation, from `desktop/`: `npx vitest run src/features/settings`; wit
 
 Settings → Providers → Codex and Claude Code each have a **Web access** switch, on by default
 (`provider_web_access`, `save_provider_web_access`; `[provider.codex] web`, `[provider.claude] web`). It saves at
-once and applies from the provider's next turn. Its (i) popover for Codex says "Codex may search the web.
-Off also turns off Codex apps, which can reach the web."; for Claude Code, "Claude Code may search the web
-and fetch pages. Every query and address is listed in the run's work steps." Settings search finds the
-row by "Web access". Focused validation: `node scripts/e2e/run.mjs providers-page`.
+once and applies from the provider's next turn. It also decides whether the provider's commands may use the
+network (for example git, gh, glab or curl); off, they have none. Its (i) popover for Codex says "Codex may
+search the web, and its commands may use the network (for example git or glab). Off also turns off Codex
+apps, which can reach the web."; for Claude Code, "Claude Code may search the web and fetch pages, and its
+commands may use the network. Every query and address is listed in the run's work steps." Settings search
+finds the row by "Web access". Focused validation: `node scripts/e2e/run.mjs providers-page`.
+
+## Auto review (desktop)
+
+Settings → Providers → Codex and Claude Code each have an **Auto review** switch right after Web access, off
+by default (`provider_auto_review`, `save_provider_auto_review`). It is stored as `auto_review` under
+`[provider.codex]` and `[provider.claude]` in `settings.toml`; a missing key reads as off. It saves at once and
+applies from the provider's next turn. On, the provider's own auto mode decides actions outside the allowed
+rules (Codex's reviewer; Claude Code's auto mode, which never changes the specification directly); off, they
+are refused. Its (i) popover explains both and, for Claude Code, that a model without auto mode stops the
+turn with a message to turn it off. Settings search finds the row by "Auto review". Focused validation, from
+`desktop/`: `npx vitest run src/features/settings`; with the real window: `node scripts/e2e/run.mjs settings`.
 
 ## Storage
 

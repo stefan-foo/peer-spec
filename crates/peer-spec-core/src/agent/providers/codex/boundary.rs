@@ -28,7 +28,10 @@ pub(in crate::agent) struct Boundary {
 /// context resumes only while these are unchanged. The developer instructions are not part of it:
 /// a running context receives a changed text on its next turn (SPEC-026 D4). The capture, scratch
 /// and workspace appear in the permission profile under the symbolic paths `/peer-capture`,
-/// `/peer-scratch` and `/peer-workspace`; the workspace's real path is the recorded `cwd`.
+/// `/peer-scratch` and `/peer-workspace`; the workspace's real path is the recorded `cwd`. The
+/// per-turn settings are not part of it either: the profile's network (the web setting) is
+/// recorded as off, and the approval policy and reviewer (auto review) are not compared
+/// ([`Boundary::verify_requested`]); each turn sets and verifies them itself.
 pub(in crate::agent) fn requested(
     configuration: &AgentConfiguration,
     capture: &Capture,
@@ -50,6 +53,7 @@ pub(in crate::agent) fn requested(
         Path::new("/peer-scratch"),
         configuration,
         policy,
+        false,
     )?;
     stable.extend(
         normalized
@@ -70,8 +74,18 @@ pub(in crate::agent) fn requested(
 }
 
 impl Boundary {
-    pub fn effective_boundary(&self) -> &Value {
-        &self.effective
+    /// Whether `other` reports the same effective boundary: the model provider, the permission
+    /// profile and the environment. The approvals reviewer is recorded but not compared: it follows
+    /// the auto review setting of each turn, which [`policy::verify_thread`] checks.
+    pub fn same_effective_boundary(&self, other: &Self) -> bool {
+        let compared = |effective: &Value| {
+            let mut effective = effective.clone();
+            if let Some(object) = effective.as_object_mut() {
+                object.remove("approvalsReviewer");
+            }
+            effective
+        };
+        compared(&self.effective) == compared(&other.effective)
     }
 
     /// Requires that `requested` keeps the recorded security boundary.
@@ -89,9 +103,10 @@ impl Boundary {
         response: &Value,
         configuration: &AgentConfiguration,
         capture: &Capture,
+        approvals: policy::Approvals,
     ) -> Result<Self, WorkbenchError> {
         let cwd = capture.working_directory();
-        policy::verify_thread(response, configuration, cwd)?;
+        policy::verify_thread(response, configuration, cwd, approvals)?;
         let runtime_workspace_roots = policy::runtime_workspace_roots(
             &capture.repository.root,
             &capture.directory,
@@ -151,6 +166,12 @@ fn security_request(value: &Value) -> Result<Value, WorkbenchError> {
         .get_mut("overrides")
         .and_then(Value::as_array_mut)
         .ok_or_else(refused)?;
-    overrides.retain(|entry| entry[0] != "model_reasoning_effort");
+    // The effort and the per-turn approval settings (auto review) may change between turns.
+    overrides.retain(|entry| {
+        !matches!(
+            entry[0].as_str(),
+            Some("model_reasoning_effort" | "approval_policy" | "approvals_reviewer")
+        )
+    });
     Ok(value)
 }
