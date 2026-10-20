@@ -101,7 +101,7 @@ function status(provider: ProviderKind, overrides: Partial<ProviderStatus> = {})
     version: null,
     state: "Ready",
     sign_in: "NotRequired",
-    sign_in_support: { in_app: false, command: null },
+    sign_in_support: { in_app: false, command: null, api_key: "NotOffered" },
     protection: "Unconfined",
     model_source: "Program",
     ...overrides,

@@ -191,6 +191,9 @@ const HOME_CREDENTIALS: &[&str] = &[
     ".codex/sessions",
     ".codex/history.jsonl",
     ".claude/.credentials.json",
+    // Claude Code's own configuration, where its Console (API-key) login has kept the key it
+    // created (`primaryApiKey`).
+    ".claude.json",
     ".claude/projects",
     ".bash_history",
     ".zsh_history",
@@ -679,6 +682,7 @@ mod tests {
                 ".npmrc",
                 ".codex/auth.json",
                 ".claude/.credentials.json",
+                ".claude.json",
             ] {
                 assert!(
                     catalog

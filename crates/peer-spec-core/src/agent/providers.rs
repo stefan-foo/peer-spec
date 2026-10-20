@@ -20,7 +20,7 @@ pub(super) mod process;
 pub(super) mod program_identity;
 
 use super::sign_in::AccountAdapter;
-use super::{ProtectionCheck, ProviderProtection, SignInSupport};
+use super::{ApiKeySignIn, ProtectionCheck, ProviderProtection, SignInSupport};
 use crate::platform;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -229,8 +229,8 @@ impl ProviderKind {
     }
 
     /// How Peer Spec signs this provider in and out in the app (SPEC-021 D3, REQ-135.2,
-    /// `Workbench::sign_in_provider`): Codex through its app-server's own browser login; `None`
-    /// for a provider that offers no in-app login.
+    /// `Workbench::sign_in_provider`): Codex through its app-server's own browser and API-key
+    /// logins; `None` for a provider that offers no in-app login.
     pub(super) fn account_adapter(self) -> Option<AccountAdapter> {
         match self {
             Self::Codex => Some(AccountAdapter::Codex),
@@ -242,7 +242,9 @@ impl ProviderKind {
 
     /// How a person signs in to this provider (SPEC-021 D3): in the app when it has an
     /// [account adapter](Self::account_adapter); Claude Code offers its own command to copy
-    /// (REQ-135.3).
+    /// (REQ-135.3). With an API key: Codex takes a pasted key through its own key login; Claude
+    /// Code signs in to an Anthropic Console account with its own command, which creates and
+    /// stores the key itself, so no key passes through Peer Spec.
     pub fn sign_in_support(self) -> SignInSupport {
         SignInSupport {
             in_app: self.account_adapter().is_some(),
@@ -251,6 +253,14 @@ impl ProviderKind {
                 Self::Codex => None,
                 #[cfg(test)]
                 Self::Fake => None,
+            },
+            api_key: match self {
+                Self::Codex => ApiKeySignIn::InApp,
+                Self::ClaudeCode => ApiKeySignIn::Command {
+                    command: "claude auth login --console".into(),
+                },
+                #[cfg(test)]
+                Self::Fake => ApiKeySignIn::NotOffered,
             },
         }
     }

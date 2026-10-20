@@ -55,6 +55,20 @@ export function signInProvider(provider: ProviderKind, operationId: string): Pro
 }
 
 /**
+ * `sign_in_with_api_key` (Use API key): passes the pasted key once to the provider's own key login,
+ * which stores it, and resolves with the provider's status read again. Peer Spec keeps nothing of
+ * the key and no failure quotes it. Only for a provider whose `sign_in_support.api_key` is `InApp`.
+ * Rejects with `Cancelled` after a cancel of `operationId`.
+ */
+export function signInWithApiKey(
+  provider: ProviderKind,
+  apiKey: string,
+  operationId: string,
+): Promise<ProviderStatus> {
+  return call("sign_in_with_api_key", { provider, api_key: apiKey, operation_id: operationId });
+}
+
+/**
  * `sign_out_provider` (Sign out): the provider's own program removes its stored sign-in; resolves
  * with its status read again. Cancellable under `operationId`.
  */

@@ -62,7 +62,7 @@ const codex: ProviderStatus = {
   version: "0.143.0",
   state: "Ready",
   sign_in: { SignedIn: { method: { Subscription: { plan: null } } } },
-  sign_in_support: { in_app: false, command: null },
+  sign_in_support: { in_app: false, command: null, api_key: "NotOffered" },
   protection: { Sandboxed: { check: "OnRequest" } },
   model_source: "Program",
 };
@@ -75,7 +75,11 @@ const claude: ProviderStatus = {
   version: "2.1.296",
   state: "Ready",
   sign_in: { SignedIn: { method: { Subscription: { plan: null } } } },
-  sign_in_support: { in_app: false, command: "claude auth login" },
+  sign_in_support: {
+    in_app: false,
+    command: "claude auth login",
+    api_key: { Command: { command: "claude auth login --console" } },
+  },
   protection: "Unconfined",
   model_source: "Program",
 };
@@ -348,7 +352,7 @@ describe("Providers page sign-in", () => {
     ...codex,
     state: "NotSignedIn",
     sign_in: "NotSignedIn",
-    sign_in_support: { in_app: true, command: null },
+    sign_in_support: { in_app: true, command: null, api_key: "InApp" },
   };
   const signedIn: ProviderStatus = { ...signedOut, state: "Ready", sign_in: codex.sign_in };
 
