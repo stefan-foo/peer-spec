@@ -3,16 +3,11 @@ import { type ReactElement, useId, useState } from "react";
 import { Button, Icon, IconButton, InfoButton, InlineNotice, ModalDialog } from "../../components";
 import type { ProviderStatus } from "../../generated/bindings";
 import { describeFailure } from "../../ipc/host";
-import { CopyButton } from "../agent/CopyButton";
+import { ProviderCommand } from "./ProviderCommand";
+import { vendorNames } from "./providerState";
 import type { ProviderSignInControl } from "./useProviderSignIn";
 
 import "../projects/projects.css";
-
-/** The vendor whose API account a key bills, for the field's label. */
-const keyVendors: Readonly<Record<ProviderStatus["provider"], string>> = {
-  codex: "OpenAI",
-  claude: "Anthropic",
-};
 
 /** Props of {@link ProviderApiKeyDialog}. */
 export interface ProviderApiKeyDialogProps {
@@ -37,14 +32,12 @@ export function ProviderApiKeyDialog({ status, signIn, onClose }: ProviderApiKey
     return (
       <ModalDialog title={`${name} API key`} onCancel={onClose} className="provider-key-dialog">
         <div className="dialog-form">
-          <div className="provider-command provider-key-command">
-            <code>{command}</code>
-            <CopyButton read={() => command} />
-            <InfoButton
-              title={`How to use an API key with ${name}`}
-              details={`Run this command in a terminal and sign in to your ${keyVendors[status.provider]} Console account. ${name} creates an API key and keeps it; usage bills that account. Peer Spec never sees the key. The state here refreshes when this window regains focus.`}
-            />
-          </div>
+          <ProviderCommand
+            className="provider-key-command"
+            command={command}
+            infoTitle={`How to use an API key with ${name}`}
+            info={`Run this command in a terminal and sign in to your ${vendorNames[status.provider]} Console account. ${name} creates an API key and keeps it; usage bills that account. Peer Spec never sees the key. The state here refreshes when this window regains focus.`}
+          />
           <div className="dialog-actions">
             <Button variant="prominent" onClick={onClose}>
               Done
@@ -65,7 +58,7 @@ function KeyForm({ status, signIn, onClose }: ProviderApiKeyDialogProps): ReactE
   const [failure, setFailure] = useState<string | null>(null);
   const busy = signIn.apiKeyInProgress;
   const name = status.display_name;
-  const vendor = keyVendors[status.provider];
+  const vendor = vendorNames[status.provider];
 
   const save = async (): Promise<void> => {
     const pasted = key;

@@ -8,7 +8,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { StepFailure } from "../window.mjs";
-import { installFakeClaude, installFakeProvider } from "./fake-provider.mjs";
+import { installFakeClaude, installFakeProvider, text, waitForParts } from "./fake-provider.mjs";
 
 export const name = "providers-page";
 export const description =
@@ -25,17 +25,6 @@ const DETAILS = `${VIEW} .provider-details`;
 const SIGNED_OUT = { loggedIn: false, authMethod: "none" };
 const SUBSCRIPTION = { loggedIn: true, authMethod: "claude.ai", subscriptionType: "max" };
 const API_KEY = { loggedIn: true, authMethod: "api_key" };
-
-const text = (window, selector) =>
-  window.evaluate(`document.querySelector(${JSON.stringify(selector)})?.textContent ?? null`);
-
-/** Waits until the text of the element at `selector` contains every part. */
-async function waitForParts(window, description, selector, ...parts) {
-  await window.waitUntil(description, async () => {
-    const shown = await text(window, selector);
-    return shown !== null && parts.every((part) => shown.includes(part));
-  }, { timeout: 60_000 });
-}
 
 /** Writes what the fake Claude Code answers to `claude auth status`. */
 function claudeAnswers(app, auth) {
