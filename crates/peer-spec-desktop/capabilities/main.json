@@ -175,6 +175,8 @@
     "allow-save-claude-code-commands",
     "allow-provider-web-access",
     "allow-save-provider-web-access",
+    "allow-provider-auto-review",
+    "allow-save-provider-auto-review",
     "allow-agent-talk-settings",
     "allow-set-agent-talk-policy",
     "allow-set-agent-talk-override",

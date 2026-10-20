@@ -163,6 +163,16 @@ export function saveProviderWebAccess(provider: ProviderKind, enabled: boolean):
   return call("save_provider_web_access", { provider, enabled });
 }
 
+/** `provider_auto_review`: whether `provider`'s own auto mode reviews actions outside its allowed rules (off unless turned on). */
+export function providerAutoReview(provider: ProviderKind): Promise<boolean> {
+  return call("provider_auto_review", { provider });
+}
+
+/** `save_provider_auto_review`: saves it; it applies from the provider's next turn. */
+export function saveProviderAutoReview(provider: ProviderKind, enabled: boolean): Promise<null> {
+  return call("save_provider_auto_review", { provider, enabled });
+}
+
 /**
  * `choose_program_file`: the native file dialog for a provider's executable (named by `title`);
  * the chosen absolute path, or `null` when cancelled.

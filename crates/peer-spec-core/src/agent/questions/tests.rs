@@ -61,6 +61,7 @@ impl Fixture {
                 request_id: "request-1".into(),
                 is_blocking: true,
                 is_async_message: false,
+                approval: None,
                 questions: ["scope", "format"]
                     .map(|id| AgentQuestion {
                         id: id.into(),

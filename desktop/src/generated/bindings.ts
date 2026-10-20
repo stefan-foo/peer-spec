@@ -55,6 +55,41 @@ export type AgentAnswer = {
 /**  Distinguishes local admission from confirmed provider delivery or a posted-only response. */
 export type AgentAnswerDelivery = "Queued" | "Delivered" | "Uncertain" | "Posted";
 
+/**  The kind of action an [`AgentApprovalRequest`] asks about. */
+export type AgentApprovalKind = 
+/**  Run a command outside the sandbox or with more access than the turn has. */
+"Command" | 
+/**  Write files the turn may not write. */
+"FileChange" | 
+/**  Reach a network host the turn may not reach. */
+"NetworkAccess" | 
+/**  Grant the turn additional filesystem or network permissions. */
+"Permissions" | 
+/**  Use a provider tool the turn's rules do not allow. */
+"ProviderTool";
+
+/**
+ *  What an approval request asks the person to allow (`agent::approvals`). Every text is the
+ *  provider's own, untrusted and bounded to 4 KiB: a longer text is cut and ends with `…`.
+ */
+export type AgentApprovalRequest = {
+	kind: AgentApprovalKind,
+	/**  The command line a command would run; `None` when the provider named none. */
+	command: string | null,
+	/**  The provider tool's name (Claude Code's tool, for example `WebFetch` or `Edit`). */
+	tool: string | null,
+	/**  A compact JSON summary of the tool input or of the requested permissions. */
+	input: string | null,
+	/**  The working directory the action would run in. */
+	cwd: string | null,
+	/**  The files or folders the action would touch, at most 32. */
+	paths: string[],
+	/**  The network host the action would reach. */
+	network_host: string | null,
+	/**  Why the provider asks, in its own words. */
+	reason: string | null,
+};
+
 /**  Capture publication is separate from admission; Pending never supplies source evidence to a provider. */
 export type AgentCaptureState = "Pending" | { Ready: {
 	digest: string,
@@ -228,6 +263,12 @@ export type AgentQuestionRequest = {
 	is_blocking?: boolean,
 	/**  Async message questions receive answers as explicit user messages, not RPC responses. */
 	is_async_message?: boolean,
+	/**
+	 *  Set when the provider asks the person to approve an action outside what the turn allows
+	 *  (`agent::approvals`). The request then holds exactly one question, `approval`, offering
+	 *  the options `Allow` and `Deny`; it is answered like any other question.
+	 */
+	approval?: AgentApprovalRequest | null,
 };
 
 /**

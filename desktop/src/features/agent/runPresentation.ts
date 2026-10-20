@@ -73,15 +73,15 @@ export function isProvisionalPlaceholder(text: string): boolean {
   return text === provisionalPlaceholder;
 }
 
-/** The status line's wording. */
-export function statusLabel(status: AgentRunStatus): string {
+/** The status line's wording; `awaitingApproval` when the run's pending request is an approval. */
+export function statusLabel(status: AgentRunStatus, awaitingApproval: boolean): string {
   switch (status) {
     case "Preparing":
       return "Preparing the agent";
     case "Running":
       return "The agent is working";
     case "WaitingForAnswers":
-      return "Waiting for your answer";
+      return awaitingApproval ? "Waiting for your approval" : "Waiting for your answer";
     case "Completed":
       return "Completed";
     case "Stopped":

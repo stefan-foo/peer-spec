@@ -158,6 +158,7 @@ fn ask(
             is_other: true,
         }],
         is_blocking: true,
+        approval: None,
         is_async_message: false,
     });
     run.status = AgentRunStatus::WaitingForAnswers;
