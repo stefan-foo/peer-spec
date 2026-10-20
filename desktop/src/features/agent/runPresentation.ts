@@ -1,5 +1,6 @@
 import type {
   AgentAnswerDelivery,
+  AgentApprovalRequest,
   AgentQuestion,
   AgentQuestionRequest,
   AgentRunStatus,
@@ -73,15 +74,15 @@ export function isProvisionalPlaceholder(text: string): boolean {
   return text === provisionalPlaceholder;
 }
 
-/** The status line's wording. */
-export function statusLabel(status: AgentRunStatus): string {
+/** The status line's wording; `request` is the run's pending question request, if any. */
+export function statusLabel(status: AgentRunStatus, request: AgentQuestionRequest | null = null): string {
   switch (status) {
     case "Preparing":
       return "Preparing the agent";
     case "Running":
       return "The agent is working";
     case "WaitingForAnswers":
-      return "Waiting for your answer";
+      return request?.approval == null ? "Waiting for your answer" : "Waiting for your approval";
     case "Completed":
       return "Completed";
     case "Stopped":
@@ -128,6 +129,22 @@ export function questionTitle(request: AgentQuestionRequest, live: boolean): str
   if (!live) return "Retained question";
   if (isBlockingRequest(request)) return "The agent is waiting for your answer";
   return isAsyncMessageRequest(request) ? "Answer when ready · agent is continuing" : "Answer requested";
+}
+
+/** The approval card's title: what Allow would let the agent do. */
+export function approvalTitle(approval: AgentApprovalRequest): string {
+  switch (approval.kind) {
+    case "Command":
+      return "Allow this command?";
+    case "FileChange":
+      return "Allow these file changes?";
+    case "NetworkAccess":
+      return "Allow network access?";
+    case "Permissions":
+      return "Allow more access?";
+    case "ProviderTool":
+      return approval.tool === null ? "Allow this tool?" : `Allow ${approval.tool}?`;
+  }
 }
 
 // --- enforcement matrix (REQ-053.8, SCN-185) ---------------------------------------------------

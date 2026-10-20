@@ -156,6 +156,14 @@ export class QuestionSession {
     this.publish();
   }
 
+  /** Chooses `label` for the request's only question and sends it in one step (an approval's Allow or Deny). */
+  async decide(label: string): Promise<void> {
+    const question = this.saved.request.questions[0];
+    if (question === undefined) return;
+    this.selectOption(question.id, label);
+    await this.submit();
+  }
+
   previous(): void {
     if (this.index === 0) return;
     this.index -= 1;
