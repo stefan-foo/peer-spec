@@ -113,7 +113,12 @@ pub(super) fn parse(
             },
         )),
         PERMISSIONS => {
-            let requested = params.get("permissions").cloned().unwrap_or(Value::Null);
+            // A request naming no permissions grants nothing on Allow, never a null profile.
+            let requested = params
+                .get("permissions")
+                .filter(|value| value.is_object())
+                .cloned()
+                .unwrap_or_else(|| json!({}));
             Some((
                 ApprovalMethod::Permissions {
                     requested: requested.clone(),

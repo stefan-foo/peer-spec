@@ -56,10 +56,10 @@ When Codex or Claude Code wants to do something outside the rules of its turn (f
 
 ## Auto review
 
-Settings → Providers → Codex and Claude Code each have an **Auto review** switch, off by default (`[provider.codex] auto_review`, `[provider.claude] auto_review`). Off, an action outside the provider's allowed rules asks you ([Approvals](#approvals)). On, the provider's own reviewer decides first, and anything it cannot decide still asks you:
+Settings → Providers → Codex and Claude Code each have an **Auto review** switch, off by default (`[provider.codex] auto_review`, `[provider.claude] auto_review`). Off, an action outside the provider's allowed rules asks you ([Approvals](#approvals)). On, the provider's own reviewer decides instead:
 
-- **Codex:** actions outside its sandbox (for example a command that needs the network while Web access is off, or a write outside the private copy) go to Codex's own reviewer subagent first.
-- **Claude Code:** its auto mode reviews each action outside the allowed rules and allows the safe ones. It never changes the specification directly; edits still go through proposals. If the account's model does not offer auto mode, the turn stops with a message to turn Auto review off.
+- **Codex:** actions outside its sandbox (for example a command that needs the network while Web access is off, or a write outside the private copy) go to Codex's own reviewer subagent, which approves or denies them; none reach you.
+- **Claude Code:** its auto mode reviews each action outside the allowed rules and allows the safe ones; a request it still sends asks you. It never changes the specification directly; edits still go through proposals. If the account's model does not offer auto mode, the turn stops with a message to turn Auto review off.
 
 The choice applies from the next turn. See [Settings and storage](settings-and-storage.md).
 
