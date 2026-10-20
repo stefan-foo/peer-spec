@@ -10,24 +10,24 @@ import { SettingsRow } from "./SettingsRow";
 /** The row's label in Settings > Providers. */
 export const autoReviewLabel = "Auto review";
 
-/** The explanation behind each provider's switch: who reviews an action outside the allowed rules, and what off does. */
+/** The explanation behind each provider's switch: who decides an action outside the allowed rules first. */
 const autoReviewInfo: Readonly<Record<ProviderKind, { title: string; details: string }>> = {
   codex: {
     title: "About auto review",
     details:
-      "Actions outside Codex's sandbox, such as a command that needs the network while Web access is off or a write outside the private copy, go to Codex's own reviewer, which approves or denies them. Off: they are refused.",
+      "Off: an action outside Codex's sandbox, such as a command that needs the network while Web access is off or a write outside the private copy, asks you in the discussion to Allow or Deny. On: Codex's own reviewer subagent decides first, and anything it can't decide still asks you.",
   },
   claude: {
     title: "About auto review",
     details:
-      "Claude Code's auto mode reviews each action outside the allowed rules and allows the safe ones. It never changes the specification directly; edits still go through proposals. Off: they are refused. If the account's model doesn't offer auto mode, the turn stops with a message to turn this off.",
+      "Off: an action outside the allowed rules asks you in the discussion to Allow or Deny. On: Claude Code's auto mode decides first, and anything it can't decide still asks you. It never changes the specification directly; edits still go through proposals. If the account's model doesn't offer auto mode, the turn stops with a message to turn this off.",
   },
 };
 
 /**
  * "Auto review" of one provider: off unless turned on, saved at once and applied from the
- * provider's next turn. On, the provider's own auto mode decides actions outside the allowed rules
- * instead of refusing them.
+ * provider's next turn. On, the provider's own reviewer decides actions outside the allowed rules
+ * first; what it cannot decide, and every such action when off, asks the person.
  */
 export function AutoReviewRow({ provider }: { provider: ProviderKind }): ReactElement {
   const [readFailure, setReadFailure] = useState<string | null>(null);
