@@ -1,8 +1,8 @@
 # Agent and proposals
 
-Codex and Claude Code integration, prompts, skills, refinement, diagram repair and proposal review/acceptance.
+Codex, Claude Code and OpenCode integration, prompts, skills, refinement, diagram repair and proposal review/acceptance.
 
-Both enabled providers appear in the same model menus, and the app keeps provider identity
+Enabled providers appear in the same model menus, and the app keeps provider identity
 through defaults, session autosave, diagram repair and worker overrides. Configure installations in
 Settings → Providers. Claude Code follows the core's current capabilities: skills, prompt refinement,
 reconciliation and Compact now remain unavailable (Peer Spec does record when Claude Code compacts
@@ -42,6 +42,99 @@ Claude Code runs in restricted mode (no user or project settings, hooks or MCP s
 
 Focused validation (Windows): `cargo build -p peer-spec-core --bin fake-claude` then `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- claude agent::persistence`; from `desktop/` `npx vitest run src/features/settings src/features/composer`. The real-binary proof on Windows is recorded in the [SPEC-016 evidence](../../.specs/SPEC-016-agent-workspace/evidence/README.md).
 
+## OpenCode provider
+
+OpenCode can run Claude and other connected backend models through the same Ask and Request edit
+flows. Install OpenCode **1.19.3 or a later 1.x release**, run `opencode auth login`, select Anthropic
+and enter your Anthropic API key, then enable **OpenCode** in Settings → Providers and check it.
+Choose an OpenCode model such as `anthropic/<model>` in the model menu. Peer Spec never reads or
+stores that key. A Claude Code subscription login is separate from an Anthropic API key. OpenCode
+2 is not supported by this adapter.
+The composer's menu shows full backend-qualified names; the selected chip shows just the model
+name, such as **Claude Opus 5.5**, without the **Anthropic/** prefix.
+
+Authentication is labelled **Managed by OpenCode**. Ready means OpenCode listed connected backend
+models; Peer Spec does not claim to know which credential method each backend uses. The installed
+Anthropic connection was also verified with the deliberate real-Claude check below.
+Existing OpenCode credentials are used automatically. The copied `opencode auth login` command is
+only needed to add or change a backend connection; there is no separate API key setup in Peer Spec.
+
+The Rust adapter uses OpenCode's ACP stdio protocol, with no added SDK or dependency. Metadata
+discovery starts the CLI and creates an empty session to read its connected models; it makes no
+model request. Discovery selects each model in that disposable session to read its own reasoning
+levels; it does not change existing conversations. No model list is substituted when discovery
+fails. The reasoning menu lists the levels OpenCode actually reports for the selected model.
+The menu offers concrete levels, without ACP's **Default** option. Anthropic and Google prefer
+High when offered; OpenAI and OpenCode prefer Medium, then High. Other models use their reported
+concrete level or first advertised level. Saved Default choices resolve to that supported level.
+Models without reasoning variants show no reasoning control. Each discussion resumes its own OpenCode session; replayed history is not posted
+again. An interrupted or uncertain prompt requires a fresh context rather than automatic replay.
+Answers stream, Stop cancels the session and reaps its process tree, and Request edit changes the
+private copy before the core derives a proposal. File-tool edits reach canonical files through acceptance.
+OpenCode's reported thinking appears in the transcript's work steps, separate from the final answer;
+tool output and file contents are not retained there. ACP does not report thinking-part end times.
+
+Every shell command requires **Allow** or **Deny**, once per request. Commands run **without an OS
+sandbox**, with the user's filesystem and network permissions; provider details and command
+approvals explain this. The composer shows no persistent sandbox badge. An approved command can
+change canonical files directly, outside proposal review.
+File tools are checked against the repository, captured context and private workspace,
+with credential paths denied and edits outside the private copy/creation folder and scratch
+refused. File tools cannot bypass these rules through the approval card. Unknown client operations
+and unapproved tools are refused. A second simultaneous approval is denied; the agent may retry it.
+
+Peer Spec supplies its own agent configuration: project/user configuration, external plugins,
+MCP servers, automatic skill loading, formatters and language servers are not loaded. OpenCode still uses its own
+stored backend credentials and API-key environment variables. `OPENCODE_DISABLE_CLAUDE_CODE` only
+disables importing Claude Code's local prompts/settings/skills; it does not disable Anthropic models.
+Custom backends configured only in the user's OpenCode configuration are not loaded by this
+isolated adapter. The Web access switch governs web tools; an approved shell command can still
+access the network. OpenCode has no automatic approval reviewer in Peer Spec. Question
+forms, Steer now, prompt refinement, reconciliation and manual compaction are unavailable; ordinary
+follow-ups still run after the current turn.
+
+Explicit `$` skill selections work through Peer Spec's existing skill picker. The selected
+package is captured and digest-checked, then its SKILL.md instructions and captured resource
+directory are sent in the prompt. No new read access to the original skill directory is granted;
+supporting files use ordinary file permissions and commands still require approval. The catalog
+continues to come from Codex metadata discovery, so Codex and its Skills switch must be on to select
+skills. No unselected skills are loaded. A changed or missing capture fails before the prompt.
+
+When OpenCode reports context usage, the context meter shows it. Its usage popover also shows the
+reported cumulative **session cost** and currency, including a reported zero. This is OpenCode's
+cost figure, not a verified invoice, account balance or remaining API credits. Missing or invalid
+cost stays unavailable. Existing context observations remain readable without this optional field;
+no database schema upgrade is needed. The new `opencode` provider ID is persisted in model choices,
+authors and runs, and `[provider.opencode]` is added on a settings save. Older settings keep it off.
+Older builds cannot read choices or runs naming this provider.
+
+Focused validation: `./scripts/test-core.sh -p peer-spec-core opencode`; provider settings regression:
+`./scripts/test-core.sh -p peer-spec-core agent::persistence`; captured skill validation:
+`./scripts/test-core.sh -p peer-spec-core --lib agent::skills`; in `desktop/`,
+`npm test -- src/features/settings src/features/usage src/features/composer` and `npm run typecheck`.
+Regenerate desktop wire types through
+`PEER_SPEC_UPDATE_DESKTOP_BINDINGS=1 ./scripts/test-core.sh -p peer-spec-desktop bindings`.
+Real paid model calls and file-tool enforcement against a real model require deliberate validation.
+
+Deliberate installed-program checks:
+`./scripts/test-core.sh -p peer-spec-core --lib real_opencode -- --ignored --nocapture`
+uses the installed CLI for metadata, one small paid Haiku edit of disposable sample text,
+and two small command-approval requests (`pwd` in a disposable sample folder, Allow and Deny).
+Run these deliberately because they use the connected Anthropic credentials. The metadata test
+sends no model prompt. The command test requires a real approval before either decision and
+checks canonical sample bytes remain unchanged. OpenCode 1.19.3 returns no answer after Deny;
+the test records the existing empty-reply failure rather than treating it as a successful answer.
+
+ACP omits paths from some permission requests, so the adapter joins them to the corresponding
+tool update by toolCallId and checks all reported paths. A directory prerequisite can reuse a
+shell tool's ID with kind `other`; its own directory targets are checked separately without
+granting command approval. Other changed tool kinds or command inputs are refused. User Deny
+selects the provider's reject-once option when offered; Stop cancels an open request. Adversarial
+live-provider file containment has not been tested. The Windows/Linux CDP E2E harness does not
+run on the macOS WebKit build; native app verification must use its real window. Verified the
+OpenCode-only Home → Send → command approval → Allow → completed reply flow in the rebuilt
+macOS app with disposable state. The original directory/tool kind mismatch did not occur.
+
 ## Switching model or provider in a discussion
 
 When the composer's model differs from the one the discussion's agent context last used, one warning line shows above the composer's controls, inside its frame, until the choice is sent or changed back. Another model of the same provider: "Other model: the next reply re-reads this discussion without the provider's cache, so it uses more of your limits." Another provider: "Switching to Claude Code starts a new agent session. It reads the whole discussion again and cannot reuse Codex's session, so the first reply uses noticeably more of your limits." (provider names as chosen). A reasoning-level change shows nothing. The core reports the difference (`ComposerState.context_change`); the interface only words it. Sending with another provider closes the old agent context and opens a new one, which receives the discussion as every first turn does; changes waiting for review stay in their change cards. Focused validation: `node scripts/e2e/run.mjs model-switch`.
@@ -65,7 +158,7 @@ The choice applies from the next turn. See [Settings and storage](settings-and-s
 
 ## Claude Code commands
 
-Settings → Providers → Claude Code has **Allow Claude Code to run commands** (SPEC-016), **on by default only where Claude Code has a command sandbox (macOS) and off by default on Windows and Linux** (SPEC-026 D9); it is stored as `[provider.claude] commands` (absent means the platform default). With it on, Claude Code turns in a workspace also get Bash, so the agent can delete and rename files and run scripts that change the workspace. With it off, Claude Code has only the confined edit tools and is told it cannot delete or rename files. The choice applies from the next turn, also to a context that resumes a session. While Claude Code is the composer's choice with commands on and no sandbox, the composer shows a **Not sandboxed** tag beside the model chip (tooltip: "Claude Code runs commands without a sandbox on this computer. Turn commands off in Settings > Providers.").
+Settings → Providers → Claude Code has **Allow Claude Code to run commands** (SPEC-016), **on by default only where Claude Code has a command sandbox (macOS) and off by default on Windows and Linux** (SPEC-026 D9); it is stored as `[provider.claude] commands` (absent means the platform default). With it on, Claude Code turns in a workspace also get Bash, so the agent can delete and rename files and run scripts that change the workspace. With it off, Claude Code has only the confined edit tools and is told it cannot delete or rename files. The choice applies from the next turn, also to a context that resumes a session. Sandbox information is shown in provider details, without a persistent composer badge.
 
 - **macOS:** Bash runs in Claude Code's own sandbox, which allows writes only in the workspace and temporary folders and denies them in the repository and the turn context folder. This is written but not yet run on a Mac; the run's matrix labels those rows Unverified until it is.
 - **Windows:** Claude Code has no sandbox on Windows, so Bash runs **unconfined**: a command can change files outside the workspace, including the real repository, without review (it wrote to the repository in the probe). The Settings row carries a **Not sandboxed** tag and its info popover says so, and the run's matrix labels the Bash rows Not sandboxed.

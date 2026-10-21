@@ -9,6 +9,10 @@ export const autoReviewLabel = "Auto review";
 
 /** The explanation behind each provider's switch: who decides an action outside the allowed rules first. */
 const autoReviewInfo: Readonly<Record<ProviderKind, { title: string; details: string }>> = {
+  opencode: {
+    title: "Automatic review unavailable",
+    details: "OpenCode has no automatic approval reviewer. Each command requires your approval.",
+  },
   codex: {
     title: "About auto review",
     details:

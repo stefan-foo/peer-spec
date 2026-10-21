@@ -53,6 +53,37 @@ const picker: ModelPickerState = {
 };
 
 describe("Models table", () => {
+  it("shows no reasoning toggles or Default for an OpenCode model without variants", () => {
+    const original = picker.rows[0];
+    if (original === undefined) throw new Error("Expected model fixture");
+    const view = mount(
+      h(ModelVisibilitySettings, {
+        picker: {
+          ...picker,
+          groups: [{ provider: "opencode", shown: 1, total: 1, can_hide_all: false }],
+          rows: [
+            {
+              ...original,
+              model: {
+                ...original.model,
+                provider: "opencode",
+                reasoning_efforts: ["default"],
+                default_reasoning_effort: "default",
+              },
+              reasoning: [{ effort: "default", shown: true, can_toggle: false }],
+            },
+          ],
+        },
+        onSaved: vi.fn().mockResolvedValue(undefined),
+        ...noProviders,
+      }),
+    );
+    const levels = query(view.container, '[aria-label="Astra reasoning levels"]');
+    expect(levels.textContent).toBe("—");
+    expect(levels.querySelector("button")).toBeNull();
+    view.unmount();
+  });
+
   it("renders each model's levels as chips with the core's eligibility, and sends a provider-qualified toggle", async () => {
     const onSaved = vi.fn().mockResolvedValue(undefined);
     const view = mount(h(ModelVisibilitySettings, { picker, onSaved, ...noProviders }));

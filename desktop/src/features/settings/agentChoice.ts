@@ -31,6 +31,11 @@ export function reasoningLabel(effort: string): string {
   return capitalize(effort);
 }
 
+/** OpenCode retains a no-override value internally for models that have no reasoning setting. */
+export function hasReasoningLevels(model: AgentModel): boolean {
+  return model.provider !== "opencode" || model.reasoning_efforts.some((level) => level !== "default");
+}
+
 /** The two pop-ups of a model choice: what they list and show. */
 export interface ChoiceView {
   modelOptions: PopUpOption<string>[];
@@ -82,7 +87,7 @@ export function describeChoice(saved: ModelPair | null, models: readonly AgentMo
   return {
     modelOptions: listed,
     modelValue: key,
-    effortOptions: found.reasoning_efforts.map((effort) => ({
+    effortOptions: (hasReasoningLevels(found) ? found.reasoning_efforts : []).map((effort) => ({
       value: effort,
       label: reasoningLabel(effort),
     })),

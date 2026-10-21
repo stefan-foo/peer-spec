@@ -17,16 +17,22 @@ export interface InstallStateView {
 export const providerNames: Readonly<Record<ProviderKind, string>> = {
   codex: "Codex",
   claude: "Claude Code",
+  opencode: "OpenCode",
 };
 
 /** What each provider calls a subscription sign-in, so a row reads "ChatGPT plan" or "Claude subscription". */
 const subscriptionNames: Readonly<Record<ProviderKind, string>> = {
   codex: "ChatGPT plan",
   claude: "Claude subscription",
+  opencode: "Backend subscription",
 };
 
 /** Who publishes each provider's program, whose terms apply to the person's own sign-in (SPEC-021 D9). */
-export const vendorNames: Readonly<Record<ProviderKind, string>> = { codex: "OpenAI", claude: "Anthropic" };
+export const vendorNames: Readonly<Record<ProviderKind, string>> = {
+  codex: "OpenAI",
+  claude: "Anthropic",
+  opencode: "OpenCode and your model provider",
+};
 
 /** How Peer Spec looks for each provider's program, for the Program row's info popover. */
 export const executableInfo: Readonly<Record<ProviderKind, string>> = {
@@ -34,10 +40,16 @@ export const executableInfo: Readonly<Record<ProviderKind, string>> = {
     "Peer Spec starts Codex without a shell and uses the first of these that starts as a native program: the path you chose, the Codex install directory variable, the operating system's official installer locations, the PATH, then known package layouts. Launcher scripts are never run.",
   claude:
     "Peer Spec starts Claude Code without a shell and uses the path you chose, else the native installer's location, the PATH, then known package links. Launcher scripts are never run. Peer Spec never reads or stores your Claude account.",
+  opencode:
+    "Peer Spec starts your native OpenCode program without a shell, using the path you chose, else its installer location, the PATH or known package links. Sign in to model backends with opencode auth login. Claude models use the Anthropic key stored by OpenCode. Peer Spec never reads or stores that key.",
 };
 
 /** The command that starts a provider's own program, for guidance texts. */
-const programNames: Readonly<Record<ProviderKind, string>> = { codex: "codex", claude: "claude" };
+const programNames: Readonly<Record<ProviderKind, string>> = {
+  codex: "codex",
+  claude: "claude",
+  opencode: "opencode",
+};
 
 /** The terms posture shown in a provider's info popover (D9): its own sign-in, its vendor's terms. */
 export function termsText(status: Pick<ProviderStatus, "provider" | "display_name">): string {
@@ -101,7 +113,11 @@ export interface SignInLabel {
 export function signInLabel(provider: ProviderKind, signIn: SignInState): SignInLabel {
   if (signIn === "NotSignedIn") return { text: "Not signed in", tone: "plain" };
   if (signIn === "NotRequired") return { text: "No sign-in needed", tone: "plain" };
-  if ("Unknown" in signIn) return { text: "Sign-in unknown", tone: "unknown" };
+  if ("Unknown" in signIn) {
+    return provider === "opencode"
+      ? { text: "Managed by OpenCode", tone: "plain" }
+      : { text: "Sign-in unknown", tone: "unknown" };
+  }
   const { method } = signIn.SignedIn;
   if (method === "ApiKey") return { text: "API key", tone: "billing" };
   if ("CloudProvider" in method) return { text: method.CloudProvider.name, tone: "plain" };

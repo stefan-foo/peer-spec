@@ -251,17 +251,6 @@
   min-width: 7rem;
 }
 
-/* A state tag before the model chip, such as "Not sandboxed" (SPEC-026 D9); same look as the Settings tag. */
-.composer-tag {
-  flex: none;
-  padding: 0 var(--space-2-5);
-  font-size: var(--font-size-caption);
-  color: var(--color-warning);
-  white-space: nowrap;
-  border: 1px solid color-mix(in srgb, var(--color-warning) 40%, transparent);
-  border-radius: var(--radius-small);
-}
-
 .composer-chip {
   display: inline-flex;
   flex: 1 1 auto;

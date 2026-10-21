@@ -19,6 +19,11 @@ const webAccessInfo: Readonly<Record<ProviderKind, { title: string; details: str
     details:
       "Claude Code may search the web and fetch pages, and its commands may use the network. Every query and address is listed in the run's work steps.",
   },
+  opencode: {
+    title: "About web access",
+    details:
+      "Allow OpenCode's web search and fetch tools. Commands always ask for approval and run without a sandbox; this switch cannot block network access by an approved command.",
+  },
 };
 
 /**

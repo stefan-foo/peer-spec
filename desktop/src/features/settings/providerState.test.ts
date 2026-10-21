@@ -20,6 +20,13 @@ const names = { codex: "Codex", claude: "Claude Code" } as const;
 const stateOf = (provider: "codex" | "claude", state: InstallState) =>
   installStateView({ provider, display_name: names[provider], state });
 
+it("describes OpenCode backend authentication without claiming a verified sign-in", () => {
+  expect(signInLabel("opencode", { Unknown: { reason: "Backend-managed credentials" } })).toEqual({
+    text: "Managed by OpenCode",
+    tone: "plain",
+  });
+});
+
 describe("installStateView", () => {
   it("names each state and guides only the ones that block turns", () => {
     expect(stateOf("claude", "Ready")).toEqual({

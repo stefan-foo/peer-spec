@@ -47,7 +47,8 @@
 //!
 //! Templates: in `respond`, `error`, `emit`, `write`, `delete`, `rename` and `touch`, a string that is exactly
 //! `${<pointer>}` becomes the JSON value at that pointer of the frame being handled (`${/id}` is its
-//! id); `${<pointer>}` inside a longer string is replaced by the value's text.
+//! id); `${<pointer>}` inside a longer string is replaced by the value's text. `${cwd}` names the
+//! fake's working directory for provider-neutral workspace editing fixtures.
 
 use serde_json::{Value, json};
 use std::fs::OpenOptions;
@@ -70,6 +71,13 @@ fn main() {
         return;
     }
     let script = load_script();
+    // The generic ACP fixtures use this same native JSON-RPC stand-in as OpenCode.
+    if arguments.first().map(String::as_str) == Some("--version") {
+        if let Some(version) = script["version"].as_str() {
+            println!("{version}");
+        }
+        return;
+    }
     let mut server = Server {
         log: path_of(&script, "log"),
         requests: path_of(&script, "requests"),
@@ -423,7 +431,7 @@ fn expand(template: &Value, frame: &Value) -> Value {
                 .and_then(|rest| rest.strip_suffix('}'))
                 .filter(|pointer| !pointer.contains("${"))
             {
-                return frame.pointer(pointer).cloned().unwrap_or(Value::Null);
+                return template_value(pointer, frame).unwrap_or(Value::Null);
             }
             let mut result = String::new();
             let mut rest = text.as_str();
@@ -433,7 +441,12 @@ fn expand(template: &Value, frame: &Value) -> Value {
                     break;
                 };
                 let pointer = &rest[start + 2..start + end];
-                result.push_str(&frame.pointer(pointer).map(text_of).unwrap_or_default());
+                result.push_str(
+                    &template_value(pointer, frame)
+                        .as_ref()
+                        .map(text_of)
+                        .unwrap_or_default(),
+                );
                 rest = &rest[start + end + 1..];
             }
             result.push_str(rest);
@@ -448,6 +461,15 @@ fn expand(template: &Value, frame: &Value) -> Value {
         ),
         other => other.clone(),
     }
+}
+
+fn template_value(pointer: &str, frame: &Value) -> Option<Value> {
+    if pointer == "cwd" {
+        return Some(json!(
+            std::env::current_dir().expect("fake provider has a working directory")
+        ));
+    }
+    frame.pointer(pointer).cloned()
 }
 
 fn fail(message: &str) -> ! {

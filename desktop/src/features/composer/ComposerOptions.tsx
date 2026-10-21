@@ -2,7 +2,13 @@ import { type ReactElement, useCallback, useLayoutEffect, useRef, useState } fro
 
 import { Icon, type MenuAction, type MenuItemAction, MenuPopup, SegmentedControl } from "../../components";
 import type { AgentModel } from "../../generated/bindings";
-import { agentModelKey, levelForChosenModel, modelKey, reasoningLabel } from "../settings/agentChoice";
+import {
+  agentModelKey,
+  hasReasoningLevels,
+  levelForChosenModel,
+  modelKey,
+  reasoningLabel,
+} from "../settings/agentChoice";
 import { providerNames } from "../settings/providerState";
 import { useAgentModels } from "./AgentModels";
 import type { ComposerSession } from "./composerSession";
@@ -15,7 +21,7 @@ import { useComposerSnapshot } from "./ComposerSessions";
  * are not offered; the models of two or more providers sit under a heading each), then under
  * "Reasoning" the chosen model's levels as an inline segmented control, then Refresh models and
  * Refine prompt; it carries no footnote. The menu keeps its width and height while the choice
- * changes: Reasoning is there for every model (a lone level is shown selected and quiet) and
+ * changes: Reasoning is there for models that offer it (a lone level is shown selected and quiet) and
  * invisible copies of every level set reserve the room of the largest (SPEC-021 D5). Choosing saves the
  * discussion's own selection and leaves the Settings defaults alone. The launch discovers the
  * models (SPEC-014 D12); until a discovery settled with models the menu offers to load them.
@@ -68,12 +74,19 @@ export function ComposerOptions({
   const selected: AgentModel | undefined = available?.find((model) => agentModelKey(model) === modelValue);
   if (!agentControls) return <></>;
 
-  const name =
+  const fullName =
     selected?.display_name ??
     (current === null || current.model_id === "" ? "Choose model" : current.model_id);
-  const level = reasoningLabel(effort);
+  const separator = fullName.indexOf("/");
+  const name =
+    current?.provider === "opencode" && separator >= 0 ? fullName.slice(separator + 1).trimStart() : fullName;
+  const level = current?.provider === "opencode" && effort === "default" ? "" : reasoningLabel(effort);
   // The text for assistive technology and the tooltip: the whole choice, never shortened.
-  const chipText = models.discovering ? "Loading models…" : level === "" ? name : `${name} · ${level}`;
+  const chipText = models.discovering
+    ? "Loading models…"
+    : level === ""
+      ? fullName
+      : `${fullName} · ${level}`;
   // On screen the model name gives way first, and the reasoning level is never cut.
   const chipLabel = (
     <>
@@ -139,7 +152,7 @@ export function ComposerOptions({
     } else {
       actions.push({ kind: "header", label: "Model" }, ...available.map(modelAction));
     }
-    if (selected !== undefined) {
+    if (selected !== undefined && hasReasoningLevels(selected)) {
       const levels = selected.reasoning_efforts;
       actions.push(
         { id: "reasoning-header", kind: "header", label: "Reasoning", separated: !onlyModel },
@@ -191,74 +204,57 @@ export function ComposerOptions({
   const [first, ...rest] = actions;
   const menu: MenuAction[] = first === undefined ? [] : [{ ...first, separated: false }, ...rest];
 
-  // Claude Code with commands on and no command sandbox: its commands can change anything the
-  // person can, so the composer says so before sending (SPEC-026 D9).
-  const unsandboxed = snapshot.state?.unsandboxed_commands === true && (
-    <span
-      className="composer-tag"
-      title="Claude Code runs commands without a sandbox on this computer. Turn commands off in Settings > Providers."
-    >
-      Not sandboxed
-    </span>
-  );
-
   if (onlyModel && onlyEffort && !models.discovering) {
     return (
-      <>
-        {unsandboxed}
-        <span className="composer-options">
-          <span
-            className="composer-chip"
-            data-choice="none"
-            title="Only this model and reasoning level are shown (Settings › Models)"
-          >
-            {chipLabel}
-          </span>
+      <span className="composer-options">
+        <span
+          className="composer-chip"
+          data-choice="none"
+          title="Only this model and reasoning level are shown (Settings › Models)"
+        >
+          {chipLabel}
         </span>
-      </>
+      </span>
     );
   }
 
   return (
-    <>
-      {unsandboxed}
-      <span className="composer-options">
-        <button
-          ref={button}
-          type="button"
-          className="composer-chip"
-          aria-haspopup="menu"
-          aria-expanded={open}
-          aria-label={`Model and options: ${chipText}`}
-          title="Model, reasoning effort and prompt options"
-          onClick={() => {
-            setOpen((shown) => !shown);
+    <span className="composer-options">
+      <button
+        ref={button}
+        type="button"
+        className="composer-chip"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={`Model and options: ${chipText}`}
+        title="Model, reasoning effort and prompt options"
+        onClick={() => {
+          setOpen((shown) => !shown);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "ArrowDown") {
+            event.preventDefault();
+            setOpen(true);
+          }
+        }}
+      >
+        {chipLabel}
+        <Icon name="menu" size={11} />
+      </button>
+      {open && (
+        <MenuPopup
+          label="Message options"
+          actions={menu}
+          anchor={button}
+          align="end"
+          onDismiss={close}
+          onCloseAll={() => {
+            close();
+            button.current?.focus();
           }}
-          onKeyDown={(event) => {
-            if (event.key === "ArrowDown") {
-              event.preventDefault();
-              setOpen(true);
-            }
-          }}
-        >
-          {chipLabel}
-          <Icon name="menu" size={11} />
-        </button>
-        {open && (
-          <MenuPopup
-            label="Message options"
-            actions={menu}
-            anchor={button}
-            align="end"
-            onDismiss={close}
-            onCloseAll={() => {
-              close();
-              button.current?.focus();
-            }}
-          />
-        )}
-      </span>
-    </>
+        />
+      )}
+    </span>
   );
 }
 
@@ -268,7 +264,11 @@ export function ComposerOptions({
  * (the browser lays each copy out with the menu's own wrapping).
  */
 function LevelSetReservations({ models }: { models: readonly AgentModel[] }): ReactElement {
-  const sets = new Map(models.map((model) => [model.reasoning_efforts.join(","), model.reasoning_efforts]));
+  const sets = new Map(
+    models
+      .filter(hasReasoningLevels)
+      .map((model) => [model.reasoning_efforts.join(","), model.reasoning_efforts]),
+  );
   return (
     <>
       {[...sets].map(([key, levels]) => (

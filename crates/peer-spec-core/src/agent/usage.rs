@@ -61,6 +61,19 @@ pub struct ContextObservation {
     pub last: TokenCounts,
     /// The context's cumulative counts when the provider reports them (Codex thread totals).
     pub cumulative: Option<TokenCounts>,
+    /// Cost of the complete provider session, as reported by the provider, never an account
+    /// balance or a per-turn charge. Absent on older observations and unsupported providers.
+    #[serde(default)]
+    pub session_cost: Option<SessionCost>,
+}
+
+/// A provider-reported cumulative session cost. A decimal string preserves the provider's
+/// numeric value without introducing binary-float equality into persisted context readings.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct SessionCost {
+    pub amount: String,
+    pub currency: String,
 }
 
 /// Whose context a discussion's reading describes.
@@ -129,6 +142,7 @@ pub(super) struct UsageReport {
     pub approximate: bool,
     pub last: TokenCounts,
     pub cumulative: Option<TokenCounts>,
+    pub session_cost: Option<SessionCost>,
 }
 
 impl UsageReport {
@@ -146,6 +160,7 @@ impl UsageReport {
             approximate,
             last,
             cumulative,
+            session_cost: None,
         }
     }
 }
@@ -186,6 +201,7 @@ impl TurnContextUsage {
             approximate: report.approximate,
             last: report.last,
             cumulative: report.cumulative,
+            session_cost: report.session_cost,
         });
     }
 
