@@ -37,9 +37,7 @@ export function ApprovalsRow({ provider }: { provider: ProviderKind }): ReactEle
     <SettingsRow
       label={approvalsLabel}
       info={approvalsInfo[provider]}
-      status={
-        approvals.readFailure === null ? approvals.status : { kind: "failed", message: approvals.readFailure }
-      }
+      status={approvals.status}
       onRetry={approvals.retry}
     >
       {approvals.mode !== null && (
