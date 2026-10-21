@@ -67,7 +67,7 @@ const finishSteps = (finalText, thread = "${/params/threadId}") => [
   { emit: { method: "turn/completed", params: { threadId: thread, turn: { id: "fixture-turn", status: "completed" } } } },
 ];
 
-/** The approval policy and reviewer a discussion turn requests with auto review off. */
+/** The approval policy and reviewer a discussion turn requests unless approvals are Auto review. */
 const PERSON_APPROVALS = { policy: "on-request", reviewer: "user" };
 
 /** Mirrors the core tests' scripted provider, including a simulated probe (not containment proof). */
@@ -172,7 +172,7 @@ const FIXTURE_MODELS = [{ id: "fixture", displayName: "Fixture", efforts: ["high
  * `command` with network access to `host` and hold until the answer: Allow finishes the turn with
  * `allowedText`, Deny with `deniedText` (`finalText` is then not used). `approvals` (`{ policy, reviewer }`)
  * is the approval policy and reviewer every thread reports, which the core verifies against what it
- * requested: by default what a discussion turn requests with auto review off.
+ * requested: by default what a discussion turn requests unless approvals are Auto review.
  * `threadSteps` are fake-codex steps run on `thread/start` and `thread/resume` before they respond; a
  * project discussion uses them to write into its new-specification folder, the third runtime workspace
  * root, as `${/params/runtimeWorkspaceRoots/2}/<root>/<folder>/<relative path>`.

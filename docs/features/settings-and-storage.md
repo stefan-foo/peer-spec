@@ -126,16 +126,16 @@ apps, which can reach the web."; for Claude Code, "Claude Code may search the we
 commands may use the network. Every query and address is listed in the run's work steps." Settings search
 finds the row by "Web access". Focused validation: `node scripts/e2e/run.mjs providers-page`.
 
-## Auto review (desktop)
+## Approvals (desktop)
 
-Settings → Providers → Codex and Claude Code each have an **Auto review** switch right after Web access, off
-by default (`provider_auto_review`, `save_provider_auto_review`). It is stored as `auto_review` under
-`[provider.codex]` and `[provider.claude]` in `settings.toml`. It saves at once and
-applies from the provider's next turn. Off, an action outside the allowed rules asks you in the discussion
-(Allow or Deny, see [Approvals](agent-and-proposals.md#approvals)). On, the provider's own reviewer decides
-instead (Codex's reviewer subagent; Claude Code's auto mode, which never changes the specification directly;
-a request Claude Code still sends asks you). Its (i) popover explains both and, for Claude Code, that a
-model without auto mode stops the turn with a message to turn it off. Settings search finds the row by "Auto review". Focused validation, from
+Settings → Providers → each provider has an **Approvals** pop-up right after Web access, Ask by default
+(`provider_approvals`, `save_provider_approval_mode`). It offers the provider's modes: Ask, Auto review and
+Full access for Codex and Claude Code, Ask and Full access for OpenCode. It is stored as `approvals`
+(`"ask"`, `"auto_review"` or `"full_access"`) under `[provider.codex]`, `[provider.claude]` and
+`[provider.opencode]` in `settings.toml`; an earlier `auto_review` key is read once and replaced on the next
+save. It saves at once. Ask and Full access apply to the next approval request; Auto review applies from the
+provider's next turn. What each mode does is in [Approval modes](agent-and-proposals.md#approval-modes). Its
+(i) popover explains the modes. Settings search finds the row by "Approvals". Focused validation, from
 `desktop/`: `npx vitest run src/features/settings`; with the real window: `node scripts/e2e/run.mjs settings`.
 
 ## Storage

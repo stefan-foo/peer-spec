@@ -490,6 +490,29 @@ export type AppInfo = {
 	data_directory: string,
 };
 
+/**
+ *  Who decides the approval requests of a provider's discussion turns, saved per provider as
+ *  `approvals` in its section of `settings.toml` (`"ask"`, `"auto_review"`, `"full_access"`).
+ *  [`ProviderKind::approval_modes`] lists the modes a provider offers.
+ * 
+ *  A mode the provider launches with ([`Self::AutoReview`] against the others) applies from the
+ *  next turn; whether Peer Spec allows a request at once ([`Self::FullAccess`]) is read when each
+ *  request arrives, so it applies to a running turn's next request.
+ */
+export type ApprovalMode = 
+/**  The person decides each approval request in the discussion. */
+"ask" | 
+/**
+ *  The provider's own reviewer decides: Codex's `auto_review` approvals reviewer, Claude
+ *  Code's auto mode. Not offered by a provider without one.
+ */
+"auto_review" | 
+/**
+ *  The provider launches as with [`Self::Ask`], and Peer Spec allows every approval request
+ *  it raises at once. Its sandbox, deny rules and questions are unchanged.
+ */
+"full_access";
+
 /**  Why a returned attachment refers to the current snapshot. */
 export type AttachmentBasis = "SameRevision" | "UniqueChangedRevision";
 
@@ -3172,6 +3195,15 @@ export type ProtectionCheck =
  *  `failIfUnavailable` on macOS).
  */
 "AtTurnStart";
+
+/**
+ *  A provider's approval mode for Settings: the saved mode and the modes the provider offers, in
+ *  selector order.
+ */
+export type ProviderApprovals = {
+	mode: ApprovalMode,
+	offered: ApprovalMode[],
+};
 
 /**
  *  A registered agent provider. Its wire, stored-settings and persisted form is its

@@ -1452,6 +1452,51 @@ fn claude_permission_requests_wait_for_the_person_and_other_requests_are_denied(
     }
 }
 
+/// Under full access a permission request returns at once as `allow` with the input unchanged:
+/// no approval is held, the turn launches in `default` mode as under ask, and other control
+/// requests are still denied.
+#[test]
+fn claude_full_access_allows_permission_requests_without_holding_them() {
+    let claude = Claude::new(json!({"requests_before_ask": [
+        {"subtype": "can_use_tool", "tool_name": "Bash",
+            "input": {"command": "glab mr view 7"}, "tool_use_id": "toolu_bash"},
+        {"subtype": "mcp_message", "server_name": "x", "message": {}}
+    ]}));
+    claude
+        .app
+        .save_provider_approval_mode(
+            crate::agent::ProviderKind::ClaudeCode,
+            crate::agent::ApprovalMode::FullAccess,
+        )
+        .unwrap();
+    let run = claude.finished(AgentActionIntent::Answer);
+    assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
+    assert!(run.question_request.is_none());
+    assert!(
+        claude
+            .app
+            .list_agent_question_drafts(&run.run_id)
+            .unwrap()
+            .is_empty()
+    );
+    let reason = "Peer Spec does not allow this request in a discussion turn.";
+    assert_eq!(
+        control_responses(&claude),
+        [
+            json!({"type": "control_response", "response": {"subtype": "success",
+                "request_id": "other-0", "response": {"behavior": "allow",
+                    "updatedInput": {"command": "glab mr view 7"}}}}),
+            json!({"type": "control_response", "response": {"subtype": "error",
+                "request_id": "other-1", "error": reason}}),
+        ]
+    );
+    let invocations = claude.invocations();
+    assert_eq!(
+        after(&argv(&invocations[0]), "--permission-mode"),
+        Some("default")
+    );
+}
+
 /// Stop while an approval is open denies it, then interrupts; the run stops.
 #[test]
 fn stop_while_a_claude_approval_is_open_denies_it() {

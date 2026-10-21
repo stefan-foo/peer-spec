@@ -44,12 +44,14 @@
 //!    admitted answer returns as the hook's `allow` with the answers keyed by question text. The
 //!    answer is delivered when Claude Code reports that tool's result. Stop while a question is
 //!    open denies it, then interrupts.
-//! 8. Approvals: with auto review off the turn runs in `default` mode, so a tool call no rule
-//!    allows reaches the turn as a `can_use_tool` control request; it becomes the run's approval
-//!    request (`agent::approvals`) and returns as `allow` with the tool input unchanged, or `deny`.
-//!    With auto review on the turn runs in `auto` mode and Claude Code's classifier decides; a
-//!    request that still arrives is shown the same way. Stop denies an open approval. Every other
-//!    control request Claude Code sends is denied.
+//! 8. Approvals: in the ask and full access approval modes the turn runs in `default` mode, so a
+//!    tool call no rule allows reaches the turn as a `can_use_tool` control request. Under full
+//!    access (read when the request arrives) it returns at once as `allow` with the tool input
+//!    unchanged; otherwise it becomes the run's approval request (`agent::approvals`) and returns
+//!    as `allow` or `deny`. The deny rules are unchanged, so a denied tool never asks. Under auto
+//!    review the turn runs in `auto` mode and Claude Code's classifier decides; a request that
+//!    still arrives is handled the same way. Stop denies an open approval. Every other control
+//!    request Claude Code sends is denied.
 //!
 //! The terminal output, the `result` line's Markdown (SPEC-026 D1), goes through the neutral
 //! [`FinalOutput`] path.
@@ -139,7 +141,7 @@ pub(in crate::agent) fn turn(
     let configuration = &choice::with_offered_effort(configuration.clone(), &models.models())?;
     let reported_models = models.reported_ids(&configuration.model.model_id);
     let web = settings.claude_web;
-    let permission_mode = PermissionMode::for_turn(settings.claude_auto_review);
+    let permission_mode = PermissionMode::for_turn(settings.claude_approvals);
     let policy = {
         let reads = state
             .reads()
@@ -916,7 +918,8 @@ impl Live<'_> {
 
     /// A control request from Claude Code: the question hook's callback for `AskUserQuestion`
     /// becomes the run's open question and a permission request (`can_use_tool`) its approval
-    /// request; anything else, or a request while one is open or the turn is stopping, is denied.
+    /// request, or is allowed at once under full access; anything else, or a request while one is
+    /// open or the turn is stopping, is denied.
     fn control_request(
         &mut self,
         state: &Arc<CoreState>,
@@ -936,6 +939,15 @@ impl Live<'_> {
         let approves = request["subtype"] == CAN_USE_TOOL
             && request["tool_name"] != ASK_USER_QUESTION
             && request["tool_name"].is_string();
+        if approves
+            && self.initialized
+            && self.interrupt.is_none()
+            && let Some(decision) =
+                approvals::automatic_decision(state.directory(), ProviderKind::ClaudeCode)?
+        {
+            let response = approval_response(request_id, request["input"].take(), decision);
+            return self.live.process.send(&response, &Cancellation::new());
+        }
         let holds = self.initialized && self.question.is_none() && self.interrupt.is_none();
         if approves && holds {
             let approval =

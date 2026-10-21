@@ -1,6 +1,6 @@
 //! Agent schema and transitions share the workbench's single serialized SQLite writer.
 use super::{
-    AgentCaptureState, AgentConfiguration, AgentRun, AgentRunStatus, AgentSwitches,
+    AgentCaptureState, AgentConfiguration, AgentRun, AgentRunStatus, AgentSwitches, ApprovalMode,
     ClaudeCodeSettings, CodexSettings, ModelRef, ProviderKind, ProviderProgram, SessionSwitch,
     SessionSwitches, capture::FrozenInput, ownership::RunLease, policy::RunContainment,
     providers::codex::executable::configured_executable,
@@ -178,13 +178,16 @@ pub(super) fn require_reservation(
 /// - `[provider]`: the default model (`model_provider`, `model`, `reasoning_effort`, all three
 ///   or none) and the shared switches ([`AgentSwitches`]);
 /// - `[provider.codex]`: [`CodexSettings`] (on, executable, integration switches), `web`
-///   (SPEC-026 D6) and `auto_review`;
+///   (SPEC-026 D6) and `approvals` ([`ApprovalMode`]);
 /// - `[provider.claude]`: [`ClaudeCodeSettings`], `commands` (SPEC-016 DD-08), `web` and
-///   `auto_review`.
+///   `approvals`;
+/// - `[provider.opencode]` (optional): its program, `web` and an optional `approvals`.
 ///
 /// A store without the file reads as the documented defaults of a fresh store; a file that exists
 /// must hold every section and every required key, and anything else in them is refused with
-/// [`WorkbenchError::InvalidInput`]. Older layouts are not read (the app has no users).
+/// [`WorkbenchError::InvalidInput`]. One earlier key is still read: a Codex or Claude Code
+/// section without `approvals` reads its `auto_review` boolean (`true` as auto review, `false` as
+/// ask); saving writes `approvals` only. Other older layouts are not read (the app has no users).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct ProviderSettings {
     /// The default model and reasoning effort; `None` until one is saved.
@@ -202,17 +205,18 @@ pub(super) struct ProviderSettings {
     pub codex_web: bool,
     /// Whether Claude Code turns get its web search and fetch tools (`[provider.claude] web`).
     pub claude_web: bool,
-    /// Whether Codex's own reviewer, instead of the person, decides Codex's approval requests
-    /// (`[provider.codex] auto_review`).
-    pub codex_auto_review: bool,
-    /// Whether Claude Code turns run in its auto mode, where its classifier decides what the
-    /// allow rules do not cover, instead of asking the person (`[provider.claude] auto_review`).
-    pub claude_auto_review: bool,
+    /// Who decides Codex's approval requests (`[provider.codex] approvals`).
+    pub codex_approvals: ApprovalMode,
+    /// Who decides Claude Code's approval requests (`[provider.claude] approvals`); auto review
+    /// runs its turns in Claude Code's auto mode.
+    pub claude_approvals: ApprovalMode,
+    /// Who decides OpenCode's approval requests (`[provider.opencode] approvals`).
+    pub opencode_approvals: ApprovalMode,
 }
 
 impl Default for ProviderSettings {
     /// A fresh store: no default model, diagnostics off, Codex on with its integrations, Claude
-    /// Code off, web access on and auto review off for both, and Claude Code commands allowed only
+    /// Code off, web access on, approvals asked for every provider, and Claude Code commands allowed only
     /// where a command sandbox confines them (SPEC-026 D9: off on Windows).
     fn default() -> Self {
         Self {
@@ -228,8 +232,9 @@ impl Default for ProviderSettings {
             claude_commands: crate::platform::command_sandbox().is_some(),
             codex_web: true,
             claude_web: true,
-            codex_auto_review: false,
-            claude_auto_review: false,
+            codex_approvals: ApprovalMode::Ask,
+            claude_approvals: ApprovalMode::Ask,
+            opencode_approvals: ApprovalMode::Ask,
         }
     }
 }
@@ -276,29 +281,25 @@ impl ProviderSettings {
         }
     }
 
-    /// Whether `provider`'s own reviewer decides its approval requests (auto review): Codex's
-    /// `auto_review` approvals reviewer, Claude Code's auto mode. Off unless turned on; off, the
-    /// person decides them in the discussion.
-    pub fn auto_review(&self, provider: ProviderKind) -> Result<bool, WorkbenchError> {
+    /// Who decides `provider`'s approval requests ([`ApprovalMode`]); ask unless changed.
+    pub fn approval_mode(&self, provider: ProviderKind) -> Result<ApprovalMode, WorkbenchError> {
         match provider {
-            ProviderKind::Codex => Ok(self.codex_auto_review),
-            ProviderKind::ClaudeCode => Ok(self.claude_auto_review),
-            ProviderKind::OpenCode => Ok(false),
+            ProviderKind::Codex => Ok(self.codex_approvals),
+            ProviderKind::ClaudeCode => Ok(self.claude_approvals),
+            ProviderKind::OpenCode => Ok(self.opencode_approvals),
             #[cfg(test)]
             ProviderKind::Fake => Err(no_program(provider)),
         }
     }
 
-    fn auto_review_mut(&mut self, provider: ProviderKind) -> Result<&mut bool, WorkbenchError> {
+    fn approval_mode_mut(
+        &mut self,
+        provider: ProviderKind,
+    ) -> Result<&mut ApprovalMode, WorkbenchError> {
         match provider {
-            ProviderKind::Codex => Ok(&mut self.codex_auto_review),
-            ProviderKind::ClaudeCode => Ok(&mut self.claude_auto_review),
-            ProviderKind::OpenCode => {
-                return Err(WorkbenchError::InvalidInput(
-                    "OpenCode has no automatic approval reviewer. Commands require your approval."
-                        .into(),
-                ));
-            }
+            ProviderKind::Codex => Ok(&mut self.codex_approvals),
+            ProviderKind::ClaudeCode => Ok(&mut self.claude_approvals),
+            ProviderKind::OpenCode => Ok(&mut self.opencode_approvals),
             #[cfg(test)]
             ProviderKind::Fake => Err(no_program(provider)),
         }
@@ -482,15 +483,23 @@ pub(super) fn save_web_access(
     write_settings(store, &settings)
 }
 
-/// Atomically saves whether `provider`'s own reviewer decides its approval requests, keeping
-/// every other setting.
-pub(super) fn save_auto_review(
+/// Atomically saves who decides `provider`'s approval requests, keeping every other setting. A
+/// mode the provider does not offer ([`ProviderKind::approval_modes`]) is refused with
+/// [`WorkbenchError::InvalidInput`].
+pub(super) fn save_approval_mode(
     store: &Store,
     provider: ProviderKind,
-    enabled: bool,
+    mode: ApprovalMode,
 ) -> Result<(), WorkbenchError> {
+    if !provider.approval_modes().contains(&mode) {
+        return Err(WorkbenchError::InvalidInput(format!(
+            "{} does not offer the {} approval mode.",
+            provider.display_name(),
+            mode.display_name()
+        )));
+    }
     let mut settings = settings(store)?;
-    *settings.auto_review_mut(provider)? = enabled;
+    *settings.approval_mode_mut(provider)? = mode;
     write_settings(store, &settings)
 }
 
@@ -519,12 +528,12 @@ fn write_settings(store: &Store, settings: &ProviderSettings) -> Result<(), Work
     ));
     push_executable_path(&mut body, codex.executable_path.as_deref())?;
     body.push_str(&format!(
-        "mcp_servers_enabled = {}\nplugins_enabled = {}\nskills_enabled = {}\nweb = {}\nauto_review = {}\n",
+        "mcp_servers_enabled = {}\nplugins_enabled = {}\nskills_enabled = {}\nweb = {}\napprovals = {}\n",
         codex.mcp_servers_enabled,
         codex.plugins_enabled,
         codex.skills_enabled,
         settings.codex_web,
-        settings.codex_auto_review,
+        serde_json::to_string(&settings.codex_approvals)?,
     ));
     body.push_str(&format!(
         "\n[{CLAUDE_SECTION}]\nenabled = {}\n",
@@ -532,15 +541,21 @@ fn write_settings(store: &Store, settings: &ProviderSettings) -> Result<(), Work
     ));
     push_executable_path(&mut body, settings.claude.executable_path.as_deref())?;
     body.push_str(&format!(
-        "commands = {}\nweb = {}\nauto_review = {}\n",
-        settings.claude_commands, settings.claude_web, settings.claude_auto_review
+        "commands = {}\nweb = {}\napprovals = {}\n",
+        settings.claude_commands,
+        settings.claude_web,
+        serde_json::to_string(&settings.claude_approvals)?
     ));
     body.push_str(&format!(
         "\n[{OPENCODE_SECTION}]\nenabled = {}\n",
         settings.opencode.enabled
     ));
     push_executable_path(&mut body, settings.opencode.executable_path.as_deref())?;
-    body.push_str(&format!("web = {}\n", settings.opencode_web));
+    body.push_str(&format!(
+        "web = {}\napprovals = {}\n",
+        settings.opencode_web,
+        serde_json::to_string(&settings.opencode_approvals)?
+    ));
     crate::storage::write_personal_settings(&store.directory, SETTINGS_FILE, body.as_bytes())
 }
 
@@ -606,6 +621,34 @@ impl<'a> SectionValues<'a> {
             .remove(key)
             .map(|value| serde_json::from_str(value).map_err(|_| self.invalid(key)))
             .transpose()
+    }
+
+    /// The optional approval mode `key` (a JSON string such as `"ask"`); `None` when absent.
+    fn optional_approval_mode(
+        &mut self,
+        key: &str,
+    ) -> Result<Option<ApprovalMode>, WorkbenchError> {
+        self.values
+            .remove(key)
+            .map(|value| serde_json::from_str(value).map_err(|_| self.invalid(key)))
+            .transpose()
+    }
+
+    /// The `approvals` mode of a section that holds one, or, in a file written before it, the
+    /// section's `auto_review` boolean (`true` as auto review, `false` as ask). A section with
+    /// neither is refused; one with both is refused by [`Self::finish`] (`auto_review` unread).
+    fn approvals_or_auto_review(&mut self) -> Result<ApprovalMode, WorkbenchError> {
+        if let Some(mode) = self.optional_approval_mode("approvals")? {
+            return Ok(mode);
+        }
+        if !self.values.contains_key("auto_review") {
+            return Err(self.missing("approvals"));
+        }
+        Ok(if self.boolean("auto_review")? {
+            ApprovalMode::AutoReview
+        } else {
+            ApprovalMode::Ask
+        })
     }
 
     /// Refuses every key that was not read.
@@ -704,7 +747,7 @@ fn parse_settings(source: &str) -> Result<ProviderSettings, WorkbenchError> {
         skills_enabled: codex.boolean("skills_enabled")?,
     };
     let codex_web = codex.boolean("web")?;
-    let codex_auto_review = codex.boolean("auto_review")?;
+    let codex_approvals = codex.approvals_or_auto_review()?;
     codex.finish()?;
 
     let mut claude = SectionValues::take(&mut sections, CLAUDE_SECTION)?;
@@ -714,18 +757,25 @@ fn parse_settings(source: &str) -> Result<ProviderSettings, WorkbenchError> {
     };
     let claude_commands = claude.boolean("commands")?;
     let claude_web = claude.boolean("web")?;
-    let claude_auto_review = claude.boolean("auto_review")?;
+    let claude_approvals = claude.approvals_or_auto_review()?;
     claude.finish()?;
 
-    let (opencode, opencode_web) = if sections.contains_key(OPENCODE_SECTION) {
+    let (opencode, opencode_web, opencode_approvals) = if sections.contains_key(OPENCODE_SECTION) {
         let mut section = SectionValues::take(&mut sections, OPENCODE_SECTION)?;
         let program = ProviderProgram {
             enabled: section.boolean("enabled")?,
             executable_path: section.optional_string("executable_path")?,
         };
         let web = section.boolean("web")?;
+        // Written before OpenCode offered a choice: the person was asked.
+        let approvals = section
+            .optional_approval_mode("approvals")?
+            .unwrap_or(ApprovalMode::Ask);
+        if !ProviderKind::OpenCode.approval_modes().contains(&approvals) {
+            return Err(section.invalid("approvals"));
+        }
         section.finish()?;
-        (program, web)
+        (program, web, approvals)
     } else {
         (
             ProviderProgram {
@@ -733,6 +783,7 @@ fn parse_settings(source: &str) -> Result<ProviderSettings, WorkbenchError> {
                 executable_path: None,
             },
             true,
+            ApprovalMode::Ask,
         )
     };
 
@@ -746,8 +797,9 @@ fn parse_settings(source: &str) -> Result<ProviderSettings, WorkbenchError> {
         claude_commands,
         codex_web,
         claude_web,
-        codex_auto_review,
-        claude_auto_review,
+        codex_approvals,
+        claude_approvals,
+        opencode_approvals,
     })
 }
 
@@ -1070,6 +1122,49 @@ mod tests {
         assert_eq!(loaded.codex, ProviderSettings::default().codex);
     }
 
+    /// A file written before approval modes keeps loading: `auto_review` reads as auto review or
+    /// ask, an OpenCode section without `approvals` reads as ask, and the next save writes
+    /// `approvals` only. OpenCode refuses a saved auto review.
+    #[test]
+    fn approval_modes_read_the_earlier_auto_review_key_and_save_the_new_one() {
+        let fixture = SettingsStore::new();
+        let legacy = "[provider]\ndebug_diagnostics = false\n\n\
+            [provider.codex]\nenabled = true\nmcp_servers_enabled = true\nplugins_enabled = true\nskills_enabled = true\nweb = true\nauto_review = true\n\n\
+            [provider.claude]\nenabled = true\ncommands = true\nweb = true\nauto_review = false\n\n\
+            [provider.opencode]\nenabled = true\nweb = true\n";
+        std::fs::write(fixture.directory.join(SETTINGS_FILE), legacy).unwrap();
+        let loaded = settings(fixture.store()).unwrap();
+        assert_eq!(
+            (
+                loaded.codex_approvals,
+                loaded.claude_approvals,
+                loaded.opencode_approvals
+            ),
+            (
+                ApprovalMode::AutoReview,
+                ApprovalMode::Ask,
+                ApprovalMode::Ask
+            )
+        );
+        save_approval_mode(
+            fixture.store(),
+            ProviderKind::OpenCode,
+            ApprovalMode::FullAccess,
+        )
+        .unwrap();
+        let saved = fixture.source();
+        assert!(!saved.contains("auto_review ="), "{saved}");
+        assert!(saved.contains("[provider.codex]\nenabled = true\nmcp_servers_enabled = true\nplugins_enabled = true\nskills_enabled = true\nweb = true\napprovals = \"auto_review\"\n"));
+        assert_eq!(
+            settings(fixture.store()).unwrap().opencode_approvals,
+            ApprovalMode::FullAccess
+        );
+        assert!(matches!(
+            parse_settings(&saved.replace("\"full_access\"", "\"auto_review\"")),
+            Err(WorkbenchError::InvalidInput(_))
+        ));
+    }
+
     /// A store with a fresh data directory, removed by [`Self::drop`].
     struct SettingsStore {
         directory: std::path::PathBuf,
@@ -1180,23 +1275,37 @@ mod tests {
             claude_commands: false,
             codex_web: false,
             claude_web: true,
-            codex_auto_review: false,
-            claude_auto_review: true,
+            codex_approvals: ApprovalMode::Ask,
+            claude_approvals: ApprovalMode::AutoReview,
+            opencode_approvals: ApprovalMode::FullAccess,
         };
-        assert!(
-            !ProviderSettings::default()
-                .auto_review(ProviderKind::Codex)
-                .unwrap()
-        );
-        save_auto_review(store, ProviderKind::ClaudeCode, true).unwrap();
+        for provider in [
+            ProviderKind::Codex,
+            ProviderKind::ClaudeCode,
+            ProviderKind::OpenCode,
+        ] {
+            assert_eq!(
+                ProviderSettings::default().approval_mode(provider).unwrap(),
+                ApprovalMode::Ask
+            );
+        }
+        save_approval_mode(store, ProviderKind::ClaudeCode, ApprovalMode::AutoReview).unwrap();
+        save_approval_mode(store, ProviderKind::OpenCode, ApprovalMode::FullAccess).unwrap();
+        // OpenCode has no reviewer of its own: auto review is refused and nothing changes.
+        let before = fixture.source();
+        assert!(matches!(
+            save_approval_mode(store, ProviderKind::OpenCode, ApprovalMode::AutoReview),
+            Err(WorkbenchError::InvalidInput(message)) if message.contains("OpenCode does not offer")
+        ));
+        assert_eq!(fixture.source(), before);
         assert_eq!(settings(store).unwrap(), expected);
         assert_eq!(
             fixture.source(),
             "# Peer Spec user settings. Other sections may be added without changing provider settings.\n\n\
              [provider]\nmodel_provider = \"codex\"\nmodel = \"gpt-6-astra\"\nreasoning_effort = \"high\"\ndebug_diagnostics = true\n\n\
-             [provider.codex]\nenabled = true\nexecutable_path = \"/fixture/codex\"\nmcp_servers_enabled = false\nplugins_enabled = true\nskills_enabled = false\nweb = false\nauto_review = false\n\n\
-             [provider.claude]\nenabled = true\nexecutable_path = \"/fixture/claude\"\ncommands = false\nweb = true\nauto_review = true\n\n\
-             [provider.opencode]\nenabled = false\nweb = true\n"
+             [provider.codex]\nenabled = true\nexecutable_path = \"/fixture/codex\"\nmcp_servers_enabled = false\nplugins_enabled = true\nskills_enabled = false\nweb = false\napprovals = \"ask\"\n\n\
+             [provider.claude]\nenabled = true\nexecutable_path = \"/fixture/claude\"\ncommands = false\nweb = true\napprovals = \"auto_review\"\n\n\
+             [provider.opencode]\nenabled = false\nweb = true\napprovals = \"full_access\"\n"
         );
 
         // The session switches combine Codex's integrations with the shared switches, and the
@@ -1254,14 +1363,22 @@ mod tests {
     #[test]
     fn invalid_or_missing_provider_settings_are_typed_errors() {
         let valid = "[provider]\nmodel_provider = \"codex\"\nmodel = \"m\"\nreasoning_effort = \"high\"\ndebug_diagnostics = false\n\n\
-            [provider.codex]\nenabled = true\nmcp_servers_enabled = true\nplugins_enabled = true\nskills_enabled = true\nweb = true\nauto_review = false\n\n\
-            [provider.claude]\nenabled = false\ncommands = true\nweb = false\nauto_review = true\n\n[appearance]\ntheme = \"dark\"\n";
+            [provider.codex]\nenabled = true\nmcp_servers_enabled = true\nplugins_enabled = true\nskills_enabled = true\nweb = true\napprovals = \"full_access\"\n\n\
+            [provider.claude]\nenabled = false\ncommands = true\nweb = false\napprovals = \"auto_review\"\n\n[appearance]\ntheme = \"dark\"\n";
         let parsed = parse_settings(valid).unwrap();
         assert_eq!(parsed.codex, CodexSettings::default());
         assert_eq!((parsed.codex_web, parsed.claude_web), (true, false));
         assert_eq!(
-            (parsed.codex_auto_review, parsed.claude_auto_review),
-            (false, true)
+            (
+                parsed.codex_approvals,
+                parsed.claude_approvals,
+                parsed.opencode_approvals
+            ),
+            (
+                ApprovalMode::FullAccess,
+                ApprovalMode::AutoReview,
+                ApprovalMode::Ask
+            )
         );
         assert_eq!(
             parse_settings(&valid.replace(
@@ -1296,13 +1413,15 @@ mod tests {
             ("web = false\n", ""),
             ("web = true", "web = \"live\""),
             ("web = false", "web = off"),
-            ("auto_review = false\n", ""),
-            ("auto_review = true\n", ""),
-            ("auto_review = true", "auto_review = sometimes"),
+            ("approvals = \"full_access\"\n", ""),
+            ("approvals = \"auto_review\"\n", ""),
+            ("\"auto_review\"", "\"sometimes\""),
+            ("\"full_access\"", "full_access"),
             (
-                "auto_review = true",
-                "auto_review = true\nauto_review = false",
+                "approvals = \"auto_review\"",
+                "approvals = \"auto_review\"\nauto_review = true",
             ),
+            ("approvals = \"auto_review\"", "auto_review = sometimes"),
             ("commands = true", "commands = true\ncolor = \"blue\""),
             ("enabled = false", "enabled = false\nenabled = true"),
             ("[appearance]", "[provider.codex]"),

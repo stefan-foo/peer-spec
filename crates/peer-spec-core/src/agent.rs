@@ -908,25 +908,30 @@ impl Workbench {
         state.publish_settings_changed(SettingsArea::Agent)
     }
 
-    /// Whether `provider`'s own reviewer decides the approval requests of its discussion turns
-    /// (auto review): Codex's `auto_review` approvals reviewer, Claude Code's auto mode. Off
-    /// unless turned on; off, each request waits for the person's answer in the discussion. Reads
-    /// the settings file only.
-    pub fn provider_auto_review(&self, provider: ProviderKind) -> Result<bool, WorkbenchError> {
-        persistence::settings_at(self.core.directory())?.auto_review(provider)
-    }
-
-    /// Saves whether `provider`'s own reviewer decides its approval requests, keeping every other
-    /// setting. The next turn uses it; a running turn keeps its mode, and a context continues
-    /// either way. Publishes [`crate::ChangeKind::SettingsChanged`].
-    pub fn save_provider_auto_review(
+    /// Who decides the approval requests of `provider`'s discussion turns ([`ApprovalMode`], ask
+    /// unless changed) and the modes it offers. Reads the settings file only.
+    pub fn provider_approvals(
         &self,
         provider: ProviderKind,
-        enabled: bool,
-    ) -> Result<(), WorkbenchError> {
+    ) -> Result<ProviderApprovals, WorkbenchError> {
+        let mode = persistence::settings_at(self.core.directory())?.approval_mode(provider)?;
+        Ok(ProviderApprovals::new(provider, mode))
+    }
+
+    /// Saves `provider`'s approval mode, keeping every other setting; a mode the provider does not
+    /// offer is refused with [`WorkbenchError::InvalidInput`]. Switching between ask and full
+    /// access applies to the next approval request, also in a running turn; auto review, which the
+    /// provider launches with, applies from the next turn. Publishes
+    /// [`crate::ChangeKind::SettingsChanged`].
+    pub fn save_provider_approval_mode(
+        &self,
+        provider: ProviderKind,
+        mode: ApprovalMode,
+    ) -> Result<ProviderApprovals, WorkbenchError> {
         let state = self.writer()?;
-        persistence::save_auto_review(&state.store, provider, enabled)?;
-        state.publish_settings_changed(SettingsArea::Agent)
+        persistence::save_approval_mode(&state.store, provider, mode)?;
+        state.publish_settings_changed(SettingsArea::Agent)?;
+        Ok(ProviderApprovals::new(provider, mode))
     }
 
     /// Marks the provider's held account limits stale after its settings were saved, since they

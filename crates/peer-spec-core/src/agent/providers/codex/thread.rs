@@ -65,11 +65,12 @@ pub(in crate::agent) fn turn(
     }
     stop.check()?;
     // Web access is set per thread, not inherited from the user's Codex configuration (SPEC-026
-    // D6), and gives commands the network too; approvals go to the person or, with auto review
-    // on, to Codex's reviewer. Both apply from the next turn: each turn starts its own process.
+    // D6), and gives commands the network too; approvals go to Peer Spec (ask, full access) or,
+    // with auto review, to Codex's reviewer. Both apply from the next turn: each turn starts its
+    // own process.
     let settings = persistence::settings_at(state.directory())?;
     let web = settings.codex_web;
-    let approvals = policy::Approvals::for_turn(settings.codex_auto_review);
+    let approvals = policy::Approvals::for_turn(settings.codex_approvals);
     let opened = opening::open(
         state.provider_cache(),
         &SessionTarget {

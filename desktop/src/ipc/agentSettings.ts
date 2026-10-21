@@ -1,5 +1,6 @@
 import type {
   AgentTalkPolicy,
+  ApprovalMode,
   AgentTalkSettings,
   ClaudeCodeCommands,
   ModelDefault,
@@ -8,6 +9,7 @@ import type {
   ContainmentStatusView,
   DefaultModels,
   InlineChatDefaults,
+  ProviderApprovals,
   ProviderKind,
   ProviderProgram,
   ProviderStatus,
@@ -163,14 +165,20 @@ export function saveProviderWebAccess(provider: ProviderKind, enabled: boolean):
   return call("save_provider_web_access", { provider, enabled });
 }
 
-/** `provider_auto_review`: whether `provider`'s own auto mode reviews actions outside its allowed rules (off unless turned on). */
-export function providerAutoReview(provider: ProviderKind): Promise<boolean> {
-  return call("provider_auto_review", { provider });
+/** `provider_approvals`: who decides `provider`'s approval requests (ask unless changed) and the modes it offers. */
+export function providerApprovals(provider: ProviderKind): Promise<ProviderApprovals> {
+  return call("provider_approvals", { provider });
 }
 
-/** `save_provider_auto_review`: saves it; it applies from the provider's next turn. */
-export function saveProviderAutoReview(provider: ProviderKind, enabled: boolean): Promise<null> {
-  return call("save_provider_auto_review", { provider, enabled });
+/**
+ * `save_provider_approval_mode`: saves `mode`, refused when `provider` does not offer it. Ask and
+ * full access apply to the next approval request; auto review applies from the provider's next turn.
+ */
+export function saveProviderApprovalMode(
+  provider: ProviderKind,
+  mode: ApprovalMode,
+): Promise<ProviderApprovals> {
+  return call("save_provider_approval_mode", { provider, mode });
 }
 
 /**
