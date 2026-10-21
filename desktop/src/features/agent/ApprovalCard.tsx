@@ -1,16 +1,20 @@
-import { type ReactElement, useId, useSyncExternalStore } from "react";
+import { type ReactElement, useId, useState, useSyncExternalStore } from "react";
 
-import { Button, InlineNotice } from "../../components";
+import { Button, Icon, InlineNotice, MenuButton } from "../../components";
 import type { AgentApprovalRequest, AgentQuestion } from "../../generated/bindings";
 import type { QuestionSession } from "./questionSession";
 
 /** The label of the option that lets the agent go ahead (`agent::approvals`); it is the prominent one. */
 const allow = "Allow";
 
+/** The label of the option that refuses the request; it is the bordered button. */
+const deny = "Deny";
+
 /**
  * The card for a provider's request to do something outside the turn's rules: the core's question,
- * what the action would do in the provider's own words, and one button per offered option, the
- * allowing one prominent and last. Choosing sends the answer at once through the request's question
+ * what the action would do in the provider's own words, and the answers: Deny as a bordered button
+ * and Allow last as the prominent one, with a chevron menu attached to it that lists any further
+ * option (such as Allow all) with its description. Choosing sends the answer at once through the request's question
  * session, so the session's failure handling (a stale revision, a request that is no longer live)
  * shows here as the form's does. Stop on the run denies an open approval.
  */
@@ -28,10 +32,10 @@ export function ApprovalCard({
   const titleId = useId();
   const busy = !state.canEdit || state.submitting;
   const hasTarget = approval.command !== null || approval.tool !== null;
-  const options = [
-    ...question.options.filter((option) => option.label !== allow),
-    ...question.options.filter((option) => option.label === allow),
-  ];
+  const [menuOpen, setMenuOpen] = useState(false);
+  const denying = question.options.find((option) => option.label === deny);
+  const allowing = question.options.find((option) => option.label === allow);
+  const further = question.options.filter((option) => option.label !== allow && option.label !== deny);
   return (
     <section className="agent-question agent-approval" aria-labelledby={titleId}>
       <h3 className="agent-question-title" id={titleId}>
@@ -67,19 +71,49 @@ export function ApprovalCard({
       </div>
       <div className="agent-question-footer">
         <span className="agent-question-spacer" />
-        {options.map((option) => (
+        {denying !== undefined && (
           <Button
-            key={option.label}
             size="small"
-            variant={option.label === allow ? "prominent" : "bordered"}
             disabled={busy}
             onClick={() => {
-              void session.decide(option.label);
+              void session.decide(denying.label);
             }}
           >
-            {option.label}
+            {denying.label}
           </Button>
-        ))}
+        )}
+        <span className="agent-approval-allow">
+          {allowing !== undefined && (
+            <Button
+              size="small"
+              variant="prominent"
+              disabled={busy}
+              onClick={() => {
+                void session.decide(allowing.label);
+              }}
+            >
+              {allowing.label}
+            </Button>
+          )}
+          {further.length > 0 && (
+            <MenuButton
+              label="More approval options"
+              icon={<Icon name="menu" size={12} />}
+              variant="prominent"
+              size="small"
+              disabled={busy}
+              open={menuOpen}
+              onOpenChange={setMenuOpen}
+              actions={further.map((option) => ({
+                label: option.label,
+                description: option.description,
+                onSelect: () => {
+                  void session.decide(option.label);
+                },
+              }))}
+            />
+          )}
+        </span>
       </div>
       {state.failure !== null && <InlineNotice>{state.failure}</InlineNotice>}
     </section>
