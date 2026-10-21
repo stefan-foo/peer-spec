@@ -7,8 +7,8 @@ Each specification keeps `requirements.md`, `design.md`, `tasks.md`, and where n
 
 The primary application is the Tauri desktop app (`desktop/`, SPEC-008). The Swift macOS app and
 `crates/peer-spec-ffi` are frozen and not updated for core changes. IDs are never reused or renumbered (SPEC-003 to
-SPEC-006 were merged or renumbered into SPEC-002 and SPEC-007 to SPEC-010 on 2026-10-05). Next free IDs: REQ-157,
-SCN-433.
+SPEC-006 were merged or renumbered into SPEC-002 and SPEC-007 to SPEC-010 on 2026-10-05). Next free IDs: REQ-191,
+SCN-492.
 
 ## Decide next
 
@@ -19,7 +19,7 @@ What is waiting on you, in a suggested order. Each line names the decision, not 
 | 1 | [SPEC-022](SPEC-022-extensions/requirements.md) Extensions | Decisions settled (D1–D8). Next: design and tasks, then authorize. |
 | 2 | [SPEC-017](SPEC-017-code-review/proposal.md) GitLab review | First extension. Answer its section 9 decisions after SPEC-022; then requirements. |
 | 3 | [SPEC-020](SPEC-020-agent-conversation-model/requirements.md) T6 | Approve or reject Q1 (merge at apply time, conflict card, retire Agent mode). |
-| 5 | [SPEC-024](SPEC-024-design-canvas/proposal.md) Design canvas | D1–D4 settled; answer Q5 (order of work), then requirements. |
+| 5 | [SPEC-024](SPEC-024-design-canvas/requirements.md) Design canvas | D1–D29 settled; requirements, design and tasks drafted and reviewed 2026-10-22. Review, then authorize increment 1; Q9 waits on the T4.1 capture probe. |
 | 6 | [SPEC-023](SPEC-023-agent-provider-plugins/requirements.md) ACP providers | Decisions settled (D1–D9). Next: design and tasks; after SPEC-022. |
 | 7 | [SPEC-019](SPEC-019-guest-change-cards/requirements.md) Guest change cards | Re-specify on SPEC-020's card format, or drop. |
 | 8 | [SPEC-013](SPEC-013-desktop-updater/requirements.md) Updater | Hosting decision (also gates the SPEC-022 catalog). |
@@ -42,8 +42,7 @@ full text; answering here is enough, the answers are then recorded there.
 | SPEC-017 Q7 | Minimum self-managed GitLab version (draft notes availability)? | Which version does your company instance run? |
 | SPEC-017 Q8 | Navigator wording *Pull requests* (*Merge requests* when only GitLab is installed)? | Yes. |
 | SPEC-017 Q9 | Only signed plugin packages, or any package after showing its checksum? | Answered by SPEC-022 D3: signed catalog plus install from file after a "not verified" confirmation. |
-| [SPEC-024](SPEC-024-design-canvas/proposal.md) Q5 | Where does the design canvas sit in the order of work? | After SPEC-021; independent of SPEC-022 unless its tools become an extension. |
-| SPEC-024 (new) | Offer "Save as standalone HTML" that inlines the allowed CDN assets, as Claude Design does? | Yes, in increment 1. |
+| [SPEC-024](SPEC-024-design-canvas/requirements.md) Q9 | After the T4.1 probe, only if Chromium does not paint an off-screen or covered window: keep background painting on for the whole app (some battery cost), or let the look-again pass wait until the window is visible? | Decide after the probe. |
 | [SPEC-019](SPEC-019-guest-change-cards/requirements.md) | Re-specify guest change cards on SPEC-020's card format, or drop them? | Re-specify after SPEC-020 T6. |
 | [SPEC-013](SPEC-013-desktop-updater/requirements.md) Q1 | Hosting for updates (and the SPEC-022 catalog): GitHub Releases, another static host or a private origin? | Decide with the first public release. |
 | SPEC-013 Q2 | Who generates and holds the updater signing key, and where? | You, outside the repository (hardware token or password manager); decide with Q1. |
@@ -67,7 +66,7 @@ full text; answering here is enough, the answers are then recorded there.
 | [SPEC-022](SPEC-022-extensions/requirements.md) | Extensions | One plugin system: program plugins and view plugins, official catalog and install from file, an Extensions page; only edge features are extensions. | Draft; decisions settled 2026-10-18. |
 | [SPEC-023](SPEC-023-agent-provider-plugins/requirements.md) | Agent providers as plugins | Any ACP agent (OpenCode, Goose, Gemini CLI, local models through them) as a provider; "Less protected" where no OS sandbox exists; registry install from the start. | Draft; decisions settled 2026-10-18. |
 | [SPEC-017](SPEC-017-code-review/proposal.md) | Code review via plugins | Pull and merge request review through code-host plugins, GitLab first. | Proposal; first SPEC-022 extension. |
-| [SPEC-024](SPEC-024-design-canvas/proposal.md) | Design canvas | HTML designs in the reader: point, move, retype, draw and tweak, then review rendered before and after. Interactive proposal: [design/proposal.html](SPEC-024-design-canvas/design/proposal.html). | Proposal; D1–D4 settled 2026-10-18 (named device sizes, Claude Design-like network rules). |
+| [SPEC-024](SPEC-024-design-canvas/requirements.md) | Design canvas | HTML designs in the reader, view only by default; Design mode marks elements, retypes text and tweaks CSS variables; one request to Chat or the agent with a screenshot; the app shows the agent its result once; rendered before and after in review. | Draft 2026-10-22 (requirements, design, tasks, ADRs); not authorized; after SPEC-021. |
 | [SPEC-019](SPEC-019-guest-change-cards/requirements.md) | Guest change cards | Guests see the host's change cards read-only. | Draft; predates SPEC-020's card format. |
 | [SPEC-013](SPEC-013-desktop-updater/requirements.md) | Desktop updater | Signed in-app updates from a pinned release origin, with postpone and disable. | Draft; waits on hosting. |
 | [SPEC-011](SPEC-011-macos-interface-alignment/requirements.md) | macOS interface alignment | Toolbar, menu bar, Settings navigation, VoiceOver for the Swift app. | Draft; targets the frozen Swift app. |
