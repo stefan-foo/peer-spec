@@ -214,6 +214,12 @@ config and `ipc/`. Order: 1 (types) → 2, 3, 4, 5 in parallel → 6.
    picker) give `File` objects and share one path (shrink → bytes over IPC → core). If the CEF window
    can't open the web file dialog, the host's `rfd` picker returns the chosen files' names and bytes to
    the interface instead.
+9. **Remove (×) control on pending tiles must look polished** — the mockup's version is not good enough:
+   an 18 px circle anchored on the tile's top-right corner (centre slightly outside the tile, about
+   −5 px), solid neutral fill that contrasts with any image (dark translucent in light mode, light on
+   dark), a 1.5 px-stroke SVG cross centred optically (not a text "×" glyph), a 1.5 px ring in the
+   composer background colour so it separates from the image, shown on tile hover/focus, and its own
+   hover state; hit target ≥ 24 px. Verify it at 100 % and 150 % scale in light and dark screenshots.
 8. **No new dependencies.** Image header parsing (type, width, height) is hand-written in the core;
    base64 for Claude Code uses an existing encoder in the codebase or a small local one.
 
