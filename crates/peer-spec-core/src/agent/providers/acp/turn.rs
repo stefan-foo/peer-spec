@@ -1,13 +1,23 @@
-//! One admitted OpenCode turn. Setup restores the context before sending new input; a durable
-//! fence precedes the prompt and is cleared only by its correlated successful response. Stops
-//! cancel the session, deny open approvals, then reap the child. Shell approval grants one call.
-use super::{
-    invocation::FileAuthority,
-    protocol::{self, Client},
-};
+//! One admitted ACP turn. Setup restores the context before sending new input; a durable fence
+//! precedes the prompt and is cleared only by its correlated successful response. Stops cancel the
+//! session, deny open approvals, then reap the child. Shell approval grants one call.
+//!
+//! Steer now (SPEC-016 DD-13a): the session's live turn is registered when the prompt is sent.
+//! A claimed steering request (after a `Command::Steering` wake-up or the periodic re-check) is
+//! sent as another `session/prompt` on the same session; the running agent loop takes it at its
+//! next step, and if the loop already ended the agent runs it as its own loop. ACP sends no
+//! separate acknowledgement, so only the steer's correlated `end_turn` response settles it
+//! `Delivered`; an error response settles it `Rejected` (it returns to the list). One steer is in
+//! flight at a time, and none is sent once the primary prompt has answered. The turn completes
+//! after the primary prompt and the steer in flight have both answered; their chunks form one
+//! final text. A steer still unanswered when the turn stops or fails stays `Sending`, which the
+//! terminal save (`steering::finish`) makes `Uncertain`: it is never re-sent. A steer naming a
+//! skill is refused (`Rejected`) and runs after the turn, where the prompt captures its skill.
+use super::client::{self, Client};
+use super::file_authority::FileAuthority;
 use crate::agent::{
-    AgentApprovalKind, AgentApprovalRequest, AgentConfiguration, AgentRun, AgentRunStatus,
-    ProviderKind, approvals,
+    AgentApprovalKind, AgentApprovalRequest, AgentConfiguration, AgentModel, AgentRun,
+    AgentRunStatus, AgentSteeringStatus, Capability, ProviderKind, approvals,
     capture::Capture,
     choice, continuity, instructions,
     output::{FINAL_LIMIT, FinalOutput, preview::without_trailer},
@@ -19,6 +29,7 @@ use crate::agent::{
     providers::EditingMeans,
     questions,
     runner::{Command, persist},
+    steering,
     stop::StopCheckpoint,
     unavailable,
     usage::{SessionCost, TokenCounts, TurnContextUsage, UsageReport},
@@ -30,7 +41,25 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
-/// Runs Ask and Request edit through ACP; unsupported actions are refused before any prompt.
+/// How often the turn looks for steering requests whose wake-up was lost (C-06).
+const STEERING_RECHECK: Duration = Duration::from_secs(1);
+
+/// What a provider supplies to one ACP turn: the parts its agent program does differently.
+pub(in crate::agent) struct Agent {
+    /// The provider of record: its name in messages, its id in boundaries, approvals and steps.
+    pub kind: ProviderKind,
+    /// The provider's isolated launch of its ACP server.
+    pub command: std::process::Command,
+    /// The models the ready provider listed for this turn.
+    pub models: Vec<AgentModel>,
+    /// The session mode the launch configuration defines; selected and confirmed before the model.
+    pub mode: &'static str,
+    /// The provider's Web access switch.
+    pub web: bool,
+}
+
+/// Runs Ask and Request edit through ACP; unsupported actions are refused by the provider
+/// before any prompt.
 pub(in crate::agent) fn turn(
     state: &Arc<CoreState>,
     run: &mut AgentRun,
@@ -38,16 +67,15 @@ pub(in crate::agent) fn turn(
     capture: &Capture,
     stop: &StopCheckpoint,
     commands: &mpsc::Receiver<Command>,
+    agent: Agent,
 ) -> Result<FinalOutput, WorkbenchError> {
-    stop.check()?;
-    if capture.is_reconciliation()? {
-        return Err(unavailable(
-            "OpenCode cannot run reconciliation turns in Peer Spec yet. No agent turn was started.",
-        ));
-    }
-    let settings = persistence::settings_at(state.directory())?;
-    let (executable, models) =
-        super::require_ready(&settings.opencode, &capture.scratch, stop.cancellation())?;
+    let Agent {
+        kind,
+        command,
+        models,
+        mode,
+        web,
+    } = agent;
     let configuration = choice::with_offered_effort(configuration.clone(), &models)?;
     let policy = {
         let reads = state.reads()?;
@@ -56,8 +84,7 @@ pub(in crate::agent) fn turn(
             state.directory(),
         )?
     };
-    let web = settings.opencode_web;
-    let boundary = json!({"provider":"opencode","contract":1,"policy_version":policy.version(),
+    let boundary = json!({"provider":kind.id(),"contract":1,"policy_version":policy.version(),
         "working_directory":capture.working_directory(),"repository_root":capture.repository.root,
         "denied_reads":policy.denied_reads,"web":web});
     let continuation = continuity::load(&*state.reads()?, run)?;
@@ -69,7 +96,8 @@ pub(in crate::agent) fn turn(
         return Err(continuity::refused());
     }
     let mut client = Client::start(
-        &executable,
+        kind,
+        command,
         capture.working_directory(),
         &capture.scratch,
         stop.cancellation(),
@@ -85,26 +113,28 @@ pub(in crate::agent) fn turn(
         }
         None => {
             let session = client.new_session(capture.working_directory(), stop.cancellation())?;
-            let id = protocol::required_text(&session, "sessionId")?.to_owned();
+            let id = client::required_text(kind, &session, "sessionId")?.to_owned();
             let writer = state.writer()?;
             continuity::pending(&writer.store.connection, run)?;
             continuity::bind(&writer.store.connection, run, &id, &boundary)?;
             id
         }
     };
-    // Selecting our explicit mode prevents a user's default agent from changing permissions.
-    client.set_option(&session_id, "mode", "peer-spec", stop.cancellation())?;
+    // Selecting the provider's explicit mode prevents a user's default agent from changing
+    // permissions.
+    client.set_option(&session_id, "mode", mode, stop.cancellation())?;
     let model_configuration = client.set_option(
         &session_id,
         "model",
         &configuration.model.model_id,
         stop.cancellation(),
     )?;
-    let efforts = protocol::efforts(&model_configuration)?;
+    let efforts = client::efforts(kind, &model_configuration)?;
     if !efforts.contains(&configuration.reasoning_effort) {
-        return Err(unavailable(
-            "OpenCode no longer offers the selected reasoning level. Check its models again. No prompt was sent.",
-        ));
+        return Err(unavailable(&format!(
+            "{} no longer offers the selected reasoning level. Check its models again. No prompt was sent.",
+            kind.display_name()
+        )));
     }
     if efforts.len() > 1 {
         // Set the effort explicitly: a resumed session can retain a prior high/low variant.
@@ -147,15 +177,9 @@ pub(in crate::agent) fn turn(
         persistence::record_containment(
             &writer.store.connection,
             &run.run_id,
-            &matrix(&policy, web),
+            &matrix(kind, &policy, web),
         )?;
-        if crate::agent::steering::record_session(
-            &writer.store.connection,
-            run,
-            &[],
-            &session_id,
-            &run.run_id,
-        )? {
+        if steering::record_session(&writer.store.connection, run, &[], &session_id, &run.run_id)? {
             crate::agent::publish_follow_ups(&writer, &run.conversation_id)?;
         }
         continuity::pending(&writer.store.connection, run)?;
@@ -170,6 +194,7 @@ pub(in crate::agent) fn turn(
         client,
         session_id,
         prompt_id,
+        answered: false,
         text: String::new(),
         open: None,
         authority,
@@ -178,6 +203,10 @@ pub(in crate::agent) fn turn(
         steps: work_steps::begin(state, &run.run_id)?,
         usage: TurnContextUsage::new(),
         tools: BTreeMap::new(),
+        steering: Steering {
+            enabled: kind.steer_turn(&[]) == Capability::Available,
+            ..Steering::default()
+        },
     };
     let result = live.drive(state, run, capture, stop, commands);
     run.provisional_text = without_trailer(&live.text).to_owned();
@@ -227,11 +256,26 @@ struct OpenApproval {
     deny_option: Option<String>,
 }
 
+/// The message steered into the running turn that is not decided yet. The durable
+/// `agent_steering` rows stay the source of truth; this tracks only what this process was sent.
+#[derive(Default)]
+struct Steering {
+    /// The session takes messages during its turn and its live turn is registered.
+    enabled: bool,
+    /// A wake-up arrived (or the re-check found queued requests): claim one when idle.
+    wanted: bool,
+    last_check: Option<Instant>,
+    /// The steer prompt awaiting its response: its RPC id and steering request id.
+    sent: Option<(u64, String)>,
+}
+
 /// Turn-local protocol and evidence state. No child or receiver escapes its owning worker.
 struct Live {
     client: Client,
     session_id: String,
     prompt_id: u64,
+    /// The primary prompt answered `end_turn`; the turn ends once no steer is in flight.
+    answered: bool,
     text: String,
     open: Option<OpenApproval>,
     authority: FileAuthority,
@@ -241,9 +285,14 @@ struct Live {
     usage: TurnContextUsage,
     /// In-flight tool authority only (paths and command); source text and results are not kept.
     tools: BTreeMap<String, Value>,
+    steering: Steering,
 }
 
 impl Live {
+    fn name(&self) -> &'static str {
+        self.client.provider().display_name()
+    }
+
     fn drive(
         &mut self,
         state: &Arc<CoreState>,
@@ -258,14 +307,15 @@ impl Live {
                 return Err(error);
             }
             while let Ok(command) = commands.try_recv() {
-                if let Command::Answers {
-                    request_id,
-                    admission_id,
-                } = command
-                {
-                    self.answer(state, run, &request_id, &admission_id)?;
+                match command {
+                    Command::Answers {
+                        request_id,
+                        admission_id,
+                    } => self.answer(state, run, &request_id, &admission_id)?,
+                    Command::Steering => self.steering.wanted = true,
                 }
             }
+            self.deliver(state, run)?;
             let frame = match self
                 .client
                 .process
@@ -276,33 +326,42 @@ impl Live {
                 Ok(Err(reason)) => return Err(unavailable(&reason)),
                 Err(mpsc::RecvTimeoutError::Timeout) => continue,
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
-                    return Err(unavailable(
-                        "OpenCode ended before completing the prompt. Its context will not be resumed automatically.",
-                    ));
+                    return Err(unavailable(&format!(
+                        "{} ended before completing the prompt. Its context will not be resumed automatically.",
+                        self.name()
+                    )));
                 }
             };
-            if frame.get("method").is_none() && frame["id"] == self.prompt_id {
-                let result = protocol::response(frame)?;
-                if result["stopReason"] != "end_turn" {
-                    return Err(unavailable(
-                        "OpenCode did not complete the turn (cancelled, refused or limited).",
-                    ));
+            let response = frame.get("method").is_none();
+            if response && frame["id"] == self.prompt_id {
+                self.end_turn(frame)?;
+                self.answered = true;
+            } else if response
+                && let Some((rpc, id)) = &self.steering.sent
+                && frame["id"] == *rpc
+            {
+                let id = id.clone();
+                self.steering.sent = None;
+                self.steered(state, run, &id, frame)?;
+            } else {
+                match frame["method"].as_str() {
+                    Some("session/update") if frame["params"]["sessionId"] == self.session_id => {
+                        self.update(state, run, &frame["params"]["update"])?;
+                    }
+                    Some("session/request_permission") => self.permission(state, run, &frame)?,
+                    _ => self.client.reject_request(&frame)?,
                 }
+            }
+            if self.answered && self.steering.sent.is_none() {
                 if self.open.is_some() {
-                    return Err(unavailable(
-                        "OpenCode completed with an unanswered approval.",
-                    ));
+                    return Err(unavailable(&format!(
+                        "{} completed with an unanswered approval.",
+                        self.name()
+                    )));
                 }
                 let writer = state.writer()?;
                 continuity::acknowledged(&writer.store.connection, run, capture)?;
                 return FinalOutput::parse(&self.text, false);
-            }
-            match frame["method"].as_str() {
-                Some("session/update") if frame["params"]["sessionId"] == self.session_id => {
-                    self.update(state, run, &frame["params"]["update"])?;
-                }
-                Some("session/request_permission") => self.permission(state, run, &frame)?,
-                _ => self.client.reject_request(&frame)?,
             }
             self.steps.flush_due(state, &run.run_id)?;
             self.usage.flush_due(state, &run.run_id)?;
@@ -314,28 +373,151 @@ impl Live {
         }
     }
 
+    /// Requires a prompt response to report a completed agent loop.
+    fn end_turn(&self, frame: Value) -> Result<(), WorkbenchError> {
+        let result = client::response(self.client.provider(), frame)?;
+        if result["stopReason"] != "end_turn" {
+            return Err(unavailable(&format!(
+                "{} did not complete the turn (cancelled, refused or limited).",
+                self.name()
+            )));
+        }
+        Ok(())
+    }
+
+    /// The response to the steer prompt `id`: an error response means the agent did not take
+    /// the message (`Rejected`); `end_turn` is its delivery evidence (`Delivered`). Any other
+    /// outcome ends the turn and leaves the request `Sending` for the terminal save
+    /// (`Uncertain`): the message may be in the session's history.
+    fn steered(
+        &mut self,
+        state: &Arc<CoreState>,
+        run: &AgentRun,
+        id: &str,
+        frame: Value,
+    ) -> Result<(), WorkbenchError> {
+        if frame.get("error").is_some() {
+            return settle(
+                state,
+                run,
+                id,
+                AgentSteeringStatus::Rejected,
+                Some(steering::RETURNED),
+            );
+        }
+        self.end_turn(frame)?;
+        settle(state, run, id, AgentSteeringStatus::Delivered, None)
+    }
+
+    /// Claims one queued steering request (after a wake-up, or at the re-check) and sends it as
+    /// another prompt on the session. Nothing is claimed while a steer is in flight, while the
+    /// turn waits for an answer, or after the primary prompt answered. A message that could not
+    /// be written is `Uncertain`: part of it may have reached the agent.
+    fn deliver(&mut self, state: &Arc<CoreState>, run: &AgentRun) -> Result<(), WorkbenchError> {
+        if !self.steering.enabled
+            || self.answered
+            || self.steering.sent.is_some()
+            || run.status != AgentRunStatus::Running
+        {
+            return Ok(());
+        }
+        if !self.steering.wanted
+            && self
+                .steering
+                .last_check
+                .is_none_or(|checked| checked.elapsed() >= STEERING_RECHECK)
+        {
+            self.steering.last_check = Some(Instant::now());
+            let reads = state.reads()?;
+            self.steering.wanted = steering::has_queued(&reads, &run.run_id)?;
+        }
+        if !std::mem::take(&mut self.steering.wanted) {
+            return Ok(());
+        }
+        let delivery = {
+            let guard = state.writer()?;
+            let delivery = steering::claim(&guard.store.connection, &run.run_id)?;
+            if delivery.is_some() {
+                persistence::publish_run(&guard, &run.run_id)?;
+            }
+            delivery
+        };
+        let Some(delivery) = delivery else {
+            return Ok(());
+        };
+        // Further queued requests are claimed one at a time, after this one's response.
+        self.steering.wanted = true;
+        if delivery.thread_id != self.session_id || delivery.turn_id != run.run_id {
+            return Err(unavailable(
+                "Steering belongs to a different provider turn.",
+            ));
+        }
+        let id = delivery.receipt.request_id;
+        let refusal = match crate::skill_mentions::decode(&delivery.source_body) {
+            Ok(mentions) if mentions.is_empty() => None,
+            Ok(_) => Some(format!(
+                "{} can't take skill selections during a turn. The message will be sent after the turn.",
+                self.name()
+            )),
+            Err(error) => Some(error.to_string()),
+        };
+        if let Some(refusal) = refusal {
+            return settle(
+                state,
+                run,
+                &id,
+                AgentSteeringStatus::Rejected,
+                Some(&refusal),
+            );
+        }
+        let sent = self.client.send(
+            "session/prompt",
+            json!({"sessionId":self.session_id,"prompt":[{"type":"text","text":delivery.body}]}),
+            &Cancellation::new(),
+        );
+        match sent {
+            Ok(rpc) => self.steering.sent = Some((rpc, id)),
+            Err(error) => {
+                let detail = format!(
+                    "{} may not have received this message ({error}). It will not be resent.",
+                    self.name()
+                );
+                settle(
+                    state,
+                    run,
+                    &id,
+                    AgentSteeringStatus::Uncertain,
+                    Some(&detail),
+                )?;
+            }
+        }
+        Ok(())
+    }
+
     fn update(
         &mut self,
         state: &Arc<CoreState>,
         run: &AgentRun,
         update: &Value,
     ) -> Result<(), WorkbenchError> {
+        let provider = self.client.provider();
+        let name = provider.display_name();
         match update["sessionUpdate"].as_str() {
             Some("agent_thought_chunk") if update["content"]["type"] == "text" => {
                 let text = update["content"]["text"].as_str().ok_or_else(|| {
-                    unavailable("OpenCode returned a thinking chunk without text.")
+                    unavailable(&format!("{name} returned a thinking chunk without text."))
                 })?;
                 // OpenCode reports the reasoning part identity as an extension. Older ACP
                 // senders omit it, in which case the turn has one combined thinking step.
                 let part = match update.get("messageId") {
-                    Some(_) => protocol::required_text(update, "messageId")?,
+                    Some(_) => client::required_text(provider, update, "messageId")?,
                     None => "turn",
                 };
                 self.steps.record(
                     state,
                     &run.run_id,
                     vec![StepUpdate {
-                        id: format!("opencode-thought-{part}"),
+                        id: format!("{}-thought-{part}", provider.id()),
                         kind: RunWorkStepKind::ReasoningSummary,
                         label: "Reasoning summary".into(),
                         detail: Some(work_steps::bounded(text, work_steps::DETAIL_LIMIT)),
@@ -348,27 +530,27 @@ impl Live {
             }
             Some("agent_message_chunk") => {
                 if update["content"]["type"] != "text" {
-                    return Err(unavailable(
-                        "OpenCode returned an unsupported answer content type.",
-                    ));
+                    return Err(unavailable(&format!(
+                        "{name} returned an unsupported answer content type."
+                    )));
                 }
-                let text = update["content"]["text"]
-                    .as_str()
-                    .ok_or_else(|| unavailable("OpenCode returned a text chunk without text."))?;
+                let text = update["content"]["text"].as_str().ok_or_else(|| {
+                    unavailable(&format!("{name} returned a text chunk without text."))
+                })?;
                 if self.text.len().saturating_add(text.len()) > FINAL_LIMIT {
-                    return Err(unavailable("OpenCode's answer exceeded 6 MiB."));
+                    return Err(unavailable(&format!("{name}'s answer exceeded 6 MiB.")));
                 }
                 self.text.push_str(text);
             }
             Some("tool_call" | "tool_call_update") => {
-                let id = protocol::required_text(update, "toolCallId")?;
+                let id = client::required_text(provider, update, "toolCallId")?;
                 if matches!(update["status"].as_str(), Some("completed" | "failed")) {
                     self.tools.remove(id);
                 } else {
                     if self.tools.len() >= 64 && !self.tools.contains_key(id) {
-                        return Err(unavailable(
-                            "OpenCode reported more than 64 simultaneous tool calls.",
-                        ));
+                        return Err(unavailable(&format!(
+                            "{name} reported more than 64 simultaneous tool calls."
+                        )));
                     }
                     let known = self.tools.entry(id.into()).or_insert_with(|| json!({}));
                     for key in ["kind", "locations"] {
@@ -395,9 +577,9 @@ impl Live {
                         known["rawInput"] = Value::Object(authority);
                     }
                     if serde_json::to_vec(known)?.len() > 64 * 1024 {
-                        return Err(unavailable(
-                            "OpenCode's tool authority metadata exceeded 64 KiB.",
-                        ));
+                        return Err(unavailable(&format!(
+                            "{name}'s tool authority metadata exceeded 64 KiB."
+                        )));
                     }
                 }
                 let kind = match update["kind"].as_str() {
@@ -433,20 +615,27 @@ impl Live {
         Ok(())
     }
 
+    /// Routes one permission request: file tools are checked by the turn's [`FileAuthority`],
+    /// web tools by the Web access switch, and commands ask the person
+    /// ([`Self::command_approval`]). Anything else, a foreign session or a second simultaneous
+    /// request is cancelled.
     fn permission(
         &mut self,
         state: &Arc<CoreState>,
         run: &mut AgentRun,
         frame: &Value,
     ) -> Result<(), WorkbenchError> {
-        let id = frame
-            .get("id")
-            .ok_or_else(|| unavailable("OpenCode sent an approval without an RPC id."))?;
+        let id = frame.get("id").ok_or_else(|| {
+            unavailable(&format!(
+                "{} sent an approval without an RPC id.",
+                self.name()
+            ))
+        })?;
         let params = &frame["params"];
         if params["sessionId"] != self.session_id || self.open.is_some() {
             return self.reply(id, None);
         }
-        let call = permission_call(&params["toolCall"], &self.tools)?;
+        let call = permission_call(self.client.provider(), &params["toolCall"], &self.tools)?;
         let call = &call;
         let allow = params["options"]
             .as_array()
@@ -458,33 +647,45 @@ impl Live {
         };
         match call["kind"].as_str() {
             Some("read" | "search") => {
-                return self.reply(id, self.authority.allows(call, false).then_some(allow));
+                self.reply(id, self.authority.allows(call, false).then_some(allow))
             }
-            Some("edit") => {
-                return self.reply(id, self.authority.allows(call, true).then_some(allow));
-            }
-            Some("fetch") => return self.reply(id, self.web.then_some(allow)),
+            Some("edit") => self.reply(id, self.authority.allows(call, true).then_some(allow)),
+            Some("fetch") => self.reply(id, self.web.then_some(allow)),
             Some("other")
                 if call["rawInput"].get("parentDir").is_some()
                     || call["rawInput"].get("directories").is_some() =>
             {
-                return self.reply(id, self.authority.allows(call, false).then_some(allow));
+                self.reply(id, self.authority.allows(call, false).then_some(allow))
             }
             Some("other") if call["rawInput"].get("query").is_some() => {
-                return self.reply(id, self.web.then_some(allow));
+                self.reply(id, self.web.then_some(allow))
             }
-            Some("execute") => {}
-            _ => return self.reply(id, None),
+            Some("execute") => self.command_approval(state, run, id, call, allow, params),
+            _ => self.reply(id, None),
         }
+    }
+
+    /// A shell command asks the person: the request is held as the run's approval until the
+    /// admitted answer ([`Self::answer`]). A request without a command is cancelled.
+    fn command_approval(
+        &mut self,
+        state: &Arc<CoreState>,
+        run: &mut AgentRun,
+        id: &Value,
+        call: &Value,
+        allow: &str,
+        params: &Value,
+    ) -> Result<(), WorkbenchError> {
         let command = call["rawInput"]["command"]
             .as_str()
             .or_else(|| call["rawInput"]["cmd"].as_str());
         let Some(command) = command.filter(|command| !command.trim().is_empty()) else {
             return self.reply(id, None);
         };
-        let request_id = format!("opencode-{}", uuid::Uuid::new_v4());
+        let provider = self.client.provider();
+        let request_id = format!("{}-{}", provider.id(), uuid::Uuid::new_v4());
         run.question_request = Some(approvals::question_request(request_id.clone(), AgentApprovalRequest {
-            kind:AgentApprovalKind::Command, command:Some(command.into()), tool:Some("OpenCode command".into()), input:None,
+            kind:AgentApprovalKind::Command, command:Some(command.into()), tool:Some(format!("{} command", provider.display_name())), input:None,
             cwd:call["rawInput"]["cwd"].as_str().or_else(|| call["rawInput"]["workdir"].as_str()).map(str::to_owned),
             paths:Vec::new(), network_host:None, reason:Some("This command runs without an OS sandbox and can access files and the network with your permissions.".into()),
         }));
@@ -569,6 +770,9 @@ impl Live {
         )
     }
 
+    /// Denies the open approval, cancels the session and waits briefly for the primary prompt's
+    /// response before reaping the child. A steer in flight stays `Sending`; the terminal save
+    /// makes it `Uncertain`.
     fn cancel(&mut self) {
         if let Some(open) = self.open.take() {
             let _ = self.reply(&open.rpc_id, None);
@@ -593,12 +797,29 @@ impl Live {
     }
 }
 
+/// Records a steering outcome and publishes the run, its discussion and its follow-ups.
+fn settle(
+    state: &Arc<CoreState>,
+    run: &AgentRun,
+    id: &str,
+    status: AgentSteeringStatus,
+    detail: Option<&str>,
+) -> Result<(), WorkbenchError> {
+    let guard = state.writer()?;
+    steering::settle(&guard, &run.run_id, id, status, detail)
+}
+
 /// ACP permission metadata may omit read/search paths and shell input. Its toolCallId joins it
 /// to the preceding tool update, which reports those arguments. Combine both sets of locations
 /// so neither a permission's rename destination nor a tool's original path can be omitted.
 /// External-directory prerequisites reuse the invoking tool's ID but have their own kind and
 /// authority: validating a directory never grants the associated command or edit permission.
-fn permission_call(call: &Value, tools: &BTreeMap<String, Value>) -> Result<Value, WorkbenchError> {
+fn permission_call(
+    provider: ProviderKind,
+    call: &Value,
+    tools: &BTreeMap<String, Value>,
+) -> Result<Value, WorkbenchError> {
+    let name = provider.display_name();
     let input = &call["rawInput"];
     if call["kind"] == "other"
         && (input.get("parentDir").is_some() || input.get("directories").is_some())
@@ -607,25 +828,26 @@ fn permission_call(call: &Value, tools: &BTreeMap<String, Value>) -> Result<Valu
         let mut locations = match call.get("locations") {
             Some(Value::Array(locations)) => locations.clone(),
             None => Vec::new(),
-            _ => return Err(unavailable("OpenCode sent invalid directory locations.")),
+            _ => {
+                return Err(unavailable(&format!(
+                    "{name} sent invalid directory locations."
+                )));
+            }
         };
+        let invalid = || unavailable(&format!("{name} sent an invalid directory target."));
         // Include the raw targets too; an incomplete locations list must not hide a target.
         for key in ["filePath", "filepath", "parentDir"] {
             if let Some(path) = input.get(key) {
-                let path = path
-                    .as_str()
-                    .ok_or_else(|| unavailable("OpenCode sent an invalid directory target."))?;
+                let path = path.as_str().ok_or_else(invalid)?;
                 locations.push(json!({"path":path}));
             }
         }
         if let Some(directories) = input.get("directories") {
             for path in directories
                 .as_array()
-                .ok_or_else(|| unavailable("OpenCode sent invalid directory targets."))?
+                .ok_or_else(|| unavailable(&format!("{name} sent invalid directory targets.")))?
             {
-                let path = path
-                    .as_str()
-                    .ok_or_else(|| unavailable("OpenCode sent an invalid directory target."))?;
+                let path = path.as_str().ok_or_else(invalid)?;
                 locations.push(json!({"path":path}));
             }
         }
@@ -636,9 +858,9 @@ fn permission_call(call: &Value, tools: &BTreeMap<String, Value>) -> Result<Valu
         return Ok(call.clone());
     };
     if call.get("kind").is_some() && known.get("kind").is_some() && call["kind"] != known["kind"] {
-        return Err(unavailable(
-            "OpenCode's permission does not match its reported tool.",
-        ));
+        return Err(unavailable(&format!(
+            "{name}'s permission does not match its reported tool."
+        )));
     }
     let mut combined = known.clone();
     let mut locations = known["locations"].as_array().cloned().unwrap_or_default();
@@ -654,9 +876,9 @@ fn permission_call(call: &Value, tools: &BTreeMap<String, Value>) -> Result<Valu
             if let Some(previous) = combined["rawInput"].get(key)
                 && previous != value
             {
-                return Err(unavailable(
-                    "OpenCode's permission input differs from its reported tool.",
-                ));
+                return Err(unavailable(&format!(
+                    "{name}'s permission input differs from its reported tool."
+                )));
             }
             combined["rawInput"][key] = value.clone();
         }
@@ -664,7 +886,7 @@ fn permission_call(call: &Value, tools: &BTreeMap<String, Value>) -> Result<Valu
     Ok(combined)
 }
 
-fn matrix(policy: &ContainmentPolicy, web: bool) -> RunContainment {
+fn matrix(provider: ProviderKind, policy: &ContainmentPolicy, web: bool) -> RunContainment {
     let mut properties = Vec::new();
     for property in policy.properties() {
         properties.push(PropertyRecord {
@@ -683,7 +905,7 @@ fn matrix(policy: &ContainmentPolicy, web: bool) -> RunContainment {
         });
     }
     RunContainment::new(
-        ProviderKind::OpenCode,
+        provider,
         policy,
         properties,
         vec![
@@ -730,23 +952,32 @@ fn usage(update: &Value) -> Option<UsageReport> {
 mod tests {
     use super::*;
 
+    const PROVIDER: ProviderKind = ProviderKind::OpenCode;
+
     #[test]
-    fn opencode_permission_correlation_keeps_all_paths_and_refuses_changed_commands() {
+    fn permission_correlation_keeps_all_paths_and_refuses_changed_commands() {
         let tools = BTreeMap::from([(
             "tool".into(),
             json!({"kind":"execute","locations":[{"path":"/workspace"}],"rawInput":{"command":"git status"}}),
         )]);
-        let call = permission_call(&json!({"toolCallId":"tool","kind":"execute","locations":[{"path":"/other"}],"rawInput":{}}), &tools).unwrap();
+        let call = permission_call(PROVIDER, &json!({"toolCallId":"tool","kind":"execute","locations":[{"path":"/other"}],"rawInput":{}}), &tools).unwrap();
         assert_eq!(call["rawInput"]["command"], "git status");
         assert_eq!(call["locations"].as_array().unwrap().len(), 2);
-        assert!(permission_call(&json!({"toolCallId":"tool","kind":"execute","rawInput":{"command":"rm -rf /workspace"}}), &tools).is_err());
-        assert!(permission_call(&json!({"toolCallId":"tool","kind":"edit"}), &tools).is_err());
+        assert!(permission_call(PROVIDER, &json!({"toolCallId":"tool","kind":"execute","rawInput":{"command":"rm -rf /workspace"}}), &tools).is_err());
+        assert!(
+            permission_call(
+                PROVIDER,
+                &json!({"toolCallId":"tool","kind":"edit"}),
+                &tools
+            )
+            .is_err()
+        );
     }
 
     #[test]
-    fn opencode_directory_prerequisite_checks_every_target_without_granting_its_command() {
+    fn directory_prerequisite_checks_every_target_without_granting_its_command() {
         let root =
-            std::env::temp_dir().join(format!("peer-opencode-directory-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("peer-acp-directory-{}", uuid::Uuid::new_v4()));
         let allowed = root.join("allowed");
         let outside = root.join("outside");
         std::fs::create_dir_all(&allowed).unwrap();
@@ -763,23 +994,23 @@ mod tests {
             json!({"kind":"execute","rawInput":{"command":"pwd"}}),
         )]);
         let mut request = json!({"toolCallId":"shell","kind":"other","locations":[{"path":allowed}],"rawInput":{"parentDir":allowed}});
-        let directory = permission_call(&request, &tools).unwrap();
+        let directory = permission_call(PROVIDER, &request, &tools).unwrap();
         assert_eq!(directory["kind"], "other");
         assert!(directory["rawInput"].get("command").is_none());
         assert!(authority.allows(&directory, false));
         request["rawInput"]["directories"] = json!([outside]);
-        let directory = permission_call(&request, &tools).unwrap();
+        let directory = permission_call(PROVIDER, &request, &tools).unwrap();
         assert!(
             !authority.allows(&directory, false),
             "unreported raw targets must not escape validation"
         );
         request["rawInput"]["directories"] = json!([42]);
-        assert!(permission_call(&request, &tools).is_err());
+        assert!(permission_call(PROVIDER, &request, &tools).is_err());
         std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
-    fn opencode_usage_preserves_zero_cost_and_never_invents_missing_or_invalid_cost() {
+    fn usage_preserves_zero_cost_and_never_invents_missing_or_invalid_cost() {
         let report =
             usage(&json!({"used":42,"size":1000,"cost":{"amount":0,"currency":"USD"}})).unwrap();
         assert_eq!(report.session_cost.unwrap().amount, "0");
