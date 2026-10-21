@@ -45,12 +45,11 @@ export interface SurfaceContent {
   markup: string;
 }
 
-/** A heading to scroll to once `path` is shown; `serial` tells a repeated request from a stale one. */
-export interface AnchorReveal {
-  path: string;
-  anchor: string;
-  serial: number;
-}
+/**
+ * A heading (`anchor`) or the source span of a cited line (`span`, an index into the document's
+ * source spans) to scroll to once `path` is shown; `serial` tells a repeated request from a stale one.
+ */
+export type AnchorReveal = { path: string; serial: number } & ({ anchor: string } | { span: number });
 
 /**
  * What a content surface shows of discussions: the markers on the blocks of the shown document,
@@ -959,7 +958,7 @@ export function ContentSurface({
     onSlotRevealed(slotReveal.serial);
   }, [hidden, slotReveal, onSlotRevealed, appliedSlots, slotDefinitions, slotReport]);
 
-  // A link's heading, once the linked document is on screen.
+  // A link's heading or a citation's line, once the linked document is on screen.
   useEffect(() => {
     const channel = channelRef.current;
     if (
@@ -971,6 +970,19 @@ export function ContentSurface({
     ) {
       return;
     }
+    if ("span" in reveal) {
+      if (renderedGeneration === null || renderedGeneration !== channel.generation) return;
+      channel.call("revealSpan", { spanIndex: reveal.span, generationID: renderedGeneration }).then(
+        () => {
+          onRevealed(reveal.serial);
+        },
+        (error: unknown) => {
+          report({ kind: "failed", message: `The cited line could not be shown: ${String(error)}` });
+          onRevealed(reveal.serial);
+        },
+      );
+      return;
+    }
     channel.call("revealAnchor", { anchor: reveal.anchor }).then(
       () => {
         onRevealed(reveal.serial);
@@ -980,7 +992,7 @@ export function ContentSurface({
         onRevealed(reveal.serial);
       },
     );
-  }, [ready, rendered, content, reveal, onRevealed, report]);
+  }, [ready, rendered, renderedGeneration, content, reveal, onRevealed, report]);
 
   // Markers that changed without a new render (a discussion changed, an anchor moved).
   const markers = discussions?.markers;

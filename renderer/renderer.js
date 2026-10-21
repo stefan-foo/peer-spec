@@ -3035,6 +3035,15 @@
     return true;
   };
 
+  /// Brings the rendered element of a source span to the top, for a link or citation that names a line.
+  window.peerSpecRevealSpan = function (spanIndex, generationID) {
+    if (!Number.isInteger(spanIndex) || spanIndex < 0 || String(generationID) !== sourceGeneration) return false;
+    const target = sourceElementForSpan(spanIndex);
+    if (!target) return false;
+    revealAtTop(target);
+    return true;
+  };
+
   // Themed diagrams follow the effective appearance: the system's, or the host's explicit
   // `data-appearance` on the root element, so a host only sets the attribute.
   function refreshAppearance() {

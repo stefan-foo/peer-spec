@@ -333,7 +333,7 @@ export function DiscussionThread({
 
   // A link in a message to another document of the specification; a `#` reference chip also names
   // its heading, which the reader then scrolls to (SPEC-018 REQ-121.3).
-  const { revealHeading } = controls;
+  const { revealHeading, revealCitedLine } = controls;
   const openLink = useCallback(
     (path: string, fragment: string | null) => {
       if (specificationId === null) return;
@@ -378,6 +378,10 @@ export function DiscussionThread({
               );
             } else {
               onOpenDocument(document.specification_id, document.relative_path);
+              revealCitedLine(
+                { specificationId: document.specification_id, path: document.relative_path },
+                { revision: document.revision, start: document.start_utf8, end: document.end_utf8 },
+              );
             }
           }
         },
@@ -386,7 +390,7 @@ export function DiscussionThread({
         },
       );
     },
-    [discussions.owner, onOpenDocument],
+    [discussions.owner, onOpenDocument, revealCitedLine],
   );
   const noReveal = useCallback(() => undefined, []);
   // Copy on a message copies its text as its author wrote it; the surface writes the clipboard.
