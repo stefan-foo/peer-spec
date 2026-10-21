@@ -63,26 +63,34 @@ async function checkCommandsSwitch(window) {
   await window.waitUntil("the commands switch to be on again", async () => (await checked()) === "true");
 }
 
-/** The "Auto review" row in the details of the provider at `position` in the list (1 Codex, 2 Claude Code): off by default, an info button, and it saves at once. */
-async function checkAutoReviewSwitch(window, position, provider) {
+/** The "Approvals" row in the details of the provider at `position` in the list (1 Codex, 2 Claude Code, 3 OpenCode): Ask by default, the provider's offered modes, an info button, and it saves at once. */
+async function checkApprovalsPopUp(window, position, provider, offered) {
   await window.click(`.settings-view .provider-layout [role=option]:nth-child(${position})`);
-  const switchSelector = '[role="switch"][aria-label="Auto review"]';
-  const checked = () => window.evaluate(`document.querySelector(${JSON.stringify(switchSelector)})?.getAttribute("aria-checked")`);
-  const idle = () => window.evaluate(`!document.querySelector(${JSON.stringify(switchSelector)}).disabled`);
-  await window.waitUntil(`${provider}'s auto review switch to be off by default`, async () => (await checked()) === "false");
+  const selectSelector = 'select[aria-label="Approvals"]';
+  const value = () => window.evaluate(`document.querySelector(${JSON.stringify(selectSelector)})?.value`);
+  const idle = () => window.evaluate(`!document.querySelector(${JSON.stringify(selectSelector)}).disabled`);
+  const choose = (mode) =>
+    window.evaluate(`(() => {
+      const select = document.querySelector(${JSON.stringify(selectSelector)});
+      const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set;
+      setter.call(select, ${JSON.stringify(mode)});
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    })()`);
+  await window.waitUntil(`${provider}'s approvals to be Ask by default`, async () => (await value()) === "ask");
   const row = await window.evaluate(`(() => {
-    const row = document.querySelector(${JSON.stringify(switchSelector)}).closest(".settings-row");
-    return { label: row.querySelector(".settings-row-label")?.childNodes[0]?.textContent ?? "", buttons: [...row.querySelectorAll("button")].map((button) => button.getAttribute("aria-label")), previous: row.previousElementSibling?.querySelector(".settings-row-label")?.childNodes[0]?.textContent ?? "" };
+    const select = document.querySelector(${JSON.stringify(selectSelector)});
+    const row = select.closest(".settings-row");
+    return { label: row.querySelector(".settings-row-label")?.childNodes[0]?.textContent ?? "", buttons: [...row.querySelectorAll("button")].map((button) => button.getAttribute("aria-label")), previous: row.previousElementSibling?.querySelector(".settings-row-label")?.childNodes[0]?.textContent ?? "", options: [...select.options].map((option) => option.textContent) };
   })()`);
-  if (row.label !== "Auto review" || row.previous !== "Web access" || !row.buttons.some((label) => /about/i.test(label ?? ""))) {
-    throw new StepFailure(`${provider}'s auto review row reads ${JSON.stringify(row)}; expected the label Auto review right after Web access with an About info button.`);
+  if (row.label !== "Approvals" || row.previous !== "Web access" || !row.buttons.some((label) => /about/i.test(label ?? "")) || JSON.stringify(row.options) !== JSON.stringify(offered)) {
+    throw new StepFailure(`${provider}'s approvals row reads ${JSON.stringify(row)}; expected the label Approvals right after Web access with an About info button and the options ${JSON.stringify(offered)}.`);
   }
   await window.waitUntil("the write to be possible", idle);
-  await window.click(switchSelector);
-  await window.waitUntil(`${provider}'s auto review switch to be on`, async () => (await checked()) === "true");
+  await choose("full_access");
+  await window.waitUntil(`${provider}'s approvals to be Full access`, async () => (await value()) === "full_access");
   await window.waitUntil("the write to finish", idle);
-  await window.click(switchSelector);
-  await window.waitUntil(`${provider}'s auto review switch to be off again`, async () => (await checked()) === "false");
+  await choose("ask");
+  await window.waitUntil(`${provider}'s approvals to be Ask again`, async () => (await value()) === "ask");
   await window.waitUntil("the write to finish", idle);
 }
 
@@ -108,8 +116,9 @@ export async function run(app) {
     }
     if (page === "Providers") {
       await checkCommandsSwitch(window);
-      await checkAutoReviewSwitch(window, 2, "Claude Code");
-      await checkAutoReviewSwitch(window, 1, "Codex");
+      await checkApprovalsPopUp(window, 2, "Claude Code", ["Ask", "Auto review", "Full access"]);
+      await checkApprovalsPopUp(window, 1, "Codex", ["Ask", "Auto review", "Full access"]);
+      await checkApprovalsPopUp(window, 3, "OpenCode", ["Ask", "Full access"]);
     }
     const slug = page.toLowerCase().replaceAll(" ", "-");
     await window.screenshot(`${String(index + 1).padStart(2, "0")}-${slug}`);

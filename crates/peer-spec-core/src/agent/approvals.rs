@@ -1,21 +1,30 @@
 //! Approval requests: an action a provider wants to take outside what its turn allows (a command
 //! outside the sandbox, a blocked network host, a write outside the private copy, a tool its rules
-//! do not allow). With auto review off the person decides it in the discussion; with auto review
-//! on the provider's own reviewer decides, and nothing reaches Peer Spec.
+//! do not allow). The provider's approval mode ([`ApprovalMode`]) decides who answers:
+//!
+//! - ask: the person, in the discussion;
+//! - auto review: the provider's own reviewer, chosen when the turn starts, so nothing reaches
+//!   Peer Spec;
+//! - full access: Peer Spec allows the request at once ([`automatic_decision`], read from the
+//!   current settings when each request arrives), without holding a question or changing the run
+//!   status. Questions, the provider's sandbox and its deny rules are unchanged.
 //!
 //! A provider adapter translates its request into an [`AgentApprovalRequest`]; [`question_request`]
 //! turns that into the shared question request (one question, [`QUESTION_ID`], with the options
 //! [`ALLOW`] and [`DENY`]), so drafts, admission, delivery and the inbox work as for any question.
 //! The admitted answer comes back through [`decision`]; the adapter answers its provider in the
-//! request's own response shape. A stopped turn answers its open approvals as denied.
+//! request's own response shape. An adapter asks [`automatic_decision`] before holding a request
+//! and answers an automatic decision in the same shape. A stopped turn answers its open approvals
+//! as denied.
 //!
-//! Dependency direction: uses the neutral types only; providers call it.
+//! Dependency direction: uses the neutral types and the saved settings only; providers call it.
 use super::work_steps::bounded;
 use super::{
     AgentAnswer, AgentApprovalKind, AgentApprovalRequest, AgentQuestion, AgentQuestionOption,
-    AgentQuestionRequest,
+    AgentQuestionRequest, ApprovalMode, ProviderKind, persistence,
 };
 use crate::WorkbenchError;
+use std::path::Path;
 
 /// The id of an approval request's one question.
 pub(in crate::agent) const QUESTION_ID: &str = "approval";
@@ -28,11 +37,27 @@ const TEXT_LIMIT: usize = 4096;
 /// The most paths an approval request lists.
 const PATH_LIMIT: usize = 32;
 
-/// The person's answer to an approval request.
+/// The answer to an approval request: the person's, or Peer Spec's under full access.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::agent) enum ApprovalDecision {
     Allow,
     Deny,
+}
+
+/// The decision Peer Spec makes itself for an approval request of `provider` that arrives now,
+/// from the settings saved in the data `directory`: [`ApprovalDecision::Allow`] under full
+/// access, `None` when the person decides (ask, or a request that still reaches Peer Spec under
+/// auto review because the turn started before it was chosen). Reads the settings file only.
+pub(in crate::agent) fn automatic_decision(
+    directory: &Path,
+    provider: ProviderKind,
+) -> Result<Option<ApprovalDecision>, WorkbenchError> {
+    Ok(
+        match persistence::settings_at(directory)?.approval_mode(provider)? {
+            ApprovalMode::FullAccess => Some(ApprovalDecision::Allow),
+            ApprovalMode::Ask | ApprovalMode::AutoReview => None,
+        },
+    )
 }
 
 /// The question request of `approval` under the provider's `request_id`, with every text bounded.

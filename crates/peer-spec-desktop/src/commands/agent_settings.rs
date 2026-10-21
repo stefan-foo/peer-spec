@@ -7,8 +7,8 @@
 
 use peer_spec_core::agent::{ApiKey, ModelRef};
 use peer_spec_core::agent::{
-    ClaudeCodeCommands, ContainmentStatus, ProviderKind, ProviderProgram, ProviderState,
-    ProviderStatus, SessionSwitch, SessionSwitches,
+    ApprovalMode, ClaudeCodeCommands, ContainmentStatus, ProviderApprovals, ProviderKind,
+    ProviderProgram, ProviderState, ProviderStatus, SessionSwitch, SessionSwitches,
 };
 use peer_spec_core::conversations::{AgentTalkPolicy, AgentTalkSettings};
 use peer_spec_core::preferences::{
@@ -243,31 +243,31 @@ pub async fn save_provider_web_access(
     .await
 }
 
-/// Whether `provider`'s own reviewer decides actions outside its allowed rules (auto review);
-/// off, the person decides them in the discussion. Reads the settings file only.
+/// Who decides `provider`'s approval requests and the modes it offers. Reads the settings file
+/// only.
 #[tauri::command(rename_all = "snake_case")]
-pub async fn provider_auto_review(
+pub async fn provider_approvals(
     launched: State<'_, LaunchedWorkbench>,
     provider: ProviderKind,
-) -> Result<bool, WorkbenchFailure> {
+) -> Result<ProviderApprovals, WorkbenchFailure> {
     let workbench = workbench(&launched)?;
     submit(Lane::Interactive, move |_| {
-        workbench.provider_auto_review(provider)
+        workbench.provider_approvals(provider)
     })
     .await
 }
 
-/// Saves whether `provider`'s own reviewer, instead of the person, decides actions outside its
-/// allowed rules, keeping every other setting; the next turn uses it.
+/// Saves `provider`'s approval mode, keeping every other setting; a mode the provider does not
+/// offer is refused. Returns the approvals as saved.
 #[tauri::command(rename_all = "snake_case")]
-pub async fn save_provider_auto_review(
+pub async fn save_provider_approval_mode(
     launched: State<'_, LaunchedWorkbench>,
     provider: ProviderKind,
-    enabled: bool,
-) -> Result<(), WorkbenchFailure> {
+    mode: ApprovalMode,
+) -> Result<ProviderApprovals, WorkbenchFailure> {
     let workbench = workbench(&launched)?;
     submit(Lane::Mutation, move |_| {
-        workbench.save_provider_auto_review(provider, enabled)
+        workbench.save_provider_approval_mode(provider, mode)
     })
     .await
 }

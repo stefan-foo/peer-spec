@@ -22,7 +22,7 @@ const webAccessInfo: Readonly<Record<ProviderKind, { title: string; details: str
   opencode: {
     title: "About web access",
     details:
-      "Allow OpenCode's web search and fetch tools. Commands always ask for approval and run without a sandbox; this switch cannot block network access by an approved command.",
+      "Allow OpenCode's web search and fetch tools. Commands run without a sandbox; this switch cannot block network access by an approved command.",
   },
 };
 
