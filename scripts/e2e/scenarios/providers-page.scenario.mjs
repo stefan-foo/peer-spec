@@ -12,7 +12,7 @@ import { installFakeClaude, installFakeProvider, text, waitForParts } from "./fa
 
 export const name = "providers-page";
 export const description =
-  "Settings > Providers lists Codex and Claude Code with state, version and sign-in; turning Claude Code on shows its models on Models without a restart; the sign-in command, an API key on the row, stacked and side-by-side details (900 and 1400 px), protection and terms info; light and dark screenshots (needs fake-codex and fake-claude)";
+  "Settings > Providers lists Codex, Claude Code and OpenCode with state, version and sign-in; turning Claude Code on shows its models on Models without a restart; the sign-in command, an API key on the row, stacked and side-by-side details (900 and 1400 px), protection and terms info; light and dark screenshots (needs fake-codex and fake-claude)";
 
 const VIEW = ".settings-view";
 const ROWS = `${VIEW} .provider-layout [role=option]`;
@@ -83,8 +83,9 @@ export async function run(app) {
   // SCN-399: Codex ready with its plan, Claude Code off.
   await waitForParts(window, "Codex to read Ready with its plan", CODEX_ROW, "Codex", "Ready", "ChatGPT plan");
   await waitForParts(window, "Claude Code to read Off", CLAUDE_ROW, "Claude Code", "Off");
-  if ((await window.evaluate(`document.querySelectorAll(${JSON.stringify(ROWS)}).length`)) !== 2) {
-    throw new StepFailure("The Providers list does not show exactly the two providers the core reports.");
+  await waitForParts(window, "the OpenCode row", `${ROWS}:nth-child(3)`, "OpenCode");
+  if ((await window.evaluate(`document.querySelectorAll(${JSON.stringify(ROWS)}).length`)) !== 3) {
+    throw new StepFailure("The Providers list does not show exactly the three providers the core reports.");
   }
   await checkLayout(window, true);
   await window.screenshot("01-providers-wide");
