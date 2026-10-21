@@ -764,3 +764,34 @@ fn agent_instruction_views_have_a_pinned_shape() {
         }),
     );
 }
+
+#[test]
+fn attachments_have_a_pinned_shape_with_explicit_null_sizes() {
+    let digest = "0".repeat(64);
+    pinned(
+        crate::attachments::Attachment {
+            id: "a".into(),
+            name: "image.png".into(),
+            media_type: "image/png".into(),
+            bytes: 2048,
+            width: Some(640),
+            height: Some(480),
+            digest: digest.clone(),
+        },
+        json!({"id": "a", "name": "image.png", "media_type": "image/png", "bytes": 2048,
+            "width": 640, "height": 480, "digest": digest}),
+    );
+    pinned(
+        crate::attachments::Attachment {
+            id: "b".into(),
+            name: "notes.md".into(),
+            media_type: "text/plain".into(),
+            bytes: 7,
+            width: None,
+            height: None,
+            digest: digest.clone(),
+        },
+        json!({"id": "b", "name": "notes.md", "media_type": "text/plain", "bytes": 7,
+            "width": null, "height": null, "digest": digest}),
+    );
+}

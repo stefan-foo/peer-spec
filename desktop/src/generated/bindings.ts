@@ -513,6 +513,27 @@ export type ApprovalMode =
  */
 "full_access";
 
+/**
+ *  One attached file as a draft, message or follow-up lists it. Immutable: the same record (same
+ *  `id`) follows the file from the draft to the message it was posted with.
+ */
+export type Attachment = {
+	id: string,
+	/**  The display file name, sanitized so it is also safe as a file name on every platform. */
+	name: string,
+	/**
+	 *  Decided by the core from the bytes: `image/png`, `image/jpeg`, `image/gif`, `image/webp`,
+	 *  `application/pdf`, `text/plain` (UTF-8 without NUL) or `application/octet-stream`.
+	 */
+	media_type: string,
+	bytes: number,
+	/**  Pixel size of an image; `None` for any other file. */
+	width: number | null,
+	height: number | null,
+	/**  The SHA-256 of the bytes (64 hexadecimal digits): the object store key. */
+	digest: string,
+};
+
 /**  Why a returned attachment refers to the current snapshot. */
 export type AttachmentBasis = "SameRevision" | "UniqueChangedRevision";
 
@@ -1641,6 +1662,8 @@ export type Draft = {
 	revision: number,
 	title: string,
 	body: string,
+	/**  The files this revision carries, in order; a submission posts them with its text. */
+	attachments: Attachment[],
 };
 
 /**
@@ -1857,6 +1880,8 @@ export type FollowUp = {
 	/**  Advances with every change of this follow-up; commands refuse an older one. */
 	version: number,
 	state: FollowUpState,
+	/**  The files it posts with its text, in order. */
+	attachments: Attachment[],
 };
 
 /**
@@ -2488,6 +2513,8 @@ export type Message = {
 	 *  latest message; empty otherwise. Never shared with peers.
 	 */
 	suggested_replies: string[],
+	/**  The files posted with the message, in order; every version of the message has them. */
+	attachments: Attachment[],
 };
 
 /**  The agent a message was sent to: its owner and what it was asked to do. */

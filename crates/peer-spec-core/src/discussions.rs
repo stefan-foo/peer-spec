@@ -190,6 +190,7 @@ impl Workbench {
             revision: 1,
             title: String::new(),
             body: String::new(),
+            attachments: Vec::new(),
         };
         draft.composer_preferences = self.new_draft_preferences(&state.store.connection, &draft)?;
         state.transient_drafts.insert(
