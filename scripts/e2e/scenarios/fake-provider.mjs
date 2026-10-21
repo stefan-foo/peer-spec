@@ -208,6 +208,56 @@ export async function installFakeClaude(app, script, { enabled = true } = {}) {
   return executable;
 }
 
+/** The choice of the fake OpenCode's one model, for `ask`. */
+export const OPENCODE_CHOICE = { model: { provider: "opencode", model_id: "anthropic/claude-sonnet-4-6" }, reasoning_effort: "default", integrations: null };
+
+/** The session id the scripted OpenCode opens unless told another; its updates and requests name it. */
+const OPENCODE_SESSION = "oc-session";
+
+/** An `agent_message_chunk` of the fake OpenCode's turn. */
+export const openCodeChunk = (text, session = OPENCODE_SESSION) => ({ emit: { method: "session/update", params: { sessionId: session, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } } } } });
+
+/** A permission request to run `command`, offering allow once and reject once, as OpenCode asks for a command. */
+export const openCodePermission = (id, command, session = OPENCODE_SESSION) => ({ emit: { id, method: "session/request_permission", params: { sessionId: session,
+  toolCall: { toolCallId: id, kind: "execute", rawInput: { command } },
+  options: [{ optionId: "once", kind: "allow_once" }, { optionId: "reject", kind: "reject_once" }] } } });
+
+/**
+ * The end of the turn. The prompt is the fifth request of every process (initialize, session/new,
+ * the mode, the model, the prompt), so a step run after a permission reply answers it by id.
+ */
+export const openCodeEnd = { emit: { id: 5, result: { stopReason: "end_turn" } } };
+
+/**
+ * Copies the repository's `fake-codex` into the run directory as `opencode.exe`, scripts it as an
+ * ACP agent like the core's fixture (`acp/fixture.rs`: version 1.19.3, protocol 1 with `loadSession`,
+ * one slash-named model and a mode selector that echo what is set) and saves it as the app's OpenCode,
+ * `enabled` or off. `prompt` are the steps that answer `session/prompt` (without them the turn ends at
+ * once); `rules` come before the standard ones, for replies to the agent's own requests
+ * (`{ reply: true, id, when, steps }`). `session` is the id of the session it opens (a core keeps one provider session per conversation, so a scenario that starts a second discussion with another script names another; the steps name it too). `asDefault` also makes its model the Settings default. Installing again replaces the script of the next process.
+ */
+export async function installFakeOpenCode(app, { prompt = [openCodeChunk("OpenCode answer."), openCodeEnd], rules = [], enabled = true, asDefault = false, session = OPENCODE_SESSION } = {}) {
+  const fake = process.env.PEER_SPEC_E2E_FAKE_CODEX ?? join(targetDirectory(), "debug", "fake-codex.exe");
+  if (!existsSync(fake)) throw new StepFailure("Build the repository's fake-codex binary first or set PEER_SPEC_E2E_FAKE_CODEX; this scenario never uses a real provider.");
+  const executable = join(app.runDirectory, "opencode.exe");
+  copyFileSync(fake, executable);
+  const catalog = { sessionId: session, configOptions: [
+    { id: "model", type: "select", currentValue: "anthropic/claude-sonnet-4-6", options: [{ value: "anthropic/claude-sonnet-4-6", name: "Anthropic / Claude Sonnet" }] },
+    { id: "mode", type: "select", currentValue: "build", options: [{ value: "build", name: "Build" }, { value: "plan", name: "Plan" }] },
+  ] };
+  writeFileSync(join(app.runDirectory, "opencode.json"), JSON.stringify({ version: "1.19.3", rules: [
+    ...rules,
+    { method: "initialize", steps: [{ respond: { protocolVersion: 1, agentCapabilities: { loadSession: true } } }] },
+    { method: "session/new", steps: [{ respond: catalog }] },
+    { method: "session/load", steps: [{ respond: catalog }] },
+    { method: "session/set_config_option", steps: [{ respond: { configOptions: [{ id: "${/params/configId}", currentValue: "${/params/value}" }] } }] },
+    { method: "session/prompt", steps: prompt },
+  ] }));
+  await invoke(app.window, "save_provider_program", { provider: "opencode", program: { enabled, executable_path: executable } });
+  if (asDefault) await invoke(app.window, "configure_agent", { defaults: { model: OPENCODE_CHOICE.model, reasoning_effort: OPENCODE_CHOICE.reasoning_effort } });
+  return executable;
+}
+
 /**
  * `accountRules` for a fake Codex that signs in with an API key as Codex does: `account/login/start`
  * with `apiKey` equal to `acceptedKey` stores it (a marker file in the run directory) and answers
