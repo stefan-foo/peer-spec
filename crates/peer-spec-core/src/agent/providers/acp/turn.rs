@@ -683,6 +683,11 @@ impl Live {
             return self.reply(id, None);
         };
         let provider = self.client.provider();
+        if approvals::automatic_decision(state.directory(), provider)?
+            == Some(approvals::ApprovalDecision::Allow)
+        {
+            return self.reply(id, Some(allow));
+        }
         let request_id = format!("{}-{}", provider.id(), uuid::Uuid::new_v4());
         run.question_request = Some(approvals::question_request(request_id.clone(), AgentApprovalRequest {
             kind:AgentApprovalKind::Command, command:Some(command.into()), tool:Some(format!("{} command", provider.display_name())), input:None,

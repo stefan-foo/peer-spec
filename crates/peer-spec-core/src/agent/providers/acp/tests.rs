@@ -4,8 +4,8 @@ use super::client;
 use super::fixture::{FakeAgent, catalog, chunk, completed, script, with_efforts};
 use crate::Cancellation;
 use crate::agent::{
-    AgentActionIntent, AgentAnswer, AgentRunStatus, AgentSteeringStatus, ContextState,
-    ProviderKind, ProviderProgram, steering,
+    AgentActionIntent, AgentAnswer, AgentRunStatus, AgentSteeringStatus, ApprovalMode,
+    ContextState, ProviderKind, ProviderProgram, steering,
 };
 use crate::test_support::fake_provider;
 use serde_json::{Value, json};
@@ -301,6 +301,102 @@ fn waits_for_command_approval_and_only_allows_once() {
             std::fs::remove_file(marker).unwrap();
         }
     }
+}
+
+#[test]
+fn full_access_allows_commands_without_asking() {
+    let marker = std::env::temp_dir().join(format!(
+        "peer-opencode-full-access-{}",
+        uuid::Uuid::new_v4()
+    ));
+    let mut script = script(json!([
+        {"emit":{"method":"session/update","params":{"sessionId":"oc-session","update":{"sessionUpdate":"tool_call","toolCallId":"shell","kind":"execute","status":"in_progress","title":"git status","rawInput":{"command":"git status"}}}}},
+        {"emit":{"id":"permission","method":"session/request_permission","params":{"sessionId":"oc-session", "toolCall":{"toolCallId":"shell","kind":"execute","rawInput":{}},"options":[{"optionId":"once","kind":"allow_once"},{"optionId":"reject","kind":"reject_once"}]}}}
+    ]));
+    script["rules"].as_array_mut().unwrap().push(
+        json!({"reply":true,"id":"permission","when":[{"pointer":"/result/outcome/optionId","equals":"once"}],"steps":[{"touch":marker},{"emit":{"method":"session/update","params":{"sessionId":"oc-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Status read."}}}}},{"emit":{"id":5,"result":{"stopReason":"end_turn"}}}]}),
+    );
+    let provider = FakeAgent::new(script);
+    provider
+        .app
+        .save_provider_approval_mode(ProviderKind::OpenCode, ApprovalMode::FullAccess)
+        .unwrap();
+    let run = provider.ask(AgentActionIntent::Answer);
+    let finished = provider.wait(&run.run_id, |run| !run.status.is_active());
+    assert_eq!(
+        finished.status,
+        AgentRunStatus::Completed,
+        "{:?}",
+        finished.error
+    );
+    assert!(
+        marker.exists(),
+        "the command was allowed without a question"
+    );
+    assert!(
+        provider
+            .app
+            .list_agent_question_drafts(&run.run_id)
+            .unwrap()
+            .is_empty()
+    );
+    std::fs::remove_file(marker).unwrap();
+}
+
+#[test]
+fn allow_all_switches_to_full_access_for_the_rest_of_the_turn() {
+    let permission = |id: &str| json!({"emit":{"id":id,"method":"session/request_permission","params":{"sessionId":"oc-session", "toolCall":{"toolCallId":id,"kind":"execute","rawInput":{"command":"git status"}},"options":[{"optionId":"once","kind":"allow_once"},{"optionId":"reject","kind":"reject_once"}]}}});
+    let mut script = script(json!([permission("first")]));
+    script["rules"].as_array_mut().unwrap().extend([
+        json!({"reply":true,"id":"first","when":[{"pointer":"/result/outcome/optionId","equals":"once"}],"steps":[permission("second")]}),
+        json!({"reply":true,"id":"second","when":[{"pointer":"/result/outcome/optionId","equals":"once"}],"steps":[{"emit":{"method":"session/update","params":{"sessionId":"oc-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Both ran."}}}}},{"emit":{"id":5,"result":{"stopReason":"end_turn"}}}]}),
+    ]);
+    let provider = FakeAgent::new(script);
+    let run = provider.ask(AgentActionIntent::Answer);
+    let waiting = provider.wait(&run.run_id, |run| {
+        run.status == AgentRunStatus::WaitingForAnswers
+    });
+    let request = waiting.question_request.unwrap();
+    let draft = provider
+        .app
+        .save_agent_question_draft(
+            &run.run_id,
+            &request.request_id,
+            0,
+            vec![AgentAnswer {
+                question_id: "approval".into(),
+                answers: vec!["Allow all".into()],
+            }],
+        )
+        .unwrap();
+    provider
+        .app
+        .answer_agent_questions(&run.run_id, &request.request_id, draft.revision)
+        .unwrap();
+    let finished = provider.wait(&run.run_id, |run| !run.status.is_active());
+    assert_eq!(
+        finished.status,
+        AgentRunStatus::Completed,
+        "{:?}",
+        finished.error
+    );
+    assert_eq!(
+        provider
+            .app
+            .provider_approvals(ProviderKind::OpenCode)
+            .unwrap()
+            .mode,
+        ApprovalMode::FullAccess
+    );
+    assert_eq!(
+        provider
+            .app
+            .list_agent_question_drafts(&run.run_id)
+            .unwrap()
+            .len(),
+        1,
+        "the second command was allowed without a question"
+    );
 }
 
 #[test]
