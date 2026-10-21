@@ -1,7 +1,10 @@
 //! Durable clarification metadata, versioned drafts and explicit answer admission.
 //! Provider delivery remains in the run worker; saving or reading input never starts that worker.
 use super::AgentAnswerDelivery;
-use super::{AgentAnswer, AgentQuestionDraft, AgentQuestionRequest, AgentRun, persistence, runner};
+use super::{
+    AgentAnswer, AgentQuestionDraft, AgentQuestionRequest, AgentRun, ApprovalMode, approvals,
+    persistence, runner,
+};
 use crate::{Workbench, WorkbenchError};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::HashSet;
@@ -383,6 +386,8 @@ impl Workbench {
     }
 
     /// Equal retries acknowledge the admitted payload; they never enqueue it again or restart a provider.
+    /// An Allow all answer to an approval request saves the run's provider as full access before
+    /// the answer is admitted (`approvals::ALLOW_ALL`).
     pub fn answer_agent_questions(
         &self,
         run_id: &str,
@@ -415,6 +420,15 @@ impl Workbench {
         let run = persistence::load(&state.store.connection, run_id)?
             .ok_or_else(|| WorkbenchError::Unavailable("Agent run is unavailable.".into()))?;
         validate_answers(&state.store.connection, &run, request_id, &answers)?;
+        if approvals::switches_to_full_access(&draft.request, &answers) {
+            // Saved before the answer is admitted, so a refused save admits nothing.
+            persistence::save_approval_mode(
+                &state.store,
+                run.requested_model.provider,
+                ApprovalMode::FullAccess,
+            )?;
+            state.publish_settings_changed(crate::SettingsArea::Agent)?;
+        }
         let active = crate::execution::recover_lock(&self.agents.active);
         let worker = if run.status.is_active() {
             Some(
