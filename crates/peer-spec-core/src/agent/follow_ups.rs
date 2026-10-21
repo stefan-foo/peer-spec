@@ -4,10 +4,11 @@
 //! messages waiting.
 //!
 //! - **Queue** ([`Workbench::queue_follow_up`]) takes a saved reply-draft revision in one
-//!   transaction, idempotently by its submission identity like `submit_and_act`: the text moves
-//!   into the list and the draft is cleared as a submission clears it. Text with the same mode and
-//!   choice as the last waiting follow-up is appended to it after a blank line, so what is shown
-//!   is exactly what will be posted. When the discussion has neither a turn nor waiting
+//!   transaction, idempotently by its submission identity like `submit_and_act`: the text and
+//!   attachments move into the list and the draft is cleared as a submission clears it. Text with
+//!   the same mode and choice as the last waiting follow-up is appended to it after a blank line,
+//!   its attachments after that follow-up's while they stay within a message's limits, so what is
+//!   shown is exactly what will be posted. When the discussion has neither a turn nor waiting
 //!   follow-ups, the call is a plain `submit_and_act` and its receipt says so. A composer steer
 //!   (`steer`) is queued as its own row and handed to the running turn in the same transaction,
 //!   as Steer now on that row would; with no turn running it is submitted now.
@@ -38,6 +39,7 @@ use super::{
         stored_receipt,
     },
 };
+use crate::attachments::{Attachment, Holder};
 use crate::conversations::{ComposerRecipient, Draft, valid_id};
 use crate::{ChangeKind, Workbench, WorkbenchError, WriterSection, wire::required_option};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -185,6 +187,8 @@ pub struct FollowUp {
     /// Advances with every change of this follow-up; commands refuse an older one.
     pub version: i64,
     pub state: FollowUpState,
+    /// The files it posts with its text, in order.
+    pub attachments: Vec<Attachment>,
 }
 
 /// A discussion's follow-ups in delivery order, at the version a `FollowUpsChanged` notice names.
@@ -386,12 +390,22 @@ impl Workbench {
             &request.draft_id,
             request.draft_revision,
         )?;
+        let attachments = crate::attachments::list(
+            &transaction,
+            Holder::Draft {
+                draft_id: &request.draft_id,
+                revision: request.draft_revision,
+            },
+        )?;
+        // Attachments that would take the last follow-up over a message's limits make a row of
+        // their own instead.
         let (follow_up_id, appended) = match follow_ups.last() {
             Some(last)
                 if !request.steer
                     && last.state == FollowUpState::Waiting
                     && last.mode == mode
-                    && last.choice == request.choice =>
+                    && last.choice == request.choice
+                    && crate::attachments::fits(&last.attachments, &attachments) =>
             {
                 let joined = format!("{}\n\n{body}", last.body);
                 require_size(&joined)?;
@@ -421,6 +435,7 @@ impl Workbench {
                 (id, false)
             }
         };
+        crate::attachments::append(&transaction, Holder::FollowUp(&follow_up_id), &attachments)?;
         // A turn that ended meanwhile leaves the row waiting: its end delivers it.
         let steered = match steering {
             Some((target, prepared)) => matches!(
@@ -511,6 +526,7 @@ impl Workbench {
             &follow_up.conversation_id,
             expected_draft_revision,
             &follow_up.body,
+            &follow_up.attachments,
         )?;
         transaction.execute(
             "DELETE FROM discussion_follow_ups WHERE id=?1",
@@ -767,6 +783,11 @@ impl Workbench {
             conversation_id,
             &message_id,
             &follow_up.body,
+        )?;
+        crate::attachments::copy(
+            transaction,
+            Holder::FollowUp(&follow_up.id),
+            Holder::Message(&message_id),
         )?;
         let message_version =
             crate::conversations::required_conversation(transaction, conversation_id)?
@@ -1085,7 +1106,17 @@ fn decode(row: Row, position: i64) -> Result<FollowUp, WorkbenchError> {
         created_at,
         version,
         state,
+        attachments: Vec::new(),
     })
+}
+
+/// Fills a decoded follow-up's attachments.
+fn with_attachments(
+    connection: &Connection,
+    mut follow_up: FollowUp,
+) -> Result<FollowUp, WorkbenchError> {
+    follow_up.attachments = crate::attachments::list(connection, Holder::FollowUp(&follow_up.id))?;
+    Ok(follow_up)
 }
 
 fn load_all(
@@ -1101,7 +1132,7 @@ fn load_all(
         .collect::<Result<Vec<_>, _>>()?;
     rows.into_iter()
         .zip(1..)
-        .map(|(row, position)| decode(row, position))
+        .map(|(row, position)| with_attachments(connection, decode(row, position)?))
         .collect()
 }
 
@@ -1121,7 +1152,7 @@ fn load_one(connection: &Connection, follow_up_id: &str) -> Result<FollowUp, Wor
         .ok_or_else(|| {
             WorkbenchError::NotFound("This follow-up was already sent or removed.".into())
         })?;
-    decode(row.0, row.1)
+    with_attachments(connection, decode(row.0, row.1)?)
 }
 
 fn first_waiting(

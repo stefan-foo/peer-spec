@@ -3,6 +3,7 @@
 pub mod agent;
 pub mod anchors;
 mod application_job;
+pub mod attachments;
 mod cancellation;
 mod catalog;
 mod catalog_view;
