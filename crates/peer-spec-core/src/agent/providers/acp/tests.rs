@@ -214,7 +214,7 @@ fn sends_explicit_selected_skill_instructions_and_captured_resource_paths() {
         .unwrap();
     assert!(prompt.contains("Follow the selected rule and read references/rules.md."));
     let selected = prompt
-        .split_once("Commands still require approval.\n")
+        .split_once("Commands follow Peer Spec's approval settings.\n")
         .unwrap()
         .1;
     let selected: Value = serde_json::Deserializer::from_str(selected)

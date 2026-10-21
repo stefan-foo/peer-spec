@@ -37,6 +37,7 @@ export interface ProviderApprovalsChoice {
   readFailure: string | null;
   /** Saves `next` at once. */
   choose: (next: ApprovalMode) => void;
+  /** Reads again after a failed read, else saves the failed choice again. */
   retry: () => void;
 }
 
@@ -48,7 +49,8 @@ export interface ProviderApprovalsChoice {
 export function useProviderApprovals(provider: ProviderKind | null): ProviderApprovalsChoice {
   // The provider a read belongs to, so a changed provider never shows the previous one's mode.
   const [read, setRead] = useState<{ provider: ProviderKind; offered: readonly ApprovalMode[] } | null>(null);
-  const [readFailure, setReadFailure] = useState<string | null>(null);
+  const [failedRead, setFailedRead] = useState<{ provider: ProviderKind; message: string } | null>(null);
+  const [readAttempt, setReadAttempt] = useState(0);
   const settingsRevision = useSettingsRevision("Agent");
   const choice = useSavedChoice<ApprovalMode>(async (mode) => {
     if (provider === null) throw new Error("No provider to save the approval mode for.");
@@ -61,20 +63,21 @@ export function useProviderApprovals(provider: ProviderKind | null): ProviderApp
     providerApprovals(provider).then(
       (approvals) => {
         if (!current) return;
-        setReadFailure(null);
+        setFailedRead(null);
         setRead({ provider, offered: approvals.offered });
         load(approvals.mode);
       },
       (error: unknown) => {
-        if (current) setReadFailure(describeFailure(error));
+        if (current) setFailedRead({ provider, message: describeFailure(error) });
       },
     );
     return () => {
       current = false;
     };
-  }, [provider, load, settingsRevision]);
+  }, [provider, load, settingsRevision, readAttempt]);
 
   const shown = read !== null && read.provider === provider;
+  const readFailure = failedRead !== null && failedRead.provider === provider ? failedRead.message : null;
   return {
     offered: shown ? read.offered : [],
     mode: shown ? choice.value : null,
@@ -82,6 +85,11 @@ export function useProviderApprovals(provider: ProviderKind | null): ProviderApp
     busy: choice.busy,
     readFailure,
     choose: choice.choose,
-    retry: choice.retry,
+    retry:
+      readFailure === null
+        ? choice.retry
+        : () => {
+            setReadAttempt((attempt) => attempt + 1);
+          },
   };
 }
