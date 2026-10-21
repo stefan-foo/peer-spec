@@ -1,0 +1,678 @@
+//! ACP turn fixtures against the scripted agent ([`super::fixture`]). They protect session
+//! continuity, streaming, permissions and approvals, Stop, source review and steering.
+use super::client;
+use super::fixture::{FakeAgent, catalog, chunk, completed, script, with_efforts};
+use crate::Cancellation;
+use crate::agent::{
+    AgentActionIntent, AgentAnswer, AgentRunStatus, AgentSteeringStatus, ContextState,
+    ProviderKind, ProviderProgram, steering,
+};
+use crate::test_support::fake_provider;
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+#[test]
+fn streams_attributes_usage_and_resumes_without_reposting_history() {
+    let provider = FakeAgent::new(script(completed("OpenCode answer.")));
+    let first = provider.ask(AgentActionIntent::Answer);
+    let first = provider.wait(&first.run_id, |run| !run.status.is_active());
+    assert_eq!(first.status, AgentRunStatus::Completed, "{:?}", first.error);
+    let messages = provider
+        .app
+        .list_messages(&provider.fixture.conversation_id, 0)
+        .unwrap();
+    assert!(messages.iter().any(
+        |message| message.actor == "opencode:anthropic/claude-sonnet-4-6"
+            && message.body == "OpenCode answer."
+    ));
+    let usage = provider
+        .app
+        .context_usage(&provider.fixture.conversation_id)
+        .unwrap();
+    let ContextState::Reported(observation) = usage.state else {
+        panic!("usage not reported");
+    };
+    assert_eq!(observation.footprint_tokens, 42);
+    assert_eq!(observation.session_cost.unwrap().amount, "0.01234");
+    let draft = provider
+        .app
+        .start_reply_draft(
+            &provider.fixture.conversation_id,
+            &uuid::Uuid::new_v4().to_string(),
+        )
+        .unwrap();
+    let draft = provider
+        .app
+        .save_draft(
+            &draft.id,
+            draft.revision,
+            &draft.title,
+            "Continue the discussion.",
+        )
+        .unwrap();
+    provider
+        .app
+        .submit_message(&draft.id, draft.revision, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    let second = provider.ask(AgentActionIntent::Answer);
+    let second = provider.wait(&second.run_id, |run| !run.status.is_active());
+    assert_eq!(
+        second.status,
+        AgentRunStatus::Completed,
+        "{:?}",
+        second.error
+    );
+    assert!(
+        provider
+            .frames()
+            .iter()
+            .any(|frame| frame["method"] == "session/load"
+                && frame["params"]["sessionId"] == "oc-session")
+    );
+    assert!(
+        !provider
+            .app
+            .list_messages(&provider.fixture.conversation_id, 0)
+            .unwrap()
+            .iter()
+            .any(|m| m.body.contains("Old history") || m.body.contains("Wrong session"))
+    );
+}
+
+#[test]
+fn refuses_unconfirmed_effort_before_sending_a_prompt() {
+    let mut script = with_efforts(script(completed("Must not be sent.")));
+    script["rules"].as_array_mut().unwrap().insert(
+        0,
+        json!({
+            "method":"session/set_config_option",
+            "when":[{"pointer":"/params/configId","equals":"effort"}],
+            "steps":[{"respond":{"configOptions":[{"id":"effort","currentValue":"low"}]}}]
+        }),
+    );
+    let provider = FakeAgent::new(script);
+    let run = provider.ask(AgentActionIntent::Answer);
+    let run = provider.wait(&run.run_id, |run| !run.status.is_active());
+    assert_eq!(run.status, AgentRunStatus::Failed);
+    assert!(
+        !provider
+            .frames()
+            .iter()
+            .any(|frame| frame["method"] == "session/prompt")
+    );
+}
+
+#[test]
+fn retains_reported_thinking_separately_from_the_answer() {
+    let mut prompt = completed("The answer.");
+    let steps = prompt.as_array_mut().unwrap();
+    for text in ["Inspect the source. ", "Check the result."]
+        .into_iter()
+        .rev()
+    {
+        steps.insert(0, json!({"emit":{"method":"session/update","params":{
+            "sessionId":"oc-session","update":{"sessionUpdate":"agent_thought_chunk","messageId":"part-1","content":{"type":"text","text":text}}
+        }}}));
+    }
+    let provider = FakeAgent::new(script(prompt));
+    let run = provider.ask(AgentActionIntent::Answer);
+    let run = provider.wait(&run.run_id, |run| !run.status.is_active());
+    assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
+    let steps = provider.app.run_work_steps(&run.run_id).unwrap().unwrap();
+    let thought = steps
+        .iter()
+        .find(|step| step.kind == crate::agent::work_steps::RunWorkStepKind::ReasoningSummary)
+        .unwrap();
+    assert_eq!(
+        thought.detail.as_deref(),
+        Some("Inspect the source. Check the result.")
+    );
+    assert!(thought.ended_at.is_none());
+    let messages = provider
+        .app
+        .list_messages(&provider.fixture.conversation_id, 0)
+        .unwrap();
+    assert!(messages.iter().any(|message| message.body == "The answer."));
+    assert!(
+        !messages
+            .iter()
+            .any(|message| message.body.contains("Inspect the source"))
+    );
+}
+
+#[test]
+fn sends_explicit_selected_skill_instructions_and_captured_resource_paths() {
+    let provider = FakeAgent::new(script(completed("Skill request completed.")));
+    let package = provider
+        .fixture
+        .root
+        .join("spec/.agents/skills/open-code-test");
+    std::fs::create_dir_all(package.join("references")).unwrap();
+    std::fs::write(package.join("SKILL.md"), "---\nname: open-code-test\ndescription: Test selected instructions\n---\nFollow the selected rule and read references/rules.md.\n").unwrap();
+    std::fs::write(package.join("references/rules.md"), "Selected reference").unwrap();
+    let codex = fake_provider::install(
+        &provider.folder,
+        "skill-catalog",
+        &json!({"rules":[
+            {"method":"initialize","steps":[{"respond":{}}]},
+        {"method":"skills/list","steps":[{"respond":{"data":[{"cwd":"${/params/cwds/0}","skills":[
+                {"name":"open-code-test","description":"Test selected instructions","path":package.join("SKILL.md"),"scope":"repo","enabled":true}
+            ],"errors":[]}]}}]}
+        ]}),
+    );
+    provider
+        .app
+        .save_provider_program(
+            ProviderKind::Codex,
+            ProviderProgram {
+                enabled: true,
+                executable_path: Some(codex.to_string_lossy().into_owned()),
+            },
+        )
+        .unwrap();
+    let owner =
+        crate::conversations::DiscussionOwner::specification(&provider.fixture.specification_id);
+    let catalog = provider
+        .app
+        .discover_skills(&owner, &Cancellation::new())
+        .unwrap();
+    let skill = catalog
+        .skills
+        .iter()
+        .find(|skill| skill.name == "open-code-test")
+        .unwrap();
+    let draft = provider
+        .app
+        .start_reply_draft(
+            &provider.fixture.conversation_id,
+            &uuid::Uuid::new_v4().to_string(),
+        )
+        .unwrap();
+    let draft = provider
+        .app
+        .save_draft(
+            &draft.id,
+            draft.revision,
+            &draft.title,
+            &format!("Use {} for this request.", skill.mention),
+        )
+        .unwrap();
+    provider
+        .app
+        .submit_message(&draft.id, draft.revision, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    let run = provider.ask(AgentActionIntent::Answer);
+    let run = provider.wait(&run.run_id, |run| !run.status.is_active());
+    assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
+    let frames = provider.frames();
+    let prompt = frames
+        .iter()
+        .find(|frame| frame["method"] == "session/prompt")
+        .unwrap()["params"]["prompt"][0]["text"]
+        .as_str()
+        .unwrap();
+    assert!(prompt.contains("Follow the selected rule and read references/rules.md."));
+    let selected = prompt
+        .split_once("Commands still require approval.\n")
+        .unwrap()
+        .1;
+    let selected: Value = serde_json::Deserializer::from_str(selected)
+        .into_iter()
+        .next()
+        .unwrap()
+        .unwrap();
+    let captured = PathBuf::from(selected[0]["package_directory"].as_str().unwrap());
+    assert_ne!(captured, package);
+    assert_eq!(
+        std::fs::read_to_string(captured.join("references/rules.md")).unwrap(),
+        "Selected reference"
+    );
+}
+
+#[test]
+fn waits_for_command_approval_and_only_allows_once() {
+    for label in ["Allow", "Deny"] {
+        let marker =
+            std::env::temp_dir().join(format!("peer-opencode-approved-{}", uuid::Uuid::new_v4()));
+        let mut script = script(json!([
+            {"emit":{"method":"session/update","params":{"sessionId":"oc-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Command considered."}}}}},
+            {"emit":{"method":"session/update","params":{"sessionId":"oc-session","update":{"sessionUpdate":"tool_call","toolCallId":"shell","kind":"execute","status":"in_progress","title":"git status","rawInput":{"command":"git status","cwd":"/workspace"}}}}},
+            {"emit":{"id":"foreign","method":"session/request_permission","params":{"sessionId":"other-session", "toolCall":{"toolCallId":"shell","kind":"edit"}}}},
+            {"emit":{"id":"directory","method":"session/request_permission","params":{"sessionId":"oc-session", "toolCall":{"toolCallId":"shell","kind":"other","locations":[{"path":"${cwd}"}],"rawInput":{"directories":["${cwd}"]}},"options":[{"optionId":"directory-once","kind":"allow_once"},{"optionId":"directory-always","kind":"allow_always"}]}}}
+        ]));
+        script["rules"].as_array_mut().unwrap().extend([
+            json!({"reply":true,"id":"foreign","when":[{"pointer":"/result/outcome/outcome","equals":"cancelled"}],"steps":[]}),
+            json!({"reply":true,"id":"directory","when":[{"pointer":"/result/outcome/optionId","equals":"directory-once"}],"steps":[
+                {"emit":{"id":"permission","method":"session/request_permission","params":{"sessionId":"oc-session", "toolCall":{"toolCallId":"shell","kind":"execute","rawInput":{}},"options":[{"optionId":"once","kind":"allow_once"},{"optionId":"always","kind":"allow_always"},{"optionId":"reject","kind":"reject_once"}]}}}
+            ]}),
+            json!({"reply":true,"id":"permission","when":[{"pointer":"/result/outcome/optionId","equals":"once"}],"steps":[{"touch":marker},{"emit":{"id":5,"result":{"stopReason":"end_turn"}}}]}),
+            json!({"reply":true,"id":"permission","steps":[{"emit":{"id":5,"result":{"stopReason":"end_turn"}}}]})
+        ]);
+        let provider = FakeAgent::new(script);
+        let run = provider.ask(AgentActionIntent::Answer);
+        let waiting = provider.wait(&run.run_id, |run| {
+            run.status == AgentRunStatus::WaitingForAnswers
+        });
+        assert!(!marker.exists(), "no command before consent");
+        let request = waiting.question_request.unwrap();
+        assert!(
+            request
+                .approval
+                .unwrap()
+                .reason
+                .unwrap()
+                .contains("without an OS sandbox")
+        );
+        let draft = provider
+            .app
+            .save_agent_question_draft(
+                &run.run_id,
+                &request.request_id,
+                0,
+                vec![AgentAnswer {
+                    question_id: "approval".into(),
+                    answers: vec![label.into()],
+                }],
+            )
+            .unwrap();
+        provider
+            .app
+            .answer_agent_questions(&run.run_id, &request.request_id, draft.revision)
+            .unwrap();
+        let finished = provider.wait(&run.run_id, |run| !run.status.is_active());
+        assert_eq!(
+            finished.status,
+            AgentRunStatus::Completed,
+            "{:?}",
+            finished.error
+        );
+        assert_eq!(marker.exists(), label == "Allow");
+        let reply = provider
+            .frames()
+            .into_iter()
+            .find(|frame| frame["id"] == "permission" && frame.get("result").is_some())
+            .unwrap();
+        assert_eq!(
+            reply["result"]["outcome"]["optionId"],
+            if label == "Allow" { "once" } else { "reject" }
+        );
+        if marker.exists() {
+            std::fs::remove_file(marker).unwrap();
+        }
+    }
+}
+
+#[test]
+fn permissions_use_correlated_tool_paths_and_reject_canonical_edits() {
+    let canonical =
+        std::env::temp_dir().join(format!("peer-canonical-{}.md", uuid::Uuid::new_v4()));
+    std::fs::write(&canonical, "Canonical source").unwrap();
+    let mut prompt = completed("Permissions checked.")
+        .as_array()
+        .unwrap()
+        .clone();
+    let mut checks = Vec::new();
+    for (id, kind, path) in [
+        ("read", "read", "${cwd}/README.md".to_owned()),
+        ("write", "edit", canonical.to_string_lossy().into_owned()),
+    ] {
+        checks.extend([
+            json!({"emit":{"method":"session/update","params":{"sessionId":"oc-session","update":{"sessionUpdate":"tool_call","toolCallId":id,"kind":kind,"status":"in_progress","title":"file tool","locations":[{"path":path}],"rawInput":{}}}}}),
+            json!({"emit":{"id":id,"method":"session/request_permission","params":{"sessionId":"oc-session","toolCall":{"toolCallId":id,"kind":kind,"locations":[],"rawInput":{}},"options":[{"optionId":"once","kind":"allow_once"}]}}}),
+            json!({"read":true}),
+        ]);
+    }
+    checks.append(&mut prompt);
+    let provider = FakeAgent::new(script(json!(checks)));
+    let run = provider.ask(AgentActionIntent::Answer);
+    let finished = provider.wait(&run.run_id, |run| !run.status.is_active());
+    assert_eq!(
+        finished.status,
+        AgentRunStatus::Completed,
+        "{:?}",
+        finished.error
+    );
+    let frames = provider.frames();
+    let read = frames
+        .iter()
+        .find(|frame| frame["id"] == "read" && frame.get("result").is_some())
+        .unwrap();
+    assert_eq!(read["result"]["outcome"]["optionId"], "once");
+    let write = frames
+        .iter()
+        .find(|frame| frame["id"] == "write" && frame.get("result").is_some())
+        .unwrap();
+    assert_eq!(write["result"]["outcome"]["outcome"], "cancelled");
+    assert_eq!(
+        std::fs::read_to_string(&canonical).unwrap(),
+        "Canonical source"
+    );
+    std::fs::remove_file(canonical).unwrap();
+}
+
+#[test]
+fn stop_cancels_and_incomplete_prompt_cannot_resume() {
+    let provider = FakeAgent::new(script(json!([{"stall":true}])));
+    let run = provider.ask(AgentActionIntent::Answer);
+    provider.wait(&run.run_id, |run| {
+        run.status == AgentRunStatus::Running
+            && provider
+                .frames()
+                .iter()
+                .any(|frame| frame["method"] == "session/prompt")
+    });
+    provider.app.stop_agent(&run.run_id).unwrap();
+    let stopped = provider.wait(&run.run_id, |run| !run.status.is_active());
+    assert_eq!(stopped.status, AgentRunStatus::Stopped);
+    assert!(
+        provider
+            .frames()
+            .iter()
+            .any(|frame| frame["method"] == "session/prompt")
+    );
+    // The uncertain prompt remains fenced; another request must explicitly replace its context.
+    let next = provider.ask(AgentActionIntent::Answer);
+    let next = provider.wait(&next.run_id, |run| !run.status.is_active());
+    assert!(next.context_refused, "{:?}", next.error);
+}
+
+#[test]
+fn edits_become_proposals_and_leave_canonical_source_unchanged() {
+    let mut prompt = completed("Changed the workspace for review.");
+    prompt.as_array_mut().unwrap().insert(
+        0,
+        json!({"write":{"path":"${cwd}/README.md","contents":"# Proposed\nReview me.\n"}}),
+    );
+    let provider = FakeAgent::new(script(prompt));
+    let before = std::fs::read(provider.fixture.root.join("spec/README.md")).unwrap();
+    let run = provider.ask(AgentActionIntent::RequestEdit);
+    let finished = provider.wait(&run.run_id, |run| !run.status.is_active());
+    assert_eq!(
+        finished.status,
+        AgentRunStatus::Completed,
+        "{:?}",
+        finished.error
+    );
+    assert_eq!(
+        std::fs::read(provider.fixture.root.join("spec/README.md")).unwrap(),
+        before
+    );
+    assert!(
+        provider
+            .app
+            .agent_run_proposal(&run.run_id)
+            .unwrap()
+            .is_some()
+    );
+}
+
+#[test]
+fn model_catalog_rejects_missing_and_duplicate_models() {
+    let provider = ProviderKind::OpenCode;
+    assert!(client::model_options(provider, &json!({})).is_err());
+    let mut duplicate = catalog();
+    duplicate["configOptions"][0]["options"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"value":"anthropic/claude-sonnet-4-6","name":"Duplicate"}));
+    assert!(client::model_options(provider, &duplicate).is_err());
+}
+
+/// A scripted agent whose first prompt runs `steps`; once `marker` exists (the first prompt's
+/// steps touch it), a later turn's prompt completes at once.
+fn steering_script(marker: &Path, steps: Value) -> Value {
+    let mut steps = steps.as_array().unwrap().clone();
+    steps.insert(0, json!({"touch":marker}));
+    let mut script = script(json!(steps));
+    script["rules"].as_array_mut().unwrap().insert(
+        0,
+        json!({"method":"session/prompt","when":[{"exists":marker}],"steps":completed("Next turn.")}),
+    );
+    script
+}
+
+/// Starts an Answer turn and waits until its prompt reached the agent while it runs.
+fn running_turn(provider: &FakeAgent) -> String {
+    let run = provider.ask(AgentActionIntent::Answer);
+    provider.wait(&run.run_id, |run| {
+        run.status == AgentRunStatus::Running
+            && provider
+                .frames()
+                .iter()
+                .any(|frame| frame["method"] == "session/prompt")
+    });
+    run.run_id
+}
+
+fn prompts(provider: &FakeAgent) -> Vec<Value> {
+    provider
+        .frames()
+        .into_iter()
+        .filter(|frame| frame["method"] == "session/prompt")
+        .collect()
+}
+
+fn wait_for_steering(
+    provider: &FakeAgent,
+    request: &str,
+    status: AgentSteeringStatus,
+) -> crate::agent::AgentSteering {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let receipt = provider.app.agent_steering(request).unwrap().unwrap();
+        if receipt.status == status {
+            return receipt;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "steering not reached: {receipt:?}"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// A steer sent mid-turn is a second `session/prompt` on the session. The turn waits for both
+/// responses (the primary answers first here), combines their chunks, and the steer's own
+/// `end_turn` response delivers it: the follow-up is posted into the discussion.
+#[test]
+fn steer_mid_turn_is_delivered_by_its_end_turn_response() {
+    let marker = std::env::temp_dir().join(format!("peer-acp-steer-{}", uuid::Uuid::new_v4()));
+    let provider = FakeAgent::new(steering_script(
+        &marker,
+        json!([
+            chunk("First. "),
+            {"read":"frame"},
+            chunk("Steered."),
+            {"emit":{"id":5,"result":{"stopReason":"end_turn"}}},
+            {"respond":{"stopReason":"end_turn"}}
+        ]),
+    ));
+    let run_id = running_turn(&provider);
+    let request = uuid::Uuid::new_v4().to_string();
+    let receipt = provider
+        .app
+        .steer_text(&run_id, &request, "Also check the README.")
+        .unwrap();
+    let finished = provider.wait(&run_id, |run| !run.status.is_active());
+    assert_eq!(
+        finished.status,
+        AgentRunStatus::Completed,
+        "{:?}",
+        finished.error
+    );
+    let delivered = provider.app.agent_steering(&request).unwrap().unwrap();
+    assert_eq!(delivered.status, AgentSteeringStatus::Delivered);
+    let prompts = prompts(&provider);
+    assert_eq!(prompts[1]["params"]["sessionId"], "oc-session");
+    assert!(
+        prompts[1]["params"]["prompt"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Also check the README.")
+    );
+    let messages = provider
+        .app
+        .list_messages(&provider.fixture.conversation_id, 0)
+        .unwrap();
+    assert!(messages.iter().any(
+        |message| message.id == receipt.message_id && message.body == "Also check the README."
+    ));
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.body == "First. Steered.")
+    );
+    drop(provider);
+    std::fs::remove_file(marker).unwrap();
+}
+
+/// An error response to the steer prompt means the agent did not take it: the request is
+/// `Rejected` (its follow-up waits again) and the turn completes with the primary answer.
+#[test]
+fn steer_refused_by_an_error_response_is_rejected() {
+    let marker = std::env::temp_dir().join(format!("peer-acp-steer-{}", uuid::Uuid::new_v4()));
+    let provider = FakeAgent::new(steering_script(
+        &marker,
+        json!([
+            chunk("First."),
+            {"read":"frame"},
+            {"error":{"code":-32603,"message":"busy"}},
+            {"emit":{"id":5,"result":{"stopReason":"end_turn"}}}
+        ]),
+    ));
+    let run_id = running_turn(&provider);
+    let request = uuid::Uuid::new_v4().to_string();
+    provider
+        .app
+        .steer_text(&run_id, &request, "Try this instead.")
+        .unwrap();
+    let finished = provider.wait(&run_id, |run| !run.status.is_active());
+    assert_eq!(
+        finished.status,
+        AgentRunStatus::Completed,
+        "{:?}",
+        finished.error
+    );
+    let rejected = provider.app.agent_steering(&request).unwrap().unwrap();
+    assert_eq!(rejected.status, AgentSteeringStatus::Rejected);
+    assert_eq!(rejected.detail.as_deref(), Some(steering::RETURNED));
+    assert!(
+        provider
+            .app
+            .list_messages(&provider.fixture.conversation_id, 0)
+            .unwrap()
+            .iter()
+            .any(|message| message.body == "First.")
+    );
+    drop(provider);
+    std::fs::remove_file(marker).unwrap();
+}
+
+/// A steer written to the agent stays `Sending` until its response; a Stop before that cancels
+/// the session and the terminal save makes it `Uncertain`, never delivered or re-sent.
+#[test]
+fn stop_with_a_steer_outstanding_leaves_it_uncertain() {
+    let marker = std::env::temp_dir().join(format!("peer-acp-steer-{}", uuid::Uuid::new_v4()));
+    let received = marker.with_extension("received");
+    let provider = FakeAgent::new(steering_script(
+        &marker,
+        json!([
+            chunk("Working."),
+            {"read":"frame"},
+            {"touch":received},
+            {"read":true},
+            {"stall":true}
+        ]),
+    ));
+    let run_id = running_turn(&provider);
+    let request = uuid::Uuid::new_v4().to_string();
+    provider
+        .app
+        .steer_text(&run_id, &request, "Stop after this.")
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !received.exists() {
+        assert!(
+            Instant::now() < deadline,
+            "the steer never reached the agent"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        provider
+            .app
+            .agent_steering(&request)
+            .unwrap()
+            .unwrap()
+            .status,
+        AgentSteeringStatus::Sending,
+        "a written steer is not delivered without its response"
+    );
+    provider.app.stop_agent(&run_id).unwrap();
+    let stopped = provider.wait(&run_id, |run| !run.status.is_active());
+    assert_eq!(stopped.status, AgentRunStatus::Stopped);
+    let uncertain = provider.app.agent_steering(&request).unwrap().unwrap();
+    assert_eq!(uncertain.status, AgentSteeringStatus::Uncertain);
+    assert_eq!(
+        uncertain.detail.as_deref(),
+        Some(steering::ENDED_UNCONFIRMED)
+    );
+    assert!(
+        provider
+            .frames()
+            .iter()
+            .any(|frame| frame["method"] == "session/cancel")
+    );
+    assert_eq!(prompts(&provider).len(), 2);
+    drop(provider);
+    std::fs::remove_file(marker).unwrap();
+    std::fs::remove_file(received).unwrap();
+}
+
+/// A steer selecting a skill is refused explicitly instead of sending it without the skill:
+/// nothing is sent to the agent and the follow-up waits for the next turn.
+#[test]
+fn steer_with_a_skill_selection_is_refused_before_sending() {
+    let marker = std::env::temp_dir().join(format!("peer-acp-steer-{}", uuid::Uuid::new_v4()));
+    let release = marker.with_extension("release");
+    let provider = FakeAgent::new(steering_script(
+        &marker,
+        json!([
+            chunk("First."),
+            {"wait_file":release},
+            {"respond":{"stopReason":"end_turn"}}
+        ]),
+    ));
+    let run_id = running_turn(&provider);
+    let request = uuid::Uuid::new_v4().to_string();
+    let body = format!(
+        "Use {} too.",
+        crate::skill_mentions::encode(
+            "review",
+            &crate::test_support::absolute("/fixture/SKILL.md"),
+            &"a".repeat(64),
+        )
+        .unwrap()
+    );
+    provider.app.steer_text(&run_id, &request, &body).unwrap();
+    let rejected = wait_for_steering(&provider, &request, AgentSteeringStatus::Rejected);
+    assert_eq!(
+        rejected.detail.as_deref(),
+        Some(
+            "OpenCode can't take skill selections during a turn. The message will be sent after the turn."
+        )
+    );
+    assert_eq!(prompts(&provider).len(), 1, "nothing was sent");
+    std::fs::write(&release, b"").unwrap();
+    let finished = provider.wait(&run_id, |run| !run.status.is_active());
+    assert_eq!(
+        finished.status,
+        AgentRunStatus::Completed,
+        "{:?}",
+        finished.error
+    );
+    drop(provider);
+    std::fs::remove_file(marker).unwrap();
+    std::fs::remove_file(release).unwrap();
+}

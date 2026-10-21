@@ -1,18 +1,21 @@
-//! OpenCode's ACP provider. Authentication stays with the installed CLI. The adapter owns
-//! bounded stdio requests; the shared runner owns answers, proposals and terminal persistence.
+//! OpenCode, driven over ACP ([`super::acp`]). This module owns only what is OpenCode's own:
+//! locating the native program, its version gate and model discovery, its isolated launch
+//! ([`invocation`]: configuration, permissions and the `peer-spec` agent mode) and its
+//! backend-specific reasoning-level preference. Authentication stays with the installed CLI.
 //! Configuration is isolated from project/user plugins and MCP servers. Every command asks the
 //! person and runs unconfined; file permissions are checked against the turn's captured paths.
 mod invocation;
-pub(in crate::agent) mod protocol;
-pub(in crate::agent) mod turn;
 
+use super::acp::{client::Client, turn as acp_turn};
 use super::check;
 use crate::agent::{
-    AgentModel, InstallState, ProviderKind, ProviderProgram, ProviderStatus, SignInState,
-    unavailable,
+    AgentConfiguration, AgentModel, AgentRun, InstallState, ProviderKind, ProviderProgram,
+    ProviderStatus, SignInState, capture::Capture, output::FinalOutput, persistence,
+    runner::Command, stop::StopCheckpoint, unavailable,
 };
-use crate::{Cancellation, WorkbenchError, platform};
+use crate::{Cancellation, CoreState, WorkbenchError, platform};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, mpsc};
 
 /// The ACP contract verified against this installed OpenCode release. Version 2 uses a
 /// different configuration/runtime and is refused until its isolation contract is verified.
@@ -97,9 +100,9 @@ pub(in crate::agent) fn discover(
                 "This build supports OpenCode 1.19.3 and later 1.x releases. OpenCode 2 is not yet supported.",
             ));
         }
-        let mut client = protocol::Client::start(&executable, directory, directory, cancellation)?;
+        let mut client = start(&executable, directory, cancellation)?;
         let session = client.new_session(directory, cancellation)?;
-        let models = client.models(&session, cancellation)?;
+        let models = client.models(&session, preferred_efforts, cancellation)?;
         status.state = if models.is_empty() {
             InstallState::NotSignedIn
         } else {
@@ -122,6 +125,35 @@ pub(in crate::agent) fn discover(
     }
 }
 
+/// Starts a metadata client: the isolated launch with `directory` as working and scratch folder.
+fn start(
+    executable: &Path,
+    directory: &Path,
+    cancellation: &Cancellation,
+) -> Result<Client, WorkbenchError> {
+    Client::start(
+        ProviderKind::OpenCode,
+        invocation::command(executable, directory)?,
+        directory,
+        directory,
+        cancellation,
+    )
+}
+
+/// ACP adds a no-override sentinel to every effort selector; the generic layer offers concrete
+/// levels. Anthropic and Google prefer High; OpenAI and OpenCode prefer Medium, then High. Other
+/// backends keep their reported concrete selection, else their first advertised level.
+fn preferred_efforts(model: &str) -> &'static [&'static str] {
+    let backend = model.split('/').next().unwrap_or(model);
+    if backend == "anthropic" || backend.starts_with("google") {
+        &["high"]
+    } else if matches!(backend, "openai" | "opencode") {
+        &["medium", "high"]
+    } else {
+        &[]
+    }
+}
+
 /// Refuses disabled, missing, incompatible or unauthenticated providers before sending a prompt.
 pub(in crate::agent) fn require_ready(
     program: &ProviderProgram,
@@ -135,6 +167,36 @@ pub(in crate::agent) fn require_ready(
             "OpenCode is not ready ({state:?}). Check OpenCode in Settings → Providers. No agent turn was started."
         ))),
     }
+}
+
+/// Runs one admitted OpenCode turn through the ACP turn driver with OpenCode's isolated launch,
+/// its `peer-spec` agent mode and its Web access switch. Reconciliation is refused before the
+/// program starts.
+pub(in crate::agent) fn turn(
+    state: &Arc<CoreState>,
+    run: &mut AgentRun,
+    configuration: &AgentConfiguration,
+    capture: &Capture,
+    stop: &StopCheckpoint,
+    commands: &mpsc::Receiver<Command>,
+) -> Result<FinalOutput, WorkbenchError> {
+    stop.check()?;
+    if capture.is_reconciliation()? {
+        return Err(unavailable(
+            "OpenCode cannot run reconciliation turns in Peer Spec yet. No agent turn was started.",
+        ));
+    }
+    let settings = persistence::settings_at(state.directory())?;
+    let (executable, models) =
+        require_ready(&settings.opencode, &capture.scratch, stop.cancellation())?;
+    let agent = acp_turn::Agent {
+        kind: ProviderKind::OpenCode,
+        command: invocation::command(&executable, &capture.scratch)?,
+        models,
+        mode: invocation::AGENT,
+        web: settings.opencode_web,
+    };
+    acp_turn::turn(state, run, configuration, capture, stop, commands, agent)
 }
 
 #[cfg(test)]
