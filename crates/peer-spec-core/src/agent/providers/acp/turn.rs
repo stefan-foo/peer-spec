@@ -729,13 +729,16 @@ impl Live {
             return Ok(());
         };
         let decision = {
-            let reads = state.reads()?;
+            // The writer, not a read connection: the answer is sent to this worker before its
+            // admission commits, and the writer waits for that commit.
+            let guard = state.writer()?;
+            let connection = &guard.store.connection;
             let Some(answers) =
-                questions::admitted_answers(&reads, &run.run_id, request_id, admission_id)?
+                questions::admitted_answers(connection, &run.run_id, request_id, admission_id)?
             else {
                 return Ok(());
             };
-            questions::validate_answers(&reads, run, request_id, &answers)?;
+            questions::validate_answers(connection, run, request_id, &answers)?;
             approvals::decision(&answers)?
         };
         let rpc_id = open.rpc_id.clone();
