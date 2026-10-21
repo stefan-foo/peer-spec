@@ -4,14 +4,15 @@
 //! OpenCode, and a test-only fake that proves the rest of `agent` is provider-neutral. Every
 //! place that needs provider-specific behavior matches on the kind; everything Codex speaks (its
 //! JSON-RPC protocol, discovery and policy translation) lives in [`codex`], everything Claude Code
-//! speaks (its headless stream-json CLI) in [`claude`], and OpenCode's ACP in [`opencode`]. All
-//! run as child processes owned by the
+//! speaks (its headless stream-json CLI) in [`claude`], and OpenCode in [`opencode`] over the
+//! provider-neutral Agent Client Protocol layer [`acp`]. All run as child processes owned by the
 //! shared NDJSON [`process`] owner. Runs, answers, questions, steering, proposals, editing jobs
 //! and worker-context maintenance use the neutral types of `agent`, so a provider adds a variant
 //! and its module, not new interfaces.
 //!
 //! A model choice is a [`ModelRef`]: the provider and its model identifier. Before schema 12
 //! models were bare Codex model strings; [`legacy_model`] reads those stored values explicitly.
+mod acp;
 mod check;
 pub(super) mod claude;
 pub(super) mod codex;
@@ -180,15 +181,16 @@ impl ProviderKind {
     /// Whether a session of this provider takes a message into its running turn (Steer now,
     /// SPEC-016 DD-13a), judged per session from the `capabilities` its start reported: Codex
     /// sessions always do (`turn/steer`); a Claude Code session does when it reports message
-    /// lifecycle events (`msg_lifecycle_v1`), its delivery evidence. The core never interrupts a
-    /// turn to deliver a message.
+    /// lifecycle events (`msg_lifecycle_v1`), its delivery evidence; OpenCode sessions always do
+    /// (another `session/prompt` joins the running agent loop; its response is the evidence).
+    /// The core never interrupts a turn to deliver a message.
     pub(super) fn steer_turn(self, capabilities: &[String]) -> Capability {
         match self {
-            Self::Codex => Capability::Available,
+            Self::Codex | Self::OpenCode => Capability::Available,
             Self::ClaudeCode if capabilities.iter().any(|c| c == "msg_lifecycle_v1") => {
                 Capability::Available
             }
-            Self::ClaudeCode | Self::OpenCode => Capability::Unavailable,
+            Self::ClaudeCode => Capability::Unavailable,
             #[cfg(test)]
             Self::Fake => Capability::Unavailable,
         }
