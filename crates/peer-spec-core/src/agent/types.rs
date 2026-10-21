@@ -151,6 +151,59 @@ pub struct ClaudeCodeSettings {
     pub executable_path: Option<String>,
 }
 
+/// Who decides the approval requests of a provider's discussion turns, saved per provider as
+/// `approvals` in its section of `settings.toml` (`"ask"`, `"auto_review"`, `"full_access"`).
+/// [`ProviderKind::approval_modes`] lists the modes a provider offers.
+///
+/// A mode the provider launches with ([`Self::AutoReview`] against the others) applies from the
+/// next turn; whether Peer Spec allows a request at once ([`Self::FullAccess`]) is read when each
+/// request arrives, so it applies to a running turn's next request.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum ApprovalMode {
+    /// The person decides each approval request in the discussion.
+    #[default]
+    Ask,
+    /// The provider's own reviewer decides: Codex's `auto_review` approvals reviewer, Claude
+    /// Code's auto mode. Not offered by a provider without one.
+    AutoReview,
+    /// The provider launches as with [`Self::Ask`], and Peer Spec allows every approval request
+    /// it raises at once. Its sandbox, deny rules and questions are unchanged.
+    FullAccess,
+}
+
+impl ApprovalMode {
+    /// The name shown to people.
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::Ask => "Ask",
+            Self::AutoReview => "Auto review",
+            Self::FullAccess => "Full access",
+        }
+    }
+}
+
+/// A provider's approval mode for Settings: the saved mode and the modes the provider offers, in
+/// selector order.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct ProviderApprovals {
+    pub mode: ApprovalMode,
+    pub offered: Vec<ApprovalMode>,
+}
+
+impl ProviderApprovals {
+    /// `provider`'s approvals with `mode` saved.
+    pub(in crate::agent) fn new(provider: ProviderKind, mode: ApprovalMode) -> Self {
+        Self {
+            mode,
+            offered: provider.approval_modes().to_vec(),
+        }
+    }
+}
+
 /// The "Allow Claude Code to run commands" setting for Settings (SPEC-016 DD-08, changed
 /// 2026-10-14): offered on every OS, on by default only where the OS confines the commands
 /// (SPEC-026 D9), applied from the next Claude Code turn.

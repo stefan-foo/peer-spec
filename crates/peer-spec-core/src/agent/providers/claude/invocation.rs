@@ -69,20 +69,22 @@ pub(in crate::agent) enum PermissionMode {
     /// no turn.
     DontAsk,
     /// `default`: anything no rule allows is asked through the permission prompt tool; the person
-    /// decides it in the discussion. A turn with auto review off.
+    /// decides it in the discussion, or Peer Spec allows it under full access. A turn in the ask
+    /// or full access approval mode.
     Default,
-    /// `auto`: Claude Code's classifier decides what no rule allows. A turn with auto review on;
-    /// it needs a plan and model that offer auto mode.
+    /// `auto`: Claude Code's classifier decides what no rule allows. A turn in the auto review
+    /// approval mode; it needs a plan and model that offer auto mode.
     Auto,
 }
 
 impl PermissionMode {
-    /// The mode of a discussion turn with Claude Code's auto review setting `auto_review`.
-    pub(in crate::agent) fn for_turn(auto_review: bool) -> Self {
-        if auto_review {
-            Self::Auto
-        } else {
-            Self::Default
+    /// The mode of a discussion turn with Claude Code's approval `mode`.
+    pub(in crate::agent) fn for_turn(mode: crate::agent::ApprovalMode) -> Self {
+        match mode {
+            crate::agent::ApprovalMode::AutoReview => Self::Auto,
+            crate::agent::ApprovalMode::Ask | crate::agent::ApprovalMode::FullAccess => {
+                Self::Default
+            }
         }
     }
 
@@ -831,9 +833,9 @@ mod tests {
         );
     }
 
-    /// Auto review chooses `auto` instead of `default`; discovery keeps `dontAsk`. With web
-    /// access on, sandboxed commands (macOS) get every host through `WebFetch(domain:*)`;
-    /// unconfined commands and web off add no such rule.
+    /// Auto review chooses `auto` instead of `default` (ask and full access); discovery keeps
+    /// `dontAsk`. With web access on, sandboxed commands (macOS) get every host through
+    /// `WebFetch(domain:*)`; unconfined commands and web off add no such rule.
     #[test]
     fn auto_review_and_web_access_set_the_mode_and_the_sandbox_network() {
         let workspace = Path::new("/data/agent-workspaces/c/specification");
@@ -862,8 +864,14 @@ mod tests {
                 .map(|argument| argument.to_string_lossy().into_owned())
                 .collect()
         };
-        assert_eq!(PermissionMode::for_turn(true), PermissionMode::Auto);
-        assert_eq!(PermissionMode::for_turn(false), PermissionMode::Default);
+        use crate::agent::ApprovalMode;
+        assert_eq!(
+            PermissionMode::for_turn(ApprovalMode::AutoReview),
+            PermissionMode::Auto
+        );
+        for mode in [ApprovalMode::Ask, ApprovalMode::FullAccess] {
+            assert_eq!(PermissionMode::for_turn(mode), PermissionMode::Default);
+        }
         let edit = Grant::EditTools { workspace, scratch };
         let auto = argv(invocation(edit, false, PermissionMode::Auto));
         assert_eq!(after(&auto, "--permission-mode"), "auto");

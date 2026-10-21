@@ -153,6 +153,18 @@ impl ProviderKind {
         }
     }
 
+    /// The approval modes this provider offers, in selector order. Auto review needs the
+    /// provider's own reviewer, which OpenCode does not have.
+    pub fn approval_modes(self) -> &'static [super::ApprovalMode] {
+        use super::ApprovalMode::{Ask, AutoReview, FullAccess};
+        match self {
+            Self::Codex | Self::ClaudeCode => &[Ask, AutoReview, FullAccess],
+            Self::OpenCode => &[Ask, FullAccess],
+            #[cfg(test)]
+            Self::Fake => &[Ask],
+        }
+    }
+
     /// Compact before next request (worker-context maintenance). Fresh context needs no provider
     /// action and is always available.
     pub fn compact_context(self) -> Capability {

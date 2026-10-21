@@ -267,17 +267,19 @@ pub(in crate::agent) enum Approvals {
     /// decides it in the discussion (`agent::approvals`).
     Person,
     /// `on-request` with the `auto_review` reviewer: Codex's reviewer subagent decides each
-    /// escalation (the provider's auto review setting).
+    /// escalation (the provider's auto review approval mode).
     AutoReview,
 }
 
 impl Approvals {
-    /// The approvals of a discussion turn with Codex's auto review setting `auto_review`.
-    pub(in crate::agent) fn for_turn(auto_review: bool) -> Self {
-        if auto_review {
-            Self::AutoReview
-        } else {
-            Self::Person
+    /// The approvals of a discussion turn with Codex's approval `mode`. Full access launches as
+    /// ask: each escalation reaches Peer Spec, which allows it (`agent::approvals`).
+    pub(in crate::agent) fn for_turn(mode: crate::agent::ApprovalMode) -> Self {
+        match mode {
+            crate::agent::ApprovalMode::AutoReview => Self::AutoReview,
+            crate::agent::ApprovalMode::Ask | crate::agent::ApprovalMode::FullAccess => {
+                Self::Person
+            }
         }
     }
 
@@ -983,8 +985,15 @@ mod tests {
             None
         );
         for (approvals, reviewer) in [
-            (Approvals::for_turn(false), "user"),
-            (Approvals::for_turn(true), "auto_review"),
+            (Approvals::for_turn(crate::agent::ApprovalMode::Ask), "user"),
+            (
+                Approvals::for_turn(crate::agent::ApprovalMode::FullAccess),
+                "user",
+            ),
+            (
+                Approvals::for_turn(crate::agent::ApprovalMode::AutoReview),
+                "auto_review",
+            ),
         ] {
             assert_eq!(
                 value(base_overrides(approvals), "approval_policy").as_deref(),

@@ -182,6 +182,8 @@ fn types() -> Types {
         .register::<peer_spec_core::agent::ProviderKind>()
         .register::<ProviderProgram>()
         .register::<ClaudeCodeCommands>()
+        .register::<peer_spec_core::agent::ApprovalMode>()
+        .register::<peer_spec_core::agent::ProviderApprovals>()
         .register::<peer_spec_core::conversations::AgentTalkPolicy>()
         .register::<peer_spec_core::conversations::AgentTalkSettings>()
         .register::<InlineChatDefaults>()

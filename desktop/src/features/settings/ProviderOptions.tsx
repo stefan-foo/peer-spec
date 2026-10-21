@@ -1,7 +1,7 @@
 import type { ReactElement } from "react";
 
 import type { ProviderKind } from "../../generated/bindings";
-import { AutoReviewRow, autoReviewLabel } from "./AutoReviewRow";
+import { ApprovalsRow, approvalsLabel } from "./ApprovalsRow";
 import { ClaudeCommandsRow } from "./ClaudeCommandsRow";
 import { IntegrationSwitchRow } from "./IntegrationSwitchRow";
 import { WebAccessRow, webAccessLabel } from "./WebAccessRow";
@@ -26,7 +26,7 @@ const skillsInfo = {
 
 /**
  * Codex's own options (SPEC-021 D2): the integrations it may use beyond reading and proposing, each
- * a saved switch that needs no default model, web access (SPEC-026 D6) and auto review. MCP servers and plugins run outside the command sandbox and carry the tag
+ * a saved switch that needs no default model, web access (SPEC-026 D6) and approvals. MCP servers and plugins run outside the command sandbox and carry the tag
  * while on.
  */
 function CodexOptions(): ReactElement {
@@ -41,28 +41,29 @@ function CodexOptions(): ReactElement {
       <IntegrationSwitchRow label="Plugins" field="plugins_enabled" info={pluginsInfo} runsOutsideSandbox />
       <IntegrationSwitchRow label="Skills" field="skills_enabled" info={skillsInfo} />
       <WebAccessRow provider="codex" />
-      <AutoReviewRow provider="codex" />
+      <ApprovalsRow provider="codex" />
     </>
   );
 }
 
-/** Claude Code's own options: whether its turns may run commands (SPEC-016 DD-08) use the web (SPEC-026 D6) and have actions outside its rules reviewed. */
+/** Claude Code's own options: whether its turns may run commands (SPEC-016 DD-08) use the web (SPEC-026 D6) and who decides actions outside its rules. */
 function ClaudeCodeOptions(): ReactElement {
   return (
     <>
       <ClaudeCommandsRow />
       <WebAccessRow provider="claude" />
-      <AutoReviewRow provider="claude" />
+      <ApprovalsRow provider="claude" />
     </>
   );
 }
 
-/** OpenCode has no approval reviewer or command sandbox; each command asks the person. */
+/** OpenCode has no approval reviewer or command sandbox; its commands ask the person unless approvals are Full access. */
 function OpenCodeOptions(): ReactElement {
   return (
     <>
-      <DetailRow label="Commands" value={<span>Ask before each command · not sandboxed</span>} />
+      <DetailRow label="Commands" value={<span>Not sandboxed</span>} />
       <WebAccessRow provider="opencode" />
+      <ApprovalsRow provider="opencode" />
     </>
   );
 }
@@ -78,15 +79,15 @@ interface ProviderOptionsDefinition {
 const options: Readonly<Record<ProviderKind, ProviderOptionsDefinition>> = {
   codex: {
     content: CodexOptions,
-    searchTerms: ["MCP servers", "Plugins", "Skills", webAccessLabel, autoReviewLabel],
+    searchTerms: ["MCP servers", "Plugins", "Skills", webAccessLabel, approvalsLabel],
   },
   claude: {
     content: ClaudeCodeOptions,
-    searchTerms: ["Allow Claude Code to run commands", "Commands", webAccessLabel, autoReviewLabel],
+    searchTerms: ["Allow Claude Code to run commands", "Commands", webAccessLabel, approvalsLabel],
   },
   opencode: {
     content: OpenCodeOptions,
-    searchTerms: ["Commands", "Approval", "Not sandboxed", webAccessLabel],
+    searchTerms: ["Commands", "Not sandboxed", webAccessLabel, approvalsLabel],
   },
 };
 
