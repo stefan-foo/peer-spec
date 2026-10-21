@@ -2,8 +2,9 @@
 //! locating the native program, its version gate and model discovery, its isolated launch
 //! ([`invocation`]: configuration, permissions and the `peer-spec` agent mode) and its
 //! backend-specific reasoning-level preference. Authentication stays with the installed CLI.
-//! Configuration is isolated from project/user plugins and MCP servers. Every command asks the
-//! person and runs unconfined; file permissions are checked against the turn's captured paths.
+//! Configuration is isolated from project/user plugins and MCP servers. Commands run unconfined
+//! and follow the approval mode (asked, or allowed under full access); file permissions are
+//! checked against the turn's captured paths.
 mod invocation;
 
 use super::acp::{client::Client, turn as acp_turn};
