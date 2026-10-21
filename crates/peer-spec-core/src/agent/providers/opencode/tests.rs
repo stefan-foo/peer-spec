@@ -470,26 +470,14 @@ fn real_opencode_command_approval() {
             "real command never reached approval: {:?}",
             finished.error
         );
-        if decision == "Allow" {
-            assert_eq!(
-                finished.status,
-                AgentRunStatus::Completed,
-                "{:?}",
-                finished.error
-            );
-        } else {
-            // OpenCode 1.19.3 ends a rejected command with end_turn and no answer.
-            // Preserve the core's empty-reply failure instead of inventing provider text.
-            assert_eq!(finished.status, AgentRunStatus::Failed);
-            assert!(
-                finished
-                    .error
-                    .as_deref()
-                    .is_some_and(|error| error.contains("reply had no text")),
-                "{:?}",
-                finished.error
-            );
-        }
+        // Deny lets the agent continue without the command (`continue_loop_on_deny`): both
+        // decisions end with the agent's own answer.
+        assert_eq!(
+            finished.status,
+            AgentRunStatus::Completed,
+            "{decision}: {:?}",
+            finished.error
+        );
         assert_eq!(std::fs::read(cwd.join("README.md")).unwrap(), before);
         println!(
             "Real OpenCode command {decision}: approval reached; terminal status {:?}; source unchanged.",

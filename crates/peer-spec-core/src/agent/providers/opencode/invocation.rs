@@ -11,13 +11,15 @@ use std::process::Command;
 pub(super) const AGENT: &str = "peer-spec";
 
 /// Starts only the verified ACP contract, with an explicit primary agent whose tools always ask.
+/// A refused permission (the person's Deny, or a request Peer Spec refuses itself) lets the agent
+/// continue without it (`continue_loop_on_deny`): OpenCode otherwise ends the turn with no answer.
 pub(super) fn command(executable: &Path, scratch: &Path) -> Result<Command, WorkbenchError> {
     let config = scratch.join("opencode-config");
     std::fs::create_dir_all(&config)?;
     let permissions = json!({"*":"deny", "read":"ask", "glob":"ask", "grep":"ask", "edit":"ask",
         "bash":"ask", "external_directory":"ask", "webfetch":"ask", "websearch":"ask", "codesearch":"ask"});
     let content = json!({"$schema":"https://opencode.ai/config.json", "autoupdate":false, "share":"disabled",
-        "lsp":false,"formatter":false,"permission":permissions,
+        "lsp":false,"formatter":false,"permission":permissions,"experimental":{"continue_loop_on_deny":true},
         "default_agent":AGENT, "agent":{(AGENT):{"mode":"primary","description":"Peer Spec's controlled authoring session","permission":permissions}}});
     let empty = config.join("empty.json");
     std::fs::write(&empty, b"{}")?;

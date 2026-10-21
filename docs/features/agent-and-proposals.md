@@ -133,14 +133,16 @@ uses the installed CLI for metadata, one small paid Haiku edit of disposable sam
 and two small command-approval requests (`pwd` in a disposable sample folder, Allow and Deny).
 Run these deliberately because they use the connected Anthropic credentials. The metadata test
 sends no model prompt. The command test requires a real approval before either decision and
-checks canonical sample bytes remain unchanged. OpenCode 1.19.3 returns no answer after Deny;
-the test records the existing empty-reply failure rather than treating it as a successful answer.
+checks canonical sample bytes remain unchanged; both decisions end with the agent's own answer.
 
 ACP omits paths from some permission requests, so the adapter joins them to the corresponding
 tool update by toolCallId and checks all reported paths. A directory prerequisite can reuse a
 shell tool's ID with kind `other`; its own directory targets are checked separately without
 granting command approval. Other changed tool kinds or command inputs are refused. User Deny
-selects the provider's reject-once option when offered; Stop cancels an open request. Adversarial
+selects the provider's reject-once option when offered; Stop cancels an open request. A refused
+request (Deny, or one Peer Spec refuses itself) lets the agent continue without it and answer:
+the launch sets OpenCode's `continue_loop_on_deny`, without which OpenCode ends the turn with no
+answer. Adversarial
 live-provider file containment has not been tested. The Windows/Linux CDP E2E harness does not
 run on the macOS WebKit build; native app verification must use its real window. Verified the
 OpenCode-only Home → Send → command approval → Allow → completed reply flow in the rebuilt
