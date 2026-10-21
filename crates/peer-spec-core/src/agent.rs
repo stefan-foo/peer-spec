@@ -100,6 +100,7 @@ pub use shutdown::{
     ShutdownDraft, ShutdownOperation, ShutdownPreparation, ShutdownQueue, ShutdownRun,
     ShutdownSourceOperation,
 };
+pub use sign_in::ApiKey;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
@@ -109,7 +110,6 @@ use std::time::{Duration, Instant};
 pub use submission::{
     SubmitAction, SubmitReceipt, SubmitRequest, SuggestedReplyReceipt, TurnStartReason,
 };
-pub use sign_in::ApiKey;
 pub use types::*;
 pub use usage::{
     ContextObservation, ContextScope, ContextState, ContextUsage, TokenCounts, UsageGap,
@@ -669,6 +669,9 @@ impl Workbench {
                 freshness,
                 cancellation,
             ),
+            ProviderKind::OpenCode => {
+                providers::opencode::discover(&settings.opencode, directory, cancellation)
+            }
             #[cfg(test)]
             ProviderKind::Fake => Ok((
                 ProviderStatus::new(
@@ -782,18 +785,30 @@ impl Workbench {
                     &discovery.models,
                 )?;
             }
-            ProviderKind::ClaudeCode => {
-                if !settings.claude.enabled {
-                    return Err(providers::claude::executable::refusal(
-                        &InstallState::Disabled,
-                    ));
+            ProviderKind::ClaudeCode | ProviderKind::OpenCode => {
+                let provider = defaults.model.provider;
+                if !settings.program(provider)?.enabled {
+                    if provider == ProviderKind::ClaudeCode {
+                        return Err(providers::claude::executable::refusal(
+                            &InstallState::Disabled,
+                        ));
+                    }
+                    return Err(unavailable(&format!(
+                        "{} is turned off. Turn it on in Settings.",
+                        provider.display_name()
+                    )));
                 }
-                let models = match self.core.claude_models().known(&settings.claude) {
+                let known = if provider == ProviderKind::ClaudeCode {
+                    self.core.claude_models().known(&settings.claude)
+                } else {
+                    None
+                };
+                let models = match known {
                     Some(known) => known.models(),
                     None => {
                         let _temporary_files = self.temporary_files_lease()?;
                         self.discover_provider(
-                            ProviderKind::ClaudeCode,
+                            provider,
                             &settings,
                             &self.agent_setup_directory()?,
                             Freshness::Cached,

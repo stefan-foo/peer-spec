@@ -33,7 +33,8 @@ function signInValue(status: ProviderStatus): { text: string; warning: boolean }
  * The Sign-in block of a provider's details (SPEC-021 D3). The state is the program's own report
  * ("Signed in · API key", "Signed in · ChatGPT plan (Plus)"), "Unknown" with its reason behind an
  * info icon when it was not read. While signed out, a provider that offers an API key gets Use API
- * key…, which opens the key sheet; a provider Peer Spec can sign in offers Sign in, Cancel while
+ * key…, which opens the key sheet, unless it duplicates the terminal sign-in command; a provider
+ * Peer Spec can sign in offers Sign in, Cancel while
  * the program's browser flow waits, and Sign out; any other provider shows the command to run in a
  * terminal with Copy, and no in-app login.
  */
@@ -43,7 +44,9 @@ export function ProviderSignIn({ status, signIn: control }: ProviderSignInProps)
   const { sign_in: signIn, sign_in_support: support } = status;
   const signedIn = typeof signIn === "object" && "SignedIn" in signIn;
   const installed = status.state !== "NotInstalled";
-  const offersKey = support.api_key !== "NotOffered" && installed && !signedIn;
+  const keyUsesSignInCommand =
+    typeof support.api_key === "object" && support.api_key.Command.command === support.command;
+  const offersKey = support.api_key !== "NotOffered" && !keyUsesSignInCommand && installed && !signedIn;
   const name = status.display_name;
   const useKey = offersKey && !control.inProgress && (
     <Button
@@ -63,7 +66,14 @@ export function ProviderSignIn({ status, signIn: control }: ProviderSignInProps)
           <>
             <span data-tone={value.warning ? "warning" : undefined}>{value.text}</span>
             {typeof signIn === "object" && "Unknown" in signIn && (
-              <InfoButton title="Why the sign-in is unknown" details={signIn.Unknown.reason} />
+              <InfoButton
+                title={
+                  status.provider === "opencode"
+                    ? "About OpenCode authentication"
+                    : "Why the sign-in is unknown"
+                }
+                details={signIn.Unknown.reason}
+              />
             )}
           </>
         }
@@ -97,7 +107,11 @@ export function ProviderSignIn({ status, signIn: control }: ProviderSignInProps)
         <ProviderCommand
           command={support.command}
           infoTitle={`How to sign in to ${name}`}
-          info={`Run this command in a terminal, then come back: ${name} reports the sign-in, and the state here refreshes when this window regains focus or when you choose Check again. ${name} keeps the sign-in; Peer Spec never sees your credentials.`}
+          info={
+            status.provider === "opencode"
+              ? "Run this command in a terminal to add or change a model backend connection. OpenCode keeps your credentials and uses existing connections automatically. Choose Check again afterward to refresh the available models."
+              : `Run this command in a terminal, then come back: ${name} reports the sign-in, and the state here refreshes when this window regains focus or when you choose Check again. ${name} keeps the sign-in; Peer Spec never sees your credentials.`
+          }
         />
       )}
       {keySheet && (

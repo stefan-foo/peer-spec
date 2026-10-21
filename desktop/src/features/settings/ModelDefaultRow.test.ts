@@ -32,6 +32,30 @@ function row(saved: ModelPair | null, write: (pair: ModelPair | null) => Promise
 }
 
 describe("a model default row", () => {
+  it("shows no reasoning picker or Default for an OpenCode model without variants", () => {
+    const original = models[0];
+    if (original === undefined) throw new Error("Expected model fixture");
+    const model: AgentModel = {
+      ...original,
+      provider: "opencode",
+      reasoning_efforts: ["default"],
+      default_reasoning_effort: "default",
+    };
+    const view = mount(
+      h(ModelDefaultRow, {
+        label: "Discussions",
+        saved: { model: { provider: "opencode", model_id: model.id }, reasoning_effort: "default" },
+        models: [model],
+        discovering: false,
+        write: vi.fn(),
+      }),
+    );
+    expect(view.container.textContent).toContain("—");
+    expect(view.container.textContent).not.toContain("Default");
+    expect(view.container.querySelector('select[aria-label="Discussions reasoning"]')).toBeNull();
+    view.unmount();
+  });
+
   it("saves the new model with its own default effort at once", async () => {
     const write = vi.fn<(pair: ModelPair | null) => Promise<void>>().mockResolvedValue(undefined);
     const view = mount(row(savedPair, write));

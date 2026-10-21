@@ -16,6 +16,7 @@ const state = vi.hoisted(() => ({
     // The core's answer for the shown choices; only its selection is read here.
     state: null as null | {
       selection: { model: { provider: string; model_id: string }; reasoning_effort: string };
+      unsandboxed_commands?: boolean;
     },
     refinement: { kind: "idle" },
   },
@@ -54,6 +55,70 @@ function render(agentControls = true) {
 }
 
 describe("composer model control", () => {
+  it("keeps full OpenCode names in the menu and shortens only the selected chip", () => {
+    const model: AgentModel = {
+      ...astra,
+      provider: "opencode",
+      id: "anthropic/claude-opus-5-5-fast",
+      display_name: "Anthropic/Claude Opus 5.5 Fast",
+    };
+    state.snapshot.model = { model: { provider: "opencode", model_id: model.id }, reasoning_effort: "high" };
+    state.models.pickable.models = [astra, model];
+    const container = render();
+    const chip = query(container, "button.composer-chip");
+    expect(chip.textContent).toBe("Claude Opus 5.5 Fast · High");
+    expect(chip.getAttribute("aria-label")).toContain(model.display_name);
+    click(chip);
+    const option = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(
+      (option) => option.textContent === model.display_name,
+    );
+    if (option === undefined) throw new Error("The full model name is missing");
+    click(option);
+    expect(setModel).toHaveBeenCalledExactlyOnceWith({
+      model: { provider: "opencode", model_id: model.id },
+      reasoning_effort: "high",
+    });
+  });
+
+  it.each(["claude", "opencode"])("shows no persistent sandbox badge for %s", (provider) => {
+    const model = { ...astra, provider, id: "model", display_name: "Selected model" } as AgentModel;
+    state.snapshot.model = { model: { provider, model_id: model.id }, reasoning_effort: "low" };
+    state.snapshot.state = { selection: state.snapshot.model, unsandboxed_commands: true };
+    for (const levels of [["low", "high"], ["low"]]) {
+      state.models.pickable.models = [{ ...model, reasoning_efforts: levels }];
+      const container = render();
+      expect(query(container, ".composer-chip").textContent).toBe("Selected model · Low");
+      expect(container.textContent).not.toContain("Not sandboxed");
+      expect(container.querySelector(".composer-tag")).toBeNull();
+      view?.unmount();
+      view = undefined;
+    }
+  });
+
+  it("omits reasoning controls and Default for an OpenCode model without reasoning variants", () => {
+    state.snapshot.model = {
+      model: { provider: "opencode", model_id: "plain" },
+      reasoning_effort: "default",
+    };
+    state.models.pickable.models = [
+      {
+        ...astra,
+        provider: "opencode",
+        id: "plain",
+        display_name: "Plain model",
+        reasoning_efforts: ["default"],
+        default_reasoning_effort: "default",
+      },
+      borealis,
+    ];
+    const container = render();
+    const chip = query(container, "button.composer-chip");
+    expect(chip.textContent).toBe("Plain model");
+    click(chip);
+    expect(document.querySelector('[aria-label="Reasoning"]')).toBeNull();
+    expect(document.body.textContent).not.toContain("Default");
+  });
+
   it("renders one visible model at one level as plain text with no menu or tab stop (SCN-303)", () => {
     state.snapshot.model.reasoning_effort = "low";
     state.models.pickable.models = [

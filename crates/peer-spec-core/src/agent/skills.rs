@@ -61,6 +61,7 @@ struct PackageFile {
 struct Package {
     digest: String,
     files: Vec<PackageFile>,
+    instructions: String,
 }
 
 impl Workbench {
@@ -497,6 +498,46 @@ pub(super) fn capture_mentions(
     Ok(PreparedSkills { text, inputs })
 }
 
+/// Supplies explicitly selected, digest-verified capture packages to a text-only provider.
+/// It reads immutable capture evidence, never the live catalog path. Supporting files remain
+/// inside the same package directory, where the provider's ordinary file policy still applies.
+pub(super) fn captured_instructions(
+    body: &str,
+    capture: &Path,
+    cancellation: &Cancellation,
+) -> Result<Vec<Value>, WorkbenchError> {
+    let selections = skill_mentions::decode(body)?;
+    if selections.len() > 16 {
+        return Err(WorkbenchError::Limit(
+            "A message can select at most 16 skills.".into(),
+        ));
+    }
+    let mut result = Vec::new();
+    let mut seen = HashSet::new();
+    for selection in selections {
+        cancellation.check()?;
+        if !seen.insert((selection.path, selection.digest.clone())) {
+            continue;
+        }
+        let directory = platform::canonicalize(capture)?
+            .join("skills")
+            .join(&selection.digest);
+        if platform::canonicalize(&directory)? != directory {
+            return Err(WorkbenchError::Conflict(
+                "The captured skill package location changed.".into(),
+            ));
+        }
+        let package = read_package(&directory.join("SKILL.md"), cancellation)?;
+        if package.digest != selection.digest {
+            return Err(WorkbenchError::Conflict(
+                "The captured skill package changed. No agent prompt was sent.".into(),
+            ));
+        }
+        result.push(json!({"name":selection.name,"package_directory":directory,"instructions":package.instructions}));
+    }
+    Ok(result)
+}
+
 fn resolve<'a>(
     selections: &'a [SkillMention],
     skills: &[ProviderSkill],
@@ -632,8 +673,9 @@ fn read_package(path: &Path, cancellation: &Cancellation) -> Result<Package, Wor
         .iter()
         .find(|entry| entry.relative.as_str() == "SKILL.md")
         .ok_or_else(|| WorkbenchError::NotFound("The skill package has no SKILL.md.".into()))?;
-    std::str::from_utf8(&instructions.bytes)
-        .map_err(|_| WorkbenchError::InvalidEncoding("SKILL.md must contain UTF-8 text.".into()))?;
+    let instructions = std::str::from_utf8(&instructions.bytes)
+        .map_err(|_| WorkbenchError::InvalidEncoding("SKILL.md must contain UTF-8 text.".into()))?
+        .to_owned();
     let mut digest_input = Vec::new();
     for entry in &entries {
         let name = entry.relative.as_str();
@@ -652,6 +694,7 @@ fn read_package(path: &Path, cancellation: &Cancellation) -> Result<Package, Wor
     Ok(Package {
         digest: files::digest(&digest_input),
         files: entries,
+        instructions,
     })
 }
 
@@ -947,6 +990,41 @@ mod tests {
         .unwrap();
         assert!(plain.inputs.is_empty());
         assert!(!fixture.root.join("unused").exists());
+    }
+
+    #[test]
+    fn captured_skill_instructions_use_verified_evidence_and_refuse_changed_resources() {
+        let fixture = Fixture::new();
+        let skill = fixture.skill("source", "selected", "user");
+        let package = read_package(Path::new(&skill.path), &Cancellation::new()).unwrap();
+        let mention = skill_mentions::encode(&skill.name, &skill.path, &package.digest).unwrap();
+        let capture = fixture.root.join("capture");
+        fs::create_dir_all(capture.join("skills")).unwrap();
+        let captured = capture.join("skills").join(&package.digest);
+        fs::rename(fixture.root.join("source"), &captured).unwrap();
+        let selected = captured_instructions(&mention, &capture, &Cancellation::new()).unwrap();
+        assert_eq!(selected.len(), 1);
+        assert_eq!(selected[0]["name"], "selected");
+        assert!(
+            selected[0]["instructions"]
+                .as_str()
+                .unwrap()
+                .contains("Read references/rules.md.")
+        );
+        assert_eq!(selected[0]["package_directory"], json!(captured));
+        assert!(
+            !Path::new(&skill.path).exists(),
+            "live source is not required"
+        );
+        fs::write(
+            captured.join("references/rules.md"),
+            "Changed after capture",
+        )
+        .unwrap();
+        assert!(matches!(
+            captured_instructions(&mention, &capture, &Cancellation::new()),
+            Err(WorkbenchError::Conflict(_))
+        ));
     }
 
     #[test]

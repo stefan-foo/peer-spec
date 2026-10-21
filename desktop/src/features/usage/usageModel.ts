@@ -83,6 +83,8 @@ export interface ContextReading {
   label: string;
   /** The pie's tooltip. */
   tooltip: string;
+  /** Provider-reported cumulative session cost; never a remaining balance or account charge. */
+  sessionCostText: string | null;
 }
 
 /** The reading of `usage`; `null` (not read yet) reads as unavailable. */
@@ -124,6 +126,10 @@ export function contextReading(usage: ContextUsage | null, now: Date): ContextRe
     historical,
     label: sentence,
     tooltip: `${sentence} · ${tokensText}${historical ? " · an earlier model" : ""} · reported ${reportedAt}`,
+    sessionCostText:
+      observation.session_cost == null
+        ? null
+        : `${observation.session_cost.currency} ${observation.session_cost.amount}`,
   };
 }
 
@@ -141,6 +147,7 @@ function unavailableReading(heading: string, reason: string): ContextReading {
     historical: false,
     label: `${heading} usage unavailable`,
     tooltip: `${heading} usage unavailable · ${reason}`,
+    sessionCostText: null,
   };
 }
 
@@ -311,9 +318,11 @@ export function limitsModel(provider: ProviderKind, limits: ProviderLimits | nul
     refreshUnavailable:
       limits === null || limits.refresh === "Available"
         ? null
-        : limits.refresh.Unavailable.reason === "NotOfferedByProvider"
-          ? `${providerNames[provider]} reports limits during your runs`
-          : "Not available yet",
+        : limits.state === "Unsupported"
+          ? "This provider reports no account limits"
+          : limits.refresh.Unavailable.reason === "NotOfferedByProvider"
+            ? `${providerNames[provider]} reports limits during your runs`
+            : "Not available yet",
   };
   if (limits === null) return { ...base, absence: unavailableText };
   const failure = limits.last_failure === null ? null : failureText(limits.last_failure, now);

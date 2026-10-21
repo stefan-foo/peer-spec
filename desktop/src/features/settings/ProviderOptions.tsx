@@ -5,6 +5,7 @@ import { AutoReviewRow, autoReviewLabel } from "./AutoReviewRow";
 import { ClaudeCommandsRow } from "./ClaudeCommandsRow";
 import { IntegrationSwitchRow } from "./IntegrationSwitchRow";
 import { WebAccessRow, webAccessLabel } from "./WebAccessRow";
+import { DetailRow } from "./DetailRow";
 
 /** Every switch applies to new agent contexts; a running context keeps what it started with. */
 const appliesToNewContexts =
@@ -56,6 +57,16 @@ function ClaudeCodeOptions(): ReactElement {
   );
 }
 
+/** OpenCode has no approval reviewer or command sandbox; each command asks the person. */
+function OpenCodeOptions(): ReactElement {
+  return (
+    <>
+      <DetailRow label="Commands" value={<span>Ask before each command · not sandboxed</span>} />
+      <WebAccessRow provider="opencode" />
+    </>
+  );
+}
+
 /** What one provider's details offer besides what every provider shares. */
 interface ProviderOptionsDefinition {
   content: () => ReactElement;
@@ -72,6 +83,10 @@ const options: Readonly<Record<ProviderKind, ProviderOptionsDefinition>> = {
   claude: {
     content: ClaudeCodeOptions,
     searchTerms: ["Allow Claude Code to run commands", "Commands", webAccessLabel, autoReviewLabel],
+  },
+  opencode: {
+    content: OpenCodeOptions,
+    searchTerms: ["Commands", "Approval", "Not sandboxed", webAccessLabel],
   },
 };
 

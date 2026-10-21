@@ -109,7 +109,9 @@ export function ModelDefaultRow({
         )}
       </div>
       <div role="cell" className="settings-table-cell">
-        {singleEffort ? (
+        {view.effortOptions.length === 0 ? (
+          <span className="agent-model-name">—</span>
+        ) : singleEffort ? (
           <span className="agent-model-name">{view.effortOptions[0]?.label}</span>
         ) : (
           <PopUpButton<string>

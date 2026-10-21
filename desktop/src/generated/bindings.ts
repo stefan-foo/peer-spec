@@ -1085,6 +1085,11 @@ export type ContextObservation = {
 	last: TokenCounts,
 	/**  The context's cumulative counts when the provider reports them (Codex thread totals). */
 	cumulative: TokenCounts | null,
+	/**
+	 *  Cost of the complete provider session, as reported by the provider, never an account
+	 *  balance or a per-turn charge. Absent on older observations and unsupported providers.
+	 */
+	session_cost?: SessionCost | null,
 };
 
 /**  Whose context a discussion's reading describes. */
@@ -3178,7 +3183,12 @@ export type ProviderKind = "codex" |
  *  Anthropic's Claude Code CLI, installed and signed in by the user (SPEC-010). Off until the
  *  user turns it on in Settings (E12).
  */
-"claude";
+"claude" | 
+/**
+ *  The user's authenticated OpenCode CLI, driven over ACP. Commands require approval and
+ *  run without an OS sandbox. Off until enabled in Settings.
+ */
+"opencode";
 
 /**  One provider's account limits as the interface shows them (SPEC-012 D3). */
 export type ProviderLimits = {
@@ -3781,6 +3791,15 @@ export type SendUnavailableReason =
 ({ ModeChangePending: {
 	selected_mode: EditingMode,
 } }) & { EffortUnsupported?: never; ModelNotAdvertised?: never; ProviderUnavailable?: never };
+
+/**
+ *  A provider-reported cumulative session cost. A decimal string preserves the provider's
+ *  numeric value without introducing binary-float equality into persisted context readings.
+ */
+export type SessionCost = {
+	amount: string,
+	currency: string,
+};
 
 /**
  *  One of the [`SessionSwitches`], named as its field, so Settings saves a switch without

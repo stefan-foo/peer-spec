@@ -6,7 +6,20 @@
   --error-accent: #9e403d;
   --warning-accent: #875e29;
   --content-canvas: light-dark(#ffffff, #1e1e1e);
+  /* Long-form text is quieter than chrome. Opaque colours stay readable on code, table and bubble fills;
+     light-dark follows the host's chosen appearance even when it differs from the system. */
+  --content-text: light-dark(CanvasText, #c8cbd1);
+  --content-heading: light-dark(CanvasText, #dedfe3);
+  --content-quote: light-dark(color-mix(in srgb, CanvasText 72%, transparent), #a9adb5);
   background: var(--content-canvas);
+}
+
+@media (prefers-contrast: more), (forced-colors: active) {
+  :root {
+    --content-text: CanvasText;
+    --content-heading: CanvasText;
+    --content-quote: CanvasText;
+  }
 }
 
 @media (prefers-color-scheme: dark) {
@@ -16,7 +29,7 @@
 body {
   box-sizing: border-box;
   margin: 0;
-  color: CanvasText;
+  color: var(--content-text);
   background: var(--content-canvas);
 }
 
@@ -281,6 +294,7 @@ html:has(.native-message-body), body:has(.native-message-body) { overflow-y: cli
 .discussion-message-body > :last-child { margin-bottom: 0; }
 
 h1, h2, h3, h4, h5, h6 {
+  color: var(--content-heading);
   line-height: 1.22;
   scroll-margin-top: 24px;
 }
@@ -305,7 +319,7 @@ a {
 blockquote {
   margin-inline: 0;
   padding: 0.25em 1em;
-  color: color-mix(in srgb, CanvasText 72%, transparent);
+  color: var(--content-quote);
   border-inline-start: 3px solid color-mix(in srgb, CanvasText 28%, transparent);
 }
 
@@ -394,24 +408,22 @@ pre:hover > .code-copy-control, pre:focus-within > .code-copy-control, .code-cop
 /* The snippet is only as wide as its code, so its first line keeps clear of Copy. */
 .discussion-transcript .discussion-message-body pre[data-peer-spec-copyable] > code { padding-right: 30px; }
 
-/* The packaged syntax theme is dark; light appearance supplies the corresponding readable palette. */
+/* Keep syntax colours tied to the host's appearance, including an explicit override of the system theme. */
 pre code.hljs { background: transparent; }
-@media (prefers-color-scheme: light) {
-  .hljs, .hljs-subst, .hljs-emphasis, .hljs-strong { color: #24292f; background: transparent; }
-  .hljs-doctag, .hljs-keyword, .hljs-meta .hljs-keyword, .hljs-template-tag,
-  .hljs-template-variable, .hljs-type, .hljs-variable.language_ { color: #a62632; }
-  .hljs-title, .hljs-title.class_, .hljs-title.class_.inherited__, .hljs-title.function_ { color: #6f42a1; }
-  .hljs-attr, .hljs-attribute, .hljs-literal, .hljs-meta, .hljs-number, .hljs-operator,
-  .hljs-variable, .hljs-selector-attr, .hljs-selector-class, .hljs-selector-id { color: #005cc5; }
-  .hljs-regexp, .hljs-string, .hljs-meta .hljs-string { color: #032f62; }
-  .hljs-built_in, .hljs-symbol { color: #9a4700; }
-  .hljs-comment, .hljs-code, .hljs-formula { color: #57606a; }
-  .hljs-name, .hljs-quote, .hljs-selector-tag, .hljs-selector-pseudo { color: #116329; }
-  .hljs-section { color: #0550ae; }
-  .hljs-bullet { color: #735c0f; }
-  .hljs-addition { color: #116329; background: #dafbe1; }
-  .hljs-deletion { color: #82071e; background: #ffebe9; }
-}
+.hljs, .hljs-subst, .hljs-emphasis, .hljs-strong { color: light-dark(#24292f, var(--content-text)); background: transparent; }
+.hljs-doctag, .hljs-keyword, .hljs-meta .hljs-keyword, .hljs-template-tag,
+.hljs-template-variable, .hljs-type, .hljs-variable.language_ { color: light-dark(#a62632, #ff7b72); }
+.hljs-title, .hljs-title.class_, .hljs-title.class_.inherited__, .hljs-title.function_ { color: light-dark(#6f42a1, #d2a8ff); }
+.hljs-attr, .hljs-attribute, .hljs-literal, .hljs-meta, .hljs-number, .hljs-operator,
+.hljs-variable, .hljs-selector-attr, .hljs-selector-class, .hljs-selector-id { color: light-dark(#005cc5, #79c0ff); }
+.hljs-regexp, .hljs-string, .hljs-meta .hljs-string { color: light-dark(#032f62, #a5d6ff); }
+.hljs-built_in, .hljs-symbol { color: light-dark(#9a4700, #ffa657); }
+.hljs-comment, .hljs-code, .hljs-formula { color: light-dark(#57606a, #8b949e); }
+.hljs-name, .hljs-quote, .hljs-selector-tag, .hljs-selector-pseudo { color: light-dark(#116329, #7ee787); }
+.hljs-section { color: light-dark(#0550ae, #79c0ff); }
+.hljs-bullet { color: light-dark(#735c0f, #f2cc60); }
+.hljs-addition { color: light-dark(#116329, #aff5b4); background: light-dark(#dafbe1, #033a16); }
+.hljs-deletion { color: light-dark(#82071e, #ffdcd7); background: light-dark(#ffebe9, #67060c); }
 
 :not(pre) > code {
   padding: 0.12em 0.32em;
@@ -755,13 +767,6 @@ html.discussion-pins .discussion-source-focused { outline: none; background: non
   background: LinkText;
   border-color: LinkText;
   box-shadow: 0 0 0 2px color-mix(in srgb, LinkText 25%, transparent);
-}
-
-@media (prefers-color-scheme: dark) {
-  .hljs {
-    color: #e8e8e8;
-    background: transparent;
-  }
 }
 
 /*

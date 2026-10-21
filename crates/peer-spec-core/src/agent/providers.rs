@@ -1,10 +1,11 @@
 //! The provider seam (REQ-062.3, D22, design §5.6).
 //!
-//! Providers are a closed [`ProviderKind`] enum, not a trait: Codex, Claude Code (SPEC-010), plus
-//! a test-only fake that proves the rest of `agent` is provider-neutral (SCN-235, SCN-252). Every
+//! Providers are a closed [`ProviderKind`] enum, not a trait: Codex, Claude Code (SPEC-010),
+//! OpenCode, and a test-only fake that proves the rest of `agent` is provider-neutral. Every
 //! place that needs provider-specific behavior matches on the kind; everything Codex speaks (its
 //! JSON-RPC protocol, discovery and policy translation) lives in [`codex`], everything Claude Code
-//! speaks (its headless stream-json CLI) in [`claude`]. Both run as child processes owned by the
+//! speaks (its headless stream-json CLI) in [`claude`], and OpenCode's ACP in [`opencode`]. All
+//! run as child processes owned by the
 //! shared NDJSON [`process`] owner. Runs, answers, questions, steering, proposals, editing jobs
 //! and worker-context maintenance use the neutral types of `agent`, so a provider adds a variant
 //! and its module, not new interfaces.
@@ -16,6 +17,7 @@ pub(super) mod claude;
 pub(super) mod codex;
 #[cfg(test)]
 pub(super) mod fake;
+pub(super) mod opencode;
 pub(super) mod process;
 pub(super) mod program_identity;
 
@@ -37,6 +39,10 @@ pub enum ProviderKind {
     /// user turns it on in Settings (E12).
     #[serde(rename = "claude")]
     ClaudeCode,
+    /// The user's authenticated OpenCode CLI, driven over ACP. Commands require approval and
+    /// run without an OS sandbox. Off until enabled in Settings.
+    #[serde(rename = "opencode")]
+    OpenCode,
     /// A scripted in-process provider for core tests (SCN-235, SCN-252). It cannot compact
     /// context. Never part of a release build.
     #[cfg(test)]
@@ -113,6 +119,7 @@ impl ProviderKind {
         &[
             Self::Codex,
             Self::ClaudeCode,
+            Self::OpenCode,
             #[cfg(test)]
             Self::Fake,
         ]
@@ -124,6 +131,7 @@ impl ProviderKind {
         match self {
             Self::Codex => "codex",
             Self::ClaudeCode => "claude",
+            Self::OpenCode => "opencode",
             #[cfg(test)]
             Self::Fake => "fake",
         }
@@ -139,6 +147,7 @@ impl ProviderKind {
         match self {
             Self::Codex => "Codex",
             Self::ClaudeCode => "Claude Code",
+            Self::OpenCode => "OpenCode",
             #[cfg(test)]
             Self::Fake => "Fake provider",
         }
@@ -150,7 +159,7 @@ impl ProviderKind {
         match self {
             Self::Codex => Capability::Available,
             // No compaction proof has passed for Claude Code (REQ-067.9, SCN-255).
-            Self::ClaudeCode => Capability::Unavailable,
+            Self::ClaudeCode | Self::OpenCode => Capability::Unavailable,
             #[cfg(test)]
             Self::Fake => Capability::Unavailable,
         }
@@ -167,7 +176,7 @@ impl ProviderKind {
             Self::ClaudeCode if capabilities.iter().any(|c| c == "msg_lifecycle_v1") => {
                 Capability::Available
             }
-            Self::ClaudeCode => Capability::Unavailable,
+            Self::ClaudeCode | Self::OpenCode => Capability::Unavailable,
             #[cfg(test)]
             Self::Fake => Capability::Unavailable,
         }
@@ -212,6 +221,18 @@ impl ProviderKind {
                 },
                 compact_now,
             },
+            Self::OpenCode => UsageCapabilities {
+                provider: self,
+                context_footprint: UsageSupport::Partial,
+                context_window: UsageSupport::Partial,
+                account_limits: UsageSupport::NotReported,
+                refresh_limits: Unavailable {
+                    reason: NotOfferedByProvider,
+                },
+                compact_now: Unavailable {
+                    reason: NotOfferedByProvider,
+                },
+            },
             #[cfg(test)]
             Self::Fake => UsageCapabilities {
                 provider: self,
@@ -234,7 +255,7 @@ impl ProviderKind {
     pub(super) fn account_adapter(self) -> Option<AccountAdapter> {
         match self {
             Self::Codex => Some(AccountAdapter::Codex),
-            Self::ClaudeCode => None,
+            Self::ClaudeCode | Self::OpenCode => None,
             #[cfg(test)]
             Self::Fake => None,
         }
@@ -250,6 +271,7 @@ impl ProviderKind {
             in_app: self.account_adapter().is_some(),
             command: match self {
                 Self::ClaudeCode => Some("claude auth login".into()),
+                Self::OpenCode => Some("opencode auth login".into()),
                 Self::Codex => None,
                 #[cfg(test)]
                 Self::Fake => None,
@@ -258,6 +280,9 @@ impl ProviderKind {
                 Self::Codex => ApiKeySignIn::InApp,
                 Self::ClaudeCode => ApiKeySignIn::Command {
                     command: "claude auth login --console".into(),
+                },
+                Self::OpenCode => ApiKeySignIn::Command {
+                    command: "opencode auth login".into(),
                 },
                 #[cfg(test)]
                 Self::Fake => ApiKeySignIn::NotOffered,
@@ -286,6 +311,7 @@ impl ProviderKind {
                 },
                 None => ProviderProtection::Unconfined,
             },
+            Self::OpenCode => ProviderProtection::Unconfined,
             #[cfg(test)]
             Self::Fake => ProviderProtection::Unconfined,
         }
@@ -303,7 +329,8 @@ pub(super) enum EditingMeans {
     /// workspace and the run's scratch.
     ConfinedCommands,
     /// Edit tools, and commands that no sandbox confines (Claude Code on an OS without its
-    /// command sandbox): only the instructions keep them inside the workspace and scratch.
+    /// command sandbox, and OpenCode): only the instructions keep approved commands inside the
+    /// workspace and scratch.
     UnconfinedCommands,
 }
 

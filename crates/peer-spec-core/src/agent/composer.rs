@@ -313,10 +313,13 @@ pub(super) fn compose(facts: &ComposerFacts) -> ComposerState {
         audience: facts.audience,
         turn_run_id: facts.turn_run_id.clone(),
         unsandboxed_commands: agent
-            && facts.unsandboxed_claude_commands
             && selection
                 .as_ref()
-                .is_some_and(|selection| selection.model.provider == ProviderKind::ClaudeCode),
+                .is_some_and(|selection| match selection.model.provider {
+                    ProviderKind::ClaudeCode => facts.unsandboxed_claude_commands,
+                    ProviderKind::OpenCode => true,
+                    _ => false,
+                }),
         selection,
     }
 }
@@ -364,8 +367,7 @@ fn provider_reason(
 ) -> Option<SendUnavailableReason> {
     if matches!(provider, Provider::NoneEnabled) {
         return Some(SendUnavailableReason::ProviderUnavailable {
-            detail: "No agent provider is turned on. Turn on Codex or Claude Code in Settings."
-                .into(),
+            detail: "No agent provider is turned on. Turn on a provider in Settings.".into(),
         });
     }
     let (Provider::Configured { readiness, .. }, Some(selection)) = (provider, selection) else {
@@ -718,7 +720,7 @@ impl Workbench {
         settings: &persistence::ProviderSettings,
         owner: &DiscussionOwner,
     ) -> Result<Provider, WorkbenchError> {
-        if !settings.codex.enabled && !settings.claude.enabled {
+        if !settings.codex.enabled && !settings.claude.enabled && !settings.opencode.enabled {
             return Ok(Provider::NoneEnabled);
         }
         let Some(model) = &settings.default_model else {
@@ -744,6 +746,7 @@ impl Workbench {
                             &configuration,
                             &settings.codex,
                             &settings.claude,
+                            &settings.opencode,
                             owner,
                         )?,
                     },
@@ -769,6 +772,7 @@ impl Workbench {
         configuration: &AgentConfiguration,
         codex: &CodexSettings,
         claude: &ClaudeCodeSettings,
+        opencode: &super::ProviderProgram,
         owner: &DiscussionOwner,
     ) -> Result<Readiness, WorkbenchError> {
         match provider {
@@ -804,6 +808,10 @@ impl Workbench {
             ProviderKind::ClaudeCode => Ok(Readiness::Unavailable(
                 "Claude Code is turned off. Turn it on in Settings, or choose another model."
                     .into(),
+            )),
+            ProviderKind::OpenCode if opencode.enabled => Ok(Readiness::Undiscovered),
+            ProviderKind::OpenCode => Ok(Readiness::Unavailable(
+                "OpenCode is turned off. Turn it on in Settings, or choose another model.".into(),
             )),
             #[cfg(test)]
             ProviderKind::Fake => Ok(Readiness::Discovered(super::providers::fake::models())),
