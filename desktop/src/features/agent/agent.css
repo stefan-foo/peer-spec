@@ -396,6 +396,22 @@
   align-items: center;
 }
 
+/* Allow and its menu read as one prominent control. */
+.agent-approval-allow {
+  display: inline-flex;
+}
+
+.agent-approval-allow > .ps-button:has(+ .ps-menu-button) {
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+}
+
+.agent-approval-allow .ps-menu-button > .ps-button {
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+  border-inline-start: 1px solid color-mix(in srgb, currentColor 35%, transparent);
+}
+
 .agent-question-delivery {
   font-size: var(--font-size-caption);
   color: var(--color-text-secondary);

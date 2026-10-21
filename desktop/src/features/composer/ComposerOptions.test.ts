@@ -21,6 +21,19 @@ const state = vi.hoisted(() => ({
     refinement: { kind: "idle" },
   },
   models: { discovering: false, pickable: { models: [] as AgentModel[] }, configuration: null },
+  approvals: {
+    offered: ["ask", "auto_review", "full_access"],
+    mode: "ask",
+    status: { kind: "idle" },
+    busy: false,
+    readFailure: null,
+    choose: vi.fn(),
+    retry: vi.fn(),
+  },
+}));
+vi.mock("../settings/useProviderApprovals", async (original) => ({
+  ...(await original<typeof import("../settings/useProviderApprovals")>()),
+  useProviderApprovals: () => state.approvals,
 }));
 vi.mock("./AgentModels", () => ({ useAgentModels: () => state.models }));
 vi.mock("./ComposerSessions", () => ({ useComposerSnapshot: () => state.snapshot }));
@@ -55,6 +68,39 @@ function render(agentControls = true) {
 }
 
 describe("composer model control", () => {
+  it("lists the approval modes after Reasoning, saves a choice and disables a mode the provider lacks", () => {
+    const model: AgentModel = {
+      ...astra,
+      provider: "opencode",
+      id: "anthropic/plain",
+      display_name: "Plain",
+    };
+    state.snapshot.model = { model: { provider: "opencode", model_id: model.id }, reasoning_effort: "low" };
+    state.models.pickable.models = [model];
+    state.approvals.offered = ["ask", "full_access"];
+    render();
+    click(query(document.body, "button.composer-chip"));
+    const entries = [...document.querySelectorAll<HTMLElement>('[role="menu"] > *')].map(
+      (entry) => entry.textContent,
+    );
+    const approvals = entries.indexOf("Approvals");
+    expect(entries.indexOf("Reasoning")).toBeLessThan(approvals);
+    expect(entries.slice(approvals + 1, approvals + 4)).toEqual(["Ask", "Auto review", "Full access"]);
+    expect(entries.indexOf("Refresh models")).toBe(approvals + 4);
+    const item = (label: string) =>
+      [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(
+        (entry) => entry.textContent === label,
+      );
+    expect(item("Ask")?.getAttribute("aria-checked")).toBe("true");
+    expect(
+      item("Auto review")?.hasAttribute("disabled") || item("Auto review")?.getAttribute("aria-disabled"),
+    ).toBeTruthy();
+    expect(item("Auto review")?.title).toBe("OpenCode has no automatic reviewer");
+    click(item("Full access") as HTMLElement);
+    expect(state.approvals.choose).toHaveBeenCalledExactlyOnceWith("full_access");
+    state.approvals.offered = ["ask", "auto_review", "full_access"];
+  });
+
   it("keeps full OpenCode names in the menu and shortens only the selected chip", () => {
     const model: AgentModel = {
       ...astra,
