@@ -30,11 +30,10 @@ export interface ProviderApprovalsChoice {
   offered: readonly ApprovalMode[];
   /** The chosen mode (the one being saved while a save is in flight); `null` until read. */
   mode: ApprovalMode | null;
+  /** The save's status, or a failed read of the mode. */
   status: RowStatus;
   /** Whether a save is in flight or nothing is read yet. */
   busy: boolean;
-  /** Why the mode could not be read; `null` when it was. */
-  readFailure: string | null;
   /** Saves `next` at once. */
   choose: (next: ApprovalMode) => void;
   /** Reads again after a failed read, else saves the failed choice again. */
@@ -81,9 +80,8 @@ export function useProviderApprovals(provider: ProviderKind | null): ProviderApp
   return {
     offered: shown ? read.offered : [],
     mode: shown ? choice.value : null,
-    status: choice.status,
+    status: readFailure === null ? choice.status : { kind: "failed", message: readFailure },
     busy: choice.busy,
-    readFailure,
     choose: choice.choose,
     retry:
       readFailure === null

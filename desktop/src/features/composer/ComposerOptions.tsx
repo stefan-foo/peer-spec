@@ -85,7 +85,8 @@ export function ComposerOptions({
   // Models of every provider share the picker, so a model is its provider and identifier.
   const current = selection?.model ?? explicit?.model ?? models.configuration?.model ?? null;
   const modelValue = current === null ? "" : modelKey(current);
-  const approvals = useProviderApprovals(agentControls && current !== null ? current.provider : null);
+  // Read only while the menu is open: a window can hold many composers.
+  const approvals = useProviderApprovals(open && agentControls && current !== null ? current.provider : null);
   const effort =
     selection?.reasoning_effort ?? explicit?.reasoning_effort ?? models.configuration?.reasoning_effort ?? "";
   const available = models.pickable?.models ?? null;
@@ -219,14 +220,12 @@ export function ComposerOptions({
           },
         })),
       );
-      const approvalsFailure =
-        approvals.readFailure ?? (approvals.status.kind === "failed" ? approvals.status.message : null);
-      if (approvalsFailure !== null) {
+      if (approvals.status.kind === "failed") {
         actions.push({
           id: "approvals-failure",
           kind: "control",
           label: "Approvals failure",
-          content: <InlineNotice density="compact">{approvalsFailure}</InlineNotice>,
+          content: <InlineNotice density="compact">{approvals.status.message}</InlineNotice>,
         });
       }
     }

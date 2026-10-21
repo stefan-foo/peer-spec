@@ -643,33 +643,27 @@ impl Live {
             return self.reply(id, None);
         }
         let call = permission_call(self.client.provider(), &params["toolCall"], &self.tools)?;
-        let call = &call;
-        let allow = params["options"]
-            .as_array()
-            .and_then(|options| options.iter().find(|o| o["kind"] == "allow_once"))
-            .and_then(|o| o["optionId"].as_str())
-            .filter(|option| !option.is_empty() && option.len() <= 256);
-        let Some(allow) = allow else {
+        let Some(allow) = option_id(params, "allow_once") else {
             return self.reply(id, None);
         };
-        match call["kind"].as_str() {
-            Some("read" | "search") => {
-                self.reply(id, self.authority.allows(call, false).then_some(allow))
+        let input = &call["rawInput"];
+        let permitted = match call["kind"].as_str() {
+            Some("execute") => {
+                let deny = option_id(params, "reject_once");
+                return self.command_approval(state, run, id, &call, allow, deny);
             }
-            Some("edit") => self.reply(id, self.authority.allows(call, true).then_some(allow)),
-            Some("fetch") => self.reply(id, self.web.then_some(allow)),
+            Some("read" | "search") => self.authority.allows(&call, false),
             Some("other")
-                if call["rawInput"].get("parentDir").is_some()
-                    || call["rawInput"].get("directories").is_some() =>
+                if input.get("parentDir").is_some() || input.get("directories").is_some() =>
             {
-                self.reply(id, self.authority.allows(call, false).then_some(allow))
+                self.authority.allows(&call, false)
             }
-            Some("other") if call["rawInput"].get("query").is_some() => {
-                self.reply(id, self.web.then_some(allow))
-            }
-            Some("execute") => self.command_approval(state, run, id, call, allow, params),
-            _ => self.reply(id, None),
-        }
+            Some("edit") => self.authority.allows(&call, true),
+            Some("fetch") => self.web,
+            Some("other") if input.get("query").is_some() => self.web,
+            _ => false,
+        };
+        self.reply(id, permitted.then_some(allow))
     }
 
     /// A shell command is allowed at once under full access (read when the request arrives);
@@ -682,7 +676,7 @@ impl Live {
         id: &Value,
         call: &Value,
         allow: &str,
-        params: &Value,
+        deny: Option<&str>,
     ) -> Result<(), WorkbenchError> {
         let command = call["rawInput"]["command"]
             .as_str()
@@ -715,16 +709,7 @@ impl Live {
             rpc_id: id.clone(),
             request_id,
             allow_option: allow.into(),
-            deny_option: params["options"]
-                .as_array()
-                .and_then(|options| {
-                    options
-                        .iter()
-                        .find(|option| option["kind"] == "reject_once")
-                })
-                .and_then(|option| option["optionId"].as_str())
-                .filter(|id| !id.is_empty() && id.len() <= 256)
-                .map(str::to_owned),
+            deny_option: deny.map(str::to_owned),
         });
         Ok(())
     }
@@ -808,6 +793,17 @@ impl Live {
         }
         self.client.process.terminate();
     }
+}
+
+/// The id of the permission request's first option of `kind` (`allow_once`, `reject_once`); an
+/// empty or oversized id is no option.
+fn option_id<'a>(params: &'a Value, kind: &str) -> Option<&'a str> {
+    params["options"]
+        .as_array()?
+        .iter()
+        .find(|option| option["kind"] == kind)?["optionId"]
+        .as_str()
+        .filter(|id| !id.is_empty() && id.len() <= 256)
 }
 
 /// Records a steering outcome and publishes the run, its discussion and its follow-ups.

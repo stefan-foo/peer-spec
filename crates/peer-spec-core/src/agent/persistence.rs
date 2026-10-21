@@ -615,19 +615,12 @@ impl<'a> SectionValues<'a> {
         value.parse().map_err(|_| self.invalid(key))
     }
 
-    /// The optional JSON string `key`; `None` when absent.
-    fn optional_string(&mut self, key: &str) -> Result<Option<String>, WorkbenchError> {
-        self.values
-            .remove(key)
-            .map(|value| serde_json::from_str(value).map_err(|_| self.invalid(key)))
-            .transpose()
-    }
-
-    /// The optional approval mode `key` (a JSON string such as `"ask"`); `None` when absent.
-    fn optional_approval_mode(
+    /// The optional JSON value `key` (a string, or an enum such as the approval mode `"ask"`);
+    /// `None` when absent.
+    fn optional<T: serde::de::DeserializeOwned>(
         &mut self,
         key: &str,
-    ) -> Result<Option<ApprovalMode>, WorkbenchError> {
+    ) -> Result<Option<T>, WorkbenchError> {
         self.values
             .remove(key)
             .map(|value| serde_json::from_str(value).map_err(|_| self.invalid(key)))
@@ -638,7 +631,7 @@ impl<'a> SectionValues<'a> {
     /// section's `auto_review` boolean (`true` as auto review, `false` as ask). A section with
     /// neither is refused; one with both is refused by [`Self::finish`] (`auto_review` unread).
     fn approvals_or_auto_review(&mut self) -> Result<ApprovalMode, WorkbenchError> {
-        if let Some(mode) = self.optional_approval_mode("approvals")? {
+        if let Some(mode) = self.optional("approvals")? {
             return Ok(mode);
         }
         if !self.values.contains_key("auto_review") {
@@ -709,9 +702,9 @@ fn parse_settings(source: &str) -> Result<ProviderSettings, WorkbenchError> {
     }
 
     let mut provider = SectionValues::take(&mut sections, PROVIDER_SECTION)?;
-    let model_provider = provider.optional_string("model_provider")?;
-    let model = provider.optional_string("model")?;
-    let reasoning_effort = provider.optional_string("reasoning_effort")?;
+    let model_provider = provider.optional::<String>("model_provider")?;
+    let model = provider.optional::<String>("model")?;
+    let reasoning_effort = provider.optional::<String>("reasoning_effort")?;
     let default_model = match (model_provider, model, reasoning_effort) {
         (None, None, None) => None,
         (Some(id), Some(model_id), Some(reasoning_effort)) => {
@@ -741,7 +734,7 @@ fn parse_settings(source: &str) -> Result<ProviderSettings, WorkbenchError> {
     let mut codex = SectionValues::take(&mut sections, CODEX_SECTION)?;
     let codex_settings = CodexSettings {
         enabled: codex.boolean("enabled")?,
-        executable_path: codex.optional_string("executable_path")?,
+        executable_path: codex.optional("executable_path")?,
         mcp_servers_enabled: codex.boolean("mcp_servers_enabled")?,
         plugins_enabled: codex.boolean("plugins_enabled")?,
         skills_enabled: codex.boolean("skills_enabled")?,
@@ -753,7 +746,7 @@ fn parse_settings(source: &str) -> Result<ProviderSettings, WorkbenchError> {
     let mut claude = SectionValues::take(&mut sections, CLAUDE_SECTION)?;
     let claude_settings = ClaudeCodeSettings {
         enabled: claude.boolean("enabled")?,
-        executable_path: claude.optional_string("executable_path")?,
+        executable_path: claude.optional("executable_path")?,
     };
     let claude_commands = claude.boolean("commands")?;
     let claude_web = claude.boolean("web")?;
@@ -764,13 +757,11 @@ fn parse_settings(source: &str) -> Result<ProviderSettings, WorkbenchError> {
         let mut section = SectionValues::take(&mut sections, OPENCODE_SECTION)?;
         let program = ProviderProgram {
             enabled: section.boolean("enabled")?,
-            executable_path: section.optional_string("executable_path")?,
+            executable_path: section.optional("executable_path")?,
         };
         let web = section.boolean("web")?;
         // Written before OpenCode offered a choice: the person was asked.
-        let approvals = section
-            .optional_approval_mode("approvals")?
-            .unwrap_or(ApprovalMode::Ask);
+        let approvals = section.optional("approvals")?.unwrap_or(ApprovalMode::Ask);
         if !ProviderKind::OpenCode.approval_modes().contains(&approvals) {
             return Err(section.invalid("approvals"));
         }

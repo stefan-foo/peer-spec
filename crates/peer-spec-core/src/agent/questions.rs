@@ -386,7 +386,7 @@ impl Workbench {
     }
 
     /// Equal retries acknowledge the admitted payload; they never enqueue it again or restart a provider.
-    /// An Allow all answer to an approval request saves the run's provider as full access before
+    /// An Allow all answer a live turn takes also saves the run's provider as full access, once
     /// the answer is admitted (`approvals::ALLOW_ALL`).
     pub fn answer_agent_questions(
         &self,
@@ -435,16 +435,6 @@ impl Workbench {
         } else {
             None
         };
-        if approvals::switches_to_full_access(&draft.request, &answers) {
-            // Saved once the answer can be admitted and before it is, so a refused save admits
-            // nothing and a refused answer switches nothing.
-            persistence::save_approval_mode(
-                &state.store,
-                run.requested_model.provider,
-                ApprovalMode::FullAccess,
-            )?;
-            state.publish_settings_changed(crate::SettingsArea::Agent)?;
-        }
         let admission_id = uuid::Uuid::new_v4().to_string();
         let transaction = state.store.connection.unchecked_transaction()?;
         let message_id = if draft.request.is_async_message {
@@ -468,9 +458,20 @@ impl Workbench {
             worker.commands.try_send(runner::Command::Answers { request_id: request_id.into(), admission_id })
                 .map_err(|_| WorkbenchError::Conflict("This response could not be queued. Your input is retained; recheck the live request.".into()))?;
         }
+        let live = worker.is_some();
         transaction.commit()?;
         drop(active);
         persistence::publish_run(&state, run_id)?;
+        if live && approvals::switches_to_full_access(&draft.request, &answers) {
+            // Only an answer a live turn takes switches the provider. A failed save leaves the
+            // mode unchanged; the admitted answer still allows this one request.
+            persistence::save_approval_mode(
+                &state.store,
+                run.requested_model.provider,
+                ApprovalMode::FullAccess,
+            )?;
+            state.publish_settings_changed(crate::SettingsArea::Agent)?;
+        }
         Ok(())
     }
 }

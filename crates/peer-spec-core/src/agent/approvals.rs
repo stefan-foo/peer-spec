@@ -12,8 +12,8 @@
 //! A provider adapter translates its request into an [`AgentApprovalRequest`]; [`question_request`]
 //! turns that into the shared question request (one question, [`QUESTION_ID`], with the options
 //! [`ALLOW`], [`ALLOW_ALL`] and [`DENY`]), so drafts, admission, delivery and the inbox work as for
-//! any question. Admitting [`ALLOW_ALL`] switches the provider to full access first
-//! ([`switches_to_full_access`]); the request itself is then allowed like [`ALLOW`].
+//! any question. An [`ALLOW_ALL`] answer a live turn takes also switches the provider to full
+//! access ([`switches_to_full_access`]); the request itself is allowed like [`ALLOW`].
 //! The admitted answer comes back through [`decision`]; the adapter answers its provider in the
 //! request's own response shape. An adapter asks [`automatic_decision`] before holding a request
 //! and answers an automatic decision in the same shape. A stopped turn answers its open approvals

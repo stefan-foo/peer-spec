@@ -382,13 +382,13 @@ mcp_servers_enabled = true
 plugins_enabled = true
 skills_enabled = false
 web = true
-auto_review = false
+approvals = "ask"
 
 [provider.claude]
 enabled = false
 commands = true
 web = true
-auto_review = false
+approvals = "ask"
 "#,
     )
     .unwrap();
@@ -665,13 +665,13 @@ mcp_servers_enabled = true
 plugins_enabled = true
 skills_enabled = true
 web = true
-auto_review = false
+approvals = "ask"
 
 [provider.claude]
 enabled = false
 commands = true
 web = true
-auto_review = false
+approvals = "ask"
 "#,
     )
     .unwrap();
