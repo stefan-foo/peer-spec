@@ -1,6 +1,8 @@
 // Steps for scenarios that talk to the scripted agent through the Discussions panel's composer
 // (SPEC-020): start a discussion, send what the field holds, read the transcript and the change cards.
 
+import { randomUUID } from "node:crypto";
+
 import { StepFailure } from "../window.mjs";
 import { invoke } from "./fake-provider.mjs";
 import { PANEL, PANEL_THREAD, pinDiscussionsPanel, recipient, sendButton, showDiscussionsPanel, showPanelList } from "./fixture-project.mjs";
@@ -43,6 +45,37 @@ export async function sendMessage(window, text) {
   await window.type(text);
   await window.waitUntil("Send to be enabled", async () => (await sendButton(window, PANEL_THREAD))?.disabled === false);
   await window.press("Enter");
+}
+
+/** Keeps `text` as a follow-up of the discussion's running turn (`mode` Ask answers only) and returns its id. */
+export async function queueFollowUp(window, conversationId, text, mode) {
+  let draft = await invoke(window, "start_reply_draft", {
+    conversation_id: conversationId,
+    draft_id: randomUUID(),
+  });
+  draft = await invoke(window, "save_draft", {
+    draft_id: draft.id,
+    expected_revision: draft.revision,
+    title: draft.title,
+    body: text,
+  });
+  const id = randomUUID();
+  const receipt = await invoke(window, "queue_follow_up", {
+    request: {
+      draft_id: draft.id,
+      draft_revision: draft.revision,
+      submission_id: id,
+      content_digest: id,
+      answer_only: mode === "Ask",
+      choice: null,
+      steer: false,
+    },
+  });
+  if (!("Queued" in receipt))
+    throw new StepFailure(
+      `"${text}" was not kept as a follow-up: ${JSON.stringify(receipt)}`,
+    );
+  return receipt.Queued.follow_up_id;
 }
 
 /** Waits until the thread's transcript holds `text`. */
