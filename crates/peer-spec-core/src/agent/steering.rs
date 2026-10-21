@@ -206,7 +206,8 @@ fn not_accepting() -> WorkbenchError {
 /// Admits one steering request for `run_id` inside the caller's open transaction: an equal retry
 /// returns its receipt, a terminal run returns [`SteeringAdmission::Ended`], and an active run that
 /// cannot take the message (a session without message delivery, stopping, waiting for answers, not
-/// yet acknowledged) is refused with the reason. The request carries the follow-up row
+/// yet acknowledged) is refused with the reason, as is a follow-up with attachments
+/// ([`crate::attachments::steer_refusal`]). The request carries the follow-up row
 /// `follow_up_id` of the run's discussion, which delivery posts as version 1 of a message with the
 /// row's id. A row being sent is refused; admitting one advances its version, so the list shows it
 /// as sending.
@@ -230,6 +231,10 @@ pub(super) fn admit(
     crate::conversations::deletion::require_live(db, &run.conversation_id)?;
     if !run.status.is_active() && run.status != AgentRunStatus::Queued {
         return Ok(SteeringAdmission::Ended);
+    }
+    if !crate::attachments::list(db, crate::attachments::Holder::FollowUp(follow_up_id))?.is_empty()
+    {
+        return Err(crate::attachments::steer_refusal());
     }
     if let Some(reason) = unavailable_reason(db, run_id)? {
         return Err(WorkbenchError::Conflict(reason));
@@ -391,6 +396,11 @@ pub(super) fn complete(
                 &run.conversation_id,
                 &receipt.message_id,
                 &body,
+            )?;
+            crate::attachments::copy(
+                &transaction,
+                crate::attachments::Holder::FollowUp(&receipt.message_id),
+                crate::attachments::Holder::Message(&receipt.message_id),
             )?;
             // The steering message went to the own agent with its follow-up's action.
             crate::conversations::mark_sent_to_own_agent(
