@@ -420,15 +420,6 @@ impl Workbench {
         let run = persistence::load(&state.store.connection, run_id)?
             .ok_or_else(|| WorkbenchError::Unavailable("Agent run is unavailable.".into()))?;
         validate_answers(&state.store.connection, &run, request_id, &answers)?;
-        if approvals::switches_to_full_access(&draft.request, &answers) {
-            // Saved before the answer is admitted, so a refused save admits nothing.
-            persistence::save_approval_mode(
-                &state.store,
-                run.requested_model.provider,
-                ApprovalMode::FullAccess,
-            )?;
-            state.publish_settings_changed(crate::SettingsArea::Agent)?;
-        }
         let active = crate::execution::recover_lock(&self.agents.active);
         let worker = if run.status.is_active() {
             Some(
@@ -444,6 +435,16 @@ impl Workbench {
         } else {
             None
         };
+        if approvals::switches_to_full_access(&draft.request, &answers) {
+            // Saved once the answer can be admitted and before it is, so a refused save admits
+            // nothing and a refused answer switches nothing.
+            persistence::save_approval_mode(
+                &state.store,
+                run.requested_model.provider,
+                ApprovalMode::FullAccess,
+            )?;
+            state.publish_settings_changed(crate::SettingsArea::Agent)?;
+        }
         let admission_id = uuid::Uuid::new_v4().to_string();
         let transaction = state.store.connection.unchecked_transaction()?;
         let message_id = if draft.request.is_async_message {
