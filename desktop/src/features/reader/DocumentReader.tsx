@@ -110,14 +110,23 @@ export function DocumentReader({
     closeFind,
     pointerMode,
     setPointerMode,
-    headingReveal,
-    takeHeadingReveal,
+    documentReveal,
+    takeDocumentReveal,
   } = controls;
   // The outcome for `path`; one for another path is stale and not shown.
   const [opened, setOpened] = useState<{ path: string; result: Opened } | null>(null);
   const [linkFailure, setLinkFailure] = useState<string | null>(null);
   const [reveal, setReveal] = useState<AnchorReveal | null>(null);
   const revealSerial = useRef(0);
+  // The line a citation named, in the revision the core verified it against, until that document's
+  // source map is built and the line is scrolled to.
+  const [citedLine, setCitedLine] = useState<{
+    path: string;
+    revision: string;
+    start: number;
+    end: number;
+  } | null>(null);
+  const [sourceReveal, setSourceReveal] = useState<{ byte: number; serial: number } | null>(null);
   const [readTarget, setReadTarget] = useState<FindTarget | null>(null);
   const [sourceTarget, setSourceTarget] = useState<FindTarget | null>(null);
   const { cache } = useWorkbenchData();
@@ -214,6 +223,14 @@ export function DocumentReader({
         (target) => {
           if ("Specification" in target) {
             const resolved = target.Specification;
+            if (resolved.specification_id === specification.id) {
+              setCitedLine({
+                path: resolved.relative_path,
+                revision: resolved.revision,
+                start: resolved.start_utf8,
+                end: resolved.end_utf8,
+              });
+            }
             if (resolved.specification_id !== specification.id || resolved.relative_path !== path) {
               onOpenDocument(resolved.specification_id, resolved.relative_path);
             }
@@ -266,19 +283,24 @@ export function DocumentReader({
   const revealed = useCallback((serial: number) => {
     setReveal((current) => (current?.serial === serial ? null : current));
   }, []);
-  // A heading another view asked for (a `#` reference chip, SPEC-018 REQ-121.3) is shown like an
-  // in-document link once this reader shows its document; the request is then taken.
+  // A heading or cited line another view asked for (a `#` reference chip, SPEC-018 REQ-121.3, or a
+  // file citation) is shown like an in-document link once this reader shows its document; the
+  // request is then taken.
   useEffect(() => {
     if (
-      headingReveal === null ||
-      headingReveal.document.specificationId !== specification.id ||
-      headingReveal.document.path !== path
+      documentReveal === null ||
+      documentReveal.document.specificationId !== specification.id ||
+      documentReveal.document.path !== path
     ) {
       return;
     }
-    takeHeadingReveal(headingReveal.serial);
-    setReveal({ path, anchor: headingReveal.anchor, serial: ++revealSerial.current });
-  }, [headingReveal, specification.id, path, takeHeadingReveal]);
+    takeDocumentReveal(documentReveal.serial);
+    if ("anchor" in documentReveal) {
+      setReveal({ path, anchor: documentReveal.anchor, serial: ++revealSerial.current });
+    } else {
+      setCitedLine({ path, ...documentReveal.line });
+    }
+  }, [documentReveal, specification.id, path, takeDocumentReveal]);
 
   const key = useMemo(() => ({ specificationId: specification.id, path }), [specification.id, path]);
   // Showing a document makes it the specification’s last one (Continue on Home, reopening it).
@@ -341,6 +363,25 @@ export function DocumentReader({
         : new SourceSpanMap(path, shownRevision, shownSpans),
     [path, shownRevision, shownSpans],
   );
+  // A cited line is shown, in Read and in Source, once the cited document's reading exists. A
+  // reading of another revision means the document changed since the core checked the line, so the
+  // line is not shown.
+  useEffect(() => {
+    if (citedLine === null || sourceMap === null || sourceMap.relativePath !== citedLine.path) return;
+    setCitedLine(null);
+    if (sourceMap.revision !== citedLine.revision) return;
+    if (mode === "source") {
+      setSourceReveal({ byte: citedLine.start, serial: ++revealSerial.current });
+      return;
+    }
+    const covered = sourceMap.covered(citedLine.start, citedLine.end);
+    if (covered !== null) {
+      setReveal({ path: citedLine.path, span: covered.first, serial: ++revealSerial.current });
+    }
+  }, [citedLine, sourceMap, mode]);
+  const sourceRevealed = useCallback((serial: number) => {
+    setSourceReveal((current) => (current?.serial === serial ? null : current));
+  }, []);
   // The passages of posted and unposted discussions in the shown revision, mapped once; markers,
   // passage ends and pins all derive from them.
   const postedPassages = useMemo(
@@ -956,6 +997,8 @@ export function DocumentReader({
             zoom={zoom}
             positions={positions}
             onFindTarget={setSourceTarget}
+            reveal={sourceReveal}
+            onRevealed={sourceRevealed}
           />
         )}
         {find.open && canFind && (

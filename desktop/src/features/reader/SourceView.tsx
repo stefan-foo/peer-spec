@@ -122,6 +122,9 @@ interface SourceViewProps {
   positions: ReadingPositions;
   /** Gives the find bar this view's find while the view is shown; `null` when it goes away. */
   onFindTarget: (target: FindTarget | null) => void;
+  /** A cited line to bring to the top: its first UTF-8 byte in `text`; `serial` tells repeats apart. */
+  reveal?: { byte: number; serial: number } | null;
+  onRevealed?: (serial: number) => void;
 }
 
 /**
@@ -132,7 +135,15 @@ interface SourceViewProps {
  * policy does not govern. The scroll position is kept in `positions` and restored when the view
  * is shown again.
  */
-export function SourceView({ text, documentKey, zoom, positions, onFindTarget }: SourceViewProps) {
+export function SourceView({
+  text,
+  documentKey,
+  zoom,
+  positions,
+  onFindTarget,
+  reveal = null,
+  onRevealed,
+}: SourceViewProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
 
@@ -218,6 +229,16 @@ export function SourceView({ text, documentKey, zoom, positions, onFindTarget }:
       viewRef.current = null;
     };
   }, [text, documentKey, positions, onFindTarget]);
+
+  // After the editor above exists for this text, so a request made with a new revision still lands.
+  useEffect(() => {
+    const view = viewRef.current;
+    if (reveal === null || view === null) return;
+    const bytes = new TextEncoder().encode(text);
+    const position = new TextDecoder().decode(bytes.subarray(0, Math.min(reveal.byte, bytes.length))).length;
+    view.dispatch({ effects: EditorView.scrollIntoView(position, { y: "start" }) });
+    onRevealed?.(reveal.serial);
+  }, [reveal, text, onRevealed]);
 
   useEffect(() => {
     hostRef.current?.style.setProperty("--source-zoom", String(zoom));

@@ -8,7 +8,7 @@ import { mount } from "../../components/mountForTest";
 import type { DocumentSnapshot, Draft, SpecificationRow } from "../../generated/bindings";
 import type { ContentDiscussions } from "./ContentSurface";
 import { DocumentReader } from "./DocumentReader";
-import type { HeadingReveal } from "./ReaderControls";
+import type { DocumentReveal } from "./ReaderControls";
 import { ReadingPositions } from "./readerState";
 
 const mocks = vi.hoisted(() => ({
@@ -31,8 +31,8 @@ const mocks = vi.hoisted(() => ({
   peek: vi.fn(),
   canComment: false,
   reattach: null,
-  headingReveal: null as HeadingReveal | null,
-  takeHeadingReveal: vi.fn(),
+  documentReveal: null as DocumentReveal | null,
+  takeDocumentReveal: vi.fn(),
 }));
 vi.mock("../../ipc/agentSettings", () => ({ effectiveDiagramRepairDefaults: mocks.defaults }));
 vi.mock("../../ipc/composer", async (importOriginal) => ({
@@ -79,8 +79,8 @@ vi.mock("./ReaderControls", () => ({
     find: { open: false },
     closeFind: vi.fn(),
     setPointerMode: mocks.mode,
-    headingReveal: mocks.headingReveal,
-    takeHeadingReveal: mocks.takeHeadingReveal,
+    documentReveal: mocks.documentReveal,
+    takeDocumentReveal: mocks.takeDocumentReveal,
   }),
 }));
 vi.mock("./useDocumentDiscussions", () => ({
@@ -165,7 +165,7 @@ describe("reader change feed", () => {
 describe("reader heading requests", () => {
   it("scrolls to a heading a # reference chip asked for once its document is shown, and takes the request", async () => {
     mocks.read.mockResolvedValue(snapshot("r1"));
-    mocks.takeHeadingReveal.mockClear();
+    mocks.takeDocumentReveal.mockClear();
     const element = (path: string) =>
       h(
         OpenDocumentsProvider,
@@ -177,7 +177,7 @@ describe("reader heading requests", () => {
         }),
       );
     // A request for another document of the specification waits for that document.
-    mocks.headingReveal = {
+    mocks.documentReveal = {
       document: { specificationId: "s1", path: "design.md" },
       anchor: "md-retries",
       serial: 4,
@@ -186,10 +186,10 @@ describe("reader heading requests", () => {
     await act(async () => {
       await Promise.resolve();
     });
-    expect(mocks.takeHeadingReveal).not.toHaveBeenCalled();
+    expect(mocks.takeDocumentReveal).not.toHaveBeenCalled();
     expect(mocks.surface).toHaveBeenLastCalledWith(expect.objectContaining({ reveal: null }));
     other.unmount();
-    mocks.headingReveal = {
+    mocks.documentReveal = {
       document: { specificationId: "s1", path: "tasks.md" },
       anchor: "md-req-012",
       serial: 5,
@@ -198,11 +198,11 @@ describe("reader heading requests", () => {
     await act(async () => {
       await Promise.resolve();
     });
-    expect(mocks.takeHeadingReveal).toHaveBeenCalledWith(5);
+    expect(mocks.takeDocumentReveal).toHaveBeenCalledWith(5);
     const shown = mocks.surface.mock.lastCall?.[0] as { reveal: { path: string; anchor: string } | null };
     expect(shown.reveal).toMatchObject({ path: "tasks.md", anchor: "md-req-012" });
     view.unmount();
-    mocks.headingReveal = null;
+    mocks.documentReveal = null;
   });
 });
 
@@ -268,6 +268,59 @@ describe("reader file citations", () => {
       "/other/private.rs#L1",
     );
     view.unmount();
+  });
+});
+
+describe("reader cited lines", () => {
+  const spans = [
+    { start_utf8: 0, end_utf8: 10, text: "first line", kind: "Text" as const },
+    { start_utf8: 12, end_utf8: 22, text: "cited line", kind: "Text" as const },
+  ];
+  const cite = (revision: string) => ({
+    Specification: {
+      specification_id: "s1",
+      relative_path: "tasks.md",
+      revision,
+      start_utf8: 12,
+      end_utf8: 22,
+    },
+  });
+
+  async function followCitation(target: ReturnType<typeof cite>) {
+    mocks.read.mockResolvedValue({ ...snapshot("r1"), source_spans: spans });
+    mocks.openReference.mockResolvedValueOnce(target);
+    const view = mount(
+      h(
+        OpenDocumentsProvider,
+        null,
+        h(DocumentReader, {
+          specification,
+          document: { relative_path: "tasks.md", title: "tasks.md", kind: "Markdown", size: 10 },
+          onOpenDocument: vi.fn(),
+        }),
+      ),
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const surface = mocks.surface.mock.calls.at(-1)?.[0] as {
+      onOpenFileCitation: (path: string, line: number) => void;
+    };
+    await act(async () => {
+      surface.onOpenFileCitation("tasks.md", 2);
+      await Promise.resolve();
+    });
+    const shown = mocks.surface.mock.lastCall?.[0] as { reveal: { path: string; span: number } | null };
+    view.unmount();
+    return shown.reveal;
+  }
+
+  it("scrolls to the source span of the line a citation named", async () => {
+    expect(await followCitation(cite("r1"))).toMatchObject({ path: "tasks.md", span: 1 });
+  });
+
+  it("does not scroll when the document changed after the core checked the line", async () => {
+    expect(await followCitation(cite("r0"))).toBeNull();
   });
 });
 

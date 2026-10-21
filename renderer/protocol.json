@@ -280,6 +280,21 @@
       "function": "peerSpecRevealInlineSlot",
       "purpose": "Scrolls a host-owned inline slot into view."
     },
+    "revealSpan": {
+      "arguments": [
+        {
+          "limit": "maximumSpanIndex",
+          "name": "spanIndex",
+          "type": "integer"
+        },
+        {
+          "name": "generationID",
+          "type": "string"
+        }
+      ],
+      "function": "peerSpecRevealSpan",
+      "purpose": "Scrolls the element of a source span (a line a link or citation names) to the top of the view; returns false when the generation is stale or the span has no element."
+    },
     "scrollOverview": {
       "arguments": [
         {
