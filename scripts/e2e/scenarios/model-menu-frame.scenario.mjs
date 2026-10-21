@@ -164,7 +164,9 @@ export async function run(app) {
   const plain = await measure(app.window);
   if (plain.headings.length > 0) throw new StepFailure(`Provider headings remain with only Codex models shown: ${JSON.stringify(plain.headings)}.`);
   const names = await app.window.evaluate(`[...document.querySelectorAll(${JSON.stringify(`${MENU} [role=menuitemradio]`)})].map((item) => item.textContent)`);
-  if (JSON.stringify(names) !== JSON.stringify(["Trio", "Mono"])) throw new StepFailure(`The plain list reads ${JSON.stringify(names)}; expected Trio and Mono.`);
+  // The radio entries are the models, then the Approvals modes of the provider.
+  const expected = ["Trio", "Mono", "Ask", "Auto review", "Full access"];
+  if (JSON.stringify(names) !== JSON.stringify(expected)) throw new StepFailure(`The plain list reads ${JSON.stringify(names)}; expected ${JSON.stringify(expected)}.`);
   await app.window.screenshot("one-provider");
   await closeMenu(app.window);
 }
