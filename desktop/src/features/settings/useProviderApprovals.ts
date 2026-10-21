@@ -1,0 +1,87 @@
+import { useEffect, useState } from "react";
+
+import { useSettingsRevision } from "../../app/useSettingsChanged";
+import type { ApprovalMode, ProviderKind } from "../../generated/bindings";
+import { providerApprovals, saveProviderApprovalMode } from "../../ipc/agentSettings";
+import { describeFailure } from "../../ipc/host";
+import { providerNames } from "./providerState";
+import { type RowStatus, useSavedChoice } from "./savedChoice";
+
+/** Every approval mode, in the order the interface lists them. */
+export const approvalModes: readonly ApprovalMode[] = ["ask", "auto_review", "full_access"];
+
+/** The label of each approval mode. */
+export const approvalModeLabels: Readonly<Record<ApprovalMode, string>> = {
+  ask: "Ask",
+  auto_review: "Auto review",
+  full_access: "Full access",
+};
+
+/** Why `provider` does not offer `mode`, for the tooltip of its disabled entry. */
+export function approvalModeUnavailable(provider: ProviderKind, mode: ApprovalMode): string {
+  return mode === "auto_review"
+    ? `${providerNames[provider]} has no automatic reviewer`
+    : `${providerNames[provider]} doesn't offer ${approvalModeLabels[mode]}`;
+}
+
+/** The approval mode of one provider as Settings and the composer menu share it. */
+export interface ProviderApprovalsChoice {
+  /** The modes the provider offers; empty until the first read. */
+  offered: readonly ApprovalMode[];
+  /** The chosen mode (the one being saved while a save is in flight); `null` until read. */
+  mode: ApprovalMode | null;
+  status: RowStatus;
+  /** Whether a save is in flight or nothing is read yet. */
+  busy: boolean;
+  /** Why the mode could not be read; `null` when it was. */
+  readFailure: string | null;
+  /** Saves `next` at once. */
+  choose: (next: ApprovalMode) => void;
+  retry: () => void;
+}
+
+/**
+ * The approval mode of `provider`, read from the core and read again whenever any window saves the
+ * Agent settings (or the core switches the mode itself when a request is answered Allow all), and
+ * saved at once by `choose`. `null` reads nothing and offers nothing (a composer without a provider).
+ */
+export function useProviderApprovals(provider: ProviderKind | null): ProviderApprovalsChoice {
+  // The provider a read belongs to, so a changed provider never shows the previous one's mode.
+  const [read, setRead] = useState<{ provider: ProviderKind; offered: readonly ApprovalMode[] } | null>(null);
+  const [readFailure, setReadFailure] = useState<string | null>(null);
+  const settingsRevision = useSettingsRevision("Agent");
+  const choice = useSavedChoice<ApprovalMode>(async (mode) => {
+    if (provider === null) throw new Error("No provider to save the approval mode for.");
+    await saveProviderApprovalMode(provider, mode);
+  });
+  const { load } = choice;
+  useEffect(() => {
+    if (provider === null) return;
+    let current = true;
+    providerApprovals(provider).then(
+      (approvals) => {
+        if (!current) return;
+        setReadFailure(null);
+        setRead({ provider, offered: approvals.offered });
+        load(approvals.mode);
+      },
+      (error: unknown) => {
+        if (current) setReadFailure(describeFailure(error));
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [provider, load, settingsRevision]);
+
+  const shown = read !== null && read.provider === provider;
+  return {
+    offered: shown ? read.offered : [],
+    mode: shown ? choice.value : null,
+    status: choice.status,
+    busy: choice.busy,
+    readFailure,
+    choose: choice.choose,
+    retry: choice.retry,
+  };
+}
