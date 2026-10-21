@@ -1,0 +1,651 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Composer attachments</title>
+<!--
+  Static mockup of three directions for attachments in the chat composer (desktop/design/attachments).
+  Values are the app's tokens (desktop/src/theme/tokens.css), the composer (features/composer/composer.css)
+  and the transcript (renderer/reader.css). Glyphs are drawn here for the mockup only; the product uses
+  Phosphor glyphs vendored in desktop/src/components/icons (Paperclip must be added there).
+-->
+<style>
+:root {
+  color-scheme: light dark;
+  --surface-paper: light-dark(#ffffff, #1b1c1f);
+  --surface-chrome: light-dark(#f5f6f8, #222327);
+  --surface-raised: light-dark(#ffffff, #2b2d32);
+  --surface-hover: light-dark(rgba(20, 30, 50, 0.05), rgba(255, 255, 255, 0.06));
+  --surface-selected: light-dark(rgba(20, 30, 50, 0.12), rgba(255, 255, 255, 0.09));
+  --line: light-dark(#e2e4e9, #33353b);
+  --text: light-dark(#1c1e22, #e7e8eb);
+  --text-2: light-dark(#565b64, #a9adb5);
+  --text-3: light-dark(#656a74, #979ca5);
+  --accent: light-dark(#0b62d6, #4a9bff);
+  --accent-on: light-dark(#ffffff, #08162b);
+  --accent-soft: light-dark(color-mix(in srgb, #0b62d6 10%, transparent), color-mix(in srgb, #4a9bff 16%, transparent));
+  --error: light-dark(#9e403d, #e0918c);
+  --segment-track: light-dark(rgba(0, 0, 0, 0.07), rgba(255, 255, 255, 0.08));
+  --scrim: light-dark(rgba(0, 0, 0, 0.25), rgba(0, 0, 0, 0.5));
+  --elevation-popover: 0 0 0 0.5px light-dark(rgba(0, 0, 0, 0.12), rgba(0, 0, 0, 0.6)), 0 8px 24px light-dark(rgba(0, 0, 0, 0.16), rgba(0, 0, 0, 0.45));
+  --elevation-panel: 0 0 0 0.5px light-dark(rgba(0, 0, 0, 0.12), rgba(0, 0, 0, 0.6)), 0 12px 32px light-dark(rgba(0, 0, 0, 0.18), rgba(0, 0, 0, 0.5));
+  /* Transcript (renderer/reader.css) */
+  --content-text: light-dark(#1c1e22, #c8cbd1);
+  --bubble-own: light-dark(color-mix(in srgb, #0b62d6 14%, #fff), color-mix(in srgb, #4a9bff 14%, #1e1e1e));
+  --bubble-other: light-dark(color-mix(in srgb, #1c1e22 7%, #fff), color-mix(in srgb, #e7e8eb 7%, #1e1e1e));
+  /* Fake screenshot colours */
+  --shot-bg: light-dark(#fbfbfc, #202227);
+  --shot-bar: light-dark(#e9ebef, #2c2f35);
+  --shot-side: light-dark(#f1f2f5, #26282d);
+  --shot-line: light-dark(#d5d8de, #3a3d44);
+  --shot-accent: light-dark(#7fb0f0, #3b6fb8);
+  --font-ui: "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --font-body: 0.8125rem;
+  --font-caption: 0.75rem;
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  font-family: var(--font-ui);
+  font-size: var(--font-body);
+  line-height: 1.3;
+  color: var(--text);
+  background: var(--surface-chrome);
+}
+button { font: inherit; color: inherit; cursor: default; }
+
+/* Page chrome of the mockup itself (not product UI). */
+.page { max-width: 1480px; margin: 0 auto; padding: 24px 16px 64px; }
+.page-header { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.page-header h1 { margin: 0; font-size: 1.25rem; font-weight: 600; }
+.page-intro { max-width: 860px; margin: 0 0 24px; color: var(--text-2); line-height: 1.45; }
+.seg { display: inline-grid; grid-auto-flow: column; padding: 2px; background: var(--segment-track); border-radius: 7px; }
+.seg button { padding: 2px 10px; font-size: var(--font-caption); line-height: 20px; background: none; border: 0; border-radius: 5px; }
+.seg button[aria-pressed="true"] { background: light-dark(#fff, rgba(255,255,255,.18)); box-shadow: 0 .5px 1.5px rgba(0,0,0,.25); }
+.direction { margin-top: 40px; padding-top: 24px; border-top: 1px solid var(--line); }
+.direction h2 { margin: 0 0 4px; font-size: 1.0625rem; font-weight: 600; }
+.direction h2 .tag { display: inline-block; margin-left: 8px; padding: 1px 8px; font-size: var(--font-caption); font-weight: 600; color: var(--accent-on); background: var(--accent); border-radius: 999px; vertical-align: 2px; }
+.direction .lede { margin: 0 0 12px; color: var(--text-2); max-width: 900px; line-height: 1.45; }
+.tradeoffs { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 8px 24px; margin: 0 0 20px; max-width: 1100px; }
+.tradeoffs h3 { margin: 0 0 4px; font-size: var(--font-caption); font-weight: 600; color: var(--text-2); }
+.tradeoffs ul { margin: 0; padding-left: 18px; line-height: 1.45; color: var(--text-2); }
+.panels { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 20px; }
+.panel-card h4 { margin: 0 0 6px; font-size: var(--font-caption); font-weight: 600; color: var(--text-2); }
+.panel-card.wide { grid-column: 1 / -1; }
+
+/* A Discussions panel stand-in: paper, a transcript and the composer at its foot. */
+.mock {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 440px;
+  overflow: hidden;
+  background: var(--surface-paper);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.mock-bar { display: flex; align-items: center; gap: 6px; height: 40px; padding: 0 12px; font-weight: 600; background: var(--surface-paper); border-bottom: 1px solid var(--line); }
+.mock-bar .muted { margin-left: auto; font-weight: 400; color: var(--text-3); font-size: var(--font-caption); }
+.transcript { display: flex; flex-direction: column; gap: 16px; padding: 12px 14px 18px; font-size: 15px; line-height: 1.55; color: var(--content-text); }
+
+/* Composer (composer.css) */
+.composer { display: flex; flex-direction: column; gap: 6px; padding: 6px 10px 8px; border-top: 1px solid var(--line); }
+.composer-box {
+  position: relative;
+  display: flex; flex-direction: column; gap: 4px;
+  padding-bottom: 6px;
+  background: var(--surface-paper);
+  border: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+  border-radius: 10px;
+}
+.composer-box.focused { outline: 2px solid var(--accent); }
+.composer-input { min-height: 54px; padding: 8px; font-size: var(--font-body); line-height: 1.3; white-space: pre-wrap; }
+.composer-input .placeholder { color: var(--text-3); }
+.controls { display: flex; align-items: center; gap: 4px 6px; padding-inline: 6px; }
+.controls-end { position: relative; display: inline-flex; gap: 6px; align-items: center; margin-left: auto; }
+.chip { display: inline-flex; gap: 4px; align-items: center; height: 22px; padding: 0 6px; font-size: var(--font-caption); color: var(--text-2); background: transparent; border: 0; border-radius: 6px; }
+.chip.to { color: var(--text); }
+.meter { width: 14px; height: 14px; border: 1.5px solid var(--text-3); border-radius: 50%; }
+.icon-btn { display: inline-grid; place-items: center; width: 24px; height: 24px; padding: 0; color: var(--text-2); background: transparent; border: 0; border-radius: 6px; }
+.icon-btn:hover, .icon-btn.hover { color: var(--text); background: var(--surface-hover); }
+.icon-btn:disabled { color: var(--text-3); opacity: .55; }
+.send { display: inline-grid; place-items: center; width: 24px; height: 24px; padding: 0; color: var(--accent-on); background: var(--accent); border: 0; border-radius: 50%; }
+svg.g { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+svg.g.s12 { width: 12px; height: 12px; }
+svg.g.s16 { width: 16px; height: 16px; }
+svg.g.s20 { width: 20px; height: 20px; }
+
+/* Tooltip stand-in (Tooltip.tsx look) */
+.tip { position: absolute; z-index: 5; padding: 4px 8px; font-size: var(--font-caption); color: var(--text); white-space: nowrap; background: var(--surface-raised); border-radius: 6px; box-shadow: var(--elevation-popover); }
+
+/* Fake screenshots */
+.shot {
+  background:
+    linear-gradient(var(--shot-bar) 0 0) top / 100% 16% no-repeat,
+    linear-gradient(var(--shot-side) 0 0) left / 24% 100% no-repeat,
+    linear-gradient(var(--shot-accent) 0 0) 34% 32% / 30% 7% no-repeat,
+    repeating-linear-gradient(to bottom, transparent 0 9px, var(--shot-line) 9px 11px) 34% 70% / 56% 40% no-repeat,
+    var(--shot-bg);
+}
+.shot.b {
+  background:
+    linear-gradient(var(--shot-bar) 0 0) top / 100% 14% no-repeat,
+    linear-gradient(var(--shot-accent) 0 0) 18% 88% / 10% 46% no-repeat,
+    linear-gradient(var(--shot-accent) 0 0) 38% 88% / 10% 62% no-repeat,
+    linear-gradient(var(--shot-accent) 0 0) 58% 88% / 10% 32% no-repeat,
+    linear-gradient(var(--shot-accent) 0 0) 78% 88% / 10% 70% no-repeat,
+    var(--shot-bg);
+}
+
+/* Shared: an attachment's type tile (files) */
+.type-tile { display: grid; place-items: center; flex: none; width: 28px; height: 28px; color: var(--text-2); background: var(--surface-paper); border: 1px solid var(--line); border-radius: 6px; }
+.file-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-meta { display: block; font-size: var(--font-caption); color: var(--text-3); white-space: nowrap; }
+.spinner { width: 14px; height: 14px; border: 1.5px solid rgba(255,255,255,.45); border-top-color: #fff; border-radius: 50%; }
+
+/* ---------- Direction A: inline tray ---------- */
+.a-tray { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 8px 0; }
+.a-item { position: relative; flex: none; height: 48px; border-radius: 7px; }
+.a-thumb { width: 48px; border: 1px solid var(--line); overflow: hidden; }
+.a-thumb .shot { width: 100%; height: 100%; }
+.a-file { display: flex; gap: 8px; align-items: center; width: 168px; padding: 0 10px 0 10px; background: var(--surface-hover); border: 1px solid var(--line); }
+.a-file > span:last-child { min-width: 0; font-size: var(--font-caption); line-height: 1.3; }
+.a-remove { position: absolute; top: -6px; right: -6px; display: none; place-items: center; width: 18px; height: 18px; padding: 0; color: var(--text); background: var(--surface-raised); border: 1px solid var(--line); border-radius: 50%; box-shadow: 0 .5px 1.5px rgba(0,0,0,.25); }
+.a-item.hover .a-remove, .a-item:hover .a-remove, .a-item:focus-within .a-remove { display: grid; }
+.a-item.hover { outline: 2px solid var(--accent); outline-offset: 0; }
+.a-item.busy::after { content: ""; position: absolute; inset: 0; background: rgba(0,0,0,.35); border-radius: inherit; }
+.a-item.busy .spinner { position: absolute; z-index: 1; top: 16px; left: 16px; }
+.a-item.failed { border-color: var(--error); }
+.a-drop {
+  position: absolute; inset: -1px; z-index: 3;
+  display: flex; gap: 6px; align-items: center; justify-content: center;
+  font-weight: 600; color: var(--accent);
+  background: color-mix(in srgb, var(--surface-paper) 72%, transparent);
+  border: 1.5px dashed var(--accent); border-radius: 10px;
+  backdrop-filter: blur(1px);
+}
+.a-drop-tint { background: linear-gradient(var(--accent-soft), var(--accent-soft)), color-mix(in srgb, var(--surface-paper) 80%, transparent); }
+.a-ready { border: 1px dashed color-mix(in srgb, var(--accent) 60%, transparent) !important; }
+
+/* Transcript bubbles (reader.css layout B) */
+.msg { position: relative; display: flex; flex-direction: column; gap: 4px; }
+.msg.own { align-self: flex-end; align-items: flex-end; max-width: 86%; }
+.msg.agent { align-self: stretch; }
+.msg .agent-name { font-size: 13px; font-weight: 600; color: var(--text); line-height: 1.4; }
+.bubble { padding: 6px 11px; border-radius: 12px 12px 4px 12px; background: var(--bubble-own); }
+.bubble.other { border-radius: 12px 12px 12px 4px; background: var(--bubble-other); }
+.msg-actions { font-size: 10.5px; color: var(--text-3); }
+.a-gallery { display: grid; gap: 4px; justify-content: end; }
+.a-gallery.two { grid-template-columns: repeat(2, 132px); }
+.a-gallery .ph { height: 96px; border-radius: 10px; overflow: hidden; border: 1px solid color-mix(in srgb, var(--line) 70%, transparent); }
+.a-gallery .ph.one { width: 240px; height: 150px; }
+.a-gallery .ph .shot { width: 100%; height: 100%; }
+.a-gallery .ph.focus { outline: 2px solid var(--accent); outline-offset: 2px; }
+.a-filechips { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; }
+.a-filechip { display: inline-flex; gap: 6px; align-items: center; max-width: 240px; height: 32px; padding: 0 10px 0 6px; font-size: var(--font-caption); color: var(--text); background: var(--bubble-other); border-radius: 8px; }
+.a-filechip .type-tile { width: 22px; height: 22px; border-radius: 5px; }
+.a-filechip .file-meta { margin-left: 4px; }
+
+/* Preview window (A: window-wide lightbox) */
+.window { position: relative; width: 100%; max-width: 920px; height: 470px; overflow: hidden; background: var(--surface-chrome); border: 1px solid var(--line); border-radius: 8px; }
+.window-fake { position: absolute; inset: 0; display: grid; grid-template-columns: 180px 1fr 300px; }
+.window-fake > div { border-right: 1px solid var(--line); }
+.window-fake > div:nth-child(2) { background: var(--surface-paper); }
+.lightbox { position: absolute; inset: 0; z-index: 4; display: grid; grid-template-rows: 44px 1fr 56px; background: rgba(10, 11, 13, .82); color: #f2f3f5; }
+.lightbox-bar { display: flex; gap: 6px; align-items: center; padding: 0 10px 0 16px; font-size: var(--font-body); }
+.lightbox-bar .name { font-weight: 600; }
+.lightbox-bar .meta { color: #a9adb5; font-size: var(--font-caption); }
+.lightbox-bar .grow { flex: 1; }
+.lb-btn { display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; color: #e7e8eb; background: transparent; border: 0; border-radius: 6px; }
+.lb-btn:hover, .lb-btn.hover { background: rgba(255,255,255,.12); }
+.lightbox-stage { position: relative; display: grid; place-items: center; padding: 0 56px; }
+.lightbox-stage .shot { width: min(560px, 100%); aspect-ratio: 16 / 10; border-radius: 4px; box-shadow: 0 12px 40px rgba(0,0,0,.5); }
+.lb-nav { position: absolute; top: 50%; display: grid; place-items: center; width: 32px; height: 32px; margin-top: -16px; padding: 0; color: #fff; background: rgba(255,255,255,.12); border: 0; border-radius: 50%; }
+.lb-nav.prev { left: 12px; } .lb-nav.next { right: 12px; }
+.lightbox-strip { display: flex; gap: 6px; align-items: center; justify-content: center; }
+.lightbox-strip .t { width: 44px; height: 30px; border-radius: 4px; overflow: hidden; opacity: .55; border: 1px solid rgba(255,255,255,.2); }
+.lightbox-strip .t.on { opacity: 1; outline: 2px solid #4a9bff; outline-offset: 1px; }
+.lightbox-strip .t .shot { width: 100%; height: 100%; }
+
+/* ---------- Direction B: compact chips ---------- */
+.b-chips { display: flex; flex-wrap: wrap; gap: 4px; padding: 6px 6px 0; }
+.b-chip { position: relative; display: inline-flex; gap: 5px; align-items: center; max-width: 168px; height: 22px; padding: 0 6px 0 3px; font-size: var(--font-caption); color: var(--text); background: var(--segment-track); border-radius: 6px; }
+.b-chip .mini { flex: none; width: 16px; height: 16px; overflow: hidden; border-radius: 3px; }
+.b-chip .mini .shot { width: 100%; height: 100%; }
+.b-chip .mini.icon { display: grid; place-items: center; color: var(--text-2); }
+.b-chip .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.b-chip .x { display: none; place-items: center; width: 14px; height: 14px; margin-left: 1px; padding: 0; color: var(--text-2); background: none; border: 0; border-radius: 3px; }
+.b-chip.hover { background: var(--surface-selected); }
+.b-chip.hover .x { display: grid; }
+.b-chip.failed { color: var(--error); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--error) 50%, transparent); }
+.b-panel-drop { position: absolute; inset: 40px 0 0; z-index: 4; display: grid; place-items: center; padding: 12px; background: color-mix(in srgb, var(--surface-paper) 82%, transparent); }
+.b-panel-drop > div { display: grid; place-items: center; gap: 6px; width: 100%; height: 100%; color: var(--accent); font-weight: 600; background: var(--accent-soft); border: 1.5px dashed var(--accent); border-radius: 10px; }
+.b-inbubble { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.b-inbubble .b-chip { background: color-mix(in srgb, var(--text) 8%, transparent); }
+.b-peek { position: absolute; z-index: 5; width: 260px; padding: 6px; background: var(--surface-raised); border-radius: 10px; box-shadow: var(--elevation-popover); }
+.b-peek .shot { width: 100%; aspect-ratio: 16/10; border-radius: 6px; }
+.b-peek .cap { display: flex; justify-content: space-between; padding: 6px 4px 2px; font-size: var(--font-caption); color: var(--text-2); }
+.b-sheet { position: absolute; inset: 52px 16px 16px auto; width: 440px; z-index: 4; display: flex; flex-direction: column; background: var(--surface-raised); border-radius: 12px; box-shadow: var(--elevation-panel); overflow: hidden; }
+.b-sheet-bar { display: flex; gap: 6px; align-items: center; height: 40px; padding: 0 6px 0 12px; border-bottom: 1px solid var(--line); }
+.b-sheet-bar .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.b-sheet-bar .meta { color: var(--text-3); font-size: var(--font-caption); }
+.b-sheet-bar .grow { flex: 1; }
+.b-sheet-stage { flex: 1; display: grid; place-items: center; padding: 12px; background: var(--surface-chrome); }
+.b-sheet-stage .shot { width: 100%; aspect-ratio: 16/10; border-radius: 4px; border: 1px solid var(--line); }
+
+/* ---------- Direction C: gallery ---------- */
+.c-strip { display: flex; gap: 8px; padding: 2px 2px 0; overflow-x: auto; }
+.c-card { position: relative; flex: none; width: 76px; }
+.c-card .frame { height: 60px; overflow: hidden; border: 1px solid var(--line); border-radius: 8px; }
+.c-card .frame .shot { width: 100%; height: 100%; }
+.c-card .frame.file { display: grid; place-items: center; gap: 0; align-content: center; background: var(--surface-hover); color: var(--text-2); font-size: var(--font-caption); font-weight: 600; letter-spacing: .02em; }
+.c-card .cap { display: block; margin-top: 3px; overflow: hidden; font-size: var(--font-caption); color: var(--text-2); text-overflow: ellipsis; white-space: nowrap; }
+.c-card .x { position: absolute; top: 4px; right: 4px; display: grid; place-items: center; width: 18px; height: 18px; padding: 0; color: #fff; background: rgba(0,0,0,.55); border: 0; border-radius: 50%; }
+.c-dropzone { display: grid; place-items: center; align-content: center; gap: 6px; height: 112px; margin: 6px 6px 0; color: var(--accent); font-weight: 600; background: var(--accent-soft); border: 1.5px dashed var(--accent); border-radius: 8px; }
+.c-bubble { padding: 4px; overflow: hidden; }
+.c-bubble p { margin: 4px 7px 2px; }
+.c-collage { display: grid; grid-template-columns: 2fr 1fr; grid-template-rows: 70px 70px; gap: 3px; width: 270px; }
+.c-collage > div { overflow: hidden; border-radius: 9px 3px 3px 3px; }
+.c-collage > div:first-child { grid-row: 1 / 3; }
+.c-collage > div:nth-child(2) { border-radius: 3px 9px 3px 3px; }
+.c-collage > div:nth-child(3) { border-radius: 3px; }
+.c-collage .shot { width: 100%; height: 100%; }
+.c-filecard { display: flex; gap: 8px; align-items: center; width: 270px; margin-top: 3px; padding: 6px 8px; background: color-mix(in srgb, var(--surface-paper) 55%, transparent); border-radius: 3px 3px 3px 9px; }
+.c-filecard .type-tile { width: 32px; height: 32px; font-size: 10px; font-weight: 700; color: var(--error); }
+.c-filecard > span:last-child { min-width: 0; font-size: var(--font-caption); line-height: 1.3; }
+.c-viewer { position: absolute; inset: 40px 0 0; z-index: 4; display: grid; grid-template-rows: 40px 1fr 54px; background: var(--surface-chrome); }
+.c-viewer-bar { display: flex; gap: 4px; align-items: center; padding: 0 6px 0 8px; border-bottom: 1px solid var(--line); }
+.c-viewer-bar .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.c-viewer-bar .grow { flex: 1; }
+.c-viewer-stage { display: grid; place-items: center; padding: 12px; }
+.c-viewer-stage .shot { width: 100%; aspect-ratio: 16/10; border: 1px solid var(--line); border-radius: 4px; }
+.c-viewer-strip { display: flex; gap: 6px; align-items: center; justify-content: center; border-top: 1px solid var(--line); }
+.c-viewer-strip .t { width: 48px; height: 32px; overflow: hidden; border-radius: 5px; border: 1px solid var(--line); opacity: .6; }
+.c-viewer-strip .t.on { opacity: 1; outline: 2px solid var(--accent); outline-offset: 1px; }
+.c-viewer-strip .t .shot { width: 100%; height: 100%; }
+.c-viewer-strip .t.file { display: grid; place-items: center; font-size: 10px; font-weight: 700; color: var(--error); background: var(--surface-paper); }
+
+/* Notice (InlineNotice look, error) */
+.notice { display: flex; gap: 8px; align-items: flex-start; padding: 8px 10px; font-size: var(--font-caption); line-height: 1.4; color: var(--error); background: light-dark(rgba(0,0,0,.035), rgba(255,255,255,.035)); border: 1px solid color-mix(in srgb, var(--error) 24%, transparent); border-radius: 6px; }
+.notice .text { flex: 1; color: var(--text); }
+.notice .icon-btn { width: 18px; height: 18px; }
+
+.state-note { margin: 6px 0 0; font-size: var(--font-caption); color: var(--text-3); }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-clip" viewBox="0 0 16 16"><path d="M10.6 4.6 5.4 9.8a1.4 1.4 0 0 0 2 2l5.5-5.5a2.8 2.8 0 0 0-4-4L3.4 7.8a4.2 4.2 0 0 0 6 6l4.4-4.4"/></symbol>
+    <symbol id="i-up" viewBox="0 0 16 16"><path d="M8 13V3.5M4 7.5l4-4 4 4"/></symbol>
+    <symbol id="i-down" viewBox="0 0 16 16"><path d="m4.5 6.5 3.5 3.5 3.5-3.5"/></symbol>
+    <symbol id="i-x" viewBox="0 0 16 16"><path d="m4.5 4.5 7 7m0-7-7 7"/></symbol>
+    <symbol id="i-file" viewBox="0 0 16 16"><path d="M9.5 2H4.5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h7a1 1 0 0 0 1-1V5Z"/><path d="M9.5 2v3h3M6 8.5h4M6 11h4"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 16 16"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.5v-.5a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h.5"/></symbol>
+    <symbol id="i-open" viewBox="0 0 16 16"><path d="M9 2.5h4.5V7M13.5 2.5 7.5 8.5M11.5 9.5v3a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1h3"/></symbol>
+    <symbol id="i-left" viewBox="0 0 16 16"><path d="m10 3.5-4.5 4.5 4.5 4.5"/></symbol>
+    <symbol id="i-right" viewBox="0 0 16 16"><path d="m6 3.5 4.5 4.5-4.5 4.5"/></symbol>
+    <symbol id="i-image" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="1.5"/><circle cx="6" cy="6.5" r="1.2"/><path d="m2.5 12 3.5-3.5 2.5 2.5 2-2 3 3"/></symbol>
+    <symbol id="i-zoom" viewBox="0 0 16 16"><path d="M3 6V3h3M13 6V3h-3M3 10v3h3M13 10v3h-3"/></symbol>
+  </defs>
+</svg>
+
+<div class="page">
+  <header class="page-header">
+    <h1>Composer attachments: three directions</h1>
+    <div class="seg" role="group" aria-label="Appearance">
+      <button type="button" data-theme-choice="system" aria-pressed="true">System</button>
+      <button type="button" data-theme-choice="light" aria-pressed="false">Light</button>
+      <button type="button" data-theme-choice="dark" aria-pressed="false">Dark</button>
+    </div>
+  </header>
+  <p class="page-intro">Each direction shows (a) the composer with pending attachments, (b) the drag-over state, (c) a sent message
+    in the transcript and (d) the larger image preview, in the Discussions panel at its default width. The send control,
+    model chip and To chip are the current composer's. The paperclip sits at the end of the control row, just before Send, in
+    every direction; paste (Ctrl/Cmd+V) and drop add to the same list. Labels below the frames describe the state shown;
+    they are not product text.</p>
+
+  <!-- ========================= A ========================= -->
+  <section class="direction" id="a">
+    <h2>A · Inline tray <span class="tag">Recommended</span></h2>
+    <p class="lede">Claude and ChatGPT's model in the app's density: 48 px square thumbnails and same-height file cards in a tray
+      inside the composer box, above the text. The composer box itself is the drop target. Sent images sit above your bubble as
+      rounded thumbnails, files as small chips; a click opens a window-wide preview with arrows and a filmstrip.</p>
+    <div class="tradeoffs">
+      <div><h3>Strengths</h3><ul>
+        <li>Most familiar: matches Claude, ChatGPT and Codex app; images are recognisable before sending.</li>
+        <li>One frame owns everything (text, attachments, focus ring, drop), so nothing else in the panel moves.</li>
+        <li>Preview uses the whole window, so screenshots are readable at a useful size.</li>
+      </ul></div>
+      <div><h3>Costs</h3><ul>
+        <li>The composer grows by 56 px while something is attached.</li>
+        <li>The drop target is only the composer box (the panel shows a quiet ready line while a drag is over it).</li>
+        <li>The preview is a new modal surface (a dialog at the window's top layer).</li>
+      </ul></div>
+    </div>
+    <div class="panels">
+      <div class="panel-card">
+        <h4>(a) Pending: two screenshots, a PDF, a third image still copying; pointer over the first</h4>
+        <div class="mock">
+          <div class="composer">
+            <div class="composer-box focused">
+              <div class="a-tray">
+                <div class="a-item a-thumb hover"><div class="shot"></div>
+                  <button class="a-remove" aria-label="Remove login-error.png"><svg class="g s12"><use href="#i-x"/></svg></button>
+                </div>
+                <div class="a-item a-thumb"><div class="shot b"></div></div>
+                <div class="a-item a-file"><span class="type-tile"><svg class="g"><use href="#i-file"/></svg></span>
+                  <span><span class="file-name">retry-policy.pdf</span><span class="file-meta">PDF · 1.2 MB</span></span></div>
+                <div class="a-item a-thumb busy"><div class="shot"></div><span class="spinner"></span></div>
+              </div>
+              <div class="composer-input">Why does the retry banner overlap the form here?</div>
+              <div class="controls">
+                <button class="chip to">Your agent <svg class="g s12"><use href="#i-down"/></svg></button>
+                <span class="controls-end">
+                  <span class="meter"></span>
+                  <button class="chip">GPT-5.5 · High <svg class="g s12"><use href="#i-down"/></svg></button>
+                  <button class="icon-btn" aria-label="Attach files"><svg class="g"><use href="#i-clip"/></svg></button>
+                  <button class="send" aria-label="Send"><svg class="g s12"><use href="#i-up"/></svg></button>
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <p class="state-note">Tooltips: thumbnail "login-error.png · 248 KB"; paperclip "Attach files…". Send waits while a copy is in progress.</p>
+      </div>
+
+      <div class="panel-card">
+        <h4>(a) Refused file and a provider without image input</h4>
+        <div class="mock">
+          <div class="composer">
+            <div class="notice"><svg class="g" style="margin-top:1px"><use href="#i-x"/></svg><span class="text">capture.mov is larger than 20 MB and was not attached.</span><button class="icon-btn" aria-label="Dismiss"><svg class="g s12"><use href="#i-x"/></svg></button></div>
+            <div class="composer-box">
+              <div class="a-tray">
+                <div class="a-item a-thumb failed" style="position:relative"><div class="shot"></div></div>
+              </div>
+              <div class="composer-input">Can you check this layout?</div>
+              <div class="controls">
+                <button class="chip to">Your agent <svg class="g s12"><use href="#i-down"/></svg></button>
+                <span class="controls-end">
+                  <span class="meter"></span>
+                  <button class="chip">fixture · High <svg class="g s12"><use href="#i-down"/></svg></button>
+                  <button class="icon-btn" aria-label="Attach files"><svg class="g"><use href="#i-clip"/></svg></button>
+                  <button class="send" aria-label="Send" disabled style="background:color-mix(in srgb,var(--accent) 35%,transparent)"><svg class="g s12"><use href="#i-up"/></svg></button>
+                  <span class="tip" style="right:0;bottom:30px">fixture does not read images. Choose another model or remove the image.</span>
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <p class="state-note">The thumbnail takes the error border; Send is disabled and says why in its tooltip.</p>
+      </div>
+
+      <div class="panel-card">
+        <h4>(b) Drag over the composer</h4>
+        <div class="mock">
+          <div class="transcript" style="padding-bottom:10px">
+            <div class="msg agent"><span class="agent-name">Agent</span><span>Noted: the retry limit is three.</span></div>
+          </div>
+          <div class="composer">
+            <div class="composer-box">
+              <div class="composer-input"><span class="placeholder">Message your agent · /ask for an answer only</span></div>
+              <div class="controls">
+                <button class="chip to">Your agent <svg class="g s12"><use href="#i-down"/></svg></button>
+                <span class="controls-end"><span class="meter"></span><button class="chip">GPT-5.5 · High <svg class="g s12"><use href="#i-down"/></svg></button>
+                  <button class="icon-btn"><svg class="g"><use href="#i-clip"/></svg></button><button class="send"><svg class="g s12"><use href="#i-up"/></svg></button></span>
+              </div>
+              <div class="a-drop a-drop-tint"><svg class="g s16"><use href="#i-clip"/></svg>Drop to attach</div>
+            </div>
+          </div>
+        </div>
+        <p class="state-note">Over the panel but not yet the box: the box border turns dashed accent (no text). Over the box: as shown.</p>
+      </div>
+
+      <div class="panel-card">
+        <h4>(c) Sent message with attachments</h4>
+        <div class="mock">
+          <div class="mock-bar">Retry banner overlap<span class="muted">Resolve</span></div>
+          <div class="transcript">
+            <div class="msg own">
+              <div class="a-gallery two"><div class="ph focus"><div class="shot"></div></div><div class="ph"><div class="shot b"></div></div></div>
+              <div class="a-filechips"><span class="a-filechip"><span class="type-tile"><svg class="g s12"><use href="#i-file"/></svg></span><span class="file-name">retry-policy.pdf</span><span class="file-meta">1.2 MB</span></span></div>
+              <div class="bubble">Why does the retry banner overlap the form here?</div>
+              <span class="msg-actions">2 minutes ago</span>
+            </div>
+            <div class="msg agent"><span class="agent-name">Agent</span><span>The banner is absolutely positioned inside the form's padding box…</span></div>
+            <div class="msg own">
+              <div class="a-gallery"><div class="ph one"><div class="shot"></div></div></div>
+              <div class="bubble">Same after the fix?</div>
+            </div>
+          </div>
+        </div>
+        <p class="state-note">One image: up to 240 × 180; two or more: a 2-column grid of 132 × 96. Keyboard focus ring shown on the first.</p>
+      </div>
+
+      <div class="panel-card wide">
+        <h4>(d) Preview: window-wide, over everything (Esc, click outside or × closes; ← → move)</h4>
+        <div class="window">
+          <div class="window-fake"><div></div><div></div><div></div></div>
+          <div class="lightbox">
+            <div class="lightbox-bar">
+              <span class="name">login-error.png</span><span class="meta">1 of 2 · 1920 × 1080 · 248 KB</span><span class="grow"></span>
+              <button class="lb-btn hover" aria-label="Copy image"><svg class="g s16"><use href="#i-copy"/></svg></button>
+              <button class="lb-btn" aria-label="Open in default app"><svg class="g s16"><use href="#i-open"/></svg></button>
+              <button class="lb-btn" aria-label="Close"><svg class="g s16"><use href="#i-x"/></svg></button>
+            </div>
+            <div class="lightbox-stage">
+              <button class="lb-nav prev" aria-label="Previous"><svg class="g s16"><use href="#i-left"/></svg></button>
+              <div class="shot"></div>
+              <button class="lb-nav next" aria-label="Next"><svg class="g s16"><use href="#i-right"/></svg></button>
+            </div>
+            <div class="lightbox-strip"><div class="t on"><div class="shot"></div></div><div class="t"><div class="shot b"></div></div></div>
+          </div>
+        </div>
+        <p class="state-note">The image fits the window; a click on it toggles actual size (scrolls when larger). A PDF chip opens in the default app instead.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ========================= B ========================= -->
+  <section class="direction" id="b">
+    <h2>B · Compact chips</h2>
+    <p class="lede">Cursor and VS Code Copilot's model: every attachment is a 22 px chip (a 16 px thumbnail or type glyph, the name and
+      ×), one quiet line above the text. The whole Discussions panel is the drop target. In the transcript the same chips sit
+      inside the bubble; hovering an image chip peeks at it and a click opens a preview sheet over the panel's side of the window.</p>
+    <div class="tradeoffs">
+      <div><h3>Strengths</h3><ul>
+        <li>Densest: the composer grows by 26 px; matches the To chip and model chip vocabulary.</li>
+        <li>Large drop target (the whole panel) is easy to hit.</li>
+        <li>Transcript stays text-first; long discussions with many screenshots stay short.</li>
+      </ul></div>
+      <div><h3>Costs</h3><ul>
+        <li>You cannot tell two screenshots apart at 16 px; you rely on names ("image.png", "image-1.png" for pastes).</li>
+        <li>Sent screenshots need a hover or a click to be seen, so the discussion reads less clearly later.</li>
+        <li>Hover peeks do not exist for keyboard and touch; the preview sheet covers the document.</li>
+      </ul></div>
+    </div>
+    <div class="panels">
+      <div class="panel-card">
+        <h4>(a) Pending: two pasted images, a file, one refused; pointer over the first</h4>
+        <div class="mock">
+          <div class="composer">
+            <div class="composer-box focused">
+              <div class="b-chips">
+                <span class="b-chip hover"><span class="mini"><span class="shot" style="display:block"></span></span><span class="label">image.png</span><button class="x" aria-label="Remove image.png"><svg class="g s12"><use href="#i-x"/></svg></button></span>
+                <span class="b-chip"><span class="mini"><span class="shot b" style="display:block"></span></span><span class="label">image-1.png</span></span>
+                <span class="b-chip"><span class="mini icon"><svg class="g s12"><use href="#i-file"/></svg></span><span class="label">retry-policy.pdf</span></span>
+                <span class="b-chip failed"><span class="mini icon" style="color:var(--error)"><svg class="g s12"><use href="#i-file"/></svg></span><span class="label">capture.mov</span></span>
+              </div>
+              <div class="composer-input">Why does the retry banner overlap the form here?</div>
+              <div class="controls">
+                <button class="chip to">Your agent <svg class="g s12"><use href="#i-down"/></svg></button>
+                <span class="controls-end"><span class="meter"></span><button class="chip">GPT-5.5 · High <svg class="g s12"><use href="#i-down"/></svg></button>
+                  <button class="icon-btn"><svg class="g"><use href="#i-clip"/></svg></button><button class="send"><svg class="g s12"><use href="#i-up"/></svg></button></span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <p class="state-note">The refused chip's tooltip says why ("Larger than 20 MB"); it is removed with × or on send.</p>
+      </div>
+
+      <div class="panel-card">
+        <h4>(b) Drag over the Discussions panel</h4>
+        <div class="mock" style="height:330px">
+          <div class="mock-bar">Retry banner overlap<span class="muted">Resolve</span></div>
+          <div class="transcript"><div class="msg agent"><span class="agent-name">Agent</span><span>Noted: the retry limit is three.</span></div></div>
+          <div class="composer" style="margin-top:auto">
+            <div class="composer-box"><div class="composer-input"><span class="placeholder">Message your agent</span></div>
+              <div class="controls"><button class="chip to">Your agent</button><span class="controls-end"><button class="icon-btn"><svg class="g"><use href="#i-clip"/></svg></button><button class="send"><svg class="g s12"><use href="#i-up"/></svg></button></span></div></div>
+          </div>
+          <div class="b-panel-drop"><div><span style="display:grid;place-items:center;gap:6px"><svg class="g s20"><use href="#i-clip"/></svg>Drop to attach</span></div></div>
+        </div>
+      </div>
+
+      <div class="panel-card">
+        <h4>(c) Sent message; pointer resting on the first chip</h4>
+        <div class="mock" style="height:330px">
+          <div class="mock-bar">Retry banner overlap<span class="muted">Resolve</span></div>
+          <div class="transcript">
+            <div class="msg own" style="position:relative">
+              <div class="bubble">Why does the retry banner overlap the form here?
+                <div class="b-inbubble">
+                  <span class="b-chip hover"><span class="mini"><span class="shot" style="display:block"></span></span><span class="label">image.png</span></span>
+                  <span class="b-chip"><span class="mini"><span class="shot b" style="display:block"></span></span><span class="label">image-1.png</span></span>
+                  <span class="b-chip"><span class="mini icon"><svg class="g s12"><use href="#i-file"/></svg></span><span class="label">retry-policy.pdf</span></span>
+                </div>
+              </div>
+              <div class="b-peek" style="right:60px;top:84px"><div class="shot"></div><div class="cap"><span>image.png</span><span>1920 × 1080</span></div></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel-card wide">
+        <h4>(d) Preview: a sheet over the right side of the window</h4>
+        <div class="window">
+          <div class="window-fake"><div></div><div></div><div></div></div>
+          <div class="b-sheet">
+            <div class="b-sheet-bar"><span class="name">image.png</span><span class="meta">1 of 2 · 248 KB</span><span class="grow"></span>
+              <button class="icon-btn" aria-label="Previous"><svg class="g"><use href="#i-left"/></svg></button>
+              <button class="icon-btn" aria-label="Next"><svg class="g"><use href="#i-right"/></svg></button>
+              <button class="icon-btn" aria-label="Copy image"><svg class="g"><use href="#i-copy"/></svg></button>
+              <button class="icon-btn" aria-label="Open in default app"><svg class="g"><use href="#i-open"/></svg></button>
+              <button class="icon-btn" aria-label="Close"><svg class="g"><use href="#i-x"/></svg></button></div>
+            <div class="b-sheet-stage"><div class="shot"></div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ========================= C ========================= -->
+  <section class="direction" id="c">
+    <h2>C · Gallery</h2>
+    <p class="lede">Image-forward, after Messages and the ChatGPT transcript: captioned 76 px cards in a strip just above the
+      composer box (outside it), the composer box turning into a tall drop zone while a drag is over it, and images
+      inside the bubble as a collage with the text under them. The preview opens inside the Discussions panel with a filmstrip.</p>
+    <div class="tradeoffs">
+      <div><h3>Strengths</h3><ul>
+        <li>Screenshots are the message: the transcript reads well afterwards, like a design review.</li>
+        <li>Captions and always-visible × make pending items clear without hover.</li>
+        <li>The preview never covers the document you are discussing.</li>
+      </ul></div>
+      <div><h3>Costs</h3><ul>
+        <li>Least compact: +84 px in the composer, tall bubbles in the transcript.</li>
+        <li>The strip outside the box splits the composer frame in two (focus ring and drop target no longer match).</li>
+        <li>The in-panel preview is only as wide as the panel (about 400 px by default), too small for full screenshots.</li>
+      </ul></div>
+    </div>
+    <div class="panels">
+      <div class="panel-card">
+        <h4>(a) Pending</h4>
+        <div class="mock">
+          <div class="composer">
+            <div class="c-strip">
+              <div class="c-card"><div class="frame"><div class="shot"></div></div><span class="cap">login-error.png</span><button class="x" aria-label="Remove login-error.png"><svg class="g s12"><use href="#i-x"/></svg></button></div>
+              <div class="c-card"><div class="frame"><div class="shot b"></div></div><span class="cap">metrics.png</span><button class="x" aria-label="Remove metrics.png"><svg class="g s12"><use href="#i-x"/></svg></button></div>
+              <div class="c-card"><div class="frame file"><svg class="g s16"><use href="#i-file"/></svg>PDF</div><span class="cap">retry-policy.pdf</span><button class="x" aria-label="Remove retry-policy.pdf"><svg class="g s12"><use href="#i-x"/></svg></button></div>
+            </div>
+            <div class="composer-box focused">
+              <div class="composer-input">Why does the retry banner overlap the form here?</div>
+              <div class="controls">
+                <button class="chip to">Your agent <svg class="g s12"><use href="#i-down"/></svg></button>
+                <span class="controls-end"><span class="meter"></span><button class="chip">GPT-5.5 · High <svg class="g s12"><use href="#i-down"/></svg></button>
+                  <button class="icon-btn"><svg class="g"><use href="#i-clip"/></svg></button><button class="send"><svg class="g s12"><use href="#i-up"/></svg></button></span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel-card">
+        <h4>(b) Drag over the composer: the box becomes the drop zone</h4>
+        <div class="mock">
+          <div class="composer">
+            <div class="composer-box" style="border-color:transparent">
+              <div class="c-dropzone"><svg class="g s20"><use href="#i-image"/></svg>Drop to attach</div>
+              <div class="controls" style="opacity:.4">
+                <button class="chip to">Your agent</button>
+                <span class="controls-end"><button class="icon-btn"><svg class="g"><use href="#i-clip"/></svg></button><button class="send"><svg class="g s12"><use href="#i-up"/></svg></button></span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel-card">
+        <h4>(c) Sent message</h4>
+        <div class="mock">
+          <div class="mock-bar">Retry banner overlap<span class="muted">Resolve</span></div>
+          <div class="transcript">
+            <div class="msg own">
+              <div class="bubble c-bubble">
+                <div class="c-collage"><div><div class="shot"></div></div><div><div class="shot b"></div></div><div><div class="shot"></div></div></div>
+                <div class="c-filecard"><span class="type-tile">PDF</span><span><span class="file-name">retry-policy.pdf</span><span class="file-meta">PDF · 1.2 MB</span></span></div>
+                <p>Why does the retry banner overlap the form here?</p>
+              </div>
+              <span class="msg-actions">just now</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel-card">
+        <h4>(d) Preview inside the Discussions panel</h4>
+        <div class="mock" style="height:360px">
+          <div class="mock-bar">Retry banner overlap<span class="muted">Resolve</span></div>
+          <div class="c-viewer">
+            <div class="c-viewer-bar">
+              <button class="icon-btn" aria-label="Back to the discussion"><svg class="g"><use href="#i-left"/></svg></button>
+              <span class="name">login-error.png</span><span class="grow"></span>
+              <button class="icon-btn" aria-label="Actual size"><svg class="g"><use href="#i-zoom"/></svg></button>
+              <button class="icon-btn" aria-label="Copy image"><svg class="g"><use href="#i-copy"/></svg></button>
+              <button class="icon-btn" aria-label="Open in default app"><svg class="g"><use href="#i-open"/></svg></button>
+            </div>
+            <div class="c-viewer-stage"><div class="shot"></div></div>
+            <div class="c-viewer-strip"><div class="t on"><div class="shot"></div></div><div class="t"><div class="shot b"></div></div><div class="t"><div class="shot"></div></div><div class="t file">PDF</div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<script>
+  // Mockup only: the appearance switch.
+  for (const button of document.querySelectorAll("[data-theme-choice]")) {
+    button.addEventListener("click", () => {
+      const choice = button.dataset.themeChoice;
+      if (choice === "system") document.documentElement.removeAttribute("data-theme");
+      else document.documentElement.dataset.theme = choice;
+      for (const other of document.querySelectorAll("[data-theme-choice]")) other.setAttribute("aria-pressed", String(other === button));
+    });
+  }
+</script>
+</body>
+</html>
