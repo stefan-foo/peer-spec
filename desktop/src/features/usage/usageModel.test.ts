@@ -33,6 +33,7 @@ function observation(overrides: Partial<ContextObservation> = {}): ContextObserv
     approximate: false,
     last: noCounts,
     cumulative: null,
+    session_cost: null,
     ...overrides,
   };
 }
@@ -53,6 +54,18 @@ function usage(overrides: Partial<ContextUsage> = {}): ContextUsage {
 }
 
 describe("the context reading", () => {
+  it("keeps reported session cost separate from unavailable account credit", () => {
+    const reported = contextReading(
+      usage({
+        provider: "opencode",
+        state: { Reported: observation({ session_cost: { amount: "0.01234", currency: "USD" } }) },
+      }),
+      now,
+    );
+    expect(reported.sessionCostText).toBe("USD 0.01234");
+    expect(contextReading(usage(), now).sessionCostText).toBeNull();
+    expect(contextReading(usage({ state: "NotReportedYet" }), now).sessionCostText).toBeNull();
+  });
   it("shows tokens of the window and the rounded share the core computed", () => {
     const reading = contextReading(usage(), now);
     expect(reading.percentText).toBe("24%");
@@ -120,6 +133,21 @@ describe("the context reading", () => {
     expect(reading.label).toBe("Shared session 24 percent used");
     expect(reading.tooltip).toContain("an earlier model");
   });
+});
+
+it("does not offer an OpenCode limits refresh or imply remaining account credits", () => {
+  const model = limitsModel(
+    "opencode",
+    limits(null, {
+      provider: "opencode",
+      state: "Unsupported",
+      refresh: { Unavailable: { reason: "NotOfferedByProvider" } },
+    }),
+    now,
+  );
+  expect(model.canRefresh).toBe(false);
+  expect(model.absence).toBe("This provider reports no account limits");
+  expect(model.refreshUnavailable).toBe("This provider reports no account limits");
 });
 
 describe("token counts", () => {

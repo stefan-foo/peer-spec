@@ -93,6 +93,9 @@ function UsagePopover({
             {reading.historical && " · an earlier model than the one selected"}
           </p>
         )}
+        {reading.sessionCostText !== null && (
+          <p className="usage-muted">Session cost reported by OpenCode: {reading.sessionCostText}</p>
+        )}
       </section>
       <section className="usage-limits-section" aria-label="Account limits">
         <header className="usage-limits-header">

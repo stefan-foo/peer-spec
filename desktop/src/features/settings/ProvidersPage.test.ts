@@ -356,6 +356,27 @@ describe("Providers page sign-in", () => {
   };
   const signedIn: ProviderStatus = { ...signedOut, state: "Ready", sign_in: codex.sign_in };
 
+  it("offers OpenCode's backend login once without a duplicate API key setup", async () => {
+    show({
+      ...claude,
+      provider: "opencode",
+      display_name: "OpenCode",
+      sign_in: { Unknown: { reason: "Backend-managed credentials" } },
+      sign_in_support: {
+        in_app: false,
+        command: "opencode auth login",
+        api_key: { Command: { command: "opencode auth login" } },
+      },
+    });
+    const view = mount(h(ProvidersPage));
+    await settle();
+    const details = query(view.container, ".provider-details");
+    expect(details.textContent).toContain("Managed by OpenCode");
+    expect(details.textContent).toContain("opencode auth login");
+    expect(details.textContent).not.toContain("Use API key");
+    view.unmount();
+  });
+
   it("waits for the browser with Cancel, then shows the setup the core announced", async () => {
     show(signedOut, claude);
     let finish: (status: ProviderStatus) => void = () => undefined;

@@ -659,6 +659,9 @@ impl Workbench {
             ProviderKind::ClaudeCode => Err(WorkbenchError::InvalidInput(
                 "Claude Code limits are not read separately.".into(),
             )),
+            ProviderKind::OpenCode => Err(WorkbenchError::InvalidInput(
+                "OpenCode does not offer a separate account limits read.".into(),
+            )),
             #[cfg(test)]
             ProviderKind::Fake => Err(WorkbenchError::InvalidInput(
                 "The fake provider has no limits.".into(),

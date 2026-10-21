@@ -192,6 +192,10 @@ pub(super) struct ProviderSettings {
     pub switches: AgentSwitches,
     pub codex: CodexSettings,
     pub claude: ClaudeCodeSettings,
+    /// OpenCode's opt-in program. Older settings without this section keep it off.
+    pub opencode: ProviderProgram,
+    /// Whether OpenCode's web tools are offered. Commands still require approval.
+    pub opencode_web: bool,
     /// Whether Claude Code turns may run commands (SPEC-016 DD-08).
     pub claude_commands: bool,
     /// Whether Codex turns may search the web (`[provider.codex] web`, SPEC-026 D6).
@@ -216,6 +220,11 @@ impl Default for ProviderSettings {
             switches: AgentSwitches::default(),
             codex: CodexSettings::default(),
             claude: ClaudeCodeSettings::default(),
+            opencode: ProviderProgram {
+                enabled: false,
+                executable_path: None,
+            },
+            opencode_web: true,
             claude_commands: crate::platform::command_sandbox().is_some(),
             codex_web: true,
             claude_web: true,
@@ -236,6 +245,7 @@ impl ProviderSettings {
         let (enabled, executable_path) = match provider {
             ProviderKind::Codex => (self.codex.enabled, &self.codex.executable_path),
             ProviderKind::ClaudeCode => (self.claude.enabled, &self.claude.executable_path),
+            ProviderKind::OpenCode => (self.opencode.enabled, &self.opencode.executable_path),
             #[cfg(test)]
             ProviderKind::Fake => return Err(no_program(provider)),
         };
@@ -250,6 +260,7 @@ impl ProviderSettings {
         match provider {
             ProviderKind::Codex => Ok(self.codex_web),
             ProviderKind::ClaudeCode => Ok(self.claude_web),
+            ProviderKind::OpenCode => Ok(self.opencode_web),
             #[cfg(test)]
             ProviderKind::Fake => Err(no_program(provider)),
         }
@@ -259,6 +270,7 @@ impl ProviderSettings {
         match provider {
             ProviderKind::Codex => Ok(&mut self.codex_web),
             ProviderKind::ClaudeCode => Ok(&mut self.claude_web),
+            ProviderKind::OpenCode => Ok(&mut self.opencode_web),
             #[cfg(test)]
             ProviderKind::Fake => Err(no_program(provider)),
         }
@@ -271,6 +283,7 @@ impl ProviderSettings {
         match provider {
             ProviderKind::Codex => Ok(self.codex_auto_review),
             ProviderKind::ClaudeCode => Ok(self.claude_auto_review),
+            ProviderKind::OpenCode => Ok(false),
             #[cfg(test)]
             ProviderKind::Fake => Err(no_program(provider)),
         }
@@ -280,6 +293,12 @@ impl ProviderSettings {
         match provider {
             ProviderKind::Codex => Ok(&mut self.codex_auto_review),
             ProviderKind::ClaudeCode => Ok(&mut self.claude_auto_review),
+            ProviderKind::OpenCode => {
+                return Err(WorkbenchError::InvalidInput(
+                    "OpenCode has no automatic approval reviewer. Commands require your approval."
+                        .into(),
+                ));
+            }
             #[cfg(test)]
             ProviderKind::Fake => Err(no_program(provider)),
         }
@@ -409,6 +428,10 @@ pub(super) fn save_program(
             &mut settings.claude.enabled,
             &mut settings.claude.executable_path,
         ),
+        ProviderKind::OpenCode => (
+            &mut settings.opencode.enabled,
+            &mut settings.opencode.executable_path,
+        ),
         #[cfg(test)]
         ProviderKind::Fake => return Err(no_program(provider)),
     };
@@ -512,6 +535,12 @@ fn write_settings(store: &Store, settings: &ProviderSettings) -> Result<(), Work
         "commands = {}\nweb = {}\nauto_review = {}\n",
         settings.claude_commands, settings.claude_web, settings.claude_auto_review
     ));
+    body.push_str(&format!(
+        "\n[{OPENCODE_SECTION}]\nenabled = {}\n",
+        settings.opencode.enabled
+    ));
+    push_executable_path(&mut body, settings.opencode.executable_path.as_deref())?;
+    body.push_str(&format!("web = {}\n", settings.opencode_web));
     crate::storage::write_personal_settings(&store.directory, SETTINGS_FILE, body.as_bytes())
 }
 
@@ -532,6 +561,8 @@ const PROVIDER_SECTION: &str = "provider";
 const CLAUDE_SECTION: &str = "provider.claude";
 /// The section header of Codex's settings, without brackets.
 const CODEX_SECTION: &str = "provider.codex";
+/// OpenCode's optional settings, added without rewriting existing files on read.
+const OPENCODE_SECTION: &str = "provider.opencode";
 
 /// The keys of one provider section as written, read by type. Every key must be read once;
 /// [`Self::finish`] refuses any that was not.
@@ -602,9 +633,14 @@ fn parse_settings(source: &str) -> Result<ProviderSettings, WorkbenchError> {
             .strip_prefix('[')
             .and_then(|line| line.strip_suffix(']'))
         {
-            current = [PROVIDER_SECTION, CODEX_SECTION, CLAUDE_SECTION]
-                .contains(&name)
-                .then_some(name);
+            current = [
+                PROVIDER_SECTION,
+                CODEX_SECTION,
+                CLAUDE_SECTION,
+                OPENCODE_SECTION,
+            ]
+            .contains(&name)
+            .then_some(name);
             if let Some(name) = current
                 && sections.insert(name, BTreeMap::new()).is_some()
             {
@@ -681,11 +717,32 @@ fn parse_settings(source: &str) -> Result<ProviderSettings, WorkbenchError> {
     let claude_auto_review = claude.boolean("auto_review")?;
     claude.finish()?;
 
+    let (opencode, opencode_web) = if sections.contains_key(OPENCODE_SECTION) {
+        let mut section = SectionValues::take(&mut sections, OPENCODE_SECTION)?;
+        let program = ProviderProgram {
+            enabled: section.boolean("enabled")?,
+            executable_path: section.optional_string("executable_path")?,
+        };
+        let web = section.boolean("web")?;
+        section.finish()?;
+        (program, web)
+    } else {
+        (
+            ProviderProgram {
+                enabled: false,
+                executable_path: None,
+            },
+            true,
+        )
+    };
+
     Ok(ProviderSettings {
         default_model,
         switches,
         codex: codex_settings,
         claude: claude_settings,
+        opencode,
+        opencode_web,
         claude_commands,
         codex_web,
         claude_web,
@@ -988,6 +1045,31 @@ pub(super) fn recover_published(state: &WriterSection<'_>) -> Result<(), Workben
 mod tests {
     use super::*;
 
+    #[test]
+    fn opencode_settings_upgrade_keeps_existing_sections_and_refuses_partial_new_settings() {
+        let fixture = SettingsStore::new();
+        write_settings(fixture.store(), &ProviderSettings::default()).unwrap();
+        let current = fixture.source();
+        let legacy = current.split("[provider.opencode]").next().unwrap();
+        let loaded = parse_settings(legacy).unwrap();
+        assert!(!loaded.opencode.enabled);
+        assert!(loaded.opencode_web);
+        assert_eq!(loaded.codex, ProviderSettings::default().codex);
+        assert!(parse_settings(&format!("{legacy}[provider.opencode]\nenabled = true\n")).is_err());
+        let source = format!("{legacy}[provider.opencode]\nenabled = true\nweb = false\n");
+        std::fs::write(fixture.directory.join(SETTINGS_FILE), source).unwrap();
+        save_program(
+            fixture.store(),
+            ProviderKind::OpenCode,
+            &program("/fixture/opencode"),
+        )
+        .unwrap();
+        let loaded = settings(fixture.store()).unwrap();
+        assert!(loaded.opencode.enabled);
+        assert!(!loaded.opencode_web);
+        assert_eq!(loaded.codex, ProviderSettings::default().codex);
+    }
+
     /// A store with a fresh data directory, removed by [`Self::drop`].
     struct SettingsStore {
         directory: std::path::PathBuf,
@@ -1090,6 +1172,11 @@ mod tests {
             switches,
             codex: codex.clone(),
             claude: claude.clone(),
+            opencode: ProviderProgram {
+                enabled: false,
+                executable_path: None,
+            },
+            opencode_web: true,
             claude_commands: false,
             codex_web: false,
             claude_web: true,
@@ -1108,7 +1195,8 @@ mod tests {
             "# Peer Spec user settings. Other sections may be added without changing provider settings.\n\n\
              [provider]\nmodel_provider = \"codex\"\nmodel = \"gpt-6-astra\"\nreasoning_effort = \"high\"\ndebug_diagnostics = true\n\n\
              [provider.codex]\nenabled = true\nexecutable_path = \"/fixture/codex\"\nmcp_servers_enabled = false\nplugins_enabled = true\nskills_enabled = false\nweb = false\nauto_review = false\n\n\
-             [provider.claude]\nenabled = true\nexecutable_path = \"/fixture/claude\"\ncommands = false\nweb = true\nauto_review = true\n"
+             [provider.claude]\nenabled = true\nexecutable_path = \"/fixture/claude\"\ncommands = false\nweb = true\nauto_review = true\n\n\
+             [provider.opencode]\nenabled = false\nweb = true\n"
         );
 
         // The session switches combine Codex's integrations with the shared switches, and the

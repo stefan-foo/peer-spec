@@ -3,7 +3,7 @@ import { type ReactElement, type ReactNode, useEffect, useState } from "react";
 import { Button, Icon, InlineNotice } from "../../components";
 import type { ModelPickerState, ModelRef, ProviderKind, ProviderStatus } from "../../generated/bindings";
 import { setProviderModelsShown, toggleModelVisibility } from "../../ipc/agentSettings";
-import { agentModelKey, reasoningLabel } from "./agentChoice";
+import { agentModelKey, hasReasoningLevels, reasoningLabel } from "./agentChoice";
 import { useCollapsedModelGroups } from "./collapsedModelGroups";
 import { modelGroups } from "./modelGroups";
 import { ModelProviderGroup } from "./ModelProviderGroup";
@@ -236,7 +236,8 @@ export function ModelVisibilitySettings({
                         className="settings-table-cell settings-reasoning-chips"
                         aria-label={`${name} reasoning levels`}
                       >
-                        {row.reasoning.map((level) => (
+                        {!hasReasoningLevels(row.model) && <span>—</span>}
+                        {(hasReasoningLevels(row.model) ? row.reasoning : []).map((level) => (
                           <GuardedToggle
                             key={level.effort}
                             label={reasoningLabel(level.effort)}

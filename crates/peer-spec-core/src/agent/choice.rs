@@ -82,6 +82,7 @@ pub(super) struct PreparedChoice {
     codex: CodexSettings,
     /// Claude Code's section; a turned-off Claude Code refuses its models at admission.
     claude: ClaudeCodeSettings,
+    opencode: super::ProviderProgram,
     explicit: Option<AgentChoice>,
     advertised: Vec<(ProviderKind, Vec<AgentModel>)>,
 }
@@ -112,6 +113,7 @@ impl PreparedChoice {
                         .claude_models()
                         .known(&settings.claude)
                         .map(|known| known.models()),
+                    ProviderKind::OpenCode => None,
                     #[cfg(test)]
                     ProviderKind::Fake => Some(super::providers::fake::models()),
                 };
@@ -124,6 +126,7 @@ impl PreparedChoice {
             defaults,
             codex: settings.codex,
             claude: settings.claude,
+            opencode: settings.opencode,
             explicit,
             advertised,
         })
@@ -150,6 +153,11 @@ impl PreparedChoice {
         if configuration.model.provider == ProviderKind::ClaudeCode && !self.claude.enabled {
             return Err(claude::executable::refusal(
                 &crate::agent::InstallState::Disabled,
+            ));
+        }
+        if configuration.model.provider == ProviderKind::OpenCode && !self.opencode.enabled {
+            return Err(unavailable(
+                "OpenCode is turned off. Turn it on in Settings, or choose another model. No agent turn was started.",
             ));
         }
         match self
@@ -279,6 +287,10 @@ mod tests {
             }),
             codex: CodexSettings::default(),
             claude: ClaudeCodeSettings::default(),
+            opencode: super::super::ProviderProgram {
+                enabled: false,
+                executable_path: None,
+            },
             explicit: None,
             advertised: vec![(
                 ProviderKind::Codex,
