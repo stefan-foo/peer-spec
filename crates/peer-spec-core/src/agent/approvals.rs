@@ -91,9 +91,7 @@ pub(in crate::agent) fn question_request(
                 },
                 AgentQuestionOption {
                     label: ALLOW_ALL.into(),
-                    description:
-                        "The agent does this and later requests without asking (Full access)."
-                            .into(),
+                    description: "Also allows later requests (Full access).".into(),
                 },
                 AgentQuestionOption {
                     label: DENY.into(),
