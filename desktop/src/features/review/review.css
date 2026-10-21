@@ -1,6 +1,10 @@
 /* Proposal review (conversations-review.md §11): diff blocks, suggestion cards, full review. */
 
 .proposal-diff {
+  /* One column as wide as the longest row (at least the box), so a row's tint covers the whole scrollable width. */
+  display: grid;
+  grid-template-columns: minmax(max-content, 1fr);
+  align-content: start;
   box-sizing: border-box;
   max-height: 180px;
   min-height: 56px;
