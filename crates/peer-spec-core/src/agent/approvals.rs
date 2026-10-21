@@ -11,7 +11,9 @@
 //!
 //! A provider adapter translates its request into an [`AgentApprovalRequest`]; [`question_request`]
 //! turns that into the shared question request (one question, [`QUESTION_ID`], with the options
-//! [`ALLOW`] and [`DENY`]), so drafts, admission, delivery and the inbox work as for any question.
+//! [`ALLOW`], [`ALLOW_ALL`] and [`DENY`]), so drafts, admission, delivery and the inbox work as for
+//! any question. Admitting [`ALLOW_ALL`] switches the provider to full access first
+//! ([`switches_to_full_access`]); the request itself is then allowed like [`ALLOW`].
 //! The admitted answer comes back through [`decision`]; the adapter answers its provider in the
 //! request's own response shape. An adapter asks [`automatic_decision`] before holding a request
 //! and answers an automatic decision in the same shape. A stopped turn answers its open approvals
@@ -30,6 +32,9 @@ use std::path::Path;
 pub(in crate::agent) const QUESTION_ID: &str = "approval";
 /// The option label that allows the action once.
 pub(in crate::agent) const ALLOW: &str = "Allow";
+/// The option label that allows the action and switches the provider to full access, so its later
+/// requests, in this turn too, are allowed without asking. Every provider offers full access.
+pub(in crate::agent) const ALLOW_ALL: &str = "Allow all";
 /// The option label that refuses the action; the agent continues without it.
 pub(in crate::agent) const DENY: &str = "Deny";
 /// The largest text of an approval request, in bytes.
@@ -85,6 +90,12 @@ pub(in crate::agent) fn question_request(
                     description: "The agent does this once.".into(),
                 },
                 AgentQuestionOption {
+                    label: ALLOW_ALL.into(),
+                    description:
+                        "The agent does this and later requests without asking (Full access)."
+                            .into(),
+                },
+                AgentQuestionOption {
                     label: DENY.into(),
                     description: "The agent continues without it.".into(),
                 },
@@ -105,7 +116,7 @@ pub(in crate::agent) fn decision(
 ) -> Result<ApprovalDecision, WorkbenchError> {
     match answers {
         [answer] if answer.question_id == QUESTION_ID => match answer.answers.as_slice() {
-            [label] if label == ALLOW => Ok(ApprovalDecision::Allow),
+            [label] if label == ALLOW || label == ALLOW_ALL => Ok(ApprovalDecision::Allow),
             [label] if label == DENY => Ok(ApprovalDecision::Deny),
             _ => Err(invalid()),
         },
@@ -113,8 +124,21 @@ pub(in crate::agent) fn decision(
     }
 }
 
+/// Whether admitting `answers` to `request` switches the provider to full access: the answer is
+/// [`ALLOW_ALL`] to an approval request.
+pub(in crate::agent) fn switches_to_full_access(
+    request: &AgentQuestionRequest,
+    answers: &[AgentAnswer],
+) -> bool {
+    request.approval.is_some()
+        && matches!(answers, [answer] if answer.question_id == QUESTION_ID
+            && matches!(answer.answers.as_slice(), [label] if label == ALLOW_ALL))
+}
+
 fn invalid() -> WorkbenchError {
-    WorkbenchError::InvalidInput("An approval takes exactly one answer: Allow or Deny.".into())
+    WorkbenchError::InvalidInput(
+        "An approval takes exactly one answer: Allow, Allow all or Deny.".into(),
+    )
 }
 
 /// `approval` with every text bounded and at most [`PATH_LIMIT`] paths.
@@ -169,9 +193,9 @@ mod tests {
         let question = &request.questions[0];
         assert_eq!(question.id, QUESTION_ID);
         let labels: Vec<&str> = question.options.iter().map(|o| o.label.as_str()).collect();
-        assert_eq!(labels, [ALLOW, DENY]);
+        assert_eq!(labels, [ALLOW, ALLOW_ALL, DENY]);
         assert!(!question.is_other && !question.is_secret && request.is_blocking);
-        let approval = request.approval.unwrap();
+        let approval = request.approval.clone().unwrap();
         let command = approval.command.unwrap();
         assert!(command.len() <= TEXT_LIMIT && command.ends_with('…'));
         assert_eq!(approval.paths.len(), PATH_LIMIT);
@@ -182,6 +206,12 @@ mod tests {
             ApprovalDecision::Allow
         );
         assert_eq!(decision(&answer(&[DENY])).unwrap(), ApprovalDecision::Deny);
+        assert_eq!(
+            decision(&answer(&[ALLOW_ALL])).unwrap(),
+            ApprovalDecision::Allow
+        );
+        assert!(switches_to_full_access(&request, &answer(&[ALLOW_ALL])));
+        assert!(!switches_to_full_access(&request, &answer(&[ALLOW])));
         for invalid in [
             answer(&[]),
             answer(&["Maybe"]),
