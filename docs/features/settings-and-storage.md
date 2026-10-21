@@ -107,13 +107,12 @@ Validate with `pwsh scripts/test-core.ps1 -p peer-spec-core --test baseline_stor
 Settings → Providers → Claude Code has **Allow Claude Code to run commands**, on by default only where the
 core reports a command sandbox (macOS) and off by default on Windows (`save_claude_code_commands`, the
 `[provider.claude] commands` setting). With it off, Claude Code can only edit files in the agent's copy
-of the specification. It applies from the next Claude Code turn; a composer that sends with Claude Code
-with commands on and no sandbox shows a **Not sandboxed** tag beside its model chip. Where the core reports no command sandbox (Windows) the row carries
+of the specification. It applies from the next Claude Code turn; the composer shows no sandbox tag. Where the core reports no command sandbox (Windows) the row carries
 a **Not sandboxed** tag while it is on and its (i) popover says commands are not sandboxed on this
 computer and can change files outside the specification copy; where the sandbox exists (macOS) the
 popover says commands can write only in the copy and to temporary folders. Codex has no such switch.
 Focused validation, from `desktop/`: `npx vitest run src/features/settings`; with the real window:
-`node scripts/e2e/run.mjs settings claude-commands-tag`.
+`node scripts/e2e/run.mjs settings providers-page`.
 
 ## Web access (desktop)
 
