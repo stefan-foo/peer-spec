@@ -124,7 +124,7 @@ fn turn(
             providers::claude::turn::turn(state, run, configuration, capture, stop, commands)
         }
         ProviderKind::OpenCode => {
-            providers::opencode::turn::turn(state, run, configuration, capture, stop, commands)
+            providers::opencode::turn(state, run, configuration, capture, stop, commands)
         }
         #[cfg(test)]
         ProviderKind::Fake => providers::fake::turn(state, run, capture, stop, commands),

@@ -1,44 +1,58 @@
 //! Bounded ACP JSON-RPC over the shared process owner. Setup ignores history replay and refuses
-//! unsolicited requests. Turn notifications are correlated by session; only the prompt response
-//! completes a turn. Unknown request methods receive a JSON-RPC error.
-use super::invocation;
+//! unsolicited requests. Turn notifications are correlated by session; only prompt responses
+//! complete a turn. Unknown request methods receive a JSON-RPC error. User-facing messages name
+//! the provider of record; provider error details are never shown.
 use crate::agent::{AgentModel, ProviderKind, providers::process::ProviderProcess, unavailable};
 use crate::{Cancellation, WorkbenchError};
 use serde_json::{Value, json};
 use std::path::Path;
+use std::process::Command;
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
+
+/// The reasoning levels a provider prefers for one model identifier, most preferred first. An
+/// empty preference keeps the agent's reported level.
+pub(in crate::agent) type EffortPreference = fn(&str) -> &'static [&'static str];
 
 /// One owned ACP child. Drop closes stdin and reaps its process tree with bounded waits.
 pub(in crate::agent) struct Client {
     pub(super) process: ProviderProcess<Value>,
     next_id: u64,
+    provider: ProviderKind,
 }
 
 impl Client {
-    pub(super) fn start(
-        executable: &Path,
+    /// Spawns the provider's launch `command` and requires ACP protocol version 1 with session
+    /// loading before any session is opened.
+    pub(in crate::agent) fn start(
+        provider: ProviderKind,
+        command: Command,
         directory: &Path,
         scratch: &Path,
         cancellation: &Cancellation,
     ) -> Result<Self, WorkbenchError> {
-        let command = invocation::command(executable, scratch)?;
         let mut client = Self {
-            process: ProviderProcess::spawn(command, directory, scratch, "OpenCode")?,
+            process: ProviderProcess::spawn(command, directory, scratch, provider.display_name())?,
             next_id: 0,
+            provider,
         };
         let initialized = client.request("initialize", json!({"protocolVersion":1,"clientInfo":{"name":"Peer Spec","version":env!("CARGO_PKG_VERSION")},"clientCapabilities":{}}), cancellation)?;
         if initialized["protocolVersion"] != 1
             || initialized["agentCapabilities"]["loadSession"] != true
         {
-            return Err(unavailable(
-                "OpenCode did not advertise the required ACP session protocol.",
-            ));
+            return Err(unavailable(&format!(
+                "{} did not advertise the required ACP session protocol.",
+                provider.display_name()
+            )));
         }
         Ok(client)
     }
 
-    pub(super) fn new_session(
+    pub(in crate::agent) fn provider(&self) -> ProviderKind {
+        self.provider
+    }
+
+    pub(in crate::agent) fn new_session(
         &mut self,
         directory: &Path,
         cancellation: &Cancellation,
@@ -48,11 +62,12 @@ impl Client {
             json!({"cwd":directory,"mcpServers":[]}),
             cancellation,
         )?;
-        required_text(&session, "sessionId")?;
+        required_text(self.provider, &session, "sessionId")?;
         Ok(session)
     }
 
-    pub(super) fn send(
+    /// Writes one request and returns its id; the caller correlates the response.
+    pub(in crate::agent) fn send(
         &mut self,
         method: &str,
         params: Value,
@@ -66,7 +81,8 @@ impl Client {
         Ok(self.next_id)
     }
 
-    pub(super) fn request(
+    /// A setup request answered within 30 seconds; other frames meanwhile are refused.
+    pub(in crate::agent) fn request(
         &mut self,
         method: &str,
         params: Value,
@@ -88,16 +104,19 @@ impl Client {
         deadline: Instant,
     ) -> Result<Value, WorkbenchError> {
         cancellation.check()?;
+        let name = self.provider.display_name();
         if Instant::now() >= deadline {
-            return Err(unavailable("OpenCode's configuration read timed out."));
+            return Err(unavailable(&format!(
+                "{name}'s configuration read timed out."
+            )));
         }
         let id = self.send(method, params, cancellation)?;
         loop {
             cancellation.check()?;
             if Instant::now() >= deadline {
-                return Err(unavailable(
-                    "OpenCode did not answer its setup request within 30 seconds.",
-                ));
+                return Err(unavailable(&format!(
+                    "{name} did not answer its setup request within 30 seconds."
+                )));
             }
             match self
                 .process
@@ -105,22 +124,22 @@ impl Client {
                 .recv_timeout(Duration::from_millis(50))
             {
                 Ok(Ok(frame)) if frame["id"] == id && frame.get("method").is_none() => {
-                    return response(frame);
+                    return response(self.provider, frame);
                 }
                 Ok(Ok(frame)) => self.reject_request(&frame)?,
                 Ok(Err(reason)) => return Err(unavailable(&reason)),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => {
-                    return Err(unavailable(
-                        "OpenCode ended before answering its setup request.",
-                    ));
+                    return Err(unavailable(&format!(
+                        "{name} ended before answering its setup request."
+                    )));
                 }
             }
         }
     }
 
-    /// Selects a setting and requires OpenCode to confirm it before any prompt can be sent.
-    pub(super) fn set_option(
+    /// Selects a setting and requires the agent to confirm it before any prompt can be sent.
+    pub(in crate::agent) fn set_option(
         &mut self,
         session: &str,
         id: &str,
@@ -132,20 +151,21 @@ impl Client {
             json!({"sessionId":session,"configId":id,"value":value}),
             cancellation,
         )?;
-        confirm_option(&response, id, value)?;
+        confirm_option(self.provider, &response, id, value)?;
         Ok(response)
     }
 
     /// Reads each model's effort selector in one disposable metadata session. ACP reports
     /// efforts only for the selected model; the entire catalog read has a shared 30-second bound.
     /// Selecting a model sends no prompt and does not alter any conversation's session.
-    pub(super) fn models(
+    pub(in crate::agent) fn models(
         &mut self,
         session: &Value,
+        preference: EffortPreference,
         cancellation: &Cancellation,
     ) -> Result<Vec<AgentModel>, WorkbenchError> {
-        let session_id = required_text(session, "sessionId")?;
-        let options = model_options(session)?;
+        let session_id = required_text(self.provider, session, "sessionId")?;
+        let options = model_options(self.provider, session)?;
         let mut models = Vec::with_capacity(options.len());
         let deadline = Instant::now() + Duration::from_secs(30);
         for (id, display_name) in options {
@@ -155,13 +175,14 @@ impl Client {
                 cancellation,
                 deadline,
             )?;
-            confirm_option(&response, "model", &id)?;
-            let (reasoning_efforts, default_reasoning_effort) = offered_efforts(&id, &response)?;
+            confirm_option(self.provider, &response, "model", &id)?;
+            let (reasoning_efforts, default_reasoning_effort) =
+                offered_efforts(self.provider, preference(&id), &response)?;
             models.push(AgentModel {
-                provider: ProviderKind::OpenCode,
+                provider: self.provider,
                 id,
                 display_name,
-                description: "OpenCode's connected backend.".into(),
+                description: format!("{}'s connected backend.", self.provider.display_name()),
                 reasoning_efforts,
                 default_reasoning_effort,
             });
@@ -181,26 +202,19 @@ impl Client {
 }
 
 /// ACP adds a no-override sentinel to every effort selector. Offer concrete levels when present,
-/// preferring High for Anthropic/Google and Medium then High for OpenAI/OpenCode.
-/// Other backends keep their reported concrete selection, else their first advertised level.
+/// choosing the first `preferred` level the model offers, else its reported concrete selection,
+/// else its first advertised level.
 fn offered_efforts(
-    model: &str,
+    provider: ProviderKind,
+    preferred: &[&str],
     configuration: &Value,
 ) -> Result<(Vec<String>, String), WorkbenchError> {
-    let mut levels = efforts(configuration)?;
+    let mut levels = efforts(provider, configuration)?;
     levels.retain(|level| level != "default");
     if levels.is_empty() {
         // Internal no-override value for models with no reasoning setting; interfaces hide it.
         return Ok((vec!["default".into()], "default".into()));
     }
-    let backend = model.split('/').next().unwrap_or(model);
-    let preferred: &[&str] = if backend == "anthropic" || backend.starts_with("google") {
-        &["high"]
-    } else if matches!(backend, "openai" | "opencode") {
-        &["medium", "high"]
-    } else {
-        &[]
-    };
     let current = configuration["configOptions"]
         .as_array()
         .and_then(|options| options.iter().find(|option| option["id"] == "effort"))
@@ -215,79 +229,106 @@ fn offered_efforts(
     Ok((levels, selected))
 }
 
-pub(super) fn response(frame: Value) -> Result<Value, WorkbenchError> {
+/// The result of a correlated response; an error response is refused without its details.
+pub(super) fn response(provider: ProviderKind, frame: Value) -> Result<Value, WorkbenchError> {
+    let name = provider.display_name();
     if frame.get("error").is_some() {
         // Provider errors may include source, credentials or arbitrary tool output.
-        return Err(unavailable(
-            "OpenCode refused the ACP request. Check its authentication and the selected model, then retry with a new agent context if needed.",
-        ));
+        return Err(unavailable(&format!(
+            "{name} refused the ACP request. Check its authentication and the selected model, then retry with a new agent context if needed."
+        )));
     }
     frame
         .get("result")
         .cloned()
-        .ok_or_else(|| unavailable("OpenCode sent a response without a result."))
+        .ok_or_else(|| unavailable(&format!("{name} sent a response without a result.")))
 }
 
-pub(super) fn required_text<'a>(value: &'a Value, key: &str) -> Result<&'a str, WorkbenchError> {
+pub(in crate::agent) fn required_text<'a>(
+    provider: ProviderKind,
+    value: &'a Value,
+    key: &str,
+) -> Result<&'a str, WorkbenchError> {
     value
         .get(key)
         .and_then(Value::as_str)
         .filter(|v| !v.trim().is_empty() && v.len() <= 256)
-        .ok_or_else(|| unavailable("OpenCode sent missing or invalid ACP metadata."))
+        .ok_or_else(|| {
+            unavailable(&format!(
+                "{} sent missing or invalid ACP metadata.",
+                provider.display_name()
+            ))
+        })
 }
 
 /// Validated model IDs and names from connected backends. These become offered models only
 /// after `Client::models` has read their individual effort selectors successfully.
-pub(super) fn model_options(session: &Value) -> Result<Vec<(String, String)>, WorkbenchError> {
+pub(in crate::agent) fn model_options(
+    provider: ProviderKind,
+    session: &Value,
+) -> Result<Vec<(String, String)>, WorkbenchError> {
+    let name = provider.display_name();
     let config = session["configOptions"]
         .as_array()
-        .ok_or_else(|| unavailable("OpenCode did not report its model configuration."))?;
+        .ok_or_else(|| unavailable(&format!("{name} did not report its model configuration.")))?;
     let model = config
         .iter()
         .find(|option| option["id"] == "model" && option["type"] == "select")
-        .ok_or_else(|| unavailable("OpenCode did not report a model selector."))?;
+        .ok_or_else(|| unavailable(&format!("{name} did not report a model selector.")))?;
     let options = model["options"]
         .as_array()
-        .ok_or_else(|| unavailable("OpenCode sent an invalid model selector."))?;
+        .ok_or_else(|| unavailable(&format!("{name} sent an invalid model selector.")))?;
     if options.len() > 4096 {
-        return Err(unavailable("OpenCode listed more than 4096 models."));
+        return Err(unavailable(&format!(
+            "{name} listed more than 4096 models."
+        )));
     }
     let mut models = Vec::new();
     for option in options {
-        let id = required_text(option, "value")?;
+        let id = required_text(provider, option, "value")?;
         if !id.contains('/')
             || models
                 .iter()
                 .any(|(value, _): &(String, String)| value == id)
         {
-            return Err(unavailable(
-                "OpenCode listed an invalid or duplicate model identifier.",
-            ));
+            return Err(unavailable(&format!(
+                "{name} listed an invalid or duplicate model identifier."
+            )));
         }
-        models.push((id.into(), required_text(option, "name")?.into()));
+        models.push((id.into(), required_text(provider, option, "name")?.into()));
     }
     Ok(models)
 }
 
-fn confirm_option(response: &Value, id: &str, value: &str) -> Result<(), WorkbenchError> {
+fn confirm_option(
+    provider: ProviderKind,
+    response: &Value,
+    id: &str,
+    value: &str,
+) -> Result<(), WorkbenchError> {
     if !response["configOptions"].as_array().is_some_and(|options| {
         options
             .iter()
             .any(|option| option["id"] == id && option["currentValue"] == value)
     }) {
-        return Err(unavailable(
-            "OpenCode did not confirm the requested agent, model or reasoning level. No prompt was sent.",
-        ));
+        return Err(unavailable(&format!(
+            "{} did not confirm the requested agent, model or reasoning level. No prompt was sent.",
+            provider.display_name()
+        )));
     }
     Ok(())
 }
 
 /// An absent effort selector means the model offers no override. A present but malformed
 /// selector is an error, never a reason to silently use Default. Default means no variant override.
-pub(super) fn efforts(configuration: &Value) -> Result<Vec<String>, WorkbenchError> {
+pub(super) fn efforts(
+    provider: ProviderKind,
+    configuration: &Value,
+) -> Result<Vec<String>, WorkbenchError> {
+    let name = provider.display_name();
     let options = configuration["configOptions"]
         .as_array()
-        .ok_or_else(|| unavailable("OpenCode did not report its model configuration."))?;
+        .ok_or_else(|| unavailable(&format!("{name} did not report its model configuration.")))?;
     let selectors: Vec<_> = options
         .iter()
         .filter(|option| option["id"] == "effort")
@@ -296,29 +337,31 @@ pub(super) fn efforts(configuration: &Value) -> Result<Vec<String>, WorkbenchErr
         return Ok(vec!["default".into()]);
     };
     if selectors.len() != 1 || selector["type"] != "select" {
-        return Err(unavailable("OpenCode sent an invalid reasoning selector."));
+        return Err(unavailable(&format!(
+            "{name} sent an invalid reasoning selector."
+        )));
     }
     let values = selector["options"]
         .as_array()
         .filter(|values| !values.is_empty() && values.len() <= 64)
-        .ok_or_else(|| unavailable("OpenCode sent invalid reasoning levels."))?;
+        .ok_or_else(|| unavailable(&format!("{name} sent invalid reasoning levels.")))?;
     let mut efforts = Vec::new();
     for option in values {
-        let value = required_text(option, "value")?;
+        let value = required_text(provider, option, "value")?;
         if value.len() > 64 || efforts.iter().any(|effort| effort == value) {
-            return Err(unavailable(
-                "OpenCode listed invalid or duplicate reasoning levels.",
-            ));
+            return Err(unavailable(&format!(
+                "{name} listed invalid or duplicate reasoning levels."
+            )));
         }
         efforts.push(value.into());
     }
-    let current = required_text(selector, "currentValue")?;
+    let current = required_text(provider, selector, "currentValue")?;
     if !efforts.iter().any(|effort| effort == current)
         || !efforts.iter().any(|effort| effort == "default")
     {
-        return Err(unavailable(
-            "OpenCode sent an invalid default reasoning level.",
-        ));
+        return Err(unavailable(&format!(
+            "{name} sent an invalid default reasoning level."
+        )));
     }
     Ok(efforts)
 }

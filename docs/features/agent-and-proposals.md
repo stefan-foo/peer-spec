@@ -90,8 +90,18 @@ disables importing Claude Code's local prompts/settings/skills; it does not disa
 Custom backends configured only in the user's OpenCode configuration are not loaded by this
 isolated adapter. The Web access switch governs web tools; an approved shell command can still
 access the network. OpenCode has no automatic approval reviewer in Peer Spec. Question
-forms, Steer now, prompt refinement, reconciliation and manual compaction are unavailable; ordinary
+forms, prompt refinement, reconciliation and manual compaction are unavailable; ordinary
 follow-ups still run after the current turn.
+
+**Steer now** works: the message is sent as another prompt on the running OpenCode session,
+which takes it into its agent loop at the next step (if the loop already finished, OpenCode runs
+it as its own loop). The message counts as delivered only when OpenCode answers that prompt with
+a completed turn; an error answer returns it to the list. The turn finishes after the original
+prompt and the steered one have both answered, and the reply contains the text of both. One
+steered message is sent at a time; messages queued after the original prompt answered wait for
+the next turn. A Stop before the steered prompt answers leaves it undecided: it is not re-sent.
+A steered message that selects a `$` skill is not sent during the turn; it returns to the list
+and runs as the next turn, where its skill is captured.
 
 Explicit `$` skill selections work through Peer Spec's existing skill picker. The selected
 package is captured and digest-checked, then its SKILL.md instructions and captured resource
@@ -108,7 +118,8 @@ no database schema upgrade is needed. The new `opencode` provider ID is persiste
 authors and runs, and `[provider.opencode]` is added on a settings save. Older settings keep it off.
 Older builds cannot read choices or runs naming this provider.
 
-Focused validation: `./scripts/test-core.sh -p peer-spec-core opencode`; provider settings regression:
+Focused validation: `./scripts/test-core.sh -p peer-spec-core providers::acp` (the generic ACP
+turn driver, including steering) and `./scripts/test-core.sh -p peer-spec-core opencode`; provider settings regression:
 `./scripts/test-core.sh -p peer-spec-core agent::persistence`; captured skill validation:
 `./scripts/test-core.sh -p peer-spec-core --lib agent::skills`; in `desktop/`,
 `npm test -- src/features/settings src/features/usage src/features/composer` and `npm run typecheck`.
