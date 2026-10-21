@@ -228,7 +228,7 @@ fn prompt(capture: &Capture, cancellation: &Cancellation) -> Result<String, Work
                 "The captured skill selection is missing. No agent prompt was sent.",
             ));
         }
-        prompt.push_str("\n\nThe user explicitly selected the following skills. Follow their instructions for this request within Peer Spec's file and command permissions. Resolve supporting files relative to each captured package_directory; use these captured packages rather than the original skill locations. Commands still require approval.\n");
+        prompt.push_str("\n\nThe user explicitly selected the following skills. Follow their instructions for this request within Peer Spec's file and command permissions. Resolve supporting files relative to each captured package_directory; use these captured packages rather than the original skill locations. Commands follow Peer Spec's approval settings.\n");
         prompt.push_str(&serde_json::to_string(&skills)?);
     }
     let context = capture.additional_context(EditingMeans::UnconfinedCommands, None)?;
@@ -616,9 +616,9 @@ impl Live {
     }
 
     /// Routes one permission request: file tools are checked by the turn's [`FileAuthority`],
-    /// web tools by the Web access switch, and commands ask the person
-    /// ([`Self::command_approval`]). Anything else, a foreign session or a second simultaneous
-    /// request is cancelled.
+    /// web tools by the Web access switch, and commands follow the provider's approval mode
+    /// ([`Self::command_approval`]). Anything else, a foreign session or, outside full access, a
+    /// second request while one waits for the person is cancelled.
     fn permission(
         &mut self,
         state: &Arc<CoreState>,
@@ -632,7 +632,14 @@ impl Live {
             ))
         })?;
         let params = &frame["params"];
-        if params["sessionId"] != self.session_id || self.open.is_some() {
+        if params["sessionId"] != self.session_id {
+            return self.reply(id, None);
+        }
+        // A request that arrives while one waits for the person is refused, unless the person
+        // has since chosen full access, under which no request waits.
+        if self.open.is_some()
+            && approvals::automatic_decision(state.directory(), self.client.provider())?.is_none()
+        {
             return self.reply(id, None);
         }
         let call = permission_call(self.client.provider(), &params["toolCall"], &self.tools)?;
@@ -665,8 +672,9 @@ impl Live {
         }
     }
 
-    /// A shell command asks the person: the request is held as the run's approval until the
-    /// admitted answer ([`Self::answer`]). A request without a command is cancelled.
+    /// A shell command is allowed at once under full access (read when the request arrives);
+    /// otherwise it asks the person, held as the run's approval until the admitted answer
+    /// ([`Self::answer`]). A request without a command is cancelled.
     fn command_approval(
         &mut self,
         state: &Arc<CoreState>,

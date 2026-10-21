@@ -47,6 +47,10 @@ pub(in crate::agent) fn resolve(program: &ProviderProgram) -> Option<PathBuf> {
     if let Some(local) = folders.local_app_data {
         candidates.push(local.join("Microsoft/WinGet/Links").join(&name));
     }
+    // npm's global install puts only a script shim on PATH; its package holds the native program.
+    if let Some(roaming) = folders.roaming_app_data {
+        candidates.push(roaming.join("npm/node_modules/opencode-ai/bin").join(&name));
+    }
     candidates.into_iter().find(|p| launchable(p))
 }
 

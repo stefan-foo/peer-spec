@@ -502,3 +502,108 @@ fn real_opencode_command_approval() {
         );
     }
 }
+
+/// Full access and Steer now against the installed provider: the run's commands are allowed
+/// without a question, and a message steered while a slow command runs is taken into the same
+/// turn (delivered by its own `end_turn` response) and shapes the final answer.
+#[test]
+#[ignore = "uses the user's OpenCode Anthropic API credentials for one small command turn"]
+fn real_opencode_full_access_and_steer() {
+    let (fixture, app) = installed_opencode();
+    app.save_provider_approval_mode(
+        ProviderKind::OpenCode,
+        crate::agent::ApprovalMode::FullAccess,
+    )
+    .unwrap();
+    let cwd = std::fs::canonicalize(fixture.root.join("spec")).unwrap();
+    let draft = app
+        .start_reply_draft(&fixture.conversation_id, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    let body = format!(
+        "Use the bash tool once with command exactly `sleep 8 && echo slept` and workdir exactly `{}`. Do not read or edit files. Then reply with one short sentence.",
+        cwd.display()
+    );
+    let draft = app
+        .save_draft(&draft.id, draft.revision, &draft.title, &body)
+        .unwrap();
+    let posted = app
+        .submit_message(&draft.id, draft.revision, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    let run = app
+        .begin_agent_action(
+            &fixture.conversation_id,
+            &uuid::Uuid::new_v4().to_string(),
+            app.read_conversation(&fixture.conversation_id)
+                .unwrap()
+                .message_version,
+            &posted.message_id,
+            AgentActionIntent::Answer,
+            None,
+        )
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(120);
+    let steer = uuid::Uuid::new_v4().to_string();
+    let mut steered_at = None;
+    let finished = loop {
+        let current = app.agent_run(&run.run_id).unwrap();
+        if !current.status.is_active() {
+            break current;
+        }
+        assert_ne!(
+            current.status,
+            AgentRunStatus::WaitingForAnswers,
+            "full access must not ask"
+        );
+        if Instant::now() >= deadline {
+            app.stop_agent(&run.run_id).unwrap();
+            app.wait_for_agents_to_stop(Duration::from_secs(10))
+                .unwrap();
+            panic!("Real OpenCode full access turn timed out");
+        }
+        // Steer once the slow command is running.
+        let commanding = app
+            .conversation_work_steps(&fixture.conversation_id)
+            .unwrap()
+            .iter()
+            .filter(|run_steps| run_steps.run_id == run.run_id)
+            .flat_map(|run_steps| run_steps.steps.iter().flatten())
+            .any(|step| step.kind == crate::agent::work_steps::RunWorkStepKind::Command);
+        if steered_at.is_none() && current.status == AgentRunStatus::Running && commanding {
+            app.steer_text(
+                &run.run_id,
+                &steer,
+                "Also end your final reply with the word BANANA.",
+            )
+            .unwrap();
+            steered_at = Some(Instant::now());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    assert_eq!(
+        finished.status,
+        AgentRunStatus::Completed,
+        "{:?}",
+        finished.error
+    );
+    assert!(steered_at.is_some(), "the command never started");
+    assert!(
+        app.list_agent_question_drafts(&run.run_id)
+            .unwrap()
+            .is_empty()
+    );
+    let receipt = app.agent_steering(&steer).unwrap().unwrap();
+    assert_eq!(
+        receipt.status,
+        crate::agent::AgentSteeringStatus::Delivered,
+        "{receipt:?}"
+    );
+    let messages = app.list_messages(&fixture.conversation_id, 0).unwrap();
+    let answer = &messages.last().unwrap().body;
+    println!("Real OpenCode full access + steer: {answer:?}");
+    assert!(answer.contains("BANANA"), "{answer:?}");
+    app.stop_all_agents().unwrap();
+    assert!(
+        app.wait_for_agents_to_stop(Duration::from_secs(10))
+            .unwrap()
+    );
+}

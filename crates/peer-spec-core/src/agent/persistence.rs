@@ -197,7 +197,7 @@ pub(super) struct ProviderSettings {
     pub claude: ClaudeCodeSettings,
     /// OpenCode's opt-in program. Older settings without this section keep it off.
     pub opencode: ProviderProgram,
-    /// Whether OpenCode's web tools are offered. Commands still require approval.
+    /// Whether OpenCode's web tools are offered.
     pub opencode_web: bool,
     /// Whether Claude Code turns may run commands (SPEC-016 DD-08).
     pub claude_commands: bool,
