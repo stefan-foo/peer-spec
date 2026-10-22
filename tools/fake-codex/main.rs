@@ -18,6 +18,12 @@
 //!
 //! - `log`: a file that gets `spawn <arguments>` once and `request <method>` per request.
 //! - `requests`: a file that gets every received line verbatim.
+//!   A `turn/start` line carries the turn's input items in `params.input`: the text, then one
+//!   `{"type":"localImage","path":…}` per image the message attached (composer attachments), so a
+//!   scenario asserts the item and the file at its path from this file. Schema generation must
+//!   advertise the `localImage` variant of `UserInput` (`schema.files` `TurnStartParams.json`:
+//!   `definitions.UserInput.oneOf` with `properties.type.enum == ["localImage"]` and
+//!   `properties.path.type == "string"`) for a turn with an image to start.
 //! - `schema`: `{"steps": [...], "files": {"<name>": <json>}, "exit": <code>}` for schema
 //!   generation; files are written under `<out>/v2`. Without it, schema generation exits 1.
 //! - `features`: `{"exit": <code>, "empty_configuration_exit": <code>}` for `features list`, which

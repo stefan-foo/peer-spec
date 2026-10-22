@@ -772,3 +772,118 @@ fn steer_with_a_skill_selection_is_refused_before_sending() {
     std::fs::remove_file(marker).unwrap();
     std::fs::remove_file(release).unwrap();
 }
+
+/// `script` whose agent reports `image` as its `promptCapabilities.image`.
+fn with_image_prompts(mut script: Value, image: bool) -> Value {
+    script["rules"][0]["steps"][0]["respond"]["agentCapabilities"]["promptCapabilities"] =
+        json!({"image": image});
+    script
+}
+
+/// Attachments: `initialize`'s `promptCapabilities.image` decides the models' image support
+/// (absent: ACP's default, `false`; unreadable: unknown), the composer reports it for the
+/// selected model, and files are usable either way.
+#[test]
+fn the_agents_image_capability_becomes_the_models_attachment_support() {
+    use crate::agent::{AttachmentSupport, InputSupport};
+    for (script, images) in [
+        (
+            with_image_prompts(script(completed("Seen.")), true),
+            InputSupport::Supported,
+        ),
+        (
+            with_image_prompts(script(completed("Seen.")), false),
+            InputSupport::Unsupported,
+        ),
+        (script(completed("Seen.")), InputSupport::Unsupported),
+        (
+            {
+                let mut unreadable = script(completed("Seen."));
+                unreadable["rules"][0]["steps"][0]["respond"]["agentCapabilities"]["promptCapabilities"] =
+                    json!({"image": "yes"});
+                unreadable
+            },
+            InputSupport::Unknown,
+        ),
+    ] {
+        let provider = FakeAgent::new(script);
+        // Before any discovery the composer only knows that files work.
+        let before = provider
+            .app
+            .composer_state(&provider.fixture.conversation_id)
+            .unwrap();
+        assert_eq!(
+            before.attachments,
+            AttachmentSupport::with_images(InputSupport::Unknown)
+        );
+        let setup = provider.app.discover_agent().unwrap();
+        let model = setup
+            .models
+            .iter()
+            .find(|model| model.provider == ProviderKind::OpenCode)
+            .unwrap();
+        assert_eq!(model.attachments, AttachmentSupport::with_images(images));
+        let after = provider
+            .app
+            .composer_state(&provider.fixture.conversation_id)
+            .unwrap();
+        assert_eq!(after.attachments, AttachmentSupport::with_images(images));
+    }
+}
+
+/// A message of only attachments reaches an agent that takes images as an image block after the
+/// text; a file that is not an image is only listed, by path, in the text.
+#[test]
+fn an_image_is_sent_as_a_block_and_a_file_is_listed_by_path() {
+    use crate::agent::capture::attachments::tests::{png, post};
+    let provider = FakeAgent::new(with_image_prompts(script(completed("Seen.")), true));
+    let shot = png(640, 480);
+    post(
+        &provider.app,
+        &provider.fixture,
+        "",
+        &[("shot.png", &shot), ("notes.md", b"# Notes")],
+    );
+    let run = provider.ask(AgentActionIntent::Answer);
+    let run = provider.wait(&run.run_id, |run| !run.status.is_active());
+    assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
+    let prompt = prompts(&provider).remove(0)["params"]["prompt"].clone();
+    let blocks = prompt.as_array().unwrap();
+    assert_eq!(blocks.len(), 2, "{prompt}");
+    assert_eq!(blocks[0]["type"], "text");
+    let text = blocks[0]["text"].as_str().unwrap();
+    assert!(text.contains("peerspec_attachments"), "{text}");
+    assert!(text.contains("notes.md"), "{text}");
+    assert!(text.contains("2-notes.md"), "{text}");
+    assert_eq!(
+        blocks[1],
+        json!({"type":"image","mimeType":"image/png",
+            "data":crate::agent::providers::base64::encode(&shot)})
+    );
+}
+
+/// An agent that does not take images refuses the turn before any prompt, so no image is lost
+/// silently.
+#[test]
+fn an_agent_without_image_prompts_refuses_a_turn_with_an_image() {
+    use crate::agent::capture::attachments::tests::{png, post};
+    let provider = FakeAgent::new(script(completed("Must not be sent.")));
+    post(
+        &provider.app,
+        &provider.fixture,
+        "What is this?",
+        &[("shot.png", &png(64, 64))],
+    );
+    let run = provider.ask(AgentActionIntent::Answer);
+    let run = provider.wait(&run.run_id, |run| !run.status.is_active());
+    assert_eq!(run.status, AgentRunStatus::Failed);
+    assert!(
+        run.error
+            .as_deref()
+            .unwrap_or_default()
+            .contains("can't read images"),
+        "{:?}",
+        run.error
+    );
+    assert!(prompts(&provider).is_empty());
+}
