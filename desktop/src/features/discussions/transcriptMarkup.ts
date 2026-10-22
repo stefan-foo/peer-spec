@@ -148,13 +148,13 @@ function workMarkup(runId: string, model: WorkLineModel, actions: readonly RunFa
       : stopped
         ? '<span class="visually-hidden" role="status">The agent’s turn was stopped</span>'
         : "";
+  // A settled turn's own line: "Failed" for a failure, "Stopped after 41s" for a stop.
+  const settledLabel = failed ? model.summary : model.stopped;
   const summary = model.active
     ? runningSummary(model.startedAt)
-    : failed
-      ? `<p class="discussion-work-summary"><span class="discussion-work-toggle"><span class="discussion-work-label">${escapeText(model.summary)}</span></span></p>`
-      : stopped
-        ? `<p class="discussion-work-summary"><span class="discussion-work-toggle"><span class="discussion-work-label">${escapeText(model.stopped ?? "")}</span></span></p>`
-        : "";
+    : settledLabel !== null
+      ? `<p class="discussion-work-summary"><span class="discussion-work-toggle"><span class="discussion-work-label">${escapeText(settledLabel)}</span></span></p>`
+      : "";
   // The streamed answer is the core's rendering of its Markdown, which the renderer sanitizes like a message.
   const interim =
     model.interimHtml === null ? "" : `<div class="discussion-work-interim">${model.interimHtml}</div>`;

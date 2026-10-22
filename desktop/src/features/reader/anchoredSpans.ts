@@ -65,6 +65,25 @@ export class SourceSpanMap {
   }
 
   /**
+   * The span nearest the source byte `byte` when none covers it (a blank line, a code fence): the
+   * first one after it in the source, else the last one before it; `null` without spans.
+   */
+  nearest(byte: number): number | null {
+    let following: { index: number; start: number } | null = null;
+    let preceding: { index: number; end: number } | null = null;
+    for (const [index, span] of this.spans.entries()) {
+      if (span.end_utf8 > byte) {
+        if (following === null || span.start_utf8 < following.start) {
+          following = { index, start: span.start_utf8 };
+        }
+      } else if (preceding === null || span.end_utf8 > preceding.end) {
+        preceding = { index, end: span.end_utf8 };
+      }
+    }
+    return (following ?? preceding)?.index ?? null;
+  }
+
+  /**
    * The UTF-16 offset in a span's rendered text of the source byte `byte`. A span whose text is
    * exactly its source (as many bytes) maps byte for byte; a transformed one (escapes, entities)
    * has no partial mapping, so an endpoint inside it takes the span's start or end, as the core's

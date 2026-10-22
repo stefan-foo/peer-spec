@@ -374,9 +374,11 @@ export function DocumentReader({
       setSourceReveal({ byte: citedLine.start, serial: ++revealSerial.current });
       return;
     }
-    const covered = sourceMap.covered(citedLine.start, citedLine.end);
-    if (covered !== null) {
-      setReveal({ path: citedLine.path, span: covered.first, serial: ++revealSerial.current });
+    // A line with no rendered text of its own (a blank line, a code fence) shows the passage nearest it.
+    const span =
+      sourceMap.covered(citedLine.start, citedLine.end)?.first ?? sourceMap.nearest(citedLine.start);
+    if (span !== null) {
+      setReveal({ path: citedLine.path, span, serial: ++revealSerial.current });
     }
   }, [citedLine, sourceMap, mode]);
   const sourceRevealed = useCallback((serial: number) => {

@@ -59,6 +59,12 @@ export function keyLabel(key: string, platform: Platform | undefined): string {
   }
 }
 
+/** `key` with Shift alone, as the platform spells it: `⇧Return` on macOS, `Shift+Enter` elsewhere. */
+export function shiftedKeyLabel(key: string, platform: Platform | undefined): string {
+  const label = keyLabel(key, platform);
+  return platform === "macos" ? `⇧${label}` : `Shift+${label}`;
+}
+
 /**
  * `shortcut` spelled as the platform spells it in menus and tooltips: `⌥⇧⌘F` on macOS,
  * `Ctrl+Alt+Shift+F` elsewhere.

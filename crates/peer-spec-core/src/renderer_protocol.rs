@@ -780,7 +780,7 @@ const HOST_MESSAGES: &[HostMessage] = &[
     HostMessage {
         name: "revealSpan",
         function: "peerSpecRevealSpan",
-        purpose: "Scrolls the element of a source span (a line a link or citation names) to the top of the view; returns false when the generation is stale or the span has no element.",
+        purpose: "Shows the passage of a source span (a line a link or citation names) a third of the way down the view, briefly highlighted; returns false when the generation is stale or the span has no element.",
         arguments: &[
             Field::new("spanIndex", Kind::Integer).limited("maximumSpanIndex"),
             GENERATION_ID,

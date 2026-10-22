@@ -118,16 +118,31 @@ describe("documentToOpen", () => {
     documents: { kind: "loaded" as const, entries: paths.map(entry), warnings: [] },
   });
 
-  it("opens the first document in the core's order for a specification not shown before", () => {
-    expect(documentToOpen(loaded("s1", "requirements.md", "design.md"), "s1", undefined)).toBe(
+  it("opens the design of a specification not shown before, else its requirements", () => {
+    expect(
+      documentToOpen(loaded("s1", ".config.yaml", "requirements.md", "design.md"), "s1", undefined),
+    ).toBe("design.md");
+    expect(documentToOpen(loaded("s1", ".config.yaml", "requirements.md"), "s1", undefined)).toBe(
       "requirements.md",
     );
   });
 
+  it("opens the first Markdown document when there is no design or requirements", () => {
+    const listing = {
+      specificationId: "s1",
+      documents: {
+        kind: "loaded" as const,
+        entries: [{ ...entry(".config.yaml"), kind: "SourceText" as const }, entry("notes.md")],
+        warnings: [],
+      },
+    };
+    expect(documentToOpen(listing, "s1", undefined)).toBe("notes.md");
+  });
+
   it("reopens the document last shown for the specification while it is still listed", () => {
-    const listing = loaded("s1", "requirements.md", "design.md");
-    expect(documentToOpen(listing, "s1", "design.md")).toBe("design.md");
-    expect(documentToOpen(listing, "s1", "removed.md")).toBe("requirements.md");
+    const listing = loaded("s1", "requirements.md", "design.md", "tasks.md");
+    expect(documentToOpen(listing, "s1", "tasks.md")).toBe("tasks.md");
+    expect(documentToOpen(listing, "s1", "removed.md")).toBe("design.md");
   });
 
   it("opens nothing until the specification's listing is loaded, or when it has no documents", () => {

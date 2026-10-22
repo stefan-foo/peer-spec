@@ -103,3 +103,14 @@ describe("anchoredSpans", () => {
     ).toEqual([[0, 1]]);
   });
 });
+
+describe("SourceSpanMap.nearest", () => {
+  const map = new SourceSpanMap("design.md", "r2", spans);
+
+  it("takes the span after a byte that no span covers, else the last one before it", () => {
+    expect(map.nearest(10)).toBe(1);
+    expect(map.nearest(18)).toBe(2);
+    expect(map.nearest(45)).toBe(2);
+    expect(new SourceSpanMap("design.md", "r2", []).nearest(0)).toBeNull();
+  });
+});
