@@ -425,3 +425,25 @@ when notices are long or the window is short. Focused checks from `desktop/`: `n
 src/features/review/transcriptSlots.test.ts src/features/reader/ContentSurface.test.ts
 src/features/review/SuggestionCard.test.ts`. Check transcript placement and the complete review
 dialog in the rebuilt app as well.
+
+## Attachments in the transcript and their preview (desktop)
+
+A message's attachments sit above its bubble, aligned with it (your own on the right). Images are
+one picture up to 240 x 180 at its own aspect, or a two-column grid of 132 x 96 tiles: at most four,
+and when there are more images the fourth tile is dimmed with "+N" (the number of images from that
+tile on) and opens the preview at that image. Files are chips (glyph, name, size) under the images;
+more than four collapse behind "+N files", which opens in place. Space for an image is reserved from
+its recorded size, so nothing jumps while it loads. A tile whose bytes could not be loaded (for
+example a shared discussion's host is offline) shows a neutral placeholder with the file name and a
+tooltip, never a broken-image icon; drawing the transcript again tries it again. Agent messages show
+their attachments the same way.
+
+Clicking or pressing Enter on an image opens the preview, a native modal dialog over the whole window
+(outside the sandboxed transcript frame): the image fitted to the window, previous and next buttons
+and the arrow keys, a filmstrip of all the message's images, the name, pixel size and file size,
+Copy image (a PNG on the clipboard), Open in default app and Close or Escape; the focus returns to
+the transcript. A file chip opens the file in its default application. The frame posts
+`openAttachment` with the attachment's position in the message; `DiscussionThread` decides between
+the preview and the application. Focused check, on screen with the real window (it sends messages
+with attachments through the core and records the opener instead of starting an application):
+`node scripts/e2e/run.mjs transcript-attachments`.

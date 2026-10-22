@@ -73,6 +73,7 @@
     [references.asset.attribute, { tag: "img", valid: validReferencePath }],
     [references.asset.specificationAttribute, { tag: "img", valid: value => identifierPattern.test(value) }],
     [references.asset.revisionAttribute, { tag: "img", valid: value => /^[a-f0-9]{64}$/.test(value) }],
+    [references.attachment.attribute, { tag: "img", valid: value => /^[a-f0-9]{64}$/.test(value) }],
     [references.document.attribute, { tag: "a", valid: validReferencePath }],
     [references.document.fragmentAttribute, { tag: "a", valid: value => anchorPattern.test(value) }],
     [references.citation.attribute, { tag: "a", valid: validReferencePath }],
@@ -154,6 +155,12 @@
     const reference = referenceRules.get(attribute);
     if (reference) {
       data.keepAttr = tag === reference.tag && reference.valid(data.attrValue);
+      return;
+    }
+    // An image's size reserves its space before the bytes arrive (the transcript's attachment pictures). A plain
+    // number of at most five digits is inert, but the sanitizer would drop it as a possible URL.
+    if ((attribute === "width" || attribute === "height") && tag === "img") {
+      data.keepAttr = /^[1-9][0-9]{0,4}$/.test(data.attrValue);
       return;
     }
     // Content never carries a source: images arrive as references and the host maps them to one.
@@ -274,7 +281,7 @@
       // element's `datetime`, the instant a transcript message's hover row words relative to now.
       ALLOW_DATA_ATTR: false,
       ADD_ATTR: inertContentAttributes,
-      ADD_URI_SAFE_ATTR: inertContentAttributes,
+      ADD_URI_SAFE_ATTR: [...inertContentAttributes, "width", "height"],
       SANITIZE_DOM: true,
       ALLOWED_URI_REGEXP: /^#/
     });
@@ -283,7 +290,7 @@
   // Maps the scheme-neutral references Rust emits (images, document links, citations) to the URLs the host
   // serves them from. Run on sanitized markup only; the references were validated by the sanitizer hook.
   function resolveHostReferences(root) {
-    const { asset, document: documentLink, citation, external } = references;
+    const { asset, attachment, document: documentLink, citation, external } = references;
     root.querySelectorAll(`img[${asset.attribute}]`).forEach(image => {
       const specification = image.getAttribute(asset.specificationAttribute);
       const revision = image.getAttribute(asset.revisionAttribute);
@@ -293,6 +300,17 @@
       }
       const url = window.peerSpecHostURL("asset", { specification, path: image.getAttribute(asset.attribute), revision });
       if (url !== null) image.setAttribute("src", url);
+    });
+    root.querySelectorAll(`img[${attachment.attribute}]`).forEach(image => {
+      // Not a broken-image icon: a tile whose bytes did not arrive (a guest's host offline) shows a neutral
+      // placeholder with the name. The tile is held here because a host may replace the failed image with its own
+      // placeholder first; the listener goes on before the source, since the root is not in the document yet. The
+      // next render of the transcript makes a new image, which tries again.
+      const tile = image.closest(".attachment-image");
+      image.addEventListener("error", () => tile?.classList.add("is-failed"));
+      const url = window.peerSpecHostURL("attachment", { digest: image.getAttribute(attachment.attribute) });
+      if (url !== null) image.setAttribute("src", url);
+      else tile?.classList.add("is-failed");
     });
     root.querySelectorAll(`a[${documentLink.attribute}]`).forEach(link => {
       const url = window.peerSpecHostURL("document", {
@@ -692,6 +710,60 @@
     button.parentElement.querySelectorAll("button.discussion-suggested-reply").forEach(other => { other.disabled = true; });
     const { messageID, index } = button.peerSpecSuggestedReply;
     window.peerSpecPostToHost("sendSuggestedReply", { generation: sourceGeneration, messageID, index });
+  });
+
+  // --- Message attachments ---------------------------------------------------------------------------------------
+  // A message's attachments (`div.discussion-attachments` before its bubble) are images (`.attachment-image`, an
+  // `img` with the digest reference) and file chips (`.attachment-file`). Each carries its position among the
+  // message's attachments in `aria-posinset` (1-based); a click or Enter posts openAttachment with that position and
+  // the host decides what to open: the preview for an image, the default application for a file. Only elements that
+  // are direct children of the message's attachment block count, so message text cannot pose as one. The file
+  // glyph is Phosphor's File, filled in here because content carries no SVG.
+  const fileIcon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  fileIcon.setAttribute("viewBox", "0 0 256 256");
+  fileIcon.setAttribute("aria-hidden", "true");
+  fileIcon.innerHTML = '<path d="M213.66,82.34l-56-56A8,8,0,0,0,152,24H56A16,16,0,0,0,40,40V216a16,16,0,0,0,16,16H200a16,16,0,0,0,16-16V88A8,8,0,0,0,213.66,82.34ZM160,51.31,188.69,80H160ZM200,216H56V40h88V88a8,8,0,0,0,8,8h48V216Z"/>';
+  const attachmentSelector = ":scope > .discussion-transcript > article.discussion-message[id^='message-'] > .discussion-attachments";
+
+  function attachmentTarget(node) {
+    const element = node instanceof Element ? node.closest("[aria-posinset]") : null;
+    if (!element || !element.matches(".attachment-image, .attachment-file")) return null;
+    const message = element.closest("article.discussion-message[id^='message-']");
+    if (!message || !element.closest(".discussion-attachments")?.parentElement?.isSameNode(message)) return null;
+    const messageID = message.id.slice("message-".length);
+    const index = Number(element.getAttribute("aria-posinset")) - 1;
+    return identifierPattern.test(messageID) && Number.isInteger(index) && index >= 0 && index <= maximumSpanIndex
+      ? { messageID, index } : null;
+  }
+
+  function installAttachments(root) {
+    // Content cannot make anything focusable, so the renderer makes the tiles and chips tab stops.
+    root.querySelectorAll(`${attachmentSelector} :is(.attachment-image, .attachment-file)`).forEach(item => {
+      item.setAttribute("tabindex", "0");
+    });
+    root.querySelectorAll(`${attachmentSelector} .attachment-file > .attachment-glyph`).forEach(glyph => {
+      glyph.appendChild(fileIcon.cloneNode(true));
+    });
+  }
+
+  function openAttachment(element) {
+    const target = attachmentTarget(element);
+    if (target) window.peerSpecPostToHost("openAttachment", { generation: sourceGeneration, ...target });
+  }
+
+  documentRoot.addEventListener("click", event => {
+    if (!attachmentTarget(event.target)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    openAttachment(event.target);
+  });
+  documentRoot.addEventListener("keydown", event => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    const element = event.target instanceof Element ? event.target : null;
+    if (!element?.matches(".attachment-image, .attachment-file") || !attachmentTarget(element)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    openAttachment(element);
   });
 
   // --- Agent work -----------------------------------------------------------------------------------------------
@@ -1123,6 +1195,7 @@
     else carryRunningWork(stage);
     installWorkToggles(stage);
     installSuggestedReplies(stage);
+    installAttachments(stage);
     refreshRevealedMessageTime(stage);
     const retainedView = retainsSelection ? captureReadingState() : null;
     const retainedPosition = preservePosition && renderedMarkup !== null ? captureRefreshPosition() : null;
