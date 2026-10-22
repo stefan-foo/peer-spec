@@ -31,19 +31,21 @@ use serde_json::Value;
 
 /// A registered agent provider. Its wire, stored-settings and persisted form is its
 /// [`id`](Self::id) (`"codex"`, `"claude"`; SPEC-021 REQ-143.2), which is also the prefix of a
-/// provider message's stored author, so a later provider adds a variant, not a new shape.
+/// provider message's stored author, so a later provider adds a variant, not a new shape. The
+/// variant names that files written before that (`"Codex"`, `"ClaudeCode"`, `"OpenCode"`) hold
+/// are still read; only the id is written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum ProviderKind {
-    #[serde(rename = "codex")]
+    #[serde(rename = "codex", alias = "Codex")]
     Codex,
     /// Anthropic's Claude Code CLI, installed and signed in by the user (SPEC-010). Off until the
     /// user turns it on in Settings (E12).
-    #[serde(rename = "claude")]
+    #[serde(rename = "claude", alias = "ClaudeCode")]
     ClaudeCode,
     /// The user's authenticated OpenCode CLI, driven over ACP. Commands require approval and
     /// run without an OS sandbox. Off until enabled in Settings.
-    #[serde(rename = "opencode")]
+    #[serde(rename = "opencode", alias = "OpenCode")]
     OpenCode,
     /// A scripted in-process provider for core tests (SCN-235, SCN-252). It cannot compact
     /// context. Never part of a release build.

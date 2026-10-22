@@ -22,7 +22,6 @@ const FILE_LIMIT: u64 = (TEXT_LIMIT * 6 + 4096) as u64;
 /// Personal instructions can contain the same pinned skill mentions as the message composer.
 /// Inherited models resolve from the current app Discussions defaults at run admission.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct PromptRefinementSettings {
     pub instructions: String,
@@ -40,7 +39,6 @@ impl Default for PromptRefinementSettings {
 
 /// A separate versioned file adds global preferences without changing existing chat or database formats.
 #[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct SettingsFile {
     version: u32,
     settings: PromptRefinementSettings,

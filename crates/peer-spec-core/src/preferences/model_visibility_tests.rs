@@ -67,7 +67,6 @@ fn old_file_upgrade_intersects_each_model_and_retains_its_first_supported_level(
         r#"{"shown_models":[],"shown_reasoning_efforts":null}"#,
         r#"{"shown_models":null}"#,
         r#"{"model_reasoning":[]}"#,
-        r#"{"shown_models":null,"model_reasoning":[],"unknown":true}"#,
     ] {
         std::fs::write(&path, invalid).unwrap();
         assert!(matches!(
@@ -76,6 +75,16 @@ fn old_file_upgrade_intersects_each_model_and_retains_its_first_supported_level(
         ));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), invalid);
     }
+    // A field another build wrote is ignored.
+    std::fs::write(
+        &path,
+        r#"{"shown_models":null,"model_reasoning":[],"unknown":true}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        fixture.app.model_visibility().unwrap(),
+        ModelVisibility::default()
+    );
 }
 
 #[test]
@@ -612,7 +621,7 @@ fn empty_provider_levels_fail_without_filtering_or_replacing_preferences() {
 }
 
 #[test]
-fn unrestricted_legacy_upgrade_needs_no_catalog_and_rejects_mixed_shapes() {
+fn unrestricted_legacy_upgrade_needs_no_catalog_and_reads_mixed_shapes_as_current() {
     let fixture = Fixture::new();
     fixture.app.record_test_models(Vec::new());
     let path = fixture.root.join("model-visibility.json");
@@ -625,13 +634,16 @@ fn unrestricted_legacy_upgrade_needs_no_catalog_and_rejects_mixed_shapes() {
         fixture.app.model_visibility().unwrap(),
         ModelVisibility::default()
     );
-    let invalid = r#"{"shown_models":null,"shown_reasoning_efforts":null,"model_reasoning":[]}"#;
-    std::fs::write(&path, invalid).unwrap();
-    assert!(matches!(
-        fixture.app.model_visibility(),
-        Err(WorkbenchError::InvalidInput(_))
-    ));
-    assert_eq!(std::fs::read_to_string(path).unwrap(), invalid);
+    // The current shape with the earlier field beside it: the earlier field is ignored.
+    std::fs::write(
+        &path,
+        r#"{"shown_models":null,"shown_reasoning_efforts":null,"model_reasoning":[]}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        fixture.app.model_visibility().unwrap(),
+        ModelVisibility::default()
+    );
 }
 
 #[test]
@@ -640,7 +652,6 @@ fn invalid_saved_defaults_are_typed_errors_without_upgrade_or_fallback() {
     let path = fixture.root.join("diagram-repair-defaults.json");
     for invalid in [
         r#"{"model":"a"}"#,
-        r#"{"model":"a","reasoning_effort":"high","unknown":true}"#,
         r#"{"kind":"inherit","selection":{"model":"a","reasoning_effort":"high"}}"#,
         r#"{"kind":"explicit","selection":{"model":{"provider":"codex","model_id":"a","unknown":true},"reasoning_effort":"high"}}"#,
     ] {
