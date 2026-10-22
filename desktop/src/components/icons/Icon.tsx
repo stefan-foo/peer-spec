@@ -6,7 +6,7 @@
  */
 import type { ReactElement } from "react";
 
-import { type PhosphorName, phosphorGlyphs } from "./phosphor";
+import { type PhosphorGlyph, type PhosphorName, phosphorGlyphs } from "./phosphor";
 
 import "./Icon.css";
 
@@ -45,6 +45,8 @@ const glyphs = {
   home: "House", // house
   rename: "PencilSimple", // pencil
   delete: "Trash", // trash
+  copy: "Copy", // doc.on.doc
+  openExternally: "ArrowSquareOut", // arrow.up.forward.square
   reopen: "ArrowUUpLeft", // arrow.uturn.backward
   revert: "ArrowUUpLeft", // arrow.uturn.backward, undo an applied suggestion
   attached: "Link", // link
@@ -141,7 +143,7 @@ export function Icon({ name, size = 16, filled = false }: IconProps): ReactEleme
       </svg>
     );
   }
-  const glyph = phosphorGlyphs[glyphs[name as keyof typeof glyphs]];
+  const glyph: PhosphorGlyph = phosphorGlyphs[glyphs[name as keyof typeof glyphs]];
   return (
     <svg
       className="ps-icon"
@@ -156,7 +158,7 @@ export function Icon({ name, size = 16, filled = false }: IconProps): ReactEleme
       strokeLinejoin={filled ? undefined : "round"}
       data-mirrored={mirrored.has(name) || undefined}
     >
-      {(filled ? glyph.fill : glyph.regular).map((d) => (
+      {(filled ? (glyph.fill ?? glyph.regular) : glyph.regular).map((d) => (
         <path key={d} d={d} />
       ))}
     </svg>

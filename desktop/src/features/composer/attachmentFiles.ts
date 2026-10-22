@@ -1,5 +1,4 @@
 import type { Attachment } from "../../generated/bindings";
-import { attachmentUrl } from "../../ipc/attachments";
 
 /**
  * The files of a composer's attachments before they reach the core: what kind they are, their
@@ -96,14 +95,17 @@ export function limitRefusal(held: Holdings, kind: AttachmentKind, size: number)
   return null;
 }
 
+/**
+ * Why a chosen file cannot be added, from what is known before it is prepared; the core judges the rest
+ * (`limit`). A big image is shrunk before it is stored, so only the largest an image can be counts for its size.
+ */
+export function addRefusal(held: Holdings, kind: AttachmentKind, size: number): string | null {
+  return limitRefusal(held, kind, kind === "image" ? Math.min(size, maxImageBytes) : size);
+}
+
 /** The sentence that tells a file was not added and why. */
 export function refusalText(name: string, reason: string): string {
   return `${name} wasn’t added: ${reason}.`;
-}
-
-/** A file ready to upload: its bytes, shrunk when it was a big image. */
-export interface PreparedFile {
-  blob: Blob;
 }
 
 /**
@@ -112,49 +114,30 @@ export interface PreparedFile {
  * quality); anything else, and an image that cannot be decoded here, is sent as it is, because the
  * core decides what a file is and refuses a damaged one.
  */
-export async function prepareFile(file: File): Promise<PreparedFile> {
+export async function prepareFile(file: File): Promise<Blob> {
   const type = claimedType(file);
-  if (!shrinkableTypes.has(type)) return { blob: file };
+  if (!shrinkableTypes.has(type)) return file;
   let bitmap: ImageBitmap;
   try {
     bitmap = await createImageBitmap(file);
   } catch {
-    return { blob: file };
+    return file;
   }
   try {
     const longest = Math.max(bitmap.width, bitmap.height);
-    if (longest <= maxImageSide) return { blob: file };
+    if (longest <= maxImageSide) return file;
     const scale = maxImageSide / longest;
     const width = Math.max(1, Math.round(bitmap.width * scale));
     const height = Math.max(1, Math.round(bitmap.height * scale));
     const canvas = new OffscreenCanvas(width, height);
     const context = canvas.getContext("2d");
-    if (context === null) return { blob: file };
+    if (context === null) return file;
     context.imageSmoothingQuality = "high";
     context.drawImage(bitmap, 0, 0, width, height);
     const blob = await canvas.convertToBlob({ type, quality: 0.92 });
     // The canvas answers PNG when it cannot encode the type; a different type would be a different file.
-    return blob.type === type ? { blob } : { blob: file };
+    return blob.type === type ? blob : file;
   } finally {
     bitmap.close();
   }
-}
-
-/**
- * Resolves once the browser has the stored image of `attachment` decoded, so a tile that swaps its
- * local preview for the stored file does not flash empty. A file that is not an image, or an image
- * that does not load, resolves at once: the tile then shows what it can.
- */
-export function storedImageReady(attachment: Attachment): Promise<void> {
-  if (attachment.width === null) return Promise.resolve();
-  return new Promise((resolve) => {
-    const image = new Image();
-    image.onload = () => {
-      resolve();
-    };
-    image.onerror = () => {
-      resolve();
-    };
-    image.src = attachmentUrl(attachment.digest);
-  });
 }

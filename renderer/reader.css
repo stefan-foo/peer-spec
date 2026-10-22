@@ -273,7 +273,8 @@ button.discussion-suggested-reply:disabled { color: color-mix(in srgb, CanvasTex
    Images: one up to 240 x 180 at its own aspect (the markup sizes it from the recorded size, so nothing moves while it
    loads); several in a two-column grid of 132 x 96 tiles, the fourth dimmed with "+N" when there are more than four.
    File chips wrap under them; chips past the fourth wait behind "+N files", which opens in place. A tile whose bytes did
-   not arrive shows its name on a neutral tile, never a broken-image icon. */
+   not arrive shows its name on a neutral tile, never a broken-image icon. The renderer makes the tiles and chips of
+   buttons, so they reset the button's own look. */
 .discussion-message.has-attachments { flex-wrap: wrap; row-gap: 6px; }
 .discussion-attachments { order: -1; flex: 0 0 100%; min-width: 0; display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
 .discussion-message.is-own:not(.is-agent) > .discussion-attachments { align-items: flex-end; }
@@ -281,6 +282,9 @@ button.discussion-suggested-reply:disabled { color: color-mix(in srgb, CanvasTex
 .discussion-message.has-no-text:not(.is-agent) > .discussion-bubble { padding: 0; background: none; }
 .attachment-images { display: grid; grid-template-columns: repeat(2, 132px); gap: 4px; max-width: 100%; }
 .attachment-images.is-single { display: block; }
+button.attachment-image, button.attachment-file { margin: 0; color: inherit; font-family: inherit; text-align: start; }
+button.attachment-image { padding: 0; }
+button.attachment-file { border: 0; }
 .attachment-image {
   position: relative; display: block; box-sizing: border-box; width: 132px; height: 96px; overflow: hidden; cursor: default;
   border: 1px solid color-mix(in srgb, CanvasText 12%, transparent); border-radius: 10px;
@@ -298,13 +302,12 @@ button.discussion-suggested-reply:disabled { color: color-mix(in srgb, CanvasTex
   color: #fff; background: rgba(0, 0, 0, 0.5); font: 600 18px/1 system-ui, sans-serif;
 }
 .attachment-fallback {
-  display: none; box-sizing: border-box; width: 100%; height: 100%; padding: 6px 10px; overflow: hidden;
+  display: flex; box-sizing: border-box; width: 100%; height: 100%; padding: 6px 10px; overflow: hidden;
   align-items: center; justify-content: center; text-align: center; font-size: 11.5px; line-height: 1.3;
   color: color-mix(in srgb, CanvasText 58%, Canvas); overflow-wrap: anywhere;
 }
 .attachment-images.is-single .attachment-image.is-failed { width: 132px; height: 96px; }
-.attachment-image.is-failed img, .attachment-image .image-unavailable { display: none; }
-.attachment-image.is-failed .attachment-fallback { display: flex; }
+.attachment-image.is-failed img { display: none; }
 .attachment-files { display: flex; flex-wrap: wrap; gap: 4px; max-width: 100%; }
 .discussion-message.is-own:not(.is-agent) .attachment-files { justify-content: flex-end; }
 .attachment-file, .attachment-more > summary {

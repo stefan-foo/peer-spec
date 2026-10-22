@@ -6,6 +6,7 @@ import type {
   SendUnavailableReason,
 } from "../../generated/bindings";
 import { providerNames } from "../settings/providerState";
+import { isImageAttachment } from "../discussions/attachmentModel";
 import type { ComposerSnapshot } from "./composerSession";
 import { type ComposerRecipient, chatName, recipientUnavailableText } from "./recipient";
 
@@ -128,18 +129,29 @@ export function hasContent(snapshot: Pick<ComposerSnapshot, "projection" | "draf
   return snapshot.projection.text.trim() !== "" || snapshot.draft.attachments.length > 0;
 }
 
-/** Whether the draft holds an image, which the selected model may be unable to read. */
-export function holdsImage(snapshot: Pick<ComposerSnapshot, "draft">): boolean {
-  return snapshot.draft.attachments.some((item) => item.width !== null);
+/** Why a discussion the person joined takes no attachments (`attachments_unavailable`). */
+export const attachmentsUnavailableText = "Attachments can’t be sent to a shared discussion you joined yet.";
+
+/**
+ * Why the composer takes no attachments now (the paperclip, a drop and a paste), worded from the core's
+ * `attachments_unavailable`; `null` when it takes them.
+ */
+export function attachmentsBlockedReason(snapshot: Pick<ComposerSnapshot, "state">): string | null {
+  return snapshot.state?.attachments_unavailable == null ? null : attachmentsUnavailableText;
 }
 
 /**
- * Whether the selected model cannot read the images the draft holds (`attachments.images` is the
- * core's answer; `Unknown` does not block). Such a message to your agent is not sent, and the
- * images show a warning.
+ * Why the selected model cannot read the images the draft holds, or `null` (the core's `image_input` is
+ * `Unsupported` only when it knows; `Unknown` does not block). Such a message to your agent is not sent, and the
+ * image tiles show this as a warning. `modelName` is the selected model's name.
  */
-export function imagesUnreadable(snapshot: Pick<ComposerSnapshot, "state">): boolean {
-  return snapshot.state?.attachments.images === "Unsupported";
+export function imagesBlockedReason(
+  snapshot: Pick<ComposerSnapshot, "draft" | "state">,
+  modelName: string,
+): string | null {
+  const unreadable =
+    snapshot.state?.image_input === "Unsupported" && snapshot.draft.attachments.some(isImageAttachment);
+  return unreadable ? `${modelName} can’t read images` : null;
 }
 
 /**
@@ -329,9 +341,9 @@ export function sendAdvice({ snapshot, discoveringModels, modelName }: AdviceCon
   // A held action is settled before another message.
   if (pendingAction !== null) return none(helpFor(snapshot, null));
   // The core refuses such a turn as well; here Send says why instead.
-  if (holdsImage(snapshot) && imagesUnreadable(snapshot)) {
-    const help = `${modelName} can’t read images`;
-    return { canSend: false, notice: null, help, resume: false, plainHelp: true };
+  const imagesBlocked = imagesBlockedReason(snapshot, modelName);
+  if (imagesBlocked !== null) {
+    return { canSend: false, notice: null, help: imagesBlocked, resume: false, plainHelp: true };
   }
   // Whether a message steers the running turn or is queued behind it is the core's answer for the
   // choices shown; until it is read again after a choice, sending could steer what it should queue.

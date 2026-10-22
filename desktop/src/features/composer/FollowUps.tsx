@@ -2,6 +2,7 @@ import { type ReactElement, useCallback, useState } from "react";
 
 import { entityKeys } from "../../app/entityCache";
 import { useCoalescedRead } from "../../app/useCoalescedRead";
+import { pluralize } from "../../components";
 import type {
   FollowUp,
   FollowUpHoldReason,
@@ -32,7 +33,7 @@ function holdLabel(reason: FollowUpHoldReason): string {
 /** What a follow-up shows of its attachments: their number, or nothing without any. */
 function attachmentSummary(followUp: FollowUp): string | null {
   const { length } = followUp.attachments;
-  return length === 0 ? null : length === 1 ? "1 file" : `${String(length)} files`;
+  return length === 0 ? null : pluralize(length, "file");
 }
 
 /**

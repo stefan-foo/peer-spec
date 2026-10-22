@@ -391,7 +391,7 @@ status). Phosphor is closer to SF Symbols:
   and minus for zoom.
 
 Lucide was better only for the ellipsis dots and the upright pin. Phosphor's npm package has had
-no release since 2025-05, so instead of a dependency the geometry of the 53 glyphs in use is copied
+no release since 2025-05, so instead of a dependency the geometry of the 54 glyphs in use (Copy and ArrowSquareOut, for the attachment preview, in the regular weight only) is copied
 unmodified into `src/components/icons/phosphor.ts`, with the MIT licence beside it
 (`PHOSPHOR-LICENSE.txt`), and recorded in `supply-chain/approvals.toml`. Nothing is hand-drawn except
 the one glyph Phosphor's vendored set lacks: `attach`, the composer's paperclip (attachments), drawn as one

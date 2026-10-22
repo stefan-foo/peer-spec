@@ -1,8 +1,8 @@
 import type { Attachment } from "../../generated/bindings";
 
-/** Whether the core stored `attachment` as an image (it decides the type from the bytes). */
+/** Whether `attachment` is an image: the core records a pixel size for exactly the files it decoded as one. */
 export function isImageAttachment(attachment: Attachment): boolean {
-  return attachment.media_type.startsWith("image/");
+  return attachment.width !== null;
 }
 
 /** What opening one attachment of a message does. */
@@ -11,15 +11,15 @@ export type AttachmentOpening =
   | { kind: "file"; attachment: Attachment };
 
 /**
- * What the transcript's request for attachment `index` of a message means: an image opens the preview at its
- * place among the message's images, any other file opens in its application. `null` for a position the message
- * does not have.
+ * What the transcript's request for the attachment with `digest` means: an image opens the preview at its place
+ * among the message's images, any other file opens in its application. `null` for a digest the message does not
+ * list.
  */
 export function attachmentOpening(
   attachments: ReadonlyArray<Attachment>,
-  index: number,
+  digest: string,
 ): AttachmentOpening | null {
-  const attachment = attachments[index];
+  const attachment = attachments.find((item) => item.digest === digest);
   if (attachment === undefined) return null;
   if (!isImageAttachment(attachment)) return { kind: "file", attachment };
   const images = attachments.filter(isImageAttachment);

@@ -34,8 +34,11 @@ export function useAttachmentDrop(
     // dragenter and dragleave fire for every element the drag crosses, so each is counted.
     let windowDepth = 0;
     let boxDepth = 0;
+    // Most of those events leave the state as it was, and then nothing renders.
     const settle = (): void => {
-      setState({ ready: windowDepth > 0, over: boxDepth > 0 });
+      const ready = windowDepth > 0;
+      const over = boxDepth > 0;
+      setState((current) => (current.ready === ready && current.over === over ? current : { ready, over }));
     };
     const reset = (): void => {
       windowDepth = 0;

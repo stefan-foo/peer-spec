@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { holdingsOf, kindOf, limitRefusal, pastedName } from "./attachmentFiles";
+import { addRefusal, holdingsOf, kindOf, limitRefusal, pastedName } from "./attachmentFiles";
 
 describe("pastedName", () => {
   it("names a pasted screenshot image.png, image-1.png and so on, past the names already used", () => {
@@ -35,5 +35,15 @@ describe("limitRefusal", () => {
     expect(limitRefusal({ count: 10, bytes: 0 }, "file", 1)).toMatch(/at most 10 attachments/);
     expect(limitRefusal(holdingsOf([{ bytes: 20 * mb }]), "file", 13 * mb)).toMatch(/at most 32 MB together/);
     expect(limitRefusal({ count: 0, bytes: 0 }, "file", 0)).toBe("it is empty");
+  });
+});
+
+describe("addRefusal", () => {
+  const mb = 1024 * 1024;
+  it("leaves the size of a big image to the core, which sees it after it was shrunk", () => {
+    expect(addRefusal({ count: 0, bytes: 0 }, "image", 30 * mb)).toBeNull();
+    expect(addRefusal({ count: 0, bytes: 0 }, "file", 30 * mb)).toMatch(/file can be at most 20 MB/);
+    expect(addRefusal({ count: 0, bytes: 0 }, "image", 0)).toBe("it is empty");
+    expect(addRefusal({ count: 10, bytes: 0 }, "image", 1)).toMatch(/at most 10 attachments/);
   });
 });
