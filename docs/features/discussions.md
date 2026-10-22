@@ -452,8 +452,10 @@ Clicking or pressing Enter on an image opens the preview, a native modal dialog 
 (outside the sandboxed transcript frame): the image fitted to the window, previous and next buttons
 and the arrow keys, a filmstrip of all the message's images, the name, pixel size and file size,
 Copy image (a PNG on the clipboard), Open in default app and Close or Escape; the focus returns to
-the transcript. A file chip opens the file in its default application. The frame posts
-`openAttachment` with the attachment's position in the message; `DiscussionThread` decides between
-the preview and the application. Focused check, on screen with the real window (it sends messages
+the transcript. A file chip opens the file in its default application (the host names the copy
+after the attachment, and the core's executable and launcher list makes a program or script be shown
+in the file manager instead of started). The frame posts `openAttachment` with the image's digest
+(the `data-ps-attachment` value); `DiscussionThread` decides between the preview and the
+application. Focused check, on screen with the real window (it sends messages
 with attachments through the core and records the opener instead of starting an application):
 `node scripts/e2e/run.mjs transcript-attachments`.

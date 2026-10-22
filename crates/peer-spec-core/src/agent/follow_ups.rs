@@ -788,6 +788,7 @@ impl Workbench {
             &message_id,
             &follow_up.body,
             Holder::FollowUp(&follow_up.id),
+            &follow_up.attachments,
         )?;
         let message_version =
             crate::conversations::required_conversation(transaction, conversation_id)?
@@ -1110,15 +1111,6 @@ fn decode(row: Row, position: i64) -> Result<FollowUp, WorkbenchError> {
     })
 }
 
-/// Fills a decoded follow-up's attachments.
-fn with_attachments(
-    connection: &Connection,
-    mut follow_up: FollowUp,
-) -> Result<FollowUp, WorkbenchError> {
-    follow_up.attachments = crate::attachments::list(connection, Holder::FollowUp(&follow_up.id))?;
-    Ok(follow_up)
-}
-
 fn load_all(
     connection: &Connection,
     conversation_id: &str,
@@ -1130,10 +1122,18 @@ fn load_all(
     let rows = query
         .query_map([conversation_id], read_row)?
         .collect::<Result<Vec<_>, _>>()?;
-    rows.into_iter()
+    let mut follow_ups = rows
+        .into_iter()
         .zip(1..)
-        .map(|(row, position)| with_attachments(connection, decode(row, position)?))
-        .collect()
+        .map(|(row, position)| decode(row, position))
+        .collect::<Result<Vec<_>, _>>()?;
+    let ids: Vec<String> = follow_ups.iter().map(|item| item.id.clone()).collect();
+    let mut attachments =
+        crate::attachments::list_many(connection, crate::attachments::HolderKind::FollowUp, &ids)?;
+    for follow_up in &mut follow_ups {
+        follow_up.attachments = attachments.remove(&follow_up.id).unwrap_or_default();
+    }
+    Ok(follow_ups)
 }
 
 fn load_one(connection: &Connection, follow_up_id: &str) -> Result<FollowUp, WorkbenchError> {
@@ -1152,7 +1152,9 @@ fn load_one(connection: &Connection, follow_up_id: &str) -> Result<FollowUp, Wor
         .ok_or_else(|| {
             WorkbenchError::NotFound("This follow-up was already sent or removed.".into())
         })?;
-    with_attachments(connection, decode(row.0, row.1)?)
+    let mut follow_up = decode(row.0, row.1)?;
+    follow_up.attachments = crate::attachments::list(connection, Holder::FollowUp(&follow_up.id))?;
+    Ok(follow_up)
 }
 
 fn first_waiting(

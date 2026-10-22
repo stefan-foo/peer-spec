@@ -15,13 +15,15 @@
 //!
 //! Dependency direction: uses the codec and `crate::attachments`; used by `hosting` (reads) and
 //! `replica` (writes).
+use super::hosting::{local_message, wire_id};
 use super::protocol::frame::FrameKind;
 use super::protocol::scalar::{Sha256Digest, WireUuid};
 use super::protocol::{ControlMessage, DecodeError, strict_json};
 use crate::WorkbenchError;
-use crate::attachments::{self, Attachment, Holder};
-use rusqlite::{Connection, OptionalExtension};
+use crate::attachments::{self, Attachment, HolderKind};
+use rusqlite::{Connection, params_from_iter};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 /// Most notes in one [`AttachmentNotes`] message; a longer list is sent as several messages.
 /// A note holds at most [`attachments::MAX_ATTACHMENTS`] attachments of about 600 bytes, so a
@@ -135,37 +137,52 @@ impl ControlMessage for AttachmentNotes {
     }
 }
 
-/// The notes on `messages` (wire identities) as the host's store holds them; a message without
-/// attachments has no note.
+/// The most message identities one statement of [`notes_for`] binds.
+const LOOKUP_CHUNK: usize = 500;
+
+/// The notes on `messages` (wire identities) as the host's store holds them, in the order of
+/// `messages`; a message without attachments has no note. Only the link table is searched for the
+/// messages, and the attachments of the ones found are read together.
 pub(crate) fn notes_for(
     connection: &Connection,
     messages: &[WireUuid],
 ) -> Result<Vec<AttachmentNote>, WorkbenchError> {
-    let mut notes = Vec::new();
-    for message in messages {
-        let wire = message.to_string();
-        let local: Option<String> = connection
-            .query_row(
-                "SELECT id FROM messages WHERE id=?1 OR lower(id)=?1 LIMIT 1",
-                [&wire],
-                |row| row.get(0),
-            )
-            .optional()?;
-        let Some(local) = local else {
-            continue;
-        };
-        let listed: Vec<WireAttachment> = attachments::list(connection, Holder::Message(&local))?
-            .iter()
-            .filter_map(WireAttachment::from_record)
-            .collect();
-        if !listed.is_empty() {
-            notes.push(AttachmentNote {
-                message: *message,
-                attachments: listed,
-            });
-        }
+    // The stored identity of a message may differ from its wire form in letter case.
+    let mut stored: HashMap<WireUuid, String> = HashMap::new();
+    for chunk in messages.chunks(LOOKUP_CHUNK) {
+        let placeholders = vec!["?"; chunk.len()].join(",");
+        let mut query = connection.prepare(&format!(
+            "SELECT DISTINCT message_id FROM message_attachments
+             WHERE lower(message_id) IN ({placeholders})"
+        ))?;
+        let found = query
+            .query_map(
+                params_from_iter(chunk.iter().map(WireUuid::to_string)),
+                |row| row.get::<_, String>(0),
+            )?
+            .collect::<Result<Vec<_>, _>>()?;
+        stored.extend(
+            found
+                .into_iter()
+                .filter_map(|local| Some((wire_id(&local)?, local))),
+        );
     }
-    Ok(notes)
+    let identities: Vec<String> = stored.values().cloned().collect();
+    let mut listed = attachments::list_many(connection, HolderKind::Message, &identities)?;
+    Ok(messages
+        .iter()
+        .filter_map(|message| {
+            let records = listed.remove(stored.get(message)?)?;
+            let attachments: Vec<WireAttachment> = records
+                .iter()
+                .filter_map(WireAttachment::from_record)
+                .collect();
+            (!attachments.is_empty()).then_some(AttachmentNote {
+                message: *message,
+                attachments,
+            })
+        })
+        .collect())
 }
 
 /// The wire identities of every message that lists attachments.
@@ -176,10 +193,7 @@ pub(crate) fn messages_with_attachments(
     let ids = query
         .query_map([], |row| row.get::<_, String>(0))?
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(ids
-        .iter()
-        .filter_map(|id| WireUuid::parse(&id.to_lowercase()).ok())
-        .collect())
+    Ok(ids.iter().filter_map(|id| wire_id(id)).collect())
 }
 
 /// Whether a message of `disclosed` (a predicate over message and conversation wire identities)
@@ -201,11 +215,8 @@ pub(crate) fn referenced_by_disclosed_message(
         })?
         .collect::<Result<Vec<_>, _>>()?;
     Ok(holders.iter().any(|(message, conversation)| {
-        match (
-            WireUuid::parse(&message.to_lowercase()),
-            WireUuid::parse(&conversation.to_lowercase()),
-        ) {
-            (Ok(message), Ok(conversation)) => disclosed(message, conversation),
+        match (wire_id(message), wire_id(conversation)) {
+            (Some(message), Some(conversation)) => disclosed(message, conversation),
             _ => false,
         }
     }))
@@ -218,15 +229,7 @@ pub(crate) fn apply_note(
     connection: &Connection,
     note: &AttachmentNote,
 ) -> Result<Option<String>, WorkbenchError> {
-    let wire = note.message.to_string();
-    let local: Option<(String, String)> = connection
-        .query_row(
-            "SELECT id,conversation_id FROM messages WHERE id=?1 OR lower(id)=?1 LIMIT 1",
-            [&wire],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?;
-    let Some((message, conversation)) = local else {
+    let Some(message) = local_message(connection, note.message)? else {
         return Ok(None);
     };
     let records: Vec<Attachment> = note
@@ -235,6 +238,12 @@ pub(crate) fn apply_note(
         .cloned()
         .map(WireAttachment::into_record)
         .collect();
-    let changed = attachments::replace_message(connection, &message, &records)?;
-    Ok(changed.then_some(conversation))
+    if !attachments::replace_message(connection, &message, &records)? {
+        return Ok(None);
+    }
+    Ok(Some(connection.query_row(
+        "SELECT conversation_id FROM messages WHERE id=?1",
+        [&message],
+        |row| row.get(0),
+    )?))
 }

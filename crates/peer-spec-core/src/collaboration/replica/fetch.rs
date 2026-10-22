@@ -6,7 +6,8 @@
 //! link's [`AttachmentWants`] and wakes the link; the link lists the request among the sink's
 //! missing objects, fetches it through the object path, and the sink installs the bytes only after
 //! checking their digest against the digest and size of a replica message's attachment
-//! ([`store`]). The caller waits for the object file, the host's refusal, or its deadline.
+//! ([`store`]). The caller waits for the object file, the host's refusal, or its deadline; every
+//! waiter of the same digest shares the request and is woken by the link when it settles.
 //!
 //! Dependency direction: uses `runtime` (the live status), `sink` and the object store.
 use super::sink::{Sink, failure};
@@ -17,15 +18,12 @@ use crate::{CoreState, WorkbenchError, files};
 use rusqlite::OptionalExtension;
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 /// The longest [`fetch_attachment`] waits for the host to send an object: generous for a 20 MB
 /// file on a LAN, short enough for an interface route to answer.
 pub const ATTACHMENT_FETCH_TIMEOUT: Duration = Duration::from_secs(15);
-
-/// How often a waiting caller looks at the request.
-const POLL: Duration = Duration::from_millis(20);
 
 /// How far a request for one attachment object got, other than its arrival.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,19 +35,51 @@ enum Want {
 }
 
 /// The attachment objects callers wait for, by digest (lowercase hex). In memory only: a request
-/// is lost with its link, and the caller's wait ends with it.
+/// is lost with its link, and the caller's wait ends with it. Callers asking for the same digest
+/// share one request; whatever settles it ([`Self::done`], [`Self::refuse`]) wakes them all.
 #[derive(Default)]
 pub(super) struct AttachmentWants {
     wanted: Mutex<HashMap<String, Want>>,
+    settled: Condvar,
 }
 
 impl AttachmentWants {
-    fn request(&self, digest: &str) {
+    /// Asks for `digest` and waits until `object` is a file, the host refuses the object, or
+    /// `timeout` has passed. `wake` tells the link there is something to fetch.
+    fn wait(
+        &self,
+        digest: &str,
+        object: &Path,
+        timeout: Duration,
+        wake: impl Fn(),
+    ) -> Result<(), WorkbenchError> {
+        let deadline = Instant::now() + timeout;
         recover_lock(&self.wanted).insert(digest.to_owned(), Want::Requested);
-    }
-
-    fn state(&self, digest: &str) -> Option<Want> {
-        recover_lock(&self.wanted).get(digest).copied()
+        // Outside the lock: the link takes it to list what to fetch.
+        wake();
+        let mut wanted = recover_lock(&self.wanted);
+        loop {
+            if object.is_file() {
+                wanted.remove(digest);
+                return Ok(());
+            }
+            if wanted.get(digest) == Some(&Want::Refused) {
+                return Err(WorkbenchError::NotFound(
+                    "The host no longer has this attachment.".into(),
+                ));
+            }
+            let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+                // The request stays: a transfer in progress finishes, and asking again finds it.
+                return Err(WorkbenchError::Unavailable(
+                    "The host did not send this attachment in time. Try again.".into(),
+                ));
+            };
+            wanted = self
+                .settled
+                .wait_timeout(wanted, remaining)
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .0;
+        }
     }
 
     fn requested(&self) -> Vec<String> {
@@ -64,11 +94,14 @@ impl AttachmentWants {
     pub(super) fn refuse(&self, digest: &str) {
         if let Some(want) = recover_lock(&self.wanted).get_mut(digest) {
             *want = Want::Refused;
+            self.settled.notify_all();
         }
     }
 
+    /// The object is stored, or nobody needs it: forgets the request and wakes its waiters.
     fn done(&self, digest: &str) {
         recover_lock(&self.wanted).remove(digest);
+        self.settled.notify_all();
     }
 }
 
@@ -171,27 +204,10 @@ pub(super) fn wait_for_object(
     timeout: Duration,
     wake: impl Fn(),
 ) -> Result<(), WorkbenchError> {
-    let path = crate::storage::object_path(directory, digest)?;
-    let deadline = Instant::now() + timeout;
-    wants.request(digest);
-    wake();
-    loop {
-        if path.is_file() {
-            wants.done(digest);
-            return Ok(());
-        }
-        if wants.state(digest) == Some(Want::Refused) {
-            wants.done(digest);
-            return Err(WorkbenchError::NotFound(
-                "The host no longer has this attachment.".into(),
-            ));
-        }
-        if Instant::now() >= deadline {
-            // The request stays: a transfer in progress finishes, and asking again finds it.
-            return Err(WorkbenchError::Unavailable(
-                "The host did not send this attachment in time. Try again.".into(),
-            ));
-        }
-        std::thread::sleep(POLL);
-    }
+    wants.wait(
+        digest,
+        &crate::storage::object_path(directory, digest)?,
+        timeout,
+        wake,
+    )
 }

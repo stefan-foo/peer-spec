@@ -239,6 +239,22 @@ fn a_live_composer_becomes_a_saved_draft_whose_revisions_keep_their_attachments(
         .remove_draft_attachment(&blank.id, blank.revision, &blank.attachments[0].id)
         .unwrap();
     assert_eq!(removed.attachments, blank.attachments[1..]);
+    // The remaining attachment moved to the first place, so the next one lands after it.
+    let appended = app
+        .add_draft_attachment(&removed.id, removed.revision, "third.txt", b"third")
+        .unwrap();
+    assert_eq!(
+        appended
+            .attachments
+            .iter()
+            .map(|item| item.name.as_str())
+            .collect::<Vec<_>>(),
+        [blank.attachments[1].name.as_str(), "third.txt"]
+    );
+    let removed = app
+        .remove_draft_attachment(&appended.id, appended.revision, &appended.attachments[1].id)
+        .unwrap();
+    assert_eq!(removed.attachments, blank.attachments[1..]);
     let error = app
         .remove_draft_attachment(&removed.id, removed.revision, &blank.attachments[0].id)
         .unwrap_err();
@@ -340,6 +356,7 @@ fn submission_posts_the_revisions_attachments_and_corrections_keep_them() {
         .attachment_object(&posted.attachments[0].digest)
         .unwrap();
     assert_eq!(served.media_type, "image/png");
+    assert_eq!(served.name, posted.attachments[0].name);
     assert_eq!(std::fs::read(&served.path).unwrap(), png(1200, 800));
     let error = app
         .attachment_object(&crate::files::digest(b"never attached"))

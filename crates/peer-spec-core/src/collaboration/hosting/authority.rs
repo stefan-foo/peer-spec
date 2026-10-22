@@ -916,6 +916,40 @@ impl ShareAuthority {
     }
 }
 
+/// The wire identities of the messages `records` post whose body `keep` admits.
+fn posted_messages(
+    records: &[EventRecord],
+    keep: impl Fn(&MessagePostedBody) -> bool,
+) -> Vec<WireUuid> {
+    records
+        .iter()
+        .filter(|record| record.kind == EventKind::Known(KnownEventKind::MessagePosted))
+        .filter_map(|record| record.body_as::<MessagePostedBody>().ok())
+        .filter(|posted| keep(posted))
+        .map(|posted| posted.message)
+        .collect()
+}
+
+impl ShareAuthority {
+    /// The notes `read` builds from the store for `messages`; none for no messages or a closed
+    /// store.
+    fn read_notes<N>(
+        &self,
+        messages: &[WireUuid],
+        read: impl FnOnce(&rusqlite::Connection) -> Result<Vec<N>, WorkbenchError>,
+    ) -> Vec<N> {
+        if messages.is_empty() {
+            return Vec::new();
+        }
+        let Some(core) = self.core.upgrade() else {
+            return Vec::new();
+        };
+        core.reads()
+            .and_then(|reads| read(&reads))
+            .unwrap_or_default()
+    }
+}
+
 impl SessionAuthority for ShareAuthority {
     fn role(&self, pin: &KeyPin) -> Option<MemberRole> {
         lock(&self.access).get(pin).map(|access| access.role)
@@ -969,22 +1003,10 @@ impl SessionAuthority for ShareAuthority {
     }
 
     fn agent_notes(&self, records: &[EventRecord]) -> Vec<AgentNote> {
-        let messages: Vec<WireUuid> = records
-            .iter()
-            .filter(|record| record.kind == EventKind::Known(KnownEventKind::MessagePosted))
-            .filter_map(|record| record.body_as::<MessagePostedBody>().ok())
-            .filter(|posted| posted.agent.is_none())
-            .map(|posted| posted.message)
-            .collect();
-        if messages.is_empty() {
-            return Vec::new();
-        }
-        let Some(core) = self.core.upgrade() else {
-            return Vec::new();
-        };
-        core.reads()
-            .and_then(|reads| notes_for(&reads, &self.host_pin, &messages))
-            .unwrap_or_default()
+        let messages = posted_messages(records, |posted| posted.agent.is_none());
+        self.read_notes(&messages, |reads| {
+            notes_for(reads, &self.host_pin, &messages)
+        })
     }
 
     fn agent_outcomes(&self) -> Vec<AgentNote> {
@@ -1012,21 +1034,10 @@ impl SessionAuthority for ShareAuthority {
     }
 
     fn attachment_notes(&self, records: &[EventRecord]) -> Vec<AttachmentNote> {
-        let messages: Vec<WireUuid> = records
-            .iter()
-            .filter(|record| record.kind == EventKind::Known(KnownEventKind::MessagePosted))
-            .filter_map(|record| record.body_as::<MessagePostedBody>().ok())
-            .map(|posted| posted.message)
-            .collect();
-        if messages.is_empty() {
-            return Vec::new();
-        }
-        let Some(core) = self.core.upgrade() else {
-            return Vec::new();
-        };
-        core.reads()
-            .and_then(|reads| attachment_notes::notes_for(&reads, &messages))
-            .unwrap_or_default()
+        let messages = posted_messages(records, |_| true);
+        self.read_notes(&messages, |reads| {
+            attachment_notes::notes_for(reads, &messages)
+        })
     }
 
     fn all_attachment_notes(&self) -> Vec<AttachmentNote> {

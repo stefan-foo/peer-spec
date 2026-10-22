@@ -76,7 +76,7 @@ pub(in crate::agent) fn turn(
     let web = settings.codex_web;
     let approvals = policy::Approvals::for_turn(settings.codex_approvals);
     // The turn's images are decided before its context is written, from the admitted message.
-    let images_pending = capture.has_image_attachments()?;
+    let images_pending = capture.images_pending;
     let opened = opening::open(
         state.provider_cache(),
         &SessionTarget {
@@ -87,8 +87,11 @@ pub(in crate::agent) fn turn(
             workspace: capture.workspace.as_deref(),
             new_specification: capture.new_specification.as_deref(),
             scratch: &capture.scratch,
-            contract: ProtocolContract::for_turn(!capture.skill_inputs.is_empty(), images_pending),
-            images: images_pending,
+            contract: ProtocolContract {
+                skills: !capture.skill_inputs.is_empty(),
+                images: images_pending,
+                ..ProtocolContract::default()
+            },
             policy: &policy,
             network: web,
             approvals,

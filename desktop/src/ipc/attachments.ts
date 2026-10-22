@@ -1,7 +1,7 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
 
 import type { Draft } from "../generated/bindings";
-import { call, callWithBytes } from "./host";
+import { call } from "./host";
 
 /*
  * Composer attachments (host commands in `commands/attachments.rs`).
@@ -21,13 +21,6 @@ async function frame(header: unknown, payload: Blob): Promise<ArrayBuffer> {
   return new Blob([length, json, payload]).arrayBuffer();
 }
 
-/** The header and payload of a frame the host answered. */
-function unframe(body: ArrayBuffer): { header: unknown; payload: Uint8Array } {
-  const length = new DataView(body).getUint32(0);
-  const header: unknown = JSON.parse(new TextDecoder().decode(new Uint8Array(body, lengthBytes, length)));
-  return { header, payload: new Uint8Array(body, lengthBytes + length) };
-}
-
 /**
  * `add_draft_attachment`: adds one file to the draft's attachments when `expectedRevision` is still
  * its head, and returns the draft at its new revision with the attachment listed. The core detects
@@ -41,7 +34,7 @@ export async function addDraftAttachment(
   content: Blob,
 ): Promise<Draft> {
   const body = await frame({ draft_id: draftId, expected_revision: expectedRevision, name }, content);
-  return callWithBytes("add_draft_attachment", body);
+  return call("add_draft_attachment", body);
 }
 
 /** `remove_draft_attachment`: takes an attachment off the draft at its head revision; returns the new revision. */
@@ -77,53 +70,27 @@ export function readAttachmentBytes(digest: string): Promise<ArrayBuffer> {
 
 /**
  * `open_attachment`: opens the attachment in the system's default application from a temporary
- * copy named `name` (the attachment's name as listed). A file type that runs programs is shown in
- * the file manager instead.
+ * copy named like the attachment (the core knows the name). A file type that runs programs is
+ * shown in the file manager instead.
  */
-export function openAttachment(digest: string, name: string): Promise<null> {
-  return call("open_attachment", { digest, name });
+export function openAttachment(digest: string): Promise<null> {
+  return call("open_attachment", { digest });
 }
 
-/** A file chosen in the native dialog. */
-export interface PickedFile {
-  name: string;
-  bytes: Uint8Array;
-}
-
-/**
- * `pick_attachment_files`: the fallback for a window that cannot open the web file dialog. Shows
- * the native dialog and answers the chosen files; an empty list when the person cancelled. The host
- * refuses a choice over the attachment limits (`limit`) before reading any file.
- */
-export async function pickAttachmentFiles(): Promise<PickedFile[]> {
-  const { header, payload } = unframe(await call<ArrayBuffer>("pick_attachment_files", {}));
-  if (!Array.isArray(header)) {
-    throw new Error("The host answered the file dialog with a damaged list.");
-  }
-  let offset = 0;
-  return header.map((entry: unknown) => {
-    const { name, size } = entry as { name: string; size: number };
-    const bytes = payload.subarray(offset, offset + size);
-    offset += size;
-    return { name, bytes };
-  });
-}
-
-/** What the content frame's `openAttachment` message asks for: the preview of image `index` of a message. */
+/** What the content frame's `openAttachment` message asks for: the attachment `digest` of a message (an image's preview, or a file chip's file). */
 export interface OpenAttachmentRequest {
   messageId: string;
-  index: number;
+  digest: string;
 }
 
 /**
  * The request in the payload of a content frame `renderer message` named `openAttachment`, after
  * the core accepted it (`check_frame_message`); `null` for a payload that does not have its shape.
- * `index` counts the message's attachments in the order the message lists them.
  */
 export function parseOpenAttachment(payload: unknown): OpenAttachmentRequest | null {
   if (typeof payload !== "object" || payload === null) return null;
-  const { messageID, index } = payload as Record<string, unknown>;
-  return typeof messageID === "string" && typeof index === "number" && Number.isSafeInteger(index) && index >= 0
-    ? { messageId: messageID, index }
+  const { messageID, digest } = payload as Record<string, unknown>;
+  return typeof messageID === "string" && typeof digest === "string"
+    ? { messageId: messageID, digest }
     : null;
 }

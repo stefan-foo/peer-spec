@@ -483,8 +483,13 @@ pub struct AgentModel {
     pub description: String,
     pub reasoning_efforts: Vec<String>,
     pub default_reasoning_effort: String,
-    /// What the model accepts as message attachments.
-    pub attachments: AttachmentSupport,
+    /// Whether the model can look at an image itself: Codex says so in `model/list`
+    /// (`inputModalities`), every Claude Code model can, OpenCode says so in the ACP
+    /// `initialize` result (`agentCapabilities.promptCapabilities.image`). Any other file
+    /// attachment is read by every provider through its path. The interface disables Send while an
+    /// image is pending and this is `Unsupported`; the core refuses such a turn as well, so a
+    /// stale answer never loses an image silently.
+    pub image_input: InputSupport,
 }
 
 /// Whether a provider or model accepts one kind of input. `Unknown` is a state of its own: the
@@ -495,37 +500,6 @@ pub enum InputSupport {
     Supported,
     Unsupported,
     Unknown,
-}
-
-/// What a model takes as message attachments.
-///
-/// `files` is whether a file that is not an image is usable: every provider is given its path and
-/// reads it with its own tools. `images` is whether the model can look at an image itself: Codex
-/// says so in `model/list` (`inputModalities`), every Claude Code model can, OpenCode says so in
-/// the ACP `initialize` result (`agentCapabilities.promptCapabilities.image`). The interface
-/// disables Send while an image is pending and `images` is `Unsupported`; the core refuses such a
-/// turn as well, so a stale answer never loses an image silently.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
-pub struct AttachmentSupport {
-    pub images: InputSupport,
-    pub files: InputSupport,
-}
-
-impl AttachmentSupport {
-    /// Nothing is known: no model is selected, or its provider has not been read.
-    pub const UNKNOWN: Self = Self {
-        images: InputSupport::Unknown,
-        files: InputSupport::Unknown,
-    };
-
-    /// Files are read by path with every provider's own tools; `images` is what the provider said.
-    pub fn with_images(images: InputSupport) -> Self {
-        Self {
-            images,
-            files: InputSupport::Supported,
-        }
-    }
 }
 
 impl AgentModel {

@@ -3,8 +3,7 @@
 //! complete a turn. Unknown request methods receive a JSON-RPC error. User-facing messages name
 //! the provider of record; provider error details are never shown.
 use crate::agent::{
-    AgentModel, AttachmentSupport, InputSupport, ProviderKind, providers::process::ProviderProcess,
-    unavailable,
+    AgentModel, InputSupport, ProviderKind, providers::process::ProviderProcess, unavailable,
 };
 use crate::{Cancellation, WorkbenchError};
 use serde_json::{Value, json};
@@ -198,7 +197,7 @@ impl Client {
                 description: format!("{}'s connected backend.", self.provider.display_name()),
                 reasoning_efforts,
                 default_reasoning_effort,
-                attachments: AttachmentSupport::with_images(self.images),
+                image_input: self.images,
             });
         }
         Ok(models)

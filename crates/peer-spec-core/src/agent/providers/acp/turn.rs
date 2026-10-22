@@ -19,7 +19,7 @@ use crate::agent::{
     AgentApprovalKind, AgentApprovalRequest, AgentConfiguration, AgentModel, AgentRun,
     AgentRunStatus, AgentSteeringStatus, Capability, InputSupport, ProviderKind, approvals,
     capture::{Capture, attachments::ImageInput},
-    choice, continuity, instructions,
+    choice, continuity, images_unreadable, instructions,
     output::{FINAL_LIMIT, FinalOutput, preview::without_trailer},
     persistence,
     policy::{
@@ -231,10 +231,7 @@ fn prompt_blocks(
     provider: ProviderKind,
 ) -> Result<Vec<Value>, WorkbenchError> {
     if !images.is_empty() && support != InputSupport::Supported {
-        return Err(unavailable(&format!(
-            "{} can't read images. Remove the images or choose another model. No agent turn was started.",
-            provider.display_name()
-        )));
+        return Err(images_unreadable(provider.display_name()));
     }
     let mut blocks = vec![json!({"type":"text","text":prompt})];
     for image in images {

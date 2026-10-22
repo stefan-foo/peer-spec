@@ -56,12 +56,10 @@ pub(in crate::agent) fn execute(
             workspace: None,
             new_specification: None,
             scratch: &scratch,
-            contract: if prepared.inputs.is_empty() {
-                ProtocolContract::Context
-            } else {
-                ProtocolContract::Skills
+            contract: ProtocolContract {
+                skills: !prepared.inputs.is_empty(),
+                ..ProtocolContract::default()
             },
-            images: false,
             policy,
             network: false,
             approvals: super::policy::Approvals::Never,

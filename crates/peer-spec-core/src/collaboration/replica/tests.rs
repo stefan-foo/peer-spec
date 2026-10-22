@@ -1867,6 +1867,58 @@ fn attachment_notes_fill_replica_messages_and_repeat_harmlessly() {
     assert_eq!(records, 1);
 }
 
+/// Callers waiting for the same object share one request and are all released by the one
+/// transfer that installs it.
+#[test]
+fn every_waiter_for_one_attachment_object_is_released_by_its_arrival() {
+    use super::fetch::wait_for_object;
+    use std::time::{Duration, Instant};
+    let mut replica = Replica::new("commenter");
+    replica.joined();
+    let (_, message) = replica.host_discussion();
+    let bytes = crate::collaboration::test_fixture::tiny_png(11);
+    let digest = sha256(&bytes);
+    replica
+        .sink
+        .attachment_notes(&[attachment_note(message, "shot.png", &bytes)]);
+    let directory = replica.app.core.directory().to_path_buf();
+    let hex = digest.to_string();
+    let results = std::thread::scope(|scope| {
+        let waiting: Vec<_> = (0..3)
+            .map(|_| {
+                scope.spawn(|| {
+                    wait_for_object(
+                        &replica.sink.status.attachments,
+                        &directory,
+                        &hex,
+                        Duration::from_secs(10),
+                        || {},
+                    )
+                })
+            })
+            .collect();
+        let started = Instant::now();
+        while !replica.sink.missing_objects().contains(&digest) {
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "never requested"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // The waiters may not all be waiting yet; the arrival releases those that are, and the
+        // others find the stored object.
+        replica.sink.store_object(&digest, bytes.clone()).unwrap();
+        let waited = Instant::now();
+        let results: Vec<_> = waiting
+            .into_iter()
+            .map(|waiter| waiter.join().unwrap())
+            .collect();
+        assert!(waited.elapsed() < Duration::from_secs(5));
+        results
+    });
+    assert!(results.iter().all(Result::is_ok), "{results:?}");
+}
+
 /// A fetch waits for the link to install the object, which is stored only when its digest and
 /// size match the record of a replica message; a host that does not serve it, a failed
 /// verification and silence each end the wait with their own typed error.

@@ -261,7 +261,6 @@ pub fn run() {
             commands::attachments::remove_draft_attachment,
             commands::attachments::read_attachment_bytes,
             commands::attachments::open_attachment,
-            commands::attachments::pick_attachment_files,
             commands::agent_settings::configure_agent,
             commands::agent_settings::check_provider,
             commands::agent_settings::refresh_sign_in,
