@@ -90,9 +90,12 @@ pub(super) fn store(
         .map_err(|_| ReplicaFailure::Storage)
 }
 
-/// Makes the folder match `manifest` when every object is stored; otherwise does nothing.
-pub(super) fn if_complete(sink: &Sink, manifest: &Manifest) -> Result<(), ReplicaFailure> {
+/// Makes the folder match the manifest when every object is stored; otherwise does nothing.
+/// The manifest is read under the materializing lock: one read before it could be older than
+/// the one another thread just wrote, and would put the folder back.
+pub(super) fn if_complete(sink: &Sink) -> Result<(), ReplicaFailure> {
     let _serialized = recover_lock(&sink.materializing);
+    let manifest = &manifest(sink).map_err(failure)?;
     for (digest, _) in manifest.values() {
         if !stored(sink, digest).map_err(failure)? {
             return Ok(());

@@ -713,7 +713,7 @@ impl ReplicaSink for Sink {
         self.announce();
         self.announce_presence(self.status.remember_members(effects.admitted));
         if effects.manifest {
-            materialize::if_complete(self, &materialize::manifest(self).map_err(failure)?)?;
+            materialize::if_complete(self)?;
         }
         Ok(())
     }
@@ -732,7 +732,7 @@ impl ReplicaSink for Sink {
         let manifest = materialize::manifest(self).map_err(failure)?;
         if materialize::is_listed(&manifest, digest) {
             materialize::store(self, &manifest, digest, &bytes)?;
-            materialize::if_complete(self, &manifest)
+            materialize::if_complete(self)
         } else {
             fetch::store(self, digest, &bytes)
         }
