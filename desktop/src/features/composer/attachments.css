@@ -34,6 +34,7 @@
 }
 
 .composer-attachment-picture {
+  position: relative;
   display: block;
   box-sizing: border-box;
   width: 100%;
@@ -50,6 +51,12 @@
   height: 100%;
   object-fit: cover;
   -webkit-user-drag: none;
+}
+
+/* The chosen file's picture stays under the stored one while that loads, so the swap never flashes empty. */
+.composer-attachment-picture .composer-attachment-preview {
+  position: absolute;
+  inset: 0;
 }
 
 /* A file card: the type glyph, then the name over its kind and size. */

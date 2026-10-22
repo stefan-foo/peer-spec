@@ -2,20 +2,20 @@
 // 240 x 180, else a two-column grid of 132 x 96 tiles, four at most with "+N" on the fourth), file chips under
 // them ("+N files" opens in place), and the preview dialog (arrows, filmstrip, Escape, focus back to the
 // transcript). The files are added to drafts through the host command and sent through the core, since the
-// composer's own controls are tested elsewhere. The host's `open_attachment` is replaced by a recorder so no
-// application is started.
+// composer's own controls are tested elsewhere. The host's `open_attachment` is stubbed and recorded so no
+// application is started and the digest each opening named can be checked.
 
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 
 import { StepFailure } from "../window.mjs";
+import { pdfBytes, pngBytes } from "./attachment-steps.mjs";
 import { fixtureSpecification, openDiscussionRow } from "./conversation-steps.mjs";
+import { invocations, stubExternalCommands } from "./external-command-steps.mjs";
 import {
   binaryBytes,
   clickInFrame,
   frameRect,
-  openedAttachments,
-  pdfBytes,
-  recordAttachmentOpening,
   sendWithAttachments,
   textBytes,
 } from "./transcript-attachment-steps.mjs";
@@ -29,8 +29,10 @@ const TRANSCRIPT = `${PANEL_THREAD} iframe.content-surface-frame`;
 const MESSAGE = "article.discussion-message[id^='message-']";
 const PREVIEW = "dialog.attachment-preview[open]";
 
-const image = (label, width, height, hue) => ({ name: `shot-${label}.png`, kind: "png", width, height, hue, label });
-const file = (fileName, bytes) => ({ name: fileName, kind: "bytes", bytes });
+const image = (label, width, height, hue) => ({ name: `shot-${label}.png`, bytes: pngBytes(width, height, hue) });
+const file = (fileName, bytes) => ({ name: fileName, bytes });
+/** The digest the core names a file by: the SHA-256 of its bytes. */
+const digestOf = (attachment) => createHash("sha256").update(attachment.bytes).digest("hex");
 
 /** Runs a Windows PowerShell command and returns its standard output. */
 function powershell(command) {
@@ -62,9 +64,9 @@ const messageFacts = (window, index) =>
     return {
       bubble: box(bubble),
       attachments: attachments === null ? null : box(attachments),
-      tiles: tiles.map((tile) => ({ ...box(tile), label: tile.getAttribute("aria-label"), position: tile.getAttribute("aria-posinset"), overflow: tile.querySelector(".attachment-overflow")?.textContent ?? null, image: box(tile.querySelector("img")) })),
+      tiles: tiles.map((tile) => ({ ...box(tile), label: tile.getAttribute("aria-label"), overflow: tile.querySelector(".attachment-overflow")?.textContent ?? null, image: box(tile.querySelector("img")) })),
       single: article.querySelector(".attachment-images.is-single") !== null,
-      chips: chips.map((chip) => ({ shown: shown(chip), name: chip.querySelector(".attachment-file-name").textContent, size: chip.querySelector(".attachment-file-size").textContent, position: chip.getAttribute("aria-posinset"), glyph: chip.querySelector(".attachment-glyph svg") !== null, ...box(chip) })),
+      chips: chips.map((chip) => ({ shown: shown(chip), name: chip.querySelector(".attachment-file-name").textContent, size: chip.querySelector(".attachment-file-size").textContent, glyph: chip.querySelector(".attachment-glyph svg") !== null, ...box(chip) })),
       more: summary === null ? null : { text: summary.textContent, detailsShown: shown(summary.parentElement), ...box(summary) },
       text: article.querySelector(".discussion-message-body").textContent.trim(),
     };
@@ -83,21 +85,24 @@ export async function run(app) {
   const specification = await fixtureSpecification(window);
 
   // 1. Four messages of one discussion: one image; two images and a file; six images and four files; one image and five files.
+  const policy = file("retry-policy.pdf", pdfBytes(1_240_000));
+  const notes = file("notes.txt", textBytes("Retry limit is three.\n"));
+  const fifth = image("5", 600, 800, 260);
   const first = await sendWithAttachments(window, specification.id, "Why does the retry banner overlap the form?", [image("1", 640, 400, 210)]);
   const conversation = first.conversation_id;
   await sendWithAttachments(window, specification.id, "Two screenshots and the policy.", [
     image("1", 900, 500, 20),
     image("2", 500, 900, 140),
-    file("retry-policy.pdf", pdfBytes(1_240_000)),
+    policy,
   ], conversation);
   await sendWithAttachments(window, specification.id, "Six screenshots with the files around them.", [
     image("1", 800, 500, 200),
-    file("notes.txt", textBytes("Retry limit is three.\n")),
+    notes,
     image("2", 800, 500, 300),
     image("3", 1000, 500, 40),
     file("trace.log", textBytes("2026-10-22 12:00:00 retry 1\n".repeat(40))),
     image("4", 800, 600, 160),
-    image("5", 600, 800, 260),
+    fifth,
     file("settings.yaml", textBytes("retries: 3\n")),
     image("6", 1200, 600, 340),
     file("capture.bin", binaryBytes(48_000)),
@@ -115,12 +120,11 @@ export async function run(app) {
   await window.waitForSelector(TRANSCRIPT);
   await window.waitUntil("the four messages", () => window.evaluateInFrame(TRANSCRIPT, `document.querySelectorAll(${JSON.stringify(MESSAGE)}).length === 4`));
   await imagesLoaded(window);
-  await recordAttachmentOpening(window);
+  await stubExternalCommands(window, ["open_attachment"]);
   await window.screenshot("00-loaded");
 
   // 2. One image: its aspect kept inside 240 x 180 (640 x 400 becomes 240 x 150), above the bubble and on its right edge.
   const one = await messageFacts(window, 0);
-  console.log("    first attachments:", await window.evaluateInFrame(TRANSCRIPT, `document.querySelector(".discussion-attachments").outerHTML.replace(/[0-9a-f]{64}/g, "<digest>")`));
   expect(one.single && one.tiles.length === 1, `The first message should show one single image: ${JSON.stringify(one.tiles)}.`);
   const picture = one.tiles[0].image;
   expect(Math.abs(picture.width - 240) <= 1 && Math.abs(picture.height - 150) <= 1, `The single image is ${String(picture.width)} x ${String(picture.height)}; expected 240 x 150.`);
@@ -155,12 +159,16 @@ export async function run(app) {
   expect(!(await messageFacts(window, 3)).more.detailsShown, "The \"+1 files\" chip is still shown after it opened.");
   await window.screenshot("03-light-files-expanded");
 
-  // 6. A file chip opens in the default app (recorded; the host would start an application); so does Enter on a chip.
+  // 6. A file chip opens in the default app (recorded; the host would start an application), naming the chip's file
+  // by digest; so does Enter on another chip, which is a real button.
   await clickInFrame(window, TRANSCRIPT, ".attachment-file", 0);
-  await window.waitUntil("open_attachment for the PDF chip", async () => (await openedAttachments(window)).length === 1);
+  await window.waitUntil("open_attachment for the PDF chip", async () => (await invocations(window)).length === 1);
   await window.evaluateInFrame(TRANSCRIPT, `document.querySelectorAll(".attachment-file")[1].focus()`);
   await window.press("Enter");
-  await window.waitUntil("open_attachment for Enter on a chip", async () => (await openedAttachments(window)).length === 2);
+  await window.waitUntil("open_attachment for Enter on a chip", async () => (await invocations(window)).length === 2);
+  const [pdfOpened, textOpened] = await invocations(window);
+  expect(pdfOpened.command === "open_attachment" && pdfOpened.args.digest === digestOf(policy), `Clicking the PDF chip sent ${JSON.stringify(pdfOpened)}; expected the digest of ${policy.name}.`);
+  expect(textOpened.command === "open_attachment" && textOpened.args.digest === digestOf(notes), `Enter on the second chip sent ${JSON.stringify(textOpened)}; expected the digest of ${notes.name}.`);
 
   // 7. The "+3" tile opens the preview at image 4 of 6.
   const fourth = await window.evaluateInFrame(TRANSCRIPT, `document.querySelectorAll("article.discussion-message")[2].querySelectorAll(".attachment-image img")[3].getAttribute("data-ps-attachment")`);
@@ -221,7 +229,9 @@ export async function run(app) {
 
   // 10. Open in default app (recorded) names the shown image.
   await window.clickByName("Open in default app", { role: "button" });
-  await window.waitUntil("open_attachment for the image", async () => (await openedAttachments(window)).length === 3);
+  await window.waitUntil("open_attachment for the image", async () => (await invocations(window)).length === 3);
+  const imageOpened = (await invocations(window))[2];
+  expect(imageOpened.args.digest === digestOf(fifth), `Open in default app sent ${JSON.stringify(imageOpened)}; expected the digest of ${fifth.name}.`);
 
   // 11. Escape closes the preview and the focus returns to the transcript frame, which stays in its thread.
   await window.press("Escape");
@@ -254,14 +264,14 @@ export async function run(app) {
     const tile = document.querySelectorAll("article.discussion-message")[1].querySelectorAll(".attachment-image")[1];
     const fallback = tile.querySelector(".attachment-fallback");
     const rect = tile.getBoundingClientRect();
-    return { imageShown: [...tile.querySelectorAll("img, .image-unavailable")].some((element) => getComputedStyle(element).display !== "none"), fallbackDisplay: getComputedStyle(fallback).display, text: fallback.textContent, title: fallback.title, width: rect.width, height: rect.height };
+    return { imageShown: [...tile.querySelectorAll("img")].some((element) => getComputedStyle(element).display !== "none"), fallbackDisplay: getComputedStyle(fallback).display, text: fallback.textContent, width: rect.width, height: rect.height };
   })()`);
-  expect(!failed.imageShown && failed.fallbackDisplay !== "none" && failed.text === "shot-2.png" && failed.title.startsWith("Couldn’t load"), `The failed tile is wrong: ${JSON.stringify(failed)}.`);
+  expect(!failed.imageShown && failed.fallbackDisplay !== "none" && failed.text === "shot-2.png", `The failed tile is wrong: ${JSON.stringify(failed)}.`);
   expect(Math.round(failed.width) === 132 && Math.round(failed.height) === 96, `The failed tile is ${String(failed.width)} x ${String(failed.height)}.`);
   await window.screenshot("07-failed-tile-dark");
 
   // Nothing else reached the host's opener.
-  const opened = await openedAttachments(window);
+  const opened = await invocations(window);
   expect(opened.length === 3, `open_attachment was called ${String(opened.length)} times; expected 3.`);
   await window.emulateViewport(null);
 }

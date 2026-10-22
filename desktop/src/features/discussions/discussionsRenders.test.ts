@@ -150,7 +150,7 @@ const composerState: ComposerState = {
   to_notice: null,
   to_unavailable: null,
   attachments_unavailable: null,
-  attachments: { images: "Supported", files: "Supported" },
+  image_input: "Supported",
   agents: [],
 };
 

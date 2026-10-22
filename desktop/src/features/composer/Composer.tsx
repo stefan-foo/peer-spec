@@ -25,17 +25,17 @@ import { WorkerRunArea } from "../agent/WorkerRunArea";
 import { isActiveStatus } from "../agent/runPresentation";
 import { useSpecificationEditing } from "../editing/useEditing";
 import { sessionDestination } from "../editing/oneSessionModel";
-import { agentModelKey, modelKey } from "../settings/agentChoice";
 import { useAgentModels } from "./AgentModels";
+import { selectedModel } from "./selectedModel";
 import { runAppCommand } from "../../app/appCommands";
 import { currentPlatform, shortcutLabel } from "../../theme/platform";
 import {
   canSteerNow,
+  attachmentsBlockedReason,
   contextChangeNotice,
   hasContent,
   hasDiscussionTurn,
-  holdsImage,
-  imagesUnreadable,
+  imagesBlockedReason,
   isModeChangePending,
   needsAgentSettings,
   placeholderFor,
@@ -58,7 +58,7 @@ import { ToChip } from "./ToChip";
 import { type CompletionItem, addressingSource, commandSource } from "./completion";
 import { useAddressablePeople } from "./addressablePeople";
 import { ComposerAttachments } from "./ComposerAttachments";
-import { attachmentsUnavailableText, draftOwner } from "./composerSession";
+import { draftOwner } from "./composerSession";
 import { ComposerOptions } from "./ComposerOptions";
 import { useComposerSession, useComposerSnapshot } from "./ComposerSessions";
 import { FollowUpList, useFollowUps } from "./FollowUps";
@@ -192,15 +192,13 @@ export function Composer({
   // The discussion’s own newest run, for the run area.
   const { run, failure: runReadFailure } = useAgentRun(snapshot.latestRunId);
   // The selected model, as the core's answer or the choices name it; it words what the model cannot read.
-  const chosenModel =
-    snapshot.state?.selection?.model ?? snapshot.model?.model ?? models.configuration?.model ?? null;
-  const modelName =
-    (chosenModel === null
-      ? undefined
-      : models.pickable?.models.find((model) => agentModelKey(model) === modelKey(chosenModel))
-          ?.display_name) ??
-    chosenModel?.model_id ??
-    "The selected model";
+  const { chosen, advertised } = selectedModel(snapshot, models);
+  const advertisedName = advertised?.display_name;
+  const chosenId = chosen?.model_id;
+  const modelName = useMemo(
+    () => advertisedName ?? chosenId ?? "The selected model",
+    [advertisedName, chosenId],
+  );
   const advice = sendAdvice({ snapshot, discoveringModels: models.discovering, modelName });
   const hasText = snapshot.projection.text.trim() !== "";
   // Text or attachments: a message of only attachments can be sent.
@@ -286,18 +284,18 @@ export function Composer({
   };
   const modeLocked = busy || snapshot.submissionPending;
   // The paperclip, the drop target and the pasted files; why they are unavailable is the core's answer.
-  const attachmentsBlock =
-    snapshot.state?.attachments_unavailable != null
-      ? attachmentsUnavailableText
-      : snapshot.state?.attachments.images === "Unsupported" &&
-          snapshot.state.attachments.files === "Unsupported"
-        ? `${modelName} can’t take attachments`
-        : null;
+  const attachmentsBlock = attachmentsBlockedReason(snapshot);
   const box = useRef<HTMLDivElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const addDropped = useCallback(
     (files: File[]) => {
       session.addAttachments(files, false);
+    },
+    [session],
+  );
+  const releasePreview = useCallback(
+    (attachmentId: string) => {
+      session.releaseAttachmentPreview(attachmentId);
     },
     [session],
   );
@@ -473,12 +471,12 @@ export function Composer({
         <ComposerAttachments
           attachments={snapshot.draft.attachments}
           pending={snapshot.pendingAttachments}
-          unreadable={
-            holdsImage(snapshot) && imagesUnreadable(snapshot) ? `${modelName} can’t read images` : null
-          }
+          previews={snapshot.attachmentPreviews}
+          unreadable={imagesBlockedReason(snapshot, modelName)}
           onRemove={(attachmentId) => {
             session.removeAttachment(attachmentId);
           }}
+          onPreviewDone={releasePreview}
           onEmpty={() => {
             setReturnedFocus((count) => count + 1);
           }}
