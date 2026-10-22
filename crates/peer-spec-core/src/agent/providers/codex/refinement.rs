@@ -61,6 +61,7 @@ pub(in crate::agent) fn execute(
             } else {
                 ProtocolContract::Skills
             },
+            images: false,
             policy,
             network: false,
             approvals: super::policy::Approvals::Never,

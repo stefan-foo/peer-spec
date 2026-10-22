@@ -319,6 +319,7 @@ fn listed_models(answer: Initialize) -> Result<Vec<ListedModel>, WorkbenchError>
                 description: row.description.clone(),
                 reasoning_efforts: row.levels().to_vec(),
                 default_reasoning_effort: default_level(&row.resolved_model, row.levels()),
+                attachments: super::models::images_supported(),
             },
             resolved: row.resolved_model.clone(),
         });
