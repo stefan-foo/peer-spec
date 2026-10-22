@@ -174,7 +174,12 @@ function Counts({ added, removed }: { added: number; removed: number }): ReactEl
   if (added === 0 && removed === 0) return null;
   return (
     <span className="change-card-count" aria-label={`${String(added)} added, ${String(removed)} removed`}>
-      +{added} −{removed}
+      <span className="change-card-added" aria-hidden="true">
+        +{added}
+      </span>{" "}
+      <span className="change-card-removed" aria-hidden="true">
+        −{removed}
+      </span>
     </span>
   );
 }

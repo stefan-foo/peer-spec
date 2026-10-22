@@ -670,6 +670,14 @@ button.change-card-header:focus-visible,
   font-variant-numeric: tabular-nums;
 }
 
+.change-card-added {
+  color: var(--diff-add-text);
+}
+
+.change-card-removed {
+  color: var(--diff-remove-text);
+}
+
 /* An expanded file scrolls on its own: a large change never stretches the transcript. */
 .change-card .proposal-diff,
 .change-card-lines {
