@@ -76,6 +76,9 @@ pub enum FrameKind {
     /// `AgentNotes` (`collaboration::share`, `agent-requests` capability only): the host's
     /// non-durable notes on shared messages, host to guest.
     AgentNotes = 0x0b,
+    /// `AttachmentNotes` (`collaboration::attachment_notes`, `attachments` capability only): the
+    /// host's non-durable notes on the attachments of shared messages, host to guest.
+    AttachmentNotes = 0x0c,
     /// [`ObjectChunk`]: binary header and raw bytes.
     ObjectChunk = 0x10,
     /// [`super::replication::ObjectRequest`].
@@ -117,6 +120,7 @@ impl FrameKind {
             0x09 => Self::GroupAccepted,
             0x0a => Self::Resume,
             0x0b => Self::AgentNotes,
+            0x0c => Self::AttachmentNotes,
             0x10 => Self::ObjectChunk,
             0x11 => Self::ObjectRequest,
             0x12 => Self::ObjectReply,
@@ -223,7 +227,8 @@ impl FrameLimits {
             (ConnectionPath::Control, Command) => Some(COMMAND_MAX_PAYLOAD),
             (
                 ConnectionPath::Control,
-                Resume | Receipt | Error | EventBatch | Checkpoint | Heartbeat | AgentNotes,
+                Resume | Receipt | Error | EventBatch | Checkpoint | Heartbeat | AgentNotes
+                | AttachmentNotes,
             )
             | (ConnectionPath::Objects, Error | Heartbeat | ObjectRequest | ObjectReply) => {
                 Some(self.control_payload)

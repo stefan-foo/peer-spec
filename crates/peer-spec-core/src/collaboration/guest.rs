@@ -25,6 +25,7 @@
 //!
 //! Dependency direction: uses `transport`, `tls`, `identity`, `pairing`, `invitation`, `trust`,
 //! `enrollment`, `group`, `share` (the replica contract) and the codec.
+use super::attachment_notes::AttachmentNotes;
 use super::enrollment::{
     Admission, AdmissionResult, AdmissionState, DenyReason, DisplayName, PairCodeShown, PairDenied,
     PairOffer, PairRequest, PairReveal,
@@ -47,12 +48,12 @@ use super::protocol::events::{EventBatch, EventRecord};
 use super::protocol::frame::{
     CHUNK_SIZE, ConnectionPath, Frame, FrameKind, FrameLimits, ObjectChunk,
 };
-use super::protocol::hello::{AGENT_REQUESTS, Hello, PRESENCE_ACTIVITY};
+use super::protocol::hello::{AGENT_REQUESTS, ATTACHMENTS, Hello, PRESENCE_ACTIVITY};
 use super::protocol::presence::{
     PresenceState, PresenceUpdate, presence_file, presence_repository,
 };
 use super::protocol::replication::{
-    MAX_OBJECT_REQUEST_DIGESTS, ObjectReply, ObjectRequest, Resume,
+    MAX_OBJECT_BYTES, MAX_OBJECT_REQUEST_DIGESTS, ObjectReply, ObjectRequest, Resume,
 };
 use super::protocol::scalar::{Sha256Digest, WireUuid};
 use super::share::{
@@ -1469,6 +1470,11 @@ impl LinkWorker {
                 self.sink.agent_notes(&notes.notes);
                 Ok(())
             }
+            FrameKind::AttachmentNotes => {
+                let notes: AttachmentNotes = frame.decode().map_err(|_| GroupEnd::Retry)?;
+                self.sink.attachment_notes(&notes.notes);
+                Ok(())
+            }
             FrameKind::Heartbeat => Ok(()),
             FrameKind::Error => match frame.decode::<ErrorMessage>() {
                 Ok(error) if ends_link(error.category) => Err(GroupEnd::Ended(error.category)),
@@ -1527,10 +1533,12 @@ impl LinkWorker {
                                 Err(ReplicaFailure::Storage) => return Err(GroupEnd::Retry),
                                 Err(ReplicaFailure::Invalid | ReplicaFailure::Diverged) => {
                                     unavailable.insert(digest);
+                                    self.sink.object_unavailable(&digest);
                                 }
                             },
                             None => {
                                 unavailable.insert(digest);
+                                self.sink.object_unavailable(&digest);
                             }
                         }
                     }
@@ -1626,7 +1634,11 @@ fn fetch_object(
     let Some(size) = reply.size else {
         return Ok(None);
     };
-    // At most MAX_OBJECT_BYTES, checked when the reply was decoded.
+    // At most MAX_ATTACHMENT_OBJECT_BYTES, checked when the reply was decoded; an object above
+    // MAX_OBJECT_BYTES is an attachment, which only a host that negotiated `attachments` sends.
+    if size > MAX_OBJECT_BYTES && !connection.negotiated().has(ATTACHMENTS) {
+        return Err(GroupEnd::Retry);
+    }
     let size = usize::try_from(size).map_err(|_| GroupEnd::Retry)?;
     let mut bytes = Vec::with_capacity(size);
     for index in 0..size.div_ceil(CHUNK_SIZE) {

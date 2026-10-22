@@ -239,6 +239,11 @@ pub(crate) fn record(
         height: candidate.size.map(|(_, height)| height),
         digest: candidate.digest.clone(),
     };
+    insert(connection, &attachment)?;
+    Ok(attachment)
+}
+
+fn insert(connection: &Connection, attachment: &Attachment) -> Result<(), WorkbenchError> {
     connection.execute(
         "INSERT INTO attachments(id,digest,name,media_type,bytes,width,height) VALUES(?1,?2,?3,?4,?5,?6,?7)",
         rusqlite::params![
@@ -251,7 +256,37 @@ pub(crate) fn record(
             attachment.height
         ],
     )?;
-    Ok(attachment)
+    Ok(())
+}
+
+/// Whether `name` is what [`inspect`] would keep of it: a name another peer sends is accepted
+/// only already sanitized.
+pub(crate) fn is_sanitized_name(name: &str) -> bool {
+    name::sanitized(name).is_ok_and(|sanitized| sanitized == name)
+}
+
+/// Makes the attachments of message `message` exactly `attachments`, inside the caller's
+/// transaction: the records of a replica message, as the host listed them. Returns whether the
+/// list changed; an identical list changes nothing, so a note received again is harmless.
+/// Records the message no longer lists go with their last link (the triggers).
+pub(crate) fn replace_message(
+    connection: &Connection,
+    message: &str,
+    attachments: &[Attachment],
+) -> Result<bool, WorkbenchError> {
+    let holder = Holder::Message(message);
+    if list(connection, holder)? == attachments {
+        return Ok(false);
+    }
+    connection.execute(
+        "DELETE FROM message_attachments WHERE message_id=?1",
+        [message],
+    )?;
+    for attachment in attachments {
+        insert(connection, attachment)?;
+    }
+    append(connection, holder, attachments)?;
+    Ok(true)
 }
 
 /// What holds an ordered list of attachments.
@@ -423,26 +458,82 @@ impl Workbench {
     /// Where to read the bytes of attachment `digest` and their media type, for the interface's
     /// attachment route. Served only while a message, a follow-up or a draft's current revision
     /// of this store references it; anything else, including an object other records keep, is
-    /// `NotFound`. A malformed digest is `InvalidInput`. Reads only; never writes.
+    /// `NotFound`. A malformed digest is `InvalidInput`.
+    ///
+    /// On a guest, the object of a replica message's attachment is fetched from the host the
+    /// first time it is needed ([`crate::collaboration::replica::fetch_attachment`]): the call
+    /// waits for the transfer for at most [`crate::collaboration::replica::ATTACHMENT_FETCH_TIMEOUT`],
+    /// verifies the bytes against the digest and installs them in the object store, so the path
+    /// returned always names a complete object. Errors of that fetch: `NotFound` when the host no
+    /// longer serves the file, `Unavailable` when the host cannot be reached or does not answer
+    /// in time (the interface answers 404 and 503 respectively and may ask again). Any other
+    /// call only reads.
     pub fn attachment_object(&self, digest: &str) -> Result<AttachmentObject, WorkbenchError> {
         if digest.len() != 64 || !digest.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return Err(WorkbenchError::InvalidInput(
                 "An attachment digest is 64 hexadecimal digits.".into(),
             ));
         }
-        let reads = self.core.reads()?;
-        let media_type: Option<String> = rusqlite::OptionalExtension::optional(reads.query_row(
-            &format!("SELECT media_type FROM ({REFERENCED_ATTACHMENTS}) WHERE digest=?1 LIMIT 1"),
-            [digest],
-            |row| row.get(0),
-        ))?;
+        let media_type: Option<String> = {
+            let reads = self.core.reads()?;
+            rusqlite::OptionalExtension::optional(reads.query_row(
+                &format!(
+                    "SELECT media_type FROM ({REFERENCED_ATTACHMENTS}) WHERE digest=?1 LIMIT 1"
+                ),
+                [digest],
+                |row| row.get(0),
+            ))?
+        };
         let media_type = media_type.ok_or_else(|| {
             WorkbenchError::NotFound("No message or draft has this attachment.".into())
         })?;
-        Ok(AttachmentObject {
-            media_type,
-            path: crate::storage::object_path(self.core.directory(), digest)?,
-        })
+        let path = crate::storage::object_path(self.core.directory(), digest)?;
+        if !path.is_file() {
+            crate::collaboration::replica::fetch_attachment(&self.core, digest)?;
+        }
+        Ok(AttachmentObject { media_type, path })
+    }
+}
+
+/// Why the composer cannot take attachments.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum AttachmentsUnavailableReason {
+    /// A discussion visible to everyone in a specification this person joined: attachments
+    /// would have to reach the host, which this increment does not send. A discussion visible
+    /// only to this person takes attachments.
+    JoinedSharedDiscussion,
+}
+
+/// Why attachments are unavailable in a discussion of `specification_id` with `visibility`;
+/// `None` when they are available. Used by [`Workbench::add_draft_attachment`], which refuses
+/// with [`attachments_refusal`], and by the composer state so the interface can disable the
+/// paperclip ahead of time. A project discussion is never a replica's.
+pub(crate) fn unavailable(
+    connection: &Connection,
+    specification_id: Option<&str>,
+    visibility: crate::conversations::DiscussionVisibility,
+) -> Result<Option<AttachmentsUnavailableReason>, WorkbenchError> {
+    let Some(specification_id) = specification_id else {
+        return Ok(None);
+    };
+    if !visibility.leaves_device() {
+        return Ok(None);
+    }
+    Ok(matches!(
+        crate::collaboration::replica::authority(connection, specification_id)?,
+        crate::collaboration::replica::Authority::Replica { .. }
+    )
+    .then_some(AttachmentsUnavailableReason::JoinedSharedDiscussion))
+}
+
+/// The refusal for [`AttachmentsUnavailableReason`]: `Unavailable`, nothing was stored.
+pub(crate) fn attachments_refusal(reason: AttachmentsUnavailableReason) -> WorkbenchError {
+    match reason {
+        AttachmentsUnavailableReason::JoinedSharedDiscussion => WorkbenchError::Unavailable(
+            "Attachments can't be sent in a shared discussion you joined yet. Start a discussion visible only to you to attach files for your agent."
+                .into(),
+        ),
     }
 }
 

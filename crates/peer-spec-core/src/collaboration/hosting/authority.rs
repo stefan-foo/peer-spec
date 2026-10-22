@@ -25,6 +25,7 @@ use super::ShareScope;
 use super::disclosure::{self, local_conversation, local_message};
 use super::log::{LogWriter, SessionView, records_after};
 use crate::agent::scheduling::ConflictPolicy;
+use crate::collaboration::attachment_notes::{self, AttachmentNote};
 use crate::collaboration::host::CommitNotifier;
 use crate::collaboration::identity::KeyPin;
 use crate::collaboration::protocol::command::{
@@ -1008,6 +1009,69 @@ impl SessionAuthority for ShareAuthority {
                 .collect()
         };
         notes_for(&reads, &self.host_pin, &decided).unwrap_or_default()
+    }
+
+    fn attachment_notes(&self, records: &[EventRecord]) -> Vec<AttachmentNote> {
+        let messages: Vec<WireUuid> = records
+            .iter()
+            .filter(|record| record.kind == EventKind::Known(KnownEventKind::MessagePosted))
+            .filter_map(|record| record.body_as::<MessagePostedBody>().ok())
+            .map(|posted| posted.message)
+            .collect();
+        if messages.is_empty() {
+            return Vec::new();
+        }
+        let Some(core) = self.core.upgrade() else {
+            return Vec::new();
+        };
+        core.reads()
+            .and_then(|reads| attachment_notes::notes_for(&reads, &messages))
+            .unwrap_or_default()
+    }
+
+    fn all_attachment_notes(&self) -> Vec<AttachmentNote> {
+        let Some(core) = self.core.upgrade() else {
+            return Vec::new();
+        };
+        let Ok(reads) = core.reads() else {
+            return Vec::new();
+        };
+        let Ok(held) = attachment_notes::messages_with_attachments(&reads) else {
+            return Vec::new();
+        };
+        let disclosed: Vec<WireUuid> = {
+            let view = lock(&self.view);
+            held.into_iter()
+                .filter(|message| view.messages.contains_key(message))
+                .collect()
+        };
+        attachment_notes::notes_for(&reads, &disclosed).unwrap_or_default()
+    }
+
+    fn attachment_object(&self, digest: &Sha256Digest) -> Option<Vec<u8>> {
+        let digest = digest.to_string();
+        let core = self.core.upgrade()?;
+        let reads = core.reads().ok()?;
+        // Only a message of a discussion this session discloses authorizes its attachments.
+        let served = attachment_notes::referenced_by_disclosed_message(
+            &reads,
+            &digest,
+            |message, conversation| {
+                let view = lock(&self.view);
+                view.messages.contains_key(&message)
+                    && view
+                        .conversations
+                        .get(&conversation)
+                        .is_some_and(|viewed| !viewed.deleted)
+            },
+        )
+        .ok()?;
+        if !served {
+            return None;
+        }
+        let path = crate::storage::object_path(&self.objects_directory, &digest).ok()?;
+        let bytes = std::fs::read(path).ok()?;
+        (files::digest(&bytes) == digest).then_some(bytes)
     }
 
     /// Publishes `PresenceChanged` from memory: presence never reaches the store (REQ-118.3).

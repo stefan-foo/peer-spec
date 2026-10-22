@@ -13,6 +13,7 @@
 //! - [`sink`]: the [`ReplicaSink`](super::share::ReplicaSink) the link calls: it verifies and
 //!   applies records in one writer transaction per batch, stores fetched objects, materializes the
 //!   folder, answers the outbox and settles receipts;
+//! - [`fetch`]: an attachment's bytes, fetched from the host the first time they are needed;
 //! - [`outbox`]: turns the person's local changes in a replica's discussions into commands (a
 //!   registered follower thread of the change feed) and an agent edit into `PublishProposal`
 //!   ([`submit_edit`], called at the source-write boundary of `review`);
@@ -32,6 +33,7 @@
 //! `review` (proposal settlement) and `storage`. Nothing in `collaboration` depends on it.
 pub(super) mod binding;
 pub mod checkout;
+mod fetch;
 mod join;
 mod materialize;
 mod outbox;
@@ -52,6 +54,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 pub(crate) use binding::ReplicaState;
+pub use fetch::ATTACHMENT_FETCH_TIMEOUT;
+pub(crate) use fetch::fetch_attachment;
 pub use join::{JoinFailure, JoinId, JoinStatus, JoinTarget, NearbyJoinMode, NearbyShare};
 pub(crate) use outbox::{ReplicaEdit, submit_edit};
 pub(crate) use runtime::ReplicaRuntime;

@@ -59,6 +59,14 @@ pub(super) fn missing(sink: &Sink) -> Result<Vec<Sha256Digest>, WorkbenchError> 
     Ok(missing)
 }
 
+/// Whether the current manifest lists `digest`.
+pub(super) fn is_listed(sink: &Sink, digest: &Sha256Digest) -> Result<bool, WorkbenchError> {
+    let digest = digest.to_string();
+    Ok(manifest(sink)?
+        .values()
+        .any(|(listed, _)| *listed == digest))
+}
+
 /// Installs one fetched object of the manifest after checking its digest and size.
 pub(super) fn store(
     sink: &Sink,
