@@ -28,6 +28,7 @@ const draft: Draft = {
   revision: 1,
   title: "",
   body: "",
+  attachments: [],
 };
 
 const state: ComposerState = {
@@ -46,6 +47,8 @@ const state: ComposerState = {
   to_notice: null,
   to_unavailable: null,
   agents: [],
+  attachments_unavailable: null,
+  attachments: { images: "Supported", files: "Supported" },
 };
 
 const comment = {
@@ -64,6 +67,7 @@ const comment = {
   replies_to: null,
   suggested_replies: [],
   recorded_at: "2026-10-06T10:00:00Z",
+  attachments: [],
 } satisfies Message;
 
 const admittedRun = { run_id: "ignored", status: "Preparing" } as AgentRun;
@@ -93,6 +97,8 @@ function fakeApi() {
     queueFollowUp: never,
     editFollowUp: never,
     saveDraft: never,
+    addDraftAttachment: never,
+    removeDraftAttachment: never,
     readDraft: never,
     saveComposerPreferences: never,
     setDraftVisibility: never,
@@ -660,5 +666,111 @@ describe("Visible to", () => {
     await session.setVisibility("Everyone");
     expect(session.getSnapshot().draft.visibility).toBe("OnlyMe");
     expect(session.getSnapshot().failure).toBe("Visibility not changed: Not shared");
+  });
+});
+
+describe("Attachments", () => {
+  const stored = (id: string, name: string) => ({
+    id,
+    name,
+    media_type: "application/pdf",
+    bytes: 3,
+    width: null,
+    height: null,
+    digest: id.repeat(64).slice(0, 64),
+  });
+  const files = {
+    prepare: (file: File) => Promise.resolve({ blob: file }),
+    previewUrl: () => "blob:preview",
+    releasePreview: () => undefined,
+    storedReady: () => Promise.resolve(),
+  };
+
+  it("adds files and saves typed text one after another from the revision each leaves, losing no text", async () => {
+    const host = fakeApi();
+    const calls: string[] = [];
+    // The core's draft: each call must name the revision the one before it returned.
+    let head = { ...draft, revision: 1 };
+    const next = (change: Partial<Draft>): Draft => {
+      head = { ...head, ...change, revision: head.revision + 1 };
+      return head;
+    };
+    host.api.saveDraft = (_id, expected, title, body) => {
+      calls.push(`save@${String(expected)}`);
+      if (expected !== head.revision) return Promise.reject(failure("conflict", "stale"));
+      return Promise.resolve(next({ title, body }));
+    };
+    host.api.addDraftAttachment = async (_id, expected, name) => {
+      calls.push(`add ${name}@${String(expected)}`);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      if (expected !== head.revision) throw failure("conflict", "stale");
+      return next({ attachments: [...head.attachments, stored(String(head.attachments.length + 1), name)] });
+    };
+    let counter = 0;
+    const session = new ComposerSession(
+      draft,
+      {
+        api: host.api,
+        newId: () => `id-${String((counter += 1))}`,
+        later: () => () => undefined,
+        attachmentFiles: files,
+      },
+      { Specification: { specification_id: "s1" } },
+    );
+    await session.load();
+
+    session.addAttachments([new File(["a"], "a.pdf"), new File(["b"], "b.pdf")], false);
+    expect(session.getSnapshot().pendingAttachments.map((item) => item.name)).toEqual(["a.pdf", "b.pdf"]);
+    session.setProjection({ text: "Look at these", mentions: [] });
+    await session.save();
+
+    expect(calls).toEqual(["add a.pdf@1", "add b.pdf@2", "save@3"]);
+    const snapshot = session.getSnapshot();
+    expect(snapshot.pendingAttachments).toEqual([]);
+    expect(snapshot.draft.attachments.map((item) => item.name)).toEqual(["a.pdf", "b.pdf"]);
+    expect(snapshot.draft.body).toBe("Look at these");
+    expect(snapshot.projection.text).toBe("Look at these");
+    expect(snapshot.attachmentFailure).toBeNull();
+  });
+
+  it("names a pasted screenshot image.png, image-1.png and refuses what the limits or the discussion do not take", async () => {
+    const host = fakeApi();
+    const added: string[] = [];
+    host.api.addDraftAttachment = (_id, expected, name) => {
+      added.push(name);
+      return Promise.resolve({ ...draft, revision: expected + 1, attachments: [stored("a", name)] });
+    };
+    const session = new ComposerSession(
+      draft,
+      { api: host.api, newId: () => "id", later: () => () => undefined, attachmentFiles: files },
+      { Specification: { specification_id: "s1" } },
+    );
+    await session.load();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    session.addAttachments(
+      [
+        new File(["x"], "image.png", { type: "image/png" }),
+        new File(["y"], "image.png", { type: "image/png" }),
+        new File([], "empty.txt"),
+      ],
+      true,
+    );
+    expect(session.getSnapshot().pendingAttachments.map((item) => item.name)).toEqual([
+      "image.png",
+      "image-1.png",
+    ]);
+    expect(session.getSnapshot().attachmentFailure).toBe("empty.txt wasn’t added: it is empty.");
+    await session.save();
+    expect(added).toEqual(["image.png", "image-1.png"]);
+
+    // A guest in a shared discussion adds nothing and is told why.
+    host.api.composerStateForDraft = () =>
+      Promise.resolve({ ...state, attachments_unavailable: "JoinedSharedDiscussion" });
+    session.requestState();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    session.addAttachments([new File(["z"], "z.pdf")], false);
+    expect(added).toHaveLength(2);
+    expect(session.getSnapshot().attachmentFailure).toMatch(/shared discussion you joined/);
   });
 });

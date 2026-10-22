@@ -69,6 +69,7 @@ function row(provider: ProviderKind, id: string, name: string, shown: boolean): 
       description: "",
       reasoning_efforts: ["medium"],
       default_reasoning_effort: "medium",
+      attachments: { images: "Supported", files: "Supported" },
     },
     shown,
     can_toggle: true,
