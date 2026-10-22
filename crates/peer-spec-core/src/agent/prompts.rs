@@ -16,7 +16,6 @@ const FILE_LIMIT: u64 = (TEMPLATE_LIMIT * 18 + 4096) as u64;
 /// agent, which may answer, change the copy or both (SPEC-020 decision 2), and `steer` a message
 /// that steers a running turn. The field names are the saved file's format.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct AgentPromptTemplates {
     pub ask: String,
@@ -47,7 +46,6 @@ pub struct AgentPromptSettings {
 
 /// Versioned on-disk contract; unsupported versions and malformed content never select defaults.
 #[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct PromptFile {
     version: u32,
     templates: AgentPromptTemplates,
