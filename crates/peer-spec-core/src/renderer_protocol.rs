@@ -30,6 +30,11 @@ pub(crate) const PROTOCOL_VERSION: u64 = 1;
 pub(crate) const ASSET_ATTRIBUTE: &str = "data-ps-asset";
 pub(crate) const ASSET_SPECIFICATION_ATTRIBUTE: &str = "data-ps-asset-spec";
 pub(crate) const ASSET_REVISION_ATTRIBUTE: &str = "data-ps-asset-revision";
+/// Image of a message attachment (composer attachments): the SHA-256 of its bytes (64 lowercase hex
+/// digits), rendered as `<img data-ps-attachment="<digest>">`. The host maps it to the URL its asset
+/// protocol serves the attachment from; only attachments a message or draft of the store references
+/// are served.
+pub(crate) const ATTACHMENT_ATTRIBUTE: &str = "data-ps-attachment";
 /// Link to another document of the specification: the target inventory path and, optionally,
 /// the heading anchor (`md-<slug>`). Renderer-internal `#anchor` links stay plain `href`s.
 pub(crate) const DOCUMENT_ATTRIBUTE: &str = "data-ps-doc";
@@ -580,6 +585,15 @@ const MESSAGES: &[Message] = &[
         ],
     },
     Message {
+        name: "openAttachment",
+        purpose: "The person chose an image attachment of a message in a discussion transcript (the `img` with `data-ps-attachment` in `message-<message id>`; `index` is its position among that message's attachments, as the message lists them). The host opens the attachment preview at that attachment.",
+        fields: &[
+            GENERATION,
+            Field::new("messageID", Kind::String).limited("maximumIdentifierBytes"),
+            Field::new("index", Kind::Integer).limited("maximumSpanIndex"),
+        ],
+    },
+    Message {
         name: "runFailureAction",
         purpose: "The person chose Retry, Start new session, Open settings or Dismiss in the failed state of their own agent's turn in a discussion transcript (the work element `work-<run id>`, which the host emitted with those actions). The host acts on that run: Retry runs its action again, Start new session ends the discussion's agent context so its next turn reads the whole discussion again, Dismiss acknowledges the failure, Open settings opens Settings.",
         fields: &[
@@ -1052,6 +1066,9 @@ pub fn document() -> String {
                 "specificationAttribute": ASSET_SPECIFICATION_ATTRIBUTE,
                 "revisionAttribute": ASSET_REVISION_ATTRIBUTE,
             },
+            "attachment": {
+                "attribute": ATTACHMENT_ATTRIBUTE,
+            },
             "document": {
                 "attribute": DOCUMENT_ATTRIBUTE,
                 "fragmentAttribute": DOCUMENT_FRAGMENT_ATTRIBUTE,
@@ -1229,7 +1246,7 @@ fn check_meaning(name: &str, payload: &Map<String, Value>) -> Result<(), String>
         "showInstructions" if payload["messageID"].as_str().unwrap_or_default().is_empty() => {
             Err("messageID is empty".into())
         }
-        "sendSuggestedReply" => {
+        "openAttachment" | "sendSuggestedReply" => {
             if payload["messageID"].as_str().unwrap_or_default().is_empty() {
                 return Err("messageID is empty".into());
             }
@@ -1935,7 +1952,7 @@ mod tests {
     }
 
     #[test]
-    fn the_message_names_are_the_twenty_three_the_renderer_and_the_tauri_shim_send() {
+    fn the_message_names_are_those_the_renderer_and_the_tauri_shim_send() {
         let names: Vec<_> = MESSAGES.iter().map(|message| message.name).collect();
         assert_eq!(
             names,
@@ -1959,6 +1976,7 @@ mod tests {
                 "repairDiagram",
                 "showInstructions",
                 "sendSuggestedReply",
+                "openAttachment",
                 "runFailureAction",
                 "scrollOverview",
                 "shortcut",
@@ -2058,6 +2076,34 @@ mod tests {
         };
         assert!(matches!(
             check(json!({ "generation": "3", "messageID": "m-1", "index": 2 })),
+            FrameMessage::RendererMessage { .. }
+        ));
+        for payload in [
+            json!({ "generation": "3", "messageID": "", "index": 0 }),
+            json!({ "generation": "3", "messageID": "m-1", "index": -1 }),
+            json!({ "generation": "3", "messageID": "m-1" }),
+        ] {
+            assert!(
+                matches!(check(payload.clone()), FrameMessage::Rejected { .. }),
+                "{payload}"
+            );
+        }
+        assert!(matches!(
+            check(json!({ "generation": "2", "messageID": "m-1", "index": 0 })),
+            FrameMessage::Superseded { .. }
+        ));
+    }
+
+    #[test]
+    fn opening_an_attachment_names_its_message_and_a_bounded_position() {
+        let check = |payload: Value| {
+            check_frame_message(
+                &json!({ "peerSpecProtocol": 1, "kind": "message", "name": "openAttachment", "payload": payload }),
+                "3",
+            )
+        };
+        assert!(matches!(
+            check(json!({ "generation": "3", "messageID": "m-1", "index": 3 })),
             FrameMessage::RendererMessage { .. }
         ));
         for payload in [

@@ -842,6 +842,22 @@
       },
       "purpose": "The user asked for the menu of a link (right click, context-menu key or Shift+F10): what the link opens (`kind` document, citation or external; `target` is the document or cited path, or the URL; `fragment` is a document link's heading anchor; `line` a citation's first line) and where, as fractions of the frame's viewport. The host shows the menu; the frame opens nothing. Posted by the Tauri host's shim only."
     },
+    "openAttachment": {
+      "fields": {
+        "generation": {
+          "type": "string"
+        },
+        "index": {
+          "limit": "maximumSpanIndex",
+          "type": "integer"
+        },
+        "messageID": {
+          "limit": "maximumIdentifierBytes",
+          "type": "string"
+        }
+      },
+      "purpose": "The person chose an image attachment of a message in a discussion transcript (the `img` with `data-ps-attachment` in `message-<message id>`; `index` is its position among that message's attachments, as the message lists them). The host opens the attachment preview at that attachment."
+    },
     "openDocumentLink": {
       "fields": {
         "fragment": {
@@ -1281,6 +1297,9 @@
       "attribute": "data-ps-asset",
       "revisionAttribute": "data-ps-asset-revision",
       "specificationAttribute": "data-ps-asset-spec"
+    },
+    "attachment": {
+      "attribute": "data-ps-attachment"
     },
     "citation": {
       "attribute": "data-ps-citation",
