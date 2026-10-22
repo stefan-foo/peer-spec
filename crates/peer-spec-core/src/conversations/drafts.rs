@@ -423,7 +423,10 @@ impl Workbench {
     /// media type from the bytes, sanitizes the name and installs the object before taking the
     /// writer. An empty live composer becomes a saved draft that keeps its blank text.
     ///
-    /// Errors: `Conflict` when `expected_revision` is not the draft's head; `Limit` for a file
+    /// Errors: `Unavailable` for a draft of a discussion visible to everyone in a joined
+    /// specification (guests do not send attachments yet; see
+    /// [`crate::attachments::AttachmentsUnavailableReason`]); `Conflict` when `expected_revision`
+    /// is not the draft's head; `Limit` for a file
     /// over its size limit or a draft over [`crate::attachments::MAX_ATTACHMENTS`] attachments or
     /// [`crate::attachments::MAX_TOTAL_BYTES`]; `InvalidInput` for an empty file, a damaged
     /// image or a name with nothing left; a deleted draft or discussion as [`Self::save_draft`].
@@ -435,6 +438,20 @@ impl Workbench {
         bytes: &[u8],
     ) -> Result<Draft, WorkbenchError> {
         super::valid_id(draft_id)?;
+        {
+            let state = self.writer()?;
+            let draft = match state.transient_drafts.get(draft_id) {
+                Some(transient) => transient.draft.clone(),
+                None => required_draft(&state.store.connection, draft_id)?,
+            };
+            if let Some(reason) = crate::attachments::unavailable(
+                &state.store.connection,
+                draft.specification_id.as_deref(),
+                draft.visibility,
+            )? {
+                return Err(crate::attachments::attachments_refusal(reason));
+            }
+        }
         let candidate = crate::attachments::inspect(name, bytes)?;
         // A first saved revision of an inline draft retains its captured source, as a save does.
         let pending_source = self
