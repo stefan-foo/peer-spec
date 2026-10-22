@@ -12,7 +12,11 @@ use super::{
 };
 use crate::agent::policy::{ContainmentPolicy, RunContainment};
 use crate::agent::{
-    capture::Capture, instructions, runner::Command, stop::StopCheckpoint, unavailable, *,
+    capture::{Capture, attachments::ImageInput},
+    instructions,
+    runner::Command,
+    stop::StopCheckpoint,
+    unavailable, *,
 };
 use crate::{CoreState, WorkbenchError};
 use serde_json::{Value, json};
@@ -71,6 +75,8 @@ pub(in crate::agent) fn turn(
     let settings = persistence::settings_at(state.directory())?;
     let web = settings.codex_web;
     let approvals = policy::Approvals::for_turn(settings.codex_approvals);
+    // The turn's images are decided before its context is written, from the admitted message.
+    let images_pending = capture.has_image_attachments()?;
     let opened = opening::open(
         state.provider_cache(),
         &SessionTarget {
@@ -81,11 +87,8 @@ pub(in crate::agent) fn turn(
             workspace: capture.workspace.as_deref(),
             new_specification: capture.new_specification.as_deref(),
             scratch: &capture.scratch,
-            contract: if capture.skill_inputs.is_empty() {
-                ProtocolContract::Context
-            } else {
-                ProtocolContract::Skills
-            },
+            contract: ProtocolContract::for_turn(!capture.skill_inputs.is_empty(), images_pending),
+            images: images_pending,
             policy: &policy,
             network: web,
             approvals,
@@ -142,8 +145,7 @@ pub(in crate::agent) fn turn(
         )?;
     }
     let prompt = capture.turn_prompt()?;
-    let mut input = vec![json!({"type":"text","text":prompt})];
-    input.extend(capture.skill_inputs.iter().cloned());
+    let input = turn_input(&prompt, &capture.image_inputs()?, &capture.skill_inputs);
     // Codex's commands always run in its OS sandbox (DD-08).
     let additional_context = capture.additional_context(
         crate::agent::providers::EditingMeans::ConfinedCommands,
@@ -175,6 +177,47 @@ pub(in crate::agent) fn turn(
     drive_turn(
         state, run, capture, stop, commands, transport, thread_id, start_id,
     )
+}
+
+/// The `input` of `turn/start`: the text, a `localImage` item for each image of the message
+/// (Codex reads the file itself), then the explicitly selected skills. Files that are not images
+/// are only listed in the turn's context.
+fn turn_input(prompt: &str, images: &[ImageInput], skills: &[Value]) -> Vec<Value> {
+    let mut input = vec![json!({"type":"text","text":prompt})];
+    input.extend(
+        images
+            .iter()
+            .map(|image| json!({"type":"localImage","path":image.path})),
+    );
+    input.extend(skills.iter().cloned());
+    input
+}
+
+#[cfg(test)]
+mod input_tests {
+    use super::*;
+
+    #[test]
+    fn images_follow_the_text_as_local_image_items_before_skills() {
+        let images = [ImageInput {
+            path: "/capture/attachments/1-shot.png".into(),
+            media_type: "image/png".into(),
+            name: "shot.png".into(),
+        }];
+        let skills = [json!({"type":"skill","name":"review","path":"/skills/review"})];
+        assert_eq!(
+            turn_input("Look", &images, &skills),
+            vec![
+                json!({"type":"text","text":"Look"}),
+                json!({"type":"localImage","path":"/capture/attachments/1-shot.png"}),
+                skills[0].clone(),
+            ]
+        );
+        assert_eq!(
+            turn_input("Look", &[], &[]),
+            vec![json!({"type":"text","text":"Look"})]
+        );
+    }
 }
 
 /// Establishes continuity before any user turn; never substitutes start for a rejected resume.

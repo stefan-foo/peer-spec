@@ -17,8 +17,8 @@ use super::client::{self, Client};
 use super::file_authority::FileAuthority;
 use crate::agent::{
     AgentApprovalKind, AgentApprovalRequest, AgentConfiguration, AgentModel, AgentRun,
-    AgentRunStatus, AgentSteeringStatus, Capability, ProviderKind, approvals,
-    capture::Capture,
+    AgentRunStatus, AgentSteeringStatus, Capability, InputSupport, ProviderKind, approvals,
+    capture::{Capture, attachments::ImageInput},
     choice, continuity, instructions,
     output::{FINAL_LIMIT, FinalOutput, preview::without_trailer},
     persistence,
@@ -152,6 +152,12 @@ pub(in crate::agent) fn turn(
         &policy.denied_reads,
     )?;
     let prompt = prompt(capture, stop.cancellation())?;
+    let blocks = prompt_blocks(
+        &prompt,
+        &capture.image_inputs()?,
+        client.images(),
+        client.provider(),
+    )?;
     let authority = FileAuthority::new(
         vec![
             capture.repository.root.clone(),
@@ -187,7 +193,7 @@ pub(in crate::agent) fn turn(
     stop.check()?;
     let prompt_id = client.send(
         "session/prompt",
-        json!({"sessionId":session_id,"prompt":[{"type":"text","text":prompt}]}),
+        json!({"sessionId":session_id,"prompt":blocks}),
         stop.cancellation(),
     )?;
     let mut live = Live {
@@ -213,6 +219,30 @@ pub(in crate::agent) fn turn(
     live.steps.flush(state, &run.run_id)?;
     live.usage.flush(state, &run.run_id)?;
     result
+}
+
+/// The prompt's content blocks: the text, then an image block for each image of the triggering
+/// message when the agent said it takes them (`images`). Images the agent cannot take refuse the
+/// turn, so none is dropped silently; files that are not images are listed in the text by path.
+fn prompt_blocks(
+    prompt: &str,
+    images: &[ImageInput],
+    support: InputSupport,
+    provider: ProviderKind,
+) -> Result<Vec<Value>, WorkbenchError> {
+    if !images.is_empty() && support != InputSupport::Supported {
+        return Err(unavailable(&format!(
+            "{} can't read images. Remove the images or choose another model. No agent turn was started.",
+            provider.display_name()
+        )));
+    }
+    let mut blocks = vec![json!({"type":"text","text":prompt})];
+    for image in images {
+        let bytes = std::fs::read(&image.path)?;
+        blocks.push(json!({"type":"image","mimeType":image.media_type,
+            "data":crate::agent::providers::base64::encode(&bytes)}));
+    }
+    Ok(blocks)
 }
 
 fn prompt(capture: &Capture, cancellation: &Cancellation) -> Result<String, WorkbenchError> {
