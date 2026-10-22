@@ -20,7 +20,9 @@ use super::{
 };
 use crate::WorkbenchError;
 use crate::agent::policy::{ContainmentPolicy, IntegrationRecord, PropertyRecord};
-use crate::agent::{AgentConfiguration, choice, probe, stop::StopCheckpoint};
+use crate::agent::{
+    AgentConfiguration, InputSupport, choice, images_unreadable, probe, stop::StopCheckpoint,
+};
 use serde_json::Value;
 use std::path::Path;
 
@@ -86,6 +88,13 @@ pub(in crate::agent) fn open(
     )?;
     stop.check()?;
     let configuration = &choice::with_offered_effort(target.configuration.clone(), &models)?;
+    if target.contract.images
+        && models.iter().any(|model| {
+            model.is(&configuration.model) && model.image_input == InputSupport::Unsupported
+        })
+    {
+        return Err(images_unreadable("The selected Codex model"));
+    }
     cache.protocol(configuration, target.contract, target.scratch, stop)?;
     stop.check()?;
     let properties = cache.runtime(

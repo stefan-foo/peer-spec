@@ -3,6 +3,7 @@ import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useSta
 import { InlineNotice } from "../../components";
 import { runForwardedShortcut } from "../../app/appCommands";
 import { focusNextRegion } from "../../app/regionCycle";
+import { type OpenAttachmentRequest, parseOpenAttachment } from "../../ipc/attachments";
 import { checkFrameMessage, rendererDocumentUrl } from "../../ipc/content";
 import { useResolvedTheme } from "../../theme/useResolvedTheme";
 import { type RunFailureAction, isRunFailureAction } from "../agent/runPresentation";
@@ -145,6 +146,11 @@ interface ContentSurfaceProps {
   /** Sends suggested reply `index` under the own-agent answer the person chose (`sendSuggestedReply`). */
   onSendSuggestedReply?: (messageId: string, index: number) => void;
   /**
+   * The person chose the attachment with `digest` of a transcript message (`openAttachment`): an image opens the
+   * preview, any other file opens in its application. The surface checks the generation and that it is shown.
+   */
+  onOpenAttachment?: (request: OpenAttachmentRequest) => void;
+  /**
    * Retry, Open settings or Dismiss chosen in the failed state of the person's own agent turn in a
    * transcript (`runFailureAction`), for the run that work line names. Without it the choice does nothing.
    */
@@ -272,6 +278,7 @@ export function ContentSurface({
   onCopyMessage,
   onShowInstructions,
   onSendSuggestedReply,
+  onOpenAttachment,
   onRunFailureAction,
   onEscape,
   onFindTarget,
@@ -333,6 +340,7 @@ export function ContentSurface({
     onCopyMessage,
     onShowInstructions,
     onSendSuggestedReply,
+    onOpenAttachment,
     onRunFailureAction,
     onEscape,
     discussions,
@@ -352,6 +360,7 @@ export function ContentSurface({
       onCopyMessage,
       onShowInstructions,
       onSendSuggestedReply,
+      onOpenAttachment,
       onRunFailureAction,
       onEscape,
       discussions,
@@ -669,6 +678,14 @@ export function ContentSurface({
               typeof index === "number"
             )
               latest.current.onSendSuggestedReply?.(messageId, index);
+          } else if (name === "openAttachment") {
+            const request = parseOpenAttachment(payload);
+            if (
+              request !== null &&
+              payloadField(payload, "generation") === channelRef.current?.generation &&
+              !latest.current.hidden
+            )
+              latest.current.onOpenAttachment?.(request);
           } else if (name === "runFailureAction") {
             const runId = payloadField(payload, "runID");
             const action = payloadField(payload, "action");

@@ -768,3 +768,141 @@ fn scn_333_the_workers_run_of_the_discussions_job_is_its_turn() {
         FollowUpState::Waiting
     );
 }
+
+fn attach(app: &Workbench, draft: Draft, name: &str, bytes: &[u8]) -> Draft {
+    app.add_draft_attachment(&draft.id, draft.revision, name, bytes)
+        .unwrap()
+}
+
+fn names(attachments: &[crate::attachments::Attachment]) -> Vec<&str> {
+    attachments.iter().map(|item| item.name.as_str()).collect()
+}
+
+/// A follow-up keeps its draft's attachments; appending merges them while they fit a message,
+/// else the text waits as its own row; Edit takes them back into the draft, and delivery posts
+/// them with the message.
+#[test]
+fn follow_ups_carry_attachments_to_the_message_they_post() {
+    let fixture = ProposalFixture::new();
+    configure(&fixture);
+    let app = fixture.app();
+    let turn = running(&app, &fixture);
+    let draft = reply_draft(&app, &fixture.conversation_id, "First");
+    let draft = attach(&app, draft, "one.txt", b"one");
+    let first = queued_id(
+        &app.queue_follow_up(request(
+            &draft,
+            &uuid::Uuid::new_v4().to_string(),
+            FollowUpMode::Ask,
+        ))
+        .unwrap(),
+    );
+    let cleared = app.read_draft(&draft.id).unwrap();
+    assert!(cleared.attachments.is_empty());
+    let second = app
+        .save_draft(&cleared.id, cleared.revision, &cleared.title, "Second")
+        .unwrap();
+    let second = attach(&app, second, "two.txt", b"two");
+    let appended = app
+        .queue_follow_up(request(
+            &second,
+            &uuid::Uuid::new_v4().to_string(),
+            FollowUpMode::Ask,
+        ))
+        .unwrap();
+    assert_eq!(queued_id(&appended), first);
+    assert_eq!(
+        names(&follow_ups(&app, &fixture)[0].attachments),
+        ["one.txt", "two.txt"]
+    );
+
+    let cleared = app.read_draft(&draft.id).unwrap();
+    let mut third = app
+        .save_draft(&cleared.id, cleared.revision, &cleared.title, "Third")
+        .unwrap();
+    for index in 0..9 {
+        third = attach(
+            &app,
+            third,
+            &format!("{index}.txt"),
+            index.to_string().as_bytes(),
+        );
+    }
+    let own = queued_id(
+        &app.queue_follow_up(request(
+            &third,
+            &uuid::Uuid::new_v4().to_string(),
+            FollowUpMode::Ask,
+        ))
+        .unwrap(),
+    );
+    assert_ne!(own, first, "eleven attachments do not fit one message");
+    let listed = follow_ups(&app, &fixture);
+    assert_eq!(listed[1].attachments.len(), 9);
+    let cleared = app.read_draft(&draft.id).unwrap();
+    let edited = app
+        .edit_follow_up(&own, listed[1].version, &cleared.id, cleared.revision)
+        .unwrap();
+    assert_eq!(edited.body, "Third");
+    assert_eq!(edited.attachments, listed[1].attachments);
+    assert_eq!(follow_ups(&app, &fixture).len(), 1);
+
+    record(&app, &fixture, AgentRunStatus::Completed);
+    drop(turn);
+    settle(&app, &fixture);
+    let posted = app
+        .latest_human_message(&fixture.conversation_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(posted.body, "First\n\nSecond");
+    assert_eq!(names(&posted.attachments), ["one.txt", "two.txt"]);
+    let runs = app.list_agent_runs(&fixture.conversation_id).unwrap();
+    await_terminal(&app, &runs[0].run_id);
+    assert!(
+        app.wait_for_agents_to_stop(Duration::from_secs(10))
+            .unwrap()
+    );
+}
+
+/// Steer now refuses a message with attachments, from the list and from the composer; the row
+/// and the draft stay as they were.
+#[test]
+fn steer_now_refuses_a_message_with_attachments() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let _turn = steerable(&app, &fixture);
+    let draft = reply_draft(&app, &fixture.conversation_id, "With a file");
+    let draft = attach(&app, draft, "file.txt", b"file");
+    let id = queued_id(
+        &app.queue_follow_up(request(
+            &draft,
+            &uuid::Uuid::new_v4().to_string(),
+            FollowUpMode::Ask,
+        ))
+        .unwrap(),
+    );
+    let version = listed(&app, &fixture, &id).unwrap().version;
+    let error = app.send_follow_up_now(&id, version).unwrap_err();
+    assert!(matches!(error, WorkbenchError::Unavailable(_)), "{error}");
+    let kept = listed(&app, &fixture, &id).unwrap();
+    assert_eq!(
+        (kept.state, kept.version),
+        (FollowUpState::Waiting, version)
+    );
+
+    let cleared = app.read_draft(&draft.id).unwrap();
+    let typed = app
+        .save_draft(&cleared.id, cleared.revision, &cleared.title, "Steer this")
+        .unwrap();
+    let typed = attach(&app, typed, "more.txt", b"more");
+    let mut steer = request(&typed, &uuid::Uuid::new_v4().to_string(), FollowUpMode::Ask);
+    steer.steer = true;
+    let error = app.queue_follow_up(steer).unwrap_err();
+    assert!(matches!(error, WorkbenchError::Unavailable(_)), "{error}");
+    assert_eq!(
+        app.read_draft(&typed.id).unwrap(),
+        typed,
+        "the draft is kept"
+    );
+    assert_eq!(follow_ups(&app, &fixture).len(), 1);
+}

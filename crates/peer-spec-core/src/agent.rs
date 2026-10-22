@@ -122,6 +122,15 @@ pub(crate) fn unavailable(message: &str) -> WorkbenchError {
     WorkbenchError::Unavailable(message.into())
 }
 
+/// The refusal of a turn that carries images for a model that cannot read them; `subject` names
+/// the model or its provider. Every provider refuses before it starts the turn, so no image is
+/// dropped silently.
+pub(crate) fn images_unreadable(subject: &str) -> WorkbenchError {
+    unavailable(&format!(
+        "{subject} can't read images. Remove the images or choose another model. No agent turn was started."
+    ))
+}
+
 /// Replaces `status`'s provider entry and models in `setup`, keeping the other providers' facts.
 /// Entries and models stay in provider order ([`ProviderKind::all`]), each provider's models in
 /// the order it listed them. A Codex status also sets the setup's Codex summary

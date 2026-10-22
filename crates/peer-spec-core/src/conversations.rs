@@ -360,6 +360,8 @@ pub struct Draft {
     pub revision: i64,
     pub title: String,
     pub body: String,
+    /// The files this revision carries, in order; a submission posts them with its text.
+    pub attachments: Vec<crate::attachments::Attachment>,
 }
 
 impl Draft {
@@ -468,6 +470,8 @@ pub struct Message {
     /// Filled only for an answer of the local person's own agent while it is the discussion's
     /// latest message; empty otherwise. Never shared with peers.
     pub suggested_replies: Vec<String>,
+    /// The files posted with the message, in order; every version of the message has them.
+    pub attachments: Vec<crate::attachments::Attachment>,
 }
 
 impl Message {
@@ -606,6 +610,7 @@ impl Workbench {
             revision: 1,
             title: String::new(),
             body: String::new(),
+            attachments: Vec::new(),
         };
         draft.composer_preferences = self.new_draft_preferences(&state.store.connection, &draft)?;
         state.transient_drafts.insert(
@@ -674,6 +679,7 @@ impl Workbench {
             revision: 1,
             title: conversation.title,
             body: String::new(),
+            attachments: Vec::new(),
         };
         transaction.commit()?;
         state.transient_drafts.insert(
@@ -756,7 +762,9 @@ impl Workbench {
     }
 
     /// Retains nonblank saved versions. Clearing unposted input returns it to
-    /// memory only; a cleared posted composer retains its immutable submissions.
+    /// memory only; a cleared posted composer retains its immutable submissions. Each new
+    /// revision keeps the attachments of the one it follows, and a draft with attachments keeps
+    /// blank text as a saved revision.
     pub fn save_draft(
         &self,
         draft_id: &str,
@@ -766,29 +774,17 @@ impl Workbench {
     ) -> Result<Draft, WorkbenchError> {
         valid_text(title, body, false)?;
         // A first nonblank inline save retains its captured source object before the writer.
-        let pending_source = if body.trim().is_empty() {
+        let installed = if body.trim().is_empty() {
             None
         } else {
-            self.writer()?
-                .transient_drafts
-                .get(draft_id)
-                .filter(|transient| transient.draft.conversation_id.is_none())
-                .and_then(|transient| transient.inline.clone())
-        };
-        let installed = match &pending_source {
-            Some(inline) => {
-                let revision = inline.anchor.original_revision();
-                self.core.objects().install(revision, &inline.source)?;
-                Some(revision)
-            }
-            None => None,
+            self.install_pending_inline_source(draft_id)?
         };
         let mut state = self.writer()?;
         if let Some(transient) = state.transient_drafts.get(draft_id).cloned() {
             return drafts::save_transient_draft(
                 &mut state,
                 transient,
-                installed,
+                installed.as_deref(),
                 expected_revision,
                 title,
                 body,
@@ -797,59 +793,30 @@ impl Workbench {
         let transaction = state.store.connection.unchecked_transaction()?;
         let draft = required_draft(&transaction, draft_id)?;
         if draft.revision != expected_revision {
-            return Err(conflict(
-                "The draft has newer saved input. Reload before saving.",
-            ));
+            return Err(stale_draft());
         }
         let revision = next_version(expected_revision)?;
-        if body.trim().is_empty() {
-            if draft.conversation_id.is_none() {
-                let inline = drafts::transient_inline_anchor(&state.store, &transaction, &draft)?;
-                transaction.execute(
-                    "DELETE FROM discussion_anchors WHERE draft_id=?1",
-                    [draft_id],
-                )?;
-                transaction.execute("DELETE FROM draft_versions WHERE draft_id=?1", [draft_id])?;
-                transaction.execute("DELETE FROM drafts WHERE id=?1", [draft_id])?;
-                transaction.commit()?;
-                let cleared = Draft {
-                    revision,
-                    title: title.to_owned(),
-                    body: body.to_owned(),
-                    ..draft
-                };
-                state.transient_drafts.insert(
-                    draft_id.to_owned(),
-                    TransientDraft {
-                        draft: cleared.clone(),
-                        inline,
-                        durable_revision: None,
-                    },
-                );
-                return Ok(cleared);
-            }
-            drafts::clear_posted_draft(&transaction, &draft, revision)?;
-            let durable_revision = load_draft(&transaction, draft_id)?.map(|draft| draft.revision);
+        // Blank text keeps a draft that still has attachments.
+        if body.trim().is_empty() && draft.attachments.is_empty() {
+            let live =
+                drafts::clear_durable(&state.store, &transaction, draft, revision, title, body)?;
             transaction.commit()?;
-            let cleared = Draft {
-                revision,
-                title: title.to_owned(),
-                body: body.to_owned(),
-                ..draft
-            };
-            state.transient_drafts.insert(
-                draft_id.to_owned(),
-                TransientDraft {
-                    draft: cleared.clone(),
-                    inline: None,
-                    durable_revision,
-                },
-            );
+            let cleared = live.draft.clone();
+            state.transient_drafts.insert(draft_id.to_owned(), live);
             return Ok(cleared);
         }
         transaction.execute(
             "INSERT INTO draft_versions(draft_id,revision,title,body) VALUES(?1,?2,?3,?4)",
             params![draft_id, revision, title, body],
+        )?;
+        crate::attachments::copy(
+            &transaction,
+            crate::attachments::Holder::Draft {
+                draft_id,
+                revision: expected_revision,
+            },
+            crate::attachments::Holder::Draft { draft_id, revision },
+            None,
         )?;
         transaction.execute(
             "UPDATE drafts SET revision=?2 WHERE id=?1",
@@ -924,14 +891,26 @@ pub(crate) fn post_submission(
         )
         .optional()?
         .ok_or_else(|| conflict("The submitted draft version does not exist."))?;
-    valid_text(&title, &body, true)?;
-    // A blank initial title uses the first comment until Codex supplies a thread name.
+    let draft_attachments = crate::attachments::list(
+        transaction,
+        crate::attachments::Holder::Draft {
+            draft_id,
+            revision: draft_revision,
+        },
+    )?;
+    valid_text(&title, &body, draft_attachments.is_empty())?;
+    // A blank initial title uses the first comment until Codex supplies a thread name; a
+    // message that is only attachments uses the first file's name.
     let title = if title.trim().is_empty()
         || (draft.conversation_id.is_none()
             && draft.scope == DiscussionScope::Inline
             && title == "Source discussion")
     {
-        initial_title(&body)
+        match (initial_title(&body), draft_attachments.first()) {
+            (named, _) if !named.is_empty() => named,
+            (_, Some(first)) => first.name.clone(),
+            (named, None) => named,
+        }
     } else {
         title
     };
@@ -964,7 +943,17 @@ pub(crate) fn post_submission(
         }
     };
     let message_id = uuid::Uuid::new_v4().to_string();
-    post_question_answer(transaction, &conversation_id, &message_id, &body)?;
+    post_attached_message(
+        transaction,
+        &conversation_id,
+        &message_id,
+        &body,
+        crate::attachments::Holder::Draft {
+            draft_id,
+            revision: draft_revision,
+        },
+        &draft_attachments,
+    )?;
     transaction.execute(
         "INSERT INTO submissions(id,draft_id,draft_revision,message_id) VALUES(?1,?2,?3,?4)",
         params![submission_id, draft_id, draft_revision, message_id],
@@ -1021,7 +1010,15 @@ pub(crate) fn reply_text(
         )
         .optional()?
         .ok_or_else(|| conflict("The submitted draft version does not exist."))?;
-    valid_text(&title, &body, true)?;
+    let attached = !crate::attachments::list(
+        connection,
+        crate::attachments::Holder::Draft {
+            draft_id,
+            revision: draft_revision,
+        },
+    )?
+    .is_empty();
+    valid_text(&title, &body, !attached)?;
     Ok((conversation_id, title, body))
 }
 
@@ -1402,11 +1399,22 @@ fn record_resolution(
 }
 
 fn load_draft(connection: &Connection, id: &str) -> Result<Option<Draft>, WorkbenchError> {
-    Ok(connection.query_row(
+    let draft = connection.query_row(
         "SELECT d.id,d.specification_id,d.conversation_id,d.revision,COALESCE(c.title,v.title),v.body,d.scope,COALESCE(c.composer_preferences,d.composer_preferences),d.project_id,COALESCE(c.visibility,d.visibility)
          FROM drafts d JOIN draft_versions v ON v.draft_id=d.id AND v.revision=d.revision LEFT JOIN conversations c ON c.id=d.conversation_id WHERE d.id=?1", [id],
-        |r| Ok(Draft { id:r.get(0)?,specification_id:r.get(1)?,project_id:r.get(8)?,conversation_id:r.get(2)?,revision:r.get(3)?,title:r.get(4)?,body:r.get(5)?,scope:r.get(6)?,composer_preferences:r.get(7)?,visibility:r.get(9)? }),
-    ).optional()?)
+        |r| Ok(Draft { id:r.get(0)?,specification_id:r.get(1)?,project_id:r.get(8)?,conversation_id:r.get(2)?,revision:r.get(3)?,title:r.get(4)?,body:r.get(5)?,scope:r.get(6)?,composer_preferences:r.get(7)?,visibility:r.get(9)?,attachments:Vec::new() }),
+    ).optional()?;
+    let Some(mut draft) = draft else {
+        return Ok(None);
+    };
+    draft.attachments = crate::attachments::list(
+        connection,
+        crate::attachments::Holder::Draft {
+            draft_id: id,
+            revision: draft.revision,
+        },
+    )?;
+    Ok(Some(draft))
 }
 pub(crate) fn required_draft(connection: &Connection, id: &str) -> Result<Draft, WorkbenchError> {
     deletion::require_draft_identity(connection, id)?;
@@ -1578,11 +1586,18 @@ fn conversation_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Conversation> {
 }
 /// The columns [`message_row`] maps, over `messages m`, one of its versions `v`, that version's
 /// person `p` and the owner `a` of the agent the message addressed ([`PERSON_JOIN`]).
+/// The last column is the message's attachments as a JSON array ([`crate::attachments::from_json`]),
+/// NULL for a message without any.
 pub(super) const MESSAGE_COLUMNS: &str = "m.id,m.conversation_id,m.ordinal,v.version,v.body,v.actor,v.recorded_at,p.id,p.label,p.is_self,p.pin,m.sync,m.addressed_action,a.id,a.label,a.is_self,a.pin,o.outcome,op.id,op.label,op.is_self,op.pin,m.replies_to,
      EXISTS(SELECT 1 FROM messages answer WHERE answer.replies_to=m.id),
      CASE WHEN p.is_self AND v.actor<>'local-human'
          AND m.ordinal=(SELECT MAX(latest.ordinal) FROM messages latest WHERE latest.conversation_id=m.conversation_id)
-         THEN m.suggested_replies END";
+         THEN m.suggested_replies END,
+     (SELECT json_group_array(json_object('id',f.id,'name',f.name,'media_type',f.media_type,
+             'bytes',f.bytes,'width',f.width,'height',f.height,'digest',f.digest))
+         FROM (SELECT t.* FROM message_attachments l JOIN attachments t ON t.id=l.attachment_id
+               WHERE l.message_id=m.id ORDER BY l.ordinal) f
+         HAVING count(*)>0)";
 /// Joins the person of message version `v` as `p`, the addressed agent's owner as `a` and the
 /// owner's outcome `o` with its owner `op`.
 pub(super) const PERSON_JOIN: &str = "JOIN people p ON p.id=v.person_id LEFT JOIN people a ON a.id=m.addressed_agent_owner
@@ -1639,6 +1654,18 @@ fn message_row(
                 .map_err(|error| {
                     rusqlite::Error::FromSqlConversionFailure(
                         24,
+                        rusqlite::types::Type::Text,
+                        Box::new(error),
+                    )
+                })?
+                .unwrap_or_default(),
+            attachments: r
+                .get::<_, Option<String>>(25)?
+                .map(|listed| crate::attachments::from_json(&listed))
+                .transpose()
+                .map_err(|error| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        25,
                         rusqlite::types::Type::Text,
                         Box::new(error),
                     )
@@ -1740,6 +1767,11 @@ fn next_version(version: i64) -> Result<i64, WorkbenchError> {
 }
 fn conflict(message: &str) -> WorkbenchError {
     WorkbenchError::Conflict(message.into())
+}
+
+/// The refusal of a draft command made against a revision that is no longer the draft's head.
+fn stale_draft() -> WorkbenchError {
+    conflict("The draft has newer saved input. Reload before saving.")
 }
 
 /// Schema 32 → 33 (SPEC-020 D11): the message an agent answer replies to (`messages.replies_to`),
@@ -1901,9 +1933,47 @@ pub(crate) fn post_question_answer(
     message_id: &str,
     body: &str,
 ) -> Result<(), WorkbenchError> {
+    post_human_message(connection, conversation_id, message_id, body, false)
+}
+
+/// Like [`post_question_answer`], a message of the own person that keeps the `attachments` that
+/// `from` (a draft revision or a follow-up) lists. The text may be blank when there is at least
+/// one attachment: a message needs words or a file, never neither.
+pub(crate) fn post_attached_message(
+    connection: &Connection,
+    conversation_id: &str,
+    message_id: &str,
+    body: &str,
+    from: crate::attachments::Holder<'_>,
+    attachments: &[crate::attachments::Attachment],
+) -> Result<(), WorkbenchError> {
+    post_human_message(
+        connection,
+        conversation_id,
+        message_id,
+        body,
+        !attachments.is_empty(),
+    )?;
+    crate::attachments::copy(
+        connection,
+        from,
+        crate::attachments::Holder::Message(message_id),
+        None,
+    )
+}
+
+/// Posts the own person's message; `attached` says it also carries attachments, which lets its
+/// text be blank.
+fn post_human_message(
+    connection: &Connection,
+    conversation_id: &str,
+    message_id: &str,
+    body: &str,
+    attached: bool,
+) -> Result<(), WorkbenchError> {
     valid_id(message_id)?;
     let conversation = required_conversation(connection, conversation_id)?;
-    valid_text(&conversation.title, body, true)?;
+    valid_text(&conversation.title, body, !attached)?;
     record_posted_message(
         connection,
         &conversation,

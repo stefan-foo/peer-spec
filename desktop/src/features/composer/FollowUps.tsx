@@ -2,6 +2,7 @@ import { type ReactElement, useCallback, useState } from "react";
 
 import { entityKeys } from "../../app/entityCache";
 import { useCoalescedRead } from "../../app/useCoalescedRead";
+import { pluralize } from "../../components";
 import type {
   FollowUp,
   FollowUpHoldReason,
@@ -27,6 +28,12 @@ function holdLabel(reason: FollowUpHoldReason): string {
     case "DeliveryRefused":
       return "Held: not sent";
   }
+}
+
+/** What a follow-up shows of its attachments: their number, or nothing without any. */
+function attachmentSummary(followUp: FollowUp): string | null {
+  const { length } = followUp.attachments;
+  return length === 0 ? null : pluralize(length, "file");
 }
 
 /**
@@ -58,11 +65,17 @@ export function FollowUpList({
   onRemove: (followUp: FollowUp) => void;
 }): ReactElement | null {
   const items: PendingItem[] = followUps.map((followUp) => {
-    const excerpt = instructionExcerpt(followUp.body, 30);
+    // A follow-up of only attachments is named by its files.
+    const text =
+      followUp.body.trim() === "" ? followUp.attachments.map((item) => item.name).join(", ") : followUp.body;
+    const excerpt = instructionExcerpt(text, 30);
+    const attachments = attachmentSummary(followUp);
     const sending = followUp.state === "Sending";
     const held = typeof followUp.state === "object" ? followUp.state.Held : null;
     // While the turn runs every row, waiting or held, can only steer it (DD-13a).
     const steers = running;
+    // The core does not hand attachments to a running turn; they go with the message when the turn ends.
+    const attachmentsHold = steers && attachments !== null;
     const sendingTitle = "Being sent into the running turn";
     const actions: PendingItemAction[] = [
       {
@@ -80,11 +93,13 @@ export function FollowUpList({
         title: sending
           ? sendingTitle
           : steers
-            ? (steerUnavailable ?? "Send this follow-up into the running turn at its next step")
+            ? attachmentsHold
+              ? "Attachments can’t steer a running turn; this follow-up is sent when the turn ends"
+              : (steerUnavailable ?? "Send this follow-up into the running turn at its next step")
             : "Send this follow-up now",
         kind: "text",
         text: steers ? "Steer now" : "Send now",
-        disabled: sending || (steers && steerUnavailable !== null),
+        disabled: sending || attachmentsHold || (steers && steerUnavailable !== null),
         onSelect: () => {
           onSendNow(followUp);
         },
@@ -100,10 +115,11 @@ export function FollowUpList({
         },
       },
     ];
+    const status = sending ? "Sending" : held === null ? `Queued · ${followUp.mode}` : holdLabel(held.reason);
     return {
       id: followUp.id,
-      text: followUp.body,
-      status: sending ? "Sending" : held === null ? `Queued · ${followUp.mode}` : holdLabel(held.reason),
+      text,
+      status: attachments === null ? status : `${status} · ${attachments}`,
       ...(held === null ? {} : { badge: { detail: held.detail } }),
       actions,
     };

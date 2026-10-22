@@ -64,7 +64,7 @@ fn object_requests_and_replies_are_bounded() {
     let too_large = format!(
         r#"{{"object":"{}","size":{}}}"#,
         "01".repeat(32),
-        MAX_OBJECT_BYTES + 1
+        MAX_ATTACHMENT_OBJECT_BYTES + 1
     );
     assert_eq!(
         ObjectReply::decode_payload(too_large.as_bytes()),

@@ -188,7 +188,7 @@ fn compatibility_checks_run_once_and_changed_policy_rules_rerun_the_probe() {
         cache
             .protocol(
                 &configuration,
-                ProtocolContract::Context,
+                ProtocolContract::default(),
                 &fixture.scratch(),
                 &stop,
             )

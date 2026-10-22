@@ -24,7 +24,16 @@ import type {
   SubmitRequest,
 } from "../../generated/bindings";
 import { describeFailure, failureCode } from "../../ipc/host";
-import { canResumeConversation, resumeIntent, steersTurn } from "./composerAdvice";
+import {
+  type AttachmentKind,
+  addRefusal,
+  holdingsOf,
+  kindOf,
+  pastedName,
+  prepareFile,
+  refusalText,
+} from "./attachmentFiles";
+import { attachmentsBlockedReason, canResumeConversation, resumeIntent, steersTurn } from "./composerAdvice";
 import { type ComposerRecipient, ownAgent, sameRecipient } from "./recipient";
 import {
   type Projection,
@@ -63,6 +72,15 @@ export interface ComposerApi extends SubmissionApi {
     expectedDraftRevision: number,
   ) => Promise<Draft>;
   saveDraft: (draftId: string, expectedRevision: number, title: string, body: string) => Promise<Draft>;
+  /** `add_draft_attachment`: adds one file to the draft as its next revision. */
+  addDraftAttachment: (
+    draftId: string,
+    expectedRevision: number,
+    name: string,
+    content: Blob,
+  ) => Promise<Draft>;
+  /** `remove_draft_attachment`: takes one attachment off the draft as its next revision. */
+  removeDraftAttachment: (draftId: string, expectedRevision: number, attachmentId: string) => Promise<Draft>;
   readDraft: (draftId: string) => Promise<Draft>;
   saveComposerPreferences: (draftId: string, preferences: ComposerPreferences) => Promise<unknown>;
   /** `set_draft_visibility`: who can read the discussion an unposted draft starts. */
@@ -96,9 +114,30 @@ export interface ComposerApi extends SubmissionApi {
   cancelOperation: (operationId: string) => Promise<unknown>;
 }
 
+/** What the attachments need from the page: the files' bytes and previews, so a test can stand in. */
+export interface AttachmentFiles {
+  /** The bytes to upload for `file`; a big image is shrunk. */
+  prepare: (file: File) => Promise<Blob>;
+  /** A local address that shows the chosen `file` at once. */
+  previewUrl: (file: Blob) => string;
+  /** Lets go of an address from {@link previewUrl}. */
+  releasePreview: (url: string) => void;
+}
+
+/** The page's own files: the browser's canvas and object addresses. */
+const browserFiles: AttachmentFiles = {
+  prepare: prepareFile,
+  previewUrl: (file) => URL.createObjectURL(file),
+  releasePreview: (url) => {
+    URL.revokeObjectURL(url);
+  },
+};
+
 /** What a session needs from its surroundings. */
 export interface ComposerDeps {
   api: ComposerApi;
+  /** The page's files; the browser's own unless a test stands in. */
+  attachmentFiles?: AttachmentFiles;
   /** A fresh UUID, for submission and operation identities. */
   newId: () => string;
   /** Runs `action` after `milliseconds`; returns what cancels it. */
@@ -151,6 +190,20 @@ export interface PendingAgentAction {
   mayRetire: boolean;
   /** Why the action is still pending; `null` while it is being admitted. */
   notice: { text: string; severity: "error" | "information" } | null;
+}
+
+/**
+ * A file the person chose that the core has not stored yet: its tile shows the chosen file at once
+ * and a quiet busy state, and is replaced by the stored attachment's tile.
+ */
+export interface PendingAttachment {
+  /** Names the file in this session; the stored attachment gets its own id from the core. */
+  key: string;
+  name: string;
+  kind: AttachmentKind;
+  bytes: number;
+  /** A local address of the chosen image; `null` for any other file. */
+  previewUrl: string | null;
 }
 
 /** A composer's state for its view. A new object whenever anything in it changed. */
@@ -213,6 +266,15 @@ export interface ComposerSnapshot {
   refinementFailure: string | null;
   /** Text or choices that the core has not confirmed yet. */
   unsaved: boolean;
+  /** Files being added, after the draft's stored attachments in the order they were chosen. */
+  pendingAttachments: ReadonlyArray<PendingAttachment>;
+  /**
+   * The local picture of each image just stored, by attachment id: the tile shows it under the stored picture until
+   * that has loaded (`releaseAttachmentPreview`), so the swap never flashes empty.
+   */
+  attachmentPreviews: ReadonlyMap<string, string>;
+  /** Why files were not added; shown dismissable until the next addition. */
+  attachmentFailure: string | null;
 }
 
 /** The behavior of one submission, captured at the click so a later change cannot alter what may have reached the core. */
@@ -258,6 +320,10 @@ export class ComposerSession {
   private readonly listeners = new Set<() => void>();
   private savedPreferences: ComposerPreferences;
   private saving: Promise<void> | null = null;
+  /** The end of the queue of everything that changes the draft's saved revision (see {@link exclusive}). */
+  private revisionQueue: Promise<unknown> = Promise.resolve();
+  private attachmentKeys = 0;
+  private readonly files: AttachmentFiles;
   private cancelAutosave: (() => void) | null = null;
   private frozen: FrozenSubmission | null = null;
   private submitting = false;
@@ -289,6 +355,7 @@ export class ComposerSession {
     private readonly deps: ComposerDeps,
     private readonly owner: DiscussionOwner,
   ) {
+    this.files = deps.attachmentFiles ?? browserFiles;
     this.savedPreferences = draft.composer_preferences;
     this.current = {
       loaded: false,
@@ -318,6 +385,9 @@ export class ComposerSession {
       refinement: { kind: "idle" },
       refinementFailure: null,
       unsaved: false,
+      pendingAttachments: [],
+      attachmentPreviews: new Map(),
+      attachmentFailure: null,
     };
   }
 
@@ -554,10 +624,21 @@ export class ComposerSession {
   save(): Promise<void> {
     this.cancelAutosave?.();
     this.cancelAutosave = null;
-    this.saving ??= this.saveUntilSettled().finally(() => {
+    this.saving ??= this.exclusive(() => this.saveUntilSettled()).finally(() => {
       this.saving = null;
     });
     return this.saving;
+  }
+
+  /**
+   * Runs `task` after everything queued before it. A text save, adding a file and removing one all
+   * move the draft's revision, each from the revision the one before it left, so they run one at a
+   * time here and never conflict with each other.
+   */
+  private exclusive<T>(task: () => Promise<T>): Promise<T> {
+    const run = this.revisionQueue.then(task, task);
+    this.revisionQueue = run.catch(() => undefined);
+    return run;
   }
 
   private async saveUntilSettled(): Promise<void> {
@@ -602,6 +683,140 @@ export class ComposerSession {
       }
     }
     this.patch({ unsaved: false });
+  }
+
+  // --- attachments -------------------------------------------------------------------------------
+
+  /**
+   * Adds the chosen `files` to the draft: each shows as a tile at once and is stored through the
+   * same queue as the text saves (see {@link exclusive}), so none conflicts with another or loses
+   * typed text. `pasted` names a pasted screenshot `image.png`, `image-1.png`, … Files the limits
+   * refuse are named in `attachmentFailure` and the rest are added. Nothing is added in a discussion
+   * the core says takes none, or while a message is being sent.
+   */
+  addAttachments(files: readonly File[], pasted: boolean): void {
+    if (files.length === 0 || this.current.posting || this.current.submissionPending) return;
+    const blocked = attachmentsBlockedReason(this.current);
+    if (blocked !== null) {
+      this.patch({ attachmentFailure: blocked });
+      return;
+    }
+    const { draft, pendingAttachments } = this.current;
+    const taken = new Set([...draft.attachments, ...pendingAttachments].map((item) => item.name));
+    const refusals: string[] = [];
+    const accepted: { entry: PendingAttachment; file: File }[] = [];
+    const held = holdingsOf(draft.attachments);
+    let count = draft.attachments.length + pendingAttachments.length;
+    for (const file of files) {
+      const kind = kindOf(file);
+      const name = pasted ? pastedName(file, taken) : file.name;
+      const reason = addRefusal({ count, bytes: held.bytes }, kind, file.size);
+      if (reason !== null) {
+        refusals.push(refusalText(name, reason));
+        continue;
+      }
+      taken.add(name);
+      count += 1;
+      accepted.push({
+        entry: {
+          key: `pending-${String((this.attachmentKeys += 1))}`,
+          name,
+          kind,
+          bytes: file.size,
+          previewUrl: kind === "image" ? this.files.previewUrl(file) : null,
+        },
+        file,
+      });
+    }
+    this.patch({
+      attachmentFailure: refusals.length === 0 ? null : refusals.join(" "),
+      pendingAttachments: [...pendingAttachments, ...accepted.map(({ entry }) => entry)],
+    });
+    for (const { entry, file } of accepted) {
+      void this.exclusive(() => this.storeAttachment(entry, file));
+    }
+  }
+
+  /**
+   * Prepares one pending file (a big image is decoded and shrunk here, so only one image is decoded at a time),
+   * stores it, then shows the stored attachment's tile in its place. The chosen image's local picture stays under
+   * the stored one until the tile has loaded it.
+   */
+  private async storeAttachment(entry: PendingAttachment, file: File): Promise<void> {
+    const { api } = this.deps;
+    let stored: Draft | null = null;
+    let preview: [string, string] | null = null;
+    try {
+      const blob = await this.files.prepare(file);
+      stored = await this.atHead((revision) =>
+        api.addDraftAttachment(this.draftId, revision, entry.name, blob),
+      );
+      const added = stored.attachments.at(-1);
+      if (added !== undefined && entry.previewUrl !== null) preview = [added.id, entry.previewUrl];
+    } catch (error: unknown) {
+      this.addFailure(refusalText(entry.name, failureWording(error)));
+    }
+    if (entry.previewUrl !== null && preview === null) this.files.releasePreview(entry.previewUrl);
+    this.patch({
+      ...(stored === null ? {} : { draft: stored }),
+      ...(preview === null
+        ? {}
+        : { attachmentPreviews: new Map([...this.current.attachmentPreviews, preview]) }),
+      pendingAttachments: this.current.pendingAttachments.filter((item) => item.key !== entry.key),
+    });
+    this.patch({ unsaved: this.hasUnsaved() });
+  }
+
+  /** Lets go of the local picture of the stored attachment `attachmentId`, once its tile shows the stored one. */
+  releaseAttachmentPreview(attachmentId: string): void {
+    const url = this.current.attachmentPreviews.get(attachmentId);
+    if (url === undefined) return;
+    this.files.releasePreview(url);
+    const kept = new Map(this.current.attachmentPreviews);
+    kept.delete(attachmentId);
+    this.patch({ attachmentPreviews: kept });
+  }
+
+  /** Takes the attachment `attachmentId` off the draft; a refusal is shown with the other attachment failures. */
+  removeAttachment(attachmentId: string): void {
+    if (this.current.posting || this.current.submissionPending) return;
+    void this.exclusive(async () => {
+      try {
+        const removed = await this.atHead((revision) =>
+          this.deps.api.removeDraftAttachment(this.draftId, revision, attachmentId),
+        );
+        this.patch({ draft: removed });
+        this.patch({ unsaved: this.hasUnsaved() });
+      } catch (error: unknown) {
+        this.addFailure(`The attachment was not removed: ${failureWording(error)}`);
+      }
+    });
+  }
+
+  /**
+   * Changes the draft's attachments from its head revision. A conflict means another editor of the
+   * draft saved first: the change continues from that head, and the text typed here stays and is
+   * saved over it.
+   */
+  private async atHead(change: (revision: number) => Promise<Draft>): Promise<Draft> {
+    try {
+      return await change(this.current.draft.revision);
+    } catch (error: unknown) {
+      if (failureCode(error) !== "conflict") throw error;
+      const head = await this.deps.api.readDraft(this.draftId);
+      this.patch({ draft: head });
+      return change(head.revision);
+    }
+  }
+
+  private addFailure(text: string): void {
+    const earlier = this.current.attachmentFailure;
+    this.patch({ attachmentFailure: earlier === null ? text : `${earlier} ${text}` });
+  }
+
+  /** Dismisses the notice about files that were not added. */
+  dismissAttachmentFailure(): void {
+    this.patch({ attachmentFailure: null });
   }
 
   // --- the core's answer ----------------------------------------------------------------------
@@ -688,7 +903,7 @@ export class ComposerSession {
    * settled; the outcome is in the snapshot.
    */
   async submit(kind: SendKind = "default"): Promise<void> {
-    if (this.submitting) return;
+    if (this.submitting || this.current.pendingAttachments.length > 0) return;
     this.submitting = true;
     this.cancelRunningRefinement();
     this.patch({ posting: true, failure: null, toNotice: null, refinement: { kind: "idle" } });
@@ -753,7 +968,12 @@ export class ComposerSession {
       const identity = frozen.identity ?? {
         id: this.deps.newId(),
         revision: draft.revision,
-        digest: await submissionDigest(draft.body, frozen.to, frozen.answerOnly),
+        digest: await submissionDigest(
+          draft.body,
+          frozen.to,
+          frozen.answerOnly,
+          draft.attachments.map((item) => item.digest),
+        ),
       };
       frozen.identity = identity;
       const request: SubmitRequest = {
@@ -788,7 +1008,7 @@ export class ComposerSession {
           if (head.revision !== identity.revision) {
             frozen.identity = null;
             await this.adoptHead(head);
-            if (head.body.trim() === "" || attempt === 1) {
+            if ((head.body.trim() === "" && head.attachments.length === 0) || attempt === 1) {
               this.frozen = null;
               this.patch({ failure: null });
               return;
@@ -1231,7 +1451,21 @@ export class ComposerSession {
 
   private patch(change: Partial<ComposerSnapshot>): void {
     this.current = { ...this.current, ...change };
-    this.current = { ...this.current, state: this.currentState() };
+    this.current = {
+      ...this.current,
+      state: this.currentState(),
+      attachmentPreviews: this.withoutStalePreviews(),
+    };
     for (const listener of this.listeners) listener();
+  }
+
+  /** The local pictures of attachments the draft still lists; the others (removed, or posted) are let go. */
+  private withoutStalePreviews(): ReadonlyMap<string, string> {
+    const { attachmentPreviews, draft } = this.current;
+    const listed = new Set(draft.attachments.map((item) => item.id));
+    const stale = [...attachmentPreviews].filter(([id]) => !listed.has(id));
+    if (stale.length === 0) return attachmentPreviews;
+    for (const [, url] of stale) this.files.releasePreview(url);
+    return new Map([...attachmentPreviews].filter(([id]) => listed.has(id)));
   }
 }

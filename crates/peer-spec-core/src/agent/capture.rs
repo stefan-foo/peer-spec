@@ -12,9 +12,17 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+pub(in crate::agent) mod attachments;
+
 /// One fully copied capture becomes provider input only after its manifest transaction commits.
 pub(super) struct Capture {
     pub directory: PathBuf,
+    /// The workbench's data directory, where the object store keeps attached files.
+    storage: PathBuf,
+    /// Whether the triggering message has an image. Decided when the context froze, because the
+    /// turn's provider is opened before its context is written; a turn that does not state the
+    /// message again still counts, which only makes the checks stricter.
+    pub images_pending: bool,
     pub scratch: PathBuf,
     pub digest: String,
     pub manifest: String,
@@ -41,6 +49,9 @@ pub(super) struct Capture {
 pub(super) struct TurnPaths<'a> {
     pub scratch: &'a Path,
     pub turn_context: &'a Path,
+    /// The folder holding this turn's delivered attachments (`attachments::FOLDER` of the
+    /// capture, copied).
+    pub attachments: &'a Path,
 }
 /// Digest and filesystem identity describe inspected bytes, not the truth of an agent answer.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -61,6 +72,20 @@ struct CapturedMessage {
     /// Captures before SPEC-020 did not record this identity; absence never implies the owner.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     author: Option<CapturedPerson>,
+    /// The files attached to the message, as it had them at capture: records only, the bytes
+    /// stay in the object store ([`attachments`] copies the ones a turn states).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    attachments: Vec<crate::attachments::Attachment>,
+}
+
+impl Manifest {
+    /// The triggering message at the version the turn was admitted for.
+    fn trigger_message(&self) -> Option<&CapturedMessage> {
+        self.messages.iter().find(|message| {
+            message.id == self.action.trigger_message_id
+                && message.version == self.action.trigger_message_version
+        })
+    }
 }
 
 impl CapturedMessage {
@@ -292,6 +317,10 @@ pub(super) struct Manifest {
     /// Only in a turn's `turn-context.json`: what else the turn states.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     delivery: Option<TurnDelivery>,
+    /// Only in a turn's `turn-context.json`: the attached files the turn copied into the
+    /// capture's `attachments/` folder.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    turn_files: Vec<attachments::TurnFile>,
 }
 /// The context's workspace a run holds, as its frozen context records it (SPEC-016 A7).
 #[derive(Clone, Serialize, Deserialize)]
@@ -515,20 +544,11 @@ impl FrozenInput {
             &self.manifest.conversation_id,
         )?;
         crate::conversations::deletion::require_live(&state.store.connection, &conversation.id)?;
-        let trigger = self
-            .manifest
-            .messages
-            .iter()
-            .find(|m| {
-                m.id == self.manifest.action.trigger_message_id
-                    && m.version == self.manifest.action.trigger_message_version
-            })
-            .cloned()
-            .ok_or_else(|| {
-                WorkbenchError::RecoveryRequired(
-                    "Queued session lost its admitted triggering message version.".into(),
-                )
-            })?;
+        let trigger = self.manifest.trigger_message().cloned().ok_or_else(|| {
+            WorkbenchError::RecoveryRequired(
+                "Queued session lost its admitted triggering message version.".into(),
+            )
+        })?;
         let mut messages = capture_messages(
             &state.store.connection,
             &conversation.id,
@@ -752,6 +772,7 @@ fn capture_messages(
             actor: row.get(2)?,
             body: row.get(3)?,
             author: Some(CapturedPerson::from_row(row, 4)?),
+            attachments: Vec::new(),
         })
     })? {
         let item = item?;
@@ -760,6 +781,12 @@ fn capture_messages(
             return Err(WorkbenchError::InvalidInput("Discussion capture exceeds 2,000 messages or 8 MiB. Start a new context with a smaller discussion.".into()));
         }
         messages.push(item);
+    }
+    let ids: Vec<String> = messages.iter().map(|message| message.id.clone()).collect();
+    let mut attachments =
+        crate::attachments::list_many(connection, crate::attachments::HolderKind::Message, &ids)?;
+    for message in &mut messages {
+        message.attachments = attachments.remove(&message.id).unwrap_or_default();
     }
     Ok(messages)
 }
@@ -1135,6 +1162,7 @@ pub(super) fn freeze_prepared(
             people: None,
             repository_instructions: None,
             delivery: None,
+            turn_files: Vec::new(),
         },
     })
 }
@@ -1413,6 +1441,12 @@ pub(super) fn build(
     };
     let working_directory = workspace.as_ref().map(|workspace| workspace.path.clone());
     manifest.workspace = workspace;
+    let images_pending = manifest.trigger_message().is_some_and(|trigger| {
+        trigger
+            .attachments
+            .iter()
+            .any(crate::attachments::Attachment::is_image)
+    });
     let bytes = serde_json::to_vec_pretty(&manifest)?;
     write_captured(&directory.join("context.json"), &bytes)?;
     sync_directories(&run_root, checkpoint)?;
@@ -1424,6 +1458,8 @@ pub(super) fn build(
     checkpoint()?;
     Ok(Capture {
         directory,
+        storage: storage_directory.to_owned(),
+        images_pending,
         scratch,
         digest: files::digest(&bytes),
         manifest: String::from_utf8(bytes)
@@ -1500,6 +1536,7 @@ impl Capture {
         }
         let (specification, repository) = self.constant_paths(&manifest);
         let own_turn_context = self.directory.join("turn-context.json");
+        let own_attachments = self.attachments_directory();
         let action = super::instructions::turn_context(&super::instructions::TurnFacts {
             people,
             intent,
@@ -1584,7 +1621,10 @@ impl Capture {
                 serde_json::json!({"kind":"application", "value": value}),
             );
         }
-        for (name, value) in untrusted_entries(&manifest)? {
+        let attachments = paths
+            .as_ref()
+            .map_or(own_attachments.as_path(), |paths| paths.attachments);
+        for (name, value) in untrusted_entries(&manifest, attachments)? {
             context.insert(
                 name.into(),
                 serde_json::json!({"kind":"untrusted","value":value}),
@@ -1624,18 +1664,11 @@ impl Capture {
         denied_reads: &[PathBuf],
     ) -> Result<(), WorkbenchError> {
         let mut manifest: Manifest = serde_json::from_str(&self.manifest)?;
-        let trigger = manifest
-            .messages
-            .iter()
-            .find(|message| {
-                message.id == manifest.action.trigger_message_id
-                    && message.version == manifest.action.trigger_message_version
-            })
-            .ok_or_else(|| {
-                WorkbenchError::RecoveryRequired(
-                    "The capture lost its triggering message version.".into(),
-                )
-            })?;
+        let trigger = manifest.trigger_message().ok_or_else(|| {
+            WorkbenchError::RecoveryRequired(
+                "The capture lost its triggering message version.".into(),
+            )
+        })?;
         manifest.people = Some(turn_people(
             manifest.owner_name.as_deref(),
             manifest.addressed_to.as_ref(),
@@ -1649,6 +1682,12 @@ impl Capture {
                 || ((manifest.queued_session_context || !message.is_own_answer())
                     && !receipts.contains(&(message.id.clone(), message.version)))
         });
+        manifest.turn_files = attachments::deliver(
+            &self.storage,
+            &self.directory,
+            &manifest.action.trigger_message_id,
+            &manifest.messages,
+        )?;
         let held = if continuing {
             continuation.delivered.clone()
         } else {
@@ -1784,25 +1823,38 @@ fn turn_delivery(manifest: &Manifest) -> Result<&TurnDelivery, WorkbenchError> {
 /// The untrusted context entries of a turn by name with their text, in the order sent: the
 /// discussion's other messages, the references' text and the inline source fragment when the
 /// turn sends it.
-fn untrusted_entries(manifest: &Manifest) -> Result<Vec<(&'static str, String)>, WorkbenchError> {
+fn untrusted_entries(
+    manifest: &Manifest,
+    attachments: &Path,
+) -> Result<Vec<(&'static str, String)>, WorkbenchError> {
     let delivery = turn_delivery(manifest)?;
     let mut entries = Vec::new();
-    let background: Vec<_> = manifest
-        .messages
-        .iter()
-        .filter(|message| {
-            message.id != manifest.action.trigger_message_id
-                || message.version != manifest.action.trigger_message_version
-        })
-        .map(|message| {
-            serde_json::json!({
-                "from": author_name(manifest.owner_name.as_deref(), message),
-                "body": message.body,
+    let background: Vec<_> =
+        manifest
+            .messages
+            .iter()
+            .filter(|message| {
+                message.id != manifest.action.trigger_message_id
+                    || message.version != manifest.action.trigger_message_version
             })
-        })
-        .collect();
+            .map(|message| {
+                let mut entry = serde_json::json!({
+                    "from": author_name(manifest.owner_name.as_deref(), message),
+                    "body": message.body,
+                });
+                if !message.attachments.is_empty() {
+                    entry["attachments"] = serde_json::Value::Array(
+                        attachments::described_message(manifest, message, attachments),
+                    );
+                }
+                entry
+            })
+            .collect();
     if !background.is_empty() {
         entries.push(("peerspec_discussion", serde_json::to_string(&background)?));
+    }
+    if let Some(files) = attachments::trigger_entry(manifest, attachments) {
+        entries.push(("peerspec_attachments", files));
     }
     if !manifest.references.is_empty() {
         entries.push((
@@ -1826,9 +1878,12 @@ pub(super) fn untrusted_entry(
     directory: &Path,
     name: &str,
 ) -> Result<Option<String>, WorkbenchError> {
-    Ok(untrusted_entries(&turn_context(directory)?)?
-        .into_iter()
-        .find_map(|(sent, text)| (sent == name).then_some(text)))
+    Ok(untrusted_entries(
+        &turn_context(directory)?,
+        &directory.join(attachments::FOLDER),
+    )?
+    .into_iter()
+    .find_map(|(sent, text)| (sent == name).then_some(text)))
 }
 
 fn sync_directories(
@@ -2721,6 +2776,7 @@ Later.
             actor: actor.into(),
             body: String::new(),
             author: Some(author),
+            attachments: Vec::new(),
         };
         let anna = CapturedPerson::Other {
             name: "Anna".into(),

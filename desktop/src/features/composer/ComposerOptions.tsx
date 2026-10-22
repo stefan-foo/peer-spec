@@ -26,6 +26,7 @@ import {
 import { useAgentModels } from "./AgentModels";
 import type { ComposerSession } from "./composerSession";
 import { useComposerSnapshot } from "./ComposerSessions";
+import { selectedModel } from "./selectedModel";
 
 /**
  * The model and reasoning effort of this message as a text chip, and the menu behind it
@@ -83,14 +84,13 @@ export function ComposerOptions({
   const selection = snapshot.state?.selection ?? null;
   const explicit = snapshot.model;
   // Models of every provider share the picker, so a model is its provider and identifier.
-  const current = selection?.model ?? explicit?.model ?? models.configuration?.model ?? null;
+  const { chosen: current, advertised: selected } = selectedModel(snapshot, models);
   const modelValue = current === null ? "" : modelKey(current);
   // Read only while the menu is open: a window can hold many composers.
   const approvals = useProviderApprovals(open && agentControls && current !== null ? current.provider : null);
   const effort =
     selection?.reasoning_effort ?? explicit?.reasoning_effort ?? models.configuration?.reasoning_effort ?? "";
   const available = models.pickable?.models ?? null;
-  const selected: AgentModel | undefined = available?.find((model) => agentModelKey(model) === modelValue);
   if (!agentControls) return <></>;
 
   const fullName =

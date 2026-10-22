@@ -22,14 +22,18 @@
 mod asset_url;
 
 use std::borrow::Cow;
+use std::sync::Arc;
 
-use peer_spec_core::{Cancellation, Lane, WorkbenchFailure, execution, renderer_protocol};
-use tauri::http::{Method, Request, Response, StatusCode, header};
+use peer_spec_core::attachments::AttachmentObject;
+use peer_spec_core::{
+    Cancellation, Lane, Workbench, WorkbenchError, WorkbenchFailure, execution, renderer_protocol,
+};
+use tauri::http::{HeaderValue, Method, Request, Response, StatusCode, header};
 use tauri::{Manager as _, Runtime, UriSchemeContext, UriSchemeResponder, Url};
 
 use crate::app_windows::is_application_window;
 use crate::state::LaunchedWorkbench;
-use asset_url::AssetRequest;
+use asset_url::{AssetRequest, AssetRoute, AttachmentRequest};
 
 /// Scheme of the renderer protocol.
 pub(crate) const RENDERER_SCHEME: &str = "peerspec-renderer";
@@ -239,9 +243,10 @@ fn renderer_file(path: &str) -> Response<Cow<'static, [u8]>> {
     }
 }
 
-/// The asset protocol: GET of a specification image by the [`asset_url`] grammar. The core reads
-/// and verifies the file on the interactive lane; a file whose content no longer has the requested
-/// revision is refused, never served in its place.
+/// The asset protocol: GET of a specification image by the [`asset_url`] grammar, or of a message
+/// attachment by digest. The core reads and verifies the file on the interactive lane; an image
+/// whose content no longer has the requested revision is refused, never served in its place, and
+/// an attachment is served only while a message or draft of this store references its digest.
 pub(crate) fn serve_asset<R: Runtime>(
     context: UriSchemeContext<'_, R>,
     request: Request<Vec<u8>>,
@@ -259,9 +264,9 @@ pub(crate) fn serve_asset<R: Runtime>(
             "Only GET is served.",
         ));
     }
-    let Some(asset) = Url::parse(&request.uri().to_string())
+    let Some(route) = Url::parse(&request.uri().to_string())
         .ok()
-        .and_then(|url| AssetRequest::parse(&url, origins::ASSET))
+        .and_then(|url| AssetRoute::parse(&url, origins::ASSET))
     else {
         return responder.respond(refusal(
             StatusCode::BAD_REQUEST,
@@ -279,37 +284,125 @@ pub(crate) fn serve_asset<R: Runtime>(
         }
     };
     tauri::async_runtime::spawn(async move {
-        let AssetRequest {
-            specification_id,
-            relative_path,
-            revision,
-        } = asset;
-        let read = execution::submit(
-            Lane::Interactive,
-            Cancellation::new(),
-            move |cancellation| {
-                workbench.read_asset_with_cancellation(
-                    &specification_id,
-                    &relative_path,
-                    &cancellation,
-                )
-            },
-        )
-        .await;
-        responder.respond(match read {
-            Ok(data) if data.revision == revision => {
-                response(StatusCode::OK, &data.mime_type, Cow::Owned(data.bytes))
+        responder.respond(match route {
+            AssetRoute::Image(image) => specification_image(workbench, image).await,
+            AssetRoute::Attachment(AttachmentRequest { digest }) => {
+                attachment_response(read_attachment(workbench, digest).await)
             }
-            Ok(_) => refusal(
-                StatusCode::CONFLICT,
-                "The image changed after this document was rendered.",
-            ),
-            Err(error) => refusal(
-                StatusCode::NOT_FOUND,
-                &WorkbenchFailure::from(&error).message,
-            ),
         });
     });
+}
+
+async fn specification_image(
+    workbench: Arc<Workbench>,
+    AssetRequest {
+        specification_id,
+        relative_path,
+        revision,
+    }: AssetRequest,
+) -> Response<Cow<'static, [u8]>> {
+    let read = execution::submit(
+        Lane::Interactive,
+        Cancellation::new(),
+        move |cancellation| {
+            workbench.read_asset_with_cancellation(&specification_id, &relative_path, &cancellation)
+        },
+    )
+    .await;
+    match read {
+        Ok(data) if data.revision == revision => {
+            response(StatusCode::OK, &data.mime_type, Cow::Owned(data.bytes))
+        }
+        Ok(_) => refusal(
+            StatusCode::CONFLICT,
+            "The image changed after this document was rendered.",
+        ),
+        Err(error) => refusal(
+            StatusCode::NOT_FOUND,
+            &WorkbenchFailure::from(&error).message,
+        ),
+    }
+}
+
+/// The referenced attachment `digest` with its object stored. A guest fetches an object it does
+/// not hold from the host, which can take seconds: that wait runs on a blocking thread of its own,
+/// never on an interactive lane worker, which other reads need.
+pub(crate) async fn attachment_object(
+    workbench: &Arc<Workbench>,
+    digest: &str,
+) -> Result<AttachmentObject, WorkbenchError> {
+    let (lookup, digest) = (Arc::clone(workbench), digest.to_owned());
+    let (object, digest) = execution::submit(Lane::Interactive, Cancellation::new(), move |_| {
+        lookup
+            .referenced_attachment(&digest)
+            .map(|object| (object, digest))
+    })
+    .await?;
+    if object.path.is_file() {
+        return Ok(object);
+    }
+    let fetching = Arc::clone(workbench);
+    tauri::async_runtime::spawn_blocking(move || fetching.attachment_object(&digest))
+        .await
+        .map_err(|error| {
+            WorkbenchError::Unavailable(format!("The attachment could not be loaded: {error}"))
+        })?
+}
+
+/// The media type and bytes of the referenced attachment `digest`.
+pub(crate) async fn read_attachment(
+    workbench: Arc<Workbench>,
+    digest: String,
+) -> Result<(String, Vec<u8>), WorkbenchError> {
+    let object = attachment_object(&workbench, &digest).await?;
+    execution::submit(Lane::Interactive, Cancellation::new(), move |_| {
+        let bytes = std::fs::read(&object.path).map_err(|error| match error.kind() {
+            std::io::ErrorKind::NotFound => {
+                WorkbenchError::NotFound("The attachment's file is missing from the store.".into())
+            }
+            _ => WorkbenchError::Io(format!("The attachment could not be read: {error}")),
+        })?;
+        Ok((object.media_type, bytes))
+    })
+    .await
+}
+
+/// The answer for a read attachment. The content is immutable (its URL names its digest), so it
+/// may be cached for good; the media type is the one the core decided from the bytes, and the
+/// browser may not second-guess it. Anything that is not an image is never shown inline.
+fn attachment_response(
+    read: Result<(String, Vec<u8>), WorkbenchError>,
+) -> Response<Cow<'static, [u8]>> {
+    match read {
+        Ok((media_type, bytes)) => {
+            let mut answer = response(StatusCode::OK, &media_type, Cow::Owned(bytes));
+            let headers = answer.headers_mut();
+            headers.insert(
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("private, max-age=31536000, immutable"),
+            );
+            if !media_type.starts_with("image/") {
+                headers.insert(
+                    header::CONTENT_DISPOSITION,
+                    HeaderValue::from_static("attachment"),
+                );
+            }
+            answer
+        }
+        Err(WorkbenchError::NotFound(_) | WorkbenchError::InvalidInput(_)) => refusal(
+            StatusCode::NOT_FOUND,
+            "No message or draft has this attachment.",
+        ),
+        // The host did not answer in time or is not connected; asking again may work.
+        Err(error @ WorkbenchError::Unavailable(_)) => refusal(
+            StatusCode::SERVICE_UNAVAILABLE,
+            &WorkbenchFailure::from(&error).message,
+        ),
+        Err(error) => refusal(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &WorkbenchFailure::from(&error).message,
+        ),
+    }
 }
 
 #[cfg(test)]
@@ -361,6 +454,42 @@ mod tests {
     }
 
     #[test]
+    fn an_attachment_is_served_with_its_media_type_unsniffed_and_cached_for_good() {
+        let image = attachment_response(Ok(("image/png".into(), vec![1, 2, 3])));
+        assert_eq!(image.status(), StatusCode::OK);
+        let headers = image.headers();
+        assert_eq!(headers[header::CONTENT_TYPE], "image/png");
+        assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+        assert_eq!(
+            headers[header::CACHE_CONTROL],
+            "private, max-age=31536000, immutable"
+        );
+        assert!(!headers.contains_key(header::CONTENT_DISPOSITION));
+        assert_eq!(image.body().as_ref(), [1, 2, 3]);
+
+        let file = attachment_response(Ok(("application/pdf".into(), vec![4])));
+        assert_eq!(file.headers()[header::CONTENT_DISPOSITION], "attachment");
+    }
+
+    #[test]
+    fn an_unreferenced_attachment_is_not_found_and_a_failure_is_not_cached() {
+        for missing in [
+            WorkbenchError::NotFound("none".into()),
+            WorkbenchError::InvalidInput("not a digest".into()),
+        ] {
+            let refused = attachment_response(Err(missing));
+            assert_eq!(refused.status(), StatusCode::NOT_FOUND);
+            assert_eq!(refused.headers()[header::CACHE_CONTROL], "no-store");
+        }
+        let failed = attachment_response(Err(WorkbenchError::Io("disk".into())));
+        assert_eq!(failed.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(failed.headers()[header::CACHE_CONTROL], "no-store");
+        let unreachable = attachment_response(Err(WorkbenchError::Unavailable("offline".into())));
+        assert_eq!(unreachable.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(unreachable.headers()[header::CACHE_CONTROL], "no-store");
+    }
+
+    #[test]
     fn the_renderer_serves_nothing_else() {
         for path in [
             "/",
@@ -397,6 +526,23 @@ mod tests {
         assert_eq!(directive("img-src"), origins::ASSET);
         assert_eq!(directive("connect-src"), "'none'");
         assert!(!policy.contains("'self'") && !policy.contains("unsafe-eval"));
+    }
+
+    /// The main window shows attachments from the asset origin and pending thumbnails from `blob:`
+    /// URLs of files it holds, and no other image source (the development server aside).
+    #[test]
+    fn the_window_policy_allows_images_only_from_itself_blob_urls_and_the_asset_origin() {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../../tauri.conf.json")).expect("valid JSON");
+        for (name, development) in [("csp", ""), ("devCsp", " http://127.0.0.1:5173")] {
+            assert_eq!(
+                config["app"]["security"][name]["img-src"],
+                format!(
+                    "'self' blob: http://peerspec-asset.localhost peerspec-asset://localhost{development}"
+                ),
+                "{name}"
+            );
+        }
     }
 
     /// The main window's policies keep every other source at `'self'` and allow frames only from

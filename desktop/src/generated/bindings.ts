@@ -207,6 +207,15 @@ export type AgentModel = {
 	description: string,
 	reasoning_efforts: string[],
 	default_reasoning_effort: string,
+	/**
+	 *  Whether the model can look at an image itself: Codex says so in `model/list`
+	 *  (`inputModalities`), every Claude Code model can, OpenCode says so in the ACP
+	 *  `initialize` result (`agentCapabilities.promptCapabilities.image`). Any other file
+	 *  attachment is read by every provider through its path. The interface disables Send while an
+	 *  image is pending and this is `Unsupported`; the core refuses such a turn as well, so a
+	 *  stale answer never loses an image silently.
+	 */
+	image_input: InputSupport,
 };
 
 /**  Current templates, reset values and their authoritative configuration location for settings UI. */
@@ -513,8 +522,38 @@ export type ApprovalMode =
  */
 "full_access";
 
+/**
+ *  One attached file as a draft, message or follow-up lists it. Immutable: the same record (same
+ *  `id`) follows the file from the draft to the message it was posted with.
+ */
+export type Attachment = {
+	id: string,
+	/**  The display file name, sanitized so it is also safe as a file name on every platform. */
+	name: string,
+	/**
+	 *  Decided by the core from the bytes: `image/png`, `image/jpeg`, `image/gif`, `image/webp`,
+	 *  `application/pdf`, `text/plain` (UTF-8 without NUL) or `application/octet-stream`.
+	 */
+	media_type: string,
+	bytes: number,
+	/**  Pixel size of an image; `None` for any other file. */
+	width: number | null,
+	height: number | null,
+	/**  The SHA-256 of the bytes (64 hexadecimal digits): the object store key. */
+	digest: string,
+};
+
 /**  Why a returned attachment refers to the current snapshot. */
 export type AttachmentBasis = "SameRevision" | "UniqueChangedRevision";
+
+/**  Why the composer cannot take attachments. */
+export type AttachmentsUnavailableReason = 
+/**
+ *  A discussion visible to everyone in a specification this person joined: attachments
+ *  would have to reach the host, which this increment does not send. A discussion visible
+ *  only to this person takes attachments.
+ */
+"JoinedSharedDiscussion";
 
 /**
  *  Durable attention and unread agent replies across the open catalog. Items are bounded,
@@ -996,6 +1035,12 @@ export type ComposerState = {
 	 */
 	agent_mode_unavailable: AgentModeUnavailableReason | null,
 	/**
+	 *  Why this discussion takes no attachments ([`crate::attachments::unavailable`]), or `None`
+	 *  when it does; the paperclip is disabled ahead of the refusal by
+	 *  [`Workbench::add_draft_attachment`].
+	 */
+	attachments_unavailable: AttachmentsUnavailableReason | null,
+	/**
 	 *  Starting this discussion offers "Visible to: Everyone / Only me": an unposted discussion
 	 *  of a specification that is shared now or joined (SPEC-018 REQ-116.1, .6). The draft holds
 	 *  the choice ([`Workbench::set_draft_visibility`]).
@@ -1025,6 +1070,12 @@ export type ComposerState = {
 	 *  when only the reasoning level differs.
 	 */
 	context_change: ContextChange | null,
+	/**
+	 *  Whether the selected model can look at an image, for Send while an image is pending.
+	 *  `Unknown` while no provider is selected and until the selected provider's models are
+	 *  discovered, which the core cannot start from here.
+	 */
+	image_input: InputSupport,
 };
 
 /**  Additional captured authority, independent of edit approval and execution order. */
@@ -1641,6 +1692,8 @@ export type Draft = {
 	revision: number,
 	title: string,
 	body: string,
+	/**  The files this revision carries, in order; a submission posts them with its text. */
+	attachments: Attachment[],
 };
 
 /**
@@ -1857,6 +1910,8 @@ export type FollowUp = {
 	/**  Advances with every change of this follow-up; commands refuse an older one. */
 	version: number,
 	state: FollowUpState,
+	/**  The files it posts with its text, in order. */
+	attachments: Attachment[],
 };
 
 /**
@@ -2104,6 +2159,12 @@ export type InlineUnplacedReason =
 ({ MarkupTooLarge: {
 	block_id: string,
 } }) & { DocumentUnavailable?: never; NoAdjacentSpan?: never; TooManyPassages?: never };
+
+/**
+ *  Whether a provider or model accepts one kind of input. `Unknown` is a state of its own: the
+ *  provider did not say (or has not been asked), so neither yes nor no is assumed.
+ */
+export type InputSupport = "Supported" | "Unsupported" | "Unknown";
 
 /**  The availability of one provider for turns. */
 export type InstallState = 
@@ -2488,6 +2549,8 @@ export type Message = {
 	 *  latest message; empty otherwise. Never shared with peers.
 	 */
 	suggested_replies: string[],
+	/**  The files posted with the message, in order; every version of the message has them. */
+	attachments: Attachment[],
 };
 
 /**  The agent a message was sent to: its owner and what it was asked to do. */

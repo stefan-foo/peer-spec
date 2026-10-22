@@ -6,6 +6,7 @@ import type {
   SendUnavailableReason,
 } from "../../generated/bindings";
 import { providerNames } from "../settings/providerState";
+import { isImageAttachment } from "../discussions/attachmentModel";
 import type { ComposerSnapshot } from "./composerSession";
 import { type ComposerRecipient, chatName, recipientUnavailableText } from "./recipient";
 
@@ -107,6 +108,8 @@ export interface SendAdvice {
   help: string;
   /** Send is Play (Continue conversation): your agent responds to what was written since; nothing is posted. */
   resume: boolean;
+  /** `help` is the whole tooltip: it says why Send is disabled and has no key hint to add. */
+  plainHelp?: boolean;
 }
 
 /** The interface's own states that hold a send back. */
@@ -114,6 +117,41 @@ export interface AdviceContext {
   snapshot: ComposerSnapshot;
   /** A model discovery is running; its result changes what the core advises. */
   discoveringModels: boolean;
+  /** The selected model's name, for what it cannot read. */
+  modelName: string;
+}
+
+/**
+ * Whether the draft has something to send: text, or attachments (a message of only attachments can
+ * be sent). Files still being added do not count: Send waits for them.
+ */
+export function hasContent(snapshot: Pick<ComposerSnapshot, "projection" | "draft">): boolean {
+  return snapshot.projection.text.trim() !== "" || snapshot.draft.attachments.length > 0;
+}
+
+/** Why a discussion the person joined takes no attachments (`attachments_unavailable`). */
+export const attachmentsUnavailableText = "Attachments can’t be sent to a shared discussion you joined yet.";
+
+/**
+ * Why the composer takes no attachments now (the paperclip, a drop and a paste), worded from the core's
+ * `attachments_unavailable`; `null` when it takes them.
+ */
+export function attachmentsBlockedReason(snapshot: Pick<ComposerSnapshot, "state">): string | null {
+  return snapshot.state?.attachments_unavailable == null ? null : attachmentsUnavailableText;
+}
+
+/**
+ * Why the selected model cannot read the images the draft holds, or `null` (the core's `image_input` is
+ * `Unsupported` only when it knows; `Unknown` does not block). Such a message to your agent is not sent, and the
+ * image tiles show this as a warning. `modelName` is the selected model's name.
+ */
+export function imagesBlockedReason(
+  snapshot: Pick<ComposerSnapshot, "draft" | "state">,
+  modelName: string,
+): string | null {
+  const unreadable =
+    snapshot.state?.image_input === "Unsupported" && snapshot.draft.attachments.some(isImageAttachment);
+  return unreadable ? `${modelName} can’t read images` : null;
 }
 
 /**
@@ -140,12 +178,13 @@ export function steersTurn(snapshot: ComposerSnapshot): boolean {
  * message. The specification's worker takes the draft in its own mode, so it has no such action.
  */
 export function showsResumeAction(snapshot: ComposerSnapshot): boolean {
-  const { to, state, latestHuman, projection } = snapshot;
+  const { to, state, latestHuman } = snapshot;
   return (
     to.kind === "own_agent" &&
     latestHuman !== null &&
     state?.editing_action !== "SubmitWork" &&
-    projection.text.trim() === ""
+    !hasContent(snapshot) &&
+    snapshot.pendingAttachments.length === 0
   );
 }
 
@@ -246,19 +285,36 @@ export function canSteerNow(
   snapshot: ComposerSnapshot,
   steerUnavailable: string | null,
 ): boolean {
-  return advice.canSend && !advice.resume && steersTurn(snapshot) && steerUnavailable === null;
+  return (
+    advice.canSend &&
+    !advice.resume &&
+    steersTurn(snapshot) &&
+    steerUnavailable === null &&
+    snapshot.draft.attachments.length === 0
+  );
+}
+
+/** Why Steer now is unavailable for the draft, in its tooltip; `null` when the draft's attachments do not stop it. */
+export function steerAttachmentsNote(snapshot: Pick<ComposerSnapshot, "draft">): string | null {
+  return snapshot.draft.attachments.length === 0
+    ? null
+    : "Attachments can’t steer a running turn; Enter queues the message for the next turn";
 }
 
 const resumeHelp = "Continue conversation: your agent responds to what was written since";
 
 /** The advice for the composer as it is shown now. */
-export function sendAdvice({ snapshot, discoveringModels }: AdviceContext): SendAdvice {
+export function sendAdvice({ snapshot, discoveringModels, modelName }: AdviceContext): SendAdvice {
   const { to, state, stateFailure, activeRunId, posting, submissionPending, loaded, draft, pendingAction } =
     snapshot;
-  const hasText = snapshot.projection.text.trim() !== "";
+  const hasText = hasContent(snapshot);
   const unposted = draft.conversation_id === null;
   const none = (help: string): SendAdvice => ({ canSend: false, notice: null, help, resume: false });
   if (!loaded || posting) return none(helpFor(snapshot, null));
+  // Send waits for the files being added, so the message never leaves without one the person chose.
+  if (snapshot.pendingAttachments.length > 0) {
+    return { ...none("Waiting for the attachments to be added"), plainHelp: true };
+  }
   if (!hasText) {
     if (!showsResumeAction(snapshot)) return none(helpFor(snapshot, null));
     // An empty composer to your agent offers Play; the required decisions stay visible beside it,
@@ -284,6 +340,11 @@ export function sendAdvice({ snapshot, discoveringModels }: AdviceContext): Send
     return { canSend: true, notice: null, help: helpFor(snapshot, null), resume: false };
   // A held action is settled before another message.
   if (pendingAction !== null) return none(helpFor(snapshot, null));
+  // The core refuses such a turn as well; here Send says why instead.
+  const imagesBlocked = imagesBlockedReason(snapshot, modelName);
+  if (imagesBlocked !== null) {
+    return { canSend: false, notice: null, help: imagesBlocked, resume: false, plainHelp: true };
+  }
   // Whether a message steers the running turn or is queued behind it is the core's answer for the
   // choices shown; until it is read again after a choice, sending could steer what it should queue.
   if (activeRunId !== null && state === null) {

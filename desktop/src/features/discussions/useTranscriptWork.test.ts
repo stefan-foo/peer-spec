@@ -65,6 +65,7 @@ const answer: Message = {
   agent_request: null,
   replies_to: null,
   suggested_replies: [],
+  attachments: [],
   recorded_at: "2026-10-16T10:00:02Z",
 };
 const noMessages: Message[] = [];

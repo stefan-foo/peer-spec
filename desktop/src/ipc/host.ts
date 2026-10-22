@@ -1,4 +1,4 @@
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { type InvokeArgs, invoke, isTauri } from "@tauri-apps/api/core";
 
 import type { WorkbenchFailure } from "../generated/bindings";
 
@@ -44,8 +44,13 @@ function isWorkbenchFailure(value: unknown): value is WorkbenchFailure {
   );
 }
 
-/** Calls host command `command` with `args`; rejects with a {@link CommandError}. */
-export async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+/**
+ * Calls host command `command` with `args`; rejects with a {@link CommandError}. `args` are named
+ * arguments, or a raw binary body for a command that takes one (Tauri carries it under the
+ * Isolation pattern as `application/octet-stream`). A command that answers raw bytes resolves to an
+ * `ArrayBuffer`.
+ */
+export async function call<T>(command: string, args?: InvokeArgs): Promise<T> {
   try {
     return await invoke<T>(command, args);
   } catch (error: unknown) {

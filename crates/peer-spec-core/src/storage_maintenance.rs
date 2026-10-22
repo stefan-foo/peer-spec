@@ -113,7 +113,8 @@ impl TemporaryFilesLease {
 /// Sources (each a text column scanned for 64-hex-digit digests): discussion anchors and
 /// reattachments, proposals, proposal conflicts and source-operation journals; agent admissions
 /// and captures of runs that are active, queued or reserved; inputs of editing jobs that are
-/// not finally settled; and the source manifests of shared-specification event logs. Captured-asset rows are not references: no record refers to them.
+/// not finally settled; the source manifests of shared-specification event logs; and the
+/// attachments of messages, follow-ups and draft head revisions. Captured-asset rows are not references: no record refers to them.
 /// The sweep is skipped entirely while a source operation or a capture preparation is active.
 struct ObjectSweep {
     referenced: HashSet<String>,
@@ -189,7 +190,12 @@ const RUN_REFERENCE_QUERY: &str = "
 
 fn referenced_objects(connection: &Connection) -> Result<HashSet<String>, WorkbenchError> {
     let mut referenced = HashSet::new();
-    for sql in REFERENCE_QUERIES.iter().chain([&RUN_REFERENCE_QUERY]) {
+    // Attachments of messages, follow-ups and draft heads (`attachments`); superseded draft
+    // revisions protect nothing.
+    for sql in REFERENCE_QUERIES.iter().chain([
+        &RUN_REFERENCE_QUERY,
+        &crate::attachments::REFERENCED_ATTACHMENTS,
+    ]) {
         let mut query = connection.prepare(sql)?;
         let mut rows = query.query([])?;
         while let Some(row) = rows.next()? {

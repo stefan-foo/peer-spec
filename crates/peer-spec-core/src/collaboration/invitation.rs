@@ -378,20 +378,11 @@ impl InvitationBook {
     }
 }
 
-const BASE64URL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+const BASE64URL: &[u8; 64] = crate::base64::URL_SAFE;
 
 /// Appends the unpadded base64url form of `bytes` (RFC 4648 §5).
 fn base64url_encode(bytes: &[u8], out: &mut String) {
-    for chunk in bytes.chunks(3) {
-        let group = chunk.iter().enumerate().fold(0u32, |group, (index, byte)| {
-            group | (u32::from(*byte) << (16 - 8 * index))
-        });
-        for index in 0..=chunk.len() {
-            out.push(char::from(
-                BASE64URL[((group >> (18 - 6 * index)) & 0x3f) as usize],
-            ));
-        }
-    }
+    out.push_str(&crate::base64::encode(bytes, BASE64URL, false));
 }
 
 /// Decodes unpadded base64url, refusing padding, other alphabets, a dangling character and
