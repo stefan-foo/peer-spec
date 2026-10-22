@@ -1,0 +1,254 @@
+//! The files attached to the messages a turn states: their copies in the capture, the context
+//! entries that list them and the images a provider is given as input.
+//!
+//! The object store (`crate::attachments`) keeps each file once under its digest; the agent
+//! cannot read it and the digest names no file type. [`deliver`] therefore copies the files the
+//! turn states into the capture's `attachments/` folder, which the provider reaches like the rest
+//! of the capture, under names that keep the file's own name:
+//!
+//! - the triggering message's files, always, as `<n>-<name>` (`n` from 1, in attachment order);
+//! - the files of earlier messages the turn states again (a fresh provider context, a new
+//!   session: the captured history), newest message first within [`EARLIER_BUDGET`] bytes, as
+//!   `earlier/<message id>/<n>-<name>`. Older files are listed without a path, which says they
+//!   could not be opened.
+//!
+//! Only the triggering message's images become provider input; earlier images are never sent
+//! again, they are only listed (the session that received them already holds them). Each copy is
+//! checked against its digest, so a damaged object stops the turn instead of reaching the agent.
+//!
+//! Lives in `turn-context.json` only ([`super::Manifest::turn_files`]): what the turn delivered.
+use super::{Capture, CapturedMessage, Manifest, turn_context, write_captured};
+use crate::attachments::Attachment;
+use crate::{WorkbenchError, files};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// The capture's folder of delivered files.
+pub(super) const FOLDER: &str = "attachments";
+/// The most bytes of earlier messages' files one turn copies.
+const EARLIER_BUDGET: u64 = 128 * 1024 * 1024;
+/// The longest file name a copy may have, in bytes.
+const MAX_FILE_NAME_BYTES: usize = 255;
+
+/// One file a turn delivered into the capture.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct TurnFile {
+    pub message_id: String,
+    pub attachment_id: String,
+    /// The copy, relative to the attachments folder; `/` separated.
+    pub path: String,
+}
+
+/// An image the turn gives its provider as input.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::agent) struct ImageInput {
+    /// The copy in the capture.
+    pub path: PathBuf,
+    pub media_type: String,
+    pub name: String,
+}
+
+/// Copies the files of `messages` that the turn states into `capture`'s attachments folder (see
+/// the module documentation) and returns what it copied.
+pub(super) fn deliver(
+    storage: &Path,
+    capture: &Path,
+    trigger_id: &str,
+    messages: &[CapturedMessage],
+) -> Result<Vec<TurnFile>, WorkbenchError> {
+    let mut delivered = Vec::new();
+    let mut install = |message: &CapturedMessage,
+                       attachment: &Attachment,
+                       path: String|
+     -> Result<(), WorkbenchError> {
+        copy(storage, capture, attachment, &path)?;
+        delivered.push(TurnFile {
+            message_id: message.id.clone(),
+            attachment_id: attachment.id.clone(),
+            path,
+        });
+        Ok(())
+    };
+    if let Some(trigger) = messages.iter().find(|message| message.id == trigger_id) {
+        for (index, attachment) in trigger.attachments.iter().enumerate() {
+            install(trigger, attachment, file_name(index, &attachment.name))?;
+        }
+    }
+    let mut budget = EARLIER_BUDGET;
+    for message in messages
+        .iter()
+        .rev()
+        .filter(|message| message.id != trigger_id && !message.attachments.is_empty())
+    {
+        crate::conversations::valid_id(&message.id)?;
+        let total: u64 = message.attachments.iter().map(|item| item.bytes).sum();
+        if total > budget {
+            continue;
+        }
+        budget -= total;
+        for (index, attachment) in message.attachments.iter().enumerate() {
+            let path = format!(
+                "earlier/{}/{}",
+                message.id,
+                file_name(index, &attachment.name)
+            );
+            install(message, attachment, path)?;
+        }
+    }
+    Ok(delivered)
+}
+
+/// `<n>-<name>` for the attachment at zero-based `index`, within the file-name length limit.
+fn file_name(index: usize, name: &str) -> String {
+    let prefix = format!("{}-", index + 1);
+    let room = MAX_FILE_NAME_BYTES - prefix.len();
+    if name.len() <= room {
+        return format!("{prefix}{name}");
+    }
+    let extension = name
+        .rfind('.')
+        .filter(|&dot| dot > 0 && name.len() - dot <= 16)
+        .map_or("", |dot| &name[dot..]);
+    let mut stem_end = room - extension.len();
+    while !name.is_char_boundary(stem_end) {
+        stem_end -= 1;
+    }
+    format!("{prefix}{}{extension}", &name[..stem_end])
+}
+
+/// Copies the object of `attachment` to `path` under `capture`'s attachments folder, after
+/// checking its bytes against the digest.
+fn copy(
+    storage: &Path,
+    capture: &Path,
+    attachment: &Attachment,
+    path: &str,
+) -> Result<(), WorkbenchError> {
+    let object = crate::storage::object_path(storage, &attachment.digest)?;
+    let bytes = fs::read(&object).map_err(|error| match error.kind() {
+        std::io::ErrorKind::NotFound => WorkbenchError::RecoveryRequired(format!(
+            "The stored file of attachment {} is missing.",
+            attachment.name
+        )),
+        _ => error.into(),
+    })?;
+    if files::digest(&bytes) != attachment.digest {
+        return Err(WorkbenchError::RecoveryRequired(format!(
+            "The stored file of attachment {} does not match its record.",
+            attachment.name
+        )));
+    }
+    let target = capture.join(FOLDER).join(path);
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    write_captured(&target, &bytes)
+}
+
+/// One attachment as the agent reads it: name, type, size and, when the turn copied it, the path
+/// under `root`.
+fn described(attachment: &Attachment, copy: Option<&TurnFile>, root: &Path) -> Value {
+    let mut entry = json!({
+        "name": attachment.name,
+        "type": attachment.media_type,
+        "size": attachment.bytes,
+    });
+    if let Some(copy) = copy {
+        entry["path"] = json!(root.join(&copy.path));
+    }
+    entry
+}
+
+/// The attachments of `message` as the agent reads them, each with its copy under `root`.
+pub(super) fn described_message(
+    manifest: &Manifest,
+    message: &CapturedMessage,
+    root: &Path,
+) -> Vec<Value> {
+    message
+        .attachments
+        .iter()
+        .map(|attachment| {
+            let copy = manifest
+                .turn_files
+                .iter()
+                .find(|file| file.message_id == message.id && file.attachment_id == attachment.id);
+            described(attachment, copy, root)
+        })
+        .collect()
+}
+
+/// The `peerspec_attachments` text: the triggering message's files with their paths under
+/// `root`; `None` when the turn delivers none.
+pub(super) fn trigger_entry(manifest: &Manifest, root: &Path) -> Option<String> {
+    let trigger = manifest.messages.iter().find(|message| {
+        message.id == manifest.action.trigger_message_id
+            && message.version == manifest.action.trigger_message_version
+    })?;
+    let files = described_message(manifest, trigger, root);
+    (!files.is_empty()).then(|| Value::Array(files).to_string())
+}
+
+impl Capture {
+    /// The images of the triggering message that this turn gives its provider, as their copies
+    /// in the capture; empty when the message has none or the turn does not state it again.
+    /// Reads `turn-context.json`, so it follows [`Self::write_turn_context`].
+    pub(in crate::agent) fn image_inputs(&self) -> Result<Vec<ImageInput>, WorkbenchError> {
+        let manifest = turn_context(&self.directory)?;
+        let Some(trigger) = manifest.messages.iter().find(|message| {
+            message.id == manifest.action.trigger_message_id
+                && message.version == manifest.action.trigger_message_version
+        }) else {
+            return Ok(Vec::new());
+        };
+        let root = self.directory.join(FOLDER);
+        trigger
+            .attachments
+            .iter()
+            .filter(|attachment| attachment.is_image())
+            .map(|attachment| {
+                let copy = manifest
+                    .turn_files
+                    .iter()
+                    .find(|file| {
+                        file.message_id == trigger.id && file.attachment_id == attachment.id
+                    })
+                    .ok_or_else(|| {
+                        WorkbenchError::RecoveryRequired(
+                            "The turn context lost the copy of an attached image.".into(),
+                        )
+                    })?;
+                Ok(ImageInput {
+                    path: root.join(&copy.path),
+                    media_type: attachment.media_type.clone(),
+                    name: attachment.name.clone(),
+                })
+            })
+            .collect()
+    }
+
+    /// Whether the triggering message of the admitted capture has an image. The turn's provider is
+    /// opened before its context is written, so this reads the frozen manifest; a turn that does
+    /// not state the message again still counts, which only makes the checks stricter.
+    pub(in crate::agent) fn has_image_attachments(&self) -> Result<bool, WorkbenchError> {
+        let manifest: Manifest = serde_json::from_str(&self.manifest)?;
+        Ok(manifest
+            .messages
+            .iter()
+            .find(|message| {
+                message.id == manifest.action.trigger_message_id
+                    && message.version == manifest.action.trigger_message_version
+            })
+            .is_some_and(|trigger| trigger.attachments.iter().any(Attachment::is_image)))
+    }
+
+    /// The folder of the delivered files in the capture.
+    pub(in crate::agent) fn attachments_directory(&self) -> PathBuf {
+        self.directory.join(FOLDER)
+    }
+}
+
+#[cfg(test)]
+pub(in crate::agent) mod tests;

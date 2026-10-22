@@ -904,14 +904,26 @@ pub(crate) fn post_submission(
         )
         .optional()?
         .ok_or_else(|| conflict("The submitted draft version does not exist."))?;
-    valid_text(&title, &body, true)?;
-    // A blank initial title uses the first comment until Codex supplies a thread name.
+    let draft_attachments = crate::attachments::list(
+        transaction,
+        crate::attachments::Holder::Draft {
+            draft_id,
+            revision: draft_revision,
+        },
+    )?;
+    valid_text(&title, &body, draft_attachments.is_empty())?;
+    // A blank initial title uses the first comment until Codex supplies a thread name; a
+    // message that is only attachments uses the first file's name.
     let title = if title.trim().is_empty()
         || (draft.conversation_id.is_none()
             && draft.scope == DiscussionScope::Inline
             && title == "Source discussion")
     {
-        initial_title(&body)
+        match (initial_title(&body), draft_attachments.first()) {
+            (named, _) if !named.is_empty() => named,
+            (_, Some(first)) => first.name.clone(),
+            (named, None) => named,
+        }
     } else {
         title
     };
@@ -944,14 +956,15 @@ pub(crate) fn post_submission(
         }
     };
     let message_id = uuid::Uuid::new_v4().to_string();
-    post_question_answer(transaction, &conversation_id, &message_id, &body)?;
-    crate::attachments::copy(
+    post_attached_message(
         transaction,
+        &conversation_id,
+        &message_id,
+        &body,
         crate::attachments::Holder::Draft {
             draft_id,
             revision: draft_revision,
         },
-        crate::attachments::Holder::Message(&message_id),
     )?;
     transaction.execute(
         "INSERT INTO submissions(id,draft_id,draft_revision,message_id) VALUES(?1,?2,?3,?4)",
@@ -1009,7 +1022,15 @@ pub(crate) fn reply_text(
         )
         .optional()?
         .ok_or_else(|| conflict("The submitted draft version does not exist."))?;
-    valid_text(&title, &body, true)?;
+    let attached = !crate::attachments::list(
+        connection,
+        crate::attachments::Holder::Draft {
+            draft_id,
+            revision: draft_revision,
+        },
+    )?
+    .is_empty();
+    valid_text(&title, &body, !attached)?;
     Ok((conversation_id, title, body))
 }
 
@@ -1914,9 +1935,40 @@ pub(crate) fn post_question_answer(
     message_id: &str,
     body: &str,
 ) -> Result<(), WorkbenchError> {
+    post_human_message(connection, conversation_id, message_id, body, false)
+}
+
+/// Like [`post_question_answer`], a message of the own person that keeps the attachments `from` lists
+/// (a draft revision or a follow-up). The text may be blank when there is at least one
+/// attachment: a message needs words or a file, never neither.
+pub(crate) fn post_attached_message(
+    connection: &Connection,
+    conversation_id: &str,
+    message_id: &str,
+    body: &str,
+    from: crate::attachments::Holder<'_>,
+) -> Result<(), WorkbenchError> {
+    let attached = !crate::attachments::list(connection, from)?.is_empty();
+    post_human_message(connection, conversation_id, message_id, body, attached)?;
+    crate::attachments::copy(
+        connection,
+        from,
+        crate::attachments::Holder::Message(message_id),
+    )
+}
+
+/// Posts the own person's message; `attached` says it also carries attachments, which lets its
+/// text be blank.
+fn post_human_message(
+    connection: &Connection,
+    conversation_id: &str,
+    message_id: &str,
+    body: &str,
+    attached: bool,
+) -> Result<(), WorkbenchError> {
     valid_id(message_id)?;
     let conversation = required_conversation(connection, conversation_id)?;
-    valid_text(&conversation.title, body, true)?;
+    valid_text(&conversation.title, body, !attached)?;
     record_posted_message(
         connection,
         &conversation,

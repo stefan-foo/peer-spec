@@ -2,7 +2,10 @@
 //! unsolicited requests. Turn notifications are correlated by session; only prompt responses
 //! complete a turn. Unknown request methods receive a JSON-RPC error. User-facing messages name
 //! the provider of record; provider error details are never shown.
-use crate::agent::{AgentModel, ProviderKind, providers::process::ProviderProcess, unavailable};
+use crate::agent::{
+    AgentModel, AttachmentSupport, InputSupport, ProviderKind, providers::process::ProviderProcess,
+    unavailable,
+};
 use crate::{Cancellation, WorkbenchError};
 use serde_json::{Value, json};
 use std::path::Path;
@@ -19,6 +22,8 @@ pub(in crate::agent) struct Client {
     pub(super) process: ProviderProcess<Value>,
     next_id: u64,
     provider: ProviderKind,
+    /// Whether the agent takes image blocks in a prompt, as its `initialize` result said.
+    images: InputSupport,
 }
 
 impl Client {
@@ -35,6 +40,7 @@ impl Client {
             process: ProviderProcess::spawn(command, directory, scratch, provider.display_name())?,
             next_id: 0,
             provider,
+            images: InputSupport::Unknown,
         };
         let initialized = client.request("initialize", json!({"protocolVersion":1,"clientInfo":{"name":"Peer Spec","version":env!("CARGO_PKG_VERSION")},"clientCapabilities":{}}), cancellation)?;
         if initialized["protocolVersion"] != 1
@@ -45,7 +51,14 @@ impl Client {
                 provider.display_name()
             )));
         }
+        client.images = prompt_images(&initialized);
         Ok(client)
+    }
+
+    /// Whether the agent takes image blocks in a prompt (`promptCapabilities.image` of its
+    /// `initialize` result, which every client start reads before a session exists).
+    pub(in crate::agent) fn images(&self) -> InputSupport {
+        self.images
     }
 
     pub(in crate::agent) fn provider(&self) -> ProviderKind {
@@ -185,6 +198,7 @@ impl Client {
                 description: format!("{}'s connected backend.", self.provider.display_name()),
                 reasoning_efforts,
                 default_reasoning_effort,
+                attachments: AttachmentSupport::with_images(self.images),
             });
         }
         Ok(models)
@@ -198,6 +212,17 @@ impl Client {
             self.process.send(&json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"Peer Spec does not offer this client operation."}}), &Cancellation::new())?;
         }
         Ok(())
+    }
+}
+
+/// Whether the agent takes images in a prompt. ACP defines every prompt capability as `false`
+/// unless the agent says otherwise, so an `initialize` result without `promptCapabilities.image`
+/// is `Unsupported`; a value that is not a boolean is `Unknown`.
+fn prompt_images(initialized: &Value) -> InputSupport {
+    match &initialized["agentCapabilities"]["promptCapabilities"]["image"] {
+        Value::Bool(true) => InputSupport::Supported,
+        Value::Bool(false) | Value::Null => InputSupport::Unsupported,
+        _ => InputSupport::Unknown,
     }
 }
 
