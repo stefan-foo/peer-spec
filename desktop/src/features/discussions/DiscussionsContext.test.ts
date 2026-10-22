@@ -170,14 +170,22 @@ describe("the panel's selection of the shown specification", () => {
     view.unmount();
   });
 
-  it("forgets a cancelled composer without text even when its chosen mode is not saved yet", () => {
-    const composer = (text: string, body: string) => ({
+  it("forgets a cancelled composer without text or attachments even when its chosen mode is not saved yet", () => {
+    const composer = (
+      text: string,
+      body: string,
+      attachments: unknown[] = [],
+      pendingAttachments: unknown[] = [],
+    ) => ({
       projection: { text },
-      draft: { body },
+      draft: { body, attachments },
+      pendingAttachments,
       unsaved: true,
       posting: false,
     });
     stubs.composers.set("empty", composer("", ""));
+    stubs.composers.set("stored-file", composer("", "", [{ id: "a1" }]));
+    stubs.composers.set("uploading-file", composer("", "", [], [{ key: "pending-1" }]));
     stubs.composers.set("typed", composer("A question", ""));
     stubs.composers.set("cleared", composer("", "Saved text"));
     const view = mount(provider("s1"));
@@ -185,6 +193,8 @@ describe("the panel's selection of the shown specification", () => {
       discussions.forgetEmptyDraft("empty");
       discussions.forgetEmptyDraft("typed");
       discussions.forgetEmptyDraft("cleared");
+      discussions.forgetEmptyDraft("stored-file");
+      discussions.forgetEmptyDraft("uploading-file");
     });
     expect(stubs.drafts.remove.mock.calls).toEqual([["empty"]]);
     view.unmount();
