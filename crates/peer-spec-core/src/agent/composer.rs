@@ -153,6 +153,10 @@ pub struct ComposerState {
     /// (SPEC-014 T8); a guest's owner-only discussion offers Ask only (SPEC-018 REQ-116.5).
     /// Interfaces read the offer from the core rather than assume it.
     pub agent_mode_unavailable: Option<AgentModeUnavailableReason>,
+    /// Why this discussion takes no attachments ([`crate::attachments::unavailable`]), or `None`
+    /// when it does; the paperclip is disabled ahead of the refusal by
+    /// [`Workbench::add_draft_attachment`].
+    pub attachments_unavailable: Option<crate::attachments::AttachmentsUnavailableReason>,
     /// Starting this discussion offers "Visible to: Everyone / Only me": an unposted discussion
     /// of a specification that is shared now or joined (SPEC-018 REQ-116.1, .6). The draft holds
     /// the choice ([`Workbench::set_draft_visibility`]).
@@ -217,6 +221,7 @@ pub(super) struct ComposerFacts {
     pub turn_run_id: Option<String>,
     pub provider: Provider,
     pub agent_mode_unavailable: Option<AgentModeUnavailableReason>,
+    pub attachments_unavailable: Option<crate::attachments::AttachmentsUnavailableReason>,
     pub offers_visibility_choice: bool,
     pub audience: DiscussionAudience,
     /// The draft holds no text.
@@ -324,6 +329,7 @@ pub(super) fn compose(facts: &ComposerFacts) -> ComposerState {
         waiting_job_id: facts.waiting_job_id.clone(),
         send_unavailable,
         agent_mode_unavailable: facts.agent_mode_unavailable,
+        attachments_unavailable: facts.attachments_unavailable,
         offers_visibility_choice: facts.offers_visibility_choice,
         audience: facts.audience,
         turn_run_id: facts.turn_run_id.clone(),
@@ -459,6 +465,7 @@ struct Rows {
     waiting_job_id: Option<String>,
     turn_run_id: Option<String>,
     agent_mode_unavailable: Option<AgentModeUnavailableReason>,
+    attachments_unavailable: Option<crate::attachments::AttachmentsUnavailableReason>,
     offers_visibility_choice: bool,
     audience: DiscussionAudience,
     last_used_model: Option<ModelRef>,
@@ -551,6 +558,7 @@ fn read_rows(
                 waiting_job_id,
                 turn_run_id,
                 agent_mode_unavailable: None,
+                attachments_unavailable: None,
                 offers_visibility_choice,
                 audience,
                 last_used_model,
@@ -578,6 +586,11 @@ fn read_rows(
         waiting_job_id,
         turn_run_id,
         agent_mode_unavailable: crate::conversations::agent_mode_unavailable(
+            connection,
+            Some(specification_id),
+            visibility,
+        )?,
+        attachments_unavailable: crate::attachments::unavailable(
             connection,
             Some(specification_id),
             visibility,
@@ -692,6 +705,7 @@ impl Workbench {
             turn_run_id: rows.turn_run_id,
             provider,
             agent_mode_unavailable: rows.agent_mode_unavailable,
+            attachments_unavailable: rows.attachments_unavailable,
             offers_visibility_choice: rows.offers_visibility_choice,
             audience: rows.audience,
             unsandboxed_claude_commands: settings.claude_commands
