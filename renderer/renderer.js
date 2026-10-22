@@ -148,10 +148,13 @@
     if (hostViewport) hostViewport.scrollTo(x, y);
     else window.scrollTo(x, y);
   }
-  // Brings an element to the top of the reader's viewport.
-  function revealAtTop(element) {
-    if (hostViewport) hostViewport.scrollTo(viewportOffset().x, element.getBoundingClientRect().top + window.scrollY);
-    else element.scrollIntoView({ block: "start", inline: "nearest" });
+  // Brings an element to the top of the reader's viewport, or `lead` pixels below it.
+  function revealAtTop(element, lead = 0) {
+    if (hostViewport || lead > 0) {
+      scrollViewportTo(viewportOffset().x, Math.max(0, element.getBoundingClientRect().top + window.scrollY - lead));
+    } else {
+      element.scrollIntoView({ block: "start", inline: "nearest" });
+    }
   }
 
   DOMPurify.addHook("uponSanitizeAttribute", function (node, data) {
@@ -3119,12 +3122,30 @@
     return true;
   };
 
-  /// Brings the rendered element of a source span to the top, for a link or citation that names a line.
+  // The passage a citation last revealed, marked until its highlight has faded.
+  let citedPassage = null;
+  let citedPassageTimer = null;
+
+  /// Shows the passage of a source span, for a link or citation that names a line: its block (the
+  /// paragraph, list item, heading, table row or code block) a third of the way down the reader, so
+  /// the text before it gives context, briefly highlighted. A block taller than the space below that
+  /// point is placed by the span itself, so the cited line stays in view.
   window.peerSpecRevealSpan = function (spanIndex, generationID) {
     if (!Number.isInteger(spanIndex) || spanIndex < 0 || String(generationID) !== sourceGeneration) return false;
     const target = sourceElementForSpan(spanIndex);
     if (!target) return false;
-    revealAtTop(target);
+    const block = target.closest("tr") || discussionCreationBlock(target) || target;
+    const lead = viewportHeight() / 3;
+    const placed = block.getBoundingClientRect().height <= viewportHeight() - lead ? block : target;
+    revealAtTop(placed, lead);
+    if (citedPassage !== null) citedPassage.classList.remove("cited-passage");
+    window.clearTimeout(citedPassageTimer);
+    citedPassage = placed;
+    citedPassage.classList.add("cited-passage");
+    citedPassageTimer = window.setTimeout(() => {
+      citedPassage?.classList.remove("cited-passage");
+      citedPassage = null;
+    }, 2400);
     return true;
   };
 

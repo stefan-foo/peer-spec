@@ -30,8 +30,8 @@ const noRuns: ReadonlyMap<string, ConversationRunWorkSteps> = new Map();
  * its actual settled state and no duplicate provisional answer. No start time is inferred.
  *
  * A turn that ended with an error stays as the failed state of its work line (`working.work.failure`,
- * with the run's `status`), and a stopped turn as its neutral "Stopped" line (`working.work.stopped`,
- * told by status, not by error), until a later turn or an answer replaces it. `latestRunId` (the snapshot's
+ * with the run's `status`), and a turn followed here that stopped as its neutral "Stopped" line
+ * (`working.work.stopped`, told by status, not by error), until a later turn or an answer replaces it. `latestRunId` (the snapshot's
  * newest personal run) is followed when no admitted turn is, so the failure is still shown after a
  * restart; through it only a failure is shown, never a settled turn.
  */
@@ -140,8 +140,8 @@ export function useTranscriptWork(
       !answered &&
       status !== null &&
       (error !== null ||
-        status === "Stopped" ||
-        (admittedRunId !== null && (isActiveStatus(status) || status === "Completed")))
+        (admittedRunId !== null &&
+          (isActiveStatus(status) || status === "Completed" || status === "Stopped")))
         ? {
             runId: followedRunId,
             contextRefused: ownRun?.context_refused === true,

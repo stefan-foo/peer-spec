@@ -4,6 +4,7 @@ import type {
   ProjectRow,
   SpecificationRow,
 } from "../../generated/bindings";
+import { openingDocument } from "../../app/fileStripModel";
 
 /**
  * The sidebar tree as presentation rows, in the order the core returned (`catalog_view`). This
@@ -57,10 +58,9 @@ export function canAddSpecification(presentation: CatalogPresentation | null): b
 }
 
 /**
- * The document that opening a specification shows, as the native app does (`loadDocuments`): the
- * one last shown for it when the listing still has it, otherwise the first entry in the core's
- * inventory order. `null` while the listing is not loaded for that specification, or when it has
- * no documents.
+ * The document that opening a specification shows: the one last shown for it when the listing
+ * still has it, otherwise its {@link openingDocument}. `null` while the listing is not loaded for
+ * that specification, or when it has no documents.
  */
 export function documentToOpen(
   listing: DocumentListing | null,
@@ -74,7 +74,7 @@ export function documentToOpen(
   if (remembered !== undefined && entries.some((entry) => entry.relative_path === remembered)) {
     return remembered;
   }
-  return entries[0]?.relative_path ?? null;
+  return openingDocument(entries);
 }
 
 /** The specification the selection is in: the selected one, or the selected document's. */

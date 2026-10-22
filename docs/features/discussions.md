@@ -48,7 +48,7 @@ The compact composer offers **Comment**, **Ask**, and **Agent** in Parallel and 
 
 ## File citations in messages
 
-File citations such as `payload-contract.md:723` and `tasks.md:87` in formatted messages are clickable. Specification documents open at the cited line in Peer Spec's source view; repository code opens in the application selected from the reader's Open menu. VS Code and IntelliJ receive the line number; other applications open the file. Missing or ambiguous references report an error and require a qualified path. Citations resolve current saved content, not historical agent evidence.
+File citations such as `payload-contract.md:723` and `tasks.md:87` in formatted messages are clickable. Specification documents open at the cited line: in Read the cited passage is shown a third of the way down the reader and briefly highlighted (a blank line shows the passage next to it), in Source the line itself; repository code opens in the application selected from the reader's Open menu. VS Code and IntelliJ receive the line number; other applications open the file. Missing or ambiguous references report an error and require a qualified path. Citations resolve current saved content, not historical agent evidence.
 
 ## Mode menu and message scrolling
 
