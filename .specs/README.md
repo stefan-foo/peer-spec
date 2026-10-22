@@ -7,8 +7,8 @@ Each specification keeps `requirements.md`, `design.md`, `tasks.md`, and where n
 
 The primary application is the Tauri desktop app (`desktop/`, SPEC-008). The Swift macOS app and
 `crates/peer-spec-ffi` are frozen and not updated for core changes. IDs are never reused or renumbered (SPEC-003 to
-SPEC-006 were merged or renumbered into SPEC-002 and SPEC-007 to SPEC-010 on 2026-10-05). Next free IDs: REQ-191,
-SCN-492.
+SPEC-006 were merged or renumbered into SPEC-002 and SPEC-007 to SPEC-010 on 2026-10-05). Next free IDs: REQ-204,
+SCN-507.
 
 ## Decide next
 
@@ -19,6 +19,7 @@ What is waiting on you, in a suggested order. Each line names the decision, not 
 | 1 | [SPEC-022](SPEC-022-extensions/requirements.md) Extensions | Decisions settled (D1–D8). Next: design and tasks, then authorize. |
 | 2 | [SPEC-017](SPEC-017-code-review/proposal.md) GitLab review | First extension. Answer its section 9 decisions after SPEC-022; then requirements. |
 | 3 | [SPEC-020](SPEC-020-agent-conversation-model/requirements.md) T6 | Approve or reject Q1 (merge at apply time, conflict card, retire Agent mode). |
+| 4a | [SPEC-028](SPEC-028-remote-reach-and-mobile/requirements.md) Remote reach and mobile | Answer Q1–Q14 (who runs the relay, Android or iOS first, may the phone accept changes, dependencies); then design and tasks; then authorize I1. |
 | 5 | [SPEC-024](SPEC-024-design-canvas/requirements.md) Design canvas | D1–D29 settled; requirements, design and tasks drafted and reviewed 2026-10-22. Review, then authorize increment 1; Q9 waits on the T4.1 capture probe. |
 | 6 | [SPEC-023](SPEC-023-agent-provider-plugins/requirements.md) ACP providers | Decisions settled (D1–D9). Next: design and tasks; after SPEC-022. |
 | 7 | [SPEC-019](SPEC-019-guest-change-cards/requirements.md) Guest change cards | Re-specify on SPEC-020's card format, or drop. |
@@ -67,6 +68,7 @@ full text; answering here is enough, the answers are then recorded there.
 | [SPEC-023](SPEC-023-agent-provider-plugins/requirements.md) | Agent providers as plugins | Any ACP agent (OpenCode, Goose, Gemini CLI, local models through them) as a provider; "Less protected" where no OS sandbox exists; registry install from the start. | Draft; decisions settled 2026-10-18. |
 | [SPEC-017](SPEC-017-code-review/proposal.md) | Code review via plugins | Pull and merge request review through code-host plugins, GitLab first. | Proposal; first SPEC-022 extension. |
 | [SPEC-024](SPEC-024-design-canvas/requirements.md) | Design canvas | HTML designs in the reader, view only by default; Design mode marks elements, retypes text and tweaks CSS variables; one request to Chat or the agent with a screenshot; the app shows the agent its result once; rendered before and after in review. | Draft 2026-10-22 (requirements, design, tasks, ADRs); not authorized; after SPEC-021. |
+| [SPEC-028](SPEC-028-remote-reach-and-mobile/requirements.md) | Remote reach and mobile | A stateless relay that forwards SPEC-009's end-to-end encrypted session, so a paired phone reaches your own computer from anywhere (no account, no stored content, computer must be on); a minimal mobile app to browse and read specifications, write prompts to your agent and see it work; later, shared specifications over the same relay. | Draft proposal 2026-10-22; Q1–Q14 open; no design or tasks yet. |
 | [SPEC-019](SPEC-019-guest-change-cards/requirements.md) | Guest change cards | Guests see the host's change cards read-only. | Draft; predates SPEC-020's card format. |
 | [SPEC-013](SPEC-013-desktop-updater/requirements.md) | Desktop updater | Signed in-app updates from a pinned release origin, with postpone and disable. | Draft; waits on hosting. |
 | [SPEC-011](SPEC-011-macos-interface-alignment/requirements.md) | macOS interface alignment | Toolbar, menu bar, Settings navigation, VoiceOver for the Swift app. | Draft; targets the frozen Swift app. |
