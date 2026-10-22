@@ -121,8 +121,7 @@ pub(crate) const REFERENCED_ATTACHMENTS: &str = "
 
 /// One attached file as a draft, message or follow-up lists it. Immutable: the same record (same
 /// `id`) follows the file from the draft to the message it was posted with.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
-#[cfg_attr(test, derive(serde::Deserialize))]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Attachment {
     pub id: String,

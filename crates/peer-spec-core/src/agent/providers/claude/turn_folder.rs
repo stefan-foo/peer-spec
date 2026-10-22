@@ -12,6 +12,10 @@
 //! - `context/turn-context.json`: a copy of the current run's `turn-context.json`, written before
 //!   each turn from the run's capture, which stays the run's evidence and is not given to Claude
 //!   Code. The folder is added for reading only.
+//! - `context/attachments/<run id>/`: a copy of the run's delivered attachments (the capture's
+//!   `attachments/` folder), so Claude Code's file tools can open the files the turn lists. A
+//!   turn's copy stays with the context, because the session may open an earlier turn's file
+//!   later.
 //!
 //! Storage maintenance may remove the folder of a context without a workspace record between
 //! turns; [`prepare`] makes it again with the same canonical paths, so a live process keeps
@@ -24,6 +28,8 @@ use std::path::{Path, PathBuf};
 const FOLDER: &str = "claude-turn";
 /// The turn context file's name, in the capture and in `context/`.
 const TURN_CONTEXT: &str = "turn-context.json";
+/// The folder of delivered attachments, in the capture and in `context/`.
+const ATTACHMENTS: &str = "attachments";
 
 /// The stable paths of one context's Claude Code turns, canonical.
 pub(in crate::agent) struct TurnFolder {
@@ -31,6 +37,8 @@ pub(in crate::agent) struct TurnFolder {
     /// The folder added for reading that holds [`Self::turn_context`].
     pub context: PathBuf,
     pub turn_context: PathBuf,
+    /// This turn's copy of the delivered attachments; may not exist (a turn without any).
+    pub attachments: PathBuf,
 }
 
 /// Makes the context's folder and copies `capture`'s `turn-context.json` into it. Runs on the
@@ -51,9 +59,35 @@ pub(in crate::agent) fn prepare(
     let context = platform::canonicalize(&context)?;
     let turn_context = context.join(TURN_CONTEXT);
     std::fs::copy(capture.join(TURN_CONTEXT), &turn_context)?;
+    let run = capture
+        .parent()
+        .and_then(Path::file_name)
+        .ok_or_else(|| WorkbenchError::RecoveryRequired("The capture has no run folder.".into()))?;
+    let attachments = context.join(ATTACHMENTS).join(run);
+    let delivered = capture.join(ATTACHMENTS);
+    if delivered.is_dir() {
+        copy_tree(&delivered, &attachments)?;
+    }
     Ok(TurnFolder {
         scratch,
         context,
         turn_context,
+        attachments,
     })
+}
+
+/// Copies the files below `from` to `to`, keeping their layout. Existing copies (a turn that
+/// prepares again) are left as they are: delivered files never change.
+fn copy_tree(from: &Path, to: &Path) -> Result<(), WorkbenchError> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_tree(&entry.path(), &target)?;
+        } else if !target.try_exists()? {
+            std::fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
 }

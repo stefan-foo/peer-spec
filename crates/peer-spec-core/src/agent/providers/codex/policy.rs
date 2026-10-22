@@ -13,8 +13,8 @@ use crate::agent::policy::{
 };
 use crate::agent::probe::{ProbeFailure, ProbeFixture};
 use crate::agent::{
-    AgentConfiguration, AgentModel, ProviderKind, SessionSwitches, stop::StopCheckpoint,
-    unavailable,
+    AgentConfiguration, AgentModel, AttachmentSupport, InputSupport, ProviderKind, SessionSwitches,
+    stop::StopCheckpoint, unavailable,
 };
 use crate::platform::{self, HostOs};
 use serde::Deserialize;
@@ -39,6 +39,19 @@ struct Model {
     supported_reasoning_efforts: Vec<Effort>,
     default_reasoning_effort: String,
     hidden: bool,
+    /// The input kinds the model takes (`text`, `image`, `audio`); absent from an older Codex.
+    #[serde(default)]
+    input_modalities: Option<Vec<String>>,
+}
+
+/// Whether a model that advertises `modalities` can be given images. A Codex that advertises
+/// none (an older one) leaves it `Unknown` rather than assuming.
+fn image_input(modalities: Option<&[String]>) -> InputSupport {
+    match modalities {
+        Some(kinds) if kinds.iter().any(|kind| kind == "image") => InputSupport::Supported,
+        Some(_) => InputSupport::Unsupported,
+        None => InputSupport::Unknown,
+    }
 }
 /// Provider reasoning enum serialized by its exact advertised value.
 #[derive(Deserialize)]
@@ -418,6 +431,9 @@ fn list_models(transport: &mut Transport) -> Result<Vec<AgentModel>, WorkbenchEr
                     .map(|e| e.reasoning_effort)
                     .collect(),
                 default_reasoning_effort: m.default_reasoning_effort,
+                attachments: AttachmentSupport::with_images(image_input(
+                    m.input_modalities.as_deref(),
+                )),
             }
         }));
         cursor = page.next_cursor;
@@ -872,6 +888,29 @@ mod tests {
             skills_enabled: false,
             debug_diagnostics: false,
         }
+    }
+
+    /// `model/list` says whether a model reads images in `inputModalities`; a Codex that does not
+    /// send the field leaves it unknown instead of assuming either answer.
+    #[test]
+    fn a_models_image_input_follows_its_advertised_modalities() {
+        let support = |modalities: Option<Value>| {
+            let mut model = json!({"model":"m","displayName":"M","description":"",
+                "supportedReasoningEfforts":[{"reasoningEffort":"low"}],
+                "defaultReasoningEffort":"low","hidden":false});
+            if let Some(modalities) = modalities {
+                model["inputModalities"] = modalities;
+            }
+            let model: Model = serde_json::from_value(model).unwrap();
+            image_input(model.input_modalities.as_deref())
+        };
+        assert_eq!(
+            support(Some(json!(["text", "image"]))),
+            InputSupport::Supported
+        );
+        assert_eq!(support(Some(json!(["text"]))), InputSupport::Unsupported);
+        assert_eq!(support(Some(json!([]))), InputSupport::Unsupported);
+        assert_eq!(support(None), InputSupport::Unknown);
     }
 
     /// SPEC-016 REQ-105.2 (policy 3): the workspace is the only non-temporary `write` entry of the

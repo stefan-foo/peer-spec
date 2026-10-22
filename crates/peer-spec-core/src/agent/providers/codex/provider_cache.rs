@@ -87,8 +87,25 @@ pub(in crate::agent) enum ProtocolContract {
     Context,
     /// Separate prompt context plus explicit skill activation.
     Skills,
+    /// Separate prompt context plus `localImage` input items.
+    Images,
+    /// Separate prompt context plus explicit skill activation and `localImage` input items.
+    SkillsAndImages,
     /// Worker context compaction.
     Compaction,
+}
+
+impl ProtocolContract {
+    /// The contract a turn needs: the prompt context, plus skill activation when it selected a
+    /// skill and image input when its message has an image.
+    pub(in crate::agent) fn for_turn(skills: bool, images: bool) -> Self {
+        match (skills, images) {
+            (false, false) => Self::Context,
+            (true, false) => Self::Skills,
+            (false, true) => Self::Images,
+            (true, true) => Self::SkillsAndImages,
+        }
+    }
 }
 
 /// One cached discovery: the executable, the configuration digest and where the discovery ran.
@@ -200,6 +217,12 @@ impl ProviderCache {
             }
             ProtocolContract::Skills => {
                 prompt_protocol::verify_skills(executable, scratch, &overrides, stop)
+            }
+            ProtocolContract::Images => {
+                prompt_protocol::verify_images(executable, scratch, &overrides, stop)
+            }
+            ProtocolContract::SkillsAndImages => {
+                prompt_protocol::verify_skills_and_images(executable, scratch, &overrides, stop)
             }
             ProtocolContract::Compaction => {
                 prompt_protocol::verify_compaction(executable, scratch, &overrides, stop)

@@ -407,7 +407,11 @@ impl Workbench {
                     && last.choice == request.choice
                     && crate::attachments::fits(&last.attachments, &attachments) =>
             {
-                let joined = format!("{}\n\n{body}", last.body);
+                let joined = match (last.body.trim().is_empty(), body.trim().is_empty()) {
+                    (_, true) => last.body.clone(),
+                    (true, false) => body.clone(),
+                    (false, false) => format!("{}\n\n{body}", last.body),
+                };
                 require_size(&joined)?;
                 transaction.execute(
                     "UPDATE discussion_follow_ups SET body=?2,version=version+1 WHERE id=?1",
@@ -778,16 +782,12 @@ impl Workbench {
             }
         }
         let message_id = uuid::Uuid::new_v4().to_string();
-        crate::conversations::post_question_answer(
+        crate::conversations::post_attached_message(
             transaction,
             conversation_id,
             &message_id,
             &follow_up.body,
-        )?;
-        crate::attachments::copy(
-            transaction,
             Holder::FollowUp(&follow_up.id),
-            Holder::Message(&message_id),
         )?;
         let message_version =
             crate::conversations::required_conversation(transaction, conversation_id)?

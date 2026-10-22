@@ -19,7 +19,54 @@ pub(in crate::agent) fn verify(
     overrides: &[(String, String)],
     stop: &StopCheckpoint,
 ) -> Result<(), WorkbenchError> {
-    verify_contract(executable, scratch, overrides, stop, false, false)
+    verify_contract(executable, scratch, overrides, stop, Needs::default())
+}
+
+/// Checks that a turn can carry `localImage` input items.
+pub(in crate::agent) fn verify_images(
+    executable: &Path,
+    scratch: &Path,
+    overrides: &[(String, String)],
+    stop: &StopCheckpoint,
+) -> Result<(), WorkbenchError> {
+    verify_contract(
+        executable,
+        scratch,
+        overrides,
+        stop,
+        Needs {
+            images: true,
+            ..Needs::default()
+        },
+    )
+}
+
+/// Checks both explicit skill activation and `localImage` input items.
+pub(in crate::agent) fn verify_skills_and_images(
+    executable: &Path,
+    scratch: &Path,
+    overrides: &[(String, String)],
+    stop: &StopCheckpoint,
+) -> Result<(), WorkbenchError> {
+    verify_contract(
+        executable,
+        scratch,
+        overrides,
+        stop,
+        Needs {
+            skills: true,
+            images: true,
+            ..Needs::default()
+        },
+    )
+}
+
+/// What a verification requires of the installed Codex besides the separate prompt context.
+#[derive(Default)]
+struct Needs {
+    skills: bool,
+    images: bool,
+    compaction: bool,
 }
 
 /// Checks both explicit activation routes before a selected skill reaches Codex.
@@ -29,7 +76,16 @@ pub(in crate::agent) fn verify_skills(
     overrides: &[(String, String)],
     stop: &StopCheckpoint,
 ) -> Result<(), WorkbenchError> {
-    verify_contract(executable, scratch, overrides, stop, true, false)
+    verify_contract(
+        executable,
+        scratch,
+        overrides,
+        stop,
+        Needs {
+            skills: true,
+            ..Needs::default()
+        },
+    )
 }
 
 fn verify_contract(
@@ -37,8 +93,7 @@ fn verify_contract(
     scratch: &Path,
     overrides: &[(String, String)],
     stop: &StopCheckpoint,
-    require_skills: bool,
-    require_compaction: bool,
+    needs: Needs,
 ) -> Result<(), WorkbenchError> {
     stop.check()?;
     let directory = scratch.join(format!("prompt-protocol-{}", uuid::Uuid::new_v4()));
@@ -95,7 +150,10 @@ fn verify_contract(
         }
         let schema = serde_json::from_slice(&bytes)?;
         validate(&schema)?;
-        if require_skills {
+        if needs.images {
+            validate_local_image_input(&schema)?;
+        }
+        if needs.skills {
             validate_skill_input(&schema)?;
             let mut bytes = Vec::new();
             std::fs::File::open(directory.join("v2/TurnSteerParams.json"))?
@@ -108,7 +166,7 @@ fn verify_contract(
             }
             validate_skill_input(&serde_json::from_slice(&bytes)?)?;
         }
-        if require_compaction {
+        if needs.compaction {
             let mut bytes = Vec::new();
             std::fs::File::open(directory.join("v2/ThreadCompactStartParams.json"))?
                 .take(2 * 1024 * 1024 + 1)
@@ -149,6 +207,24 @@ fn validate_skill_input(schema: &Value) -> Result<(), WorkbenchError> {
     ))
 }
 
+/// Requires the `localImage` user input (`{"type":"localImage","path":…}`) of the turn start.
+fn validate_local_image_input(schema: &Value) -> Result<(), WorkbenchError> {
+    if schema["definitions"]["UserInput"]["oneOf"]
+        .as_array()
+        .is_some_and(|variants| {
+            variants.iter().any(|variant| {
+                variant["properties"]["type"]["enum"] == serde_json::json!(["localImage"])
+                    && variant["properties"]["path"]["type"] == "string"
+            })
+        })
+    {
+        return Ok(());
+    }
+    Err(unavailable(
+        "Installed Codex does not advertise local image input. No image was submitted.",
+    ))
+}
+
 fn validate(schema: &Value) -> Result<(), WorkbenchError> {
     let context = &schema["properties"]["additionalContext"];
     let entry = &schema["definitions"]["AdditionalContextEntry"];
@@ -175,7 +251,16 @@ pub(in crate::agent) fn verify_compaction(
     overrides: &[(String, String)],
     stop: &StopCheckpoint,
 ) -> Result<(), WorkbenchError> {
-    verify_contract(executable, scratch, overrides, stop, false, true)
+    verify_contract(
+        executable,
+        scratch,
+        overrides,
+        stop,
+        Needs {
+            compaction: true,
+            ..Needs::default()
+        },
+    )
 }
 
 #[cfg(test)]
@@ -192,6 +277,18 @@ mod tests {
         schema["definitions"]["UserInput"]["oneOf"][0]["properties"]["path"] = json!({});
         assert!(validate_skill_input(&schema).is_err());
         assert!(validate_skill_input(&json!({})).is_err());
+    }
+
+    #[test]
+    fn local_image_contract_requires_a_string_path() {
+        let mut schema = json!({"definitions":{"UserInput":{"oneOf":[
+            {"properties":{"type":{"enum":["text"]},"text":{"type":"string"}}},
+            {"properties":{"type":{"enum":["localImage"]},"path":{"type":"string"}}}
+        ]}}});
+        validate_local_image_input(&schema).unwrap();
+        schema["definitions"]["UserInput"]["oneOf"][1]["properties"]["path"] = json!({});
+        assert!(validate_local_image_input(&schema).is_err());
+        assert!(validate_local_image_input(&json!({})).is_err());
     }
 
     #[test]
