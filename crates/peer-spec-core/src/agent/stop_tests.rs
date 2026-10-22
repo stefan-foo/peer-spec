@@ -147,7 +147,13 @@ fn durable_stop_is_observed_during_every_provider_check_within_one_second() {
 
     let schema = stalled_provider(&directory, "schema");
     assert_stop_observed(&fixture, "prompt protocol", |stop| {
-        prompt_protocol::verify(&schema, &scratch, &[], stop)
+        prompt_protocol::verify(
+            &schema,
+            &scratch,
+            &[],
+            stop,
+            crate::agent::providers::codex::provider_cache::ProtocolContract::default(),
+        )
     });
 
     let runtime = stalled_provider(&directory, "command/exec");

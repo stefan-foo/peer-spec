@@ -19,6 +19,10 @@ pub(super) struct Capture {
     pub directory: PathBuf,
     /// The workbench's data directory, where the object store keeps attached files.
     storage: PathBuf,
+    /// Whether the triggering message has an image. Decided when the context froze, because the
+    /// turn's provider is opened before its context is written; a turn that does not state the
+    /// message again still counts, which only makes the checks stricter.
+    pub images_pending: bool,
     pub scratch: PathBuf,
     pub digest: String,
     pub manifest: String,
@@ -72,6 +76,16 @@ struct CapturedMessage {
     /// stay in the object store ([`attachments`] copies the ones a turn states).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     attachments: Vec<crate::attachments::Attachment>,
+}
+
+impl Manifest {
+    /// The triggering message at the version the turn was admitted for.
+    fn trigger_message(&self) -> Option<&CapturedMessage> {
+        self.messages.iter().find(|message| {
+            message.id == self.action.trigger_message_id
+                && message.version == self.action.trigger_message_version
+        })
+    }
 }
 
 impl CapturedMessage {
@@ -530,20 +544,11 @@ impl FrozenInput {
             &self.manifest.conversation_id,
         )?;
         crate::conversations::deletion::require_live(&state.store.connection, &conversation.id)?;
-        let trigger = self
-            .manifest
-            .messages
-            .iter()
-            .find(|m| {
-                m.id == self.manifest.action.trigger_message_id
-                    && m.version == self.manifest.action.trigger_message_version
-            })
-            .cloned()
-            .ok_or_else(|| {
-                WorkbenchError::RecoveryRequired(
-                    "Queued session lost its admitted triggering message version.".into(),
-                )
-            })?;
+        let trigger = self.manifest.trigger_message().cloned().ok_or_else(|| {
+            WorkbenchError::RecoveryRequired(
+                "Queued session lost its admitted triggering message version.".into(),
+            )
+        })?;
         let mut messages = capture_messages(
             &state.store.connection,
             &conversation.id,
@@ -770,14 +775,18 @@ fn capture_messages(
             attachments: Vec::new(),
         })
     })? {
-        let mut item = item?;
-        item.attachments =
-            crate::attachments::list(connection, crate::attachments::Holder::Message(&item.id))?;
+        let item = item?;
         total += item.body.len();
         if total > 8 * 1024 * 1024 || messages.len() >= 2000 {
             return Err(WorkbenchError::InvalidInput("Discussion capture exceeds 2,000 messages or 8 MiB. Start a new context with a smaller discussion.".into()));
         }
         messages.push(item);
+    }
+    let ids: Vec<String> = messages.iter().map(|message| message.id.clone()).collect();
+    let mut attachments =
+        crate::attachments::list_many(connection, crate::attachments::HolderKind::Message, &ids)?;
+    for message in &mut messages {
+        message.attachments = attachments.remove(&message.id).unwrap_or_default();
     }
     Ok(messages)
 }
@@ -1432,6 +1441,12 @@ pub(super) fn build(
     };
     let working_directory = workspace.as_ref().map(|workspace| workspace.path.clone());
     manifest.workspace = workspace;
+    let images_pending = manifest.trigger_message().is_some_and(|trigger| {
+        trigger
+            .attachments
+            .iter()
+            .any(crate::attachments::Attachment::is_image)
+    });
     let bytes = serde_json::to_vec_pretty(&manifest)?;
     write_captured(&directory.join("context.json"), &bytes)?;
     sync_directories(&run_root, checkpoint)?;
@@ -1444,6 +1459,7 @@ pub(super) fn build(
     Ok(Capture {
         directory,
         storage: storage_directory.to_owned(),
+        images_pending,
         scratch,
         digest: files::digest(&bytes),
         manifest: String::from_utf8(bytes)
@@ -1648,18 +1664,11 @@ impl Capture {
         denied_reads: &[PathBuf],
     ) -> Result<(), WorkbenchError> {
         let mut manifest: Manifest = serde_json::from_str(&self.manifest)?;
-        let trigger = manifest
-            .messages
-            .iter()
-            .find(|message| {
-                message.id == manifest.action.trigger_message_id
-                    && message.version == manifest.action.trigger_message_version
-            })
-            .ok_or_else(|| {
-                WorkbenchError::RecoveryRequired(
-                    "The capture lost its triggering message version.".into(),
-                )
-            })?;
+        let trigger = manifest.trigger_message().ok_or_else(|| {
+            WorkbenchError::RecoveryRequired(
+                "The capture lost its triggering message version.".into(),
+            )
+        })?;
         manifest.people = Some(turn_people(
             manifest.owner_name.as_deref(),
             manifest.addressed_to.as_ref(),

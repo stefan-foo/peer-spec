@@ -13,7 +13,7 @@ use crate::agent::policy::{
 };
 use crate::agent::probe::{ProbeFailure, ProbeFixture};
 use crate::agent::{
-    AgentConfiguration, AgentModel, AttachmentSupport, InputSupport, ProviderKind, SessionSwitches,
+    AgentConfiguration, AgentModel, InputSupport, ProviderKind, SessionSwitches,
     stop::StopCheckpoint, unavailable,
 };
 use crate::platform::{self, HostOs};
@@ -431,9 +431,7 @@ fn list_models(transport: &mut Transport) -> Result<Vec<AgentModel>, WorkbenchEr
                     .map(|e| e.reasoning_effort)
                     .collect(),
                 default_reasoning_effort: m.default_reasoning_effort,
-                attachments: AttachmentSupport::with_images(image_input(
-                    m.input_modalities.as_deref(),
-                )),
+                image_input: image_input(m.input_modalities.as_deref()),
             }
         }));
         cursor = page.next_cursor;
@@ -1401,6 +1399,7 @@ mod tests {
             &base.join("scratch"),
             &spawn_overrides(&configuration.switches()),
             &stop,
+            super::super::provider_cache::ProtocolContract::default(),
         );
         let turn = integration_overrides(&configuration.switches());
         assert_eq!(

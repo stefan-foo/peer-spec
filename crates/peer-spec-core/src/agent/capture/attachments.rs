@@ -104,18 +104,7 @@ pub(super) fn deliver(
 fn file_name(index: usize, name: &str) -> String {
     let prefix = format!("{}-", index + 1);
     let room = MAX_FILE_NAME_BYTES - prefix.len();
-    if name.len() <= room {
-        return format!("{prefix}{name}");
-    }
-    let extension = name
-        .rfind('.')
-        .filter(|&dot| dot > 0 && name.len() - dot <= 16)
-        .map_or("", |dot| &name[dot..]);
-    let mut stem_end = room - extension.len();
-    while !name.is_char_boundary(stem_end) {
-        stem_end -= 1;
-    }
-    format!("{prefix}{}{extension}", &name[..stem_end])
+    format!("{prefix}{}", crate::attachments::shortened(name, room))
 }
 
 /// Copies the object of `attachment` to `path` under `capture`'s attachments folder, after
@@ -183,10 +172,7 @@ pub(super) fn described_message(
 /// The `peerspec_attachments` text: the triggering message's files with their paths under
 /// `root`; `None` when the turn delivers none.
 pub(super) fn trigger_entry(manifest: &Manifest, root: &Path) -> Option<String> {
-    let trigger = manifest.messages.iter().find(|message| {
-        message.id == manifest.action.trigger_message_id
-            && message.version == manifest.action.trigger_message_version
-    })?;
+    let trigger = manifest.trigger_message()?;
     let files = described_message(manifest, trigger, root);
     (!files.is_empty()).then(|| Value::Array(files).to_string())
 }
@@ -197,10 +183,7 @@ impl Capture {
     /// Reads `turn-context.json`, so it follows [`Self::write_turn_context`].
     pub(in crate::agent) fn image_inputs(&self) -> Result<Vec<ImageInput>, WorkbenchError> {
         let manifest = turn_context(&self.directory)?;
-        let Some(trigger) = manifest.messages.iter().find(|message| {
-            message.id == manifest.action.trigger_message_id
-                && message.version == manifest.action.trigger_message_version
-        }) else {
+        let Some(trigger) = manifest.trigger_message() else {
             return Ok(Vec::new());
         };
         let root = self.directory.join(FOLDER);
@@ -227,21 +210,6 @@ impl Capture {
                 })
             })
             .collect()
-    }
-
-    /// Whether the triggering message of the admitted capture has an image. The turn's provider is
-    /// opened before its context is written, so this reads the frozen manifest; a turn that does
-    /// not state the message again still counts, which only makes the checks stricter.
-    pub(in crate::agent) fn has_image_attachments(&self) -> Result<bool, WorkbenchError> {
-        let manifest: Manifest = serde_json::from_str(&self.manifest)?;
-        Ok(manifest
-            .messages
-            .iter()
-            .find(|message| {
-                message.id == manifest.action.trigger_message_id
-                    && message.version == manifest.action.trigger_message_version
-            })
-            .is_some_and(|trigger| trigger.attachments.iter().any(Attachment::is_image)))
     }
 
     /// The folder of the delivered files in the capture.

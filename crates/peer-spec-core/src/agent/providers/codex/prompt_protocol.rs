@@ -1,4 +1,5 @@
 //! Checks the installed provider's context contract before submitting model-visible input.
+use super::provider_cache::ProtocolContract;
 use crate::WorkbenchError;
 use crate::agent::{stop::StopCheckpoint, unavailable};
 use crate::platform;
@@ -13,87 +14,16 @@ use std::time::{Duration, Instant};
 ///
 /// `overrides` are the turn's integration switches: schema generation starts no session, but every
 /// provider spawn gets the same settings (DR-07).
+///
+/// `contract` adds what the session needs on top of the separate prompt context: both explicit
+/// skill activation routes before a selected skill reaches Codex, `localImage` input items,
+/// and compaction before a captured context-maintenance request starts.
 pub(in crate::agent) fn verify(
     executable: &Path,
     scratch: &Path,
     overrides: &[(String, String)],
     stop: &StopCheckpoint,
-) -> Result<(), WorkbenchError> {
-    verify_contract(executable, scratch, overrides, stop, Needs::default())
-}
-
-/// Checks that a turn can carry `localImage` input items.
-pub(in crate::agent) fn verify_images(
-    executable: &Path,
-    scratch: &Path,
-    overrides: &[(String, String)],
-    stop: &StopCheckpoint,
-) -> Result<(), WorkbenchError> {
-    verify_contract(
-        executable,
-        scratch,
-        overrides,
-        stop,
-        Needs {
-            images: true,
-            ..Needs::default()
-        },
-    )
-}
-
-/// Checks both explicit skill activation and `localImage` input items.
-pub(in crate::agent) fn verify_skills_and_images(
-    executable: &Path,
-    scratch: &Path,
-    overrides: &[(String, String)],
-    stop: &StopCheckpoint,
-) -> Result<(), WorkbenchError> {
-    verify_contract(
-        executable,
-        scratch,
-        overrides,
-        stop,
-        Needs {
-            skills: true,
-            images: true,
-            ..Needs::default()
-        },
-    )
-}
-
-/// What a verification requires of the installed Codex besides the separate prompt context.
-#[derive(Default)]
-struct Needs {
-    skills: bool,
-    images: bool,
-    compaction: bool,
-}
-
-/// Checks both explicit activation routes before a selected skill reaches Codex.
-pub(in crate::agent) fn verify_skills(
-    executable: &Path,
-    scratch: &Path,
-    overrides: &[(String, String)],
-    stop: &StopCheckpoint,
-) -> Result<(), WorkbenchError> {
-    verify_contract(
-        executable,
-        scratch,
-        overrides,
-        stop,
-        Needs {
-            skills: true,
-            ..Needs::default()
-        },
-    )
-}
-
-fn verify_contract(
-    executable: &Path,
-    scratch: &Path,
-    overrides: &[(String, String)],
-    stop: &StopCheckpoint,
-    needs: Needs,
+    contract: ProtocolContract,
 ) -> Result<(), WorkbenchError> {
     stop.check()?;
     let directory = scratch.join(format!("prompt-protocol-{}", uuid::Uuid::new_v4()));
@@ -150,10 +80,10 @@ fn verify_contract(
         }
         let schema = serde_json::from_slice(&bytes)?;
         validate(&schema)?;
-        if needs.images {
+        if contract.images {
             validate_local_image_input(&schema)?;
         }
-        if needs.skills {
+        if contract.skills {
             validate_skill_input(&schema)?;
             let mut bytes = Vec::new();
             std::fs::File::open(directory.join("v2/TurnSteerParams.json"))?
@@ -166,7 +96,7 @@ fn verify_contract(
             }
             validate_skill_input(&serde_json::from_slice(&bytes)?)?;
         }
-        if needs.compaction {
+        if contract.compaction {
             let mut bytes = Vec::new();
             std::fs::File::open(directory.join("v2/ThreadCompactStartParams.json"))?
                 .take(2 * 1024 * 1024 + 1)
@@ -244,25 +174,6 @@ fn validate(schema: &Value) -> Result<(), WorkbenchError> {
     Ok(())
 }
 
-/// Verifies compaction before a captured explicit context-maintenance request starts.
-pub(in crate::agent) fn verify_compaction(
-    executable: &Path,
-    scratch: &Path,
-    overrides: &[(String, String)],
-    stop: &StopCheckpoint,
-) -> Result<(), WorkbenchError> {
-    verify_contract(
-        executable,
-        scratch,
-        overrides,
-        stop,
-        Needs {
-            compaction: true,
-            ..Needs::default()
-        },
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -311,11 +222,15 @@ mod tests {
     fn installed_codex_advertises_context_and_skills() {
         let root = std::env::temp_dir().join(format!("peer-protocol-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&root).unwrap();
-        verify_skills(
+        verify(
             &super::super::executable::default_executable().unwrap(),
             &root,
             &[],
             &(&crate::Cancellation::new()).into(),
+            ProtocolContract {
+                skills: true,
+                ..ProtocolContract::default()
+            },
         )
         .unwrap();
         std::fs::remove_dir_all(root).unwrap();

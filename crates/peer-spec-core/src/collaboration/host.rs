@@ -2548,11 +2548,8 @@ impl Worker {
                     let resume: Resume = Self::decode(path, &frame)?;
                     *slot = Some(self.resume(path, &resume)?);
                     // Outcomes may have changed while the member was away.
-                    let outcomes = self.agent_notes(path, |authority| authority.agent_outcomes());
-                    self.send_notes(path, outcomes)?;
-                    let attachments =
-                        self.attachment_notes(path, |authority| authority.all_attachment_notes());
-                    self.send_attachment_notes(path, attachments)?;
+                    self.send_agent_notes(path, |authority| authority.agent_outcomes())?;
+                    self.send_attachment_notes(path, |authority| authority.all_attachment_notes())?;
                 }
                 (FrameKind::Command, Some(position)) => {
                     let command: CommandEnvelope = Self::decode(path, &frame)?;
@@ -2665,11 +2662,8 @@ impl Worker {
                 }
             };
             path.connection.send_encoded(&frames, deadline())?;
-            let notes = self.agent_notes(path, |authority| authority.agent_notes(&records));
-            self.send_notes(path, notes)?;
-            let attachments =
-                self.attachment_notes(path, |authority| authority.attachment_notes(&records));
-            self.send_attachment_notes(path, attachments)?;
+            self.send_agent_notes(path, |authority| authority.agent_notes(&records))?;
+            self.send_attachment_notes(path, |authority| authority.attachment_notes(&records))?;
             sent = true;
             delivery.after = Some(last);
             self.shared.record_delivered(path.member, last);
@@ -2682,66 +2676,47 @@ impl Worker {
         Ok(sent)
     }
 
-    /// The authority's notes from `read` for a control path that negotiated `agent-requests`;
-    /// none for another.
-    fn agent_notes(
-        &self,
-        path: &PathConnection,
-        read: impl FnOnce(&dyn SessionAuthority) -> Vec<AgentNote>,
-    ) -> Vec<AgentNote> {
-        if path.connection.negotiated().has(AGENT_REQUESTS) {
-            read(self.shared.authority.as_ref())
-        } else {
-            Vec::new()
-        }
-    }
-
-    /// Sends `notes` in messages of at most [`MAX_AGENT_NOTES`].
-    fn send_notes(
+    /// Sends the notes `read` yields from the authority to a control path that negotiated
+    /// `capability`, in messages of at most `limit` notes built by `message`; a path without the
+    /// capability gets none and `read` does not run.
+    fn send_notes<N: Clone, M: ControlMessage>(
         &self,
         path: &mut PathConnection,
-        notes: Vec<AgentNote>,
+        capability: &str,
+        read: impl FnOnce(&dyn SessionAuthority) -> Vec<N>,
+        limit: usize,
+        message: impl Fn(Vec<N>) -> M,
     ) -> Result<(), WorkerEnd> {
-        for chunk in notes.chunks(MAX_AGENT_NOTES) {
-            path.connection.send(
-                &AgentNotes {
-                    notes: chunk.to_vec(),
-                },
-                deadline(),
-            )?;
+        if !path.connection.negotiated().has(capability) {
+            return Ok(());
+        }
+        let notes = read(self.shared.authority.as_ref());
+        for chunk in notes.chunks(limit) {
+            path.connection.send(&message(chunk.to_vec()), deadline())?;
         }
         Ok(())
     }
 
-    /// The authority's attachment notes from `read` for a control path that negotiated
-    /// `attachments`; none for another.
-    fn attachment_notes(
+    /// [`Self::send_notes`] of agent notes (`agent-requests`).
+    fn send_agent_notes(
         &self,
-        path: &PathConnection,
-        read: impl FnOnce(&dyn SessionAuthority) -> Vec<AttachmentNote>,
-    ) -> Vec<AttachmentNote> {
-        if path.connection.negotiated().has(ATTACHMENTS) {
-            read(self.shared.authority.as_ref())
-        } else {
-            Vec::new()
-        }
+        path: &mut PathConnection,
+        read: impl FnOnce(&dyn SessionAuthority) -> Vec<AgentNote>,
+    ) -> Result<(), WorkerEnd> {
+        self.send_notes(path, AGENT_REQUESTS, read, MAX_AGENT_NOTES, |notes| {
+            AgentNotes { notes }
+        })
     }
 
-    /// Sends `notes` in messages of at most [`MAX_ATTACHMENT_NOTES`].
+    /// [`Self::send_notes`] of attachment notes (`attachments`).
     fn send_attachment_notes(
         &self,
         path: &mut PathConnection,
-        notes: Vec<AttachmentNote>,
+        read: impl FnOnce(&dyn SessionAuthority) -> Vec<AttachmentNote>,
     ) -> Result<(), WorkerEnd> {
-        for chunk in notes.chunks(MAX_ATTACHMENT_NOTES) {
-            path.connection.send(
-                &AttachmentNotes {
-                    notes: chunk.to_vec(),
-                },
-                deadline(),
-            )?;
-        }
-        Ok(())
+        self.send_notes(path, ATTACHMENTS, read, MAX_ATTACHMENT_NOTES, |notes| {
+            AttachmentNotes { notes }
+        })
     }
 
     /// The object path: each request is answered per digest with a reply and the object's chunks.

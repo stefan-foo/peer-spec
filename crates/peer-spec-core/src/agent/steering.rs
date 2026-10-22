@@ -401,6 +401,7 @@ pub(super) fn complete(
                 &transaction,
                 crate::attachments::Holder::FollowUp(&receipt.message_id),
                 crate::attachments::Holder::Message(&receipt.message_id),
+                None,
             )?;
             // The steering message went to the own agent with its follow-up's action.
             crate::conversations::mark_sent_to_own_agent(

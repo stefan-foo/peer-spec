@@ -25,7 +25,10 @@ pub(in crate::agent) fn maintain(
     }
     state.provider_cache().protocol(
         &capture.configuration,
-        ProtocolContract::Compaction,
+        ProtocolContract {
+            compaction: true,
+            ..ProtocolContract::default()
+        },
         &capture.scratch,
         stop,
     )?;

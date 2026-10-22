@@ -1,6 +1,7 @@
 //! Live and durable draft transitions, including the empty-composer boundary.
 use super::{
     DiscussionScope, Draft, conflict, deletion, load_draft, required_conversation, required_draft,
+    stale_draft,
 };
 use crate::attachments::{Attachment, Holder};
 use crate::{Workbench, WorkbenchError, anchors::SourceAnchor, storage::Store};
@@ -37,9 +38,7 @@ pub(crate) fn save_transient_draft(
     body: &str,
 ) -> Result<Draft, WorkbenchError> {
     if transient.draft.revision != expected_revision {
-        return Err(conflict(
-            "The draft has newer saved input. Reload before saving.",
-        ));
+        return Err(stale_draft());
     }
     let revision = super::next_version(expected_revision)?;
     let transaction = rusqlite::Transaction::new_unchecked(
@@ -164,9 +163,7 @@ fn require_overlay(
     deletion::require_draft_identity(transaction, &transient.draft.id)?;
     let durable = load_draft(transaction, &transient.draft.id)?;
     if durable.as_ref().map(|draft| draft.revision) != transient.durable_revision {
-        return Err(conflict(
-            "The draft has newer saved input. Reload before saving.",
-        ));
+        return Err(stale_draft());
     }
     Ok(durable)
 }
@@ -236,9 +233,7 @@ pub(crate) fn append_to_reply(
     let current = match transient {
         Some(transient) => {
             if durable.as_ref().map(|draft| draft.revision) != transient.durable_revision {
-                return Err(conflict(
-                    "The draft has newer saved input. Reload before saving.",
-                ));
+                return Err(stale_draft());
             }
             transient.draft.clone()
         }
@@ -252,9 +247,7 @@ pub(crate) fn append_to_reply(
         ));
     }
     if current.revision != expected_revision {
-        return Err(conflict(
-            "The draft has newer saved input. Reload before saving.",
-        ));
+        return Err(stale_draft());
     }
     let body = if current.body.trim().is_empty() {
         text.to_owned()
@@ -392,22 +385,30 @@ pub(crate) fn transient_inline_anchor(
     Ok(Some(TransientInlineAnchor { anchor, source }))
 }
 
-/// Saves the next revision of the durable `draft` with the same text and attachments, inside the
-/// caller's transaction, and returns its number.
-fn next_revision(transaction: &Connection, draft: &Draft) -> Result<i64, WorkbenchError> {
+/// Saves the next revision of the durable `draft` with the same text and attachments, but for the
+/// attachment `without`, inside the caller's transaction, and returns its number.
+fn next_revision(
+    transaction: &Connection,
+    draft: &Draft,
+    without: Option<&str>,
+) -> Result<i64, WorkbenchError> {
     let revision = super::next_version(draft.revision)?;
     transaction.execute(
         "INSERT INTO draft_versions(draft_id,revision,title,body)
          SELECT draft_id,?2,title,body FROM draft_versions WHERE draft_id=?1 AND revision=?3",
         params![draft.id, revision, draft.revision],
     )?;
-    crate::attachments::append(
+    crate::attachments::copy(
         transaction,
+        Holder::Draft {
+            draft_id: &draft.id,
+            revision: draft.revision,
+        },
         Holder::Draft {
             draft_id: &draft.id,
             revision,
         },
-        &draft.attachments,
+        without,
     )?;
     transaction.execute(
         "UPDATE drafts SET revision=?2 WHERE id=?1",
@@ -417,6 +418,27 @@ fn next_revision(transaction: &Connection, draft: &Draft) -> Result<i64, Workben
 }
 
 impl Workbench {
+    /// Installs the captured source object of the live inline draft `draft_id`, before the writer
+    /// is taken, so its first saved revision can publish the anchor. Returns the installed
+    /// revision's name; `None` for a draft that is not a live inline one.
+    pub(super) fn install_pending_inline_source(
+        &self,
+        draft_id: &str,
+    ) -> Result<Option<String>, WorkbenchError> {
+        let pending = self
+            .writer()?
+            .transient_drafts
+            .get(draft_id)
+            .filter(|transient| transient.draft.conversation_id.is_none())
+            .and_then(|transient| transient.inline.clone());
+        let Some(inline) = pending else {
+            return Ok(None);
+        };
+        let revision = inline.anchor.original_revision();
+        self.core.objects().install(revision, &inline.source)?;
+        Ok(Some(revision.to_owned()))
+    }
+
     /// Attaches a file to a draft as its next revision, after the draft's other attachments, and
     /// returns the saved draft with its new revision and attachment list. `name` is the file's
     /// name (the interface names a pasted image) and `bytes` its contents; the core decides the
@@ -454,20 +476,7 @@ impl Workbench {
         }
         let candidate = crate::attachments::inspect(name, bytes)?;
         // A first saved revision of an inline draft retains its captured source, as a save does.
-        let pending_source = self
-            .writer()?
-            .transient_drafts
-            .get(draft_id)
-            .filter(|transient| transient.draft.conversation_id.is_none())
-            .and_then(|transient| transient.inline.clone());
-        let installed = match &pending_source {
-            Some(inline) => {
-                let revision = inline.anchor.original_revision();
-                self.core.objects().install(revision, &inline.source)?;
-                Some(revision)
-            }
-            None => None,
-        };
+        let installed = self.install_pending_inline_source(draft_id)?;
         self.core.objects().install(&candidate.digest, bytes)?;
         let mut state = self.writer()?;
         let transaction = rusqlite::Transaction::new_unchecked(
@@ -477,15 +486,13 @@ impl Workbench {
         let revision = match state.transient_drafts.get(draft_id) {
             Some(transient) => {
                 if transient.draft.revision != expected_revision {
-                    return Err(conflict(
-                        "The draft has newer saved input. Reload before saving.",
-                    ));
+                    return Err(stale_draft());
                 }
                 let revision = super::next_version(expected_revision)?;
                 publish_transient(
                     &transaction,
                     transient,
-                    installed,
+                    installed.as_deref(),
                     revision,
                     &transient.draft.title,
                     &transient.draft.body,
@@ -495,11 +502,9 @@ impl Workbench {
             None => {
                 let draft = required_draft(&transaction, draft_id)?;
                 if draft.revision != expected_revision {
-                    return Err(conflict(
-                        "The draft has newer saved input. Reload before saving.",
-                    ));
+                    return Err(stale_draft());
                 }
-                next_revision(&transaction, &draft)?
+                next_revision(&transaction, &draft, None)?
             }
         };
         let attachment = crate::attachments::record(&transaction, &candidate)?;
@@ -532,9 +537,7 @@ impl Workbench {
         if let Some(transient) = state.transient_drafts.get(draft_id) {
             // A live composer has no saved revision, so no attachments.
             if transient.draft.revision != expected_revision {
-                return Err(conflict(
-                    "The draft has newer saved input. Reload before saving.",
-                ));
+                return Err(stale_draft());
             }
             return Err(not_listed());
         }
@@ -544,9 +547,7 @@ impl Workbench {
         )?;
         let draft = required_draft(&transaction, draft_id)?;
         if draft.revision != expected_revision {
-            return Err(conflict(
-                "The draft has newer saved input. Reload before saving.",
-            ));
+            return Err(stale_draft());
         }
         if !draft
             .attachments
@@ -555,13 +556,8 @@ impl Workbench {
         {
             return Err(not_listed());
         }
-        let remaining: Vec<Attachment> = draft
-            .attachments
-            .iter()
-            .filter(|item| item.id != attachment_id)
-            .cloned()
-            .collect();
-        if draft.body.trim().is_empty() && remaining.is_empty() {
+        let last_attachment = draft.attachments.len() == 1;
+        if draft.body.trim().is_empty() && last_attachment {
             let revision = super::next_version(draft.revision)?;
             let (title, body) = (draft.title.clone(), draft.body.clone());
             let live = clear_durable(&state.store, &transaction, draft, revision, &title, &body)?;
@@ -570,13 +566,7 @@ impl Workbench {
             state.transient_drafts.insert(draft_id.to_owned(), live);
             return Ok(cleared);
         }
-        next_revision(
-            &transaction,
-            &Draft {
-                attachments: remaining,
-                ..draft
-            },
-        )?;
+        next_revision(&transaction, &draft, Some(attachment_id))?;
         let saved = required_draft(&transaction, draft_id)?;
         transaction.commit()?;
         Ok(saved)

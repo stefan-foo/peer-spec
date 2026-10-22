@@ -47,8 +47,8 @@
 //! (`require_editing_admission`), so a stale state can enable a send that is then refused with
 //! the matching typed error, never the other way round.
 use super::{
-    AgentConfiguration, AgentModel, AttachmentSupport, ClaudeCodeSettings, CodexSettings,
-    InputSupport, ModelRef, ProviderKind, choice, continuity, persistence,
+    AgentConfiguration, AgentModel, ClaudeCodeSettings, CodexSettings, InputSupport, ModelRef,
+    ProviderKind, choice, continuity, persistence,
     providers::codex::executable,
     repository::RepositoryContext,
     requests::{PersonAgent, RecipientUnavailable, agent_unavailable},
@@ -177,12 +177,10 @@ pub struct ComposerState {
     /// without a selection, for a Single worker submission (it runs in the worker's context) and
     /// when only the reasoning level differs.
     pub context_change: Option<ContextChange>,
-    /// What the selected model takes as attachments, for the composer's paperclip and Send. Both
-    /// are `Unknown` while no provider is selected; `files` follows the selected provider
-    /// (every provider reads a file by its path); `images` is the selected model's own answer
-    /// and stays `Unknown` until its provider's models are discovered, which the core cannot
-    /// start from here.
-    pub attachments: AttachmentSupport,
+    /// Whether the selected model can look at an image, for Send while an image is pending.
+    /// `Unknown` while no provider is selected and until the selected provider's models are
+    /// discovered, which the core cannot start from here.
+    pub image_input: InputSupport,
 }
 
 /// What the cached provider facts say about a configured provider.
@@ -308,14 +306,14 @@ pub(super) fn compose(facts: &ComposerFacts) -> ComposerState {
     } else {
         None
     };
-    let attachments = selection
+    let image_input = selection
         .as_ref()
-        .map_or(AttachmentSupport::UNKNOWN, |selection| {
-            selected_attachments(&facts.provider, &selection.model, &facts.discovered)
+        .map_or(InputSupport::Unknown, |selection| {
+            selected_image_input(&facts.provider, &selection.model, &facts.discovered)
         });
     ComposerState {
         context_change,
-        attachments,
+        image_input,
         to,
         to_notice,
         to_unavailable,
@@ -345,26 +343,25 @@ pub(super) fn compose(facts: &ComposerFacts) -> ComposerState {
     }
 }
 
-/// What the discovery says `model` takes as attachments: its provider's cached discovery, else the
-/// latest settled one (`discovered`). A provider whose models are not discovered is still known
-/// to read files by path, so only `images` stays `Unknown`.
-fn selected_attachments(
+/// Whether the discovery says `model` takes images: its provider's cached discovery, else the
+/// latest settled one (`discovered`).
+fn selected_image_input(
     provider: &Provider,
     model: &ModelRef,
     discovered: &[AgentModel],
-) -> AttachmentSupport {
+) -> InputSupport {
     let Provider::Configured { readiness, .. } = provider else {
-        return AttachmentSupport::UNKNOWN;
+        return InputSupport::Unknown;
     };
     let listed = match readiness.iter().find(|(kind, _)| *kind == model.provider) {
         Some((_, Readiness::Discovered(models))) => models.as_slice(),
         Some((_, Readiness::Undiscovered)) => discovered,
-        Some((_, Readiness::Unavailable(_))) | None => return AttachmentSupport::UNKNOWN,
+        Some((_, Readiness::Unavailable(_))) | None => return InputSupport::Unknown,
     };
-    listed.iter().find(|candidate| candidate.is(model)).map_or(
-        AttachmentSupport::with_images(InputSupport::Unknown),
-        |candidate| candidate.attachments,
-    )
+    listed
+        .iter()
+        .find(|candidate| candidate.is(model))
+        .map_or(InputSupport::Unknown, |candidate| candidate.image_input)
 }
 
 /// How `selection` differs from `last_used` (D14); the reasoning level is not compared.
