@@ -172,6 +172,13 @@ const UPGRADES: &[Upgrade] = &[
         apply: crate::agent::upgrade_to_36,
         rebuilds_tables: false,
     },
+    // Composer attachments: the attachment records, their draft revision, message and follow-up
+    // links and the triggers that remove them with their holders; new tables and triggers only.
+    // A schema 36 build refuses the upgraded store.
+    Upgrade {
+        apply: crate::attachments::upgrade_to_37,
+        rebuilds_tables: false,
+    },
 ];
 /// The schema this build writes. A store above it is refused as newer, unmodified.
 pub(crate) const SCHEMA_VERSION: i64 = BASELINE_VERSION + UPGRADES.len() as i64;

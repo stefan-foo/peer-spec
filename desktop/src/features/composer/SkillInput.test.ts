@@ -18,6 +18,7 @@ const draft: Draft = {
   revision: 1,
   title: "",
   body: "",
+  attachments: [],
 };
 
 /** A session that never reaches a host: the text input only edits it. */
@@ -32,6 +33,8 @@ function offlineSession(): ComposerSession {
         queueFollowUp: never,
         editFollowUp: never,
         saveDraft: never,
+        addDraftAttachment: never,
+        removeDraftAttachment: never,
         readDraft: never,
         saveComposerPreferences: never,
         setDraftVisibility: never,

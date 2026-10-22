@@ -187,6 +187,19 @@ The interface holds no sharing rules: roles, access, codes, presence, code conte
 states are the core's. The title bar reports the file you have open so the others' avatars can
 show it.
 
+**Attachments in shared discussions.** The files the host attaches to a message reach everyone who
+joined: the `attachments` handshake adds notes beside the shared history (name, type, size, image
+size and digest per file, in order), sent after the batch that posts the message and again when a
+member reconnects. The bytes stay on the host until a guest first opens, previews or saves the file;
+the guest then fetches it over the object connection (up to 20 MB, above the 16 MB of source files),
+checks it against the digest and size of the message's record and keeps it. The host serves only
+files of messages it shared: never an owner-only discussion, a draft, or another digest. A peer
+without the handshake sees the message text only. Guests do not send attachments yet: the paperclip
+is unavailable in a shared discussion you joined (`AttachmentsUnavailableReason::JoinedSharedDiscussion`),
+and a discussion visible only to you takes files for your agent as usual. When the host is not
+connected an unopened file answers "unavailable" (`WorkbenchError::Unavailable`, retry later); one the
+host no longer serves is `NotFound`.
+
 Validation: from `desktop/`, `npx vitest run src/features/collaboration src/features/settings
 src/features/discussions`; `pwsh scripts/test-core.ps1 -p peer-spec-desktop --lib` (commands and
 bindings); code context: `pwsh scripts/test-core.ps1 -p peer-spec-core collaboration repository

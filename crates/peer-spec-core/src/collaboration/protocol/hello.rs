@@ -62,6 +62,10 @@ pub const PRESENCE_ACTIVITY: &str = "presence-activity";
 /// §8): the `addressed` field of `PostMessage` / `CreateDiscussion`, the `ReportAgentOutcome`
 /// command and the host's `AgentNotes`. Without it neither side sends them to the other.
 pub const AGENT_REQUESTS: &str = "agent-requests";
+/// Attachments of shared messages (optional): the host's `AttachmentNotes` and attachment
+/// objects over the object path, up to the attachment size bound. Without it the other side
+/// sees message text only and is never sent an object above `MAX_OBJECT_BYTES`.
+pub const ATTACHMENTS: &str = "attachments";
 
 /// A capability name: 1 to 64 bytes of `[a-z0-9-]`.
 // Provisional until P0 freezes the field tables (SPEC-009 D5): the names above and their syntax.
@@ -191,7 +195,7 @@ impl Hello {
             min_minor: 0,
             max_minor: PROTOCOL_MINOR,
             required: names(&[DURABLE_REVIEW, VERIFIED_OBJECTS, ROLE_ENFORCEMENT]),
-            optional: names(&[PRESENCE, PRESENCE_ACTIVITY, AGENT_REQUESTS]),
+            optional: names(&[PRESENCE, PRESENCE_ACTIVITY, AGENT_REQUESTS, ATTACHMENTS]),
             limits: ReceiveLimits::PROTOCOL,
         }
     }

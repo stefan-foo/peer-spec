@@ -17,6 +17,7 @@ function followUp(id: string, body: string, state: FollowUp["state"]): FollowUp 
     created_at: "2026-10-06T10:00:00Z",
     version: 1,
     state,
+    attachments: [],
   };
 }
 
@@ -126,6 +127,40 @@ describe("FollowUpList", () => {
     expect(
       (query(second as HTMLElement, "button[aria-label^='Steer now']") as HTMLButtonElement).disabled,
     ).toBe(false);
+    view.unmount();
+  });
+
+  it("names a follow-up of only attachments by its files, counts them, and cannot steer a running turn with them", () => {
+    const attachment = {
+      id: "a1",
+      name: "image.png",
+      media_type: "image/png",
+      bytes: 10,
+      width: 4,
+      height: 3,
+      digest: "d".repeat(64),
+    };
+    const files = {
+      ...followUp("f3", "", "Waiting"),
+      attachments: [attachment, { ...attachment, id: "a2", name: "notes.pdf" }],
+    };
+    const view = mount(
+      h(FollowUpList, {
+        followUps: [files],
+        running: true,
+        steerUnavailable: null,
+        busy: false,
+        onEdit: vi.fn(),
+        onSendNow: vi.fn(),
+        onRemove: vi.fn(),
+      }),
+    );
+    const row = query(view.container, "li");
+    expect(row.textContent).toContain("image.png, notes.pdf");
+    expect(row.textContent).toContain("Queued · Ask · 2 files");
+    const steer = query(row, "button[aria-label^='Steer now']") as HTMLButtonElement;
+    expect(steer.disabled).toBe(true);
+    expect(steer.title).toMatch(/Attachments can’t steer a running turn/);
     view.unmount();
   });
 });

@@ -1,4 +1,5 @@
 //! Checks the installed provider's context contract before submitting model-visible input.
+use super::provider_cache::ProtocolContract;
 use crate::WorkbenchError;
 use crate::agent::{stop::StopCheckpoint, unavailable};
 use crate::platform;
@@ -13,32 +14,16 @@ use std::time::{Duration, Instant};
 ///
 /// `overrides` are the turn's integration switches: schema generation starts no session, but every
 /// provider spawn gets the same settings (DR-07).
+///
+/// `contract` adds what the session needs on top of the separate prompt context: both explicit
+/// skill activation routes before a selected skill reaches Codex, `localImage` input items,
+/// and compaction before a captured context-maintenance request starts.
 pub(in crate::agent) fn verify(
     executable: &Path,
     scratch: &Path,
     overrides: &[(String, String)],
     stop: &StopCheckpoint,
-) -> Result<(), WorkbenchError> {
-    verify_contract(executable, scratch, overrides, stop, false, false)
-}
-
-/// Checks both explicit activation routes before a selected skill reaches Codex.
-pub(in crate::agent) fn verify_skills(
-    executable: &Path,
-    scratch: &Path,
-    overrides: &[(String, String)],
-    stop: &StopCheckpoint,
-) -> Result<(), WorkbenchError> {
-    verify_contract(executable, scratch, overrides, stop, true, false)
-}
-
-fn verify_contract(
-    executable: &Path,
-    scratch: &Path,
-    overrides: &[(String, String)],
-    stop: &StopCheckpoint,
-    require_skills: bool,
-    require_compaction: bool,
+    contract: ProtocolContract,
 ) -> Result<(), WorkbenchError> {
     stop.check()?;
     let directory = scratch.join(format!("prompt-protocol-{}", uuid::Uuid::new_v4()));
@@ -95,7 +80,10 @@ fn verify_contract(
         }
         let schema = serde_json::from_slice(&bytes)?;
         validate(&schema)?;
-        if require_skills {
+        if contract.images {
+            validate_local_image_input(&schema)?;
+        }
+        if contract.skills {
             validate_skill_input(&schema)?;
             let mut bytes = Vec::new();
             std::fs::File::open(directory.join("v2/TurnSteerParams.json"))?
@@ -108,7 +96,7 @@ fn verify_contract(
             }
             validate_skill_input(&serde_json::from_slice(&bytes)?)?;
         }
-        if require_compaction {
+        if contract.compaction {
             let mut bytes = Vec::new();
             std::fs::File::open(directory.join("v2/ThreadCompactStartParams.json"))?
                 .take(2 * 1024 * 1024 + 1)
@@ -149,6 +137,24 @@ fn validate_skill_input(schema: &Value) -> Result<(), WorkbenchError> {
     ))
 }
 
+/// Requires the `localImage` user input (`{"type":"localImage","path":…}`) of the turn start.
+fn validate_local_image_input(schema: &Value) -> Result<(), WorkbenchError> {
+    if schema["definitions"]["UserInput"]["oneOf"]
+        .as_array()
+        .is_some_and(|variants| {
+            variants.iter().any(|variant| {
+                variant["properties"]["type"]["enum"] == serde_json::json!(["localImage"])
+                    && variant["properties"]["path"]["type"] == "string"
+            })
+        })
+    {
+        return Ok(());
+    }
+    Err(unavailable(
+        "Installed Codex does not advertise local image input. No image was submitted.",
+    ))
+}
+
 fn validate(schema: &Value) -> Result<(), WorkbenchError> {
     let context = &schema["properties"]["additionalContext"];
     let entry = &schema["definitions"]["AdditionalContextEntry"];
@@ -168,16 +174,6 @@ fn validate(schema: &Value) -> Result<(), WorkbenchError> {
     Ok(())
 }
 
-/// Verifies compaction before a captured explicit context-maintenance request starts.
-pub(in crate::agent) fn verify_compaction(
-    executable: &Path,
-    scratch: &Path,
-    overrides: &[(String, String)],
-    stop: &StopCheckpoint,
-) -> Result<(), WorkbenchError> {
-    verify_contract(executable, scratch, overrides, stop, false, true)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -192,6 +188,18 @@ mod tests {
         schema["definitions"]["UserInput"]["oneOf"][0]["properties"]["path"] = json!({});
         assert!(validate_skill_input(&schema).is_err());
         assert!(validate_skill_input(&json!({})).is_err());
+    }
+
+    #[test]
+    fn local_image_contract_requires_a_string_path() {
+        let mut schema = json!({"definitions":{"UserInput":{"oneOf":[
+            {"properties":{"type":{"enum":["text"]},"text":{"type":"string"}}},
+            {"properties":{"type":{"enum":["localImage"]},"path":{"type":"string"}}}
+        ]}}});
+        validate_local_image_input(&schema).unwrap();
+        schema["definitions"]["UserInput"]["oneOf"][1]["properties"]["path"] = json!({});
+        assert!(validate_local_image_input(&schema).is_err());
+        assert!(validate_local_image_input(&json!({})).is_err());
     }
 
     #[test]
@@ -214,11 +222,15 @@ mod tests {
     fn installed_codex_advertises_context_and_skills() {
         let root = std::env::temp_dir().join(format!("peer-protocol-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&root).unwrap();
-        verify_skills(
+        verify(
             &super::super::executable::default_executable().unwrap(),
             &root,
             &[],
             &(&crate::Cancellation::new()).into(),
+            ProtocolContract {
+                skills: true,
+                ..ProtocolContract::default()
+            },
         )
         .unwrap();
         std::fs::remove_dir_all(root).unwrap();

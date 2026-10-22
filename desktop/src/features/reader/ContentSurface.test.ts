@@ -842,6 +842,39 @@ describe("failed agent turn actions from the frame", () => {
     view.unmount();
   });
 
+  it("forwards an attachment the person opened only for the visible transcript's current generation", async () => {
+    const onOpenAttachment = vi.fn();
+    const digest = "a1".repeat(32);
+    const props = {
+      title: "Discussion",
+      content: { document: { specificationId: "spec", path: "discussion" }, markup: "<p>Reply</p>" },
+      hidden: false,
+      zoom: 1,
+      positions: new ReadingPositions(),
+      reveal: null,
+      onRevealed: vi.fn(),
+      onOpenDocument: vi.fn(),
+      onFindTarget: vi.fn(),
+      onOpenAttachment,
+    };
+    const view = mount(h(ContentSurface, props));
+    await act(async () => {
+      mocks.events?.ready();
+      await Promise.resolve();
+    });
+    act(() => {
+      mocks.events?.rendererMessage("openAttachment", { generation: "1", messageID: "m1", digest });
+      mocks.events?.rendererMessage("openAttachment", { generation: "0", messageID: "m1", digest });
+      mocks.events?.rendererMessage("openAttachment", { generation: "1", messageID: "m1", digest: 3 });
+    });
+    view.rerender(h(ContentSurface, { ...props, hidden: true }));
+    act(() => {
+      mocks.events?.rendererMessage("openAttachment", { generation: "1", messageID: "m1", digest });
+    });
+    expect(onOpenAttachment).toHaveBeenCalledExactlyOnceWith({ messageId: "m1", digest });
+    view.unmount();
+  });
+
   it("hands Retry, Open settings and Dismiss of the current generation to the owner", async () => {
     const onRunFailureAction = vi.fn();
     const view = mount(

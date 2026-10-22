@@ -6,7 +6,7 @@
 //! turn's `system/init` report can be compared with the admitted model exactly (REQ-065.5). The
 //! reasoning efforts are the levels that version reported for each model
 //! (`supportedEffortLevels`) on 2026-10-10.
-use crate::agent::{AgentModel, ProviderKind};
+use crate::agent::{AgentModel, InputSupport, ProviderKind};
 
 /// The Claude Code version invocation contract 2 was proven with (SPEC-016 T7); the allowlist
 /// was read from 2.1.293. Older versions lack what contract 2 relies on (a command tool named by
@@ -50,6 +50,7 @@ pub(in crate::agent) fn models() -> Vec<AgentModel> {
             description: (*description).into(),
             reasoning_efforts: EFFORTS.iter().map(|effort| (*effort).into()).collect(),
             default_reasoning_effort: (*effort).into(),
+            image_input: InputSupport::Supported,
         })
         .collect()
 }

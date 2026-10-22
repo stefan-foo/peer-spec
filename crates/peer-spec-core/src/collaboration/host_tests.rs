@@ -7,6 +7,7 @@ use crate::collaboration::guest::{
 };
 use crate::collaboration::invitation::INVITATION_LIFETIME;
 use crate::collaboration::lifecycle::CollaborationConnectionScope;
+use crate::collaboration::protocol::frame::Frame;
 use crate::collaboration::protocol::hello::{Hello, PROTOCOL_MINOR};
 use crate::collaboration::protocol::presence::TYPING_LEASE;
 use crate::collaboration::share::{PresenceActivity, PresenceTyping};
@@ -1188,4 +1189,119 @@ fn the_host_clears_a_typing_lease_five_seconds_after_the_last_refresh() {
         "{after:?}"
     );
     assert!(host.session.presence_version() > version);
+}
+
+/// What `group` receives on its control path for `window`, as frame kinds.
+fn control_kinds(group: &mut guest::ConnectionGroup, window: Duration) -> Vec<FrameKind> {
+    let end = Instant::now() + window;
+    let mut kinds = Vec::new();
+    while let Ok(frame) = group.control.receive(end) {
+        kinds.push(frame.kind);
+    }
+    kinds
+}
+
+/// The host's answer to a request for `digest` on the object path: its size, or `None` when it
+/// reported the object unavailable.
+fn object_size(group: &mut guest::ConnectionGroup, digest: Sha256Digest) -> Option<u64> {
+    group
+        .objects
+        .send(
+            &ObjectRequest {
+                digests: vec![digest],
+            },
+            Instant::now() + WAIT,
+        )
+        .unwrap();
+    let frame = group.objects.receive(Instant::now() + WAIT).unwrap();
+    let reply: ObjectReply = frame.decode().unwrap();
+    assert_eq!(reply.object, digest);
+    if let Some(size) = reply.size {
+        // Drain the chunks so the connection stays usable.
+        let mut received = 0;
+        while received < size {
+            let chunk = group.objects.receive(Instant::now() + WAIT).unwrap();
+            received += ObjectChunk::decode(Frame {
+                kind: chunk.kind,
+                payload: &chunk.payload,
+            })
+            .unwrap()
+            .data
+            .len() as u64;
+        }
+    }
+    reply.size
+}
+
+/// A member whose build lacks `attachments` gets message text only: no attachment notes and no
+/// attachment object, while a current member gets both (the large one up to its own bound).
+#[test]
+fn attachments_reach_only_members_that_negotiated_them() {
+    use crate::collaboration::protocol::hello::Capability;
+    use crate::collaboration::protocol::replication::MAX_ATTACHMENT_OBJECT_BYTES;
+    let host = host(JoinMode::Open);
+    let large = host
+        .authority
+        .add_attachment_object(vec![7; 17 * 1024 * 1024]);
+    let small = host.authority.add_attachment_object(vec![8; 1000]);
+    host.authority.set_attachment_notes(vec![
+        crate::collaboration::attachment_notes::AttachmentNote {
+            message: new_uuid(),
+            attachments: vec![crate::collaboration::attachment_notes::WireAttachment {
+                id: new_uuid(),
+                name: "notes.txt".into(),
+                media_type: "text/plain".into(),
+                bytes: 1000,
+                width: None,
+                height: None,
+                digest: small,
+            }],
+        },
+    ]);
+    let older_guest = Guest::new();
+    let older_joined = older_guest.admitted(&host.session, "Old", MemberRole::Commenter);
+    let older = Hello {
+        optional: ["presence", "presence-activity", "agent-requests"]
+            .map(|name| Capability::new(name).unwrap())
+            .to_vec(),
+        ..Hello::local()
+    };
+    let mut old_group = guest::open_group_with_hello(
+        &CollaborationConnectionScope::new(&older_guest.installation).unwrap(),
+        &older_joined,
+        &older_guest.identity,
+        &older,
+    )
+    .unwrap();
+    assert!(!old_group.control.negotiated().has(ATTACHMENTS));
+    old_group
+        .control
+        .send(&Resume::from_applied(None), Instant::now() + WAIT)
+        .unwrap();
+    host.authority.commit(0);
+    let kinds = control_kinds(&mut old_group, Duration::from_millis(700));
+    assert!(kinds.contains(&FrameKind::EventBatch));
+    assert!(!kinds.contains(&FrameKind::AttachmentNotes), "{kinds:?}");
+    assert_eq!(object_size(&mut old_group, small), None);
+    assert_eq!(object_size(&mut old_group, large), None);
+
+    let guest = Guest::new();
+    let joined = guest.admitted(&host.session, "New", MemberRole::Commenter);
+    let mut group = guest::open_group_with_hello(
+        &CollaborationConnectionScope::new(&guest.installation).unwrap(),
+        &joined,
+        &guest.identity,
+        &Hello::local(),
+    )
+    .unwrap();
+    assert!(group.control.negotiated().has(ATTACHMENTS));
+    group
+        .control
+        .send(&Resume::from_applied(None), Instant::now() + WAIT)
+        .unwrap();
+    let kinds = control_kinds(&mut group, Duration::from_millis(700));
+    assert!(kinds.contains(&FrameKind::AttachmentNotes), "{kinds:?}");
+    assert_eq!(object_size(&mut group, small), Some(1000));
+    let size = object_size(&mut group, large).unwrap();
+    assert!(size > MAX_OBJECT_BYTES && size <= MAX_ATTACHMENT_OBJECT_BYTES);
 }

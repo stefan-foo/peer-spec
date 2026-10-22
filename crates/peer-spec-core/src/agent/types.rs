@@ -483,7 +483,25 @@ pub struct AgentModel {
     pub description: String,
     pub reasoning_efforts: Vec<String>,
     pub default_reasoning_effort: String,
+    /// Whether the model can look at an image itself: Codex says so in `model/list`
+    /// (`inputModalities`), every Claude Code model can, OpenCode says so in the ACP
+    /// `initialize` result (`agentCapabilities.promptCapabilities.image`). Any other file
+    /// attachment is read by every provider through its path. The interface disables Send while an
+    /// image is pending and this is `Unsupported`; the core refuses such a turn as well, so a
+    /// stale answer never loses an image silently.
+    pub image_input: InputSupport,
 }
+
+/// Whether a provider or model accepts one kind of input. `Unknown` is a state of its own: the
+/// provider did not say (or has not been asked), so neither yes nor no is assumed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum InputSupport {
+    Supported,
+    Unsupported,
+    Unknown,
+}
+
 impl AgentModel {
     /// Whether this entry describes `model`.
     pub fn is(&self, model: &ModelRef) -> bool {

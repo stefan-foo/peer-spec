@@ -52,6 +52,7 @@ const replyDraft = (id: string, conversationId: string): Draft => ({
   revision: 1,
   title: "",
   body: "",
+  attachments: [],
 });
 
 const stubs = vi.hoisted(() => {
@@ -148,6 +149,8 @@ const composerState: ComposerState = {
   context_change: null,
   to_notice: null,
   to_unavailable: null,
+  attachments_unavailable: null,
+  image_input: "Supported",
   agents: [],
 };
 
@@ -160,6 +163,8 @@ function typingSession(): ComposerSession {
     queueFollowUp: never,
     editFollowUp: never,
     saveDraft: never,
+    addDraftAttachment: never,
+    removeDraftAttachment: never,
     readDraft: never,
     saveComposerPreferences: never,
     setDraftVisibility: never,

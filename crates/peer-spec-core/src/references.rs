@@ -116,8 +116,9 @@ const REVEAL_ONLY_EXTENSIONS: &[&str] = &[
 ];
 
 /// Whether `path` names an executable or launcher type. Trailing dots and spaces are ignored
-/// because Windows strips them when opening (`run.bat.` opens `run.bat`).
-fn is_reveal_only(path: &Path) -> bool {
+/// because Windows strips them when opening (`run.bat.` opens `run.bat`). Interfaces use this for
+/// every file they hand to the system's default application.
+pub fn is_reveal_only(path: &Path) -> bool {
     path.file_name()
         .and_then(|name| name.to_str())
         .map(|name| name.trim_end_matches(['.', ' ']))

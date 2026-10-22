@@ -1,0 +1,263 @@
+/*
+ * The composer's attachments (desktop/design/attachments): a tray inside the composer box above the
+ * text, 48 px picture tiles and same-height file cards in one row that wraps and never scrolls
+ * sideways, the remove control on a tile's corner, and the drop states of the box.
+ */
+.composer-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-2-5);
+  padding: 14px 14px 0 var(--space-3);
+  margin: 0;
+  list-style: none;
+}
+
+.composer-attachment {
+  --attachment-radius: 7px;
+
+  position: relative;
+  box-sizing: border-box;
+  flex: none;
+  height: 48px;
+  border-radius: var(--attachment-radius);
+  outline: none;
+}
+
+.composer-attachment:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 0;
+}
+
+/* A picture tile. */
+.composer-attachment[data-kind="image"] {
+  width: 48px;
+}
+
+.composer-attachment-picture {
+  position: relative;
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--color-borderless-hover);
+  border: 1px solid var(--color-separator);
+  border-radius: inherit;
+}
+
+.composer-attachment-picture img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  -webkit-user-drag: none;
+}
+
+/* The chosen file's picture stays under the stored one while that loads, so the swap never flashes empty. */
+.composer-attachment-picture .composer-attachment-preview {
+  position: absolute;
+  inset: 0;
+}
+
+/* A file card: the type glyph, then the name over its kind and size. */
+.composer-attachment[data-kind="file"] {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  width: 140px;
+  padding: 0 var(--space-3);
+  background: var(--color-borderless-hover);
+  border: 1px solid var(--color-separator);
+}
+
+.composer-attachment-glyph {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  color: var(--color-text-secondary);
+  background: var(--color-content);
+  border: 1px solid var(--color-separator);
+  border-radius: var(--radius-medium);
+}
+
+.composer-attachment-text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  font-size: var(--font-size-caption);
+  line-height: 1.3;
+}
+
+.composer-attachment-name,
+.composer-attachment-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-attachment-name {
+  color: var(--color-text);
+}
+
+.composer-attachment-meta {
+  color: var(--color-text-tertiary);
+}
+
+/* A file still being added: dimmed, with a small spinner. */
+.composer-attachment-busy {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  background: rgb(0 0 0 / 35%);
+  border-radius: inherit;
+}
+
+.composer-attachment[data-kind="file"] .composer-attachment-busy {
+  background: color-mix(in srgb, var(--color-content) 55%, transparent);
+}
+
+.composer-attachment-busy::before {
+  width: 14px;
+  height: 14px;
+  box-sizing: border-box;
+  content: "";
+  border: 1.5px solid rgb(255 255 255 / 45%);
+  border-top-color: #fff;
+  border-radius: var(--radius-round);
+  animation: composer-spin 0.8s linear infinite;
+}
+
+.composer-attachment[data-kind="file"] .composer-attachment-busy::before {
+  border-color: var(--color-text-tertiary);
+  border-top-color: var(--color-text-secondary);
+}
+
+/* The selected model cannot read this image. */
+.composer-attachment-badge {
+  position: absolute;
+  bottom: 3px;
+  left: 3px;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  color: var(--color-warning);
+  background: var(--color-content);
+  border-radius: var(--radius-round);
+}
+
+/*
+ * The remove control: an 18 px circle whose centre sits 3 px outside the tile's top-right corner,
+ * in a 24 px hit area. A solid neutral fill that reads over any picture (dark in the light theme,
+ * light in the dark one), a 1.5 px cross centred on the circle and a 1.5 px ring in the composer's
+ * own colour that separates it from the picture. Shown on hover and focus of the tile.
+ */
+.composer-attachment-remove {
+  --remove-fill: light-dark(rgb(44 44 46 / 88%), rgb(236 236 238 / 92%));
+  --remove-fill-hover: light-dark(rgb(0 0 0 / 96%), #fff);
+  --remove-cross: light-dark(#fff, #1c1c1e);
+
+  position: absolute;
+  top: -15px;
+  right: -15px;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  color: var(--remove-cross);
+  cursor: default;
+  visibility: hidden;
+  background: transparent;
+  border: 0;
+  opacity: 0;
+  transition: opacity 0.1s ease-out;
+}
+
+.composer-attachment-remove::before {
+  position: absolute;
+  inset: 3px;
+  content: "";
+  background: var(--remove-fill);
+  border-radius: var(--radius-round);
+  box-shadow: 0 0 0 1.5px var(--color-content);
+}
+
+.composer-attachment-remove:hover::before {
+  background: var(--remove-fill-hover);
+}
+
+.composer-attachment-remove:focus-visible {
+  outline: none;
+}
+
+.composer-attachment-remove:focus-visible::before {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 1.5px;
+}
+
+.composer-attachment:hover > .composer-attachment-remove,
+.composer-attachment:focus-within > .composer-attachment-remove {
+  visibility: visible;
+  opacity: 1;
+}
+
+.composer-attachment-cross {
+  position: relative;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-attachment-remove {
+    transition: none;
+  }
+}
+
+/* The box takes a drop: a quiet dashed border while files are dragged over the window ... */
+.composer-box {
+  position: relative;
+}
+
+.composer-box[data-drop="ready"],
+.composer-box[data-drop="over"] {
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--color-accent) 60%, transparent);
+}
+
+/* ... and over the box itself the accent drop state with its label. */
+.composer-drop {
+  position: absolute;
+  inset: -1px;
+  z-index: 2;
+  display: flex;
+  gap: var(--space-2-5);
+  align-items: center;
+  justify-content: center;
+  font-size: var(--font-size-body);
+  font-weight: 600;
+  color: var(--color-accent);
+  pointer-events: none;
+  background: linear-gradient(var(--color-accent-soft), var(--color-accent-soft)), var(--color-content);
+  border: 1.5px dashed var(--color-accent);
+  border-radius: var(--radius-popover);
+}
+
+/* Home's start composer is itself the card; its box draws no frame, so the card takes the states. */
+.composer[data-presentation="start"] .composer-box[data-drop="ready"],
+.composer[data-presentation="start"] .composer-box[data-drop="over"] {
+  border-style: none;
+}
+
+.composer[data-presentation="start"] .composer-drop {
+  inset: calc(-1 * var(--space-3-5));
+}
+
+/* Home's start card has its own padding and the text 4 px inside it, so the tray hugs both. */
+.composer[data-presentation="start"] .composer-attachments {
+  padding: var(--space-2) var(--space-4-5) 0 var(--space-2);
+}

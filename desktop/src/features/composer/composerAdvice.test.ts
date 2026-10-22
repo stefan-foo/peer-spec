@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { ComposerState, Draft, Message } from "../../generated/bindings";
+import type { Attachment, ComposerState, Draft, Message } from "../../generated/bindings";
 import type { ComposerSnapshot } from "./composerSession";
 import {
   canResumeConversation,
@@ -23,6 +23,7 @@ const draft = (conversationId: string | null): Draft => ({
   revision: 1,
   title: "",
   body: "",
+  attachments: [],
 });
 
 const readyState: ComposerState = {
@@ -41,6 +42,8 @@ const readyState: ComposerState = {
   to_notice: null,
   to_unavailable: null,
   agents: [],
+  attachments_unavailable: null,
+  image_input: "Supported",
 };
 
 /** The core's answer while the discussion's own turn `r1` runs. */
@@ -82,6 +85,9 @@ function snapshot(overrides: Partial<ComposerSnapshot>): ComposerSnapshot {
     refinement: { kind: "idle" },
     refinementFailure: null,
     unsaved: false,
+    pendingAttachments: [],
+    attachmentPreviews: new Map(),
+    attachmentFailure: null,
     ...overrides,
   };
 }
@@ -102,13 +108,14 @@ const comment: Message = {
   replies_to: null,
   suggested_replies: [],
   recorded_at: "2026-10-06T10:00:00Z",
+  attachments: [],
 };
 
 const anna = { kind: "person_agent", person_id: "anna" } as const;
 const empty = { projection: { text: "", mentions: [] } };
 
 const advise = (overrides: Partial<ComposerSnapshot>, discoveringModels = false) =>
-  sendAdvice({ snapshot: snapshot(overrides), discoveringModels });
+  sendAdvice({ snapshot: snapshot(overrides), discoveringModels, modelName: "Fixture" });
 
 /** Whether the composer offers Steer now for `overrides`, with the core's reason when the turn takes no messages. */
 const steerable = (overrides: Partial<ComposerSnapshot>, steerUnavailable: string | null = null) =>
@@ -211,6 +218,58 @@ describe("sendAdvice", () => {
     expect(advise({ pendingAction: pending }).canSend).toBe(false);
     // Chat posts whatever agent action is held.
     expect(advise({ to: chat, pendingAction: pending }).canSend).toBe(true);
+  });
+});
+
+const screenshot: Attachment = {
+  id: "a1",
+  name: "image.png",
+  media_type: "image/png",
+  bytes: 1000,
+  width: 100,
+  height: 80,
+  digest: "a".repeat(64),
+};
+const notes: Attachment = {
+  ...screenshot,
+  id: "a2",
+  name: "notes.pdf",
+  media_type: "application/pdf",
+  width: null,
+  height: null,
+};
+const withFiles = (...attachments: Attachment[]) => ({ draft: { ...draft("c1"), attachments } });
+const imagesUnsupported = {
+  ...readyState,
+  image_input: "Unsupported",
+} as const;
+
+describe("attachments", () => {
+  it("sends a message of only attachments, and not an empty one", () => {
+    expect(advise({ ...empty })).toMatchObject({ canSend: false });
+    expect(advise({ ...empty, ...withFiles(screenshot) })).toMatchObject({ canSend: true });
+  });
+
+  it("holds Send back while a file is still being added", () => {
+    const pending = [{ key: "pending-1", name: "a.png", kind: "image", bytes: 5, previewUrl: null }] as const;
+    expect(advise({ pendingAttachments: pending })).toMatchObject({ canSend: false, plainHelp: true });
+  });
+
+  it("disables Send for an image the selected model cannot read, but not for a file or an unknown answer", () => {
+    const blocked = advise({ ...withFiles(screenshot), state: imagesUnsupported });
+    expect(blocked).toMatchObject({ canSend: false, help: "Fixture can’t read images", plainHelp: true });
+    expect(advise({ ...withFiles(notes), state: imagesUnsupported }).canSend).toBe(true);
+    const unknown = { ...readyState, image_input: "Unknown" } as const;
+    expect(advise({ ...withFiles(screenshot), state: unknown }).canSend).toBe(true);
+    // Chat posts the image for the people reading it; no model reads it.
+    expect(advise({ to: chat, ...withFiles(screenshot), state: imagesUnsupported }).canSend).toBe(true);
+  });
+
+  it("does not offer Play beside attachments, and refuses to steer a turn with them", () => {
+    expect(advise({ ...empty, latestHuman: comment, ...withFiles(screenshot) }).resume).toBe(false);
+    const running = { activeRunId: "r1", state: duringTurn };
+    expect(steerable(running)).toBe(true);
+    expect(steerable({ ...running, ...withFiles(screenshot) })).toBe(false);
   });
 });
 

@@ -10,8 +10,9 @@
 //! ([`ProviderKind::compact_context`](super::ProviderKind::compact_context)).
 use crate::agent::{
     AgentAnswerDelivery, AgentModel, AgentQuestion, AgentQuestionOption, AgentQuestionRequest,
-    AgentRun, AgentRunStatus, ProviderKind, capture::Capture, output::FinalOutput, persistence,
-    questions, runner::Command, runner::persist, stop::StopCheckpoint, unavailable, workspace,
+    AgentRun, AgentRunStatus, InputSupport, ProviderKind, capture::Capture, output::FinalOutput,
+    persistence, questions, runner::Command, runner::persist, stop::StopCheckpoint, unavailable,
+    workspace,
 };
 use crate::spec_path::SpecPath;
 use crate::{CoreState, WorkbenchError};
@@ -35,6 +36,7 @@ pub(in crate::agent) fn models() -> Vec<AgentModel> {
         description: "Scripted test provider".into(),
         reasoning_efforts: vec!["standard".into()],
         default_reasoning_effort: "standard".into(),
+        image_input: InputSupport::Supported,
     }]
 }
 

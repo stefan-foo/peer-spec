@@ -45,7 +45,8 @@
 //!   the worker delivers the committed records and then sends the [`Receipt`]. The host sends a
 //!   heartbeat after 2 seconds without other control output.
 //! - Objects: [`ObjectRequest`]s are answered per digest with an [`ObjectReply`] and the object's
-//!   chunks from [`SessionAuthority::object`].
+//!   chunks from [`SessionAuthority::object`]; to members that negotiated `attachments` also
+//!   from [`SessionAuthority::attachment_object`], up to the larger attachment bound.
 //! - Presence: a member's [`PresenceUpdate`]s (open file and code context, D16) are accepted at
 //!   most every 200 ms; one that arrives sooner is kept as the member's pending latest update and
 //!   accepted once the interval allows (protocol §6). Every presence worker sends the whole
@@ -75,6 +76,7 @@
 //!
 //! Dependency direction: uses `transport`, `tls`, `identity`, `pairing`, `invitation`, `trust`,
 //! `enrollment`, `group`, `share` (the authority contract) and the codec.
+use super::attachment_notes::{AttachmentNote, AttachmentNotes, MAX_ATTACHMENT_NOTES};
 use super::enrollment::{
     Admission, AdmissionResult, AdmissionState, DenyReason, DisplayName, PairCodeShown, PairDenied,
     PairOffer, PairRequest, PairReveal, PairState, PairStatus,
@@ -94,11 +96,15 @@ use super::protocol::command::{CommandEnvelope, Receipt, ReceiptState};
 use super::protocol::control::{ErrorCategory, ErrorMessage, Heartbeat, Retry};
 use super::protocol::events::{EventBatch, EventRecord};
 use super::protocol::frame::{CHUNK_SIZE, ConnectionPath, FrameKind, FrameLimits, ObjectChunk};
-use super::protocol::hello::{AGENT_REQUESTS, Hello, PRESENCE_ACTIVITY, ReceiveLimits};
+use super::protocol::hello::{
+    AGENT_REQUESTS, ATTACHMENTS, Hello, PRESENCE_ACTIVITY, ReceiveLimits,
+};
 use super::protocol::presence::{
     PresenceState, PresenceUpdate, presence_file, presence_repository,
 };
-use super::protocol::replication::{MAX_OBJECT_BYTES, ObjectReply, ObjectRequest, Resume};
+use super::protocol::replication::{
+    MAX_ATTACHMENT_OBJECT_BYTES, MAX_OBJECT_BYTES, ObjectReply, ObjectRequest, Resume,
+};
 use super::protocol::scalar::{Sequence, Sha256Digest, WireUuid};
 use super::share::{
     ActivityRecord, AgentNote, AgentNotes, MAX_AGENT_NOTES, MemberIdentity, PresenceEntry,
@@ -2542,8 +2548,8 @@ impl Worker {
                     let resume: Resume = Self::decode(path, &frame)?;
                     *slot = Some(self.resume(path, &resume)?);
                     // Outcomes may have changed while the member was away.
-                    let outcomes = self.agent_notes(path, |authority| authority.agent_outcomes());
-                    self.send_notes(path, outcomes)?;
+                    self.send_agent_notes(path, |authority| authority.agent_outcomes())?;
+                    self.send_attachment_notes(path, |authority| authority.all_attachment_notes())?;
                 }
                 (FrameKind::Command, Some(position)) => {
                     let command: CommandEnvelope = Self::decode(path, &frame)?;
@@ -2656,8 +2662,8 @@ impl Worker {
                 }
             };
             path.connection.send_encoded(&frames, deadline())?;
-            let notes = self.agent_notes(path, |authority| authority.agent_notes(&records));
-            self.send_notes(path, notes)?;
+            self.send_agent_notes(path, |authority| authority.agent_notes(&records))?;
+            self.send_attachment_notes(path, |authority| authority.attachment_notes(&records))?;
             sent = true;
             delivery.after = Some(last);
             self.shared.record_delivered(path.member, last);
@@ -2670,35 +2676,47 @@ impl Worker {
         Ok(sent)
     }
 
-    /// The authority's notes from `read` for a control path that negotiated `agent-requests`;
-    /// none for another.
-    fn agent_notes(
-        &self,
-        path: &PathConnection,
-        read: impl FnOnce(&dyn SessionAuthority) -> Vec<AgentNote>,
-    ) -> Vec<AgentNote> {
-        if path.connection.negotiated().has(AGENT_REQUESTS) {
-            read(self.shared.authority.as_ref())
-        } else {
-            Vec::new()
-        }
-    }
-
-    /// Sends `notes` in messages of at most [`MAX_AGENT_NOTES`].
-    fn send_notes(
+    /// Sends the notes `read` yields from the authority to a control path that negotiated
+    /// `capability`, in messages of at most `limit` notes built by `message`; a path without the
+    /// capability gets none and `read` does not run.
+    fn send_notes<N: Clone, M: ControlMessage>(
         &self,
         path: &mut PathConnection,
-        notes: Vec<AgentNote>,
+        capability: &str,
+        read: impl FnOnce(&dyn SessionAuthority) -> Vec<N>,
+        limit: usize,
+        message: impl Fn(Vec<N>) -> M,
     ) -> Result<(), WorkerEnd> {
-        for chunk in notes.chunks(MAX_AGENT_NOTES) {
-            path.connection.send(
-                &AgentNotes {
-                    notes: chunk.to_vec(),
-                },
-                deadline(),
-            )?;
+        if !path.connection.negotiated().has(capability) {
+            return Ok(());
+        }
+        let notes = read(self.shared.authority.as_ref());
+        for chunk in notes.chunks(limit) {
+            path.connection.send(&message(chunk.to_vec()), deadline())?;
         }
         Ok(())
+    }
+
+    /// [`Self::send_notes`] of agent notes (`agent-requests`).
+    fn send_agent_notes(
+        &self,
+        path: &mut PathConnection,
+        read: impl FnOnce(&dyn SessionAuthority) -> Vec<AgentNote>,
+    ) -> Result<(), WorkerEnd> {
+        self.send_notes(path, AGENT_REQUESTS, read, MAX_AGENT_NOTES, |notes| {
+            AgentNotes { notes }
+        })
+    }
+
+    /// [`Self::send_notes`] of attachment notes (`attachments`).
+    fn send_attachment_notes(
+        &self,
+        path: &mut PathConnection,
+        read: impl FnOnce(&dyn SessionAuthority) -> Vec<AttachmentNote>,
+    ) -> Result<(), WorkerEnd> {
+        self.send_notes(path, ATTACHMENTS, read, MAX_ATTACHMENT_NOTES, |notes| {
+            AttachmentNotes { notes }
+        })
     }
 
     /// The object path: each request is answered per digest with a reply and the object's chunks.
@@ -2726,11 +2744,21 @@ impl Worker {
         limits: &FrameLimits,
         digest: Sha256Digest,
     ) -> Result<(), WorkerEnd> {
+        // Attachment objects are served only to a peer that negotiated `attachments`, and may be
+        // larger than a source object.
         let bytes = self
             .shared
             .authority
             .object(&digest)
-            .filter(|bytes| bytes.len() as u64 <= MAX_OBJECT_BYTES);
+            .filter(|bytes| bytes.len() as u64 <= MAX_OBJECT_BYTES)
+            .or_else(|| {
+                path.connection
+                    .negotiated()
+                    .has(ATTACHMENTS)
+                    .then(|| self.shared.authority.attachment_object(&digest))
+                    .flatten()
+                    .filter(|bytes| bytes.len() as u64 <= MAX_ATTACHMENT_OBJECT_BYTES)
+            });
         let reply = ObjectReply {
             object: digest,
             size: bytes.as_ref().map(|bytes| bytes.len() as u64),

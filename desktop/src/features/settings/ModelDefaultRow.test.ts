@@ -15,6 +15,7 @@ const models: AgentModel[] = [
     description: "",
     reasoning_efforts: ["low", "high"],
     default_reasoning_effort: "low",
+    image_input: "Supported",
   },
   {
     provider: "codex",
@@ -23,6 +24,7 @@ const models: AgentModel[] = [
     description: "",
     reasoning_efforts: ["medium"],
     default_reasoning_effort: "medium",
+    image_input: "Supported",
   },
 ];
 const savedPair: ModelPair = { model: { provider: "codex", model_id: "a" }, reasoning_effort: "high" };

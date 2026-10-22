@@ -1790,3 +1790,324 @@ fn agent_notes_introduce_agents_and_requests_and_outcomes_travel_by_pin() {
     assert_eq!(reports[0].input["outcome"], "Declined");
     assert!(!replica.follow(), "an outcome is reported once");
 }
+
+fn attachment_note(
+    message: WireUuid,
+    name: &str,
+    bytes: &[u8],
+) -> crate::collaboration::attachment_notes::AttachmentNote {
+    use crate::collaboration::attachment_notes::{AttachmentNote, WireAttachment};
+    AttachmentNote {
+        message,
+        attachments: vec![WireAttachment {
+            id: uuid(),
+            name: name.into(),
+            media_type: "image/png".into(),
+            bytes: bytes.len() as u64,
+            width: Some(2),
+            height: Some(2),
+            digest: sha256(bytes),
+        }],
+    }
+}
+
+fn message_attachments(
+    replica: &Replica,
+    conversation: WireUuid,
+) -> Vec<crate::attachments::Attachment> {
+    replica
+        .app
+        .list_messages(&conversation.to_string(), 0)
+        .unwrap()
+        .into_iter()
+        .flat_map(|message| message.attachments)
+        .collect()
+}
+
+/// The host's note gives a replica message its attachments; the same note again changes nothing,
+/// a different list replaces it, and a note on a message the replica lacks is skipped.
+#[test]
+fn attachment_notes_fill_replica_messages_and_repeat_harmlessly() {
+    let mut replica = Replica::new("commenter");
+    replica.joined();
+    let (conversation, message) = replica.host_discussion();
+    let bytes = crate::collaboration::test_fixture::tiny_png(1);
+    let note = attachment_note(message, "shot.png", &bytes);
+    replica.sink.attachment_notes(&[
+        note.clone(),
+        attachment_note(uuid(), "elsewhere.png", &bytes),
+    ]);
+    let listed = message_attachments(&replica, conversation);
+    assert_eq!(listed.len(), 1);
+    assert_eq!(
+        (listed[0].name.as_str(), listed[0].media_type.as_str()),
+        ("shot.png", "image/png")
+    );
+    assert_eq!(listed[0].id, note.attachments[0].id.to_string());
+    assert_eq!(listed[0].digest, files::digest(&bytes));
+    assert_eq!((listed[0].width, listed[0].height), (Some(2), Some(2)));
+
+    replica.sink.attachment_notes(&[note]);
+    assert_eq!(message_attachments(&replica, conversation), listed);
+
+    replica
+        .sink
+        .attachment_notes(&[attachment_note(message, "other.png", &bytes)]);
+    let after = message_attachments(&replica, conversation);
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0].name, "other.png");
+    // The replaced record is gone with its last link.
+    let records: i64 = replica
+        .app
+        .core
+        .reads()
+        .unwrap()
+        .query_row("SELECT count(*) FROM attachments", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(records, 1);
+}
+
+/// Callers waiting for the same object share one request and are all released by the one
+/// transfer that installs it.
+#[test]
+fn every_waiter_for_one_attachment_object_is_released_by_its_arrival() {
+    use super::fetch::wait_for_object;
+    use std::time::{Duration, Instant};
+    let mut replica = Replica::new("commenter");
+    replica.joined();
+    let (_, message) = replica.host_discussion();
+    let bytes = crate::collaboration::test_fixture::tiny_png(11);
+    let digest = sha256(&bytes);
+    replica
+        .sink
+        .attachment_notes(&[attachment_note(message, "shot.png", &bytes)]);
+    let directory = replica.app.core.directory().to_path_buf();
+    let hex = digest.to_string();
+    let results = std::thread::scope(|scope| {
+        let waiting: Vec<_> = (0..3)
+            .map(|_| {
+                scope.spawn(|| {
+                    wait_for_object(
+                        &replica.sink.status.attachments,
+                        &directory,
+                        &hex,
+                        Duration::from_secs(10),
+                        || {},
+                    )
+                })
+            })
+            .collect();
+        let started = Instant::now();
+        while !replica.sink.missing_objects().contains(&digest) {
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "never requested"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // The waiters may not all be waiting yet; the arrival releases those that are, and the
+        // others find the stored object.
+        replica.sink.store_object(&digest, bytes.clone()).unwrap();
+        let waited = Instant::now();
+        let results: Vec<_> = waiting
+            .into_iter()
+            .map(|waiter| waiter.join().unwrap())
+            .collect();
+        assert!(waited.elapsed() < Duration::from_secs(5));
+        results
+    });
+    assert!(results.iter().all(Result::is_ok), "{results:?}");
+}
+
+/// A fetch waits for the link to install the object, which is stored only when its digest and
+/// size match the record of a replica message; a host that does not serve it, a failed
+/// verification and silence each end the wait with their own typed error.
+#[test]
+fn a_missing_attachment_object_is_fetched_verified_and_its_failures_are_typed() {
+    use super::fetch::wait_for_object;
+    use std::time::{Duration, Instant};
+    let mut replica = Replica::new("commenter");
+    replica.joined();
+    let (_, message) = replica.host_discussion();
+    let (_, second) = replica.host_discussion();
+    let bytes = crate::collaboration::test_fixture::tiny_png(7);
+    let digest = sha256(&bytes);
+    replica
+        .sink
+        .attachment_notes(&[attachment_note(message, "shot.png", &bytes)]);
+    let directory = replica.app.core.directory().to_path_buf();
+    let hex = digest.to_string();
+    // Nothing asked for it yet: only a request lists it as missing.
+    assert!(!replica.sink.missing_objects().contains(&digest));
+
+    // One wait with the link's part played by `link` once the object is requested.
+    let wait = |link: &dyn Fn()| {
+        std::thread::scope(|scope| {
+            let waiting = scope.spawn(|| {
+                wait_for_object(
+                    &replica.sink.status.attachments,
+                    &directory,
+                    &hex,
+                    Duration::from_secs(5),
+                    || {},
+                )
+            });
+            let started = Instant::now();
+            while !replica.sink.missing_objects().contains(&digest) {
+                assert!(
+                    started.elapsed() < Duration::from_secs(5),
+                    "never requested"
+                );
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            link();
+            waiting.join().unwrap()
+        })
+    };
+
+    // Bytes that are not the object are refused and never installed; the host's refusal ends
+    // the wait as not found.
+    let refused = wait(&|| {
+        assert_eq!(
+            replica
+                .sink
+                .store_object(&digest, b"not the object".to_vec()),
+            Err(ReplicaFailure::Invalid)
+        );
+        replica.sink.object_unavailable(&digest);
+    });
+    assert!(
+        matches!(refused, Err(WorkbenchError::NotFound(_))),
+        "{refused:?}"
+    );
+    assert!(
+        !crate::storage::object_path(&directory, &hex)
+            .unwrap()
+            .is_file()
+    );
+
+    // The right bytes under a record of another size, and bytes no message lists, are refused.
+    let other = crate::collaboration::test_fixture::tiny_png(8);
+    let mut lying = attachment_note(second, "lie.png", &other);
+    lying.attachments[0].bytes += 1;
+    replica.sink.attachment_notes(&[lying]);
+    assert_eq!(
+        replica.sink.store_object(&sha256(&other), other.clone()),
+        Err(ReplicaFailure::Invalid)
+    );
+    let stray = b"stray".to_vec();
+    assert_eq!(
+        replica.sink.store_object(&sha256(&stray), stray),
+        Err(ReplicaFailure::Invalid)
+    );
+
+    // Silence ends in Unavailable.
+    let silent = wait_for_object(
+        &replica.sink.status.attachments,
+        &directory,
+        &hex,
+        Duration::from_millis(100),
+        || {},
+    );
+    assert!(
+        matches!(silent, Err(WorkbenchError::Unavailable(_))),
+        "{silent:?}"
+    );
+
+    // The right object installs, and the waiter is released.
+    let fetched = wait(&|| {
+        replica.sink.store_object(&digest, bytes.clone()).unwrap();
+    });
+    assert!(fetched.is_ok(), "{fetched:?}");
+    assert_eq!(
+        std::fs::read(crate::storage::object_path(&directory, &hex).unwrap()).unwrap(),
+        bytes
+    );
+    assert!(!replica.sink.missing_objects().contains(&digest));
+
+    // The workbench serves the installed object without any link.
+    let served = replica.app.attachment_object(&hex).unwrap();
+    assert_eq!(served.media_type, "image/png");
+    assert_eq!(std::fs::read(served.path).unwrap(), bytes);
+}
+
+/// Without a running link the object of a replica message is `Unavailable` (the route answers
+/// 503), and a digest no message lists is `NotFound` (404).
+#[test]
+fn a_replica_attachment_without_a_link_is_unavailable_and_an_unlisted_digest_not_found() {
+    let mut replica = Replica::new("commenter");
+    replica.joined();
+    let (_, message) = replica.host_discussion();
+    let bytes = crate::collaboration::test_fixture::tiny_png(9);
+    replica
+        .sink
+        .attachment_notes(&[attachment_note(message, "shot.png", &bytes)]);
+    let unavailable = replica
+        .app
+        .attachment_object(&files::digest(&bytes))
+        .unwrap_err();
+    assert!(
+        matches!(unavailable, WorkbenchError::Unavailable(_)),
+        "{unavailable:?}"
+    );
+    let unlisted = replica
+        .app
+        .attachment_object(&files::digest(b"unlisted"))
+        .unwrap_err();
+    assert!(
+        matches!(unlisted, WorkbenchError::NotFound(_)),
+        "{unlisted:?}"
+    );
+}
+
+/// A guest does not send attachments yet: a draft of a discussion visible to everyone in a joined
+/// specification refuses a file with `Unavailable` and stores nothing; a draft visible only to
+/// the guest takes it, and the reason is readable ahead of time.
+#[test]
+fn a_guests_shared_discussion_refuses_attachments_and_an_only_me_discussion_takes_them() {
+    use crate::attachments::{AttachmentsUnavailableReason, unavailable};
+    use crate::conversations::{DiscussionOwner, DiscussionVisibility};
+    let mut replica = Replica::new("commenter");
+    let specification_id = replica.joined();
+    let (conversation, _) = replica.host_discussion();
+    let app = &replica.app;
+    let png = crate::collaboration::test_fixture::tiny_png(3);
+
+    let reply = app
+        .start_reply_draft(&conversation.to_string(), &uuid().to_string())
+        .unwrap();
+    let refused = app
+        .add_draft_attachment(&reply.id, reply.revision, "shot.png", &png)
+        .unwrap_err();
+    assert!(
+        matches!(refused, WorkbenchError::Unavailable(_)),
+        "{refused:?}"
+    );
+    assert!(app.read_draft(&reply.id).unwrap().attachments.is_empty());
+    let reads = app.core.reads().unwrap();
+    let reason = |visibility| unavailable(&reads, Some(&specification_id), visibility).unwrap();
+    assert_eq!(
+        reason(DiscussionVisibility::Everyone),
+        Some(AttachmentsUnavailableReason::JoinedSharedDiscussion)
+    );
+    assert_eq!(reason(DiscussionVisibility::OnlyMe), None);
+    assert_eq!(
+        unavailable(&reads, None, DiscussionVisibility::Everyone).unwrap(),
+        None
+    );
+    drop(reads);
+
+    let private = app
+        .start_chat_draft(
+            &DiscussionOwner::specification(&specification_id),
+            &uuid().to_string(),
+        )
+        .unwrap();
+    let private = app
+        .set_draft_visibility(&private.id, DiscussionVisibility::OnlyMe)
+        .unwrap();
+    let private = app
+        .add_draft_attachment(&private.id, private.revision, "shot.png", &png)
+        .unwrap();
+    assert_eq!(private.attachments.len(), 1);
+}

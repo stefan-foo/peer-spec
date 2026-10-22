@@ -2,7 +2,14 @@ import { type CSSProperties, type RefObject, useCallback, useEffect, useMemo, us
 
 import { Button, Icon, InlineNotice, type MenuAction, MenuButton, useFocusAfterBusy } from "../../components";
 import { useOpenDocument } from "../../app/OpenDocuments";
-import type { CodeContextStatus, Conversation, DiscussionAnchor, Message } from "../../generated/bindings";
+import type {
+  Attachment as MessageAttachment,
+  CodeContextStatus,
+  Conversation,
+  DiscussionAnchor,
+  Message,
+} from "../../generated/bindings";
+import { type OpenAttachmentRequest, openAttachment } from "../../ipc/attachments";
 import { retryMessage } from "../../ipc/collaboration";
 import {
   exportDiscussion,
@@ -26,6 +33,8 @@ import { useReadingPreferences } from "../reader/useReadingPreferences";
 import { CreationProposals } from "../review/CreationProposals";
 import { useTranscriptSuggestions } from "../review/ProposalSuggestions";
 import { firstTranscriptSpan } from "../review/transcriptSlots";
+import { AttachmentPreview } from "./AttachmentPreview";
+import { attachmentOpening } from "./attachmentModel";
 import { DeleteDiscussionDialog } from "./DeleteDiscussionDialog";
 import { useDiscussions } from "./DiscussionsContext";
 import { WorkspaceContextIndicator } from "../collaboration/CodeContext";
@@ -156,6 +165,10 @@ export function DiscussionThread({
   const [renaming, setRenaming] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  // The images of the message whose attachment the person opened, and the one shown first.
+  const [preview, setPreview] = useState<{ images: readonly MessageAttachment[]; index: number } | null>(
+    null,
+  );
   const [find, setFind] = useState<ReaderControls["find"]>({ open: false, focusRequest: 0, step: null });
   const [findTarget, setFindTarget] = useState<FindTarget | null>(null);
   // Resolve and Reopen wait for the core; Copy says it worked for a moment.
@@ -195,6 +208,7 @@ export function DiscussionThread({
     setRenaming(null);
     setEditing(false);
     setDeleting(false);
+    setPreview(null);
     setCopied(false);
     setFind((current) => ({ ...current, open: false }));
   }
@@ -408,6 +422,24 @@ export function DiscussionThread({
       return;
     setInstructionsFor({ conversationId: selectedId, runId: message.id });
   };
+  // An image opens the preview over the window; any other file opens in its application.
+  const openMessageAttachment = useCallback(
+    ({ messageId, digest }: OpenAttachmentRequest) => {
+      const opening = attachmentOpening(
+        messages?.find((message) => message.id === messageId)?.attachments ?? [],
+        digest,
+      );
+      if (opening === null) return;
+      if (opening.kind === "preview") {
+        setPreview({ images: opening.images, index: opening.index });
+        return;
+      }
+      openAttachment(digest).catch((error: unknown) => {
+        setActionFailure(`${opening.attachment.name} could not be opened: ${describeFailure(error)}`);
+      });
+    },
+    [messages],
+  );
   const copyMessage = useCallback(
     (messageId: string) => {
       const copied = messages?.find((message) => message.id === messageId);
@@ -772,6 +804,7 @@ export function DiscussionThread({
           onOpenFileCitation={openCitation}
           onCopyMessage={copyMessage}
           onShowInstructions={showInstructions}
+          onOpenAttachment={openMessageAttachment}
           onRunFailureAction={failure.act}
           onEscape={panel?.onBack}
           onFindTarget={setFindTarget}
@@ -783,6 +816,15 @@ export function DiscussionThread({
           onEndInView={setEndVisible}
         />
       </div>
+      {preview !== null && (
+        <AttachmentPreview
+          images={preview.images}
+          initialIndex={preview.index}
+          onClose={() => {
+            setPreview(null);
+          }}
+        />
+      )}
       {instructionsFor?.conversationId === selectedId && (
         <RunInput
           runId={instructionsFor.runId}

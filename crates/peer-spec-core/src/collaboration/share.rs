@@ -14,6 +14,7 @@
 //! application; field names are provisional until the protocol freeze and change only together.
 //! Pins are lowercase-hex key pins as text ([`KeyPin`](super::identity::KeyPin) `Display`/`parse`);
 //! every integer stays below 2^53.
+use super::attachment_notes::AttachmentNote;
 use super::identity::KeyPin;
 use super::protocol::command::{CommandEnvelope, CommandKind, Receipt};
 use super::protocol::control::ErrorCategory;
@@ -74,6 +75,16 @@ pub trait SessionAuthority: Send + Sync {
     /// Every owner's outcome the session's messages carry, sent once when a capable member
     /// resumes, so an outcome decided while it was away still reaches it.
     fn agent_outcomes(&self) -> Vec<AgentNote>;
+    /// The attachments of the messages that `records` post (`attachments`): sent after the batch
+    /// that holds them, only to members that negotiated the capability.
+    fn attachment_notes(&self, records: &[EventRecord]) -> Vec<AttachmentNote>;
+    /// Every disclosed message's attachments, sent once when a capable member resumes, so a note
+    /// lost with a dropped connection still reaches it.
+    fn all_attachment_notes(&self) -> Vec<AttachmentNote>;
+    /// The bytes of an attachment of a message this session disclosed; `None` when unknown or
+    /// not referenced by such a message (no existence disclosure). Served only to members that
+    /// negotiated `attachments`, up to [`MAX_ATTACHMENT_OBJECT_BYTES`](super::protocol::replication::MAX_ATTACHMENT_OBJECT_BYTES).
+    fn attachment_object(&self, digest: &Sha256Digest) -> Option<Vec<u8>>;
 }
 
 /// Where a guest replica reconnects: everything the link needs after an app restart.
@@ -284,6 +295,13 @@ pub trait ReplicaSink: Send + Sync {
     /// holds; a note on a message not applied yet is dropped, because the batch that carries the
     /// message is followed by its notes again.
     fn agent_notes(&self, notes: &[AgentNote]);
+    /// The host's attachments of shared messages (`attachments`): each note makes the attachment
+    /// list of a message the replica holds the note's; a note on a message not applied yet is
+    /// dropped, because the batch that carries the message is followed by its notes again.
+    fn attachment_notes(&self, notes: &[AttachmentNote]);
+    /// The host answered a request for `digest` as unavailable (unknown, not shared with this
+    /// member, or above its size bound), or the fetched bytes were refused.
+    fn object_unavailable(&self, digest: &Sha256Digest);
 }
 
 // ---- Event bodies (host → guests) ----

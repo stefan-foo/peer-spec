@@ -465,3 +465,70 @@ fn a_suggested_reply_is_sent_once_and_refused_once_stale() {
             .unwrap()
     );
 }
+
+/// A message needs words or a file: blank text with at least one attachment is posted (a new
+/// discussion takes the first file's name as its provisional title), blank text with none is
+/// still refused and posts nothing.
+#[test]
+fn a_message_of_only_attachments_is_submitted_and_a_blank_one_is_refused() {
+    use crate::agent::capture::attachments::tests::png;
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let blank = app
+        .start_chat_draft(
+            &crate::conversations::DiscussionOwner::specification(&fixture.specification_id),
+            &uuid::Uuid::new_v4().to_string(),
+        )
+        .unwrap();
+    // A blank save clears a draft, so a blank Send names a draft with no saved revision, which
+    // nothing posts.
+    let error = app
+        .submit_and_act(request(
+            &blank,
+            &uuid::Uuid::new_v4().to_string(),
+            ComposerRecipient::Chat,
+            false,
+        ))
+        .unwrap_err();
+    assert!(
+        matches!(
+            error,
+            WorkbenchError::InvalidInput(_) | WorkbenchError::Unavailable(_)
+        ),
+        "{error}"
+    );
+
+    let draft = app
+        .start_chat_draft(
+            &crate::conversations::DiscussionOwner::specification(&fixture.specification_id),
+            &uuid::Uuid::new_v4().to_string(),
+        )
+        .unwrap();
+    let draft = app
+        .add_draft_attachment(&draft.id, draft.revision, "shot.png", &png(32, 32))
+        .unwrap();
+    assert_eq!(draft.body, "");
+    let receipt = app
+        .submit_and_act(request(
+            &draft,
+            &uuid::Uuid::new_v4().to_string(),
+            ComposerRecipient::Chat,
+            false,
+        ))
+        .unwrap();
+    let posted = app
+        .list_messages(&receipt.conversation_id, 0)
+        .unwrap()
+        .into_iter()
+        .find(|message| message.id == receipt.message_id)
+        .unwrap();
+    assert_eq!(posted.body, "");
+    assert_eq!(posted.attachments.len(), 1);
+    assert_eq!(posted.attachments[0].name, "shot.png");
+    assert_eq!(
+        app.read_conversation(&receipt.conversation_id)
+            .unwrap()
+            .title,
+        "shot.png"
+    );
+}

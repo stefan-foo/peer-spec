@@ -25,8 +25,11 @@ pub(super) fn replica_root(data_directory: &Path, session: WireUuid) -> PathBuf 
         .join(session.to_string())
 }
 
-/// The current manifest: relative path → (digest, size).
-fn manifest(sink: &Sink) -> Result<BTreeMap<String, (String, u64)>, WorkbenchError> {
+/// The manifest of the published files: relative path → (digest, size).
+pub(super) type Manifest = BTreeMap<String, (String, u64)>;
+
+/// The current manifest. Callers that need it for several steps load it once and pass it on.
+pub(super) fn manifest(sink: &Sink) -> Result<Manifest, WorkbenchError> {
     let reads = sink.core.reads()?;
     let mut query = reads.prepare(
         "SELECT relative_path,digest,size FROM replica_files WHERE session=?1 ORDER BY relative_path",
@@ -59,9 +62,16 @@ pub(super) fn missing(sink: &Sink) -> Result<Vec<Sha256Digest>, WorkbenchError> 
     Ok(missing)
 }
 
-/// Installs one fetched object of the manifest after checking its digest and size.
+/// Whether `manifest` lists `digest`.
+pub(super) fn is_listed(manifest: &Manifest, digest: &Sha256Digest) -> bool {
+    let digest = digest.to_string();
+    manifest.values().any(|(listed, _)| *listed == digest)
+}
+
+/// Installs one fetched object of `manifest` after checking its digest and size.
 pub(super) fn store(
     sink: &Sink,
+    manifest: &Manifest,
     digest: &Sha256Digest,
     bytes: &[u8],
 ) -> Result<(), ReplicaFailure> {
@@ -69,7 +79,6 @@ pub(super) fn store(
     if files::digest(bytes) != digest {
         return Err(ReplicaFailure::Invalid);
     }
-    let manifest = manifest(sink).map_err(failure)?;
     let mut referenced = manifest.values().filter(|(listed, _)| *listed == digest);
     match referenced.next() {
         Some((_, size)) if *size == bytes.len() as u64 => {}
@@ -82,9 +91,11 @@ pub(super) fn store(
 }
 
 /// Makes the folder match the manifest when every object is stored; otherwise does nothing.
+/// The manifest is read under the materializing lock: one read before it could be older than
+/// the one another thread just wrote, and would put the folder back.
 pub(super) fn if_complete(sink: &Sink) -> Result<(), ReplicaFailure> {
     let _serialized = recover_lock(&sink.materializing);
-    let manifest = manifest(sink).map_err(failure)?;
+    let manifest = &manifest(sink).map_err(failure)?;
     for (digest, _) in manifest.values() {
         if !stored(sink, digest).map_err(failure)? {
             return Ok(());
@@ -96,7 +107,7 @@ pub(super) fn if_complete(sink: &Sink) -> Result<(), ReplicaFailure> {
             .map_err(failure)?
             .ok_or(ReplicaFailure::Storage)?
     };
-    let changed = write_folder(sink, &binding.specification_id, &manifest).map_err(failure)?;
+    let changed = write_folder(sink, &binding.specification_id, manifest).map_err(failure)?;
     let joined = binding.state == ReplicaState::Joining;
     if !changed.is_empty() || joined {
         let mut state = sink.core.writer().map_err(failure)?;
@@ -141,7 +152,7 @@ pub(super) fn if_complete(sink: &Sink) -> Result<(), ReplicaFailure> {
 fn write_folder(
     sink: &Sink,
     specification_id: &str,
-    manifest: &BTreeMap<String, (String, u64)>,
+    manifest: &Manifest,
 ) -> Result<Vec<(String, Option<String>)>, WorkbenchError> {
     let row = crate::specification(&sink.core.catalog(), specification_id)?;
     let expected = crate::storage::spec_identity(&*sink.core.reads()?, specification_id)?;

@@ -1668,3 +1668,104 @@ fn the_host_checks_introductions_and_takes_outcomes_only_from_the_owner() {
         ana.pin.to_string()
     );
 }
+
+impl Fixture {
+    /// Posts a new specification discussion whose first message carries one attached file, as
+    /// the host; returns the discussion, the message and the attachment. `only_me` starts it
+    /// owner-only.
+    fn post_discussion_with_file(
+        &self,
+        body: &str,
+        name: &str,
+        bytes: &[u8],
+        only_me: bool,
+    ) -> (String, String, crate::attachments::Attachment) {
+        let app = self.app();
+        let draft = app
+            .start_chat_draft(
+                &DiscussionOwner::specification(&self.specification_id),
+                &new_id(),
+            )
+            .unwrap();
+        let draft = if only_me {
+            app.set_draft_visibility(&draft.id, DiscussionVisibility::OnlyMe)
+                .unwrap()
+        } else {
+            draft
+        };
+        let draft = app
+            .add_draft_attachment(&draft.id, draft.revision, name, bytes)
+            .unwrap();
+        let draft = app.save_draft(&draft.id, draft.revision, "", body).unwrap();
+        let attachment = draft.attachments[0].clone();
+        let posted = app
+            .submit_message(&draft.id, draft.revision, &new_id())
+            .unwrap();
+        (posted.conversation_id, posted.message_id, attachment)
+    }
+}
+
+/// Attachments reach guests as notes on disclosed messages only, and their bytes are served for
+/// those messages' digests alone: not for an owner-only discussion, a digest only a draft holds,
+/// an unknown digest, and never as a source object.
+#[test]
+fn attachments_are_noted_and_served_only_for_messages_the_session_disclosed() {
+    use crate::collaboration::test_fixture::tiny_png;
+    let fixture = Fixture::new();
+    fixture.share(false);
+    let share = fixture.active();
+    let png = tiny_png(1);
+    let (_, message, attachment) =
+        fixture.post_discussion_with_file("Look at this", "shot.png", &png, false);
+    let (_, _, hidden) = fixture.post_discussion_with_file("Mine", "secret.txt", b"secret", true);
+    // A file only a draft holds is not part of any message.
+    let app = fixture.app();
+    let reply = app
+        .start_chat_draft(
+            &DiscussionOwner::specification(&fixture.specification_id),
+            &new_id(),
+        )
+        .unwrap();
+    let reply = app
+        .add_draft_attachment(&reply.id, reply.revision, "draft.txt", b"unsent")
+        .unwrap();
+    share.disclose(&app.core, false).unwrap();
+
+    let records = fixture.records();
+    let wire = serde_json::to_string(&records).unwrap();
+    assert!(
+        !wire.contains("shot.png"),
+        "durable records carry no attachment"
+    );
+    let authority = &share.authority;
+    let notes = authority.attachment_notes(&records);
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert_eq!(notes[0].message.to_string(), message.to_lowercase());
+    let listed = &notes[0].attachments[0];
+    assert_eq!(listed.id.to_string(), attachment.id);
+    assert_eq!(
+        (
+            listed.name.as_str(),
+            listed.media_type.as_str(),
+            listed.bytes
+        ),
+        ("shot.png", "image/png", png.len() as u64)
+    );
+    assert_eq!((listed.width, listed.height), (Some(2), Some(2)));
+    assert_eq!(listed.digest.to_string(), attachment.digest);
+    assert_eq!(authority.all_attachment_notes(), notes);
+
+    let digest = |hex: &str| Sha256Digest::parse(hex).unwrap();
+    assert_eq!(
+        authority.attachment_object(&digest(&attachment.digest)),
+        Some(png)
+    );
+    assert_eq!(authority.attachment_object(&digest(&hidden.digest)), None);
+    assert_eq!(
+        authority.attachment_object(&digest(&reply.attachments[0].digest)),
+        None
+    );
+    assert_eq!(authority.attachment_object(&Sha256Digest([5; 32])), None);
+    // The source path never serves an attachment.
+    assert_eq!(authority.object(&digest(&attachment.digest)), None);
+}
