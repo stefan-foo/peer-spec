@@ -1,6 +1,7 @@
 /*
  * The attachment preview (AttachmentPreview.tsx): a native modal dialog as wide as the window and under its title
- * bar, which stays visible, dimmed with the rest of the window by the backdrop (the dark stage is the same in both
+ * bar, which stays visible, dimmed by the backdrop; the dialog adds its own near-opaque dark layer so nothing of the
+ * window shows through behind its header, controls or filmstrip (the dark stage is the same in both
  * appearances: the image is the content, so the chrome around it stays quiet). Three rows: a bar with the name and
  * the actions, the stage with the image fitted to it, the filmstrip of the message's images.
  */
@@ -23,7 +24,7 @@
   padding: 0;
   color: var(--color-text);
   color-scheme: dark;
-  background: transparent;
+  background: rgba(0, 0, 0, 0.86);
   border: 0;
 }
 
@@ -37,7 +38,7 @@
 }
 
 .attachment-preview::backdrop {
-  background: rgba(10, 11, 13, 0.86);
+  background: rgba(0, 0, 0, 0.86);
 }
 
 @media (prefers-reduced-motion: no-preference) {
