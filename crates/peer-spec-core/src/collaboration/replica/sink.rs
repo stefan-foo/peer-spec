@@ -6,7 +6,8 @@
 use super::binding::{self, Binding, ReplicaState, key};
 use super::join::JoinSlot;
 use super::runtime::LiveStatus;
-use super::{materialize, outbox};
+use super::{fetch, materialize, outbox};
+use crate::collaboration::attachment_notes::{self, AttachmentNote};
 use crate::collaboration::identity::KeyPin;
 use crate::collaboration::protocol::command::{CommandEnvelope, Receipt};
 use crate::collaboration::protocol::control::ErrorCategory;
@@ -718,12 +719,38 @@ impl ReplicaSink for Sink {
     }
 
     fn missing_objects(&self) -> Vec<Sha256Digest> {
-        materialize::missing(self).unwrap_or_default()
+        let mut missing = materialize::missing(self).unwrap_or_default();
+        missing.extend(fetch::missing(self));
+        missing.sort_unstable();
+        missing.dedup();
+        missing
     }
 
     fn store_object(&self, digest: &Sha256Digest, bytes: Vec<u8>) -> Result<(), ReplicaFailure> {
-        materialize::store(self, digest, &bytes)?;
-        materialize::if_complete(self)
+        // A file of the manifest completes the folder; any other object is an attachment a
+        // caller asked for, which only its own record can authorize.
+        if materialize::is_listed(self, digest).map_err(failure)? {
+            materialize::store(self, digest, &bytes)?;
+            materialize::if_complete(self)
+        } else {
+            fetch::store(self, digest, &bytes)
+        }
+    }
+
+    fn object_unavailable(&self, digest: &Sha256Digest) {
+        self.status.attachments.refuse(&digest.to_string());
+    }
+
+    fn attachment_notes(&self, notes: &[AttachmentNote]) {
+        if let Err(error) = self.apply_attachment_notes(notes) {
+            crate::diagnostics_log::warning(
+                "replica",
+                format_args!(
+                    "The host's attachment notes could not be recorded: {}",
+                    error.code()
+                ),
+            );
+        }
     }
 
     fn outgoing(&self) -> Vec<CommandEnvelope> {
@@ -869,6 +896,34 @@ impl Sink {
         }
         for changed in changed {
             changed.publish(&state)?;
+        }
+        Ok(())
+    }
+}
+
+impl Sink {
+    /// Records the host's attachment notes in one writer transaction: each note makes the
+    /// attachments of a message the replica holds the host's list. A note on a message this
+    /// replica does not hold is skipped (the batch that carries it is followed by its notes).
+    fn apply_attachment_notes(&self, notes: &[AttachmentNote]) -> Result<(), WorkbenchError> {
+        let state = self.core.writer()?;
+        let mut changed: Vec<String> = Vec::new();
+        {
+            let transaction = rusqlite::Transaction::new_unchecked(
+                &state.store.connection,
+                rusqlite::TransactionBehavior::Immediate,
+            )?;
+            for note in notes {
+                if let Some(conversation_id) = attachment_notes::apply_note(&transaction, note)?
+                    && !changed.contains(&conversation_id)
+                {
+                    changed.push(conversation_id);
+                }
+            }
+            transaction.commit()?;
+        }
+        for conversation_id in changed {
+            Replication::Applied { conversation_id }.publish(&state)?;
         }
         Ok(())
     }

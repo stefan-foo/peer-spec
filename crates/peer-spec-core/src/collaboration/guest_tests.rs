@@ -3,6 +3,9 @@
 //! resume without duplicates, history mismatch, object transfer, presence, five people with a
 //! stalled guest, and removed access.
 use super::*;
+use crate::collaboration::attachment_notes::{
+    AttachmentNote, AttachmentNotes, MAX_ATTACHMENT_NOTES, WireAttachment,
+};
 use crate::collaboration::host::{HostConfig, HostSession, HostTimings};
 use crate::collaboration::protocol::ControlMessage;
 use crate::collaboration::protocol::command::{CommandEnvelope, CommandKind, ReceiptState};
@@ -684,4 +687,162 @@ fn a_host_without_agent_requests_gets_no_addressed_field_and_no_outcome_report()
         let payload = serde_json::to_vec(&invalid).unwrap();
         assert!(AgentNotes::decode_payload(&payload).is_err());
     }
+}
+
+fn wire_attachment(bytes: &[u8]) -> WireAttachment {
+    WireAttachment {
+        id: WireUuid(uuid::Uuid::new_v4()),
+        name: "diagram.png".into(),
+        media_type: "image/png".into(),
+        bytes: bytes.len() as u64,
+        width: Some(2),
+        height: Some(2),
+        digest: crate::collaboration::test_fixture::sha256(bytes),
+    }
+}
+
+/// A capable member gets the attachments of the host's messages after the batch that holds
+/// them, and a fresh link gets every note again on resume.
+#[test]
+fn attachment_notes_follow_their_batch_and_come_again_on_resume() {
+    let host = host();
+    let note = AttachmentNote {
+        message: WireUuid(uuid::Uuid::new_v4()),
+        attachments: vec![wire_attachment(b"first"), wire_attachment(b"second")],
+    };
+    host.authority.set_attachment_notes(vec![note.clone()]);
+    let guest = Guest::new();
+    let target = guest.target(&host, "Bob", MemberRole::Commenter);
+    let sink = Arc::new(FakeSink::default());
+    let link = guest.link(&target, &sink);
+    wait_until(|| sink.states().contains(&LinkState::Connected).then_some(()));
+    // The resume of a fresh link already brings the note; the batch brings it again.
+    wait_until(|| (!sink.attachment_notes().is_empty()).then_some(()));
+    let before = sink.attachment_notes().len();
+    host.authority.commit(0);
+    wait_until(|| (sink.attachment_notes().len() > before).then_some(()));
+    assert!(
+        sink.attachment_notes()
+            .iter()
+            .all(|received| *received == note)
+    );
+    link.stop();
+}
+
+/// The wire form is strict and bounded: a note is never empty or oversized, names arrive
+/// sanitized, an image has both sides or none.
+#[test]
+fn attachment_notes_are_bounded_and_strict() {
+    let negotiated =
+        crate::collaboration::protocol::hello::negotiate(&Hello::local(), &Hello::local()).unwrap();
+    let limits = FrameLimits::negotiated(ConnectionPath::Control, &negotiated);
+    let message = WireUuid(uuid::Uuid::new_v4());
+    let valid = AttachmentNotes {
+        notes: vec![AttachmentNote {
+            message,
+            attachments: vec![wire_attachment(b"image bytes")],
+        }],
+    };
+    let mut out = Vec::new();
+    valid.encode(&limits, &mut out).unwrap();
+    assert_eq!(AttachmentNotes::decode_payload(&out[5..]), Ok(valid));
+
+    // The largest note of the largest message fits the minimum control bound.
+    let largest = AttachmentNotes {
+        notes: vec![
+            AttachmentNote {
+                message,
+                attachments: (0..10)
+                    .map(|index| WireAttachment {
+                        name: format!("{}{index}", "n".repeat(250)),
+                        bytes: 3 * 1024 * 1024,
+                        ..wire_attachment(b"x")
+                    })
+                    .collect(),
+            };
+            MAX_ATTACHMENT_NOTES
+        ],
+    };
+    let mut full = Vec::new();
+    largest
+        .encode(
+            &FrameLimits::negotiated(
+                ConnectionPath::Control,
+                &crate::collaboration::protocol::hello::Negotiated {
+                    minor: 0,
+                    capabilities: Vec::new(),
+                    limits: crate::collaboration::protocol::hello::ReceiveLimits::MINIMUM,
+                },
+            ),
+            &mut full,
+        )
+        .unwrap();
+
+    let note = |attachments: Vec<WireAttachment>| AttachmentNotes {
+        notes: vec![AttachmentNote {
+            message,
+            attachments,
+        }],
+    };
+    let invalid = [
+        note(Vec::new()),
+        note(vec![wire_attachment(b"x"); 11]),
+        note(vec![WireAttachment {
+            name: "../escape.png".into(),
+            ..wire_attachment(b"x")
+        }]),
+        note(vec![WireAttachment {
+            height: None,
+            ..wire_attachment(b"x")
+        }]),
+        note(vec![WireAttachment {
+            bytes: 21 * 1024 * 1024,
+            ..wire_attachment(b"x")
+        }]),
+        note(vec![WireAttachment {
+            bytes: 0,
+            ..wire_attachment(b"x")
+        }]),
+        AttachmentNotes {
+            notes: vec![
+                AttachmentNote {
+                    message,
+                    attachments: vec![wire_attachment(b"x")],
+                };
+                MAX_ATTACHMENT_NOTES + 1
+            ],
+        },
+    ];
+    for invalid in invalid {
+        let payload = serde_json::to_vec(&invalid).unwrap();
+        assert!(
+            AttachmentNotes::decode_payload(&payload).is_err(),
+            "{invalid:?}"
+        );
+    }
+}
+
+/// An attachment object above the source object bound travels the object path to a capable
+/// guest; an object the authority does not serve as an attachment is reported unavailable.
+#[test]
+fn an_attachment_above_the_source_object_bound_is_fetched_and_a_refused_one_is_reported() {
+    let host = host();
+    let bytes: Vec<u8> = (0..18 * 1024 * 1024).map(|i| (i % 251) as u8).collect();
+    let digest = host.authority.add_attachment_object(bytes.clone());
+    // A source object of the same size stays refused: it is above MAX_OBJECT_BYTES.
+    let source = host.authority.add_object(vec![9; 17 * 1024 * 1024]);
+    let unknown = Sha256Digest([3; 32]);
+    let guest = Guest::new();
+    let target = guest.target(&host, "Bob", MemberRole::Viewer);
+    let sink = Arc::new(FakeSink::default());
+    sink.want(unknown);
+    sink.want(source);
+    sink.want(digest);
+    let link = guest.link(&target, &sink);
+    assert_eq!(wait_until(|| sink.object(&digest)), bytes);
+    wait_until(|| (sink.unavailable().len() >= 2).then_some(()));
+    assert!(sink.unavailable().contains(&unknown));
+    assert!(sink.unavailable().contains(&source));
+    assert_eq!(sink.object(&source), None);
+    link.stop();
 }

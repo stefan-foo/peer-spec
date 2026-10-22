@@ -23,6 +23,12 @@ pub const MAX_OBJECT_REQUEST_DIGESTS: usize = 64;
 // Provisional until P0 freezes the field tables (SPEC-009 D5).
 pub const MAX_OBJECT_BYTES: u64 = 16 * 1024 * 1024;
 
+/// Largest attachment object served over the object path, to a peer that negotiated
+/// `attachments` only: the size of the largest file a message can carry
+/// ([`crate::attachments::MAX_FILE_BYTES`]). Source objects stay within [`MAX_OBJECT_BYTES`]; the
+/// host serves no object above that to a peer without the capability.
+pub const MAX_ATTACHMENT_OBJECT_BYTES: u64 = 20 * 1024 * 1024;
+
 /// The guest's position in the host's event log, sent once as the first control message after
 /// attach. Both fields are absent before the guest applied any record. The host answers a record
 /// at `last_seq` whose digest differs from `last_hash` (or no such record) with
@@ -99,7 +105,10 @@ impl ControlMessage for ObjectRequest {
 
 /// The host's answer for one requested digest. `size` present: exactly that many bytes follow
 /// as chunks of this object. `size` absent: the object is unknown, not part of this session or
-/// larger than [`MAX_OBJECT_BYTES`] (`ObjectUnavailable`; no existence disclosure).
+/// larger than its bound (`ObjectUnavailable`; no existence disclosure): [`MAX_OBJECT_BYTES`] for a
+/// source object, [`MAX_ATTACHMENT_OBJECT_BYTES`] for an attachment, which only a peer that
+/// negotiated `attachments` is sent. A decoder cannot tell the kinds apart, so it accepts the
+/// larger bound; the receiver checks the size against what it requested.
 // Provisional until P0 freezes the field tables (SPEC-009 D5): field names and order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -117,7 +126,10 @@ impl ControlMessage for ObjectReply {
     const KIND: FrameKind = FrameKind::ObjectReply;
 
     fn check(&self) -> Result<(), DecodeError> {
-        if self.size.is_some_and(|size| size > MAX_OBJECT_BYTES) {
+        if self
+            .size
+            .is_some_and(|size| size > MAX_ATTACHMENT_OBJECT_BYTES)
+        {
             Err(DecodeError::NumberOutOfRange)
         } else {
             Ok(())
