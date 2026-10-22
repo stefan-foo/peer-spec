@@ -12,7 +12,7 @@ export const name = "opencode-steer";
 export const description =
   "Steer now is enabled on a follow-up queued during a held OpenCode turn; choosing it delivers the message into the turn, which then finishes";
 
-const STEER = `${PANEL_THREAD} button[aria-label^='Steer now with follow-up']`;
+const STEER = `${PANEL_THREAD} button[aria-label^='Steer with follow-up']`;
 const FOLLOW_UP = "Also look at the design document";
 
 export async function run(app) {

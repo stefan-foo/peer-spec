@@ -28,7 +28,7 @@ import { sessionDestination } from "../editing/oneSessionModel";
 import { useAgentModels } from "./AgentModels";
 import { selectedModel } from "./selectedModel";
 import { runAppCommand } from "../../app/appCommands";
-import { currentPlatform, shortcutLabel } from "../../theme/platform";
+import { currentPlatform, keyLabel, shortcutLabel } from "../../theme/platform";
 import {
   canSteerNow,
   attachmentsBlockedReason,
@@ -40,8 +40,7 @@ import {
   needsAgentSettings,
   placeholderFor,
   sendAdvice,
-  steerAttachmentsNote,
-  steersTurn,
+  sendTooltip,
 } from "./composerAdvice";
 import { personColor, personColorOf } from "../collaboration/personColor";
 import { useOwnKeyPin } from "../collaboration/useSharing";
@@ -68,9 +67,12 @@ import { VisibilityChoice } from "./VisibilityChoice";
 import { useAttachmentDrop } from "./useAttachmentDrop";
 import { useTypingReport } from "./useTypingReport";
 
-/** The steering shortcut as this platform spells it. */
-const steerShortcut = shortcutLabel({ key: "enter" }, currentPlatform);
 import "./composer.css";
+
+/** The keys the composer names in its placeholder and tooltips, as this platform spells them. */
+const enterKey = keyLabel("enter", currentPlatform);
+const steerShortcut = shortcutLabel({ key: "enter" }, currentPlatform);
+const lineBreakShortcut = currentPlatform === "macos" ? `⇧${enterKey}` : `Shift+${enterKey}`;
 
 /**
  * Where a composer is shown; the compact one (the floating comment composer) has tighter spacing,
@@ -201,8 +203,6 @@ export function Composer({
   );
   const advice = sendAdvice({ snapshot, discoveringModels: models.discovering, modelName });
   const hasText = snapshot.projection.text.trim() !== "";
-  // Text or attachments: a message of only attachments can be sent.
-  const hasMessage = hasContent(snapshot);
   const admitting = snapshot.pendingAction?.admitting === true;
   const busy = snapshot.posting || admitting;
   // The discussion’s own turn is in progress, so the composer offers its Stop (the worker has its own).
@@ -267,9 +267,10 @@ export function Composer({
     null;
 
   const followUps = useFollowUps(conversationId);
-  const steerable = canSteerNow(advice, snapshot, followUps.steerUnavailable);
-  // Send keeps the text for the next turn, with Steer now beside it.
-  const queues = steersTurn(snapshot) && hasMessage;
+  // A stop under way (requested here, or already asked of the turn) ends the turn: nothing can steer it.
+  const stopping = snapshot.stopping || snapshot.state?.stop_requested === true;
+  const steerUnavailable = stopping ? "The agent is stopping" : followUps.steerUnavailable;
+  const steerable = canSteerNow(advice, snapshot, steerUnavailable);
 
   const send = () => {
     if (!advice.canSend) return;
@@ -279,8 +280,10 @@ export function Composer({
     }
     void session.submit("default");
   };
+  // The primary modifier with Enter steers the turn when it can be steered, and sends as Enter does otherwise.
   const steer = () => {
     if (steerable) void session.submit("steer");
+    else send();
   };
   const modeLocked = busy || snapshot.submissionPending;
   // The paperclip, the drop target and the pasted files; why they are unavailable is the core's answer.
@@ -441,12 +444,24 @@ export function Composer({
         </InlineNotice>
       )}
       {followUps.failure !== null && (
-        <InlineNotice onDismiss={followUps.dismissFailure}>{followUps.failure}</InlineNotice>
+        <InlineNotice severity={followUps.failureSeverity} onDismiss={followUps.dismissFailure}>
+          {followUps.failure}
+        </InlineNotice>
+      )}
+      {snapshot.steerRefusal !== null && (
+        <InlineNotice
+          severity="information"
+          onDismiss={() => {
+            session.dismissFailure();
+          }}
+        >
+          {snapshot.steerRefusal}
+        </InlineNotice>
       )}
       <FollowUpList
         followUps={followUps.followUps}
         running={hasDiscussionTurn(snapshot)}
-        steerUnavailable={followUps.steerUnavailable}
+        steerUnavailable={steerUnavailable}
         busy={followUps.busy || busy}
         onEdit={editFollowUp}
         onSendNow={followUps.sendNow}
@@ -491,7 +506,8 @@ export function Composer({
           placeholder={
             placeholder ??
             placeholderFor(snapshot, toName, advice.resume, {
-              steer: followUps.steerUnavailable === null && !snapshot.stopping ? steerShortcut : null,
+              enter: enterKey,
+              steer: steerUnavailable === null ? steerShortcut : null,
             })
           }
           catalog={(operationId) => discoverSkills(operationId, owner)}
@@ -507,7 +523,7 @@ export function Composer({
           }}
           onEscape={() => {
             // Esc in the empty composer stops the discussion's own turn.
-            if (!running || hasText || snapshot.stopping) return false;
+            if (!running || hasText || stopping) return false;
             void session.stopRun();
             return true;
           }}
@@ -576,7 +592,6 @@ export function Composer({
                 }}
               />
             )}
-            {/* While the turn is running a message waits for it (Queue) or steers it now (Steer). */}
             {destination !== null && (
               <span className="composer-session-destination" role="status" title={destination}>
                 {destination}
@@ -595,33 +610,19 @@ export function Composer({
               hasText={hasText}
               busy={busy}
             />
-            {queues && (
-              <Button
+            {/* While the turn is running Stop sits beside Send, which queues a follow-up or steers the turn. */}
+            {running && (
+              <IconButton
                 size="small"
                 variant="borderless"
-                title={
-                  followUps.steerUnavailable ??
-                  steerAttachmentsNote(snapshot) ??
-                  `Send into the running turn now (${steerShortcut})`
-                }
-                disabled={!steerable}
-                onClick={steer}
-              >
-                Steer now
-              </Button>
-            )}
-            {/* While the turn is running Stop sits beside Send, which queues or steers a follow-up. */}
-            {running && (
-              <Button
-                size="small"
-                title="Stop the active agent turn (Esc)"
-                disabled={snapshot.stopping}
+                label={stopping ? "Stopping…" : "Stop"}
+                {...(stopping ? {} : { shortcut: "Esc" })}
+                icon={<span className="agent-stop-glyph" aria-hidden="true" />}
+                disabled={stopping}
                 onClick={() => {
                   void session.stopRun();
                 }}
-              >
-                Stop
-              </Button>
+              />
             )}
             <input
               ref={picker}
@@ -650,7 +651,7 @@ export function Composer({
                 variant="prominent"
                 size="small"
                 label="Continue conversation"
-                title={`${advice.help} (Enter)`}
+                title={`${advice.help} (${enterKey})`}
                 icon={<span className="agent-play-glyph" />}
                 disabled={!advice.canSend}
                 onClick={send}
@@ -661,9 +662,11 @@ export function Composer({
                 variant="prominent"
                 size="small"
                 label="Send"
-                title={
-                  advice.plainHelp === true ? advice.help : `${advice.help} (Enter); Shift+Enter adds a line`
-                }
+                title={sendTooltip(advice, snapshot, steerable, {
+                  enter: enterKey,
+                  steer: steerShortcut,
+                  lineBreak: lineBreakShortcut,
+                })}
                 icon={<Icon name="send" size={12} />}
                 disabled={!advice.canSend}
                 onClick={send}

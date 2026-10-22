@@ -58,25 +58,38 @@ pub(super) fn execute(
     persistence::publish_run(&state, &run.run_id)
 }
 
-/// Ends `run` with `error`: `Stopped` when its cancellation was observed, else `Failed`. A context
-/// the provider cannot continue is marked on the run ([`AgentRun::context_refused`]), which the
-/// interface offers a new agent session for instead of a retry.
+/// Ends `run` with `error`: `Stopped` when a stop was requested for it, through its token or its
+/// committed durable request (so a provider error racing the stop is still a stop), else `Failed`
+/// with the error. A stop is a regular outcome and records no error; an error other than the
+/// cancellation itself goes to the diagnostics log by its code only. A context the provider cannot
+/// continue is marked on the run ([`AgentRun::context_refused`]), which the interface offers a new
+/// agent session for instead of a retry.
 fn record_failure(
     run: &mut AgentRun,
     error: &WorkbenchError,
     stop: &StopCheckpoint,
     cancellation: &Cancellation,
 ) {
-    let cancellation_error = stop.check_now().err();
-    run.status = if cancellation.check().is_err() {
-        AgentRunStatus::Stopped
+    // `check_now` reads the durable request even when the token was not cancelled yet.
+    let stopped = cancellation.check().is_err()
+        || matches!(stop.check_now(), Err(WorkbenchError::Cancelled(_)));
+    if stopped {
+        run.status = AgentRunStatus::Stopped;
+        run.error = None;
+        if !matches!(error, WorkbenchError::Cancelled(_)) {
+            // The code only: an error's text can name paths and provider output.
+            crate::diagnostics_log::warning(
+                "agent.stop",
+                format_args!(
+                    "a stopped turn ended with an error ({}); it is recorded as stopped.",
+                    error.code()
+                ),
+            );
+        }
     } else {
-        AgentRunStatus::Failed
-    };
-    run.error = Some(match cancellation_error {
-        Some(checkpoint) => format!("{error}. Cancellation checkpoint: {checkpoint}"),
-        None => error.to_string(),
-    });
+        run.status = AgentRunStatus::Failed;
+        run.error = Some(error.to_string());
+    }
     run.context_refused =
         run.status == AgentRunStatus::Failed && matches!(error, WorkbenchError::ContextRefused(_));
 }
@@ -163,6 +176,45 @@ mod tests {
         let stopped = outcome(crate::agent::continuity::refused(), &cancelled);
         assert_eq!(stopped.status, AgentRunStatus::Stopped);
         assert!(!stopped.context_refused);
+    }
+
+    /// A stop is a regular outcome: the stopped run records no error. A provider error that ends
+    /// the turn after the stop request was committed but before the worker's token was cancelled
+    /// is still a stop, not a failure.
+    #[test]
+    fn a_stop_records_no_error_even_when_a_provider_error_races_it() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let database = fixture.database();
+        database.execute("INSERT INTO agent_reservations(run_id,conversation_id,specification_id,owner_id) VALUES(?1,?2,?3,'owner')", params![fixture.run_id,fixture.conversation_id,fixture.specification_id]).unwrap();
+        let outcome = |error: WorkbenchError, cancellation: &Cancellation| {
+            let stop = StopCheckpoint::for_run(app.core.clone(), &fixture.run_id, cancellation);
+            let mut run = app.agent_run(&fixture.run_id).unwrap();
+            record_failure(&mut run, &error, &stop, cancellation);
+            run
+        };
+        let provider_error = || WorkbenchError::Unavailable("The provider exited.".into());
+
+        let failed = outcome(provider_error(), &Cancellation::new());
+        assert_eq!(failed.status, AgentRunStatus::Failed);
+        assert_eq!(failed.error, Some(provider_error().to_string()));
+
+        let cancelled = Cancellation::new();
+        cancelled.cancel();
+        let stopped = outcome(Cancellation::cancelled(), &cancelled);
+        assert_eq!(stopped.status, AgentRunStatus::Stopped);
+        assert_eq!(stopped.error, None);
+
+        database
+            .execute(
+                "UPDATE agent_reservations SET cancel_requested=1 WHERE run_id=?1",
+                [&fixture.run_id],
+            )
+            .unwrap();
+        let raced = outcome(provider_error(), &Cancellation::new());
+        assert_eq!(raced.status, AgentRunStatus::Stopped);
+        assert_eq!(raced.error, None);
+        assert!(!raced.context_refused);
     }
 
     /// SCN-252 at run time: a Single worker job that requests compaction from a provider that

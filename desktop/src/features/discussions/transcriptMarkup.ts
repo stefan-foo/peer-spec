@@ -134,25 +134,31 @@ function runningSummary(startedAt: number | null): string {
  *
  * A turn that ended with an error (`model.failure`) is the line's failed state in the same place: the
  * toggle reads "Failed" instead of "Cooking…" (the renderer opens it by itself and colours it), and the
- * last row is the error with `actions`.
+ * last row is the error with `actions`. A stopped turn (`model.stopped`) is a neutral muted line in the
+ * same place, "Stopped after 41s", which is the steps' toggle when it reported any; it is not a failure.
  */
 function workMarkup(runId: string, model: WorkLineModel, actions: readonly RunFailureAction[] = []): string {
   if (!model.visible) return "";
   const failed = model.failure !== null;
+  const stopped = model.stopped !== null;
   const status = model.active
     ? '<span class="visually-hidden" role="status">The agent is cooking</span>'
     : failed
       ? '<span class="visually-hidden" role="status">The agent’s turn failed</span>'
-      : "";
+      : stopped
+        ? '<span class="visually-hidden" role="status">The agent’s turn was stopped</span>'
+        : "";
   const summary = model.active
     ? runningSummary(model.startedAt)
     : failed
       ? `<p class="discussion-work-summary"><span class="discussion-work-toggle"><span class="discussion-work-label">${escapeText(model.summary)}</span></span></p>`
-      : "";
+      : stopped
+        ? `<p class="discussion-work-summary"><span class="discussion-work-toggle"><span class="discussion-work-label">${escapeText(model.stopped ?? "")}</span></span></p>`
+        : "";
   // The streamed answer is the core's rendering of its Markdown, which the renderer sanitizes like a message.
   const interim =
     model.interimHtml === null ? "" : `<div class="discussion-work-interim">${model.interimHtml}</div>`;
-  const state = model.active ? " is-running" : failed ? " is-failed" : "";
+  const state = model.active ? " is-running" : failed ? " is-failed" : stopped ? " is-stopped" : "";
   const failure = model.failure === null ? "" : failureMarkup(model.failure, actions);
   return `<div class="discussion-work${state}" id="work-${escapeText(runId)}">${summary}${status}<ol class="discussion-work-steps">${model.steps
     .map(workStepMarkup)
@@ -191,7 +197,7 @@ export function transcriptWorkUpdates(
  * the toggle of the steps.
  */
 function workMeta(meta: string, model: WorkLineModel): string {
-  if (model.active || !model.visible)
+  if (model.active || !model.visible || model.stopped !== null)
     return `<span class="discussion-message-meta">${escapeText(meta)}</span>`;
   const text = model.elapsed === null ? meta : `${meta} · ${model.elapsed}`;
   return `<span class="discussion-message-meta discussion-work-toggle">${escapeText(text)}</span>`;
@@ -431,7 +437,7 @@ function workingMarkup(
   work: WorkLineModel,
   actions: readonly RunFailureAction[] | undefined,
 ): string {
-  const meta = work.active || work.failure !== null ? "" : workMeta("Work", work);
+  const meta = work.active || work.failure !== null || work.stopped !== null ? "" : workMeta("Work", work);
   return (
     `<article class="discussion-message is-agent is-own"><div class="discussion-bubble">` +
     `<header><strong>${escapeText(agentLabel)}</strong>${meta}</header>` +

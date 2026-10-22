@@ -43,7 +43,8 @@ export interface Shortcut {
   control?: boolean;
 }
 
-function keyLabel(key: string, platform: Platform | undefined): string {
+/** The name of a key on its own, as this platform's keyboard prints it: Return on a Mac, Enter elsewhere. */
+export function keyLabel(key: string, platform: Platform | undefined): string {
   switch (key) {
     // The Delete key of a Mac keyboard is the backspace key.
     case "delete":
