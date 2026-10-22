@@ -63,7 +63,9 @@ pub(super) fn deliver(
                        attachment: &Attachment,
                        path: String|
      -> Result<(), WorkbenchError> {
-        copy(storage, capture, attachment, &path)?;
+        if !copy(storage, capture, attachment, &path)? {
+            return Ok(());
+        }
         delivered.push(TurnFile {
             message_id: message.id.clone(),
             attachment_id: attachment.id.clone(),
@@ -108,21 +110,21 @@ fn file_name(index: usize, name: &str) -> String {
 }
 
 /// Copies the object of `attachment` to `path` under `capture`'s attachments folder, after
-/// checking its bytes against the digest.
+/// checking its bytes against the digest. Returns `false`, copying nothing, when the object is not
+/// stored here: a guest fetches a host message's files only when someone opens them, so such a
+/// file is listed without a path rather than stopping the turn.
 fn copy(
     storage: &Path,
     capture: &Path,
     attachment: &Attachment,
     path: &str,
-) -> Result<(), WorkbenchError> {
+) -> Result<bool, WorkbenchError> {
     let object = crate::storage::object_path(storage, &attachment.digest)?;
-    let bytes = fs::read(&object).map_err(|error| match error.kind() {
-        std::io::ErrorKind::NotFound => WorkbenchError::RecoveryRequired(format!(
-            "The stored file of attachment {} is missing.",
-            attachment.name
-        )),
-        _ => error.into(),
-    })?;
+    let bytes = match fs::read(&object) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error.into()),
+    };
     if files::digest(&bytes) != attachment.digest {
         return Err(WorkbenchError::RecoveryRequired(format!(
             "The stored file of attachment {} does not match its record.",
@@ -133,7 +135,8 @@ fn copy(
     if let Some(parent) = target.parent() {
         fs::create_dir_all(parent)?;
     }
-    write_captured(&target, &bytes)
+    write_captured(&target, &bytes)?;
+    Ok(true)
 }
 
 /// One attachment as the agent reads it: name, type, size and, when the turn copied it, the path
@@ -187,29 +190,22 @@ impl Capture {
             return Ok(Vec::new());
         };
         let root = self.directory.join(FOLDER);
-        trigger
+        // An image the turn did not copy (not stored on this device, see [`deliver`]) is only listed.
+        Ok(trigger
             .attachments
             .iter()
             .filter(|attachment| attachment.is_image())
-            .map(|attachment| {
-                let copy = manifest
-                    .turn_files
-                    .iter()
-                    .find(|file| {
-                        file.message_id == trigger.id && file.attachment_id == attachment.id
-                    })
-                    .ok_or_else(|| {
-                        WorkbenchError::RecoveryRequired(
-                            "The turn context lost the copy of an attached image.".into(),
-                        )
-                    })?;
-                Ok(ImageInput {
+            .filter_map(|attachment| {
+                let copy = manifest.turn_files.iter().find(|file| {
+                    file.message_id == trigger.id && file.attachment_id == attachment.id
+                })?;
+                Some(ImageInput {
                     path: root.join(&copy.path),
                     media_type: attachment.media_type.clone(),
                     name: attachment.name.clone(),
                 })
             })
-            .collect()
+            .collect())
     }
 
     /// The folder of the delivered files in the capture.

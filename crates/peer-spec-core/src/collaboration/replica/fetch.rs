@@ -54,7 +54,10 @@ impl AttachmentWants {
         wake: impl Fn(),
     ) -> Result<(), WorkbenchError> {
         let deadline = Instant::now() + timeout;
-        recover_lock(&self.wanted).insert(digest.to_owned(), Want::Requested);
+        // A refusal another waiter has not seen yet stands; it is forgotten by whoever sees it.
+        recover_lock(&self.wanted)
+            .entry(digest.to_owned())
+            .or_insert(Want::Requested);
         // Outside the lock: the link takes it to list what to fetch.
         wake();
         let mut wanted = recover_lock(&self.wanted);
@@ -64,6 +67,7 @@ impl AttachmentWants {
                 return Ok(());
             }
             if wanted.get(digest) == Some(&Want::Refused) {
+                wanted.remove(digest);
                 return Err(WorkbenchError::NotFound(
                     "The host no longer has this attachment.".into(),
                 ));
