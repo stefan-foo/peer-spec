@@ -10,7 +10,7 @@ import type { Attachment } from "../../generated/bindings";
 /** The most attachments one message holds (`MAX_ATTACHMENTS`). */
 export const maxAttachments = 10;
 /** The largest image in bytes (`MAX_IMAGE_BYTES`). */
-export const maxImageBytes = 5 * 1024 * 1024;
+export const maxImageBytes = 3.75 * 1024 * 1024;
 /** The largest file that is not an image, in bytes (`MAX_FILE_BYTES`). */
 export const maxFileBytes = 20 * 1024 * 1024;
 /** The most bytes one message's attachments hold together (`MAX_TOTAL_BYTES`). */

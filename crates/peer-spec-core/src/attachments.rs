@@ -100,8 +100,9 @@ pub(crate) fn upgrade_to_37(connection: &Connection) -> Result<(), WorkbenchErro
     Ok(())
 }
 
-/// The largest image: what the providers accept inline.
-pub const MAX_IMAGE_BYTES: u64 = 5 * 1024 * 1024;
+/// The largest image: what every provider accepts inline. Claude limits an image to 5 MiB of
+/// base64, which 3.75 MiB of bytes fills.
+pub const MAX_IMAGE_BYTES: u64 = 3 * 1024 * 1024 + 768 * 1024;
 /// The longest side of an image, in pixels.
 pub const MAX_IMAGE_SIDE: u32 = 8000;
 /// The largest attachment that is not an image.
@@ -194,7 +195,7 @@ pub(crate) fn inspect(name: &str, bytes: &[u8]) -> Result<Candidate, WorkbenchEr
     match size {
         Some(_) if length > MAX_IMAGE_BYTES => {
             return Err(WorkbenchError::Limit(format!(
-                "{name} is larger than 5 MB, the most an image can be."
+                "{name} is larger than 3.75 MB, the most an image can be."
             )));
         }
         Some((width, height)) if width > MAX_IMAGE_SIDE || height > MAX_IMAGE_SIDE => {
