@@ -57,6 +57,7 @@ function request(
     agent_request: { agent_owner: owner, state: state ?? (card === null ? "Steered" : stateOf[card]), card },
     replies_to: null,
     suggested_replies: [],
+    attachments: [],
     recorded_at: "2026-10-16T10:00:00Z",
   };
 }
