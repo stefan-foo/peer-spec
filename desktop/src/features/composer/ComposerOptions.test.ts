@@ -45,6 +45,7 @@ const astra: AgentModel = {
   description: "",
   reasoning_efforts: ["low", "medium", "high"],
   default_reasoning_effort: "medium",
+  attachments: { images: "Supported", files: "Supported" },
 };
 const borealis: AgentModel = { ...astra, id: "borealis", display_name: "Borealis" };
 const setModel = vi.fn();

@@ -71,7 +71,7 @@ const finishSteps = (finalText, thread = "${/params/threadId}") => [
 const PERSON_APPROVALS = { policy: "on-request", reviewer: "user" };
 
 /** Mirrors the core tests' scripted provider, including a simulated probe (not containment proof). */
-function providerScript(finalText, { models, workSteps = false, releaseFile = null, usage = null, workspaceSteps = [], threadSteps = [], stream = null, accountRules = [], approval = null, approvals }) {
+function providerScript(finalText, { models, workSteps = false, releaseFile = null, usage = null, workspaceSteps = [], threadSteps = [], stream = null, accountRules = [], approval = null, approvals, requests = null, localImages = false }) {
   // A started thread gets an id of its own (a request id and the turn's workspace), as Codex gives
   // each thread one: the core keeps one provider thread per agent context. A resumed thread is the one asked for.
   const boundary = (threadId) => ({
@@ -96,17 +96,25 @@ function providerScript(finalText, { models, workSteps = false, releaseFile = nu
     ] };
   });
   return {
+    // Every received line, verbatim: a turn/start carries its input items in params.input.
+    ...(requests === null ? {} : { requests }),
     schema: { exit: 0, files: { "TurnStartParams.json": {
       properties: { additionalContext: { additionalProperties: { $ref: "#/definitions/AdditionalContextEntry" } } },
       definitions: {
         AdditionalContextEntry: { properties: { value: { type: "string" }, kind: { $ref: "#/definitions/AdditionalContextKind" } } },
         AdditionalContextKind: { enum: ["untrusted", "application"] },
+        // The turn input a message with an image needs (composer attachments).
+        ...(localImages ? { UserInput: { oneOf: [
+          { properties: { type: { enum: ["text"] }, text: { type: "string" } } },
+          { properties: { type: { enum: ["localImage"] }, path: { type: "string" } } },
+        ] } } : {}),
       },
     } } },
     rules: [
       ...accountRules,
       { method: "model/list", steps: [{ respond: { data: models.map((model) => ({ model: model.id, displayName: model.displayName, description: "",
-        supportedReasoningEfforts: model.efforts.map((reasoningEffort) => ({ reasoningEffort })), defaultReasoningEffort: model.defaultEffort, hidden: false })), nextCursor: null } }] },
+        supportedReasoningEfforts: model.efforts.map((reasoningEffort) => ({ reasoningEffort })), defaultReasoningEffort: model.defaultEffort, hidden: false,
+        ...(model.inputModalities === undefined ? {} : { inputModalities: model.inputModalities }) })), nextCursor: null } }] },
       { method: "config/read", steps: [{ respond: { config: { windows: { sandbox: "elevated" }, web_search: "disabled", features: {} } } }] },
       ...probeRules,
       // Account limits: a model-free read that never starts a thread (SPEC-012 T6); no e-mail is reported.
@@ -173,18 +181,21 @@ const FIXTURE_MODELS = [{ id: "fixture", displayName: "Fixture", efforts: ["high
  * `allowedText`, Deny with `deniedText` (`finalText` is then not used). `approvals` (`{ policy, reviewer }`)
  * is the approval policy and reviewer every thread reports, which the core verifies against what it
  * requested: by default what a discussion turn requests unless approvals are Auto review.
+ * `requests` is a file that gets every line the fake received (a `turn/start` carries its input items in `params.input`),
+ * `localImages` makes the schema advertise the `localImage` turn input, and a model may list its `inputModalities`
+ * (`["text", "image"]`; without them the core does not know whether it reads images).
  * `threadSteps` are fake-codex steps run on `thread/start` and `thread/resume` before they respond; a
  * project discussion uses them to write into its new-specification folder, the third runtime workspace
  * root, as `${/params/runtimeWorkspaceRoots/2}/<root>/<folder>/<relative path>`.
  * `accountRules` are fake-codex rules matched before all others, for a scenario that scripts the
  * sign-in (`account/read`, `account/login/start`, `account/logout`); see `codexKeyAccount`.
  */
-export async function installFakeProvider(app, finalText, { models = FIXTURE_MODELS, workSteps = false, releaseFile = null, usage = null, workspaceSteps = [], threadSteps = [], fileName = "provider", stream = null, accountRules = [], approval = null, approvals = PERSON_APPROVALS } = {}) {
+export async function installFakeProvider(app, finalText, { models = FIXTURE_MODELS, workSteps = false, releaseFile = null, usage = null, workspaceSteps = [], threadSteps = [], fileName = "provider", stream = null, accountRules = [], approval = null, approvals = PERSON_APPROVALS, requests = null, localImages = false } = {}) {
   const fake = process.env.PEER_SPEC_E2E_FAKE_CODEX ?? join(targetDirectory(), "debug", "fake-codex.exe");
   if (!existsSync(fake)) throw new Error("Build the repository's fake-codex binary first or set PEER_SPEC_E2E_FAKE_CODEX; this scenario never uses a real provider.");
   const executable = join(app.runDirectory, `${fileName}.exe`);
   copyFileSync(fake, executable);
-  writeFileSync(join(app.runDirectory, `${fileName}.json`), JSON.stringify(providerScript(finalText, { models, workSteps, releaseFile, usage, workspaceSteps, threadSteps, stream, accountRules, approval, approvals })));
+  writeFileSync(join(app.runDirectory, `${fileName}.json`), JSON.stringify(providerScript(finalText, { models, workSteps, releaseFile, usage, workspaceSteps, threadSteps, stream, accountRules, approval, approvals, requests, localImages })));
   await invoke(app.window, "save_provider_program", { provider: "codex", program: { enabled: true, executable_path: executable } });
   for (const name of ["mcp_servers_enabled", "plugins_enabled", "skills_enabled"]) {
     await invoke(app.window, "save_session_switch", { switch: name, enabled: false });
