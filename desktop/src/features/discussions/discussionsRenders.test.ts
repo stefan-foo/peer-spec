@@ -52,6 +52,7 @@ const replyDraft = (id: string, conversationId: string): Draft => ({
   revision: 1,
   title: "",
   body: "",
+  attachments: [],
 });
 
 const stubs = vi.hoisted(() => {
@@ -148,6 +149,8 @@ const composerState: ComposerState = {
   context_change: null,
   to_notice: null,
   to_unavailable: null,
+  attachments_unavailable: null,
+  attachments: { images: "Supported", files: "Supported" },
   agents: [],
 };
 

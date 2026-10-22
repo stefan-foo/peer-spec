@@ -46,6 +46,7 @@ function message(
         : { agent_owner: request.owner, state: request.state, card: request.card ?? null },
     replies_to: null,
     suggested_replies: [],
+    attachments: [],
     recorded_at: "2026-10-15T10:00:00Z",
   };
 }
