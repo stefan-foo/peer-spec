@@ -11,6 +11,7 @@ function model(id: string, efforts: string[], fallback: string): AgentModel {
     description: "",
     reasoning_efforts: efforts,
     default_reasoning_effort: fallback,
+    attachments: { images: "Supported", files: "Supported" },
   };
 }
 

@@ -200,6 +200,16 @@ Send is an icon button (an arrow, named **Send**); its tooltip says what the mes
 
 Validation: from `desktop/`, `npx vitest run src/features/composer src/features/reader`; `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- conversations::preferences agent::composer`. On screen, after `pwsh scripts/run-desktop.ps1 -BuildOnly`, `node scripts/e2e/run.mjs composer-recipient composer-play comment-anywhere` (run on Windows 2026-10-16: pass).
 
+## Composer attachments (desktop)
+
+Three ways add files to the message being written, and all end in the same path: **paste** (a screenshot or copied files; pasted text stays text), **drop** onto the composer box and the **paperclip** (**Attach files**, just before Send), which opens the system file dialog for several files. A pasted screenshot is named `image.png`, `image-1.png`, …; dropped and chosen files keep their names. While files are dragged over the window the box draws a quiet dashed border; over the box itself it draws the accent drop state (**Drop to attach**). An image longer than 2576 px on a side is shrunk before it is stored (PNG stays PNG; JPEG and WebP are re-encoded at high quality); the core still validates every limit (an image up to 5 MB, a file up to 20 MB, at most 10 attachments and 32 MB per message) and the composer says which file was refused and why, in the usual dismissable notice.
+
+The attachments sit in a tray inside the box above the text: 48 px picture tiles and same-height file cards (glyph, name, kind and size), in a row that wraps to further rows when the panel is narrow and never scrolls sideways. A tile that is still being stored shows the chosen file with a quiet busy state; Send waits for it. The remove control (a round cross on the tile's top-right corner) shows on hover and focus; **Delete** or **Backspace** on a focused tile removes it too. Attachments belong to the draft, so they come back with it after navigation and restart, and adding or removing one never conflicts with text being saved. A message of only attachments can be sent.
+
+When the selected model cannot read images, image tiles carry a small warning and Send is disabled with the tooltip "‹model› can't read images" (an unknown answer does not block); non-image files still work, because the agent opens them by path. The paperclip is disabled with a tooltip when the model takes no attachments at all, and in a discussion shared with you as a guest (paste and drop then show the standard notice). While a turn runs, **Steer now** is disabled for a draft or follow-up with attachments (they go with the next turn); a queued follow-up shows how many files it carries.
+
+Validation: from `desktop/`, `npx vitest run src/features/composer`. On screen, after `pwsh scripts/run-desktop.ps1 -BuildOnly -SkipFrontend`, `node scripts/e2e/run.mjs composer-attachments composer-attachments-send` (screenshots in `.build/e2e/`; needs `fake-codex.exe`).
+
 ## Instructions sent
 
 Each of your agent's messages offers an **Instructions sent** document icon beside **Copy message** in its hover row (also revealed by keyboard focus). It opens a read-only sheet for that exact turn; another person's agent has no local input to inspect. The composer has no persistent instructions control or run info button.

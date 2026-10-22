@@ -393,7 +393,10 @@ status). Phosphor is closer to SF Symbols:
 Lucide was better only for the ellipsis dots and the upright pin. Phosphor's npm package has had
 no release since 2025-05, so instead of a dependency the geometry of the 53 glyphs in use is copied
 unmodified into `src/components/icons/phosphor.ts`, with the MIT licence beside it
-(`PHOSPHOR-LICENSE.txt`), and recorded in `supply-chain/approvals.toml`. Nothing is hand-drawn. To
+(`PHOSPHOR-LICENSE.txt`), and recorded in `supply-chain/approvals.toml`. Nothing is hand-drawn except
+the one glyph Phosphor's vendored set lacks: `attach`, the composer's paperclip (attachments), drawn as one
+stroked centre line on a 16-unit grid at the stroked Phosphor weight (1.5 px at 16 px; the path is the
+attachments mockup's, `design/attachments/attachments-proposal.html`) in `Icon.tsx`. To
 add a glyph, copy its `regular` and `fill` paths from the package's `dist/defs/<Name>.es.js`.
 
 ## Improvements over the Swift app

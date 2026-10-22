@@ -74,6 +74,7 @@ const KEYS = {
   Escape: { key: "Escape", code: "Escape", keyCode: 27 },
   Tab: { key: "Tab", code: "Tab", keyCode: 9 },
   Backspace: { key: "Backspace", code: "Backspace", keyCode: 8 },
+  Delete: { key: "Delete", code: "Delete", keyCode: 46 },
   ArrowUp: { key: "ArrowUp", code: "ArrowUp", keyCode: 38 },
   ArrowDown: { key: "ArrowDown", code: "ArrowDown", keyCode: 40 },
   ArrowLeft: { key: "ArrowLeft", code: "ArrowLeft", keyCode: 37 },
@@ -311,6 +312,35 @@ export class AppWindow {
     mkdirSync(this.#screenshotDirectory, { recursive: true });
     const path = join(this.#screenshotDirectory, `${name}.png`);
     writeFileSync(path, Buffer.from(data, "base64"));
+    return path;
+  }
+
+  /**
+   * Captures `rect` ({ x, y, width, height }, CSS pixels) magnified `scale` times as `<name>.png`
+   * in the scenario's directory and returns the path, to look at a small control closely. The
+   * window is captured whole (a clipped capture ends a hover) and the region is cut out and
+   * magnified in the page, pixel for pixel.
+   */
+  async screenshotRegion(name, rect, scale = 4) {
+    await this.evaluate("new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
+    const { data } = await this.send("Page.captureScreenshot", { format: "png" });
+    const cropped = await this.evaluate(`(async () => {
+      // A bitmap, not an image element: the page's policy allows no data: image.
+      const bytes = Uint8Array.from(atob("${data}"), (character) => character.charCodeAt(0));
+      const image = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+      const ratio = image.width / innerWidth;
+      const rect = ${JSON.stringify(rect)};
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(rect.width * ratio * ${scale});
+      canvas.height = Math.round(rect.height * ratio * ${scale});
+      const context = canvas.getContext("2d");
+      context.imageSmoothingEnabled = false;
+      context.drawImage(image, rect.x * ratio, rect.y * ratio, rect.width * ratio, rect.height * ratio, 0, 0, canvas.width, canvas.height);
+      return canvas.toDataURL("image/png").split(",")[1];
+    })()`);
+    mkdirSync(this.#screenshotDirectory, { recursive: true });
+    const path = join(this.#screenshotDirectory, `${name}.png`);
+    writeFileSync(path, Buffer.from(cropped, "base64"));
     return path;
   }
 

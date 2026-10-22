@@ -24,6 +24,7 @@ import {
   resetAgentContext,
   stopAgent,
 } from "../../ipc/agentRuns";
+import { addDraftAttachment, removeDraftAttachment } from "../../ipc/attachments";
 import { conversationSnapshot } from "../../ipc/discussions";
 import { editFollowUp, queueFollowUp } from "../../ipc/followUps";
 import { cancelOperation } from "../../ipc/projects";
@@ -41,6 +42,8 @@ const hostApi: ComposerApi = {
   queueFollowUp,
   editFollowUp,
   saveDraft,
+  addDraftAttachment,
+  removeDraftAttachment,
   readDraft,
   saveComposerPreferences,
   setDraftVisibility,
@@ -134,14 +137,19 @@ export class ComposerRegistry {
 
   /**
    * Saves every session before quitting and tells whether nothing would be lost: no unsaved text or
-   * choice, no submission whose outcome is unknown and no explicit agent action the core has not
+   * choice, no submission whose outcome is unknown, no file still being added and no explicit agent action the core has not
    * acknowledged (what the native app checks before it quits).
    */
   async prepareToQuit(): Promise<boolean> {
     await this.saveAll();
     return [...this.sessions.values()].every((session) => {
       const snapshot = session.getSnapshot();
-      return !snapshot.unsaved && !snapshot.submissionPending && snapshot.pendingAction === null;
+      return (
+        !snapshot.unsaved &&
+        !snapshot.submissionPending &&
+        snapshot.pendingAction === null &&
+        snapshot.pendingAttachments.length === 0
+      );
     });
   }
 }
