@@ -222,8 +222,9 @@ export async function run(app) {
   await window.evaluate(`[...document.querySelectorAll(${JSON.stringify(`${PANEL} [role=option]`)})].find((row) => row.textContent.includes("retry banner")).click()`);
   await window.waitForSelector(PANEL_THREAD);
   await waitForTiles(window, 8);
-  const back = await tiles(window);
-  if (back.some((tile) => tile.kind === "image" && tile.loaded !== true)) throw new StepFailure("An image tile shows no picture after coming back.");
+  // The pictures load after the tiles mount.
+  await window.waitUntil("every image tile to show its picture after coming back", async () =>
+    (await tiles(window)).every((tile) => tile.kind !== "image" || tile.loaded === true));
   await window.screenshot("15-back");
 
   // Home's start composer is a card of its own: the tray sits inside it the same way.
