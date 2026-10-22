@@ -8,6 +8,7 @@ import {
   placeholderFor,
   resumeIntent,
   sendAdvice,
+  sendTooltip,
   sendUnavailableMessage,
 } from "./composerAdvice";
 import { chat, ownAgent } from "./recipient";
@@ -37,6 +38,7 @@ const readyState: ComposerState = {
   offers_visibility_choice: false,
   audience: "Solo",
   turn_run_id: null,
+  stop_requested: false,
   unsandboxed_commands: false,
   context_change: null,
   to_notice: null,
@@ -81,6 +83,7 @@ function snapshot(overrides: Partial<ComposerSnapshot>): ComposerSnapshot {
     posting: false,
     submissionPending: false,
     failure: null,
+    steerRefusal: null,
     saveFailure: null,
     refinement: { kind: "idle" },
     refinementFailure: null,
@@ -265,6 +268,20 @@ describe("attachments", () => {
     expect(advise({ to: chat, ...withFiles(screenshot), state: imagesUnsupported }).canSend).toBe(true);
   });
 
+  it("names what Send does during a turn in the platform's keys, and steers only when the turn can be", () => {
+    const keys = { enter: "Return", steer: "⌘Return", lineBreak: "⇧Return" };
+    const running = { activeRunId: "r1", state: duringTurn };
+    const tooltip = (overrides: Partial<ComposerSnapshot>, steers: boolean) =>
+      sendTooltip(advise(overrides), snapshot(overrides), steers, keys);
+    expect(tooltip(running, true)).toBe("Queue for the next turn (Return)\nSteer now (⌘Return)");
+    // Stopping, or a session that takes no messages: only queueing is named.
+    expect(tooltip(running, false)).toBe("Queue for the next turn (Return)");
+    expect(tooltip({ ...running, ...withFiles(screenshot) }, false)).toBe(
+      "Queue for the next turn (Return)\nAttachments can’t steer a running turn",
+    );
+    expect(tooltip({ state: readyState }, false)).toContain("⇧Return adds a line");
+  });
+
   it("does not offer Play beside attachments, and refuses to steer a turn with them", () => {
     expect(advise({ ...empty, latestHuman: comment, ...withFiles(screenshot) }).resume).toBe(false);
     const running = { activeRunId: "r1", state: duringTurn };
@@ -325,7 +342,7 @@ describe("wording", () => {
   });
 
   it("says in the empty field what the next message does, with the key that matters now", () => {
-    const keys = { steer: "Ctrl+Enter" };
+    const keys = { enter: "Enter", steer: "Ctrl+Enter" };
     const say = (overrides: Partial<ComposerSnapshot>, toName: string, resume = false) =>
       placeholderFor(snapshot(overrides), toName, resume, keys);
     expect(say({}, "Your agent")).toBe("Message your agent · /ask for an answer only");
@@ -346,15 +363,15 @@ describe("wording", () => {
   });
   it("does not suggest allowing changes where the discussion only permits answers", () => {
     const state = { ...readyState, agent_mode_unavailable: "SharedSpecificationCopy" } as const;
-    expect(placeholderFor(snapshot({ state }), "Your agent", false, { steer: "Ctrl+Enter" })).toBe(
-      "Ask your agent · this discussion supports answers only",
-    );
+    expect(
+      placeholderFor(snapshot({ state }), "Your agent", false, { enter: "Enter", steer: "Ctrl+Enter" }),
+    ).toBe("Ask your agent · this discussion supports answers only");
   });
 
   it("does not advertise steering when the session cannot take it", () => {
-    expect(placeholderFor(snapshot({ state: duringTurn }), "Your agent", false, { steer: null })).toBe(
-      "Write a follow-up · Enter to queue it for the next turn",
-    );
+    expect(
+      placeholderFor(snapshot({ state: duringTurn }), "Your agent", false, { enter: "Enter", steer: null }),
+    ).toBe("Write a follow-up · Enter to queue it for the next turn");
   });
 
   it("suggests /chat after another person writes, but prioritizes steering a running turn", () => {
@@ -362,11 +379,12 @@ describe("wording", () => {
     const latestHuman = { person: { is_self: false } } as Message;
     const say = (overrides: Partial<ComposerSnapshot>) =>
       placeholderFor(snapshot({ state: shared, latestHuman, ...overrides }), "Your agent", true, {
-        steer: "⌘Enter",
+        enter: "Return",
+        steer: "⌘Return",
       });
     expect(say({})).toBe("Use /chat to reply directly without the agent");
     expect(say({ latestHuman: { person: { is_self: true } } as Message })).not.toContain("/chat");
-    expect(say({ state: { ...shared, turn_run_id: "running" } })).toContain("⌘Enter to steer");
+    expect(say({ state: { ...shared, turn_run_id: "running" } })).toContain("⌘Return to steer");
     expect(say({ to: chat })).not.toContain("/chat");
   });
 });

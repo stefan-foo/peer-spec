@@ -9,7 +9,7 @@ import type {
   FollowUpList as FollowUpListModel,
 } from "../../generated/bindings";
 import { listFollowUps, removeFollowUp, sendFollowUpNow } from "../../ipc/followUps";
-import { describeFailure } from "../../ipc/host";
+import { describeFailure, failureCode } from "../../ipc/host";
 import { instructionExcerpt } from "../editing/editingModel";
 import { type PendingItem, type PendingItemAction, PendingItemList } from "../editing/PendingRequests";
 import { failureWording } from "./submitFlow";
@@ -38,9 +38,9 @@ function attachmentSummary(followUp: FollowUp): string | null {
 
 /**
  * A discussion's follow-ups as pending items above its composer (SPEC-008 D42): what waits for the
- * running turn to end, what Steer now is sending into it (SPEC-016 DD-13a), and what the core held
+ * running turn to end, what Steer is sending into it (SPEC-016 DD-13a), and what the core held
  * (a stopped or failed turn, a question, a restart, a refused delivery). **Edit** takes one back
- * into the composer; **Steer now** sends one into the running turn at its next step and
+ * into the composer; **Steer** sends one into the running turn at its next step and
  * **Send now** sends one when no turn runs; **Remove** drops it. A row being sent
  * cannot be changed until the agent takes it (it then leaves the list as a posted message) or it
  * returns. Renders nothing without follow-ups.
@@ -57,7 +57,7 @@ export function FollowUpList({
   followUps: readonly FollowUp[];
   /** The discussion's own turn is running, so every row's action steers it. */
   running: boolean;
-  /** Why the running turn takes no messages: Steer now is disabled with this as its tooltip. */
+  /** Why the running turn takes no messages (or is stopping): Steer is disabled with this as its tooltip. */
   steerUnavailable: string | null;
   busy: boolean;
   onEdit: (followUp: FollowUp) => void;
@@ -89,16 +89,16 @@ export function FollowUpList({
         },
       },
       {
-        label: steers ? `Steer now with follow-up “${excerpt}”` : `Send follow-up “${excerpt}” now`,
+        label: steers ? `Steer with follow-up “${excerpt}”` : `Send follow-up “${excerpt}” now`,
         title: sending
           ? sendingTitle
           : steers
             ? attachmentsHold
               ? "Attachments can’t steer a running turn; this follow-up is sent when the turn ends"
-              : (steerUnavailable ?? "Send this follow-up into the running turn at its next step")
+              : (steerUnavailable ?? "Steer the running turn with this follow-up at its next step")
             : "Send this follow-up now",
         kind: "text",
-        text: steers ? "Steer now" : "Send now",
+        text: steers ? "Steer" : "Send now",
         disabled: sending || attachmentsHold || (steers && steerUnavailable !== null),
         onSelect: () => {
           onSendNow(followUp);
@@ -133,6 +133,8 @@ export interface FollowUpsState {
   /** Why the discussion's running turn takes no messages, as the core reported with the list. */
   steerUnavailable: string | null;
   failure: string | null;
+  /** How the failure is shown: a Steer the turn could not take yet is a notice, not an error. */
+  failureSeverity: "error" | "information";
   busy: boolean;
   remove: (followUp: FollowUp) => void;
   sendNow: (followUp: FollowUp) => void;
@@ -148,6 +150,7 @@ export interface FollowUpsState {
 export function useFollowUps(conversationId: string | null): FollowUpsState {
   const [state, setState] = useState<{ conversationId: string; list: FollowUpListModel } | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  const [failureSeverity, setFailureSeverity] = useState<"error" | "information">("error");
   const [busy, setBusy] = useState(false);
   const read = useCoalescedRead(conversationId, entityKeys.followUps, async (id, isCurrent) => {
     try {
@@ -159,7 +162,7 @@ export function useFollowUps(conversationId: string | null): FollowUpsState {
   });
 
   const act = useCallback(
-    (action: () => Promise<unknown>, what: string) => {
+    (action: () => Promise<unknown>, what: string, refusalIsNotice: boolean) => {
       setBusy(true);
       setFailure(null);
       action().then(
@@ -168,6 +171,7 @@ export function useFollowUps(conversationId: string | null): FollowUpsState {
         },
         (error: unknown) => {
           setBusy(false);
+          setFailureSeverity(refusalIsNotice && failureCode(error) === "conflict" ? "information" : "error");
           setFailure(`${what}: ${failureWording(error)}`);
           read();
         },
@@ -181,12 +185,13 @@ export function useFollowUps(conversationId: string | null): FollowUpsState {
     followUps: list?.follow_ups ?? [],
     steerUnavailable: list?.steer_unavailable ?? null,
     failure,
+    failureSeverity,
     busy,
     remove: (followUp) => {
-      act(() => removeFollowUp(followUp.id, followUp.version), "The follow-up was not removed");
+      act(() => removeFollowUp(followUp.id, followUp.version), "The follow-up was not removed", false);
     },
     sendNow: (followUp) => {
-      act(() => sendFollowUpNow(followUp.id, followUp.version), "The follow-up was not sent");
+      act(() => sendFollowUpNow(followUp.id, followUp.version), "The follow-up was not sent", true);
     },
     dismissFailure: () => {
       setFailure(null);

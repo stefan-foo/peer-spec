@@ -574,6 +574,7 @@ fn stop_interrupts_a_streaming_turn() {
         "{:?}",
         stopped.error
     );
+    assert_eq!(stopped.error, None, "a stop is not an error");
     assert!(lines(&claude.requests).iter().any(|line| {
         line["type"] == "control_request" && line["request"]["subtype"] == "interrupt"
     }));

@@ -165,7 +165,8 @@ Active work updates keep the existing transcript, clock, reading position and ch
 in place; a closed disclosure retains the latest steps without rebuilding its hidden list.
 When the turn ends its duration joins the
 name line's metadata on the right, **Sonnet 5.5 · Low · 1m 12s ›**; clicking that opens the same steps above the answer.
-If the turn ends with an error, the same line turns into **Failed** (or **Interrupted**, **Stopped**) in red,
+A turn you stop is a regular ending, not a failure: its line becomes a muted **Stopped after 41s** (just **Stopped** when no duration was reported) under the agent's name, opening the steps when it reported any, with no red, icon or error. It stays until the next turn replaces it (`node scripts/e2e/run.mjs stop-turn`).
+If the turn ends with an error, the same line turns into **Failed** (or **Interrupted**) in red,
 without an icon, and opens by itself: its last row is the error in red with **Retry**, **Open settings** and
 **Dismiss** under it (Retry is left to a queued request's own receipt; Dismiss only where the core allows it).
 The composer then shows no failure or model caption of its own. Dismiss removes the failed line and the
@@ -192,7 +193,7 @@ Validate with `npx vitest run src/features/composer/ComposerChoices.test.ts` fro
 
 **Commands and keys.** Typing `/` at the start of a message lists `/ask` (answer only, never change; it sends to your agent when To was Chat), `/chat` and `/agent` (set To); `/edit` no longer exists. A command leaves the text. Typing `@` lists **Your agent** and other people's agents (they set To and leave the text) and the people who have written in a shared discussion (they insert a mention, which notifies and runs nothing); typing `@agent` and a space sets To to your agent. **Up** and **Down** move, **Enter** or **Tab** chooses and **Escape** closes the list and keeps the typed text. **Alt+1** switches between Chat and Your agent in any composer (not in a project discussion). In the document, **C** and **A** open a composer to Chat and to Your agent (see Comment anywhere).
 
-**Placeholders.** The message box starts three lines tall and grows to fifteen. Its empty field gives guidance for the current recipient and activity: while the agent works, Enter queues a follow-up and Ctrl+Enter (⌘Return on macOS) steers it now. If the provider cannot take steering, the field explains queuing instead. When another person wrote the latest human message in a shared discussion and To is Your agent, it says “Use /chat to reply directly without the agent”. Other states explain `/ask` for an answer only, `/agent` to allow changes or return to your agent, and Enter to continue. There is no separate switch offer or hint row.
+**Placeholders.** The message box starts three lines tall and grows to fifteen. Its empty field gives guidance for the current recipient and activity: while the agent works, Enter (Return on macOS) queues a follow-up and Ctrl+Enter (⌘Return on macOS) steers it now. If the provider cannot take steering, or the turn is stopping, the field explains queuing instead. When another person wrote the latest human message in a shared discussion and To is Your agent, it says “Use /chat to reply directly without the agent”. Other states explain `/ask` for an answer only, `/agent` to allow changes or return to your agent, and Enter to continue. There is no separate switch offer or hint row.
 
 **Play.** With To on Your agent and an empty field, Send becomes a Play button, **Continue conversation**: your agent responds to what was written since its last turn and nothing is posted. It is not offered before anyone has written, or where the composer hands its work to the specification's One session worker.
 

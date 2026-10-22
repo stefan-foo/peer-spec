@@ -168,6 +168,9 @@ pub struct ComposerState {
     /// follow-up and Steer now reaches (SPEC-016 D22): its own run, or the Single worker's run of
     /// the job it queued; `None` when none runs.
     pub turn_run_id: Option<String>,
+    /// A stop was requested for [`Self::turn_run_id`] and the turn has not settled yet: the
+    /// composer shows it as stopping until the run ends. Always `false` without a turn.
+    pub stop_requested: bool,
     /// The next submission goes to your agent and runs Claude Code with commands on and no
     /// command sandbox on this OS (SPEC-026 D9): its commands can change anything the user can, so the composer says so
     /// before sending.
@@ -217,6 +220,8 @@ pub(super) struct ComposerFacts {
     pub waiting_job_id: Option<String>,
     /// The discussion's turn in progress ([`super::DISCUSSION_TURN`]).
     pub turn_run_id: Option<String>,
+    /// A stop was requested for that turn ([`ComposerState::stop_requested`]).
+    pub stop_requested: bool,
     pub provider: Provider,
     pub agent_mode_unavailable: Option<AgentModeUnavailableReason>,
     pub attachments_unavailable: Option<crate::attachments::AttachmentsUnavailableReason>,
@@ -331,6 +336,7 @@ pub(super) fn compose(facts: &ComposerFacts) -> ComposerState {
         offers_visibility_choice: facts.offers_visibility_choice,
         audience: facts.audience,
         turn_run_id: facts.turn_run_id.clone(),
+        stop_requested: facts.stop_requested,
         unsandboxed_commands: agent
             && selection
                 .as_ref()
@@ -461,6 +467,7 @@ struct Rows {
     worker_override: Option<(ModelRef, String)>,
     waiting_job_id: Option<String>,
     turn_run_id: Option<String>,
+    stop_requested: bool,
     agent_mode_unavailable: Option<AgentModeUnavailableReason>,
     attachments_unavailable: Option<crate::attachments::AttachmentsUnavailableReason>,
     offers_visibility_choice: bool,
@@ -476,6 +483,7 @@ struct DiscussionFacts {
     visibility: DiscussionVisibility,
     waiting_job_id: Option<String>,
     turn_run_id: Option<String>,
+    stop_requested: bool,
     offers_visibility_choice: bool,
     audience: DiscussionAudience,
     last_used_model: Option<ModelRef>,
@@ -498,6 +506,11 @@ fn read_conversation_rows(
             |row| row.get(0),
         )
         .optional()?;
+    let turn_run_id = super::discussion_turn_id(connection, conversation_id)?;
+    let stop_requested = match &turn_run_id {
+        Some(run_id) => persistence::cancellation_requested(connection, run_id)?,
+        None => false,
+    };
     read_rows(
         connection,
         conversation.owner()?,
@@ -510,7 +523,8 @@ fn read_conversation_rows(
             )?,
             visibility: conversation.visibility,
             waiting_job_id,
-            turn_run_id: super::discussion_turn_id(connection, conversation_id)?,
+            turn_run_id,
+            stop_requested,
             offers_visibility_choice: false,
             audience: workbench.audience(
                 connection,
@@ -537,6 +551,7 @@ fn read_rows(
         visibility,
         waiting_job_id,
         turn_run_id,
+        stop_requested,
         offers_visibility_choice,
         audience,
         last_used_model,
@@ -554,6 +569,7 @@ fn read_rows(
                 worker_override: None,
                 waiting_job_id,
                 turn_run_id,
+                stop_requested,
                 agent_mode_unavailable: None,
                 attachments_unavailable: None,
                 offers_visibility_choice,
@@ -582,6 +598,7 @@ fn read_rows(
         worker_override: options.worker_model.zip(options.worker_reasoning),
         waiting_job_id,
         turn_run_id,
+        stop_requested,
         agent_mode_unavailable: crate::conversations::agent_mode_unavailable(
             connection,
             Some(specification_id),
@@ -667,6 +684,7 @@ impl Workbench {
                 visibility: draft.visibility,
                 waiting_job_id: None,
                 turn_run_id: None,
+                stop_requested: false,
                 last_used_model: None,
             };
             read_rows(&transaction, owner, facts)?
@@ -700,6 +718,7 @@ impl Workbench {
             worker_override: rows.worker_override,
             waiting_job_id: rows.waiting_job_id,
             turn_run_id: rows.turn_run_id,
+            stop_requested: rows.stop_requested,
             provider,
             agent_mode_unavailable: rows.agent_mode_unavailable,
             attachments_unavailable: rows.attachments_unavailable,

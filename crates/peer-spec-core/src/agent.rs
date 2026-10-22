@@ -1652,14 +1652,40 @@ impl Workbench {
     /// Requests cancellation: commits the durable stop flag and cancels the local worker's token,
     /// then returns without waiting (control lane, T4.6). The returned snapshot may still be
     /// active; the worker records `Stopped` (or the outcome it reached) and publishes `RunChanged`.
+    /// The request itself advances the run's version and publishes `RunChanged` too, so an
+    /// interface shows the turn as stopping ([`ComposerState::stop_requested`]) until it settles.
     pub fn stop_agent(&self, run_id: &str) -> Result<AgentRun, WorkbenchError> {
         {
             let state = self.writer()?;
             persistence::recover_published(&state)?;
-            state.store.connection.execute(
+            let transaction = rusqlite::Transaction::new_unchecked(
+                &state.store.connection,
+                rusqlite::TransactionBehavior::Immediate,
+            )?;
+            let requested = transaction.execute(
                 "UPDATE agent_reservations SET cancel_requested=1 WHERE run_id=?1",
                 [run_id],
-            )?;
+            )? != 0;
+            if requested {
+                transaction.execute(
+                    "UPDATE agent_runs SET version=version+1 WHERE id=?1",
+                    [run_id],
+                )?;
+            }
+            transaction.commit()?;
+            if requested {
+                let version = state.store.connection.query_row(
+                    "SELECT version FROM agent_runs WHERE id=?1",
+                    [run_id],
+                    |row| row.get(0),
+                );
+                state.publish(crate::ChangeKind::committed(version, |version| {
+                    crate::ChangeKind::RunChanged {
+                        run_id: run_id.to_owned(),
+                        version,
+                    }
+                }))?;
+            }
         }
         if let Some(active) = recover_lock(&self.agents.active).get(run_id) {
             active.cancellation.cancel();
@@ -2093,12 +2119,14 @@ fn prepare_run(
             } else {
                 AgentRunStatus::Failed
             };
-            run.error = Some(format!("Agent preparation did not complete: {error}"));
-            if let Some(cleanup) = cleanup {
-                run.error = Some(format!(
+            // A stop is a regular outcome and records no error; a failed cleanup still does.
+            run.error = match cleanup {
+                Some(cleanup) => Some(format!(
                     "{error}. Incomplete capture cleanup failed: {cleanup}"
-                ));
-            }
+                )),
+                None if run.status == AgentRunStatus::Stopped => None,
+                None => Some(format!("Agent preparation did not complete: {error}")),
+            };
             persistence::save(&transaction, &run)?;
             transaction.commit()?;
             if let Some(specification_id) = &run.specification_id {

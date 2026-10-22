@@ -56,7 +56,7 @@ import {
 /**
  * What a send does while the discussion's own turn is running: the default keeps the message as a
  * follow-up for the next turn (Enter); `steer` keeps it as a follow-up and hands it to the running
- * turn at once (Ctrl+Enter, Steer now). Without a running turn both send as the mode says.
+ * turn at once (the primary modifier with Enter, or a queued row's Steer). Without a running turn both send as the mode says.
  */
 export type SendKind = "default" | "steer";
 
@@ -260,6 +260,11 @@ export interface ComposerSnapshot {
   /** A submission whose outcome is not known is retained, so the next send can only replay it. */
   submissionPending: boolean;
   failure: string | null;
+  /**
+   * Why a steer the running turn could not take yet was refused (stopping, ending, not ready): a
+   * notice, not a failure. Nothing was sent and the draft is kept.
+   */
+  steerRefusal: string | null;
   /** The draft or its choices could not be saved; Retry save tries again. */
   saveFailure: string | null;
   refinement: RefinementState;
@@ -381,6 +386,7 @@ export class ComposerSession {
       posting: false,
       submissionPending: false,
       failure: null,
+      steerRefusal: null,
       saveFailure: null,
       refinement: { kind: "idle" },
       refinementFailure: null,
@@ -906,7 +912,13 @@ export class ComposerSession {
     if (this.submitting || this.current.pendingAttachments.length > 0) return;
     this.submitting = true;
     this.cancelRunningRefinement();
-    this.patch({ posting: true, failure: null, toNotice: null, refinement: { kind: "idle" } });
+    this.patch({
+      posting: true,
+      failure: null,
+      steerRefusal: null,
+      toNotice: null,
+      refinement: { kind: "idle" },
+    });
     try {
       this.frozen ??= this.freeze(kind);
       await this.save();
@@ -1024,6 +1036,12 @@ export class ComposerSession {
         }
       }
       this.frozen = null;
+      // The core refused to hand the message to the turn now (it is stopping, ending or not ready):
+      // nothing is wrong with the message, so this is a notice, and Enter still queues it.
+      if (frozen.steer && outcome.code === "conflict") {
+        this.patch({ steerRefusal: `${outcome.message} Your draft is kept.` });
+        return;
+      }
       this.patch({ failure: `Message not sent: ${outcome.message} Your draft is kept.` });
       return;
     }
@@ -1434,7 +1452,7 @@ export class ComposerSession {
 
   /** Dismisses the failure of the last send. */
   dismissFailure(): void {
-    this.patch({ failure: null });
+    this.patch({ failure: null, steerRefusal: null });
   }
 
   /** Dismisses the refinement's failure. */

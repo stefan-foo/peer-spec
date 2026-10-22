@@ -1058,6 +1058,11 @@ export type ComposerState = {
 	 */
 	turn_run_id: string | null,
 	/**
+	 *  A stop was requested for [`Self::turn_run_id`] and the turn has not settled yet: the
+	 *  composer shows it as stopping until the run ends. Always `false` without a turn.
+	 */
+	stop_requested: boolean,
+	/**
 	 *  The next submission goes to your agent and runs Claude Code with commands on and no
 	 *  command sandbox on this OS (SPEC-026 D9): its commands can change anything the user can, so the composer says so
 	 *  before sending.
