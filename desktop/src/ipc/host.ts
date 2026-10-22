@@ -1,4 +1,4 @@
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { type InvokeArgs, invoke, isTauri } from "@tauri-apps/api/core";
 
 import type { WorkbenchFailure } from "../generated/bindings";
 
@@ -45,7 +45,20 @@ function isWorkbenchFailure(value: unknown): value is WorkbenchFailure {
 }
 
 /** Calls host command `command` with `args`; rejects with a {@link CommandError}. */
-export async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+export function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  return invokeChecked<T>(command, args);
+}
+
+/**
+ * Calls a host command that takes a raw binary body instead of named arguments (Tauri carries it
+ * under the Isolation pattern as `application/octet-stream`); rejects with a {@link CommandError}.
+ * A command that answers raw bytes resolves to an `ArrayBuffer`.
+ */
+export function callWithBytes<T>(command: string, body: ArrayBuffer): Promise<T> {
+  return invokeChecked<T>(command, body);
+}
+
+async function invokeChecked<T>(command: string, args?: InvokeArgs): Promise<T> {
   try {
     return await invoke<T>(command, args);
   } catch (error: unknown) {
