@@ -20,6 +20,22 @@ const conventionalDocuments: readonly { path: string; label: string }[] = [
   { path: "tasks.md", label: "Tasks" },
 ];
 
+/**
+ * The document a specification opens at when none of its documents was read before, by the same
+ * convention: its design, else its requirements, else its first Markdown document, else its first
+ * entry (a specification folder can hold configuration files that sort before its documents);
+ * `null` without entries.
+ */
+export function openingDocument(entries: readonly DocumentEntry[]): string | null {
+  const markdown = entries.filter((entry) => entry.kind === "Markdown");
+  const opening =
+    markdown.find((entry) => entry.relative_path === "design.md") ??
+    markdown.find((entry) => entry.relative_path === "requirements.md") ??
+    markdown[0] ??
+    entries[0];
+  return opening?.relative_path ?? null;
+}
+
 /** A quick tab: a conventional document that this specification has. */
 export interface QuickDocument {
   /** The specification-relative path the core knows the document by. */

@@ -28,7 +28,7 @@ import { sessionDestination } from "../editing/oneSessionModel";
 import { useAgentModels } from "./AgentModels";
 import { selectedModel } from "./selectedModel";
 import { runAppCommand } from "../../app/appCommands";
-import { currentPlatform, keyLabel, shortcutLabel } from "../../theme/platform";
+import { currentPlatform, keyLabel, shiftedKeyLabel, shortcutLabel } from "../../theme/platform";
 import {
   canSteerNow,
   attachmentsBlockedReason,
@@ -72,7 +72,7 @@ import "./composer.css";
 /** The keys the composer names in its placeholder and tooltips, as this platform spells them. */
 const enterKey = keyLabel("enter", currentPlatform);
 const steerShortcut = shortcutLabel({ key: "enter" }, currentPlatform);
-const lineBreakShortcut = currentPlatform === "macos" ? `⇧${enterKey}` : `Shift+${enterKey}`;
+const lineBreakShortcut = shiftedKeyLabel("enter", currentPlatform);
 
 /**
  * Where a composer is shown; the compact one (the floating comment composer) has tighter spacing,
@@ -448,7 +448,8 @@ export function Composer({
           {followUps.failure}
         </InlineNotice>
       )}
-      {snapshot.steerRefusal !== null && (
+      {/* A refused steer only matters while the turn runs; once it ends, Send sends the draft. */}
+      {snapshot.steerRefusal !== null && running && (
         <InlineNotice
           severity="information"
           onDismiss={() => {

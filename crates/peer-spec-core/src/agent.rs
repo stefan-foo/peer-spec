@@ -1666,19 +1666,17 @@ impl Workbench {
                 "UPDATE agent_reservations SET cancel_requested=1 WHERE run_id=?1",
                 [run_id],
             )? != 0;
-            if requested {
-                transaction.execute(
-                    "UPDATE agent_runs SET version=version+1 WHERE id=?1",
-                    [run_id],
-                )?;
-            }
-            transaction.commit()?;
-            if requested {
-                let version = state.store.connection.query_row(
-                    "SELECT version FROM agent_runs WHERE id=?1",
+            let version = if requested {
+                Some(transaction.query_row(
+                    "UPDATE agent_runs SET version=version+1 WHERE id=?1 RETURNING version",
                     [run_id],
                     |row| row.get(0),
-                );
+                ))
+            } else {
+                None
+            };
+            transaction.commit()?;
+            if let Some(version) = version {
                 state.publish(crate::ChangeKind::committed(version, |version| {
                     crate::ChangeKind::RunChanged {
                         run_id: run_id.to_owned(),

@@ -336,6 +336,21 @@ button.attachment-file { border: 0; }
 }
 @keyframes work-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
 
+/* A passage a citation revealed is tinted briefly so the eye finds it, over its own background (a code block keeps
+   its fill); Reduce Motion keeps the tint still until it goes. */
+.cited-passage {
+  --cited-tint: color-mix(in srgb, var(--accent, Highlight) 16%, transparent);
+  border-radius: 4px;
+  box-shadow: 0 0 0 4px var(--cited-tint), inset 0 0 0 100vmax var(--cited-tint);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .cited-passage { animation: cited-passage-fade 2.4s ease-in forwards; }
+}
+@keyframes cited-passage-fade {
+  0%, 50% { box-shadow: 0 0 0 4px var(--cited-tint), inset 0 0 0 100vmax var(--cited-tint); }
+  100% { box-shadow: 0 0 0 4px transparent, inset 0 0 0 100vmax transparent; }
+}
+
 /* Native message rows own their rounded surface; keep the web canvas transparent.
    Padding belongs to the measured root so font changes cannot clip the last line. */
 html:has(.native-message-body), body:has(.native-message-body) { background: transparent; }
