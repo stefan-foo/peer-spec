@@ -278,8 +278,11 @@
   // --- Unavailable images (SCN-220) --------------------------------------------------------------------------
   // An image the asset protocol refused (changed on disk, not downloaded), or one the core left without a
   // reference because the file is not in the inventory, becomes a visible placeholder instead of the engine's
-  // broken-image glyph.
+  // broken-image glyph. A message attachment's image is left to the renderer, which marks its tile failed.
+  const attachmentAttribute = protocol.references.attachment.attribute;
+
   function showUnavailable(image) {
+    if (image.hasAttribute(attachmentAttribute)) return;
     const alternative = image.getAttribute("alt") || "";
     const placeholder = document.createElement("span");
     placeholder.className = "image-unavailable";

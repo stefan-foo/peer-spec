@@ -424,19 +424,18 @@ export function DiscussionThread({
   };
   // An image opens the preview over the window; any other file opens in its application.
   const openMessageAttachment = useCallback(
-    ({ messageId, index }: OpenAttachmentRequest) => {
+    ({ messageId, digest }: OpenAttachmentRequest) => {
       const opening = attachmentOpening(
         messages?.find((message) => message.id === messageId)?.attachments ?? [],
-        index,
+        digest,
       );
       if (opening === null) return;
       if (opening.kind === "preview") {
         setPreview({ images: opening.images, index: opening.index });
         return;
       }
-      const { digest, name } = opening.attachment;
-      openAttachment(digest, name).catch((error: unknown) => {
-        setActionFailure(`${name} could not be opened: ${describeFailure(error)}`);
+      openAttachment(digest).catch((error: unknown) => {
+        setActionFailure(`${opening.attachment.name} could not be opened: ${describeFailure(error)}`);
       });
     },
     [messages],

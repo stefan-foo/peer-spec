@@ -146,8 +146,8 @@ interface ContentSurfaceProps {
   /** Sends suggested reply `index` under the own-agent answer the person chose (`sendSuggestedReply`). */
   onSendSuggestedReply?: (messageId: string, index: number) => void;
   /**
-   * The person chose attachment `index` of a transcript message (`openAttachment`): an image opens the preview, any
-   * other file opens in its application. The surface checks the generation and that it is shown.
+   * The person chose the attachment with `digest` of a transcript message (`openAttachment`): an image opens the
+   * preview, any other file opens in its application. The surface checks the generation and that it is shown.
    */
   onOpenAttachment?: (request: OpenAttachmentRequest) => void;
   /**

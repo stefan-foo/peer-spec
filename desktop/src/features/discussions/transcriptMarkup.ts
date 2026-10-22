@@ -267,7 +267,7 @@ const singleImageBox = { width: 240, height: 180 };
 
 /**
  * The size of a single image in the transcript: its recorded size scaled down to fit the box, never up.
- * The markup carries it as `width` and `height`, so the space is reserved before the bytes arrive.
+ * The markup carries it as `data-ps-attachment-size`, so the space is reserved before the bytes arrive.
  */
 export function singleImageSize(width: number, height: number): { width: number; height: number } {
   const scale = Math.min(1, singleImageBox.width / width, singleImageBox.height / height);
@@ -275,35 +275,32 @@ export function singleImageSize(width: number, height: number): { width: number;
 }
 
 /**
- * One image tile. `position` is the attachment's place among all of the message's attachments (1-based,
- * `aria-posinset`): the renderer posts it as the index when the person opens the tile. `rest` is the number the
- * overlay shows on the last tile of a message with more images than tiles.
+ * One image tile, which the renderer makes a button naming the picture's digest to the host when the person opens
+ * it. `rest` is the number the overlay shows on the last tile of a message with more images than tiles.
  */
 function imageMarkup(
   attachment: Attachment,
-  position: number,
-  total: number,
   single: { width: number; height: number } | null,
   rest: number | null,
 ): string {
   const name = escapeText(attachment.name);
-  const size = single === null ? "" : ` width="${String(single.width)}" height="${String(single.height)}"`;
+  const size =
+    single === null ? "" : ` data-ps-attachment-size="${String(single.width)}x${String(single.height)}"`;
   const label = rest === null ? `Preview ${name}` : `Preview ${String(rest)} images, starting with ${name}`;
   const overlay =
     rest === null ? "" : `<span class="attachment-overflow" aria-hidden="true">+${String(rest)}</span>`;
   return (
-    `<span class="attachment-image" role="button" aria-posinset="${String(position)}" aria-setsize="${String(total)}" aria-label="${label}" title="${name}">` +
-    `<img data-ps-attachment="${attachment.digest}" alt=""${size}>` +
-    `<span class="attachment-fallback" title="Couldn’t load ${name}">${name}</span>${overlay}</span>`
+    `<span class="attachment-image" aria-label="${label}" title="${name}">` +
+    `<img data-ps-attachment="${attachment.digest}"${size} alt="">${overlay}</span>`
   );
 }
 
-/** One file chip: its type glyph (the renderer draws it), name and size. */
-function fileChipMarkup(attachment: Attachment, position: number, total: number, extra: boolean): string {
+/** One file chip, which the renderer makes a button: its type glyph (the renderer draws it), name and size. */
+function fileChipMarkup(attachment: Attachment, extra: boolean): string {
   const name = escapeText(attachment.name);
   const size = formatBytes(attachment.bytes);
   return (
-    `<span class="attachment-file${extra ? " is-extra" : ""}" role="button" aria-posinset="${String(position)}" aria-setsize="${String(total)}" aria-label="Open ${name} in the default app" title="${name} · ${size}">` +
+    `<span class="attachment-file${extra ? " is-extra" : ""}" data-ps-attachment="${attachment.digest}" aria-label="Open ${name} in the default app" title="${name} · ${size}">` +
     `<span class="attachment-glyph"></span><span class="attachment-file-name">${name}</span><span class="attachment-file-size">${size}</span></span>`
   );
 }
@@ -316,28 +313,24 @@ function fileChipMarkup(attachment: Attachment, position: number, total: number,
  */
 export function attachmentsMarkup(attachments: ReadonlyArray<Attachment>): string {
   if (attachments.length === 0) return "";
-  const total = attachments.length;
-  const entries = attachments.map((attachment, index) => ({ attachment, position: index + 1 }));
-  const images = entries.filter(({ attachment }) => isImageAttachment(attachment));
-  const files = entries.filter(({ attachment }) => !isImageAttachment(attachment));
+  const images = attachments.filter(isImageAttachment);
+  const files = attachments.filter((attachment) => !isImageAttachment(attachment));
   const lone = images.length === 1 ? images[0] : undefined;
-  const width = lone?.attachment.width ?? 0;
-  const height = lone?.attachment.height ?? 0;
+  const width = lone?.width ?? 0;
+  const height = lone?.height ?? 0;
   const loneSize = width > 0 && height > 0 ? singleImageSize(width, height) : null;
-  const tiles = images.slice(0, shownImageTiles).map(({ attachment, position }, index) => {
+  const tiles = images.slice(0, shownImageTiles).map((attachment, index) => {
     const rest =
       images.length > shownImageTiles && index === shownImageTiles - 1
         ? images.length - shownImageTiles + 1
         : null;
-    return imageMarkup(attachment, position, total, loneSize, rest);
+    return imageMarkup(attachment, loneSize, rest);
   });
   const imageBlock =
     tiles.length === 0
       ? ""
       : `<div class="attachment-images${loneSize === null ? "" : " is-single"}">${tiles.join("")}</div>`;
-  const chips = files.map(({ attachment, position }, index) =>
-    fileChipMarkup(attachment, position, total, index >= shownFileChips),
-  );
+  const chips = files.map((attachment, index) => fileChipMarkup(attachment, index >= shownFileChips));
   const collapsed = files.length > shownFileChips;
   const fileBlock =
     chips.length === 0

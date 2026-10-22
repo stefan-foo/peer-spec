@@ -1,8 +1,9 @@
-import { type KeyboardEvent, type ReactElement, useRef } from "react";
+import { type KeyboardEvent, type ReactElement, useEffect, useRef } from "react";
 
-import { Icon, formatBytes } from "../../components";
+import { Icon, Tooltip, formatBytes } from "../../components";
 import type { Attachment } from "../../generated/bindings";
 import { attachmentUrl } from "../../ipc/attachments";
+import { isImageAttachment } from "../discussions/attachmentModel";
 import { claimedType } from "./attachmentFiles";
 import type { PendingAttachment } from "./composerSession";
 
@@ -36,82 +37,138 @@ function Cross(): ReactElement {
   );
 }
 
-interface TileProps {
-  name: string;
-  /** What the tile's tooltip and spoken name add to the file name. */
-  size: string;
-  isImage: boolean;
-  /** The picture of an image tile. */
-  source: string | null;
-  mediaType: string;
-  /** The file is still being added. */
-  busy: boolean;
-  /** The selected model cannot read this image. */
-  unreadable: string | null;
-  /** Takes the attachment off the draft; absent while it is being added. */
-  onRemove: (() => void) | null;
+/** What a tile shows: an attachment the core stored, or a file still being added. */
+type TileItem = { stored: Attachment } | { pending: PendingAttachment };
+
+/** What a tile says about its item, whichever kind it is. */
+function describe(item: TileItem): { name: string; bytes: number; isImage: boolean; mediaType: string } {
+  if ("stored" in item) {
+    const { name, bytes, media_type: mediaType } = item.stored;
+    return { name, bytes, isImage: isImageAttachment(item.stored), mediaType };
+  }
+  const { name, bytes, kind } = item.pending;
+  return { name, bytes, isImage: kind === "image", mediaType: claimedType({ name, type: "" }) };
+}
+
+/**
+ * The picture of a stored image tile. While the stored picture loads, the chosen file's local picture
+ * stays under it (`preview`); the tile lets it go once the stored one has loaded, and when it goes away.
+ */
+function StoredPicture({
+  attachment,
+  preview,
+  onPreviewDone,
+}: {
+  attachment: Attachment;
+  preview: string | undefined;
+  onPreviewDone: (attachmentId: string) => void;
+}): ReactElement {
+  const { id, digest } = attachment;
+  useEffect(
+    () => () => {
+      onPreviewDone(id);
+    },
+    [id, onPreviewDone],
+  );
+  return (
+    <>
+      {preview !== undefined && (
+        <img className="composer-attachment-preview" src={preview} alt="" draggable={false} />
+      )}
+      <img
+        src={attachmentUrl(digest)}
+        alt=""
+        draggable={false}
+        onLoad={() => {
+          onPreviewDone(id);
+        }}
+      />
+    </>
+  );
 }
 
 function Tile({
-  name,
-  size,
-  isImage,
-  source,
-  mediaType,
-  busy,
+  item,
+  preview,
   unreadable,
   onRemove,
-}: TileProps): ReactElement {
+  onPreviewDone,
+}: {
+  item: TileItem;
+  /** The local picture of a stored image that is still loading, if any. */
+  preview: string | undefined;
+  /** Why the selected model cannot read this image, or `null`. */
+  unreadable: string | null;
+  /** Takes the attachment off the draft; absent while it is being added. */
+  onRemove: (() => void) | null;
+  onPreviewDone: (attachmentId: string) => void;
+}): ReactElement {
+  const { name, bytes, isImage, mediaType } = describe(item);
+  const busy = "pending" in item;
+  const size = formatBytes(bytes);
+  const warning = isImage ? unreadable : null;
   const onKeyDown = (event: KeyboardEvent<HTMLLIElement>): void => {
     if (onRemove === null || (event.key !== "Delete" && event.key !== "Backspace")) return;
     event.preventDefault();
     onRemove();
   };
   return (
-    <li
-      className="composer-attachment"
-      data-kind={isImage ? "image" : "file"}
-      data-busy={busy || undefined}
-      aria-label={`${name}, ${size}${busy ? ", being added" : ""}`}
-      title={`${name} · ${size}`}
-      tabIndex={0}
-      onKeyDown={onKeyDown}
-    >
-      {isImage ? (
-        <span className="composer-attachment-picture">
-          {source !== null && <img src={source} alt="" draggable={false} />}
-        </span>
-      ) : (
-        <>
-          <span className="composer-attachment-glyph">
-            <Icon name="file" size={14} />
-          </span>
-          <span className="composer-attachment-text">
-            <span className="composer-attachment-name">{name}</span>
-            <span className="composer-attachment-meta">
-              {fileLabel(name, mediaType)} · {size}
-            </span>
-          </span>
-        </>
-      )}
-      {busy && <span className="composer-attachment-busy" role="status" aria-label={`Adding ${name}`} />}
-      {unreadable !== null && (
-        <span className="composer-attachment-badge" role="img" aria-label={unreadable} title={unreadable}>
-          <Icon name="warning" size={11} filled />
-        </span>
-      )}
-      {onRemove !== null && (
-        <button
-          type="button"
-          className="composer-attachment-remove"
-          aria-label={`Remove ${name}`}
-          tabIndex={-1}
-          onClick={onRemove}
+    <Tooltip<HTMLLIElement> label={warning === null ? `${name} · ${size}` : `${name} · ${size} · ${warning}`}>
+      {({ ref, describedBy }) => (
+        <li
+          ref={ref}
+          className="composer-attachment"
+          data-kind={isImage ? "image" : "file"}
+          data-busy={busy || undefined}
+          aria-label={`${name}, ${size}${busy ? ", being added" : ""}`}
+          aria-describedby={describedBy}
+          tabIndex={0}
+          onKeyDown={onKeyDown}
         >
-          <Cross />
-        </button>
+          {isImage ? (
+            <span className="composer-attachment-picture">
+              {"stored" in item ? (
+                <StoredPicture attachment={item.stored} preview={preview} onPreviewDone={onPreviewDone} />
+              ) : (
+                item.pending.previewUrl !== null && (
+                  <img src={item.pending.previewUrl} alt="" draggable={false} />
+                )
+              )}
+            </span>
+          ) : (
+            <>
+              <span className="composer-attachment-glyph">
+                <Icon name="file" size={14} />
+              </span>
+              <span className="composer-attachment-text">
+                <span className="composer-attachment-name">{name}</span>
+                <span className="composer-attachment-meta">
+                  {fileLabel(name, mediaType)} · {size}
+                </span>
+              </span>
+            </>
+          )}
+          {busy && <span className="composer-attachment-busy" role="status" aria-label={`Adding ${name}`} />}
+          {warning !== null && (
+            // The tile's tooltip carries the warning too: a second tooltip on the badge would overlap it.
+            <span className="composer-attachment-badge" role="img" aria-label={warning}>
+              <Icon name="warning" size={11} filled />
+            </span>
+          )}
+          {onRemove !== null && (
+            <button
+              type="button"
+              className="composer-attachment-remove"
+              aria-label={`Remove ${name}`}
+              tabIndex={-1}
+              onClick={onRemove}
+            >
+              <Cross />
+            </button>
+          )}
+        </li>
       )}
-    </li>
+    </Tooltip>
   );
 }
 
@@ -128,15 +185,21 @@ function Tile({
 export function ComposerAttachments({
   attachments,
   pending,
+  previews,
   unreadable,
   onRemove,
+  onPreviewDone,
   onEmpty,
 }: {
   attachments: readonly Attachment[];
   pending: readonly PendingAttachment[];
+  /** The local picture of each stored image that is still loading, by attachment id. */
+  previews: ReadonlyMap<string, string>;
   /** Why the selected model cannot read images (the tiles' warning), or `null`. */
   unreadable: string | null;
   onRemove: (attachmentId: string) => void;
+  /** A stored image has loaded in its tile, or its tile went away: its local picture is let go. */
+  onPreviewDone: (attachmentId: string) => void;
   /** The last tile was removed from the keyboard or the pointer: the focus has nowhere to go. */
   onEmpty: () => void;
 }): ReactElement | null {
@@ -153,32 +216,26 @@ export function ComposerAttachments({
   };
   return (
     <ul className="composer-attachments" ref={list} aria-label="Attachments">
-      {attachments.map((item, index) => (
+      {attachments.map((attachment, index) => (
         <Tile
-          key={item.id}
-          name={item.name}
-          size={formatBytes(item.bytes)}
-          isImage={item.width !== null}
-          source={item.width === null ? null : attachmentUrl(item.digest)}
-          mediaType={item.media_type}
-          busy={false}
-          unreadable={item.width === null ? null : unreadable}
+          key={attachment.id}
+          item={{ stored: attachment }}
+          preview={previews.get(attachment.id)}
+          unreadable={unreadable}
           onRemove={() => {
-            remove(index, item.id);
+            remove(index, attachment.id);
           }}
+          onPreviewDone={onPreviewDone}
         />
       ))}
       {pending.map((item) => (
         <Tile
           key={item.key}
-          name={item.name}
-          size={formatBytes(item.bytes)}
-          isImage={item.kind === "image"}
-          source={item.previewUrl}
-          mediaType={claimedType({ name: item.name, type: "" })}
-          busy
-          unreadable={item.kind === "image" ? unreadable : null}
+          item={{ pending: item }}
+          preview={undefined}
+          unreadable={unreadable}
           onRemove={null}
+          onPreviewDone={onPreviewDone}
         />
       ))}
     </ul>

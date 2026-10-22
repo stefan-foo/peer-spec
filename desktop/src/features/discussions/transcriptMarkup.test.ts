@@ -613,26 +613,30 @@ describe("attachment markup", () => {
     expect(html.match(/class="attachment-image"/g)).toHaveLength(4);
     expect(html.match(/attachment-overflow/g)).toHaveLength(1);
     expect(html).toContain(">+3</span>");
-    // The fourth image is the fifth attachment.
-    expect(html).toContain(
-      'aria-posinset="5" aria-setsize="7" aria-label="Preview 3 images, starting with shot-4.png"',
-    );
+    expect(html).toContain('aria-label="Preview 3 images, starting with shot-4.png"');
+    // Each tile names its picture by digest; only a lone image carries a size.
+    expect(html).toContain(`data-ps-attachment="${picture(4).digest}"`);
+    expect(html).not.toContain("data-ps-attachment-size");
     expect(html).not.toContain("is-single");
   });
 
   it("keeps a lone image's aspect and collapses files past the fourth", () => {
     const single = attachmentsMarkup([picture(1, 640, 400)]);
     expect(single).toContain("attachment-images is-single");
-    expect(single).toContain('width="240" height="150"');
+    expect(single).toContain('data-ps-attachment-size="240x150"');
     const files = attachmentsMarkup([1, 2, 3, 4, 5, 6].map(document));
     expect(files.match(/class="attachment-file"/g)).toHaveLength(4);
+    // A file chip names its file by digest.
+    expect(files).toContain(`data-ps-attachment="${document(1).digest}"`);
     expect(files.match(/attachment-file is-extra/g)).toHaveLength(2);
     expect(files).toContain("<summary>+2 files</summary>");
     expect(attachmentsMarkup([1, 2, 3, 4].map(document))).not.toContain("<details");
   });
 
-  it("makes an image without a recorded size a grid tile, and nothing for no attachments", () => {
-    expect(attachmentsMarkup([picture(1, null, null)])).not.toContain("is-single");
+  it("shows a file without a recorded pixel size as a chip, and nothing for no attachments", () => {
+    const html = attachmentsMarkup([picture(1, null, null)]);
+    expect(html).toContain('class="attachment-file"');
+    expect(html).not.toContain("attachment-images");
     expect(attachmentsMarkup([])).toBe("");
   });
 });

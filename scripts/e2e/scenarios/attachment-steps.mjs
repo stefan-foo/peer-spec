@@ -62,9 +62,21 @@ export function pngBytes(width, height, hue) {
   ]);
 }
 
-/** A small text-like PDF stand-in: the core recognises PDF by its leading bytes. */
-export function pdfBytes() {
-  return Buffer.from("%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n");
+/** A small text-like PDF stand-in (the core recognises PDF by its leading bytes), padded with blanks to `size` bytes when that is larger. */
+export function pdfBytes(size = 0) {
+  const pdf = Buffer.from("%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n");
+  return size > pdf.length ? Buffer.concat([pdf, Buffer.alloc(size - pdf.length, 0x20)]) : pdf;
+}
+
+/**
+ * The body of a raw-bytes host call as `ipc/attachments.ts` frames it: a 4-byte big-endian length N, a UTF-8 JSON
+ * header of N bytes, then the payload.
+ */
+export function uploadFrame(header, payload) {
+  const json = Buffer.from(JSON.stringify(header), "utf8");
+  const length = Buffer.alloc(4);
+  length.writeUInt32BE(json.length);
+  return Buffer.concat([length, json, payload]);
 }
 
 /** Writes the files a scenario picks through the file input into `directory` and returns their paths by name. */
@@ -160,19 +172,23 @@ export async function pickFiles(app, paths) {
   }
 }
 
-/** The tray's tiles: name (from the accessible name), kind, busy and warning state, and box in CSS pixels. */
+/**
+ * The tray's tiles: name (from the accessible name), kind, busy and warning state, and box in CSS pixels. A stored
+ * image's picture is the stored one, not the local preview that stays under it until the stored one has loaded.
+ */
 export function tiles(window, scope = null) {
   const selector = scope === null ? TILE : `${scope} .composer-attachment`;
   return window.evaluate(`[...document.querySelectorAll(${JSON.stringify(selector)})].map((tile) => {
     const box = tile.getBoundingClientRect();
+    const picture = tile.querySelector("img:not(.composer-attachment-preview)");
     return {
       label: tile.getAttribute("aria-label"),
       kind: tile.dataset.kind,
       busy: tile.dataset.busy === "true",
       warning: tile.querySelector(".composer-attachment-badge") !== null,
       removable: tile.querySelector(".composer-attachment-remove") !== null,
-      image: tile.querySelector("img")?.getAttribute("src") ?? null,
-      loaded: tile.querySelector("img") === null ? null : tile.querySelector("img").complete && tile.querySelector("img").naturalWidth > 0,
+      image: picture?.getAttribute("src") ?? null,
+      loaded: picture === null ? null : picture.complete && picture.naturalWidth > 0,
       x: box.x, y: box.y, width: box.width, height: box.height,
     };
   })`);

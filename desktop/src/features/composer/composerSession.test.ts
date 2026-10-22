@@ -48,7 +48,7 @@ const state: ComposerState = {
   to_unavailable: null,
   agents: [],
   attachments_unavailable: null,
-  attachments: { images: "Supported", files: "Supported" },
+  image_input: "Supported",
 };
 
 const comment = {
@@ -679,11 +679,13 @@ describe("Attachments", () => {
     height: null,
     digest: id.repeat(64).slice(0, 64),
   });
+  const released: string[] = [];
   const files = {
-    prepare: (file: File) => Promise.resolve({ blob: file }),
-    previewUrl: () => "blob:preview",
-    releasePreview: () => undefined,
-    storedReady: () => Promise.resolve(),
+    prepare: (file: File) => Promise.resolve(file),
+    previewUrl: (file: Blob) => `blob:${file instanceof File ? file.name : "preview"}`,
+    releasePreview: (url: string) => {
+      released.push(url);
+    },
   };
 
   it("adds files and saves typed text one after another from the revision each leaves, losing no text", async () => {
@@ -731,6 +733,55 @@ describe("Attachments", () => {
     expect(snapshot.draft.body).toBe("Look at these");
     expect(snapshot.projection.text).toBe("Look at these");
     expect(snapshot.attachmentFailure).toBeNull();
+  });
+
+  it("keeps a stored image's local picture until its tile has loaded the stored one, and lets go of a removed one's", async () => {
+    released.length = 0;
+    const host = fakeApi();
+    let head = { ...draft, revision: 1 };
+    host.api.addDraftAttachment = (_id, _expected, name) => {
+      head = {
+        ...head,
+        revision: head.revision + 1,
+        attachments: [
+          ...head.attachments,
+          { ...stored(String(head.attachments.length + 1), name), width: 4, height: 4 },
+        ],
+      };
+      return Promise.resolve(head);
+    };
+    host.api.removeDraftAttachment = (_id, _expected, attachmentId) => {
+      head = {
+        ...head,
+        revision: head.revision + 1,
+        attachments: head.attachments.filter((item) => item.id !== attachmentId),
+      };
+      return Promise.resolve(head);
+    };
+    const session = new ComposerSession(
+      draft,
+      { api: host.api, newId: () => "id", later: () => () => undefined, attachmentFiles: files },
+      { Specification: { specification_id: "s1" } },
+    );
+    await session.load();
+    session.addAttachments(
+      [new File(["x"], "a.png", { type: "image/png" }), new File(["y"], "b.png", { type: "image/png" })],
+      false,
+    );
+    await session.save();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect([...session.getSnapshot().attachmentPreviews]).toEqual([
+      ["1", "blob:a.png"],
+      ["2", "blob:b.png"],
+    ]);
+    expect(released).toEqual([]);
+
+    session.releaseAttachmentPreview("1");
+    expect(released).toEqual(["blob:a.png"]);
+    session.removeAttachment("2");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(released).toEqual(["blob:a.png", "blob:b.png"]);
+    expect(session.getSnapshot().attachmentPreviews.size).toBe(0);
   });
 
   it("names a pasted screenshot image.png, image-1.png and refuses what the limits or the discussion do not take", async () => {

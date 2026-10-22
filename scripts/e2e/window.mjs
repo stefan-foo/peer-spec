@@ -306,12 +306,20 @@ export class AppWindow {
 
   /** Captures the window as `<name>.png` in the scenario's directory and returns the path. */
   async screenshot(name) {
-    // Two animation frames, so the last state change is painted before the capture.
+    return this.#saveScreenshot(name, await this.#capture());
+  }
+
+  /** The whole window as base64 PNG, painted after two animation frames so the last state change is in it. */
+  async #capture() {
     await this.evaluate("new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
     const { data } = await this.send("Page.captureScreenshot", { format: "png" });
+    return data;
+  }
+
+  #saveScreenshot(name, base64) {
     mkdirSync(this.#screenshotDirectory, { recursive: true });
     const path = join(this.#screenshotDirectory, `${name}.png`);
-    writeFileSync(path, Buffer.from(data, "base64"));
+    writeFileSync(path, Buffer.from(base64, "base64"));
     return path;
   }
 
@@ -322,8 +330,7 @@ export class AppWindow {
    * magnified in the page, pixel for pixel.
    */
   async screenshotRegion(name, rect, scale = 4) {
-    await this.evaluate("new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
-    const { data } = await this.send("Page.captureScreenshot", { format: "png" });
+    const data = await this.#capture();
     const cropped = await this.evaluate(`(async () => {
       // A bitmap, not an image element: the page's policy allows no data: image.
       const bytes = Uint8Array.from(atob("${data}"), (character) => character.charCodeAt(0));
@@ -338,10 +345,7 @@ export class AppWindow {
       context.drawImage(image, rect.x * ratio, rect.y * ratio, rect.width * ratio, rect.height * ratio, 0, 0, canvas.width, canvas.height);
       return canvas.toDataURL("image/png").split(",")[1];
     })()`);
-    mkdirSync(this.#screenshotDirectory, { recursive: true });
-    const path = join(this.#screenshotDirectory, `${name}.png`);
-    writeFileSync(path, Buffer.from(cropped, "base64"));
-    return path;
+    return this.#saveScreenshot(name, cropped);
   }
 
   async #clickQuery(query, options) {

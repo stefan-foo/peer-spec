@@ -43,7 +43,7 @@ const readyState: ComposerState = {
   to_unavailable: null,
   agents: [],
   attachments_unavailable: null,
-  attachments: { images: "Supported", files: "Supported" },
+  image_input: "Supported",
 };
 
 /** The core's answer while the discussion's own turn `r1` runs. */
@@ -86,6 +86,7 @@ function snapshot(overrides: Partial<ComposerSnapshot>): ComposerSnapshot {
     refinementFailure: null,
     unsaved: false,
     pendingAttachments: [],
+    attachmentPreviews: new Map(),
     attachmentFailure: null,
     ...overrides,
   };
@@ -240,7 +241,7 @@ const notes: Attachment = {
 const withFiles = (...attachments: Attachment[]) => ({ draft: { ...draft("c1"), attachments } });
 const imagesUnsupported = {
   ...readyState,
-  attachments: { images: "Unsupported", files: "Supported" },
+  image_input: "Unsupported",
 } as const;
 
 describe("attachments", () => {
@@ -258,7 +259,7 @@ describe("attachments", () => {
     const blocked = advise({ ...withFiles(screenshot), state: imagesUnsupported });
     expect(blocked).toMatchObject({ canSend: false, help: "Fixture can’t read images", plainHelp: true });
     expect(advise({ ...withFiles(notes), state: imagesUnsupported }).canSend).toBe(true);
-    const unknown = { ...readyState, attachments: { images: "Unknown", files: "Unknown" } } as const;
+    const unknown = { ...readyState, image_input: "Unknown" } as const;
     expect(advise({ ...withFiles(screenshot), state: unknown }).canSend).toBe(true);
     // Chat posts the image for the people reading it; no model reads it.
     expect(advise({ to: chat, ...withFiles(screenshot), state: imagesUnsupported }).canSend).toBe(true);
