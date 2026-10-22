@@ -19,6 +19,7 @@
 //! - [`guest`]: joining a session by invitation or discovery up to an open connection group.
 //! - [`lifecycle`]: installation-local capability, ownership, generation fences and teardown;
 //! - [`persistence`]: schema 17 and transaction-scoped trust adapters; schema 19 roles.
+//! - [`attachment_notes`]: the attachments of shared messages on the wire (`attachments`).
 //! - [`share`]: the contracts between transport, the host share domain and the guest replica.
 //! - [`hosting`]: the host share domain: Share, access, the event log, commands and schema 21.
 //! - [`replica`]: the guest replica (join, record application, folder, outbox; schema 22;
@@ -34,6 +35,7 @@
 //! and `rcgen`; `host` and `guest` on the modules above except `discovery`. The future session
 //! runtime, storage and interface bindings will depend on this module, never the reverse.
 pub(crate) mod activity;
+pub mod attachment_notes;
 pub mod code_context;
 pub mod discovery;
 pub mod enrollment;

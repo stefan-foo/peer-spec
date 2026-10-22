@@ -463,6 +463,7 @@ const repairDraft: Draft = {
   scope: "Inline",
   visibility: "Everyone",
   composer_preferences: { to: { kind: "chat" }, model: null },
+  attachments: [],
 };
 const repairModel = { model: { provider: "codex", model_id: "repair-model" }, reasoning_effort: "high" };
 

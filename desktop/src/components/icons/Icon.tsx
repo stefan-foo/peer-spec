@@ -6,7 +6,7 @@
  */
 import type { ReactElement } from "react";
 
-import { type PhosphorName, phosphorGlyphs } from "./phosphor";
+import { type PhosphorGlyph, type PhosphorName, phosphorGlyphs } from "./phosphor";
 
 import "./Icon.css";
 
@@ -45,6 +45,8 @@ const glyphs = {
   home: "House", // house
   rename: "PencilSimple", // pencil
   delete: "Trash", // trash
+  copy: "Copy", // doc.on.doc
+  openExternally: "ArrowSquareOut", // arrow.up.forward.square
   reopen: "ArrowUUpLeft", // arrow.uturn.backward
   revert: "ArrowUUpLeft", // arrow.uturn.backward, undo an applied suggestion
   attached: "Link", // link
@@ -78,11 +80,22 @@ const glyphs = {
   error: "WarningCircle", // exclamationmark.circle.fill
 } as const satisfies Record<string, PhosphorName>;
 
+/**
+ * Meanings Phosphor's vendored set has no glyph for, drawn here as one stroked centre line on a
+ * 16-unit grid with round caps and joins. `attach` is the composer's paperclip.
+ */
+const drawn = {
+  attach: "M10.6 4.6 5.4 9.8a1.4 1.4 0 0 0 2 2l5.5-5.5a2.8 2.8 0 0 0-4-4L3.4 7.8a4.2 4.2 0 0 0 6 6l4.4-4.4", // paperclip
+} as const;
+
+/** The weight of the vendored glyphs once stroked: 24 of their 256 units, i.e. 1.5 of these. */
+const drawnStrokeWidth = 1.5;
+
 /** What an icon means. */
-export type IconName = keyof typeof glyphs;
+export type IconName = keyof typeof glyphs | keyof typeof drawn;
 
 /** Every icon meaning, for the gallery and tests. */
-export const iconNames = Object.keys(glyphs) as IconName[];
+export const iconNames = [...Object.keys(glyphs), ...Object.keys(drawn)] as IconName[];
 
 /** Props of {@link Icon}. */
 export interface IconProps {
@@ -111,7 +124,26 @@ const mirrored: ReadonlySet<IconName> = new Set(["panel", "back"]);
  * control or row around it carries the accessible name.
  */
 export function Icon({ name, size = 16, filled = false }: IconProps): ReactElement {
-  const glyph = phosphorGlyphs[glyphs[name]];
+  if (name in drawn) {
+    return (
+      <svg
+        className="ps-icon"
+        width={size}
+        height={size}
+        viewBox="0 0 16 16"
+        fill="none"
+        aria-hidden="true"
+        focusable="false"
+        stroke="currentColor"
+        strokeWidth={drawnStrokeWidth}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <path d={drawn[name as keyof typeof drawn]} />
+      </svg>
+    );
+  }
+  const glyph: PhosphorGlyph = phosphorGlyphs[glyphs[name as keyof typeof glyphs]];
   return (
     <svg
       className="ps-icon"
@@ -126,7 +158,7 @@ export function Icon({ name, size = 16, filled = false }: IconProps): ReactEleme
       strokeLinejoin={filled ? undefined : "round"}
       data-mirrored={mirrored.has(name) || undefined}
     >
-      {(filled ? glyph.fill : glyph.regular).map((d) => (
+      {(filled ? (glyph.fill ?? glyph.regular) : glyph.regular).map((d) => (
         <path key={d} d={d} />
       ))}
     </svg>

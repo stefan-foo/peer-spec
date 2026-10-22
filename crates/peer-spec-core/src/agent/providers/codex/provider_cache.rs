@@ -80,15 +80,17 @@ struct ProbeKey {
     operating_system: String,
 }
 
-/// Which prompt-protocol contract a session needs before model-visible input is submitted.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(in crate::agent) enum ProtocolContract {
-    /// Separate prompt context only.
-    Context,
-    /// Separate prompt context plus explicit skill activation.
-    Skills,
+/// What a session needs of the installed Codex before model-visible input is submitted, besides
+/// the separate prompt context every session needs (the default: nothing more). A passed check is
+/// cached per program and contract.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(in crate::agent) struct ProtocolContract {
+    /// Explicit skill activation.
+    pub skills: bool,
+    /// `localImage` input items.
+    pub images: bool,
     /// Worker context compaction.
-    Compaction,
+    pub compaction: bool,
 }
 
 /// One cached discovery: the executable, the configuration digest and where the discovery ran.
@@ -194,17 +196,7 @@ impl ProviderCache {
             return Ok(());
         }
         let overrides = policy::spawn_overrides(&configuration.switches());
-        match contract {
-            ProtocolContract::Context => {
-                prompt_protocol::verify(executable, scratch, &overrides, stop)
-            }
-            ProtocolContract::Skills => {
-                prompt_protocol::verify_skills(executable, scratch, &overrides, stop)
-            }
-            ProtocolContract::Compaction => {
-                prompt_protocol::verify_compaction(executable, scratch, &overrides, stop)
-            }
-        }?;
+        prompt_protocol::verify(executable, scratch, &overrides, stop, contract)?;
         let mut state = self.lock();
         if state.protocols.len() >= ENTRY_LIMIT {
             state.protocols.clear();

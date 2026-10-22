@@ -9,7 +9,8 @@
 /** Path data of one Phosphor glyph per weight, on a 256-unit grid. */
 export interface PhosphorGlyph {
   readonly regular: readonly string[];
-  readonly fill: readonly string[];
+  /** The filled weight; absent for a glyph the interface only draws as an outline. */
+  readonly fill?: readonly string[];
 }
 
 export const phosphorGlyphs = {
@@ -421,6 +422,16 @@ export const phosphorGlyphs = {
     ],
     fill: [
       "M208,80H176V56a48,48,0,0,0-96,0V80H48A16,16,0,0,0,32,96V208a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V96A16,16,0,0,0,208,80Zm-80,84a12,12,0,1,1,12-12A12,12,0,0,1,128,164Zm32-84H96V56a32,32,0,0,1,64,0Z",
+    ],
+  },
+  Copy: {
+    regular: [
+      "M216,32H88a8,8,0,0,0-8,8V80H40a8,8,0,0,0-8,8V216a8,8,0,0,0,8,8H168a8,8,0,0,0,8-8V176h40a8,8,0,0,0,8-8V40A8,8,0,0,0,216,32ZM160,208H48V96H160Zm48-48H176V88a8,8,0,0,0-8-8H96V48H208Z",
+    ],
+  },
+  ArrowSquareOut: {
+    regular: [
+      "M224,104a8,8,0,0,1-16,0V59.32l-66.33,66.34a8,8,0,0,1-11.32-11.32L196.68,48H152a8,8,0,0,1,0-16h64a8,8,0,0,1,8,8Zm-40,24a8,8,0,0,0-8,8v72H48V80h72a8,8,0,0,0,0-16H48A16,16,0,0,0,32,80V208a16,16,0,0,0,16,16H176a16,16,0,0,0,16-16V136A8,8,0,0,0,184,128Z",
     ],
   },
 } as const satisfies Record<string, PhosphorGlyph>;

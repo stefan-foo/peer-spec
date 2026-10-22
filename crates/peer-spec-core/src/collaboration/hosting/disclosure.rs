@@ -444,7 +444,7 @@ pub(super) fn local_conversation(
 }
 
 /// The stored identity of a message named by its wire identity, whatever its letter case.
-pub(super) fn local_message(
+pub(crate) fn local_message(
     connection: &Connection,
     wire: WireUuid,
 ) -> Result<Option<String>, WorkbenchError> {

@@ -1,5 +1,6 @@
 //! Skill metadata and package reads must not block the live provider's event and acknowledgement loop.
 use super::prompt_protocol;
+use super::provider_cache::ProtocolContract;
 use crate::agent::{capture::Capture, skills, steering};
 use crate::{Cancellation, WorkbenchError};
 use std::path::Path;
@@ -36,11 +37,15 @@ impl Preparation {
                 )?;
                 prepared.text = skills::rewrite_mentions(&delivery.source_body, &delivery.body)?;
                 if !prepared.inputs.is_empty() && !protocol_verified {
-                    prompt_protocol::verify_skills(
+                    prompt_protocol::verify(
                         Path::new(&configuration.executable_path),
                         &scratch,
                         &super::policy::spawn_overrides(&configuration.switches()),
                         &(&signal).into(),
+                        ProtocolContract {
+                            skills: true,
+                            ..ProtocolContract::default()
+                        },
                     )?;
                 }
                 signal.check()?;

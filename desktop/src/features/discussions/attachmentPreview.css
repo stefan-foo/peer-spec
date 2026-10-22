@@ -1,0 +1,188 @@
+/*
+ * The attachment preview (AttachmentPreview.tsx): a native modal dialog as wide as the window and under its title
+ * bar, which stays visible, dimmed by the backdrop; the dialog adds its own near-opaque dark layer so nothing of the
+ * window shows through behind its header, controls or filmstrip (the dark stage is the same in both
+ * appearances: the image is the content, so the chrome around it stays quiet). Three rows: a bar with the name and
+ * the actions, the stage with the image fitted to it, the filmstrip of the message's images.
+ */
+.attachment-preview {
+  /* The icon buttons take their colors from tokens; they sit on the dark stage in either appearance. */
+  --color-text: #f2f3f5;
+  --color-text-secondary: #c4c7cd;
+  --color-borderless-hover: rgba(255, 255, 255, 0.12);
+  --color-borderless-pressed: rgba(255, 255, 255, 0.2);
+  --color-focus-ring: #4a9bff;
+
+  position: fixed;
+  inset: var(--size-toolbar-height) 0 0;
+  box-sizing: border-box;
+  width: 100vw;
+  max-width: none;
+  height: calc(100vh - var(--size-toolbar-height));
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  color: var(--color-text);
+  color-scheme: dark;
+  background: rgba(0, 0, 0, 0.86);
+  border: 0;
+}
+
+.attachment-preview[open] {
+  display: grid;
+  grid-template-rows: 44px minmax(0, 1fr) 64px;
+}
+
+.attachment-preview:focus {
+  outline: none;
+}
+
+.attachment-preview::backdrop {
+  background: rgba(0, 0, 0, 0.86);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .attachment-preview[open] {
+    animation: attachment-preview-appear var(--dur-fade) var(--ease-enter);
+  }
+}
+
+@keyframes attachment-preview-appear {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.attachment-preview-bar {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  min-width: 0;
+  padding: 0 var(--space-3) 0 var(--space-5);
+  font-size: var(--font-size-body);
+}
+
+.attachment-preview-name {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: var(--font-weight-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.attachment-preview-meta {
+  flex: none;
+  margin-left: var(--space-3);
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+}
+
+.attachment-preview-spacer {
+  flex: 1 1 auto;
+}
+
+.attachment-preview-stage {
+  position: relative;
+  display: grid;
+  min-height: 0;
+  padding: var(--space-3) 64px;
+  place-items: center;
+}
+
+.attachment-preview-image {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: var(--radius-small);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+}
+
+.attachment-preview-failed {
+  margin: 0;
+  color: var(--color-text-secondary);
+}
+
+/* Previous and next: round buttons at the stage's edges. */
+.attachment-preview-step {
+  position: absolute;
+  top: 50%;
+  margin-top: -16px;
+}
+
+.attachment-preview-step[data-side="previous"] {
+  left: 16px;
+}
+
+.attachment-preview-step[data-side="next"] {
+  right: 16px;
+}
+
+.attachment-preview-step .ps-button {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 50%;
+}
+
+.attachment-preview-step .ps-button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.attachment-preview-notice {
+  position: absolute;
+  right: var(--space-5);
+  bottom: var(--space-3);
+  left: var(--space-5);
+}
+
+.attachment-preview-filmstrip {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  padding: 0 var(--space-5);
+  overflow-x: auto;
+}
+
+.attachment-preview-thumbnail {
+  box-sizing: border-box;
+  flex: none;
+  width: 52px;
+  height: 36px;
+  padding: 0;
+  overflow: hidden;
+  cursor: default;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: var(--radius-small);
+  opacity: 0.55;
+}
+
+.attachment-preview-thumbnail:hover {
+  opacity: 0.85;
+}
+
+.attachment-preview-thumbnail[aria-current="true"] {
+  outline: 2px solid #4a9bff;
+  outline-offset: 1px;
+  opacity: 1;
+}
+
+.attachment-preview-thumbnail:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 1px;
+  opacity: 1;
+}
+
+.attachment-preview-thumbnail img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}

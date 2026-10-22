@@ -1,4 +1,13 @@
-import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type ChangeEvent,
+  type KeyboardEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import { entityKeys } from "../../app/entityCache";
 import { useWorkbenchData } from "../../app/workbenchData";
@@ -17,16 +26,21 @@ import { isActiveStatus } from "../agent/runPresentation";
 import { useSpecificationEditing } from "../editing/useEditing";
 import { sessionDestination } from "../editing/oneSessionModel";
 import { useAgentModels } from "./AgentModels";
+import { selectedModel } from "./selectedModel";
 import { runAppCommand } from "../../app/appCommands";
 import { currentPlatform, shortcutLabel } from "../../theme/platform";
 import {
   canSteerNow,
+  attachmentsBlockedReason,
   contextChangeNotice,
+  hasContent,
   hasDiscussionTurn,
+  imagesBlockedReason,
   isModeChangePending,
   needsAgentSettings,
   placeholderFor,
   sendAdvice,
+  steerAttachmentsNote,
   steersTurn,
 } from "./composerAdvice";
 import { personColor, personColorOf } from "../collaboration/personColor";
@@ -43,6 +57,7 @@ import { ownAgent, ownerOf, recipientChoices, recipientName, recipientUnavailabl
 import { ToChip } from "./ToChip";
 import { type CompletionItem, addressingSource, commandSource } from "./completion";
 import { useAddressablePeople } from "./addressablePeople";
+import { ComposerAttachments } from "./ComposerAttachments";
 import { draftOwner } from "./composerSession";
 import { ComposerOptions } from "./ComposerOptions";
 import { useComposerSession, useComposerSnapshot } from "./ComposerSessions";
@@ -50,6 +65,7 @@ import { FollowUpList, useFollowUps } from "./FollowUps";
 import { SkillInput } from "./SkillInput";
 import type { CatalogCompletionSource } from "./useSkillCompletion";
 import { VisibilityChoice } from "./VisibilityChoice";
+import { useAttachmentDrop } from "./useAttachmentDrop";
 import { useTypingReport } from "./useTypingReport";
 
 /** The steering shortcut as this platform spells it. */
@@ -110,7 +126,7 @@ export function Composer({
   const destination =
     snapshot.to.kind !== "own_agent"
       ? null
-      : sessionDestination(editing.activity, conversationId, snapshot.projection.text.trim() !== "");
+      : sessionDestination(editing.activity, conversationId, hasContent(snapshot));
   const worker = editing.activity?.jobs.find(
     (job) =>
       job.mode === "SingleWorker" && job.conversation_id === conversationId && isActiveStatus(job.run.status),
@@ -175,8 +191,18 @@ export function Composer({
 
   // The discussion’s own newest run, for the run area.
   const { run, failure: runReadFailure } = useAgentRun(snapshot.latestRunId);
-  const advice = sendAdvice({ snapshot, discoveringModels: models.discovering });
+  // The selected model, as the core's answer or the choices name it; it words what the model cannot read.
+  const { chosen, advertised } = selectedModel(snapshot, models);
+  const advertisedName = advertised?.display_name;
+  const chosenId = chosen?.model_id;
+  const modelName = useMemo(
+    () => advertisedName ?? chosenId ?? "The selected model",
+    [advertisedName, chosenId],
+  );
+  const advice = sendAdvice({ snapshot, discoveringModels: models.discovering, modelName });
   const hasText = snapshot.projection.text.trim() !== "";
+  // Text or attachments: a message of only attachments can be sent.
+  const hasMessage = hasContent(snapshot);
   const admitting = snapshot.pendingAction?.admitting === true;
   const busy = snapshot.posting || admitting;
   // The discussion’s own turn is in progress, so the composer offers its Stop (the worker has its own).
@@ -243,7 +269,7 @@ export function Composer({
   const followUps = useFollowUps(conversationId);
   const steerable = canSteerNow(advice, snapshot, followUps.steerUnavailable);
   // Send keeps the text for the next turn, with Steer now beside it.
-  const queues = steersTurn(snapshot) && hasText;
+  const queues = steersTurn(snapshot) && hasMessage;
 
   const send = () => {
     if (!advice.canSend) return;
@@ -257,6 +283,28 @@ export function Composer({
     if (steerable) void session.submit("steer");
   };
   const modeLocked = busy || snapshot.submissionPending;
+  // The paperclip, the drop target and the pasted files; why they are unavailable is the core's answer.
+  const attachmentsBlock = attachmentsBlockedReason(snapshot);
+  const box = useRef<HTMLDivElement>(null);
+  const picker = useRef<HTMLInputElement>(null);
+  const addDropped = useCallback(
+    (files: File[]) => {
+      session.addAttachments(files, false);
+    },
+    [session],
+  );
+  const releasePreview = useCallback(
+    (attachmentId: string) => {
+      session.releaseAttachmentPreview(attachmentId);
+    },
+    [session],
+  );
+  const drop = useAttachmentDrop(box, attachmentsBlock === null && !modeLocked, addDropped);
+  const addPicked = (event: ChangeEvent<HTMLInputElement>) => {
+    session.addAttachments(Array.from(event.target.files ?? []), false);
+    // The same file can be chosen again.
+    event.target.value = "";
+  };
   // A project discussion always goes to your agent (REQ-091.6).
   const inProject = specificationId === null;
   const choices = recipientChoices(audience, agents, inProject);
@@ -383,6 +431,15 @@ export function Composer({
           {snapshot.failure ?? pasteFailure}
         </InlineNotice>
       )}
+      {snapshot.attachmentFailure !== null && (
+        <InlineNotice
+          onDismiss={() => {
+            session.dismissAttachmentFailure();
+          }}
+        >
+          {snapshot.attachmentFailure}
+        </InlineNotice>
+      )}
       {followUps.failure !== null && (
         <InlineNotice onDismiss={followUps.dismissFailure}>{followUps.failure}</InlineNotice>
       )}
@@ -406,7 +463,24 @@ export function Composer({
         </InlineNotice>
       )}
       {/* The field and its controls share one frame. */}
-      <div className="composer-box">
+      <div
+        className="composer-box"
+        ref={box}
+        data-drop={drop.over ? "over" : drop.ready ? "ready" : undefined}
+      >
+        <ComposerAttachments
+          attachments={snapshot.draft.attachments}
+          pending={snapshot.pendingAttachments}
+          previews={snapshot.attachmentPreviews}
+          unreadable={imagesBlockedReason(snapshot, modelName)}
+          onRemove={(attachmentId) => {
+            session.removeAttachment(attachmentId);
+          }}
+          onPreviewDone={releasePreview}
+          onEmpty={() => {
+            setReturnedFocus((count) => count + 1);
+          }}
+        />
         <SkillInput
           editor={session}
           projection={snapshot.projection}
@@ -438,6 +512,9 @@ export function Composer({
             return true;
           }}
           onFailure={setPasteFailure}
+          onFiles={(files) => {
+            session.addAttachments(files, true);
+          }}
           sources={sources}
           catalogs={catalogs}
           onChooseItem={chooseItem}
@@ -522,7 +599,11 @@ export function Composer({
               <Button
                 size="small"
                 variant="borderless"
-                title={followUps.steerUnavailable ?? `Send into the running turn now (${steerShortcut})`}
+                title={
+                  followUps.steerUnavailable ??
+                  steerAttachmentsNote(snapshot) ??
+                  `Send into the running turn now (${steerShortcut})`
+                }
                 disabled={!steerable}
                 onClick={steer}
               >
@@ -542,6 +623,27 @@ export function Composer({
                 Stop
               </Button>
             )}
+            <input
+              ref={picker}
+              type="file"
+              multiple
+              hidden
+              tabIndex={-1}
+              aria-hidden="true"
+              data-attach-input="true"
+              onChange={addPicked}
+            />
+            <IconButton
+              size="small"
+              variant="borderless"
+              label={attachmentsBlock ?? "Attach files"}
+              icon={<Icon name="attach" size={14} />}
+              disabled={attachmentsBlock !== null || modeLocked}
+              data-attach="true"
+              onClick={() => {
+                picker.current?.click();
+              }}
+            />
             {advice.resume ? (
               // Play (D4): your agent responds to what was written since its last turn.
               <IconButton
@@ -559,7 +661,9 @@ export function Composer({
                 variant="prominent"
                 size="small"
                 label="Send"
-                title={`${advice.help} (Enter); Shift+Enter adds a line`}
+                title={
+                  advice.plainHelp === true ? advice.help : `${advice.help} (Enter); Shift+Enter adds a line`
+                }
                 icon={<Icon name="send" size={12} />}
                 disabled={!advice.canSend}
                 onClick={send}
@@ -567,6 +671,12 @@ export function Composer({
             )}
           </span>
         </div>
+        {drop.over && (
+          <div className="composer-drop" aria-hidden="true">
+            <Icon name="attach" size={16} />
+            Drop to attach
+          </div>
+        )}
       </div>
       {worker !== undefined && <WorkerRunArea runId={worker.run.run_id} />}
     </div>

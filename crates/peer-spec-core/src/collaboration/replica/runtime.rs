@@ -10,6 +10,7 @@
 //! on the presence path reads the store. Others' agent activity is kept with the time its state
 //! arrived, so its age is counted on this device (REQ-117.5); this person's own activity and
 //! typing are the local state the link sends.
+use super::fetch::AttachmentWants;
 use super::join::JoinSlot;
 use super::outbox::Follower;
 use crate::collaboration::activity::{Known, RunActivities, Turn};
@@ -80,6 +81,8 @@ pub(crate) struct LiveStatus {
     pub(super) local: LocalCodeCell,
     /// This person's own open file as last set.
     file: Mutex<Option<String>>,
+    /// The attachment objects callers wait for; the sink lists them among its missing objects.
+    pub(super) attachments: AttachmentWants,
     /// The replica's specification once known: from the binding when the link started, or
     /// from Genesis. A session's binding never changes its specification.
     pub(super) specification: OnceLock<String>,
@@ -116,6 +119,7 @@ impl LiveStatus {
             commits: CommitFacts::default(),
             local: LocalCodeCell::default(),
             file: Mutex::new(None),
+            attachments: AttachmentWants::default(),
             specification: known,
             identities,
             presence_version: AtomicU64::new(0),

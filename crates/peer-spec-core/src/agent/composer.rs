@@ -47,8 +47,8 @@
 //! (`require_editing_admission`), so a stale state can enable a send that is then refused with
 //! the matching typed error, never the other way round.
 use super::{
-    AgentConfiguration, AgentModel, ClaudeCodeSettings, CodexSettings, ModelRef, ProviderKind,
-    choice, continuity, persistence,
+    AgentConfiguration, AgentModel, ClaudeCodeSettings, CodexSettings, InputSupport, ModelRef,
+    ProviderKind, choice, continuity, persistence,
     providers::codex::executable,
     repository::RepositoryContext,
     requests::{PersonAgent, RecipientUnavailable, agent_unavailable},
@@ -153,6 +153,10 @@ pub struct ComposerState {
     /// (SPEC-014 T8); a guest's owner-only discussion offers Ask only (SPEC-018 REQ-116.5).
     /// Interfaces read the offer from the core rather than assume it.
     pub agent_mode_unavailable: Option<AgentModeUnavailableReason>,
+    /// Why this discussion takes no attachments ([`crate::attachments::unavailable`]), or `None`
+    /// when it does; the paperclip is disabled ahead of the refusal by
+    /// [`Workbench::add_draft_attachment`].
+    pub attachments_unavailable: Option<crate::attachments::AttachmentsUnavailableReason>,
     /// Starting this discussion offers "Visible to: Everyone / Only me": an unposted discussion
     /// of a specification that is shared now or joined (SPEC-018 REQ-116.1, .6). The draft holds
     /// the choice ([`Workbench::set_draft_visibility`]).
@@ -173,6 +177,10 @@ pub struct ComposerState {
     /// without a selection, for a Single worker submission (it runs in the worker's context) and
     /// when only the reasoning level differs.
     pub context_change: Option<ContextChange>,
+    /// Whether the selected model can look at an image, for Send while an image is pending.
+    /// `Unknown` while no provider is selected and until the selected provider's models are
+    /// discovered, which the core cannot start from here.
+    pub image_input: InputSupport,
 }
 
 /// What the cached provider facts say about a configured provider.
@@ -211,6 +219,7 @@ pub(super) struct ComposerFacts {
     pub turn_run_id: Option<String>,
     pub provider: Provider,
     pub agent_mode_unavailable: Option<AgentModeUnavailableReason>,
+    pub attachments_unavailable: Option<crate::attachments::AttachmentsUnavailableReason>,
     pub offers_visibility_choice: bool,
     pub audience: DiscussionAudience,
     /// The draft holds no text.
@@ -223,6 +232,9 @@ pub(super) struct ComposerFacts {
     /// The model the discussion's open agent context last used
     /// ([`continuity::last_used_model`]).
     pub last_used_model: Option<ModelRef>,
+    /// The latest settled provider discovery ([`Workbench::discovered_models`]). It is where the
+    /// models of a provider the core keeps no discovery cache for (OpenCode) are known from.
+    pub discovered: Vec<AgentModel>,
 }
 
 /// Applies the composer rules. A pure function of the gathered facts.
@@ -294,8 +306,14 @@ pub(super) fn compose(facts: &ComposerFacts) -> ComposerState {
     } else {
         None
     };
+    let image_input = selection
+        .as_ref()
+        .map_or(InputSupport::Unknown, |selection| {
+            selected_image_input(&facts.provider, &selection.model, &facts.discovered)
+        });
     ComposerState {
         context_change,
+        image_input,
         to,
         to_notice,
         to_unavailable,
@@ -309,6 +327,7 @@ pub(super) fn compose(facts: &ComposerFacts) -> ComposerState {
         waiting_job_id: facts.waiting_job_id.clone(),
         send_unavailable,
         agent_mode_unavailable: facts.agent_mode_unavailable,
+        attachments_unavailable: facts.attachments_unavailable,
         offers_visibility_choice: facts.offers_visibility_choice,
         audience: facts.audience,
         turn_run_id: facts.turn_run_id.clone(),
@@ -322,6 +341,27 @@ pub(super) fn compose(facts: &ComposerFacts) -> ComposerState {
                 }),
         selection,
     }
+}
+
+/// Whether the discovery says `model` takes images: its provider's cached discovery, else the
+/// latest settled one (`discovered`).
+fn selected_image_input(
+    provider: &Provider,
+    model: &ModelRef,
+    discovered: &[AgentModel],
+) -> InputSupport {
+    let Provider::Configured { readiness, .. } = provider else {
+        return InputSupport::Unknown;
+    };
+    let listed = match readiness.iter().find(|(kind, _)| *kind == model.provider) {
+        Some((_, Readiness::Discovered(models))) => models.as_slice(),
+        Some((_, Readiness::Undiscovered)) => discovered,
+        Some((_, Readiness::Unavailable(_))) | None => return InputSupport::Unknown,
+    };
+    listed
+        .iter()
+        .find(|candidate| candidate.is(model))
+        .map_or(InputSupport::Unknown, |candidate| candidate.image_input)
 }
 
 /// How `selection` differs from `last_used` (D14); the reasoning level is not compared.
@@ -422,6 +462,7 @@ struct Rows {
     waiting_job_id: Option<String>,
     turn_run_id: Option<String>,
     agent_mode_unavailable: Option<AgentModeUnavailableReason>,
+    attachments_unavailable: Option<crate::attachments::AttachmentsUnavailableReason>,
     offers_visibility_choice: bool,
     audience: DiscussionAudience,
     last_used_model: Option<ModelRef>,
@@ -514,6 +555,7 @@ fn read_rows(
                 waiting_job_id,
                 turn_run_id,
                 agent_mode_unavailable: None,
+                attachments_unavailable: None,
                 offers_visibility_choice,
                 audience,
                 last_used_model,
@@ -541,6 +583,11 @@ fn read_rows(
         waiting_job_id,
         turn_run_id,
         agent_mode_unavailable: crate::conversations::agent_mode_unavailable(
+            connection,
+            Some(specification_id),
+            visibility,
+        )?,
+        attachments_unavailable: crate::attachments::unavailable(
             connection,
             Some(specification_id),
             visibility,
@@ -655,11 +702,13 @@ impl Workbench {
             turn_run_id: rows.turn_run_id,
             provider,
             agent_mode_unavailable: rows.agent_mode_unavailable,
+            attachments_unavailable: rows.attachments_unavailable,
             offers_visibility_choice: rows.offers_visibility_choice,
             audience: rows.audience,
             unsandboxed_claude_commands: settings.claude_commands
                 && crate::platform::command_sandbox().is_none(),
             last_used_model: rows.last_used_model,
+            discovered: self.discovered_models(),
         }))
     }
 

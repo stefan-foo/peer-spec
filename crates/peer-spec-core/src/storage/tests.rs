@@ -725,6 +725,20 @@ fn schema_14_store_upgrades_owner_columns_preserving_rows_ordinals_and_triggers(
             "sqlite_autoindex_held_proposals_1",
             "messages_replies_to",
             "sqlite_autoindex_agent_run_dismissals_1",
+            "sqlite_autoindex_attachments_1",
+            "attachments_digest",
+            "sqlite_autoindex_draft_attachments_1",
+            "draft_attachments_attachment",
+            "sqlite_autoindex_message_attachments_1",
+            "message_attachments_attachment",
+            "sqlite_autoindex_follow_up_attachments_1",
+            "follow_up_attachments_attachment",
+            "draft_version_attachments_deleted",
+            "message_attachments_deleted",
+            "follow_up_attachments_deleted",
+            "draft_attachment_released",
+            "message_attachment_released",
+            "follow_up_attachment_released",
         ]
         .map(str::to_owned),
     );
@@ -2624,6 +2638,57 @@ fn schema_36_upgrade_carries_the_repository_instructions_into_the_delivered_reco
     );
     drop(store);
     assert_eq!(inspect_for(&scratch.0, 35).unwrap(), StoreGeneration::Newer);
+}
+
+/// Schema 37 adds the attachment records and their draft revision, message and follow-up links,
+/// new and empty tables: every existing row is kept, a message's links go with the message and a
+/// record with its last link, and a schema 36 build refuses the upgraded store.
+#[test]
+fn schema_37_upgrade_keeps_rows_and_attaches_nothing() {
+    let scratch = Scratch::new("attachments-upgrade");
+    populated_schema_31(&scratch);
+    let owned = owned_rows(&database(&scratch.0));
+    let store = scratch.open().unwrap();
+    let db = &store.connection;
+    assert_eq!(owned_rows(db), owned);
+    let count = |table: &str| -> i64 {
+        db.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+            .unwrap()
+    };
+    for table in [
+        "attachments",
+        "draft_attachments",
+        "message_attachments",
+        "follow_up_attachments",
+    ] {
+        assert_eq!(count(table), 0, "{table}");
+    }
+    let digest = "a".repeat(64);
+    db.execute_batch(&format!(
+        "INSERT INTO attachments(id,digest,name,media_type,bytes) VALUES('shared','{digest}','a.txt','text/plain',1);
+         INSERT INTO message_attachments(message_id,ordinal,attachment_id) VALUES('m2',0,'shared'),('m3',0,'shared');"
+    ))
+    .unwrap();
+    assert!(
+        db.execute(
+            "INSERT INTO message_attachments(message_id,ordinal,attachment_id) VALUES('missing',0,'shared')",
+            [],
+        )
+        .is_err(),
+        "a link names an existing message"
+    );
+    db.execute_batch(
+        "DELETE FROM message_versions WHERE message_id='m2'; DELETE FROM messages WHERE id='m2';",
+    )
+    .unwrap();
+    assert_eq!((count("message_attachments"), count("attachments")), (1, 1));
+    db.execute_batch(
+        "DELETE FROM message_versions WHERE message_id='m3'; DELETE FROM messages WHERE id='m3';",
+    )
+    .unwrap();
+    assert_eq!((count("message_attachments"), count("attachments")), (0, 0));
+    drop(store);
+    assert_eq!(inspect_for(&scratch.0, 36).unwrap(), StoreGeneration::Newer);
 }
 
 #[test]

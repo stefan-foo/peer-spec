@@ -200,6 +200,16 @@ Send is an icon button (an arrow, named **Send**); its tooltip says what the mes
 
 Validation: from `desktop/`, `npx vitest run src/features/composer src/features/reader`; `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- conversations::preferences agent::composer`. On screen, after `pwsh scripts/run-desktop.ps1 -BuildOnly`, `node scripts/e2e/run.mjs composer-recipient composer-play comment-anywhere` (run on Windows 2026-10-16: pass).
 
+## Composer attachments (desktop)
+
+Three ways add files to the message being written, and all end in the same path: **paste** (a screenshot or copied files; pasted text stays text), **drop** onto the composer box and the **paperclip** (**Attach files**, just before Send), which opens the system file dialog for several files. A pasted screenshot is named `image.png`, `image-1.png`, …; dropped and chosen files keep their names. While files are dragged over the window the box draws a quiet dashed border; over the box itself it draws the accent drop state (**Drop to attach**). An image longer than 2576 px on a side is shrunk before it is stored (PNG stays PNG; JPEG and WebP are re-encoded at high quality); the core still validates every limit (an image up to 3.75 MB, so its base64 fits Claude's 5 MB image limit, a file up to 20 MB, at most 10 attachments and 32 MB per message) and the composer says which file was refused and why, in the usual dismissable notice.
+
+The attachments sit in a tray inside the box above the text: 48 px picture tiles and same-height file cards (glyph, name, kind and size), in a row that wraps to further rows when the panel is narrow and never scrolls sideways. A tile that is still being stored shows the chosen file with a quiet busy state; Send waits for it. The remove control (a round cross on the tile's top-right corner) shows on hover and focus; **Delete** or **Backspace** on a focused tile removes it too. Attachments belong to the draft, so they come back with it after navigation and restart, and adding or removing one never conflicts with text being saved. A message of only attachments can be sent.
+
+When the selected model cannot read images, image tiles carry a small warning and Send is disabled with the tooltip "‹model› can't read images" (an unknown answer does not block); non-image files still work, because the agent opens them by path. The paperclip is disabled with a tooltip when the model takes no attachments at all, and in a discussion shared with you as a guest (paste and drop then show the standard notice). While a turn runs, **Steer now** is disabled for a draft or follow-up with attachments (they go with the next turn); a queued follow-up shows how many files it carries.
+
+Validation: from `desktop/`, `npx vitest run src/features/composer`. On screen, after `pwsh scripts/run-desktop.ps1 -BuildOnly -SkipFrontend`, `node scripts/e2e/run.mjs composer-attachments composer-attachments-send` (screenshots in `.build/e2e/`; needs `fake-codex.exe`).
+
 ## Instructions sent
 
 Each of your agent's messages offers an **Instructions sent** document icon beside **Copy message** in its hover row (also revealed by keyboard focus). It opens a read-only sheet for that exact turn; another person's agent has no local input to inspect. The composer has no persistent instructions control or run info button.
@@ -425,3 +435,27 @@ when notices are long or the window is short. Focused checks from `desktop/`: `n
 src/features/review/transcriptSlots.test.ts src/features/reader/ContentSurface.test.ts
 src/features/review/SuggestionCard.test.ts`. Check transcript placement and the complete review
 dialog in the rebuilt app as well.
+
+## Attachments in the transcript and their preview (desktop)
+
+A message's attachments sit above its bubble, aligned with it (your own on the right). Images are
+one picture up to 240 x 180 at its own aspect, or a two-column grid of 132 x 96 tiles: at most four,
+and when there are more images the fourth tile is dimmed with "+N" (the number of images from that
+tile on) and opens the preview at that image. Files are chips (glyph, name, size) under the images;
+more than four collapse behind "+N files", which opens in place. Space for an image is reserved from
+its recorded size, so nothing jumps while it loads. A tile whose bytes could not be loaded (for
+example a shared discussion's host is offline) shows a neutral placeholder with the file name and a
+tooltip, never a broken-image icon; drawing the transcript again tries it again. Agent messages show
+their attachments the same way.
+
+Clicking or pressing Enter on an image opens the preview, a native modal dialog over the whole window
+(outside the sandboxed transcript frame): the image fitted to the window, previous and next buttons
+and the arrow keys, a filmstrip of all the message's images, the name, pixel size and file size,
+Copy image (a PNG on the clipboard), Open in default app and Close or Escape; the focus returns to
+the transcript. A file chip opens the file in its default application (the host names the copy
+after the attachment, and the core's executable and launcher list makes a program or script be shown
+in the file manager instead of started). The frame posts `openAttachment` with the image's digest
+(the `data-ps-attachment` value); `DiscussionThread` decides between the preview and the
+application. Focused check, on screen with the real window (it sends messages
+with attachments through the core and records the opener instead of starting an application):
+`node scripts/e2e/run.mjs transcript-attachments`.

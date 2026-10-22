@@ -1,8 +1,10 @@
 //! Live and durable draft transitions, including the empty-composer boundary.
 use super::{
     DiscussionScope, Draft, conflict, deletion, load_draft, required_conversation, required_draft,
+    stale_draft,
 };
-use crate::{WorkbenchError, anchors::SourceAnchor, storage::Store};
+use crate::attachments::{Attachment, Holder};
+use crate::{Workbench, WorkbenchError, anchors::SourceAnchor, storage::Store};
 use rusqlite::{Connection, OptionalExtension, params};
 
 /// A live composer that deliberately has no durable draft content yet.
@@ -36,26 +38,47 @@ pub(crate) fn save_transient_draft(
     body: &str,
 ) -> Result<Draft, WorkbenchError> {
     if transient.draft.revision != expected_revision {
-        return Err(conflict(
-            "The draft has newer saved input. Reload before saving.",
-        ));
+        return Err(stale_draft());
     }
     let revision = super::next_version(expected_revision)?;
-    if transient.draft.conversation_id.is_none() {
-        if body.trim().is_empty() {
-            let transaction = rusqlite::Transaction::new_unchecked(
-                &state.store.connection,
-                rusqlite::TransactionBehavior::Immediate,
-            )?;
-            deletion::require_draft_identity(&transaction, &transient.draft.id)?;
-            if load_draft(&transaction, &transient.draft.id)?.is_some() {
-                return Err(conflict(
-                    "This draft identity became durable in another workbench.",
-                ));
+    let transaction = rusqlite::Transaction::new_unchecked(
+        &state.store.connection,
+        rusqlite::TransactionBehavior::Immediate,
+    )?;
+    if body.trim().is_empty() {
+        match transient.draft.conversation_id.as_deref() {
+            None => require_unpublished(&transaction, &transient.draft.id)?,
+            Some(_) => {
+                if let Some(durable) = require_overlay(&transaction, &transient)? {
+                    clear_posted_draft(&transaction, &durable, revision)?;
+                }
             }
-            transaction.commit()?;
-            return retain_empty_transient(state, transient, revision, title, body);
         }
+        transaction.commit()?;
+        return retain_empty_transient(state, transient, revision, title, body);
+    }
+    publish_transient(&transaction, &transient, installed, revision, title, body)?;
+    let saved = required_draft(&transaction, &transient.draft.id)?;
+    transaction.commit()?;
+    state.transient_drafts.remove(&transient.draft.id);
+    Ok(saved)
+}
+
+/// Saves the live draft `transient` as durable revision `revision` with `title` and `body`,
+/// inside the caller's transaction: an unposted draft gets its row (and an inline draft its
+/// anchor, whose source object `installed` must name), a reply draft its row if it had none.
+/// The caller commits, then removes the live value (`transient_drafts.remove`).
+fn publish_transient(
+    transaction: &Connection,
+    transient: &TransientDraft,
+    installed: Option<&str>,
+    revision: i64,
+    title: &str,
+    body: &str,
+) -> Result<(), WorkbenchError> {
+    let draft = &transient.draft;
+    let Some(conversation_id) = draft.conversation_id.as_deref() else {
+        require_unpublished(transaction, &draft.id)?;
         if let Some(inline) = &transient.inline
             && installed != Some(inline.anchor.original_revision())
         {
@@ -63,104 +86,139 @@ pub(crate) fn save_transient_draft(
                 "The draft changed while it was saved. Save it again.",
             ));
         }
-        let transaction = rusqlite::Transaction::new_unchecked(
-            &state.store.connection,
-            rusqlite::TransactionBehavior::Immediate,
-        )?;
-        deletion::require_draft_identity(&transaction, &transient.draft.id)?;
-        if load_draft(&transaction, &transient.draft.id)?.is_some() {
-            return Err(conflict(
-                "This draft identity became durable in another workbench.",
-            ));
-        }
         transaction.execute(
             "INSERT INTO drafts(id,specification_id,project_id,revision,scope,composer_preferences,visibility) VALUES(?1,?2,?3,?4,?5,?6,?7)",
             params![
-                transient.draft.id,
-                transient.draft.specification_id,
-                transient.draft.project_id,
+                draft.id,
+                draft.specification_id,
+                draft.project_id,
                 revision,
-                transient.draft.scope.as_str(),
-                serde_json::to_string(&transient.draft.composer_preferences)?,
-                transient.draft.visibility.as_str()
+                draft.scope.as_str(),
+                serde_json::to_string(&draft.composer_preferences)?,
+                draft.visibility.as_str()
             ],
         )?;
         transaction.execute(
             "INSERT INTO draft_versions(draft_id,revision,title,body) VALUES(?1,?2,?3,?4)",
-            params![transient.draft.id, revision, title, body],
+            params![draft.id, revision, title, body],
         )?;
         if let Some(inline) = &transient.inline {
             transaction.execute(
                 "INSERT INTO discussion_anchors(draft_id,source_revision,original_evidence,evidence_digest,digest_version) VALUES(?1,?2,?3,?4,2)",
                 params![
-                    transient.draft.id,
+                    draft.id,
                     inline.anchor.original_revision(),
                     inline.anchor.encode()?,
                     inline.anchor.evidence_digest()
                 ],
             )?;
         }
-        let saved = required_draft(&transaction, &transient.draft.id)?;
-        transaction.commit()?;
-        state.transient_drafts.remove(&transient.draft.id);
-        return Ok(saved);
-    }
-
-    let transaction = rusqlite::Transaction::new_unchecked(
-        &state.store.connection,
-        rusqlite::TransactionBehavior::Immediate,
-    )?;
-    let conversation_id = transient.draft.conversation_id.as_deref().ok_or_else(|| {
-        WorkbenchError::RecoveryRequired("A reply draft has no conversation identity.".into())
-    })?;
-    required_conversation(&transaction, conversation_id)?;
-    deletion::require_draft_identity(&transaction, &transient.draft.id)?;
-    let durable = load_draft(&transaction, &transient.draft.id)?;
-    if durable.as_ref().map(|draft| draft.revision) != transient.durable_revision {
-        return Err(conflict(
-            "The draft has newer saved input. Reload before saving.",
-        ));
-    }
-    if body.trim().is_empty() {
-        if let Some(durable) = durable {
-            clear_posted_draft(&transaction, &durable, revision)?;
-        }
-        transaction.commit()?;
-        return retain_empty_transient(state, transient, revision, title, body);
-    }
-    if durable.is_none() {
-        deletion::require_draft_identity(&transaction, &transient.draft.id)?;
+        return Ok(());
+    };
+    if require_overlay(transaction, transient)?.is_none() {
         transaction.execute(
             "INSERT INTO drafts(id,specification_id,project_id,conversation_id,revision,scope) VALUES(?1,?2,?3,?4,?5,?6)",
             params![
-                transient.draft.id,
-                transient.draft.specification_id,
-                transient.draft.project_id,
-                transient.draft.conversation_id,
+                draft.id,
+                draft.specification_id,
+                draft.project_id,
+                conversation_id,
                 revision,
-                transient.draft.scope.as_str()
+                draft.scope.as_str()
             ],
         )?;
     }
     transaction.execute(
         "INSERT INTO draft_versions(draft_id,revision,title,body) VALUES(?1,?2,?3,?4)",
-        params![transient.draft.id, revision, title, body],
+        params![draft.id, revision, title, body],
     )?;
     transaction.execute(
         "UPDATE drafts SET revision=?2 WHERE id=?1",
-        params![transient.draft.id, revision],
+        params![draft.id, revision],
     )?;
-    let saved = required_draft(&transaction, &transient.draft.id)?;
-    transaction.commit()?;
-    state.transient_drafts.remove(&transient.draft.id);
-    Ok(saved)
+    Ok(())
+}
+
+/// Refuses an unposted live draft whose identity was deleted or became durable elsewhere.
+fn require_unpublished(transaction: &Connection, draft_id: &str) -> Result<(), WorkbenchError> {
+    deletion::require_draft_identity(transaction, draft_id)?;
+    if load_draft(transaction, draft_id)?.is_some() {
+        return Err(conflict(
+            "This draft identity became durable in another workbench.",
+        ));
+    }
+    Ok(())
+}
+
+/// The durable reply draft a live reply draft overlays, if any. Refuses a deleted discussion or
+/// draft, and a durable draft that changed since the live value was taken.
+fn require_overlay(
+    transaction: &Connection,
+    transient: &TransientDraft,
+) -> Result<Option<Draft>, WorkbenchError> {
+    let conversation_id = transient.draft.conversation_id.as_deref().ok_or_else(|| {
+        WorkbenchError::RecoveryRequired("A reply draft has no conversation identity.".into())
+    })?;
+    required_conversation(transaction, conversation_id)?;
+    deletion::require_draft_identity(transaction, &transient.draft.id)?;
+    let durable = load_draft(transaction, &transient.draft.id)?;
+    if durable.as_ref().map(|draft| draft.revision) != transient.durable_revision {
+        return Err(stale_draft());
+    }
+    Ok(durable)
+}
+
+/// Saves a durable draft whose next revision `revision` would hold nothing (blank text, no
+/// attachments), inside the caller's transaction: an unposted draft returns to memory only (an
+/// inline one keeps its captured source with the live value), a posted reply draft keeps its
+/// submitted revisions and gets an empty one. Returns the live value the writer keeps once the
+/// caller has committed.
+pub(super) fn clear_durable(
+    store: &Store,
+    transaction: &Connection,
+    draft: Draft,
+    revision: i64,
+    title: &str,
+    body: &str,
+) -> Result<TransientDraft, WorkbenchError> {
+    let (inline, durable_revision) = if draft.conversation_id.is_none() {
+        let inline = transient_inline_anchor(store, transaction, &draft)?;
+        transaction.execute(
+            "DELETE FROM discussion_anchors WHERE draft_id=?1",
+            [draft.id.as_str()],
+        )?;
+        transaction.execute(
+            "DELETE FROM draft_versions WHERE draft_id=?1",
+            [draft.id.as_str()],
+        )?;
+        transaction.execute("DELETE FROM drafts WHERE id=?1", [draft.id.as_str()])?;
+        (inline, None)
+    } else {
+        clear_posted_draft(transaction, &draft, revision)?;
+        (
+            None,
+            load_draft(transaction, &draft.id)?.map(|draft| draft.revision),
+        )
+    };
+    Ok(TransientDraft {
+        draft: Draft {
+            revision,
+            title: title.to_owned(),
+            body: body.to_owned(),
+            attachments: Vec::new(),
+            ..draft
+        },
+        inline,
+        durable_revision,
+    })
 }
 
 /// Adds `text` to a discussion's reply draft inside the caller's open transaction, after the
 /// draft's current text and a blank line (or as its text when it has none), as a new saved
-/// revision. `transient` is the draft's live value, if the writer holds one; it must still
-/// overlay the durable draft. Refuses a draft of another discussion and a revision that is not
-/// the head. The caller commits, then removes the live value (`transient_drafts.remove`).
+/// revision, with `attachments` after the draft's own. `transient` is the draft's live value, if
+/// the writer holds one; it must still overlay the durable draft. Refuses a draft of another
+/// discussion, a revision that is not the head and more attachments than a message holds
+/// (`Limit`). The caller commits, then removes the live value (`transient_drafts.remove`).
 pub(crate) fn append_to_reply(
     transaction: &Connection,
     transient: Option<&TransientDraft>,
@@ -168,15 +226,14 @@ pub(crate) fn append_to_reply(
     conversation_id: &str,
     expected_revision: i64,
     text: &str,
+    attachments: &[Attachment],
 ) -> Result<Draft, WorkbenchError> {
     deletion::require_draft_identity(transaction, draft_id)?;
     let durable = load_draft(transaction, draft_id)?;
     let current = match transient {
         Some(transient) => {
             if durable.as_ref().map(|draft| draft.revision) != transient.durable_revision {
-                return Err(conflict(
-                    "The draft has newer saved input. Reload before saving.",
-                ));
+                return Err(stale_draft());
             }
             transient.draft.clone()
         }
@@ -190,9 +247,7 @@ pub(crate) fn append_to_reply(
         ));
     }
     if current.revision != expected_revision {
-        return Err(conflict(
-            "The draft has newer saved input. Reload before saving.",
-        ));
+        return Err(stale_draft());
     }
     let body = if current.body.trim().is_empty() {
         text.to_owned()
@@ -218,6 +273,9 @@ pub(crate) fn append_to_reply(
         "INSERT INTO draft_versions(draft_id,revision,title,body) VALUES(?1,?2,?3,?4)",
         params![draft_id, revision, current.title, body],
     )?;
+    let holder = Holder::Draft { draft_id, revision };
+    crate::attachments::append(transaction, holder, &current.attachments)?;
+    crate::attachments::append(transaction, holder, attachments)?;
     transaction.execute(
         "UPDATE drafts SET revision=?2 WHERE id=?1",
         params![draft_id, revision],
@@ -325,4 +383,192 @@ pub(crate) fn transient_inline_anchor(
     let source = crate::discussions::retained_source(&store.directory, &revision)?;
     let anchor = SourceAnchor::decode(&evidence, &digest, &source)?;
     Ok(Some(TransientInlineAnchor { anchor, source }))
+}
+
+/// Saves the next revision of the durable `draft` with the same text and attachments, but for the
+/// attachment `without`, inside the caller's transaction, and returns its number.
+fn next_revision(
+    transaction: &Connection,
+    draft: &Draft,
+    without: Option<&str>,
+) -> Result<i64, WorkbenchError> {
+    let revision = super::next_version(draft.revision)?;
+    transaction.execute(
+        "INSERT INTO draft_versions(draft_id,revision,title,body)
+         SELECT draft_id,?2,title,body FROM draft_versions WHERE draft_id=?1 AND revision=?3",
+        params![draft.id, revision, draft.revision],
+    )?;
+    crate::attachments::copy(
+        transaction,
+        Holder::Draft {
+            draft_id: &draft.id,
+            revision: draft.revision,
+        },
+        Holder::Draft {
+            draft_id: &draft.id,
+            revision,
+        },
+        without,
+    )?;
+    transaction.execute(
+        "UPDATE drafts SET revision=?2 WHERE id=?1",
+        params![draft.id, revision],
+    )?;
+    Ok(revision)
+}
+
+impl Workbench {
+    /// Installs the captured source object of the live inline draft `draft_id`, before the writer
+    /// is taken, so its first saved revision can publish the anchor. Returns the installed
+    /// revision's name; `None` for a draft that is not a live inline one.
+    pub(super) fn install_pending_inline_source(
+        &self,
+        draft_id: &str,
+    ) -> Result<Option<String>, WorkbenchError> {
+        let pending = self
+            .writer()?
+            .transient_drafts
+            .get(draft_id)
+            .filter(|transient| transient.draft.conversation_id.is_none())
+            .and_then(|transient| transient.inline.clone());
+        let Some(inline) = pending else {
+            return Ok(None);
+        };
+        let revision = inline.anchor.original_revision();
+        self.core.objects().install(revision, &inline.source)?;
+        Ok(Some(revision.to_owned()))
+    }
+
+    /// Attaches a file to a draft as its next revision, after the draft's other attachments, and
+    /// returns the saved draft with its new revision and attachment list. `name` is the file's
+    /// name (the interface names a pasted image) and `bytes` its contents; the core decides the
+    /// media type from the bytes, sanitizes the name and installs the object before taking the
+    /// writer. An empty live composer becomes a saved draft that keeps its blank text.
+    ///
+    /// Errors: `Unavailable` for a draft of a discussion visible to everyone in a joined
+    /// specification (guests do not send attachments yet; see
+    /// [`crate::attachments::AttachmentsUnavailableReason`]); `Conflict` when `expected_revision`
+    /// is not the draft's head; `Limit` for a file
+    /// over its size limit or a draft over [`crate::attachments::MAX_ATTACHMENTS`] attachments or
+    /// [`crate::attachments::MAX_TOTAL_BYTES`]; `InvalidInput` for an empty file, a damaged
+    /// image or a name with nothing left; a deleted draft or discussion as [`Self::save_draft`].
+    pub fn add_draft_attachment(
+        &self,
+        draft_id: &str,
+        expected_revision: i64,
+        name: &str,
+        bytes: &[u8],
+    ) -> Result<Draft, WorkbenchError> {
+        super::valid_id(draft_id)?;
+        {
+            let state = self.writer()?;
+            let draft = match state.transient_drafts.get(draft_id) {
+                Some(transient) => transient.draft.clone(),
+                None => required_draft(&state.store.connection, draft_id)?,
+            };
+            if let Some(reason) = crate::attachments::unavailable(
+                &state.store.connection,
+                draft.specification_id.as_deref(),
+                draft.visibility,
+            )? {
+                return Err(crate::attachments::attachments_refusal(reason));
+            }
+        }
+        let candidate = crate::attachments::inspect(name, bytes)?;
+        // A first saved revision of an inline draft retains its captured source, as a save does.
+        let installed = self.install_pending_inline_source(draft_id)?;
+        self.core.objects().install(&candidate.digest, bytes)?;
+        let mut state = self.writer()?;
+        let transaction = rusqlite::Transaction::new_unchecked(
+            &state.store.connection,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        let revision = match state.transient_drafts.get(draft_id) {
+            Some(transient) => {
+                if transient.draft.revision != expected_revision {
+                    return Err(stale_draft());
+                }
+                let revision = super::next_version(expected_revision)?;
+                publish_transient(
+                    &transaction,
+                    transient,
+                    installed.as_deref(),
+                    revision,
+                    &transient.draft.title,
+                    &transient.draft.body,
+                )?;
+                revision
+            }
+            None => {
+                let draft = required_draft(&transaction, draft_id)?;
+                if draft.revision != expected_revision {
+                    return Err(stale_draft());
+                }
+                next_revision(&transaction, &draft, None)?
+            }
+        };
+        let attachment = crate::attachments::record(&transaction, &candidate)?;
+        crate::attachments::append(
+            &transaction,
+            Holder::Draft { draft_id, revision },
+            &[attachment],
+        )?;
+        let saved = required_draft(&transaction, draft_id)?;
+        transaction.commit()?;
+        state.transient_drafts.remove(draft_id);
+        Ok(saved)
+    }
+
+    /// Removes attachment `attachment_id` from a draft as its next revision and returns the saved
+    /// draft. A draft left with blank text and no attachments is cleared as a blank
+    /// [`Self::save_draft`] clears it. Errors: `Conflict` when `expected_revision` is not the
+    /// draft's head; `NotFound` when the head revision does not list the attachment.
+    pub fn remove_draft_attachment(
+        &self,
+        draft_id: &str,
+        expected_revision: i64,
+        attachment_id: &str,
+    ) -> Result<Draft, WorkbenchError> {
+        super::valid_id(draft_id)?;
+        super::valid_id(attachment_id)?;
+        let mut state = self.writer()?;
+        let not_listed =
+            || WorkbenchError::NotFound("The draft does not have this attachment.".into());
+        if let Some(transient) = state.transient_drafts.get(draft_id) {
+            // A live composer has no saved revision, so no attachments.
+            if transient.draft.revision != expected_revision {
+                return Err(stale_draft());
+            }
+            return Err(not_listed());
+        }
+        let transaction = rusqlite::Transaction::new_unchecked(
+            &state.store.connection,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        let draft = required_draft(&transaction, draft_id)?;
+        if draft.revision != expected_revision {
+            return Err(stale_draft());
+        }
+        if !draft
+            .attachments
+            .iter()
+            .any(|item| item.id == attachment_id)
+        {
+            return Err(not_listed());
+        }
+        let last_attachment = draft.attachments.len() == 1;
+        if draft.body.trim().is_empty() && last_attachment {
+            let revision = super::next_version(draft.revision)?;
+            let (title, body) = (draft.title.clone(), draft.body.clone());
+            let live = clear_durable(&state.store, &transaction, draft, revision, &title, &body)?;
+            transaction.commit()?;
+            let cleared = live.draft.clone();
+            state.transient_drafts.insert(draft_id.to_owned(), live);
+            return Ok(cleared);
+        }
+        next_revision(&transaction, &draft, Some(attachment_id))?;
+        let saved = required_draft(&transaction, draft_id)?;
+        transaction.commit()?;
+        Ok(saved)
+    }
 }

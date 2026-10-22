@@ -76,6 +76,11 @@
         const path = reference.path.split("/").map(encode).join("/");
         return `${origins.asset}/${encode(reference.specification)}/${path}?revision=${reference.revision}`;
       },
+      // { digest } -> <asset origin>/attachment/<sha-256>, the message attachment route of the app's asset
+      // protocol (crates/peer-spec-desktop/src/content/asset_url.rs). The native macOS host has no such route.
+      attachmentURL(reference) {
+        return `${origins.asset}/attachment/${encode(reference.digest)}`;
+      },
       // Document, citation and external references keep the scheme-neutral form of hosts/webkit.js. They are
       // never loaded: activating a link is intercepted below.
       documentURL(reference) {
@@ -273,8 +278,11 @@
   // --- Unavailable images (SCN-220) --------------------------------------------------------------------------
   // An image the asset protocol refused (changed on disk, not downloaded), or one the core left without a
   // reference because the file is not in the inventory, becomes a visible placeholder instead of the engine's
-  // broken-image glyph.
+  // broken-image glyph. A message attachment's image is left to the renderer, which marks its tile failed.
+  const attachmentAttribute = protocol.references.attachment.attribute;
+
   function showUnavailable(image) {
+    if (image.hasAttribute(attachmentAttribute)) return;
     const alternative = image.getAttribute("alt") || "";
     const placeholder = document.createElement("span");
     placeholder.className = "image-unavailable";

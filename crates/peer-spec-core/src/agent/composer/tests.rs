@@ -14,6 +14,7 @@ fn model(id: &str, efforts: &[&str]) -> AgentModel {
         description: String::new(),
         reasoning_efforts: efforts.iter().map(|effort| (*effort).to_owned()).collect(),
         default_reasoning_effort: efforts[0].into(),
+        image_input: InputSupport::Unknown,
     }
 }
 
@@ -57,6 +58,7 @@ fn facts(to: ComposerRecipient, effective: EditingMode) -> ComposerFacts {
         turn_run_id: None,
         provider: discovered(),
         agent_mode_unavailable: None,
+        attachments_unavailable: None,
         offers_visibility_choice: false,
         audience: crate::conversations::DiscussionAudience::Solo,
         draft_empty: false,
@@ -64,6 +66,7 @@ fn facts(to: ComposerRecipient, effective: EditingMode) -> ComposerFacts {
         to_unavailable: None,
         unsandboxed_claude_commands: false,
         last_used_model: None,
+        discovered: Vec::new(),
     }
 }
 
@@ -697,4 +700,43 @@ fn the_context_change_compares_the_selection_with_the_last_used_model() {
     assert_eq!(compose(&chat).context_change, None, "Chat runs nothing");
     facts.provider = Provider::NotConfigured;
     assert_eq!(compose(&facts).context_change, None, "no selection");
+}
+
+/// Attachments: the composer reports whether the selected model takes images from the cached
+/// discovery, and nothing is known without a selection.
+#[test]
+fn the_composer_reports_whether_the_selected_model_takes_images() {
+    let mut facts = facts(OwnAgent, ParallelSessions);
+    let mut sees = model("default-model", &["medium"]);
+    sees.image_input = InputSupport::Supported;
+    let mut blind = model("saved-model", &["low"]);
+    blind.image_input = InputSupport::Unsupported;
+    let mut unreported = model("unreported", &["low"]);
+    unreported.image_input = InputSupport::Unknown;
+    facts.provider = Provider::Configured {
+        configuration: configuration(),
+        readiness: vec![(
+            ProviderKind::Codex,
+            Readiness::Discovered(vec![sees, blind, unreported]),
+        )],
+    };
+    let select = |facts: &mut ComposerFacts, id: &str| {
+        facts.preferences.model = saved(id, "low");
+        compose(facts).image_input
+    };
+    assert_eq!(select(&mut facts, "default-model"), InputSupport::Supported);
+    assert_eq!(select(&mut facts, "saved-model"), InputSupport::Unsupported);
+    assert_eq!(select(&mut facts, "unreported"), InputSupport::Unknown);
+    facts.provider = Provider::Configured {
+        configuration: configuration(),
+        readiness: vec![(ProviderKind::Codex, Readiness::Undiscovered)],
+    };
+    assert_eq!(select(&mut facts, "default-model"), InputSupport::Unknown);
+    // A provider the core caches nothing for is read from the latest settled discovery.
+    let mut listed = model("default-model", &["medium"]);
+    listed.image_input = InputSupport::Supported;
+    facts.discovered = vec![listed];
+    assert_eq!(select(&mut facts, "default-model"), InputSupport::Supported);
+    facts.provider = Provider::NotConfigured;
+    assert_eq!(compose(&facts).image_input, InputSupport::Unknown);
 }

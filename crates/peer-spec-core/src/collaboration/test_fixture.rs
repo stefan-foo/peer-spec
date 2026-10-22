@@ -1,3 +1,4 @@
+use super::attachment_notes::AttachmentNote;
 use super::host::CommitNotifier;
 use super::identity::KeyPin;
 use super::protocol::command::{CommandEnvelope, Receipt, ReceiptState};
@@ -68,6 +69,10 @@ pub(super) struct FakeAuthority {
     pub(super) executed: AtomicUsize,
     /// The notes sent after every delivered batch and on resume (`agent-requests`).
     notes: Mutex<Vec<AgentNote>>,
+    /// The attachment notes sent after every delivered batch and on resume (`attachments`).
+    attachment_notes: Mutex<Vec<AttachmentNote>>,
+    /// Attachment objects by digest, served to members that negotiated `attachments` only.
+    attachment_objects: Mutex<HashMap<Sha256Digest, Vec<u8>>>,
     /// The commands received, as decoded (to check what a guest sent).
     commands: Mutex<Vec<CommandEnvelope>>,
 }
@@ -86,12 +91,27 @@ impl FakeAuthority {
             notifier: Mutex::new(None),
             executed: AtomicUsize::new(0),
             notes: Mutex::new(Vec::new()),
+            attachment_notes: Mutex::new(Vec::new()),
+            attachment_objects: Mutex::new(HashMap::new()),
             commands: Mutex::new(Vec::new()),
         }
     }
 
     pub(super) fn set_notes(&self, notes: Vec<AgentNote>) {
         *self.notes.lock().unwrap() = notes;
+    }
+
+    pub(super) fn set_attachment_notes(&self, notes: Vec<AttachmentNote>) {
+        *self.attachment_notes.lock().unwrap() = notes;
+    }
+
+    pub(super) fn add_attachment_object(&self, bytes: Vec<u8>) -> Sha256Digest {
+        let digest = sha256(&bytes);
+        self.attachment_objects
+            .lock()
+            .unwrap()
+            .insert(digest, bytes);
+        digest
     }
 
     pub(super) fn commands(&self) -> Vec<CommandEnvelope> {
@@ -217,6 +237,30 @@ impl SessionAuthority for FakeAuthority {
     fn agent_outcomes(&self) -> Vec<AgentNote> {
         self.notes.lock().unwrap().clone()
     }
+
+    fn attachment_notes(&self, _records: &[EventRecord]) -> Vec<AttachmentNote> {
+        self.attachment_notes.lock().unwrap().clone()
+    }
+
+    fn all_attachment_notes(&self) -> Vec<AttachmentNote> {
+        self.attachment_notes.lock().unwrap().clone()
+    }
+
+    fn attachment_object(&self, digest: &Sha256Digest) -> Option<Vec<u8>> {
+        self.attachment_objects.lock().unwrap().get(digest).cloned()
+    }
+}
+
+/// A minimal PNG header the core accepts as a 2 × 2 image.
+pub(super) fn tiny_png(seed: u8) -> Vec<u8> {
+    let mut bytes = vec![
+        0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d,
+    ];
+    bytes.extend(b"IHDR");
+    bytes.extend(2u32.to_be_bytes());
+    bytes.extend(2u32.to_be_bytes());
+    bytes.extend([8, 6, 0, 0, 0, seed, 0x34, 0x56, 0x78]);
+    bytes
 }
 
 pub(super) fn sha256(bytes: &[u8]) -> Sha256Digest {
@@ -239,6 +283,8 @@ pub(super) struct FakeSink {
     states: Mutex<Vec<LinkState>>,
     presence: Mutex<Vec<PresenceEntry>>,
     notes: Mutex<Vec<AgentNote>>,
+    attachment_notes: Mutex<Vec<AttachmentNote>>,
+    unavailable: Mutex<Vec<Sha256Digest>>,
     pub(super) checkpoint_replays: AtomicUsize,
 }
 
@@ -280,6 +326,15 @@ impl FakeSink {
 
     pub(super) fn notes(&self) -> Vec<AgentNote> {
         self.notes.lock().unwrap().clone()
+    }
+
+    pub(super) fn attachment_notes(&self) -> Vec<AttachmentNote> {
+        self.attachment_notes.lock().unwrap().clone()
+    }
+
+    /// The digests the host answered as unavailable.
+    pub(super) fn unavailable(&self) -> Vec<Sha256Digest> {
+        self.unavailable.lock().unwrap().clone()
     }
 }
 
@@ -359,5 +414,16 @@ impl ReplicaSink for FakeSink {
 
     fn agent_notes(&self, notes: &[AgentNote]) {
         self.notes.lock().unwrap().extend_from_slice(notes);
+    }
+
+    fn attachment_notes(&self, notes: &[AttachmentNote]) {
+        self.attachment_notes
+            .lock()
+            .unwrap()
+            .extend_from_slice(notes);
+    }
+
+    fn object_unavailable(&self, digest: &Sha256Digest) {
+        self.unavailable.lock().unwrap().push(*digest);
     }
 }

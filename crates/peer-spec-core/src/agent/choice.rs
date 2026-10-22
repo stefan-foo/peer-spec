@@ -271,6 +271,7 @@ mod tests {
             description: String::new(),
             reasoning_efforts: efforts.iter().map(|effort| (*effort).to_owned()).collect(),
             default_reasoning_effort: default.into(),
+            image_input: crate::agent::InputSupport::Unknown,
         }
     }
 

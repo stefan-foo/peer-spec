@@ -4,14 +4,16 @@ import type { ComposerRecipient } from "../../generated/bindings";
  * The content digest a composer sends with a submission's retry identity (`submit_and_act`).
  *
  * The core stores it beside the receipt and refuses the same `submission_id` with another digest,
- * so a retry that carries other text or another recipient can never be mistaken for the original. The core treats the digest as opaque; this encoding is the
- * interface's own: SHA-256, lowercase hex, of the exact submitted body, the recipient and `/ask`,
- * every field length-prefixed so one never runs into the next.
+ * so a retry that carries other text, another recipient or other files can never be mistaken for the
+ * original. The core treats the digest as opaque; this encoding is the
+ * interface's own: SHA-256, lowercase hex, of the exact submitted body, the recipient, `/ask` and the
+ * digests of the attached files in order, every field length-prefixed so one never runs into the next.
  */
 export async function submissionDigest(
   body: string,
   to: ComposerRecipient,
   answerOnly: boolean,
+  attachmentDigests: readonly string[] = [],
 ): Promise<string> {
   const encoder = new TextEncoder();
   const parts: Uint8Array[] = [];
@@ -24,6 +26,8 @@ export async function submissionDigest(
   append(body);
   append(to.kind === "person_agent" ? `person_agent:${to.person_id}` : to.kind);
   append(answerOnly ? "answer_only" : "");
+  append(String(attachmentDigests.length));
+  for (const digest of attachmentDigests) append(digest);
   const input = new Uint8Array(parts.reduce((total, part) => total + part.length, 0));
   let offset = 0;
   for (const part of parts) {

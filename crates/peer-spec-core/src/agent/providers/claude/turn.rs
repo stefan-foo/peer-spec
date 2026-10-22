@@ -187,6 +187,7 @@ pub(in crate::agent) fn turn(
     let paths = TurnPaths {
         scratch: &folder.scratch,
         turn_context: &folder.turn_context,
+        attachments: &folder.attachments,
     };
     let message = user_message(capture, grant, paths, &message_id)?;
     let model = &configuration.model.model_id;
@@ -367,10 +368,29 @@ fn user_message(
     Ok(json!({
         "type": "user",
         "uuid": message_id,
-        "message": {"role": "user", "content": [{"type": "text", "text": text}]},
+        "message": {"role": "user", "content": content(capture, text)?},
         "parent_tool_use_id": null,
         "session_id": "",
     }))
+}
+
+/// The `content` of the user message: an image block for each image of the triggering message
+/// (its bytes inline, base64), then the text. Files that are not images are only listed in the
+/// text, by path.
+fn content(capture: &Capture, text: String) -> Result<Vec<Value>, WorkbenchError> {
+    let mut blocks = Vec::new();
+    for image in capture.image_inputs()? {
+        let bytes = std::fs::read(&image.path)?;
+        blocks.push(image_block(&image.media_type, &bytes));
+    }
+    blocks.push(json!({"type": "text", "text": text}));
+    Ok(blocks)
+}
+
+/// A stream-json image content block.
+fn image_block(media_type: &str, bytes: &[u8]) -> Value {
+    json!({"type": "image", "source": {
+        "type": "base64", "media_type": media_type, "data": super::super::base64::encode(bytes)}})
 }
 
 /// The enforcement matrix of a Claude Code run under `policy` with `grant` (REQ-066.2, SPEC-016

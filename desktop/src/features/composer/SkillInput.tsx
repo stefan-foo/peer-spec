@@ -148,6 +148,7 @@ export function SkillInput({
   onRecall,
   onEscape,
   onFailure,
+  onFiles,
   sources,
   catalogs,
   onChooseItem,
@@ -178,6 +179,11 @@ export function SkillInput({
   /** Escape was pressed outside a composition and the suggestions; returns whether it was used. */
   onEscape?: () => boolean;
   onFailure: (message: string) => void;
+  /**
+   * Files were pasted (a screenshot, a copied file) instead of text; absent where the input takes no
+   * files. Pasted text is never taken for files.
+   */
+  onFiles?: (files: File[]) => void;
   /** The composer's own suggestions beside the skills (`@`, `/`). */
   sources?: ReadonlyArray<LocalCompletionSource>;
   /** Catalogs the core discovers and ranks beside the skills (`#` references). */
@@ -419,6 +425,12 @@ export function SkillInput({
     const text = event.clipboardData.getData("text/plain");
     const element = field.current;
     if (element === null || disabled || readOnly) return;
+    // A paste of files without text (a screenshot, a copied file) is attachments; anything with text is text.
+    if (text === "" && onFiles !== undefined && event.clipboardData.files.length > 0) {
+      event.preventDefault();
+      onFiles(Array.from(event.clipboardData.files));
+      return;
+    }
     if (!text.includes(mentionMarker) && !mayHoldPeerToken(text) && !mayHoldReference(text)) {
       // Plain text pastes as the browser does; the edit is picked up by the change event.
       return;
