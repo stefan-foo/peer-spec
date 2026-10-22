@@ -554,6 +554,15 @@ export type AttachmentSupport = {
 	files: InputSupport,
 };
 
+/**  Why the composer cannot take attachments. */
+export type AttachmentsUnavailableReason = 
+/**
+ *  A discussion visible to everyone in a specification this person joined: attachments
+ *  would have to reach the host, which this increment does not send. A discussion visible
+ *  only to this person takes attachments.
+ */
+"JoinedSharedDiscussion";
+
 /**
  *  Durable attention and unread agent replies across the open catalog. Items are bounded,
  *  while `attention_count` covers every NeedsInput ("needs you") discussion (REQ-091.1).
@@ -1033,6 +1042,12 @@ export type ComposerState = {
 	 *  Interfaces read the offer from the core rather than assume it.
 	 */
 	agent_mode_unavailable: AgentModeUnavailableReason | null,
+	/**
+	 *  Why this discussion takes no attachments ([`crate::attachments::unavailable`]), or `None`
+	 *  when it does; the paperclip is disabled ahead of the refusal by
+	 *  [`Workbench::add_draft_attachment`].
+	 */
+	attachments_unavailable: AttachmentsUnavailableReason | null,
 	/**
 	 *  Starting this discussion offers "Visible to: Everyone / Only me": an unposted discussion
 	 *  of a specification that is shared now or joined (SPEC-018 REQ-116.1, .6). The draft holds
