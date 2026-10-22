@@ -1,10 +1,12 @@
-import type { Message, MessageSync, PersonRef } from "../../generated/bindings";
+import { formatBytes } from "../../components/formatBytes";
+import type { Attachment, Message, MessageSync, PersonRef } from "../../generated/bindings";
 import { reasoningLabel } from "../settings/agentChoice";
 import { initials } from "../collaboration/collaborationModel";
 import { personColorOf } from "../collaboration/personColor";
 import { requestStatusText } from "./agentRequestModel";
 import { agentLabel, authorLabel, hasOtherParticipants, personAgentLabel } from "./discussionModel";
 import type { RunFailureAction } from "../agent/runPresentation";
+import { isImageAttachment } from "./attachmentModel";
 import { type WorkLineModel, workLineModel } from "../agent/workLineModel";
 import type { PeerAgentTurn } from "./peerActivityModel";
 
@@ -17,7 +19,8 @@ import type { PeerAgentTurn } from "./peerActivityModel";
  * colour is a class (`person-0` to `person-7`) that `renderer/reader.css` turns into `--person`.
  * Each message ends with its hover row (`discussion-message-actions`): its time, which the renderer
  * words relative to now when the row shows, and the Copy button the renderer adds; the message's
- * `id` (`message-<id>`) names it to the host when the person copies it.
+ * `id` (`message-<id>`) names it to the host when the person copies it. A message's attachments are
+ * a block before its bubble ({@link attachmentsMarkup}).
  */
 
 const escapes: Readonly<Record<string, string>> = {
@@ -256,6 +259,97 @@ export function replyingLabel(message: Message, byId: ReadonlyMap<string, Messag
   return `Replying to ${replied.person.is_self ? "you" : replied.person.label}`;
 }
 
+/** Images shown as tiles before the last tile stands for the rest, and file chips shown before "+N files". */
+const shownImageTiles = 4;
+const shownFileChips = 4;
+/** The box one image of a message fits in (a single image keeps its aspect); several images are 132 x 96 tiles. */
+const singleImageBox = { width: 240, height: 180 };
+
+/**
+ * The size of a single image in the transcript: its recorded size scaled down to fit the box, never up.
+ * The markup carries it as `width` and `height`, so the space is reserved before the bytes arrive.
+ */
+export function singleImageSize(width: number, height: number): { width: number; height: number } {
+  const scale = Math.min(1, singleImageBox.width / width, singleImageBox.height / height);
+  return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
+}
+
+/**
+ * One image tile. `position` is the attachment's place among all of the message's attachments (1-based,
+ * `aria-posinset`): the renderer posts it as the index when the person opens the tile. `rest` is the number the
+ * overlay shows on the last tile of a message with more images than tiles.
+ */
+function imageMarkup(
+  attachment: Attachment,
+  position: number,
+  total: number,
+  single: { width: number; height: number } | null,
+  rest: number | null,
+): string {
+  const name = escapeText(attachment.name);
+  const size = single === null ? "" : ` width="${String(single.width)}" height="${String(single.height)}"`;
+  const label = rest === null ? `Preview ${name}` : `Preview ${String(rest)} images, starting with ${name}`;
+  const overlay =
+    rest === null ? "" : `<span class="attachment-overflow" aria-hidden="true">+${String(rest)}</span>`;
+  return (
+    `<span class="attachment-image" role="button" aria-posinset="${String(position)}" aria-setsize="${String(total)}" aria-label="${label}" title="${name}">` +
+    `<img data-ps-attachment="${attachment.digest}" alt=""${size}>` +
+    `<span class="attachment-fallback" title="Couldn’t load ${name}">${name}</span>${overlay}</span>`
+  );
+}
+
+/** One file chip: its type glyph (the renderer draws it), name and size. */
+function fileChipMarkup(attachment: Attachment, position: number, total: number, extra: boolean): string {
+  const name = escapeText(attachment.name);
+  const size = formatBytes(attachment.bytes);
+  return (
+    `<span class="attachment-file${extra ? " is-extra" : ""}" role="button" aria-posinset="${String(position)}" aria-setsize="${String(total)}" aria-label="Open ${name} in the default app" title="${name} · ${size}">` +
+    `<span class="attachment-glyph"></span><span class="attachment-file-name">${name}</span><span class="attachment-file-size">${size}</span></span>`
+  );
+}
+
+/**
+ * A message's attachments, shown before its bubble (the renderer lays them out above it, aligned with it): the images
+ * as one picture or a grid of at most {@link shownImageTiles} tiles, whose last tile carries "+N" when there are more;
+ * then the other files as chips, more than {@link shownFileChips} of them behind a "+N files" disclosure that opens
+ * in place. An image without a recorded size is a tile whatever the count. Empty when there are no attachments.
+ */
+export function attachmentsMarkup(attachments: ReadonlyArray<Attachment>): string {
+  if (attachments.length === 0) return "";
+  const total = attachments.length;
+  const entries = attachments.map((attachment, index) => ({ attachment, position: index + 1 }));
+  const images = entries.filter(({ attachment }) => isImageAttachment(attachment));
+  const files = entries.filter(({ attachment }) => !isImageAttachment(attachment));
+  const lone = images.length === 1 ? images[0] : undefined;
+  const width = lone?.attachment.width ?? 0;
+  const height = lone?.attachment.height ?? 0;
+  const loneSize = width > 0 && height > 0 ? singleImageSize(width, height) : null;
+  const tiles = images.slice(0, shownImageTiles).map(({ attachment, position }, index) => {
+    const rest =
+      images.length > shownImageTiles && index === shownImageTiles - 1
+        ? images.length - shownImageTiles + 1
+        : null;
+    return imageMarkup(attachment, position, total, loneSize, rest);
+  });
+  const imageBlock =
+    tiles.length === 0
+      ? ""
+      : `<div class="attachment-images${loneSize === null ? "" : " is-single"}">${tiles.join("")}</div>`;
+  const chips = files.map(({ attachment, position }, index) =>
+    fileChipMarkup(attachment, position, total, index >= shownFileChips),
+  );
+  const collapsed = files.length > shownFileChips;
+  const fileBlock =
+    chips.length === 0
+      ? ""
+      : `<div class="attachment-files">${chips.slice(0, shownFileChips).join("")}` +
+        (collapsed
+          ? `<details class="attachment-more"><summary>+${String(files.length - shownFileChips)} files</summary></details>`
+          : "") +
+        `${chips.slice(shownFileChips).join("")}</div>`;
+  return `<div class="discussion-attachments">${imageBlock}${fileBlock}</div>`;
+}
+
 /** The work of an answer whose run is not known: nothing to show. */
 const unknownWork = workLineModel(null, null, 0);
 
@@ -284,6 +378,8 @@ function messageMarkup(
   // keep their simpler bubbles without person colours, avatars or grouping.
   const classes = ["discussion-message", agent ? "is-agent" : own ? "is-own" : "is-person"];
   if (agent && own) classes.push("is-own");
+  if (message.attachments.length > 0) classes.push("has-attachments");
+  if (message.attachments.length > 0 && message.body.trim() === "") classes.push("has-no-text");
   let avatar = "";
   if (shared) {
     classes.push(`person-${String(personColorOf(message.person, ownPin))}`);
@@ -329,7 +425,7 @@ function messageMarkup(
   const body = `<div class="discussion-message-body">${agent ? staticWorkMarkup(message.id, agentWork) : ""}${message.html}</div>`;
   const open = `<article id="message-${escapeText(message.id)}" class="${classes.join(" ")}" tabindex="0"${spanIndex === undefined ? "" : ` data-ps-source="${String(spanIndex)}"`}>`;
   // Agent answers are unboxed under their name; people's messages are bubbles with the avatar beside.
-  return `${open}${avatar}<div class="discussion-bubble">${header}${body}${status}</div>${actions}</article>`;
+  return `${open}${avatar}${attachmentsMarkup(message.attachments)}<div class="discussion-bubble">${header}${body}${status}</div>${actions}</article>`;
 }
 
 /**

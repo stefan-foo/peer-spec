@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
 
-import type { Message, PersonRef } from "../../generated/bindings";
+import type { Attachment, Message, PersonRef } from "../../generated/bindings";
 import { workLineModel } from "../agent/workLineModel";
 import { personColor } from "../collaboration/personColor";
 import { suggestedPromptFor } from "./discussionModel";
 import {
   addressedLabel,
+  attachmentsMarkup,
   messageInstant,
+  singleImageSize,
   syncText,
   transcriptMarkup,
   transcriptWorkUpdates,
@@ -28,6 +30,7 @@ const message = (overrides: Partial<Message>): Message => ({
   agent_request: null,
   replies_to: null,
   suggested_replies: [],
+  attachments: [],
   recorded_at: "2026-10-05T10:42:00.000Z",
   ...overrides,
 });
@@ -568,5 +571,68 @@ describe("markers of messages to an agent (SPEC-018 §4.4)", () => {
     );
     expect(completed).not.toContain("discussion-work-summary");
     expect(completed).not.toContain("Cooking…");
+  });
+});
+
+describe("attachment markup", () => {
+  const picture = (n: number, width: number | null = 800, height: number | null = 600): Attachment => ({
+    id: `a${String(n)}`,
+    name: `shot-${String(n)}.png`,
+    media_type: "image/png",
+    bytes: 1000,
+    width,
+    height,
+    digest: n.toString(16).padStart(64, "0"),
+  });
+  const document = (n: number): Attachment => ({
+    id: `f${String(n)}`,
+    name: `notes-${String(n)}.txt`,
+    media_type: "text/plain",
+    bytes: 2_000,
+    width: null,
+    height: null,
+    digest: (n + 100).toString(16).padStart(64, "0"),
+  });
+
+  it("fits a single image inside 240 x 180 without enlarging it", () => {
+    expect(singleImageSize(640, 400)).toEqual({ width: 240, height: 150 });
+    expect(singleImageSize(400, 900)).toEqual({ width: 80, height: 180 });
+    expect(singleImageSize(100, 50)).toEqual({ width: 100, height: 50 });
+  });
+
+  it("shows four tiles with the rest on the fourth, and positions among all attachments", () => {
+    const html = attachmentsMarkup([
+      picture(1),
+      document(1),
+      picture(2),
+      picture(3),
+      picture(4),
+      picture(5),
+      picture(6),
+    ]);
+    expect(html.match(/class="attachment-image"/g)).toHaveLength(4);
+    expect(html.match(/attachment-overflow/g)).toHaveLength(1);
+    expect(html).toContain(">+3</span>");
+    // The fourth image is the fifth attachment.
+    expect(html).toContain(
+      'aria-posinset="5" aria-setsize="7" aria-label="Preview 3 images, starting with shot-4.png"',
+    );
+    expect(html).not.toContain("is-single");
+  });
+
+  it("keeps a lone image's aspect and collapses files past the fourth", () => {
+    const single = attachmentsMarkup([picture(1, 640, 400)]);
+    expect(single).toContain("attachment-images is-single");
+    expect(single).toContain('width="240" height="150"');
+    const files = attachmentsMarkup([1, 2, 3, 4, 5, 6].map(document));
+    expect(files.match(/class="attachment-file"/g)).toHaveLength(4);
+    expect(files.match(/attachment-file is-extra/g)).toHaveLength(2);
+    expect(files).toContain("<summary>+2 files</summary>");
+    expect(attachmentsMarkup([1, 2, 3, 4].map(document))).not.toContain("<details");
+  });
+
+  it("makes an image without a recorded size a grid tile, and nothing for no attachments", () => {
+    expect(attachmentsMarkup([picture(1, null, null)])).not.toContain("is-single");
+    expect(attachmentsMarkup([])).toBe("");
   });
 });
