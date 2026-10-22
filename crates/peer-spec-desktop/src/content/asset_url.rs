@@ -7,6 +7,10 @@
 //! path grammar is the one `ReaderAssetRequest.swift` parses for the native app, where the
 //! specification id is the URL host instead of the first segment. Parsing is strict because the URL
 //! comes from page content; the core still checks the path against the specification inventory.
+//!
+//! The same origin also serves message attachments at `<asset origin>/attachment/<sha-256>`
+//! ([`AttachmentRequest`]), built by `attachmentURL` in `renderer/hosts/tauri.js` for the content
+//! frame and by the interface for its own images.
 
 use tauri::Url;
 
@@ -20,17 +24,66 @@ pub(crate) struct AssetRequest {
     pub(crate) revision: String,
 }
 
+/// What the asset protocol is asked for.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum AssetRoute {
+    /// An image of a specification, by path and revision.
+    Image(AssetRequest),
+    /// A file attached to a message or draft, by digest.
+    Attachment(AttachmentRequest),
+}
+
+impl AssetRoute {
+    /// Parses `url` for the asset origin `origin`; `None` for a URL of neither shape.
+    pub(crate) fn parse(url: &Url, origin: &str) -> Option<Self> {
+        AttachmentRequest::parse(url, origin)
+            .map(Self::Attachment)
+            .or_else(|| AssetRequest::parse(url, origin).map(Self::Image))
+    }
+}
+
+/// Whether `url` is on `origin` (`scheme://host`) with no port, credentials or fragment.
+fn is_plain_url_of(url: &Url, origin: &str) -> bool {
+    url.host_str()
+        .is_some_and(|host| format!("{}://{host}", url.scheme()) == origin)
+        && url.port().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.fragment().is_none()
+}
+
+/// The first path segment of an attachment URL. A specification image URL always carries
+/// `?revision=` and an attachment URL never a query, so the two cannot be mistaken for one
+/// another whatever a specification is called.
+const ATTACHMENT_ROUTE: &str = "attachment";
+
+/// One message attachment request from the content frame or the main window:
+/// `<asset origin>/attachment/<digest>`, the digest being the lowercase hex SHA-256 of the bytes,
+/// with no query. The core serves it only while a message, follow-up or draft references the digest.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct AttachmentRequest {
+    pub(crate) digest: String,
+}
+
+impl AttachmentRequest {
+    /// Parses `url` for the asset origin `origin`; `None` for any URL that is not exactly this shape.
+    pub(crate) fn parse(url: &Url, origin: &str) -> Option<Self> {
+        if !is_plain_url_of(url, origin) || url.query().is_some() {
+            return None;
+        }
+        let mut segments = url.path_segments()?;
+        let (route, digest, end) = (segments.next()?, segments.next()?, segments.next());
+        (route == ATTACHMENT_ROUTE && end.is_none() && is_revision(digest)).then(|| Self {
+            digest: digest.to_owned(),
+        })
+    }
+}
+
 impl AssetRequest {
     /// Parses `url` for the asset origin `origin` (`scheme://host`); `None` for any URL that is
     /// not exactly the shape above.
     pub(crate) fn parse(url: &Url, origin: &str) -> Option<Self> {
-        let url_origin = format!("{}://{}", url.scheme(), url.host_str()?);
-        if url_origin != origin
-            || url.port().is_some()
-            || !url.username().is_empty()
-            || url.password().is_some()
-            || url.fragment().is_some()
-        {
+        if !is_plain_url_of(url, origin) {
             return None;
         }
         let revision = url.query()?.strip_prefix("revision=")?;
@@ -101,6 +154,38 @@ mod tests {
                 revision: REVISION.into(),
             })
         );
+    }
+
+    fn parse_attachment(text: &str) -> Option<AttachmentRequest> {
+        AttachmentRequest::parse(&Url::parse(text).expect("test URL"), ORIGIN)
+    }
+
+    #[test]
+    fn an_attachment_url_names_the_digest_and_nothing_else() {
+        assert_eq!(
+            parse_attachment(&format!("{ORIGIN}/attachment/{REVISION}")),
+            Some(AttachmentRequest {
+                digest: REVISION.into()
+            })
+        );
+        for refused in [
+            format!("http://peerspec-renderer.localhost/attachment/{REVISION}"),
+            format!("{ORIGIN}/attachment/{REVISION}?revision={REVISION}"),
+            format!("{ORIGIN}/attachment/{REVISION}#x"),
+            format!("{ORIGIN}/attachment/{REVISION}/"),
+            format!("{ORIGIN}/attachment/{REVISION}/more"),
+            format!("{ORIGIN}/attachment/{}", REVISION.to_uppercase()),
+            format!("{ORIGIN}/attachment/{}", &REVISION[1..]),
+            format!("{ORIGIN}/attachment/..%2F{REVISION}"),
+            format!("{ORIGIN}/other/{REVISION}"),
+            format!("{ORIGIN}/attachment"),
+        ] {
+            assert_eq!(parse_attachment(&refused), None, "{refused}");
+        }
+        // A specification may be called "attachment": its image URL keeps its own grammar.
+        let image = format!("{ORIGIN}/attachment/a.png?revision={REVISION}");
+        assert_eq!(parse_attachment(&image), None);
+        assert!(parse(&image).is_some());
     }
 
     #[test]

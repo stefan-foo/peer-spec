@@ -76,6 +76,11 @@
         const path = reference.path.split("/").map(encode).join("/");
         return `${origins.asset}/${encode(reference.specification)}/${path}?revision=${reference.revision}`;
       },
+      // { digest } -> <asset origin>/attachment/<sha-256>, the message attachment route of the app's asset
+      // protocol (crates/peer-spec-desktop/src/content/asset_url.rs). The native macOS host has no such route.
+      attachmentURL(reference) {
+        return `${origins.asset}/attachment/${encode(reference.digest)}`;
+      },
       // Document, citation and external references keep the scheme-neutral form of hosts/webkit.js. They are
       // never loaded: activating a link is intercepted below.
       documentURL(reference) {
