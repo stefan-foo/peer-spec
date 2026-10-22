@@ -14,6 +14,7 @@ fn model(id: &str, efforts: &[&str]) -> AgentModel {
         description: String::new(),
         reasoning_efforts: efforts.iter().map(|effort| (*effort).to_owned()).collect(),
         default_reasoning_effort: efforts[0].into(),
+        attachments: AttachmentSupport::UNKNOWN,
     }
 }
 
@@ -64,6 +65,7 @@ fn facts(to: ComposerRecipient, effective: EditingMode) -> ComposerFacts {
         to_unavailable: None,
         unsandboxed_claude_commands: false,
         last_used_model: None,
+        discovered: Vec::new(),
     }
 }
 
@@ -697,4 +699,60 @@ fn the_context_change_compares_the_selection_with_the_last_used_model() {
     assert_eq!(compose(&chat).context_change, None, "Chat runs nothing");
     facts.provider = Provider::NotConfigured;
     assert_eq!(compose(&facts).context_change, None, "no selection");
+}
+
+/// Attachments: the composer reports what the selected model takes from the cached discovery;
+/// without one only `files` is known (every provider reads a file by its path), and without a
+/// selection nothing is.
+#[test]
+fn the_composer_reports_what_the_selected_model_takes_as_attachments() {
+    use crate::agent::{AttachmentSupport, InputSupport};
+    let mut facts = facts(OwnAgent, ParallelSessions);
+    let mut sees = model("default-model", &["medium"]);
+    sees.attachments = AttachmentSupport::with_images(InputSupport::Supported);
+    let mut blind = model("saved-model", &["low"]);
+    blind.attachments = AttachmentSupport::with_images(InputSupport::Unsupported);
+    let mut unreported = model("unreported", &["low"]);
+    unreported.attachments = AttachmentSupport::with_images(InputSupport::Unknown);
+    facts.provider = Provider::Configured {
+        configuration: configuration(),
+        readiness: vec![(
+            ProviderKind::Codex,
+            Readiness::Discovered(vec![sees, blind, unreported]),
+        )],
+    };
+    let select = |facts: &mut ComposerFacts, id: &str| {
+        facts.preferences.model = saved(id, "low");
+        compose(facts).attachments
+    };
+    assert_eq!(
+        select(&mut facts, "default-model"),
+        AttachmentSupport::with_images(InputSupport::Supported)
+    );
+    assert_eq!(
+        select(&mut facts, "saved-model"),
+        AttachmentSupport::with_images(InputSupport::Unsupported)
+    );
+    assert_eq!(
+        select(&mut facts, "unreported"),
+        AttachmentSupport::with_images(InputSupport::Unknown)
+    );
+    facts.provider = Provider::Configured {
+        configuration: configuration(),
+        readiness: vec![(ProviderKind::Codex, Readiness::Undiscovered)],
+    };
+    assert_eq!(
+        select(&mut facts, "default-model"),
+        AttachmentSupport::with_images(InputSupport::Unknown)
+    );
+    // A provider the core caches nothing for is read from the latest settled discovery.
+    let mut listed = model("default-model", &["medium"]);
+    listed.attachments = AttachmentSupport::with_images(InputSupport::Supported);
+    facts.discovered = vec![listed];
+    assert_eq!(
+        select(&mut facts, "default-model"),
+        AttachmentSupport::with_images(InputSupport::Supported)
+    );
+    facts.provider = Provider::NotConfigured;
+    assert_eq!(compose(&facts).attachments, AttachmentSupport::UNKNOWN);
 }

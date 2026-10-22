@@ -2133,3 +2133,53 @@ fn turns_use_the_context_stable_scratch_and_turn_context() {
     assert!(last_user_text(&claude).contains(&format!("Scratch: {}", scratch.display())));
     assert_eq!(claude.invocations().len(), 1);
 }
+
+/// Attachments: a message of only attachments reaches Claude Code with each image as a base64
+/// image block before the text; a file that is not an image is listed in the text by a path inside
+/// the context's folder, which Claude Code reads (the folder is added for reading), and the copy is
+/// kept there for later turns.
+#[test]
+fn images_are_base64_blocks_before_the_text_and_files_are_listed_in_the_readable_folder() {
+    use crate::agent::capture::attachments::tests::{png, post};
+    let claude = Claude::new(json!({}));
+    let shot = png(64, 64);
+    post(
+        &claude.app,
+        &claude.fixture,
+        "",
+        &[("shot.png", &shot), ("notes.md", b"# Notes")],
+    );
+    let run = claude.finished(AgentActionIntent::Answer);
+    assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
+    let user = lines(&claude.requests)
+        .into_iter()
+        .rev()
+        .find(|line| line["type"] == "user")
+        .unwrap();
+    let content = user["message"]["content"].as_array().unwrap();
+    assert_eq!(content.len(), 2, "{content:?}");
+    assert_eq!(
+        content[0],
+        json!({"type":"image","source":{"type":"base64","media_type":"image/png",
+            "data":crate::agent::providers::base64::encode(&shot)}})
+    );
+    assert_eq!(content[1]["type"], "text");
+    let context = crate::platform::canonicalize(
+        &crate::agent::workspace::context_directory(claude.app.core.directory(), &run.context_id)
+            .unwrap()
+            .join("claude-turn")
+            .join("context"),
+    )
+    .unwrap();
+    let copy = context
+        .join("attachments")
+        .join(&run.run_id)
+        .join("2-notes.md");
+    assert_eq!(std::fs::read(&copy).unwrap(), b"# Notes");
+    let text = content[1]["text"].as_str().unwrap();
+    let escaped = serde_json::to_string(&copy).unwrap();
+    assert!(
+        text.contains(escaped.trim_matches('"')),
+        "{escaped} not in {text}"
+    );
+}
