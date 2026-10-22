@@ -128,6 +128,8 @@ export async function run(app) {
   expect(one.single && one.tiles.length === 1, `The first message should show one single image: ${JSON.stringify(one.tiles)}.`);
   const picture = one.tiles[0].image;
   expect(Math.abs(picture.width - 240) <= 1 && Math.abs(picture.height - 150) <= 1, `The single image is ${String(picture.width)} x ${String(picture.height)}; expected 240 x 150.`);
+  // The tile hugs its picture: the reader's general image margin must not letterbox it.
+  expect(one.tiles[0].height - picture.height <= 3 && picture.top - one.tiles[0].top <= 2, `The single tile is ${String(one.tiles[0].height)} px high around a ${String(picture.height)} px picture (offset ${String(picture.top - one.tiles[0].top)}); expected a tile that hugs it.`);
   expect(one.attachments.bottom <= one.bubble.top + 0.5, "The image is not above the bubble.");
   expect(Math.abs(one.tiles[0].right - one.bubble.right) <= 1, `The image's right edge (${String(one.tiles[0].right)}) is not aligned with the bubble's (${String(one.bubble.right)}).`);
   expect(one.text.includes("retry banner"), `The bubble lost its text: ${JSON.stringify(one.text)}.`);
@@ -136,6 +138,7 @@ export async function run(app) {
   const two = await messageFacts(window, 1);
   expect(!two.single && two.tiles.length === 2, `The second message should show two grid tiles: ${String(two.tiles.length)}.`);
   for (const tile of two.tiles) expect(Math.round(tile.width) === 132 && Math.round(tile.height) === 96, `A tile is ${String(tile.width)} x ${String(tile.height)}; expected 132 x 96.`);
+  for (const tile of two.tiles) expect(tile.image.top - tile.top <= 2 && tile.bottom - tile.image.bottom <= 2, `A grid picture is offset inside its tile: tile ${String(tile.top)}-${String(tile.bottom)}, picture ${String(tile.image.top)}-${String(tile.image.bottom)}.`);
   expect(two.chips.length === 1 && two.chips[0].name === "retry-policy.pdf" && /MB/.test(two.chips[0].size) && two.chips[0].glyph, `The file chip is wrong: ${JSON.stringify(two.chips)}.`);
   expect(two.chips[0].top >= two.tiles[1].bottom - 0.5, "The file chip is not under the images.");
 
