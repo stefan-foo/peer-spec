@@ -31,7 +31,7 @@ pub(super) fn sanitized(name: &str) -> Result<String, WorkbenchError> {
     } else {
         trimmed.to_owned()
     };
-    Ok(shortened(named))
+    Ok(shortened(&named, MAX_NAME_BYTES))
 }
 
 fn refused(c: char) -> bool {
@@ -54,15 +54,17 @@ fn is_device_name(name: &str) -> bool {
             && upper.as_bytes()[3] != b'0')
 }
 
-fn shortened(name: String) -> String {
-    if name.len() <= MAX_NAME_BYTES {
-        return name;
+/// `name` within `budget` bytes (more than [`MAX_KEPT_EXTENSION_BYTES`]): a longer name loses
+/// the end of its stem and keeps a short extension.
+pub(crate) fn shortened(name: &str, budget: usize) -> String {
+    if name.len() <= budget {
+        return name.to_owned();
     }
     let extension = name
         .rfind('.')
         .filter(|&dot| dot > 0 && name.len() - dot <= MAX_KEPT_EXTENSION_BYTES)
         .map_or("", |dot| &name[dot..]);
-    let mut stem_end = MAX_NAME_BYTES - extension.len();
+    let mut stem_end = budget - extension.len();
     while !name.is_char_boundary(stem_end) {
         stem_end -= 1;
     }

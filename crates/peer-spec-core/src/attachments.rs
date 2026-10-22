@@ -17,8 +17,11 @@
 mod image;
 mod name;
 
+pub(crate) use name::shortened;
+
 use crate::{Workbench, WorkbenchError};
-use rusqlite::{Connection, params_from_iter, types::Value};
+use rusqlite::{Connection, Row, params_from_iter, types::Value};
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 /// Schema 36 → 37: the attachment records, their three holder link tables and the triggers that
@@ -108,11 +111,11 @@ pub const MAX_ATTACHMENTS: usize = 10;
 /// The most bytes the attachments of one draft, message or follow-up hold together.
 pub const MAX_TOTAL_BYTES: u64 = 32 * 1024 * 1024;
 
-/// The digests (column 0) and media types (column 1) of every attachment that a message, a
-/// follow-up or the head revision of a draft references. The storage sweep keeps their objects;
+/// The digests (column 0), media types (column 1) and names (column 2) of every attachment that a
+/// message, a follow-up or the head revision of a draft references. The storage sweep keeps their objects;
 /// [`Workbench::attachment_object`] serves only these. Superseded draft revisions protect nothing.
 pub(crate) const REFERENCED_ATTACHMENTS: &str = "
-    SELECT a.digest,a.media_type FROM attachments a
+    SELECT a.digest,a.media_type,a.name FROM attachments a
     WHERE EXISTS(SELECT 1 FROM message_attachments l WHERE l.attachment_id=a.id)
        OR EXISTS(SELECT 1 FROM follow_up_attachments l WHERE l.attachment_id=a.id)
        OR EXISTS(SELECT 1 FROM draft_attachments l
@@ -150,6 +153,9 @@ impl Attachment {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AttachmentObject {
     pub media_type: String,
+    /// The sanitized display name of an attachment record with this digest (the same bytes may
+    /// be attached under several names): the name of a copy handed to another application.
+    pub name: String,
     /// The immutable object file; read it, never write or move it.
     pub path: PathBuf,
 }
@@ -299,6 +305,39 @@ pub(crate) enum Holder<'a> {
     FollowUp(&'a str),
 }
 
+/// A kind of holder that can be read for many identities at once ([`list_many`]).
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum HolderKind {
+    Message,
+    FollowUp,
+}
+
+impl HolderKind {
+    /// The link table and its holder column.
+    fn link(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Message => ("message_attachments", "message_id"),
+            Self::FollowUp => ("follow_up_attachments", "follow_up_id"),
+        }
+    }
+}
+
+/// The columns [`from_row`] maps, over `attachments a`.
+const COLUMNS: &str = "a.id,a.name,a.media_type,a.bytes,a.width,a.height,a.digest";
+
+/// The attachment in `row`'s seven [`COLUMNS`] starting at column `first`.
+fn from_row(row: &Row<'_>, first: usize) -> rusqlite::Result<Attachment> {
+    Ok(Attachment {
+        id: row.get(first)?,
+        name: row.get(first + 1)?,
+        media_type: row.get(first + 2)?,
+        bytes: row.get::<_, i64>(first + 3)? as u64,
+        width: row.get(first + 4)?,
+        height: row.get(first + 5)?,
+        digest: row.get(first + 6)?,
+    })
+}
+
 impl Holder<'_> {
     /// The link table, its key columns and the key values.
     fn link(&self) -> (&'static str, &'static [&'static str], Vec<Value>) {
@@ -335,52 +374,51 @@ pub(crate) fn list(
         .collect::<Vec<_>>()
         .join(" AND ");
     let mut query = connection.prepare_cached(&format!(
-        "SELECT a.id,a.name,a.media_type,a.bytes,a.width,a.height,a.digest
+        "SELECT {COLUMNS}
          FROM {table} l JOIN attachments a ON a.id=l.attachment_id
          WHERE {condition} ORDER BY l.ordinal"
     ))?;
     let rows = query
-        .query_map(params_from_iter(values), |row| {
-            Ok(Attachment {
-                id: row.get(0)?,
-                name: row.get(1)?,
-                media_type: row.get(2)?,
-                bytes: row.get::<_, i64>(3)? as u64,
-                width: row.get(4)?,
-                height: row.get(5)?,
-                digest: row.get(6)?,
-            })
-        })?
+        .query_map(params_from_iter(values), |row| from_row(row, 0))?
         .collect::<Result<Vec<_>, _>>()?;
     Ok(rows)
+}
+
+/// The most identities one [`list_many`] statement binds.
+const LIST_MANY_CHUNK: usize = 500;
+
+/// The attachments of the holders `ids` of one `kind`, in order, keyed by holder; a holder
+/// without attachments has no entry. One statement per [`LIST_MANY_CHUNK`] identities, where
+/// [`list`] costs one per holder.
+pub(crate) fn list_many(
+    connection: &Connection,
+    kind: HolderKind,
+    ids: &[String],
+) -> Result<HashMap<String, Vec<Attachment>>, WorkbenchError> {
+    let (table, key) = kind.link();
+    let mut found: HashMap<String, Vec<Attachment>> = HashMap::new();
+    for chunk in ids.chunks(LIST_MANY_CHUNK) {
+        let placeholders = vec!["?"; chunk.len()].join(",");
+        let mut query = connection.prepare(&format!(
+            "SELECT l.{key},{COLUMNS}
+             FROM {table} l JOIN attachments a ON a.id=l.attachment_id
+             WHERE l.{key} IN ({placeholders}) ORDER BY l.{key},l.ordinal"
+        ))?;
+        let rows = query.query_map(params_from_iter(chunk), |row| {
+            Ok((row.get::<_, String>(0)?, from_row(row, 1)?))
+        })?;
+        for row in rows {
+            let (holder, attachment) = row?;
+            found.entry(holder).or_default().push(attachment);
+        }
+    }
+    Ok(found)
 }
 
 /// Decodes the JSON array of attachment objects that message reads build in SQL (fields as in
 /// [`Attachment`]), so a page of messages reads its attachments in the same query.
 pub(crate) fn from_json(text: &str) -> Result<Vec<Attachment>, serde_json::Error> {
-    #[derive(serde::Deserialize)]
-    struct Stored {
-        id: String,
-        name: String,
-        media_type: String,
-        bytes: u64,
-        width: Option<u32>,
-        height: Option<u32>,
-        digest: String,
-    }
-    let stored: Vec<Stored> = serde_json::from_str(text)?;
-    Ok(stored
-        .into_iter()
-        .map(|item| Attachment {
-            id: item.id,
-            name: item.name,
-            media_type: item.media_type,
-            bytes: item.bytes,
-            width: item.width,
-            height: item.height,
-            digest: item.digest,
-        })
-        .collect())
+    serde_json::from_str(text)
 }
 
 /// Whether `existing` and `adding` together stay within [`MAX_ATTACHMENTS`] and
@@ -434,14 +472,42 @@ pub(crate) fn append(
     Ok(())
 }
 
-/// Copies what `from` lists after what `to` lists, inside the caller's transaction, with
-/// [`append`]'s limits.
+/// Copies what `from` lists, but for the attachment `except`, to `to` in one statement, inside
+/// the caller's transaction. `to` must not list anything yet and `from` already satisfies the
+/// limits, so none is checked. Ordinals are renumbered from 0, so an omitted attachment leaves no
+/// gap.
 pub(crate) fn copy(
     connection: &Connection,
     from: Holder<'_>,
     to: Holder<'_>,
+    except: Option<&str>,
 ) -> Result<(), WorkbenchError> {
-    append(connection, to, &list(connection, from)?)
+    let (from_table, from_keys, from_values) = from.link();
+    let (to_table, to_keys, to_values) = to.link();
+    // The target's key values come first in the parameters, then the source's, then the omitted id.
+    let target_values = (1..=to_keys.len())
+        .map(|index| format!("?{index}"))
+        .collect::<Vec<_>>();
+    let source_condition = from_keys
+        .iter()
+        .enumerate()
+        .map(|(index, key)| format!("{key}=?{}", to_keys.len() + index + 1))
+        .collect::<Vec<_>>()
+        .join(" AND ");
+    let except_parameter = to_keys.len() + from_keys.len() + 1;
+    let sql = format!(
+        "INSERT INTO {to_table}({},ordinal,attachment_id)
+         SELECT {},ROW_NUMBER() OVER (ORDER BY ordinal)-1,attachment_id FROM {from_table}
+         WHERE {source_condition} AND (?{except_parameter} IS NULL OR attachment_id<>?{except_parameter})",
+        to_keys.join(","),
+        target_values.join(",")
+    );
+    let parameters = to_values
+        .into_iter()
+        .chain(from_values)
+        .chain([except.map_or(Value::Null, |id| Value::Text(id.to_owned()))]);
+    connection.execute(&sql, params_from_iter(parameters))?;
+    Ok(())
 }
 
 /// The refusal of Steer now for a follow-up with attachments: in this increment such a message
@@ -468,29 +534,42 @@ impl Workbench {
     /// in time (the interface answers 404 and 503 respectively and may ask again). Any other
     /// call only reads.
     pub fn attachment_object(&self, digest: &str) -> Result<AttachmentObject, WorkbenchError> {
+        let object = self.referenced_attachment(digest)?;
+        if !object.path.is_file() {
+            crate::collaboration::replica::fetch_attachment(&self.core, digest)?;
+        }
+        Ok(object)
+    }
+
+    /// What [`Self::attachment_object`] answers, without fetching: the same references, errors and
+    /// media type and name, but `path` names an object that is not stored yet when a guest has
+    /// not needed it before (`path.is_file()` tells). A host that must not hold a worker for the
+    /// transfer calls this first and `attachment_object` on a thread of its own when the file is
+    /// missing.
+    pub fn referenced_attachment(&self, digest: &str) -> Result<AttachmentObject, WorkbenchError> {
         if digest.len() != 64 || !digest.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return Err(WorkbenchError::InvalidInput(
                 "An attachment digest is 64 hexadecimal digits.".into(),
             ));
         }
-        let media_type: Option<String> = {
+        let referenced: Option<(String, String)> = {
             let reads = self.core.reads()?;
             rusqlite::OptionalExtension::optional(reads.query_row(
                 &format!(
-                    "SELECT media_type FROM ({REFERENCED_ATTACHMENTS}) WHERE digest=?1 LIMIT 1"
+                    "SELECT media_type,name FROM ({REFERENCED_ATTACHMENTS}) WHERE digest=?1 LIMIT 1"
                 ),
                 [digest],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             ))?
         };
-        let media_type = media_type.ok_or_else(|| {
+        let (media_type, name) = referenced.ok_or_else(|| {
             WorkbenchError::NotFound("No message or draft has this attachment.".into())
         })?;
-        let path = crate::storage::object_path(self.core.directory(), digest)?;
-        if !path.is_file() {
-            crate::collaboration::replica::fetch_attachment(&self.core, digest)?;
-        }
-        Ok(AttachmentObject { media_type, path })
+        Ok(AttachmentObject {
+            media_type,
+            name,
+            path: crate::storage::object_path(self.core.directory(), digest)?,
+        })
     }
 }
 

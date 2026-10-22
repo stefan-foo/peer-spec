@@ -161,7 +161,6 @@ pub const COMMANDS: &[&str] = &[
     "remove_draft_attachment",
     "read_attachment_bytes",
     "open_attachment",
-    "pick_attachment_files",
     "configure_agent",
     "check_provider",
     "refresh_sign_in",

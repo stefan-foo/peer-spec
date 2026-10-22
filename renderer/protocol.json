@@ -844,19 +844,19 @@
     },
     "openAttachment": {
       "fields": {
-        "generation": {
+        "digest": {
+          "limit": "maximumIdentifierBytes",
           "type": "string"
         },
-        "index": {
-          "limit": "maximumSpanIndex",
-          "type": "integer"
+        "generation": {
+          "type": "string"
         },
         "messageID": {
           "limit": "maximumIdentifierBytes",
           "type": "string"
         }
       },
-      "purpose": "The person chose an image attachment of a message in a discussion transcript (the `img` with `data-ps-attachment` in `message-<message id>`; `index` is its position among that message's attachments, as the message lists them). The host opens the attachment preview at that attachment."
+      "purpose": "The person chose an attachment of a message in a discussion transcript (an image's `img` or a file chip's `span` carrying `data-ps-attachment`, in `message-<message id>`; `digest` is that attribute's value: the SHA-256 of the attachment's bytes, 64 lowercase hexadecimal digits). The host opens the attachment: the preview for an image, the default application for another file."
     },
     "openDocumentLink": {
       "fields": {
@@ -1299,7 +1299,8 @@
       "specificationAttribute": "data-ps-asset-spec"
     },
     "attachment": {
-      "attribute": "data-ps-attachment"
+      "attribute": "data-ps-attachment",
+      "sizeAttribute": "data-ps-attachment-size"
     },
     "citation": {
       "attribute": "data-ps-citation",

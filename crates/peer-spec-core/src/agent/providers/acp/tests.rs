@@ -785,7 +785,7 @@ fn with_image_prompts(mut script: Value, image: bool) -> Value {
 /// selected model, and files are usable either way.
 #[test]
 fn the_agents_image_capability_becomes_the_models_attachment_support() {
-    use crate::agent::{AttachmentSupport, InputSupport};
+    use crate::agent::InputSupport;
     for (script, images) in [
         (
             with_image_prompts(script(completed("Seen.")), true),
@@ -812,22 +812,19 @@ fn the_agents_image_capability_becomes_the_models_attachment_support() {
             .app
             .composer_state(&provider.fixture.conversation_id)
             .unwrap();
-        assert_eq!(
-            before.attachments,
-            AttachmentSupport::with_images(InputSupport::Unknown)
-        );
+        assert_eq!(before.image_input, InputSupport::Unknown);
         let setup = provider.app.discover_agent().unwrap();
         let model = setup
             .models
             .iter()
             .find(|model| model.provider == ProviderKind::OpenCode)
             .unwrap();
-        assert_eq!(model.attachments, AttachmentSupport::with_images(images));
+        assert_eq!(model.image_input, images);
         let after = provider
             .app
             .composer_state(&provider.fixture.conversation_id)
             .unwrap();
-        assert_eq!(after.attachments, AttachmentSupport::with_images(images));
+        assert_eq!(after.image_input, images);
     }
 }
 

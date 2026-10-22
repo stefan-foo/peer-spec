@@ -713,7 +713,7 @@ impl ReplicaSink for Sink {
         self.announce();
         self.announce_presence(self.status.remember_members(effects.admitted));
         if effects.manifest {
-            materialize::if_complete(self)?;
+            materialize::if_complete(self, &materialize::manifest(self).map_err(failure)?)?;
         }
         Ok(())
     }
@@ -729,9 +729,10 @@ impl ReplicaSink for Sink {
     fn store_object(&self, digest: &Sha256Digest, bytes: Vec<u8>) -> Result<(), ReplicaFailure> {
         // A file of the manifest completes the folder; any other object is an attachment a
         // caller asked for, which only its own record can authorize.
-        if materialize::is_listed(self, digest).map_err(failure)? {
-            materialize::store(self, digest, &bytes)?;
-            materialize::if_complete(self)
+        let manifest = materialize::manifest(self).map_err(failure)?;
+        if materialize::is_listed(&manifest, digest) {
+            materialize::store(self, &manifest, digest, &bytes)?;
+            materialize::if_complete(self, &manifest)
         } else {
             fetch::store(self, digest, &bytes)
         }

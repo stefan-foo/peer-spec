@@ -21,7 +21,7 @@ use super::{
 use crate::WorkbenchError;
 use crate::agent::policy::{ContainmentPolicy, IntegrationRecord, PropertyRecord};
 use crate::agent::{
-    AgentConfiguration, InputSupport, choice, probe, stop::StopCheckpoint, unavailable,
+    AgentConfiguration, InputSupport, choice, images_unreadable, probe, stop::StopCheckpoint,
 };
 use serde_json::Value;
 use std::path::Path;
@@ -44,8 +44,6 @@ pub(in crate::agent) struct SessionTarget<'a> {
     /// The run's scratch, the provider's other writable directory.
     pub scratch: &'a Path,
     pub contract: ProtocolContract,
-    /// The turn gives the model an image: a model that advertises no image input refuses it.
-    pub images: bool,
     /// The containment policy of the session: the context's recorded version for a turn, the
     /// current version for a refinement.
     pub policy: &'a ContainmentPolicy,
@@ -90,14 +88,12 @@ pub(in crate::agent) fn open(
     )?;
     stop.check()?;
     let configuration = &choice::with_offered_effort(target.configuration.clone(), &models)?;
-    if target.images
+    if target.contract.images
         && models.iter().any(|model| {
-            model.is(&configuration.model) && model.attachments.images == InputSupport::Unsupported
+            model.is(&configuration.model) && model.image_input == InputSupport::Unsupported
         })
     {
-        return Err(unavailable(
-            "The selected Codex model can't read images. Remove the images or choose another model. No agent turn was started.",
-        ));
+        return Err(images_unreadable("The selected Codex model"));
     }
     cache.protocol(configuration, target.contract, target.scratch, stop)?;
     stop.check()?;

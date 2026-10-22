@@ -30,11 +30,15 @@ pub(crate) const PROTOCOL_VERSION: u64 = 1;
 pub(crate) const ASSET_ATTRIBUTE: &str = "data-ps-asset";
 pub(crate) const ASSET_SPECIFICATION_ATTRIBUTE: &str = "data-ps-asset-spec";
 pub(crate) const ASSET_REVISION_ATTRIBUTE: &str = "data-ps-asset-revision";
-/// Image of a message attachment (composer attachments): the SHA-256 of its bytes (64 lowercase hex
-/// digits), rendered as `<img data-ps-attachment="<digest>">`. The host maps it to the URL its asset
-/// protocol serves the attachment from; only attachments a message or draft of the store references
-/// are served.
+/// A message attachment (composer attachments): the SHA-256 of its bytes (64 lowercase hex digits),
+/// carried by the `img` of an image (`<img data-ps-attachment="<digest>">`, which the host maps to
+/// the URL its asset protocol serves the attachment from) and by the `span` of a file chip, which
+/// has no picture. Only attachments a message or draft of the store references are served.
 pub(crate) const ATTACHMENT_ATTRIBUTE: &str = "data-ps-attachment";
+/// Pixel size of that image, `<width>x<height>` (each one to five digits, no leading zero), so the
+/// renderer can reserve the tile's space before the bytes arrive without the sanitizer admitting
+/// `width` and `height` on every image.
+pub(crate) const ATTACHMENT_SIZE_ATTRIBUTE: &str = "data-ps-attachment-size";
 /// Link to another document of the specification: the target inventory path and, optionally,
 /// the heading anchor (`md-<slug>`). Renderer-internal `#anchor` links stay plain `href`s.
 pub(crate) const DOCUMENT_ATTRIBUTE: &str = "data-ps-doc";
@@ -586,11 +590,11 @@ const MESSAGES: &[Message] = &[
     },
     Message {
         name: "openAttachment",
-        purpose: "The person chose an image attachment of a message in a discussion transcript (the `img` with `data-ps-attachment` in `message-<message id>`; `index` is its position among that message's attachments, as the message lists them). The host opens the attachment preview at that attachment.",
+        purpose: "The person chose an attachment of a message in a discussion transcript (an image's `img` or a file chip's `span` carrying `data-ps-attachment`, in `message-<message id>`; `digest` is that attribute's value: the SHA-256 of the attachment's bytes, 64 lowercase hexadecimal digits). The host opens the attachment: the preview for an image, the default application for another file.",
         fields: &[
             GENERATION,
             Field::new("messageID", Kind::String).limited("maximumIdentifierBytes"),
-            Field::new("index", Kind::Integer).limited("maximumSpanIndex"),
+            Field::new("digest", Kind::String).limited("maximumIdentifierBytes"),
         ],
     },
     Message {
@@ -1068,6 +1072,7 @@ pub fn document() -> String {
             },
             "attachment": {
                 "attribute": ATTACHMENT_ATTRIBUTE,
+                "sizeAttribute": ATTACHMENT_SIZE_ATTRIBUTE,
             },
             "document": {
                 "attribute": DOCUMENT_ATTRIBUTE,
@@ -1246,7 +1251,21 @@ fn check_meaning(name: &str, payload: &Map<String, Value>) -> Result<(), String>
         "showInstructions" if payload["messageID"].as_str().unwrap_or_default().is_empty() => {
             Err("messageID is empty".into())
         }
-        "openAttachment" | "sendSuggestedReply" => {
+        "openAttachment" => {
+            if payload["messageID"].as_str().unwrap_or_default().is_empty() {
+                return Err("messageID is empty".into());
+            }
+            let digest = payload["digest"].as_str().unwrap_or_default();
+            if digest.len() != 64
+                || !digest
+                    .bytes()
+                    .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+            {
+                return Err("digest must be 64 lowercase hexadecimal digits".into());
+            }
+            Ok(())
+        }
+        "sendSuggestedReply" => {
             if payload["messageID"].as_str().unwrap_or_default().is_empty() {
                 return Err("messageID is empty".into());
             }
@@ -2095,7 +2114,8 @@ mod tests {
     }
 
     #[test]
-    fn opening_an_attachment_names_its_message_and_a_bounded_position() {
+    fn opening_an_attachment_names_its_message_and_a_digest() {
+        let digest = "ab".repeat(32);
         let check = |payload: Value| {
             check_frame_message(
                 &json!({ "peerSpecProtocol": 1, "kind": "message", "name": "openAttachment", "payload": payload }),
@@ -2103,12 +2123,14 @@ mod tests {
             )
         };
         assert!(matches!(
-            check(json!({ "generation": "3", "messageID": "m-1", "index": 3 })),
+            check(json!({ "generation": "3", "messageID": "m-1", "digest": digest })),
             FrameMessage::RendererMessage { .. }
         ));
         for payload in [
-            json!({ "generation": "3", "messageID": "", "index": 0 }),
-            json!({ "generation": "3", "messageID": "m-1", "index": -1 }),
+            json!({ "generation": "3", "messageID": "", "digest": digest }),
+            json!({ "generation": "3", "messageID": "m-1", "digest": "AB".repeat(32) }),
+            json!({ "generation": "3", "messageID": "m-1", "digest": "ab".repeat(31) }),
+            json!({ "generation": "3", "messageID": "m-1", "index": 0 }),
             json!({ "generation": "3", "messageID": "m-1" }),
         ] {
             assert!(
@@ -2117,7 +2139,7 @@ mod tests {
             );
         }
         assert!(matches!(
-            check(json!({ "generation": "2", "messageID": "m-1", "index": 0 })),
+            check(json!({ "generation": "2", "messageID": "m-1", "digest": digest })),
             FrameMessage::Superseded { .. }
         ));
     }

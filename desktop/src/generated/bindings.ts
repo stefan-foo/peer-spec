@@ -207,8 +207,15 @@ export type AgentModel = {
 	description: string,
 	reasoning_efforts: string[],
 	default_reasoning_effort: string,
-	/**  What the model accepts as message attachments. */
-	attachments: AttachmentSupport,
+	/**
+	 *  Whether the model can look at an image itself: Codex says so in `model/list`
+	 *  (`inputModalities`), every Claude Code model can, OpenCode says so in the ACP
+	 *  `initialize` result (`agentCapabilities.promptCapabilities.image`). Any other file
+	 *  attachment is read by every provider through its path. The interface disables Send while an
+	 *  image is pending and this is `Unsupported`; the core refuses such a turn as well, so a
+	 *  stale answer never loses an image silently.
+	 */
+	image_input: InputSupport,
 };
 
 /**  Current templates, reset values and their authoritative configuration location for settings UI. */
@@ -538,21 +545,6 @@ export type Attachment = {
 
 /**  Why a returned attachment refers to the current snapshot. */
 export type AttachmentBasis = "SameRevision" | "UniqueChangedRevision";
-
-/**
- *  What a model takes as message attachments.
- * 
- *  `files` is whether a file that is not an image is usable: every provider is given its path and
- *  reads it with its own tools. `images` is whether the model can look at an image itself: Codex
- *  says so in `model/list` (`inputModalities`), every Claude Code model can, OpenCode says so in
- *  the ACP `initialize` result (`agentCapabilities.promptCapabilities.image`). The interface
- *  disables Send while an image is pending and `images` is `Unsupported`; the core refuses such a
- *  turn as well, so a stale answer never loses an image silently.
- */
-export type AttachmentSupport = {
-	images: InputSupport,
-	files: InputSupport,
-};
 
 /**  Why the composer cannot take attachments. */
 export type AttachmentsUnavailableReason = 
@@ -1079,13 +1071,11 @@ export type ComposerState = {
 	 */
 	context_change: ContextChange | null,
 	/**
-	 *  What the selected model takes as attachments, for the composer's paperclip and Send. Both
-	 *  are `Unknown` while no provider is selected; `files` follows the selected provider
-	 *  (every provider reads a file by its path); `images` is the selected model's own answer
-	 *  and stays `Unknown` until its provider's models are discovered, which the core cannot
-	 *  start from here.
+	 *  Whether the selected model can look at an image, for Send while an image is pending.
+	 *  `Unknown` while no provider is selected and until the selected provider's models are
+	 *  discovered, which the core cannot start from here.
 	 */
-	attachments: AttachmentSupport,
+	image_input: InputSupport,
 };
 
 /**  Additional captured authority, independent of edit approval and execution order. */

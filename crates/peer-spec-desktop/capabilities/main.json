@@ -161,7 +161,6 @@
     "allow-remove-draft-attachment",
     "allow-read-attachment-bytes",
     "allow-open-attachment",
-    "allow-pick-attachment-files",
     "allow-configure-agent",
     "allow-check-provider",
     "allow-sign-in-provider",

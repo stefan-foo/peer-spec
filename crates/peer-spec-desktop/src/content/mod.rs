@@ -24,10 +24,11 @@ mod asset_url;
 use std::borrow::Cow;
 use std::sync::Arc;
 
+use peer_spec_core::attachments::AttachmentObject;
 use peer_spec_core::{
     Cancellation, Lane, Workbench, WorkbenchError, WorkbenchFailure, execution, renderer_protocol,
 };
-use tauri::http::{Method, Request, Response, StatusCode, header};
+use tauri::http::{HeaderValue, Method, Request, Response, StatusCode, header};
 use tauri::{Manager as _, Runtime, UriSchemeContext, UriSchemeResponder, Url};
 
 use crate::app_windows::is_application_window;
@@ -286,11 +287,7 @@ pub(crate) fn serve_asset<R: Runtime>(
         responder.respond(match route {
             AssetRoute::Image(image) => specification_image(workbench, image).await,
             AssetRoute::Attachment(AttachmentRequest { digest }) => {
-                let read = execution::submit(Lane::Interactive, Cancellation::new(), move |_| {
-                    read_attachment(&workbench, &digest)
-                })
-                .await;
-                attachment_response(read)
+                attachment_response(read_attachment(workbench, digest).await)
             }
         });
     });
@@ -327,19 +324,47 @@ async fn specification_image(
     }
 }
 
-/// The media type and bytes of the referenced attachment `digest`.
-pub(crate) fn read_attachment(
-    workbench: &Workbench,
+/// The referenced attachment `digest` with its object stored. A guest fetches an object it does
+/// not hold from the host, which can take seconds: that wait runs on a blocking thread of its own,
+/// never on an interactive lane worker, which other reads need.
+pub(crate) async fn attachment_object(
+    workbench: &Arc<Workbench>,
     digest: &str,
+) -> Result<AttachmentObject, WorkbenchError> {
+    let (lookup, digest) = (Arc::clone(workbench), digest.to_owned());
+    let (object, digest) = execution::submit(Lane::Interactive, Cancellation::new(), move |_| {
+        lookup
+            .referenced_attachment(&digest)
+            .map(|object| (object, digest))
+    })
+    .await?;
+    if object.path.is_file() {
+        return Ok(object);
+    }
+    let fetching = Arc::clone(workbench);
+    tauri::async_runtime::spawn_blocking(move || fetching.attachment_object(&digest))
+        .await
+        .map_err(|error| {
+            WorkbenchError::Unavailable(format!("The attachment could not be loaded: {error}"))
+        })?
+}
+
+/// The media type and bytes of the referenced attachment `digest`.
+pub(crate) async fn read_attachment(
+    workbench: Arc<Workbench>,
+    digest: String,
 ) -> Result<(String, Vec<u8>), WorkbenchError> {
-    let object = workbench.attachment_object(digest)?;
-    let bytes = std::fs::read(&object.path).map_err(|error| match error.kind() {
-        std::io::ErrorKind::NotFound => {
-            WorkbenchError::NotFound("The attachment's file is missing from the store.".into())
-        }
-        _ => WorkbenchError::Io(format!("The attachment could not be read: {error}")),
-    })?;
-    Ok((object.media_type, bytes))
+    let object = attachment_object(&workbench, &digest).await?;
+    execution::submit(Lane::Interactive, Cancellation::new(), move |_| {
+        let bytes = std::fs::read(&object.path).map_err(|error| match error.kind() {
+            std::io::ErrorKind::NotFound => {
+                WorkbenchError::NotFound("The attachment's file is missing from the store.".into())
+            }
+            _ => WorkbenchError::Io(format!("The attachment could not be read: {error}")),
+        })?;
+        Ok((object.media_type, bytes))
+    })
+    .await
 }
 
 /// The answer for a read attachment. The content is immutable (its URL names its digest), so it
@@ -350,25 +375,28 @@ fn attachment_response(
 ) -> Response<Cow<'static, [u8]>> {
     match read {
         Ok((media_type, bytes)) => {
-            let mut builder = Response::builder()
-                .status(StatusCode::OK)
-                .header(header::CONTENT_TYPE, &media_type)
-                .header(header::CONTENT_SECURITY_POLICY, content_security_policy())
-                .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
-                .header(
-                    header::CACHE_CONTROL,
-                    "private, max-age=31536000, immutable",
-                );
+            let mut answer = response(StatusCode::OK, &media_type, Cow::Owned(bytes));
+            let headers = answer.headers_mut();
+            headers.insert(
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("private, max-age=31536000, immutable"),
+            );
             if !media_type.starts_with("image/") {
-                builder = builder.header(header::CONTENT_DISPOSITION, "attachment");
+                headers.insert(
+                    header::CONTENT_DISPOSITION,
+                    HeaderValue::from_static("attachment"),
+                );
             }
-            builder
-                .body(Cow::Owned(bytes))
-                .expect("the media type and static headers are valid")
+            answer
         }
         Err(WorkbenchError::NotFound(_) | WorkbenchError::InvalidInput(_)) => refusal(
             StatusCode::NOT_FOUND,
             "No message or draft has this attachment.",
+        ),
+        // The host did not answer in time or is not connected; asking again may work.
+        Err(error @ WorkbenchError::Unavailable(_)) => refusal(
+            StatusCode::SERVICE_UNAVAILABLE,
+            &WorkbenchFailure::from(&error).message,
         ),
         Err(error) => refusal(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -456,6 +484,9 @@ mod tests {
         let failed = attachment_response(Err(WorkbenchError::Io("disk".into())));
         assert_eq!(failed.status(), StatusCode::INTERNAL_SERVER_ERROR);
         assert_eq!(failed.headers()[header::CACHE_CONTROL], "no-store");
+        let unreachable = attachment_response(Err(WorkbenchError::Unavailable("offline".into())));
+        assert_eq!(unreachable.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(unreachable.headers()[header::CACHE_CONTROL], "no-store");
     }
 
     #[test]
