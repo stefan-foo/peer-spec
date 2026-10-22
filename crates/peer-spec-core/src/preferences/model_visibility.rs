@@ -12,7 +12,6 @@ mod tests;
 /// Explicit reasoning visibility for one provider-qualified model. Unlisted models offer all
 /// their supported levels; listed models always retain at least one level.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ModelReasoningVisibility {
     pub model: ModelRef,
@@ -22,7 +21,6 @@ pub struct ModelReasoningVisibility {
 /// Personal picker choices in `model-visibility.json`. An absent model list offers newly
 /// discovered models too. Reasoning restrictions belong to individual models, never providers.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ModelVisibility {
     #[serde(deserialize_with = "crate::wire::required_option")]

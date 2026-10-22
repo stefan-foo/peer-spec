@@ -114,7 +114,6 @@ fn discussion_defaults_at(
 
 /// Personal edit approval, captured at run admission; missing settings retain explicit review.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct AgentEditPreferences {
     pub automatically_apply: bool,
@@ -134,7 +133,6 @@ pub(crate) fn agent_edit_preferences(
 /// the people list and discussion authors. Absent until the person chooses one; interfaces
 /// suggest a name (the operating-system user) rather than the core inventing it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct CollaborationProfile {
     pub display_name: Option<String>,
@@ -186,7 +184,6 @@ pub struct DefaultModels {
 
 /// Model and effort used for initial defaults or an explicit discussion selection.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct InlineChatDefaults {
     pub model: ModelRef,
@@ -468,7 +465,6 @@ impl PresentationPreferences {
 /// Where the person last read one document: the Read view's scroll position as a share of the
 /// document, so that it survives a changed text size or window width.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct DocumentReading {
     pub specification_id: String,
@@ -483,7 +479,6 @@ pub struct DocumentReading {
 /// races with their whole-snapshot saves. The newest entry of a specification is its last open
 /// document; the specifications in order of their newest entry are the recent specifications.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ReadingHistory {
     pub documents: Vec<DocumentReading>,
@@ -793,14 +788,17 @@ mod tests {
         app.save_agent_edit_preferences(AgentEditPreferences::default())
             .unwrap();
         assert!(!app.agent_edit_preferences().unwrap().automatically_apply);
-        for invalid in [
-            r#"{}"#,
-            r#"{"automatically_apply":"true"}"#,
-            r#"{"automatically_apply":true,"unknown":true}"#,
-        ] {
+        for invalid in [r#"{}"#, r#"{"automatically_apply":"true"}"#] {
             std::fs::write(root.join("agent-edits.json"), invalid).unwrap();
             assert!(app.agent_edit_preferences().is_err());
         }
+        // A field another build wrote is ignored.
+        std::fs::write(
+            root.join("agent-edits.json"),
+            r#"{"automatically_apply":true,"unknown":true}"#,
+        )
+        .unwrap();
+        assert!(app.agent_edit_preferences().unwrap().automatically_apply);
         drop(app);
         std::fs::remove_dir_all(root).unwrap();
     }

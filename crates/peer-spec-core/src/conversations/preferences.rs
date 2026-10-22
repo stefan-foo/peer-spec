@@ -29,7 +29,6 @@ pub enum ComposerRecipient {
 /// `to` is required in the stored JSON: a missing or unknown recipient makes the stored value
 /// unreadable (a typed error), never a silent default.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ComposerPreferences {
     pub to: ComposerRecipient,

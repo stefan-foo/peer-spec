@@ -183,11 +183,12 @@ pub(super) fn require_reservation(
 ///   `approvals`;
 /// - `[provider.opencode]` (optional): its program, `web` and an optional `approvals`.
 ///
-/// A store without the file reads as the documented defaults of a fresh store; a file that exists
-/// must hold every section and every required key, and anything else in them is refused with
-/// [`WorkbenchError::InvalidInput`]. One earlier key is still read: a Codex or Claude Code
-/// section without `approvals` reads its `auto_review` boolean (`true` as auto review, `false` as
-/// ask); saving writes `approvals` only. Other older layouts are not read (the app has no users).
+/// A store without the file reads as the documented defaults of a fresh store. A file that exists
+/// overrides them key by key: a missing section or key keeps the fresh store's value, and a key
+/// this build does not know (one an older or newer build wrote) is ignored; only a value that
+/// cannot be read is refused with [`WorkbenchError::InvalidInput`]. One earlier key is still read:
+/// a Codex or Claude Code section without `approvals` reads its `auto_review` boolean (`true` as
+/// auto review, `false` as ask); saving writes `approvals` only.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct ProviderSettings {
     /// The default model and reasoning effort; `None` until one is saved.
@@ -579,23 +580,24 @@ const CODEX_SECTION: &str = "provider.codex";
 /// OpenCode's optional settings, added without rewriting existing files on read.
 const OPENCODE_SECTION: &str = "provider.opencode";
 
-/// The keys of one provider section as written, read by type. Every key must be read once;
-/// [`Self::finish`] refuses any that was not.
+/// The keys of one provider section as written, read by type. A key this build does not read
+/// (one an older or newer build wrote) is ignored, and a missing key or section keeps the value of
+/// a fresh store; only a value that cannot be read is refused.
 struct SectionValues<'a> {
     name: &'static str,
     values: BTreeMap<&'a str, &'a str>,
 }
 
 impl<'a> SectionValues<'a> {
-    /// The section `name` of `sections`; a missing section is refused.
+    /// The section `name` of `sections`; a missing section reads as an empty one.
     fn take(
         sections: &mut BTreeMap<&'a str, BTreeMap<&'a str, &'a str>>,
         name: &'static str,
-    ) -> Result<Self, WorkbenchError> {
-        let values = sections.remove(name).ok_or_else(|| {
-            WorkbenchError::InvalidInput(format!("settings.toml has no [{name}] section."))
-        })?;
-        Ok(Self { name, values })
+    ) -> Self {
+        Self {
+            name,
+            values: sections.remove(name).unwrap_or_default(),
+        }
     }
 
     fn invalid(&self, key: &str) -> WorkbenchError {
@@ -605,14 +607,11 @@ impl<'a> SectionValues<'a> {
         ))
     }
 
-    fn missing(&self, key: &str) -> WorkbenchError {
-        WorkbenchError::InvalidInput(format!("settings.toml has no {key} in [{}].", self.name))
-    }
-
-    /// The required boolean `key`.
-    fn boolean(&mut self, key: &str) -> Result<bool, WorkbenchError> {
-        let value = self.values.remove(key).ok_or_else(|| self.missing(key))?;
-        value.parse().map_err(|_| self.invalid(key))
+    /// The boolean `key`, or `default` when the section does not hold it.
+    fn boolean(&mut self, key: &str, default: bool) -> Result<bool, WorkbenchError> {
+        self.values.remove(key).map_or(Ok(default), |value| {
+            value.parse().map_err(|_| self.invalid(key))
+        })
     }
 
     /// The optional JSON value `key` (a string, or an enum such as the approval mode `"ask"`);
@@ -628,31 +627,23 @@ impl<'a> SectionValues<'a> {
     }
 
     /// The `approvals` mode of a section that holds one, or, in a file written before it, the
-    /// section's `auto_review` boolean (`true` as auto review, `false` as ask). A section with
-    /// neither is refused; one with both is refused by [`Self::finish`] (`auto_review` unread).
-    fn approvals_or_auto_review(&mut self) -> Result<ApprovalMode, WorkbenchError> {
+    /// section's `auto_review` boolean (`true` as auto review, `false` as ask); `default` with
+    /// neither.
+    fn approvals_or_auto_review(
+        &mut self,
+        default: ApprovalMode,
+    ) -> Result<ApprovalMode, WorkbenchError> {
         if let Some(mode) = self.optional("approvals")? {
             return Ok(mode);
         }
         if !self.values.contains_key("auto_review") {
-            return Err(self.missing("approvals"));
+            return Ok(default);
         }
-        Ok(if self.boolean("auto_review")? {
+        Ok(if self.boolean("auto_review", false)? {
             ApprovalMode::AutoReview
         } else {
             ApprovalMode::Ask
         })
-    }
-
-    /// Refuses every key that was not read.
-    fn finish(self) -> Result<(), WorkbenchError> {
-        match self.values.keys().next() {
-            Some(key) => Err(WorkbenchError::InvalidInput(format!(
-                "Unknown setting {key} in [{}] of settings.toml.",
-                self.name
-            ))),
-            None => Ok(()),
-        }
     }
 }
 
@@ -701,7 +692,8 @@ fn parse_settings(source: &str) -> Result<ProviderSettings, WorkbenchError> {
         }
     }
 
-    let mut provider = SectionValues::take(&mut sections, PROVIDER_SECTION)?;
+    let fresh = ProviderSettings::default();
+    let mut provider = SectionValues::take(&mut sections, PROVIDER_SECTION);
     let model_provider = provider.optional::<String>("model_provider")?;
     let model = provider.optional::<String>("model")?;
     let reasoning_effort = provider.optional::<String>("reasoning_effort")?;
@@ -727,56 +719,46 @@ fn parse_settings(source: &str) -> Result<ProviderSettings, WorkbenchError> {
         }
     };
     let switches = AgentSwitches {
-        debug_diagnostics: provider.boolean("debug_diagnostics")?,
+        debug_diagnostics: provider
+            .boolean("debug_diagnostics", fresh.switches.debug_diagnostics)?,
     };
-    provider.finish()?;
 
-    let mut codex = SectionValues::take(&mut sections, CODEX_SECTION)?;
+    let mut codex = SectionValues::take(&mut sections, CODEX_SECTION);
     let codex_settings = CodexSettings {
-        enabled: codex.boolean("enabled")?,
+        enabled: codex.boolean("enabled", fresh.codex.enabled)?,
         executable_path: codex.optional("executable_path")?,
-        mcp_servers_enabled: codex.boolean("mcp_servers_enabled")?,
-        plugins_enabled: codex.boolean("plugins_enabled")?,
-        skills_enabled: codex.boolean("skills_enabled")?,
+        mcp_servers_enabled: codex
+            .boolean("mcp_servers_enabled", fresh.codex.mcp_servers_enabled)?,
+        plugins_enabled: codex.boolean("plugins_enabled", fresh.codex.plugins_enabled)?,
+        skills_enabled: codex.boolean("skills_enabled", fresh.codex.skills_enabled)?,
     };
-    let codex_web = codex.boolean("web")?;
-    let codex_approvals = codex.approvals_or_auto_review()?;
-    codex.finish()?;
+    let codex_web = codex.boolean("web", fresh.codex_web)?;
+    let codex_approvals = codex.approvals_or_auto_review(fresh.codex_approvals)?;
 
-    let mut claude = SectionValues::take(&mut sections, CLAUDE_SECTION)?;
+    let mut claude = SectionValues::take(&mut sections, CLAUDE_SECTION);
     let claude_settings = ClaudeCodeSettings {
-        enabled: claude.boolean("enabled")?,
+        enabled: claude.boolean("enabled", fresh.claude.enabled)?,
         executable_path: claude.optional("executable_path")?,
     };
-    let claude_commands = claude.boolean("commands")?;
-    let claude_web = claude.boolean("web")?;
-    let claude_approvals = claude.approvals_or_auto_review()?;
-    claude.finish()?;
+    let claude_commands = claude.boolean("commands", fresh.claude_commands)?;
+    let claude_web = claude.boolean("web", fresh.claude_web)?;
+    let claude_approvals = claude.approvals_or_auto_review(fresh.claude_approvals)?;
 
-    let (opencode, opencode_web, opencode_approvals) = if sections.contains_key(OPENCODE_SECTION) {
-        let mut section = SectionValues::take(&mut sections, OPENCODE_SECTION)?;
-        let program = ProviderProgram {
-            enabled: section.boolean("enabled")?,
-            executable_path: section.optional("executable_path")?,
-        };
-        let web = section.boolean("web")?;
-        // Written before OpenCode offered a choice: the person was asked.
-        let approvals = section.optional("approvals")?.unwrap_or(ApprovalMode::Ask);
-        if !ProviderKind::OpenCode.approval_modes().contains(&approvals) {
-            return Err(section.invalid("approvals"));
-        }
-        section.finish()?;
-        (program, web, approvals)
-    } else {
-        (
-            ProviderProgram {
-                enabled: false,
-                executable_path: None,
-            },
-            true,
-            ApprovalMode::Ask,
-        )
+    let mut opencode_section = SectionValues::take(&mut sections, OPENCODE_SECTION);
+    let opencode = ProviderProgram {
+        enabled: opencode_section.boolean("enabled", fresh.opencode.enabled)?,
+        executable_path: opencode_section.optional("executable_path")?,
     };
+    let opencode_web = opencode_section.boolean("web", fresh.opencode_web)?;
+    let opencode_approvals = opencode_section
+        .optional("approvals")?
+        .unwrap_or(fresh.opencode_approvals);
+    if !ProviderKind::OpenCode
+        .approval_modes()
+        .contains(&opencode_approvals)
+    {
+        return Err(opencode_section.invalid("approvals"));
+    }
 
     Ok(ProviderSettings {
         default_model,
@@ -1089,7 +1071,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn opencode_settings_upgrade_keeps_existing_sections_and_refuses_partial_new_settings() {
+    fn opencode_settings_upgrade_keeps_existing_sections_and_defaults_missing_keys() {
         let fixture = SettingsStore::new();
         write_settings(fixture.store(), &ProviderSettings::default()).unwrap();
         let current = fixture.source();
@@ -1098,7 +1080,10 @@ mod tests {
         assert!(!loaded.opencode.enabled);
         assert!(loaded.opencode_web);
         assert_eq!(loaded.codex, ProviderSettings::default().codex);
-        assert!(parse_settings(&format!("{legacy}[provider.opencode]\nenabled = true\n")).is_err());
+        let partial =
+            parse_settings(&format!("{legacy}[provider.opencode]\nenabled = true\n")).unwrap();
+        assert!(partial.opencode.enabled);
+        assert!(partial.opencode_web);
         let source = format!("{legacy}[provider.opencode]\nenabled = true\nweb = false\n");
         std::fs::write(fixture.directory.join(SETTINGS_FILE), source).unwrap();
         save_program(
@@ -1111,6 +1096,58 @@ mod tests {
         assert!(loaded.opencode.enabled);
         assert!(!loaded.opencode_web);
         assert_eq!(loaded.codex, ProviderSettings::default().codex);
+    }
+
+    /// A provider saved before SPEC-021 named it by its variant (`inline-chat-defaults.json` holds
+    /// `"ClaudeCode"`): it still reads, and is written by its id.
+    #[test]
+    fn providers_read_their_earlier_variant_names_and_write_their_ids() {
+        for (earlier, provider) in [
+            ("Codex", ProviderKind::Codex),
+            ("ClaudeCode", ProviderKind::ClaudeCode),
+            ("OpenCode", ProviderKind::OpenCode),
+        ] {
+            let read: ProviderKind = serde_json::from_str(&format!("{earlier:?}")).unwrap();
+            assert_eq!(read, provider);
+            assert_eq!(
+                serde_json::to_string(&read).unwrap(),
+                format!("{:?}", provider.id())
+            );
+        }
+    }
+
+    /// A file another build wrote keeps loading: keys this build does not know are ignored (here
+    /// Codex's switches written under `[provider]`), missing keys keep a fresh store's values, and
+    /// what it does hold is read. A value that cannot be read is still refused.
+    #[test]
+    fn settings_ignore_unknown_keys_and_default_missing_ones() {
+        let source = "[provider]\nexecutable_path = \"C:\\\\codex.exe\"\nmcp_servers_enabled = true\nplugins_enabled = true\ndebug_diagnostics = true\n\n\
+            [provider.codex]\nenabled = false\n\n\
+            [provider.claude]\nenabled = true\n\n\
+            [provider.future]\nanything = 1\n";
+        let loaded = parse_settings(source).unwrap();
+        let fresh = ProviderSettings::default();
+        assert!(loaded.switches.debug_diagnostics);
+        assert!(!loaded.codex.enabled);
+        assert_eq!(
+            loaded.codex.mcp_servers_enabled,
+            fresh.codex.mcp_servers_enabled
+        );
+        assert!(loaded.claude.enabled);
+        assert_eq!(
+            (
+                loaded.claude_commands,
+                loaded.codex_web,
+                loaded.codex_approvals
+            ),
+            (
+                fresh.claude_commands,
+                fresh.codex_web,
+                fresh.codex_approvals
+            )
+        );
+        assert_eq!(parse_settings("").unwrap(), fresh);
+        assert!(parse_settings("[provider.codex]\nenabled = maybe\n").is_err());
     }
 
     /// A file written before approval modes keeps loading: `auto_review` reads as auto review or
@@ -1348,11 +1385,12 @@ mod tests {
         );
     }
 
-    /// REQ-139.2: an existing file must hold every section and required key; a missing, invalid,
-    /// unknown or partial value is a typed error, never a default. Earlier layouts (the Codex path
-    /// or switches in `[provider]`, no `model_provider`) are refused.
+    /// A value that cannot be read, a partial default model or a duplicated key or section is a
+    /// typed error, never a default. Unlike REQ-139.2 as first specified, keys another build wrote
+    /// (an unknown key, an earlier layout's Codex switches in `[provider]`) are ignored and missing
+    /// keys or sections keep a fresh store's values (2026-10-23, at the person's request).
     #[test]
-    fn invalid_or_missing_provider_settings_are_typed_errors() {
+    fn unreadable_provider_settings_are_typed_errors_and_unknown_or_missing_keys_are_not() {
         let valid = "[provider]\nmodel_provider = \"codex\"\nmodel = \"m\"\nreasoning_effort = \"high\"\ndebug_diagnostics = false\n\n\
             [provider.codex]\nenabled = true\nmcp_servers_enabled = true\nplugins_enabled = true\nskills_enabled = true\nweb = true\napprovals = \"full_access\"\n\n\
             [provider.claude]\nenabled = false\ncommands = true\nweb = false\napprovals = \"auto_review\"\n\n[appearance]\ntheme = \"dark\"\n";
@@ -1381,39 +1419,46 @@ mod tests {
             None,
             "a file without a default model holds the switches alone"
         );
-        let cases = [
+        // Keys another build wrote or left out still load: an unknown key is ignored and a missing
+        // key or section keeps a fresh store's value.
+        let tolerated = [
             ("debug_diagnostics = false\n", ""),
-            ("debug_diagnostics = false", "debug_diagnostics = sometimes"),
-            ("model_provider = \"codex\"\n", ""),
-            ("\"codex\"", "\"unknown\""),
-            ("model = \"m\"", "model = \"\""),
             (
                 "[provider]\n",
                 "[provider]\nexecutable_path = \"/fixture/codex\"\n",
             ),
             ("[provider]\n", "[provider]\nmcp_servers_enabled = true\n"),
             ("skills_enabled = true\n", ""),
-            ("plugins_enabled = true", "plugins_enabled = yes"),
             ("[provider.codex]\nenabled = true\n", "[provider.codex]\n"),
             (
-                "\n[provider.claude]\nenabled = false\ncommands = true\n",
+                "\n[provider.claude]\nenabled = false\ncommands = true\nweb = false\napprovals = \"auto_review\"\n",
                 "",
             ),
-            ("commands = true", "commands = sometimes"),
             ("web = true\n", ""),
-            ("web = false\n", ""),
-            ("web = true", "web = \"live\""),
-            ("web = false", "web = off"),
             ("approvals = \"full_access\"\n", ""),
-            ("approvals = \"auto_review\"\n", ""),
-            ("\"auto_review\"", "\"sometimes\""),
-            ("\"full_access\"", "full_access"),
             (
                 "approvals = \"auto_review\"",
                 "approvals = \"auto_review\"\nauto_review = true",
             ),
-            ("approvals = \"auto_review\"", "auto_review = sometimes"),
             ("commands = true", "commands = true\ncolor = \"blue\""),
+        ];
+        for (from, to) in tolerated {
+            let changed = valid.replacen(from, to, 1);
+            assert_ne!(changed, valid, "{from:?}");
+            assert!(parse_settings(&changed).is_ok(), "{from:?} -> {to:?}");
+        }
+        let cases = [
+            ("debug_diagnostics = false", "debug_diagnostics = sometimes"),
+            ("model_provider = \"codex\"\n", ""),
+            ("\"codex\"", "\"unknown\""),
+            ("model = \"m\"", "model = \"\""),
+            ("plugins_enabled = true", "plugins_enabled = yes"),
+            ("commands = true", "commands = sometimes"),
+            ("web = true", "web = \"live\""),
+            ("web = false", "web = off"),
+            ("\"auto_review\"", "\"sometimes\""),
+            ("\"full_access\"", "full_access"),
+            ("approvals = \"auto_review\"", "auto_review = sometimes"),
             ("enabled = false", "enabled = false\nenabled = true"),
             ("[appearance]", "[provider.codex]"),
         ];
