@@ -53,7 +53,8 @@ export function JobDetail({
 
   const jobs = activity?.jobs ?? [];
   const times = submittedTimes(job.submitted_at);
-  const failure = job.diagnostic ?? job.run.error;
+  // A stopped request has no error to show (it is a regular ending); never an empty notice.
+  const failure = [job.diagnostic, job.run.error].find((text) => text != null && text.trim() !== "") ?? null;
   const required = jobs.find((other) => other.job_id === job.requires_job_id) ?? null;
   const active = isActiveStatus(job.run.status);
   const model = job.run.effective_model ?? job.run.requested_model;

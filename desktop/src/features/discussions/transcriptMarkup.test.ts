@@ -544,6 +544,32 @@ describe("markers of messages to an agent (SPEC-018 §4.4)", () => {
     expect(withoutRetry).not.toContain("action-dismiss");
   });
 
+  it("shows your agent's stopped turn as a neutral line in its article, never as a failure or an empty one", () => {
+    const render = (steps: Parameters<typeof workLineModel>[1], now: number) =>
+      transcriptMarkup([message({})], new Map(), new Map(), false, {
+        working: { runId: "run-1", work: workLineModel("Stopped", steps, now) },
+      });
+    const without = render(null, 0);
+    expect(without).toContain(
+      '<article class="discussion-message is-agent is-own"><div class="discussion-bubble"><header><strong>Agent</strong></header>' +
+        '<div class="discussion-message-body"><div class="discussion-work is-stopped" id="work-run-1">' +
+        '<p class="discussion-work-summary"><span class="discussion-work-toggle"><span class="discussion-work-label">Stopped</span></span></p>',
+    );
+    expect(without).not.toContain("is-failed");
+    expect(without).not.toContain("work-failure");
+    const step = {
+      kind: "FileRead" as const,
+      label: "a.md",
+      detail: null,
+      started_at: "2026-10-05T10:00:00.000Z",
+      ended_at: "2026-10-05T10:00:41.000Z",
+    };
+    const stoppedAfterSteps = render([step], 0);
+    expect(stoppedAfterSteps).toContain('<span class="discussion-work-label">Stopped after 41s</span>');
+    expect(stoppedAfterSteps).toContain("a.md");
+    expect(stoppedAfterSteps).not.toContain("is-failed");
+  });
+
   it("keeps the active answer's model on the right and moves only the settled disclosure there", () => {
     const steps = [
       {

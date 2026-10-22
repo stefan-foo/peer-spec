@@ -56,6 +56,7 @@ fn facts(to: ComposerRecipient, effective: EditingMode) -> ComposerFacts {
         worker_override: None,
         waiting_job_id: None,
         turn_run_id: None,
+        stop_requested: false,
         provider: discovered(),
         agent_mode_unavailable: None,
         attachments_unavailable: None,
@@ -739,4 +740,58 @@ fn the_composer_reports_whether_the_selected_model_takes_images() {
     assert_eq!(select(&mut facts, "default-model"), InputSupport::Supported);
     facts.provider = Provider::NotConfigured;
     assert_eq!(compose(&facts).image_input, InputSupport::Unknown);
+}
+
+/// The composer shows the discussion's turn as stopping from the stop request until the run
+/// settles, and the request itself announces the run so an interface reads the composer again.
+#[test]
+fn a_requested_stop_shows_until_the_turn_settles() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let _lease = crate::agent::RunLease::acquire(&fixture.root.join("state"), &fixture.run_id)
+        .unwrap()
+        .unwrap();
+    let mut run = app.agent_run(&fixture.run_id).unwrap();
+    run.status = crate::agent::AgentRunStatus::Running;
+    persistence::save(&app.writer().unwrap().store.connection, &run).unwrap();
+    fixture
+        .database()
+        .execute(
+            "INSERT INTO agent_reservations(run_id,conversation_id,specification_id,owner_id) VALUES(?1,?2,?3,'owner')",
+            rusqlite::params![
+                fixture.run_id,
+                fixture.conversation_id,
+                fixture.specification_id
+            ],
+        )
+        .unwrap();
+    let running = app.composer_state(&fixture.conversation_id).unwrap();
+    assert_eq!(
+        running.turn_run_id.as_deref(),
+        Some(fixture.run_id.as_str())
+    );
+    assert!(!running.stop_requested);
+
+    let cursor = app.latest_change_sequence();
+    app.stop_agent(&fixture.run_id).unwrap();
+    let stopping = app.composer_state(&fixture.conversation_id).unwrap();
+    assert_eq!(
+        stopping.turn_run_id.as_deref(),
+        Some(fixture.run_id.as_str())
+    );
+    assert!(stopping.stop_requested);
+    let notices = crate::execution::tests::block_on(
+        app.wait_for_changes(cursor, std::time::Duration::from_secs(5)),
+    )
+    .unwrap();
+    assert!(notices.iter().any(|notice| matches!(
+        &notice.kind,
+        crate::ChangeKind::RunChanged { run_id, .. } if run_id == &fixture.run_id
+    )));
+
+    run.status = crate::agent::AgentRunStatus::Stopped;
+    persistence::save(&app.writer().unwrap().store.connection, &run).unwrap();
+    let settled = app.composer_state(&fixture.conversation_id).unwrap();
+    assert_eq!(settled.turn_run_id, None);
+    assert!(!settled.stop_requested);
 }

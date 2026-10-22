@@ -18,9 +18,15 @@ export interface WorkLineModel {
    * works, for a stopped run and for a run that ended without an error.
    */
   failure: string | null;
+  /**
+   * A stopped run's line, "Stopped after 41s" or "Stopped" when no duration was reported: stopping is
+   * a regular way for a turn to end, not a failure, so it is told by status alone and in a neutral
+   * tone; `null` for any other status.
+   */
+  stopped: string | null;
   /** Whether the line starts expanded: while the agent works, and on a failure, which needs the person. */
   open: boolean;
-  /** Whether there is anything to show: a settled run without reported steps or a failure has none. */
+  /** Whether there is anything to show: a settled run without reported steps, a failure or a stop has none. */
   visible: boolean;
   steps: readonly {
     kind: RunWorkStepKind;
@@ -116,8 +122,8 @@ function instant(value: string | null): number | null {
  * `interimHtml` is the run's rendered preview (`AgentRun.provisional_html`), shown the same way.
  *
  * `error` is the run's error (`AgentRun.error`); a failed or interrupted run that ended with one is the
- * failed state. A stopped run's error records why it stopped (the person's Stop, or a queued request
- * removed or replaced) and is not a failure.
+ * failed state. A stopped run is not a failure whatever its error: it is told by its status
+ * (`stopped`).
  * A reasoning step's text is plain prose ({@link plainReasoning}).
  */
 export function workLineModel(
@@ -130,6 +136,7 @@ export function workLineModel(
 ): WorkLineModel {
   const active = status !== null && isActiveStatus(status);
   const failure = status !== null && isDismissibleFailure(status) ? error : null;
+  const stopped = status === "Stopped";
   const reported = steps ?? [];
   const starts = reported.flatMap((step) => {
     const time = instant(step.started_at);
@@ -162,7 +169,7 @@ export function workLineModel(
       ? heading
       : `${heading} · ${duration}`
     : duration !== null
-      ? `${heading} for ${duration}`
+      ? `${heading} ${stopped ? "after" : "for"} ${duration}`
       : failure !== null
         ? heading
         : ends.length === 0
@@ -173,8 +180,9 @@ export function workLineModel(
     elapsed: duration,
     startedAt: start,
     failure,
+    stopped: stopped ? (duration === null ? heading : `${heading} after ${duration}`) : null,
     open: active || failure !== null,
-    visible: active || reported.length > 0 || failure !== null,
+    visible: active || reported.length > 0 || failure !== null || stopped,
     // While the agent works the line reads "Working · 0:05"; the counts follow once it settles.
     summary: active ? timing : [timing, ...activities].join(" · "),
     interim: active && interimText.trim() !== "" ? interimText : null,

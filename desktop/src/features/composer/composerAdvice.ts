@@ -19,7 +19,9 @@ import { type ComposerRecipient, chatName, recipientUnavailableText } from "./re
 
 /** The keys the placeholder names, as this platform spells them. */
 export interface PlaceholderKeys {
-  /** Steer now while the turn runs; null when the provider cannot take steering. */
+  /** Enter on its own (Return on a Mac). */
+  enter: string;
+  /** Steer now while the turn runs; null when the turn cannot take steering now. */
   steer: string | null;
 }
 
@@ -39,14 +41,14 @@ export function placeholderFor(
     case "own_agent": {
       if (steersTurn(snapshot))
         return keys.steer === null
-          ? "Write a follow-up · Enter to queue it for the next turn"
-          : `Enter to queue a follow-up · ${keys.steer} to steer the agent now`;
+          ? `Write a follow-up · ${keys.enter} to queue it for the next turn`
+          : `${keys.enter} to queue a follow-up · ${keys.steer} to steer the agent now`;
       if (state?.audience === "Shared" && latestHuman !== null && !latestHuman.person.is_self)
         return "Use /chat to reply directly without the agent";
       if (resume)
         return answersOnly(snapshot)
-          ? "Enter to continue with an answer only · or write a message"
-          : "Enter to continue with your agent · /ask for an answer only";
+          ? `${keys.enter} to continue with an answer only · or write a message`
+          : `${keys.enter} to continue with your agent · /ask for an answer only`;
       if (state?.agent_mode_unavailable != null)
         return "Ask your agent · this discussion supports answers only";
       return snapshot.answerOnly
@@ -263,7 +265,7 @@ function helpFor(snapshot: ComposerSnapshot, reason: string | null): string {
   const { to, state } = snapshot;
   if (reason !== null) return reason;
   if (steersTurn(snapshot)) {
-    return "Queue this message for the agent’s next turn; it is sent when the current turn ends";
+    return "Queue for the next turn";
   }
   if (to.kind === "own_agent" && !answersOnly(snapshot) && state?.next_submission_queued === true) {
     if (state.waiting_job_id !== null) return "Update this queued chat without changing its position";
@@ -276,9 +278,9 @@ function helpFor(snapshot: ComposerSnapshot, reason: string | null): string {
 
 /**
  * Whether the message can steer the discussion’s running turn now instead of waiting for it
- * (Steer now, Ctrl+Enter): while a send is possible and the turn’s session takes messages
- * (`steerUnavailable` is the core’s reason when it does not). A turn not taking messages yet
- * refuses in the core, which keeps the draft.
+ * (the primary modifier with Enter): while a send is possible and the turn’s session takes
+ * messages (`steerUnavailable` is the reason it does not: the core’s, or that a stop is under
+ * way). A turn not taking messages yet refuses in the core, which keeps the draft.
  */
 export function canSteerNow(
   advice: SendAdvice,
@@ -294,11 +296,34 @@ export function canSteerNow(
   );
 }
 
-/** Why Steer now is unavailable for the draft, in its tooltip; `null` when the draft's attachments do not stop it. */
-export function steerAttachmentsNote(snapshot: Pick<ComposerSnapshot, "draft">): string | null {
-  return snapshot.draft.attachments.length === 0
-    ? null
-    : "Attachments can’t steer a running turn; Enter queues the message for the next turn";
+/** The keys Send's tooltip names, as this platform spells them. */
+export interface SendKeys {
+  /** Enter on its own (Return on a Mac). */
+  enter: string;
+  /** The primary modifier with Enter, which steers the running turn. */
+  steer: string;
+  /** Shift with Enter, which adds a line. */
+  lineBreak: string;
+}
+
+/**
+ * Send's tooltip. During the discussion’s turn it names both actions: the message is queued for the
+ * next turn, and, when the turn takes messages now (`steerable`), it can steer the turn instead.
+ * Attachments say why they only queue. A disabled Send says why, in the advice's own words.
+ */
+export function sendTooltip(
+  advice: SendAdvice,
+  snapshot: ComposerSnapshot,
+  steerable: boolean,
+  keys: SendKeys,
+): string {
+  if (advice.plainHelp === true || !advice.canSend) return advice.help;
+  if (advice.resume) return `${advice.help} (${keys.enter})`;
+  if (!steersTurn(snapshot)) return `${advice.help} (${keys.enter}); ${keys.lineBreak} adds a line`;
+  const lines = [`${advice.help} (${keys.enter})`];
+  if (steerable) lines.push(`Steer now (${keys.steer})`);
+  else if (snapshot.draft.attachments.length > 0) lines.push("Attachments can’t steer a running turn");
+  return lines.join("\n");
 }
 
 const resumeHelp = "Continue conversation: your agent responds to what was written since";

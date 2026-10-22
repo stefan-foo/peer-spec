@@ -1,6 +1,6 @@
-// SPEC-016 T14 on the real window at 1200×800: follow-ups queued during a running turn, Steer now
+// SPEC-016 T14 on the real window at 1200×800: follow-ups queued during a running turn, Steer
 // on one row (shown as Sending, posted only once the agent takes it, the other row waiting), and a
-// Claude Code session without message delivery, whose Steer now is disabled with the core's reason.
+// Claude Code session without message delivery, whose Steer is disabled with the core's reason.
 // Captures each state in light and dark.
 import { randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
@@ -17,9 +17,9 @@ import {
 
 export const name = "steer-now";
 export const description =
-  "queue follow-ups during a turn, Steer now one of them (Sending, then posted), and a Claude Code session with Steer now disabled";
+  "queue follow-ups during a turn, Steer one of them (Sending, then posted), and a Claude Code session with Steer disabled";
 
-const STEER = "button[aria-label^='Steer now with follow-up']";
+const STEER = "button[aria-label^='Steer with follow-up']";
 const CLAUDE_MODEL = { provider: "claude", model_id: "claude-haiku-5-5" };
 
 /** Starts an Ask in a new discussion of the specification; the discussion is titled `body`. */
@@ -150,7 +150,7 @@ export async function run(app) {
   );
   const conversationId = turn.conversation_id;
   await openDiscussion(window, "Explain the reading fixture");
-  // The reported command follows Codex's acknowledgement of the turn, which Steer now needs.
+  // The reported command follows Codex's acknowledgement of the turn, which Steer needs.
   await window.waitUntil(
     "the turn to report its command",
     async () =>
@@ -173,7 +173,7 @@ export async function run(app) {
     "Then propose a shorter scope section",
     "Agent",
   );
-  await window.waitUntil("two follow-ups with Steer now enabled", () =>
+  await window.waitUntil("two follow-ups with Steer enabled", () =>
     window.evaluate(`(() => {
       const buttons = [...document.querySelectorAll(${JSON.stringify(STEER)})];
       return buttons.length === 2 && buttons.every((button) => !button.disabled);
@@ -181,9 +181,9 @@ export async function run(app) {
   );
   await shots(window, "01-steer-now-enabled");
 
-  // Steer now on the first row: it is sending until the agent takes it; nothing is posted yet.
+  // Steer on the first row: it is sending until the agent takes it; nothing is posted yet.
   await window.click(
-    `button[aria-label^='Steer now with follow-up “Also look']`,
+    `button[aria-label^='Steer with follow-up “Also look']`,
   );
   await window.waitUntil(
     "the first row to show Sending",
@@ -233,7 +233,7 @@ export async function run(app) {
   );
   await window.screenshot("03-steered-message-posted");
 
-  // Claude Code without message lifecycle events: Steer now is disabled with the core's reason.
+  // Claude Code without message lifecycle events: Steer is disabled with the core's reason.
   await installFakeClaude(app, { wait_for_interrupt: true });
   const claudeTurn = await ask(
     window,
@@ -258,7 +258,7 @@ export async function run(app) {
     "Mention the open questions too",
     "Ask",
   );
-  await window.waitUntil("Steer now disabled with the reason", () =>
+  await window.waitUntil("Steer disabled with the reason", () =>
     window.evaluate(`(() => {
       const button = document.querySelector(${JSON.stringify(STEER)});
       return button?.disabled === true && (button.title ?? "").includes("can't take messages during a turn");
@@ -267,7 +267,7 @@ export async function run(app) {
   await shots(window, "04-steer-now-disabled-claude");
   await invoke(window, "stop_agent", { run_id: claudeTurn.submission_id });
   await window.waitUntil("the Claude Code turn to stop", async () =>
-    ["Stopped", "Failed", "Completed"].includes(
+    ["Stopped", "Completed"].includes(
       (await invoke(window, "agent_run", { run_id: claudeTurn.submission_id }))
         .status,
     ),
