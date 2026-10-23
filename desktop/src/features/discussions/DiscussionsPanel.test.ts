@@ -137,6 +137,19 @@ describe("expanded discussion navigation", () => {
     },
   );
 
+  it("leaves Escape pressed in another region, such as the document's find bar, to that region", () => {
+    state.threadOpen = true;
+    state.showList.mockReset();
+    const view = mount(h(Panel));
+    const elsewhere = document.createElement("input");
+    document.body.append(elsewhere);
+    pressKey(elsewhere, "Escape");
+    expect(state.showList).not.toHaveBeenCalled();
+    expect(view.container.querySelector('[data-thread-id="thread"]')).not.toBeNull();
+    elsewhere.remove();
+    view.unmount();
+  });
+
   it("shows the list beside an expanded thread, with the panel controls on the thread's bar only", () => {
     state.threadOpen = true;
     state.openDiscussion.mockReset();
