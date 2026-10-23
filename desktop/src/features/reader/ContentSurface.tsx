@@ -155,7 +155,10 @@ interface ContentSurfaceProps {
    * transcript (`runFailureAction`), for the run that work line names. Without it the choice does nothing.
    */
   onRunFailureAction?: (runId: string, action: RunFailureAction) => void;
-  /** Escape in the frame returns an open discussion to its list; documents have no Back action. */
+  /**
+   * Escape in the frame, when nothing in the frame used it: a transcript returns its discussion to the list, a
+   * document closes its find bar while one is open.
+   */
   onEscape?: (() => void) | undefined;
   /** Gives the find bar this surface's find; `null` when the surface goes away. */
   onFindTarget: (target: FindTarget | null) => void;

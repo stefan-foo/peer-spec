@@ -851,6 +851,7 @@ export function DocumentReader({
   const showsSurface = document.kind === "Markdown" || document.kind === "Image";
   const showsSource = mode === "source" && result?.kind === "text";
   const canFind = document.kind === "Markdown" || document.kind === "SourceText";
+  const findShown = find.open && canFind;
 
   return (
     <section
@@ -897,9 +898,15 @@ export function DocumentReader({
         if (requested !== null && canStart && reattaching === null && mode === "read") {
           event.preventDefault();
           setPointerMode(pointerMode === requested ? null : requested);
-        } else if (event.key === "Escape" && pointerMode !== null) {
-          event.preventDefault();
-          setPointerMode(null);
+        } else if (event.key === "Escape") {
+          // Pointing ends first; then the find bar, which belongs to the document the focus is in.
+          if (pointerMode !== null) {
+            event.preventDefault();
+            setPointerMode(null);
+          } else if (findShown) {
+            event.preventDefault();
+            closeFind();
+          }
         }
       }}
     >
@@ -987,6 +994,7 @@ export function DocumentReader({
             onOpenExternalLink={openExternal}
             onOpenLinkExternally={openLinkExternally}
             onFindTarget={setReadTarget}
+            onEscape={findShown ? closeFind : undefined}
             suggestions={review.suggestions}
             {...(document.kind === "Markdown" ? { discussions: surfaceDiscussions } : {})}
             reading={persistedReading}
@@ -1003,7 +1011,7 @@ export function DocumentReader({
             onRevealed={sourceRevealed}
           />
         )}
-        {find.open && canFind && (
+        {findShown && (
           <FindBar
             target={mode === "source" ? sourceTarget : readTarget}
             focusRequest={find.focusRequest}

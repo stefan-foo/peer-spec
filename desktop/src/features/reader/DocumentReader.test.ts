@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { EntityCache } from "../../app/entityCache";
 import { OpenDocumentsProvider } from "../../app/OpenDocuments";
-import { mount } from "../../components/mountForTest";
+import { mount, pressKey, query } from "../../components/mountForTest";
 import type { DocumentSnapshot, Draft, SpecificationRow } from "../../generated/bindings";
 import type { ContentDiscussions } from "./ContentSurface";
 import { DocumentReader } from "./DocumentReader";
@@ -33,6 +33,8 @@ const mocks = vi.hoisted(() => ({
   reattach: null,
   documentReveal: null as DocumentReveal | null,
   takeDocumentReveal: vi.fn(),
+  findOpen: false,
+  closeFind: vi.fn(),
 }));
 vi.mock("../../ipc/agentSettings", () => ({ effectiveDiagramRepairDefaults: mocks.defaults }));
 vi.mock("../../ipc/composer", async (importOriginal) => ({
@@ -76,8 +78,9 @@ vi.mock("./ReaderControls", () => ({
     mode: "read",
     zoom: 1,
     positions,
-    find: { open: false },
-    closeFind: vi.fn(),
+    find: { open: mocks.findOpen, focusRequest: 0, step: null },
+    closeFind: mocks.closeFind,
+    pointerMode: null,
     setPointerMode: mocks.mode,
     documentReveal: mocks.documentReveal,
     takeDocumentReveal: mocks.takeDocumentReveal,
@@ -712,6 +715,43 @@ describe("pending diagram repair anchor", () => {
       } else {
         expect(mocks.openDiscussion).toHaveBeenLastCalledWith("manual-post");
       }
+      view.unmount();
+    },
+  );
+});
+
+describe("reader find bar and Escape", () => {
+  it.each([true, false])(
+    "closes an open find bar on Escape in the document (find open: %s)",
+    async (open) => {
+      mocks.read.mockResolvedValue(snapshot("r1"));
+      mocks.findOpen = open;
+      mocks.closeFind.mockClear();
+      mocks.surface.mockClear();
+      const view = mount(
+        h(
+          OpenDocumentsProvider,
+          null,
+          h(DocumentReader, {
+            specification,
+            document: { relative_path: "tasks.md", title: "tasks.md", kind: "Markdown", size: 10 },
+            onOpenDocument: vi.fn(),
+          }),
+        ),
+      );
+      await act(async () => {
+        await Promise.resolve();
+      });
+      // Escape in the sandboxed frame reaches the surface's onEscape; the same key in the page reaches the section.
+      const { onEscape } = mocks.surface.mock.lastCall?.[0] as { onEscape?: () => void };
+      expect(onEscape === undefined).toBe(!open);
+      onEscape?.();
+      expect(mocks.closeFind).toHaveBeenCalledTimes(open ? 1 : 0);
+      mocks.closeFind.mockClear();
+      const pressed = pressKey(query(view.container, ".document-reader"), "Escape");
+      expect(pressed.defaultPrevented).toBe(open);
+      expect(mocks.closeFind).toHaveBeenCalledTimes(open ? 1 : 0);
+      mocks.findOpen = false;
       view.unmount();
     },
   );
