@@ -39,6 +39,10 @@ export function placeholderFor(
         ? "Reply to the people here · /agent to ask your agent"
         : "Write a note · /agent to ask your agent";
     case "own_agent": {
+      if (asksBesideTurn(snapshot))
+        return snapshot.state?.ask != null
+          ? `Ask your agent · ${keys.enter} to ask once it has answered`
+          : `Ask your agent · ${keys.enter} to ask now while it keeps cooking`;
       if (steersTurn(snapshot))
         return keys.steer === null
           ? `Write a follow-up · ${keys.enter} to queue it for the next turn`
@@ -175,6 +179,16 @@ export function steersTurn(snapshot: ComposerSnapshot): boolean {
 }
 
 /**
+ * Whether the next message to your agent is an ask while the discussion's work turn is in
+ * progress: it does not wait for the turn or steer it, but runs at once beside it (or, while
+ * another ask is answered, right after that one). An ask during a turn that answers only waits
+ * for it or steers it, as any follow-up.
+ */
+export function asksBesideTurn(snapshot: ComposerSnapshot): boolean {
+  return steersTurn(snapshot) && snapshot.answerOnly && snapshot.state?.turn_answers_only !== true;
+}
+
+/**
  * Whether an empty composer offers Play (D4, REQ-129.3): To is your agent and a person has
  * written; your agent then responds to what was written since its last turn without a new
  * message. The specification's worker takes the draft in its own mode, so it has no such action.
@@ -264,6 +278,9 @@ function recipientHelp(to: ComposerRecipient, snapshot: ComposerSnapshot): strin
 function helpFor(snapshot: ComposerSnapshot, reason: string | null): string {
   const { to, state } = snapshot;
   if (reason !== null) return reason;
+  if (asksBesideTurn(snapshot)) {
+    return snapshot.state?.ask != null ? "Ask once your agent has answered" : "Ask now; the turn continues";
+  }
   if (steersTurn(snapshot)) {
     return "Queue for the next turn";
   }
@@ -278,7 +295,8 @@ function helpFor(snapshot: ComposerSnapshot, reason: string | null): string {
 
 /**
  * Whether the message can steer the discussion’s running turn now instead of waiting for it
- * (the primary modifier with Enter): while a send is possible and the turn’s session takes
+ * (the primary modifier with Enter): while a send is possible, the message is no ask (an ask
+ * runs beside the turn) and the turn’s session takes
  * messages (`steerUnavailable` is the reason it does not: the core’s, or that a stop is under
  * way). A turn not taking messages yet refuses in the core, which keeps the draft.
  */
@@ -291,6 +309,7 @@ export function canSteerNow(
     advice.canSend &&
     !advice.resume &&
     steersTurn(snapshot) &&
+    !asksBesideTurn(snapshot) &&
     steerUnavailable === null &&
     snapshot.draft.attachments.length === 0
   );
@@ -319,7 +338,8 @@ export function sendTooltip(
 ): string {
   if (advice.plainHelp === true || !advice.canSend) return advice.help;
   if (advice.resume) return `${advice.help} (${keys.enter})`;
-  if (!steersTurn(snapshot)) return `${advice.help} (${keys.enter}); ${keys.lineBreak} adds a line`;
+  if (!steersTurn(snapshot) || asksBesideTurn(snapshot))
+    return `${advice.help} (${keys.enter}); ${keys.lineBreak} adds a line`;
   const lines = [`${advice.help} (${keys.enter})`];
   if (steerable) lines.push(`Steer now (${keys.steer})`);
   else if (snapshot.draft.attachments.length > 0) lines.push("Attachments can’t steer a running turn");

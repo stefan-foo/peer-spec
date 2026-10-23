@@ -19,9 +19,10 @@ use peer_spec_core::agent::scheduling::{
 use peer_spec_core::agent::skills::{AgentSkill, SkillCatalog};
 use peer_spec_core::agent::{
     AgentAction, AgentActionIntent, AgentAnswer, AgentConfiguration, AgentQuestionDraft, AgentRun,
-    AgentSetup, ClaudeCodeCommands, ComposerState, ConversationRunWorkSteps, FollowUpDelivery,
-    FollowUpList, FollowUpReceipt, FollowUpRequest, ProviderProgram, RunWorkStep, RunWorkStepKind,
-    SessionSwitch, SessionSwitches, SubmitReceipt, SubmitRequest, SuggestedReplyReceipt,
+    AgentSetup, ClaudeCodeCommands, ComposerState, ConversationRunWorkSteps, FollowUpAsked,
+    FollowUpDelivery, FollowUpList, FollowUpReceipt, FollowUpRequest, ProviderProgram, RunWorkStep,
+    RunWorkStepKind, SessionSwitch, SessionSwitches, SubmitReceipt, SubmitRequest,
+    SuggestedReplyReceipt,
 };
 use peer_spec_core::anchors::{AnchorKind, AnchorResolution, AttachmentBasis, UnattachedReason};
 use peer_spec_core::conversations::{
@@ -165,6 +166,7 @@ fn types() -> Types {
         .register::<FollowUpReceipt>()
         .register::<FollowUpList>()
         .register::<FollowUpDelivery>()
+        .register::<FollowUpAsked>()
         .register::<peer_spec_core::agent::AgentRequestReceipt>()
         .register::<peer_spec_core::agent::SteerWithMessage>()
         .register::<AgentConfiguration>()

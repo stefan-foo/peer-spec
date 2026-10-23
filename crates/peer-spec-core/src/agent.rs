@@ -6,6 +6,7 @@
 //! are signals that return at once (the worker settles the run), and `Workbench::close` joins
 //! workers with a bound before it releases the data directory.
 mod approvals;
+mod asks;
 mod capture;
 mod choice;
 mod composer;
@@ -48,15 +49,18 @@ use crate::conversations::DiscussionOwner;
 use crate::execution::recover_lock;
 use crate::preferences::InlineChatDefaults;
 use crate::{Cancellation, SettingsArea, Workbench, WorkbenchError, WriterSection};
+pub use asks::AskInProgress;
+pub(crate) use asks::upgrade_to_39;
 pub(crate) use choice::offered_effort;
 pub use choice::{AgentChoice, AgentIntegrations};
 pub use composer::{
     ComposerSelection, ComposerState, ContextChange, EditingAction, SendUnavailableReason,
 };
 pub(crate) use continuity::discussion_notice as containment_notice;
+pub use cost::{ContextCost, CostTotal, ProviderCost};
 pub use follow_ups::{
-    FollowUp, FollowUpDelivery, FollowUpHoldReason, FollowUpList, FollowUpMode, FollowUpReceipt,
-    FollowUpRequest, FollowUpState,
+    FollowUp, FollowUpAsked, FollowUpDelivery, FollowUpHoldReason, FollowUpList, FollowUpMode,
+    FollowUpReceipt, FollowUpRequest, FollowUpState,
 };
 pub(crate) use follow_ups::{
     WAITING_FOLLOW_UP, hold_after_restart as hold_follow_ups_after_restart, publish_follow_ups,
@@ -111,7 +115,6 @@ use std::time::{Duration, Instant};
 pub use submission::{
     SubmitAction, SubmitReceipt, SubmitRequest, SuggestedReplyReceipt, TurnStartReason,
 };
-pub use cost::{ContextCost, CostTotal, ProviderCost};
 pub use types::*;
 pub use usage::{
     ContextObservation, ContextScope, ContextState, ContextUsage, TokenCounts, UsageGap,
@@ -269,6 +272,11 @@ struct ActiveRun {
     /// `None` for a project discussion's run, which no specification's close waits for.
     specification_id: Option<String>,
     editing_worker: bool,
+    /// The run is an ask beside the discussion's turn (`asks`): it holds the discussion's ask
+    /// slot, not its turn.
+    side_ask: bool,
+    /// The run answers only; while it is in progress, a new ask of its discussion waits.
+    answer: bool,
     cancellation: Cancellation,
     commands: mpsc::SyncSender<runner::Command>,
     worker: JoinHandle<Result<(), WorkbenchError>>,
@@ -471,6 +479,10 @@ struct PendingStart {
     frozen: capture::FrozenInput,
     lease: ownership::RunLease,
     editing_worker: bool,
+    /// The run is an ask beside the discussion's turn (`asks`).
+    side_ask: bool,
+    /// The run answers only (an Answer action).
+    answer: bool,
     /// Who owns the workspace the run holds; `None` for a project discussion's run, which has
     /// none (SPEC-016 REQ-100.8).
     workspace_owner: Option<workspace::WorkspaceOwner>,
@@ -1046,9 +1058,12 @@ impl Workbench {
         } else {
             None
         };
-        if mode == Some(scheduling::EditingMode::SingleWorker)
-            || (intent == AgentActionIntent::RequestEdit
-                && mode == Some(scheduling::EditingMode::SequentialSessions))
+        // An ask is never queued: it runs now, beside the discussion's turn when one is in
+        // progress or queued (`asks`).
+        if intent != AgentActionIntent::Answer
+            && (mode == Some(scheduling::EditingMode::SingleWorker)
+                || (intent == AgentActionIntent::RequestEdit
+                    && mode == Some(scheduling::EditingMode::SequentialSessions)))
         {
             return self.enqueue_editing_action_with_choice(
                 conversation_id,
@@ -1137,9 +1152,6 @@ impl Workbench {
             run_now_version,
         } = request;
         crate::conversations::deletion::require_live(transaction, conversation_id)?;
-        if action_request.0 == AgentActionIntent::Answer && queued.is_none() {
-            scheduling::require_ask_available(&state.store, conversation_id)?;
-        }
         if let Some(version) = run_now_version {
             scheduling::claim_parallel_dispatch(state, run_id, version)?;
         }
@@ -1166,6 +1178,13 @@ impl Workbench {
             [run_id],
             |r| r.get(0),
         )?;
+        // A new ask waits for an ask already in progress (as a follow-up), and runs in its own
+        // context beside the discussion's turn when that turn is in progress or queued.
+        let new_ask = action_request.0 == AgentActionIntent::Answer && queued.is_none();
+        if new_ask && asks::in_progress(transaction, conversation_id, None)? {
+            return Err(asks::ask_in_progress());
+        }
+        let side_ask = new_ask && asks::runs_beside_turn(transaction, conversation_id)?;
         let admitted_conversation =
             crate::conversations::required_conversation(transaction, conversation_id)?;
         // A guest's owner-only discussion takes no edit (SPEC-018 REQ-116.5), before anything
@@ -1188,15 +1207,6 @@ impl Workbench {
                 // An untrusted project refuses new turns and queued dispatches before any
                 // process (D39).
                 crate::projects::require_trusted_specification(transaction, specification_id)?;
-                if queued.is_none() && action_request.0 == AgentActionIntent::Answer {
-                    let worker: bool = transaction.query_row("SELECT effective_mode='SingleWorker' FROM editing_specs WHERE specification_id=?1", [specification_id], |row| row.get(0))?;
-                    if worker {
-                        return Err(WorkbenchError::Conflict(
-                            "The specification now uses One session. Retry to join its queue."
-                                .into(),
-                        ));
-                    }
-                }
                 if action_request.0 == AgentActionIntent::RequestEdit {
                     scheduling::generation(state, specification_id)?;
                     if queued.is_none() {
@@ -1226,9 +1236,11 @@ impl Workbench {
         if count >= AGENT_CAPACITY {
             return Err(capacity_reached());
         }
+        // The discussion's turn, the Single worker's run and an ask beside the turn each hold
+        // their own slot of the discussion.
         let busy: bool = transaction.query_row(
-            "SELECT EXISTS(SELECT 1 FROM agent_reservations WHERE conversation_id=?1 AND editing_worker=?2)",
-            params![conversation_id,editing_worker],
+            "SELECT EXISTS(SELECT 1 FROM agent_reservations WHERE conversation_id=?1 AND editing_worker=?2 AND ask=?3)",
+            params![conversation_id,editing_worker,side_ask],
             |row| row.get(0),
         )?;
         if busy {
@@ -1247,6 +1259,7 @@ impl Workbench {
                 run.phase.is_running()
                     && run.conversation_id == conversation_id
                     && run.editing_worker == editing_worker
+                    && run.side_ask == side_ask
             }) {
                 return Err(WorkbenchError::Conflict("This discussion already has an agent turn in progress. Its next turn starts when this one ends.".into()));
             }
@@ -1278,8 +1291,9 @@ impl Workbench {
                 )?
                 .model;
                 let configuration = choice?.resolve(saved.as_ref(), None)?;
-                // Before the capture, which reads what the open context was already sent.
-                if !editing_worker {
+                // Before the capture, which reads what the open context was already sent. An
+                // ask beside the turn leaves the discussion's context alone.
+                if !editing_worker && !side_ask {
                     ended = end_unusable_context(
                         transaction,
                         conversation_id,
@@ -1295,6 +1309,7 @@ impl Workbench {
                     refinement_proposal_id,
                     action_request,
                     context,
+                    !side_ask,
                 )?
             }
             (None, None) => {
@@ -1313,23 +1328,26 @@ impl Workbench {
         }
         let mut notice = ended.as_ref().map(|ended| ended.notice.clone());
         let ended_context = ended.and_then(|ended| ended.workspace);
-        let context_id =
-            if let Some(context) = scheduling::worker_context(state, run_id, &configuration)? {
-                notice = context.notice;
-                context.id
-            } else {
-                // A closed context (SPEC-016 D14) counts as absent: the turn starts a fresh one.
-                transaction
-                    .query_row(
-                        "SELECT context_id FROM agent_contexts
-                         WHERE conversation_id=?1 AND closed_reason IS NULL",
-                        [conversation_id],
-                        |row| row.get::<_, String>(0),
-                    )
-                    .optional()?
-                    .unwrap_or_else(|| uuid::Uuid::new_v4().to_string())
-            };
-        if !editing_worker {
+        let context_id = if side_ask {
+            // A short-lived context of its own, never resumed: the ask's new provider session
+            // receives the whole discussion.
+            uuid::Uuid::new_v4().to_string()
+        } else if let Some(context) = scheduling::worker_context(state, run_id, &configuration)? {
+            notice = context.notice;
+            context.id
+        } else {
+            // A closed context (SPEC-016 D14) counts as absent: the turn starts a fresh one.
+            transaction
+                .query_row(
+                    "SELECT context_id FROM agent_contexts
+                     WHERE conversation_id=?1 AND closed_reason IS NULL",
+                    [conversation_id],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()?
+                .unwrap_or_else(|| uuid::Uuid::new_v4().to_string())
+        };
+        if !editing_worker && !side_ask {
             // A closed context's workspace record goes with it; storage maintenance removes the
             // folder.
             if let Some(closed) = transaction
@@ -1354,14 +1372,18 @@ impl Workbench {
             )?;
         }
         // Every turn of a specification's context, Ask included, works in its workspace, which
-        // admission reserves for this run (SPEC-016 DD-02, REQ-100.1).
-        let workspace_owner = admitted_specification.map(|specification_id| {
-            if editing_worker {
-                workspace::WorkspaceOwner::Worker(specification_id.to_owned())
-            } else {
-                workspace::WorkspaceOwner::Conversation(conversation_id.to_owned())
-            }
-        });
+        // admission reserves for this run (SPEC-016 DD-02, REQ-100.1). An ask beside the turn
+        // has no workspace: it reads the owner's files and writes only its scratch.
+        let workspace_owner =
+            admitted_specification
+                .filter(|_| !side_ask)
+                .map(|specification_id| {
+                    if editing_worker {
+                        workspace::WorkspaceOwner::Worker(specification_id.to_owned())
+                    } else {
+                        workspace::WorkspaceOwner::Conversation(conversation_id.to_owned())
+                    }
+                });
         let run = AgentRun {
             run_id: run_id.into(),
             conversation_id: conversation_id.into(),
@@ -1404,12 +1426,17 @@ impl Workbench {
                 params![run_id, input, digest],
             )?;
         }
-        transaction.execute("INSERT INTO agent_reservations(run_id,conversation_id,specification_id,project_id,owner_id,editing_worker) VALUES(?1,?2,?3,?4,?5,?6)",params![run_id,conversation_id,admitted_specification,admitted_project,lease.token,editing_worker])?;
+        if side_ask {
+            asks::record(transaction, run_id, conversation_id)?;
+        }
+        transaction.execute("INSERT INTO agent_reservations(run_id,conversation_id,specification_id,project_id,owner_id,editing_worker,ask) VALUES(?1,?2,?3,?4,?5,?6,?7)",params![run_id,conversation_id,admitted_specification,admitted_project,lease.token,editing_worker,side_ask])?;
         Ok(Admitted::Pending(Box::new(PendingStart {
             run,
             frozen,
             lease,
             editing_worker,
+            side_ask,
+            answer: action_request.0 == AgentActionIntent::Answer,
             workspace_owner,
             ended_context,
         })))
@@ -1465,6 +1492,8 @@ impl Workbench {
             frozen,
             lease,
             editing_worker,
+            side_ask,
+            answer,
             workspace_owner,
             ended_context,
         } = pending;
@@ -1496,6 +1525,8 @@ impl Workbench {
             .spawn(move || {
                 #[cfg(test)]
                 capture::AFTER_SOURCES_FROZEN.with(|hook| *hook.borrow_mut() = capture_hook);
+                let ask_context =
+                    side_ask.then(|| (worker_state.clone(), worker_run.context_id.clone()));
                 let outcome = prepare_run(
                     worker_state,
                     worker_run,
@@ -1506,6 +1537,10 @@ impl Workbench {
                     worker_cancel,
                     receiver,
                 );
+                // An ask's context ends with its run: its provider process and folder go.
+                if let Some((core, context_id)) = ask_context {
+                    workspace::remove_closed_files(&core, &context_id);
+                }
                 settlement.run();
                 outcome
             });
@@ -1538,6 +1573,8 @@ impl Workbench {
                 conversation_id: run.conversation_id.clone(),
                 specification_id: run.specification_id.clone(),
                 editing_worker,
+                side_ask,
+                answer,
                 cancellation,
                 commands,
                 worker,
@@ -1939,7 +1976,7 @@ fn end_discussion_context(
     conversation_id: &str,
 ) -> Result<Option<String>, WorkbenchError> {
     let reserved: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM agent_reservations WHERE conversation_id=?1 AND editing_worker=0)",
+        "SELECT EXISTS(SELECT 1 FROM agent_reservations WHERE conversation_id=?1 AND editing_worker=0 AND ask=0)",
         [conversation_id],
         |row| row.get(0),
     )?;
