@@ -483,12 +483,15 @@ pub(crate) fn carried_proposal(
 }
 
 fn require_publishable(run: &AgentRun) -> Result<(), WorkbenchError> {
+    // A stopped turn keeps the edits it made as a suggestion (`agent::output::commit_stopped`).
     if !matches!(
         run.status,
-        crate::agent::AgentRunStatus::Completed | crate::agent::AgentRunStatus::Applying
+        crate::agent::AgentRunStatus::Completed
+            | crate::agent::AgentRunStatus::Applying
+            | crate::agent::AgentRunStatus::Stopped
     ) {
         return Err(WorkbenchError::Conflict(
-            "Only a confirmed completed run can publish a proposal.".into(),
+            "Only a confirmed completed or stopped run can publish a proposal.".into(),
         ));
     }
     Ok(())

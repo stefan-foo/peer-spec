@@ -972,6 +972,42 @@ impl Workbench {
         self.editing_activity(&spec)
     }
 
+    /// Runs the queued request whose run `run_id` failed again, as Retry does
+    /// ([`Self::retry_editing_job`]), when it is a retryable request of its specification's
+    /// ordered mode whose run ended without a result: the queue resumes unless something else
+    /// holds it, and the failed request no longer pauses it. Returns whether it was retried;
+    /// `false` for a personal run that is no queued request, or a request Retry does not apply to.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Self::retry_editing_job`] (a pending mode change, a source operation).
+    pub(crate) fn retry_failed_request(&self, run_id: &str) -> Result<bool, WorkbenchError> {
+        let version: Option<i64> = {
+            let reads = self.core.reads()?;
+            reads
+                .query_row(
+                    &format!(
+                        "SELECT j.version FROM editing_jobs j
+                         JOIN editing_specs e ON e.specification_id=j.specification_id
+                         JOIN agent_runs r ON r.id=j.id
+                         WHERE j.id=?1 AND j.{} AND j.mode=e.effective_mode
+                             AND e.effective_mode!='ParallelSessions'
+                             AND json_extract(r.snapshot,'$.status') IN {}",
+                        super::presentation::RETRYABLE,
+                        crate::agent::run_summaries::ENDED_WITHOUT_RESULT
+                    ),
+                    [run_id],
+                    |row| row.get(0),
+                )
+                .optional()?
+        };
+        let Some(version) = version else {
+            return Ok(false);
+        };
+        self.retry_editing_job(run_id, version, &uuid::Uuid::new_v4().to_string())?;
+        Ok(true)
+    }
+
     /// Clears what a resumed queue no longer needs: the dispatcher's kept stop diagnostic and the
     /// session's "queue could not be restored" blocker, announcing the blocker's removal.
     fn cleared_after_resume(&self, specification_id: &str) -> Result<(), WorkbenchError> {

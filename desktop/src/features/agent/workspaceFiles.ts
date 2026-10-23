@@ -22,8 +22,8 @@ export function excludedReasonText(reason: ExcludedReason): string {
   }
 }
 
-/** The wording of a file the synchronization before the turn discarded. */
-export const discardedText = "Discarded: edits made outside a collected turn";
+/** The wording of a file the synchronization before the turn discarded: an edit in the agent's copy no suggestion holds. */
+export const discardedText = "Not kept: changed in the agent’s copy without a suggestion";
 
 /** The heading of the list, which opens as a disclosure under the work line. */
 export const notIncludedHeading = "Not included in the suggestion";
