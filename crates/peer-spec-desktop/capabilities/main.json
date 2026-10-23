@@ -186,6 +186,7 @@
     "allow-set-agent-talk-override",
     "allow-context-usage",
     "allow-provider-limits",
+    "allow-provider-cost",
     "allow-refresh-provider-limits",
     "allow-default-models",
     "allow-save-inline-chat-defaults",

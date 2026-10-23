@@ -1,5 +1,19 @@
-import type { ContextUsage, LimitsRefresh, ProviderKind, ProviderLimits } from "../generated/bindings";
+import type {
+  ContextUsage,
+  LimitsRefresh,
+  ProviderCost,
+  ProviderKind,
+  ProviderLimits,
+} from "../generated/bindings";
 import { call } from "./host";
+
+/**
+ * `provider_cost`: what the provider's sessions reported they cost, all of them ever, one total per
+ * currency, from the core's cost ledger (kept when discussions are deleted). Starts nothing.
+ */
+export function providerCost(provider: ProviderKind): Promise<ProviderCost> {
+  return call("provider_cost", { provider });
+}
 
 /**
  * `context_usage`: the discussion's current agent context usage, its own context or, in One
