@@ -186,6 +186,12 @@
   border-radius: 50%;
 }
 
+/* The stop square of the round send button while the turn runs. */
+.composer-controls .ps-button[data-variant="prominent"] .agent-stop-glyph {
+  width: 8px;
+  height: 8px;
+}
+
 /* The play triangle sits optically centred in the round button. */
 .composer-controls .ps-button[data-variant="prominent"] .agent-play-glyph {
   width: 8px;

@@ -256,6 +256,9 @@ pub(crate) struct AgentRuntime {
     /// [`PREVIEW_CACHE_LIMIT`]; a run's entry goes when it is read settled.
     previews: Mutex<HashMap<String, (String, String)>>,
 }
+/// How long an admission waits for a worker whose run already ended to leave its discussion's
+/// turn ([`Workbench::await_ended_turns`]) before it judges the discussion as it finds it.
+const ENDED_TURN_WAIT: Duration = Duration::from_secs(5);
 /// At most this many runs keep a rendered preview; more active runs than that start over.
 const PREVIEW_CACHE_LIMIT: usize = 16;
 /// One worker exclusively owns its provider transport; commands are bounded and run-bound.
@@ -469,8 +472,8 @@ struct PendingStart {
     /// Who owns the workspace the run holds; `None` for a project discussion's run, which has
     /// none (SPEC-016 REQ-100.8).
     workspace_owner: Option<workspace::WorkspaceOwner>,
-    /// The discussion's context this admission ended for another provider (SPEC-026 D14), whose
-    /// folder goes after the commit.
+    /// The workspace of the discussion's context this admission ended ([`end_unusable_context`]),
+    /// whose folder goes after the commit.
     ended_context: Option<String>,
 }
 impl PendingStart {
@@ -1085,6 +1088,7 @@ impl Workbench {
         choice: Option<AgentChoice>,
     ) -> Result<AgentRun, WorkbenchError> {
         crate::conversations::valid_id(request.run_id)?;
+        self.await_ended_turns(request.conversation_id)?;
         // Prepare without the writer: a new capture's repository walk, templates and choices.
         let preparation = request.queued.is_none().then(|| {
             TurnPreparation::prepare(
@@ -1242,7 +1246,7 @@ impl Workbench {
                     && run.conversation_id == conversation_id
                     && run.editing_worker == editing_worker
             }) {
-                return Err(WorkbenchError::Conflict("This discussion already has an active agent turn. Stop or finish it before another Ask.".into()));
+                return Err(WorkbenchError::Conflict("This discussion already has an agent turn in progress. Its next turn starts when this one ends.".into()));
             }
             if active.values().filter(|run| run.phase.is_running()).count() as i64 >= AGENT_CAPACITY
             {
@@ -1250,15 +1254,16 @@ impl Workbench {
             }
         }
         let queued_dispatch = queued.is_some();
-        let mut ended_context = None;
+        let mut ended = None;
         let frozen = match (queued, preparation) {
             (Some(mut input), _) => {
                 scheduling::require_dispatch(state, run_id)?;
                 if !editing_worker {
                     input.refresh_queued_session(state)?;
-                    ended_context = end_context_of_other_provider(
+                    ended = end_unusable_context(
                         transaction,
                         conversation_id,
+                        run_id,
                         &input.configuration.model,
                     )?;
                 }
@@ -1273,9 +1278,10 @@ impl Workbench {
                 let configuration = choice?.resolve(saved.as_ref(), None)?;
                 // Before the capture, which reads what the open context was already sent.
                 if !editing_worker {
-                    ended_context = end_context_of_other_provider(
+                    ended = end_unusable_context(
                         transaction,
                         conversation_id,
+                        run_id,
                         &configuration.model,
                     )?;
                 }
@@ -1303,9 +1309,12 @@ impl Workbench {
                 params![run_id, input, crate::files::digest(input.as_bytes())],
             )?;
         }
+        let mut notice = ended.as_ref().map(|ended| ended.notice.clone());
+        let ended_context = ended.and_then(|ended| ended.workspace);
         let context_id =
             if let Some(context) = scheduling::worker_context(state, run_id, &configuration)? {
-                context
+                notice = context.notice;
+                context.id
             } else {
                 // A closed context (SPEC-016 D14) counts as absent: the turn starts a fresh one.
                 transaction
@@ -1378,6 +1387,9 @@ impl Workbench {
             "INSERT INTO agent_runs(id,conversation_id,snapshot) VALUES(?1,?2,?3) ON CONFLICT(id) DO UPDATE SET snapshot=excluded.snapshot",
             params![run_id, conversation_id, serde_json::to_string(&run)?],
         )?;
+        if let Some(notice) = &notice {
+            work_steps::admission_notice(transaction, run_id, notice)?;
+        }
         // After the run row exists: the record names the run that holds it.
         if workspace_owner.is_some() {
             workspace::reserve(transaction, &run.context_id, run_id)?;
@@ -1399,6 +1411,43 @@ impl Workbench {
             workspace_owner,
             ended_context,
         })))
+    }
+
+    /// Waits, at most [`ENDED_TURN_WAIT`] and without the writer, while a worker of
+    /// `conversation_id` has committed its run's end (its reservation is gone) but still holds
+    /// the discussion's turn: it is finishing its terminal work and about to settle. Admission
+    /// would otherwise refuse a turn the person started right after the previous one ended. A
+    /// worker whose run is still reserved is in progress and is not waited for; the admission
+    /// then decides (queue or refuse) as before.
+    pub(super) fn await_ended_turns(&self, conversation_id: &str) -> Result<(), WorkbenchError> {
+        let deadline = Instant::now() + ENDED_TURN_WAIT;
+        loop {
+            let holding: Vec<String> = recover_lock(&self.agents.active)
+                .iter()
+                .filter(|(_, run)| {
+                    run.conversation_id == conversation_id
+                        && run.phase.is_running()
+                        && !run.worker.is_finished()
+                })
+                .map(|(run_id, _)| run_id.clone())
+                .collect();
+            if holding.is_empty() || Instant::now() >= deadline {
+                return Ok(());
+            }
+            let reads = self.core.reads()?;
+            for run_id in &holding {
+                let reserved: bool = reads.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM agent_reservations WHERE run_id=?1)",
+                    [run_id],
+                    |row| row.get(0),
+                )?;
+                if reserved {
+                    return Ok(());
+                }
+            }
+            drop(reads);
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     /// Starts the worker of a committed admission. Takes the writer section of the commit so the
@@ -1524,13 +1573,15 @@ impl Workbench {
         run.map(|run| self.with_preview(run)).transpose()
     }
 
-    /// Fills `provisional_html` of an active run that streams an answer: the preview text without
-    /// a reply trailer, rendered as the posted message is (D13). A settled run, whose answer the
-    /// transcript shows as a message, and a run without text keep `None`.
+    /// Fills `provisional_html` of an active run that streams an answer, and of a stopped run,
+    /// whose transcript line keeps the partial answer: the preview text without a reply trailer,
+    /// rendered as the posted message is (D13). Another settled run, whose answer the transcript
+    /// shows as a message, and a run without text keep `None`.
     /// The HTML is rendered again only when the preview text changed since the run's last read.
     fn with_preview(&self, mut run: AgentRun) -> Result<AgentRun, WorkbenchError> {
         let text = output::preview::without_trailer(&run.provisional_text);
-        if !run.status.is_active() || text.trim().is_empty() {
+        let shown = run.status.is_active() || run.status == AgentRunStatus::Stopped;
+        if !shown || text.trim().is_empty() {
             recover_lock(&self.agents.previews).remove(&run.run_id);
             return Ok(run);
         }
@@ -1903,20 +1954,45 @@ fn end_discussion_context(
     Ok(closed)
 }
 
-/// Ends the discussion's open agent context when its latest run used another provider than
-/// `model`'s (SPEC-026 D14): a context is bound to one provider, so the turn opens a new one
-/// instead of being refused. Returns the ended context ([`end_discussion_context`]).
-fn end_context_of_other_provider(
+/// A discussion context that an admission ended on its own ([`end_unusable_context`]).
+struct EndedContext {
+    /// The ended context's workspace, whose folder goes after the commit
+    /// ([`end_discussion_context`]).
+    workspace: Option<String>,
+    /// The neutral notice the new turn records ([`continuity::new_session_notice`]).
+    notice: String,
+}
+
+/// Ends the discussion's open agent context when it cannot take the turn of `run_id`, so the
+/// turn opens a new one instead of being refused: its latest run used another provider than
+/// `model`'s (SPEC-026 D14; a context is bound to one provider), or it cannot continue
+/// ([`continuity::unusable`]: fenced by a turn that ended, or refused by its provider). The new
+/// turn records a neutral notice; nothing is a failure.
+fn end_unusable_context(
     transaction: &Connection,
     conversation_id: &str,
+    run_id: &str,
     model: &ModelRef,
-) -> Result<Option<String>, WorkbenchError> {
-    match continuity::last_used_model(transaction, conversation_id)? {
-        Some(last) if last.provider != model.provider => {
-            end_discussion_context(transaction, conversation_id)
-        }
-        _ => Ok(None),
+) -> Result<Option<EndedContext>, WorkbenchError> {
+    let Some(open) = transaction
+        .query_row(
+            "SELECT context_id FROM agent_contexts WHERE conversation_id=?1 AND closed_reason IS NULL",
+            [conversation_id],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?
+    else {
+        return Ok(None);
+    };
+    let other_provider = continuity::last_used_model(transaction, conversation_id)?
+        .is_some_and(|last| last.provider != model.provider);
+    if !other_provider && !continuity::unusable(transaction, &open, run_id)? {
+        return Ok(None);
     }
+    Ok(Some(EndedContext {
+        workspace: end_discussion_context(transaction, conversation_id)?,
+        notice: continuity::new_session_notice(model.provider),
+    }))
 }
 
 /// The typed refusal when every provider turn is in use; queue dispatchers retry it by variant.

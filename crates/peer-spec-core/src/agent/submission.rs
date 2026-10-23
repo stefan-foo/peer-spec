@@ -203,10 +203,16 @@ impl Workbench {
         }
         let _in_flight = self.agents.begin_submission(&request.submission_id);
         // Project turns run from the repository root; their admission selects creation authority.
-        let owner = {
+        let (owner, conversation_id) = {
             let reads = self.core.reads()?;
-            crate::conversations::required_draft(&reads, &request.draft_id)?.owner()?
+            let draft = crate::conversations::required_draft(&reads, &request.draft_id)?;
+            (draft.owner()?, draft.conversation_id)
         };
+        if let Some(conversation_id) = &conversation_id
+            && request.runs_agent()
+        {
+            self.await_ended_turns(conversation_id)?;
+        }
         // Preparation (repository walk, templates, settings, cached discovery) runs without the
         // writer.
         let turn = request.runs_agent().then(|| {
