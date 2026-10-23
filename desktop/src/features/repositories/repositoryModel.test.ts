@@ -10,6 +10,7 @@ import {
   deletionUnavailableReason,
   existingWorktreeFor,
   filterBranches,
+  filterSpecificationChoices,
   footerTitle,
   isLinkedWorktree,
   worktreeLocation,
@@ -72,6 +73,27 @@ describe("repository lists", () => {
       "main",
       "origin/main",
     ]);
+  });
+
+  it("filters specifications by title or path and keeps their order", () => {
+    const choices = [
+      { path: "specs/auth", title: "Sign in" },
+      { path: "specs/billing", title: "Invoices" },
+      { path: "docs/Auth-notes", title: "Notes" },
+    ];
+    expect(filterSpecificationChoices(choices, "  ").map((choice) => choice.path)).toEqual([
+      "specs/auth",
+      "specs/billing",
+      "docs/Auth-notes",
+    ]);
+    expect(filterSpecificationChoices(choices, " AUTH ").map((choice) => choice.path)).toEqual([
+      "specs/auth",
+      "docs/Auth-notes",
+    ]);
+    expect(filterSpecificationChoices(choices, "invoice").map((choice) => choice.path)).toEqual([
+      "specs/billing",
+    ]);
+    expect(filterSpecificationChoices(choices, "nothing")).toEqual([]);
   });
 
   it("treats a checkout away from Git's first worktree as linked", () => {

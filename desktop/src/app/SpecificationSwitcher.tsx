@@ -206,7 +206,9 @@ function switcherActions({
     .map((entry) => ({
       id: `recent:${entry.specificationId}`,
       label: entry.title,
-      ...(entry.projectLabel === null ? {} : { detail: entry.projectLabel }),
+      // The project is the quiet second line, as under the project's own specifications: a long
+      // project label ends in an ellipsis there instead of taking the room of the title.
+      ...(entry.projectLabel === null ? {} : { description: entry.projectLabel }),
       onSelect: () => {
         onSelectSpecification(entry.specificationId);
       },

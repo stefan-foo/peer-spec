@@ -1,13 +1,6 @@
 import { useEffect, useState } from "react";
 
-import {
-  Button,
-  InfoButton,
-  InlineNotice,
-  ModalDialog,
-  PopUpButton,
-  useFocusAfterBusy,
-} from "../../components";
+import { Button, InfoButton, InlineNotice, ModalDialog, useFocusAfterBusy } from "../../components";
 import type {
   AddProjectResult,
   ProjectRow,
@@ -21,6 +14,7 @@ import {
   openRepositoryWorktree,
   repositoryBranchPreview,
 } from "../../ipc/repositories";
+import { DialogSearchField } from "./DialogSearchField";
 import { OperationControls } from "./OperationControls";
 import {
   type CheckoutDraft,
@@ -28,10 +22,11 @@ import {
   canSubmitCheckout,
   chosenPaths,
   existingWorktreeFor,
-  filterBranches,
+  filterSpecificationChoices,
   lastPathComponent,
   newBranchName,
 } from "./repositoryModel";
+import { SourceBranchPicker } from "./SourceBranchPicker";
 import { useRepositoryOperation } from "./useRepositoryOperation";
 
 /** A worktree that was created or opened, with the specifications chosen for it. */
@@ -85,9 +80,10 @@ export function WorktreeCheckoutDialog({
     newBranch: "",
     detached: false,
     useExisting: initialUseExisting,
-    showAll: false,
+    showAll: true,
     selectedPaths: new Set(),
   });
+  const [specificationQuery, setSpecificationQuery] = useState("");
   // The newest preview read and the branch it belongs to; one for another branch is still loading.
   const [read, setRead] = useState<{ reference: string; preview: Preview } | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
@@ -102,7 +98,13 @@ export function WorktreeCheckoutDialog({
   const existing = existingWorktreeFor(draft, branch);
   const elsewhere = branchCheckedOutElsewhere(draft, branch);
   const ready = canSubmitCheckout(draft, branch, preview.kind === "loaded");
-  const sourceBranches = filterBranches(snapshot.branches, "");
+  const specifications =
+    preview.kind === "loaded"
+      ? filterSpecificationChoices(
+          preview.preview.relative_paths.map((path) => ({ path, title: lastPathComponent(path) })),
+          specificationQuery,
+        )
+      : [];
 
   // The preview follows the source branch.
   useEffect(() => {
@@ -227,14 +229,10 @@ export function WorktreeCheckoutDialog({
             <label className="repository-field-label" htmlFor="worktree-source-branch">
               Source branch
             </label>
-            <PopUpButton
+            <SourceBranchPicker
               id="worktree-source-branch"
-              label="Source branch"
-              value={draft.reference}
-              options={sourceBranches.map((candidate) => ({
-                value: candidate.reference,
-                label: candidate.name,
-              }))}
+              branches={snapshot.branches}
+              reference={draft.reference}
               onChange={chooseBranch}
             />
           </div>
@@ -300,7 +298,13 @@ export function WorktreeCheckoutDialog({
                 type="checkbox"
                 checked={draft.showAll}
                 onChange={(event) => {
-                  change({ showAll: event.target.checked });
+                  const showAll = event.target.checked;
+                  // Choosing specifications starts from all of them; the person removes the ones not wanted.
+                  const seeded =
+                    !showAll && draft.selectedPaths.size === 0 && preview.kind === "loaded"
+                      ? { selectedPaths: new Set(preview.preview.relative_paths) }
+                      : {};
+                  change({ showAll, ...seeded });
                 }}
               />
               <span>All specifications</span>
@@ -315,28 +319,38 @@ export function WorktreeCheckoutDialog({
                 No committed specifications in the configured locations on this branch.
               </p>
             ) : (
-              <ul className="repository-spec-list" aria-label="Specifications on this branch">
-                {preview.preview.relative_paths.map((path) => (
-                  <li key={path}>
-                    <label className="dialog-check">
-                      <input
-                        type="checkbox"
-                        checked={draft.showAll || draft.selectedPaths.has(path)}
-                        disabled={draft.showAll}
-                        onChange={(event) => {
-                          toggle(path, event.target.checked);
-                        }}
-                      />
-                      <span className="repository-spec-name">
-                        <span>{lastPathComponent(path)}</span>
-                        <span className="repository-caption" title={path}>
-                          {path}
+              <>
+                <DialogSearchField
+                  label="Find specification"
+                  query={specificationQuery}
+                  onQueryChange={setSpecificationQuery}
+                />
+                <ul className="repository-spec-list" aria-label="Specifications on this branch">
+                  {specifications.map(({ path, title }) => (
+                    <li key={path}>
+                      <label className="dialog-check">
+                        <input
+                          type="checkbox"
+                          checked={draft.showAll || draft.selectedPaths.has(path)}
+                          disabled={draft.showAll}
+                          onChange={(event) => {
+                            toggle(path, event.target.checked);
+                          }}
+                        />
+                        <span className="repository-spec-name">
+                          <span>{title}</span>
+                          <span className="repository-caption" title={path}>
+                            {path}
+                          </span>
                         </span>
-                      </span>
-                    </label>
-                  </li>
-                ))}
-              </ul>
+                      </label>
+                    </li>
+                  ))}
+                  {specifications.length === 0 && (
+                    <li className="location-empty">No matching specifications.</li>
+                  )}
+                </ul>
+              </>
             ))}
         </fieldset>
         {shownFailure !== null && (

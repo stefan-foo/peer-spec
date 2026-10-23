@@ -5,6 +5,8 @@ import type { CatalogSort, ProjectRow } from "../../generated/bindings";
 import { catalogView } from "../../ipc/catalog";
 import { describeFailure } from "../../ipc/host";
 import { projectSpecificationSelections, saveProjectSpecificationSelection } from "../../ipc/projects";
+import { DialogSearchField } from "../repositories/DialogSearchField";
+import { filterSpecificationChoices } from "../repositories/repositoryModel";
 
 interface VisibleSpecificationsDialogProps {
   project: ProjectRow;
@@ -40,6 +42,7 @@ export function VisibleSpecificationsDialog({
   const [draft, setDraft] = useState<Draft>({ kind: "loading" });
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
 
   useEffect(() => {
     let current = true;
@@ -100,6 +103,8 @@ export function VisibleSpecificationsDialog({
     }
   };
 
+  const shownChoices = draft.kind === "ready" ? filterSpecificationChoices(draft.choices, query) : [];
+
   return (
     <ModalDialog
       title="Visible specifications"
@@ -138,8 +143,11 @@ export function VisibleSpecificationsDialog({
               />
               <span>All specifications</span>
             </label>
+            {draft.choices.length > 0 && (
+              <DialogSearchField label="Find specification" query={query} onQueryChange={setQuery} />
+            )}
             <ul className="visibility-list" aria-label="Specifications">
-              {draft.choices.map((choice) => (
+              {shownChoices.map((choice) => (
                 <li key={choice.path}>
                   <label className="dialog-check">
                     <input
@@ -168,6 +176,9 @@ export function VisibleSpecificationsDialog({
                 </li>
               ))}
               {draft.choices.length === 0 && <li className="location-empty">No specifications found.</li>}
+              {draft.choices.length > 0 && shownChoices.length === 0 && (
+                <li className="location-empty">No matching specifications.</li>
+              )}
             </ul>
           </>
         )}
