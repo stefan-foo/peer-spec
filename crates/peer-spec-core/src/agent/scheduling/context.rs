@@ -70,5 +70,8 @@ pub(crate) fn worker_context(
         )?;
     }
     state.store.connection.execute("UPDATE editing_specs SET worker_provider_thread_id=CASE WHEN worker_context_id=?2 THEN worker_provider_thread_id ELSE NULL END,worker_context_id=?2,worker_configuration=?3 WHERE specification_id=?1",params![id,context,desired])?;
-    Ok(Some(WorkerContext { id: context, notice }))
+    Ok(Some(WorkerContext {
+        id: context,
+        notice,
+    }))
 }
