@@ -178,6 +178,7 @@ fn types() -> Types {
         .register::<ContainmentStatusView>()
         .register::<peer_spec_core::agent::ContextUsage>()
         .register::<peer_spec_core::agent::ProviderLimits>()
+        .register::<peer_spec_core::agent::ProviderCost>()
         .register::<peer_spec_core::agent::LimitsRefresh>()
         .register::<peer_spec_core::agent::ProviderKind>()
         .register::<ProviderProgram>()

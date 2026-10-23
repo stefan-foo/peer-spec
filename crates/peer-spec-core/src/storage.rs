@@ -179,6 +179,14 @@ const UPGRADES: &[Upgrade] = &[
         apply: crate::attachments::upgrade_to_37,
         rebuilds_tables: false,
     },
+    // The reported cost ledger: what each run's provider session reported it cost, kept apart
+    // from runs and discussions so totals survive their deletion; a new table, filled from the
+    // session costs the runs' context observations already hold. A schema 37 build refuses the
+    // upgraded store.
+    Upgrade {
+        apply: crate::agent::cost::upgrade_to_38,
+        rebuilds_tables: false,
+    },
 ];
 /// The schema this build writes. A store above it is refused as newer, unmodified.
 pub(crate) const SCHEMA_VERSION: i64 = BASELINE_VERSION + UPGRADES.len() as i64;

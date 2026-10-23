@@ -111,6 +111,10 @@ pub struct UsageCapabilities {
     pub context_window: UsageSupport,
     /// Account-wide limit buckets and windows.
     pub account_limits: UsageSupport,
+    /// The money a session cost, as the provider reports it (the `cost` ledger). Both reporting
+    /// providers report a cumulative figure per provider session; `NotReported` shows nothing,
+    /// never zero.
+    pub cost: UsageSupport,
     /// Refresh limits: a model-free metadata read that starts the provider program.
     pub refresh_limits: UsageActionSupport,
     /// Compact the context immediately, outside a turn.
@@ -211,7 +215,8 @@ impl ProviderKind {
     /// What the provider reports about usage and which usage actions it allows (SPEC-012 D2).
     /// Codex reports its last request's footprint, sometimes its window, and its account limits
     /// through a metadata read; Claude Code reports an approximate footprint, sometimes its
-    /// window, and limits only in the user's own runs (REQ-068.4). Compact now is not offered by
+    /// window, its session cost, and limits only in the user's own runs (REQ-068.4). OpenCode
+    /// reports its session cost when its model has a price. Compact now is not offered by
     /// any provider before Increment 2 (U7).
     pub fn usage(self) -> UsageCapabilities {
         use UsageActionSupport::Unavailable;
@@ -225,6 +230,7 @@ impl ProviderKind {
                 context_footprint: UsageSupport::Reported,
                 context_window: UsageSupport::Partial,
                 account_limits: UsageSupport::Reported,
+                cost: UsageSupport::NotReported,
                 refresh_limits: UsageActionSupport::Available,
                 compact_now,
             },
@@ -233,6 +239,7 @@ impl ProviderKind {
                 context_footprint: UsageSupport::Partial,
                 context_window: UsageSupport::Partial,
                 account_limits: UsageSupport::Partial,
+                cost: UsageSupport::Reported,
                 refresh_limits: Unavailable {
                     reason: NotOfferedByProvider,
                 },
@@ -243,6 +250,7 @@ impl ProviderKind {
                 context_footprint: UsageSupport::Partial,
                 context_window: UsageSupport::Partial,
                 account_limits: UsageSupport::NotReported,
+                cost: UsageSupport::Partial,
                 refresh_limits: Unavailable {
                     reason: NotOfferedByProvider,
                 },
@@ -256,6 +264,7 @@ impl ProviderKind {
                 context_footprint: UsageSupport::NotReported,
                 context_window: UsageSupport::NotReported,
                 account_limits: UsageSupport::NotReported,
+                cost: UsageSupport::NotReported,
                 refresh_limits: Unavailable {
                     reason: NotOfferedByProvider,
                 },
@@ -456,6 +465,9 @@ mod tests {
         let codex = ProviderKind::Codex.usage();
         assert_eq!(codex.refresh_limits, UsageActionSupport::Available);
         assert_eq!(codex.account_limits, UsageSupport::Reported);
+        assert_eq!(codex.cost, UsageSupport::NotReported);
+        assert_eq!(ProviderKind::ClaudeCode.usage().cost, UsageSupport::Reported);
+        assert_eq!(ProviderKind::OpenCode.usage().cost, UsageSupport::Partial);
         assert_eq!(
             codex.compact_now,
             UsageActionSupport::Unavailable {

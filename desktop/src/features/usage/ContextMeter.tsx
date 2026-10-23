@@ -15,7 +15,13 @@ import { Icon, IconButton, useFocusAfterBusy, useMinuteClock } from "../../compo
 import { useAnchoredOverlay, useDismissOnOutsidePress } from "../../components/anchoredOverlay";
 import type { ProviderKind } from "../../generated/bindings";
 import { LimitsView, UsageBar } from "./LimitsView";
-import { type ContextReading, contextReading, limitsModel } from "./usageModel";
+import {
+  type ContextReading,
+  type CostReading,
+  contextReading,
+  costNotReportedText,
+  limitsModel,
+} from "./usageModel";
 import { useContextUsage } from "./useContextUsage";
 import { useProviderLimits } from "./useProviderLimits";
 
@@ -39,7 +45,32 @@ export function UsagePie({ reading }: { reading: ContextReading }): ReactElement
   );
 }
 
-/** The popover of the context meter: the context reading and the account limits. */
+/** The cost section of the popover: every reported figure in full. */
+function CostSection({ cost, shared }: { cost: CostReading; shared: boolean }): ReactElement {
+  const rows: readonly [string, string][] = [
+    [shared ? "Shared session" : "This session", cost.session],
+    ["This discussion", cost.discussion],
+    [`All ${cost.providerName} sessions`, cost.provider],
+  ];
+  return (
+    <section className="usage-cost" aria-label="Reported cost">
+      <header className="usage-limits-header">
+        <b>Reported cost</b>
+        <span className="usage-muted">{cost.providerName}</span>
+      </header>
+      <dl className="usage-cost-rows">
+        {rows.map(([label, value]) => (
+          <div key={label} className="usage-cost-row">
+            <dt>{label}</dt>
+            <dd data-unavailable={value === costNotReportedText}>{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}
+
+/** The popover of the context meter: the context reading, the reported cost and the account limits. */
 function UsagePopover({
   reading,
   provider,
@@ -93,10 +124,8 @@ function UsagePopover({
             {reading.historical && " · an earlier model than the one selected"}
           </p>
         )}
-        {reading.sessionCostText !== null && (
-          <p className="usage-muted">Session cost reported by OpenCode: {reading.sessionCostText}</p>
-        )}
       </section>
+      {reading.cost !== null && <CostSection cost={reading.cost} shared={reading.heading !== "Context"} />}
       <section className="usage-limits-section" aria-label="Account limits">
         <header className="usage-limits-header">
           <b>Account limits</b>
@@ -201,6 +230,7 @@ export const ContextMeter = memo(
           }}
         >
           <UsagePie reading={reading} />
+          {reading.cost?.badge != null && <span className="usage-meter-cost">{reading.cost.badge}</span>}
         </button>
         {open &&
           // A portal: an ancestor with a transform (the floating comment composer) would otherwise
