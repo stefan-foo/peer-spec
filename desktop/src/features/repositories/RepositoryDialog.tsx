@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import {
   Button,
@@ -26,6 +26,7 @@ import {
   repositoryBranchPreview,
   switchRepositoryBranch,
 } from "../../ipc/repositories";
+import { DialogSearchField } from "./DialogSearchField";
 import { OperationControls } from "./OperationControls";
 import {
   type RepositoryEntry,
@@ -119,6 +120,12 @@ export function RepositoryDialog({
   const operation = useRepositoryOperation();
 
   const readable = snapshot !== undefined && snapshot !== null;
+  // The dialog opens on its search field. This effect runs after the modal dialog's own, which
+  // would otherwise focus the first control when it opens; it runs again when the lists appear.
+  const searchRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    searchRef.current?.focus();
+  }, [readable]);
   const branches = readable ? filterBranches(snapshot.branches, query) : [];
   const worktrees = readable ? filterWorktrees(snapshot.worktrees, query) : [];
   // The current branch and worktree are selected until the user picks another, as in the native sheet.
@@ -298,15 +305,11 @@ export function RepositoryDialog({
                 { value: "worktrees", label: `Worktrees (${String(snapshot.worktrees.length)})` },
               ]}
             />
-            <input
-              type="search"
-              className="repository-search"
-              placeholder={view === "branches" ? "Find branch" : "Find worktree"}
-              aria-label={view === "branches" ? "Find branch" : "Find worktree"}
-              value={query}
-              onChange={(event) => {
-                setQuery(event.target.value);
-              }}
+            <DialogSearchField
+              label={view === "branches" ? "Find branch" : "Find worktree"}
+              query={query}
+              onQueryChange={setQuery}
+              inputRef={searchRef}
             />
             <div className="repository-list">
               {view === "branches" ? (
