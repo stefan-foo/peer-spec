@@ -9,8 +9,9 @@
 //! - A main-conversation `message_delta` stream event that ends the model's turn (`stop_reason`
 //!   `end_turn`) means the final answer is written ([`Line::Answering`]): a plain Markdown answer
 //!   has no earlier sign (SPEC-026 D1).
-//! - Main-conversation `assistant` usage and the `result` line's `modelUsage` are kept for the
-//!   turn's context usage report, before any other handling of the line (SPEC-012 D6);
+//! - Main-conversation `assistant` usage and the `result` line's `modelUsage` and session cost
+//!   (`total_cost_usd`) are kept for the turn's context usage report, before any other handling
+//!   of the line (SPEC-012 D6);
 //!   `rate_limit_event` reports a limit bucket ([`Line::RateLimit`]).
 //! - `command_lifecycle` reports a streamed user message starting or being dropped
 //!   ([`Line::Message`], `msg_lifecycle_v1`; SPEC-016 DD-13a).
@@ -22,7 +23,7 @@ use super::invocation::PermissionMode;
 use super::usage::{self, RequestUsage};
 use crate::WorkbenchError;
 use crate::agent::limits::LimitBucket;
-use crate::agent::usage::UsageReport;
+use crate::agent::usage::{SessionCost, UsageReport};
 use crate::agent::work_steps::{DETAIL_LIMIT, RunWorkStepKind as Kind, StepUpdate, bounded};
 use crate::agent::{output::preview, unavailable};
 use serde_json::Value;
@@ -137,6 +138,8 @@ pub(super) struct Stream {
     request_usage: Option<RequestUsage>,
     /// The `result` line's `modelUsage`, for the context window.
     model_usage: Value,
+    /// The session's cumulative cost the `result` line reported.
+    session_cost: Option<SessionCost>,
 }
 
 /// One main-conversation tool block while its input JSON is arriving, never its output.
@@ -221,10 +224,16 @@ impl Stream {
     }
 
     /// The turn's context usage: the last main-conversation request against the window the
-    /// `result` line reported for `model`; `None` when no request reported readable usage.
+    /// `result` line reported for `model`, with the session cost it reported; `None` when no
+    /// request reported readable usage.
     pub(super) fn usage_report(&self, model: &str) -> Option<UsageReport> {
-        self.request_usage
-            .map(|request| usage::report(request, usage::context_window(&self.model_usage, model)))
+        self.request_usage.map(|request| {
+            usage::report(
+                request,
+                usage::context_window(&self.model_usage, model),
+                self.session_cost.clone(),
+            )
+        })
     }
 
     /// Keeps a main-conversation request's usage (an unreadable one keeps the previous) and the
@@ -238,6 +247,7 @@ impl Stream {
             }
             Some("result") => {
                 self.model_usage = value["modelUsage"].clone();
+                self.session_cost = usage::session_cost(value);
             }
             _ => {}
         }
@@ -976,8 +986,9 @@ mod tests {
             report.window_tokens, None,
             "no result reported a window yet"
         );
+        assert_eq!(report.session_cost, None, "no result reported a cost yet");
         let result = json!({"type":"result","subtype":"success","is_error":false,"session_id":"s1",
-            "result":"done","usage":{"input_tokens":99999999},
+            "result":"done","usage":{"input_tokens":99999999},"total_cost_usd":0.0824451,
             "modelUsage":{"claude-haiku-5-5":{"contextWindow":200000},"claude-opus-5-5":{"contextWindow":1}}});
         assert!(matches!(
             stream.line(&result, &expected()).unwrap(),
@@ -985,6 +996,7 @@ mod tests {
         ));
         let report = stream.usage_report("claude-haiku-5-5").unwrap();
         assert_eq!(report.window_tokens, Some(200_000));
+        assert_eq!(report.session_cost.unwrap().amount, "0.0824451");
         assert!(report.approximate);
         let event = json!({"type":"rate_limit_event","rate_limit_info":{"status":"allowed",
             "resetsAt":1760000000,"rateLimitType":"five_hour"},"session_id":"s1"});

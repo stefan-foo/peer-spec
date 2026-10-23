@@ -103,6 +103,10 @@ export async function run(app) {
     if (!facts.text.includes(expected)) throw new StepFailure(`The popover lacks ${JSON.stringify(expected)}: ${JSON.stringify(facts.text)}.`);
   }
   if (facts.hasCompact) throw new StepFailure(`The popover offers Compact now: ${JSON.stringify(facts)}.`);
+  // Codex reports no cost: nothing about cost shows, never zero.
+  if (facts.text.includes("Reported cost") || (await window.evaluate(`document.querySelector(${JSON.stringify(`${PIE} .usage-meter-cost`)}) !== null`))) {
+    throw new StepFailure(`A Codex context shows a cost: ${JSON.stringify(facts.text)}.`);
+  }
   if (facts.refreshLabel !== "Refresh limits" || facts.refreshDisabled !== false) {
     throw new StepFailure(`Refresh limits is not offered: ${JSON.stringify(facts)}.`);
   }

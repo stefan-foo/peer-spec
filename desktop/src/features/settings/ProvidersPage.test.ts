@@ -47,6 +47,7 @@ vi.mock("./ProviderLimits", () => ({
   limitsSearchTerms: ["Usage limits"],
   ProviderLimits: ({ provider }: { provider: string }) => h("div", { "data-limits": provider }),
 }));
+vi.mock("./ProviderCostRow", () => ({ ProviderCostRow: () => null }));
 vi.mock("./ProviderOptions", () => ({
   providerOptionsSearchTerms: ["MCP servers"],
   optionSearchTerms: () => ["MCP servers"],

@@ -4,6 +4,7 @@ import { InfoButton, InlineNotice } from "../../components";
 import type { ProviderProgram as ProgramSettings, ProviderStatus } from "../../generated/bindings";
 import { DetailRow } from "./DetailRow";
 import { GuardedButton } from "./GuardedButton";
+import { ProviderCostRow } from "./ProviderCostRow";
 import { ProviderLimits } from "./ProviderLimits";
 import { ProviderOptions } from "./ProviderOptions";
 import { ProviderProgram } from "./ProviderProgram";
@@ -115,6 +116,7 @@ export function ProviderDetails({
           }
         />
       )}
+      {enabled && <ProviderCostRow provider={provider} />}
       {enabled && <ProviderLimits provider={provider} />}
       <DetailHeading title="Options" />
       <ProviderOptions provider={provider} />

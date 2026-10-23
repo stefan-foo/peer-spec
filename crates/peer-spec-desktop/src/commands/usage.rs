@@ -1,9 +1,12 @@
-//! Agent usage (SPEC-012): a discussion's context usage and a provider's account limits. The core
-//! reads the context usage from stored run reports, holds the limits in memory, and runs,
+//! Agent usage (SPEC-012): a discussion's context usage, a provider's account limits and the cost
+//! its sessions reported. The core reads the context usage from stored run reports and the cost
+//! from its ledger, holds the limits in memory, and runs,
 //! coalesces and throttles their refresh; these commands only forward its calls. Reading starts
 //! nothing; only `refresh_provider_limits` may start the provider's account read.
 
-use peer_spec_core::agent::{ContextUsage, LimitsRefresh, ProviderKind, ProviderLimits};
+use peer_spec_core::agent::{
+    ContextUsage, LimitsRefresh, ProviderCost, ProviderKind, ProviderLimits,
+};
 use peer_spec_core::{Lane, WorkbenchFailure};
 use tauri::State;
 
@@ -35,6 +38,17 @@ pub async fn provider_limits(
         Ok(workbench.provider_limits(provider))
     })
     .await
+}
+
+/// What the provider's sessions reported they cost, all of them ever, per currency. Reads the
+/// core's cost ledger only; starts nothing.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn provider_cost(
+    launched: State<'_, LaunchedWorkbench>,
+    provider: ProviderKind,
+) -> Result<ProviderCost, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| workbench.provider_cost(provider)).await
 }
 
 /// Refreshes the provider's account limits. `Opened` (a usage view opened) reuses a read within

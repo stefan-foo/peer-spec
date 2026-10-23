@@ -9,7 +9,15 @@ import type {
   ProviderLimits,
   TokenCounts,
 } from "../../generated/bindings";
-import { contextReading, formatTokens, limitsModel, relativeReset, windowLabel } from "./usageModel";
+import {
+  contextReading,
+  formatTokens,
+  fullCostText,
+  limitsModel,
+  relativeReset,
+  roundedCostText,
+  windowLabel,
+} from "./usageModel";
 
 const now = new Date(2026, 9, 12, 10, 50, 0);
 const at = (hours: number, minutes: number): string => new Date(2026, 9, 12, hours, minutes).toISOString();
@@ -49,22 +57,32 @@ function usage(overrides: Partial<ContextUsage> = {}): ContextUsage {
     percent_used: 24,
     gap: null,
     selected_model_differs: false,
+    cost: null,
     ...overrides,
   };
 }
 
 describe("the context reading", () => {
-  it("keeps reported session cost separate from unavailable account credit", () => {
-    const reported = contextReading(
+  it("shows the ledger's cost by the reporting provider, rounded on the meter and in full in the popover", () => {
+    const usd = (amount: string) => [{ currency: "USD", amount }];
+    const reading = contextReading(
       usage({
-        provider: "opencode",
-        state: { Reported: observation({ session_cost: { amount: "0.01234", currency: "USD" } }) },
+        provider: "claude",
+        cost: { session: usd("1.2734"), discussion: usd("3.0824451"), provider: [] },
       }),
       now,
     );
-    expect(reported.sessionCostText).toBe("USD 0.01234");
-    expect(contextReading(usage(), now).sessionCostText).toBeNull();
-    expect(contextReading(usage({ state: "NotReportedYet" }), now).sessionCostText).toBeNull();
+    expect(reading.cost?.providerName).toBe("Claude Code");
+    expect(reading.cost?.badge).toBe("$1.27");
+    expect(reading.cost?.discussion).toBe("$3.0824451");
+    expect(reading.cost?.provider).toBe("Not reported yet");
+    expect(reading.tooltip).toContain("session cost $1.27");
+    // A provider that does not report cost shows nothing, never zero.
+    expect(contextReading(usage(), now).cost).toBeNull();
+    expect(roundedCostText([])).toBeNull();
+    expect(roundedCostText(usd("0.004"))).toBe("<$0.01");
+    expect(roundedCostText([...usd("0"), { currency: "EUR", amount: "2" }])).toBe("$0.00 + €2.00");
+    expect(fullCostText(usd("0.08762579999999999"))).toBe("$0.08762579999999999");
   });
   it("shows tokens of the window and the rounded share the core computed", () => {
     const reading = contextReading(usage(), now);
