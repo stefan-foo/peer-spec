@@ -313,6 +313,8 @@ fn steering_terminal_case(acknowledge: bool, async_terminal: bool) {
     app.agents.active.lock().unwrap().insert(
         run.run_id.clone(),
         ActiveRun {
+            side_ask: false,
+            answer: false,
             editing_worker: false,
             phase: Default::default(),
             conversation_id: run.conversation_id.clone(),

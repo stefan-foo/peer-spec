@@ -140,6 +140,7 @@
     "allow-edit-follow-up",
     "allow-remove-follow-up",
     "allow-send-follow-up-now",
+    "allow-ask-follow-up-now",
     "allow-approve-agent-request",
     "allow-decline-agent-request",
     "allow-steer-agent-with-message",

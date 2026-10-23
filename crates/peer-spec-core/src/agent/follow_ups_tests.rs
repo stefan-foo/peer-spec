@@ -70,7 +70,7 @@ fn text_with_the_same_choices_is_appended_retries_replay_and_the_draft_is_cleare
     let first = reply_draft(&app, &fixture.conversation_id, "Check the README");
     let id = uuid::Uuid::new_v4().to_string();
     let receipt = app
-        .queue_follow_up(request(&first, &id, FollowUpMode::Ask))
+        .queue_follow_up(request(&first, &id, FollowUpMode::Agent))
         .unwrap();
     assert!(matches!(
         receipt,
@@ -80,7 +80,7 @@ fn text_with_the_same_choices_is_appended_retries_replay_and_the_draft_is_cleare
         }
     ));
     assert_eq!(
-        app.queue_follow_up(request(&first, &id, FollowUpMode::Ask))
+        app.queue_follow_up(request(&first, &id, FollowUpMode::Agent))
             .unwrap(),
         receipt,
         "an identical retry replays its receipt"
@@ -103,7 +103,7 @@ fn text_with_the_same_choices_is_appended_retries_replay_and_the_draft_is_cleare
         .queue_follow_up(request(
             &second,
             &uuid::Uuid::new_v4().to_string(),
-            FollowUpMode::Ask,
+            FollowUpMode::Agent,
         ))
         .unwrap();
     assert!(matches!(
@@ -116,28 +116,13 @@ fn text_with_the_same_choices_is_appended_retries_replay_and_the_draft_is_cleare
     assert_eq!(listed[0].body, "Check the README\n\nand the rules");
     assert_eq!(listed[0].state, FollowUpState::Waiting);
 
-    // Another mode is a follow-up of its own.
+    // A reused identity with other text is refused.
     let draft = app.read_draft(&first.id).unwrap();
     let third = app
         .save_draft(&draft.id, draft.revision, &draft.title, "Then edit it")
         .unwrap();
-    app.queue_follow_up(request(
-        &third,
-        &uuid::Uuid::new_v4().to_string(),
-        FollowUpMode::Agent,
-    ))
-    .unwrap();
-    let listed = follow_ups(&app, &fixture);
-    assert_eq!(
-        listed
-            .iter()
-            .map(|f| (f.position, f.mode))
-            .collect::<Vec<_>>(),
-        [(1, FollowUpMode::Ask), (2, FollowUpMode::Agent)]
-    );
-    // A reused identity with other text is refused.
     let error = app
-        .queue_follow_up(request(&third, &id, FollowUpMode::Ask))
+        .queue_follow_up(request(&third, &id, FollowUpMode::Agent))
         .unwrap_err();
     assert!(matches!(error, WorkbenchError::InvalidInput(_)), "{error}");
 }
@@ -152,7 +137,7 @@ fn a_completed_turn_delivers_the_first_follow_up_through_a_new_turn() {
     app.queue_follow_up(request(
         &draft,
         &uuid::Uuid::new_v4().to_string(),
-        FollowUpMode::Ask,
+        FollowUpMode::Agent,
     ))
     .unwrap();
     record(&app, &fixture, AgentRunStatus::Completed);
@@ -192,7 +177,7 @@ fn a_stopped_or_failed_turn_and_a_restart_hold_waiting_follow_ups() {
             &app.queue_follow_up(request(
                 &draft,
                 &uuid::Uuid::new_v4().to_string(),
-                FollowUpMode::Ask,
+                FollowUpMode::Agent,
             ))
             .unwrap(),
         )
@@ -259,7 +244,7 @@ fn edit_takes_a_follow_up_back_after_the_drafts_text_and_refuses_a_stale_version
         &app.queue_follow_up(request(
             &draft,
             &uuid::Uuid::new_v4().to_string(),
-            FollowUpMode::Ask,
+            FollowUpMode::Agent,
         ))
         .unwrap(),
     );
@@ -303,7 +288,7 @@ fn without_a_turn_the_text_is_submitted_now_and_deleting_the_discussion_removes_
         .queue_follow_up(request(
             &draft,
             &uuid::Uuid::new_v4().to_string(),
-            FollowUpMode::Ask,
+            FollowUpMode::Agent,
         ))
         .unwrap();
     let FollowUpReceipt::Submitted { receipt } = receipt else {
@@ -323,7 +308,7 @@ fn without_a_turn_the_text_is_submitted_now_and_deleting_the_discussion_removes_
     app.queue_follow_up(request(
         &draft,
         &uuid::Uuid::new_v4().to_string(),
-        FollowUpMode::Ask,
+        FollowUpMode::Agent,
     ))
     .unwrap();
     record(&app, &fixture, AgentRunStatus::Completed);
@@ -352,7 +337,7 @@ fn a_closing_workbench_delivers_nothing_and_leaves_follow_ups_for_the_next_open(
     app.queue_follow_up(request(
         &draft,
         &uuid::Uuid::new_v4().to_string(),
-        FollowUpMode::Ask,
+        FollowUpMode::Agent,
     ))
     .unwrap();
     record(&app, &fixture, AgentRunStatus::Completed);
@@ -388,7 +373,7 @@ fn dropping_the_workbench_joins_a_worker_that_is_settling_follow_ups() {
             .queue_follow_up(request(
                 &draft,
                 &uuid::Uuid::new_v4().to_string(),
-                FollowUpMode::Ask,
+                FollowUpMode::Agent,
             ))
             .unwrap();
         let FollowUpReceipt::Submitted { receipt } = receipt else {
@@ -486,13 +471,14 @@ fn scn_327_steer_now_sends_only_that_row_and_posts_it_on_evidence() {
     let fixture = ProposalFixture::new();
     let app = fixture.app();
     let _turn = steerable(&app, &fixture);
-    let first = queue(&app, &fixture, "Look at the tests too", FollowUpMode::Ask);
-    let second = queue(&app, &fixture, "Then edit it", FollowUpMode::Agent);
+    let first = queue(&app, &fixture, "Look at the tests too", FollowUpMode::Agent);
     let before = app
         .latest_human_message(&fixture.conversation_id)
         .unwrap()
         .unwrap();
     steer(&app, &fixture, &first);
+    // A row being sent takes no more text: the next message is a row of its own.
+    let second = queue(&app, &fixture, "Then edit it", FollowUpMode::Agent);
 
     let sending = listed(&app, &fixture, &first).unwrap();
     assert_eq!(sending.state, FollowUpState::Sending);
@@ -550,7 +536,7 @@ fn a_rejected_steering_request_returns_its_row_to_the_list() {
     let fixture = ProposalFixture::new();
     let app = fixture.app();
     let _turn = steerable(&app, &fixture);
-    let id = queue(&app, &fixture, "Also check the rules", FollowUpMode::Ask);
+    let id = queue(&app, &fixture, "Also check the rules", FollowUpMode::Agent);
     let queued_version = listed(&app, &fixture, &id).unwrap().version;
     steer(&app, &fixture, &id);
     deliver(
@@ -574,14 +560,14 @@ fn a_composer_steer_is_a_row_that_waits_again_when_the_turn_does_not_take_it() {
     let fixture = ProposalFixture::new();
     let app = fixture.app();
     let _turn = steerable(&app, &fixture);
-    let waiting = queue(&app, &fixture, "Waits for the turn", FollowUpMode::Ask);
+    let waiting = queue(&app, &fixture, "Waits for the turn", FollowUpMode::Agent);
     let before = app
         .latest_human_message(&fixture.conversation_id)
         .unwrap()
         .unwrap();
     let draft = reply_draft(&app, &fixture.conversation_id, "Steer this in");
     let submission_id = uuid::Uuid::new_v4().to_string();
-    let mut steer = request(&draft, &submission_id, FollowUpMode::Ask);
+    let mut steer = request(&draft, &submission_id, FollowUpMode::Agent);
     steer.steer = true;
     let id = queued_id(&app.queue_follow_up(steer.clone()).unwrap());
     assert_ne!(id, waiting, "a steer is never appended");
@@ -589,7 +575,7 @@ fn a_composer_steer_is_a_row_that_waits_again_when_the_turn_does_not_take_it() {
         app.queue_follow_up(steer).unwrap(),
         app.queue_follow_up(FollowUpRequest {
             steer: true,
-            ..request(&draft, &submission_id, FollowUpMode::Ask)
+            ..request(&draft, &submission_id, FollowUpMode::Agent)
         })
         .unwrap(),
         "a retry replays the receipt"
@@ -633,7 +619,7 @@ fn scn_329_a_row_not_sent_before_the_turn_ended_starts_the_next_turn() {
     configure(&fixture);
     let app = fixture.app();
     let turn = steerable(&app, &fixture);
-    let id = queue(&app, &fixture, "Now summarize it", FollowUpMode::Ask);
+    let id = queue(&app, &fixture, "Now summarize it", FollowUpMode::Agent);
     let request = steer(&app, &fixture, &id);
     record(&app, &fixture, AgentRunStatus::Completed);
     assert_eq!(
@@ -665,9 +651,9 @@ fn a_stopped_turn_holds_the_row_it_was_sending_without_resending_it() {
     let fixture = ProposalFixture::new();
     let app = fixture.app();
     let _turn = steerable(&app, &fixture);
-    let sending = queue(&app, &fixture, "Sent while stopping", FollowUpMode::Ask);
-    let waiting = queue(&app, &fixture, "Waits", FollowUpMode::Agent);
+    let sending = queue(&app, &fixture, "Sent while stopping", FollowUpMode::Agent);
     let request = steer(&app, &fixture, &sending);
+    let waiting = queue(&app, &fixture, "Waits", FollowUpMode::Agent);
     let state = app.writer().unwrap();
     steering::claim(&state.store.connection, &fixture.run_id)
         .unwrap()
@@ -702,7 +688,7 @@ fn scn_328_a_session_without_message_delivery_lists_why_steer_now_is_disabled() 
     let fixture = ProposalFixture::new();
     let app = fixture.app();
     let _turn = running(&app, &fixture);
-    let id = queue(&app, &fixture, "After this turn", FollowUpMode::Ask);
+    let id = queue(&app, &fixture, "After this turn", FollowUpMode::Agent);
     let mut run = app.agent_run(&fixture.run_id).unwrap();
     run.requested_model.provider = crate::agent::ProviderKind::ClaudeCode;
     {
@@ -762,7 +748,12 @@ fn scn_333_the_workers_run_of_the_discussions_job_is_its_turn() {
             .as_deref(),
         Some(fixture.run_id.as_str())
     );
-    let id = queue(&app, &fixture, "While the worker edits", FollowUpMode::Ask);
+    let id = queue(
+        &app,
+        &fixture,
+        "While the worker edits",
+        FollowUpMode::Agent,
+    );
     assert_eq!(
         listed(&app, &fixture, &id).unwrap().state,
         FollowUpState::Waiting
@@ -793,7 +784,7 @@ fn follow_ups_carry_attachments_to_the_message_they_post() {
         &app.queue_follow_up(request(
             &draft,
             &uuid::Uuid::new_v4().to_string(),
-            FollowUpMode::Ask,
+            FollowUpMode::Agent,
         ))
         .unwrap(),
     );
@@ -807,7 +798,7 @@ fn follow_ups_carry_attachments_to_the_message_they_post() {
         .queue_follow_up(request(
             &second,
             &uuid::Uuid::new_v4().to_string(),
-            FollowUpMode::Ask,
+            FollowUpMode::Agent,
         ))
         .unwrap();
     assert_eq!(queued_id(&appended), first);
@@ -832,7 +823,7 @@ fn follow_ups_carry_attachments_to_the_message_they_post() {
         &app.queue_follow_up(request(
             &third,
             &uuid::Uuid::new_v4().to_string(),
-            FollowUpMode::Ask,
+            FollowUpMode::Agent,
         ))
         .unwrap(),
     );
@@ -877,7 +868,7 @@ fn steer_now_refuses_a_message_with_attachments() {
         &app.queue_follow_up(request(
             &draft,
             &uuid::Uuid::new_v4().to_string(),
-            FollowUpMode::Ask,
+            FollowUpMode::Agent,
         ))
         .unwrap(),
     );
@@ -895,7 +886,11 @@ fn steer_now_refuses_a_message_with_attachments() {
         .save_draft(&cleared.id, cleared.revision, &cleared.title, "Steer this")
         .unwrap();
     let typed = attach(&app, typed, "more.txt", b"more");
-    let mut steer = request(&typed, &uuid::Uuid::new_v4().to_string(), FollowUpMode::Ask);
+    let mut steer = request(
+        &typed,
+        &uuid::Uuid::new_v4().to_string(),
+        FollowUpMode::Agent,
+    );
     steer.steer = true;
     let error = app.queue_follow_up(steer).unwrap_err();
     assert!(matches!(error, WorkbenchError::Unavailable(_)), "{error}");

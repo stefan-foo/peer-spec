@@ -382,6 +382,7 @@ impl Workbench {
             refinement,
             (intent, trigger_id),
             admission,
+            true,
         )?;
         frozen.prepare_queued(mode, selected_options.clone())?;
         frozen.queue_dependency(requires);

@@ -7,9 +7,9 @@
 
 use peer_spec_core::agent::skills::{AgentSkill, SkillCatalog};
 use peer_spec_core::agent::{
-    AgentConfiguration, AgentRequestReceipt, AgentSetup, ComposerState, FollowUpDelivery,
-    FollowUpList, FollowUpReceipt, FollowUpRequest, SteerWithMessage, SubmitReceipt, SubmitRequest,
-    SuggestedReplyReceipt,
+    AgentConfiguration, AgentRequestReceipt, AgentSetup, ComposerState, FollowUpAsked,
+    FollowUpDelivery, FollowUpList, FollowUpReceipt, FollowUpRequest, SteerWithMessage,
+    SubmitReceipt, SubmitRequest, SuggestedReplyReceipt,
 };
 use peer_spec_core::anchors::{AnchorKind, Utf16Range};
 use peer_spec_core::conversations::{
@@ -293,6 +293,21 @@ pub async fn send_follow_up_now(
     let workbench = workbench(&launched)?;
     submit(Lane::Mutation, move |_| {
         workbench.send_follow_up_now(&follow_up_id, expected_version)
+    })
+    .await
+}
+
+/// Asks the agent with a follow-up now: it leaves the queue and runs as an ask, beside the turn
+/// in progress, or waits as an ask while another ask of the discussion is in progress.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn ask_follow_up_now(
+    launched: State<'_, LaunchedWorkbench>,
+    follow_up_id: String,
+    expected_version: i64,
+) -> Result<FollowUpAsked, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.ask_follow_up_now(&follow_up_id, expected_version)
     })
     .await
 }
