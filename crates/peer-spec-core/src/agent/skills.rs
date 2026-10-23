@@ -1,7 +1,17 @@
-//! Codex owns discovery (`providers::codex::skills`); this module binds explicit Markdown
-//! selections to verified package bytes.
+//! Skills per provider: each provider's catalog, and binding explicit Markdown selections to
+//! verified package bytes.
+//!
+//! Codex lists its own skills (`providers::codex::skills`); Claude Code's and OpenCode's are the
+//! packages in the folders those programs read natively (`folders`). Every selection pins the
+//! package digest, and a turn captures the package as immutable evidence: Codex receives the
+//! original path as structured input, and the others the captured instructions in the prompt
+//! ([`selected_skills_prompt`]), so their own skill loading stays off.
+mod folders;
+
 use super::{
-    AgentConfiguration, SessionSwitches, persistence,
+    AgentConfiguration, ProviderKind, SessionSwitches,
+    capture::Capture,
+    persistence,
     providers::codex::{
         policy,
         skills::{ProviderSkill, SkillEntry, discover_at},
@@ -64,10 +74,126 @@ struct Package {
     instructions: String,
 }
 
+/// Where one provider's skills are listed.
+enum SkillSource {
+    /// Codex lists them (`skills/list`) with this executable and these switches.
+    Codex {
+        executable: PathBuf,
+        switches: SessionSwitches,
+    },
+    /// Peer Spec scans the skill folders this provider reads natively (Claude Code, OpenCode).
+    Folders(ProviderKind),
+}
+
+/// Which live package locations a provider may use.
+enum PackageReads {
+    /// Codex reads the original package folder, so it must lie inside these sandbox read roots.
+    Roots(Vec<PathBuf>),
+    /// The provider receives only the captured copy, so any location of the original will do.
+    CapturedCopy,
+}
+
+/// One provider's skills for a working directory, with the locations its packages may have.
+struct Listing {
+    entry: SkillEntry,
+    reads: PackageReads,
+}
+
+/// Why the selected provider has no skills to list; shown as the catalog's diagnostic.
+enum SourceAvailability {
+    Available(SkillSource),
+    Unavailable(String),
+}
+
+impl SkillSource {
+    /// The source of the provider that runs `configuration`'s turn.
+    fn for_turn(configuration: &AgentConfiguration) -> Self {
+        match configuration.model.provider {
+            ProviderKind::Codex => Self::Codex {
+                executable: PathBuf::from(&configuration.executable_path),
+                switches: configuration.switches(),
+            },
+            provider => Self::Folders(provider),
+        }
+    }
+
+    /// The source of `provider` under the saved settings, or of the Settings default model's
+    /// provider when `provider` is `None` (what a send without a model choice uses). Codex turned
+    /// off, or its skills switch off, lists nothing.
+    fn for_settings(
+        settings: &persistence::ProviderSettings,
+        provider: Option<ProviderKind>,
+    ) -> Result<SourceAvailability, WorkbenchError> {
+        let provider = match provider.or_else(|| {
+            settings
+                .default_model
+                .as_ref()
+                .map(|defaults| defaults.model.provider)
+        }) {
+            Some(provider) => provider,
+            None => {
+                return Ok(SourceAvailability::Unavailable(
+                    "Choose a model to list its skills.".into(),
+                ));
+            }
+        };
+        if provider != ProviderKind::Codex {
+            return Ok(SourceAvailability::Available(Self::Folders(provider)));
+        }
+        if !settings.codex.enabled {
+            return Ok(SourceAvailability::Unavailable(
+                "Skills come from Codex, which is turned off in Settings.".into(),
+            ));
+        }
+        if !settings.codex.skills_enabled {
+            return Ok(SourceAvailability::Unavailable(
+                "Skills are disabled in Provider Settings.".into(),
+            ));
+        }
+        Ok(SourceAvailability::Available(Self::Codex {
+            executable: persistence::codex_executable(&settings.codex)?,
+            switches: settings.session_switches(),
+        }))
+    }
+
+    /// Lists the skills for `repository`'s working directory. Codex starts its metadata child in
+    /// `scratch`; the folders are read directly. Cancellation ends either.
+    fn list(
+        &self,
+        repository: &RepositoryContext,
+        scratch: &Path,
+        cancellation: &Cancellation,
+    ) -> Result<Listing, WorkbenchError> {
+        repository.verify()?;
+        let listing = match self {
+            Self::Codex {
+                executable,
+                switches,
+            } => Listing {
+                entry: discover_at(
+                    Some(executable),
+                    switches,
+                    &repository.working_directory,
+                    scratch,
+                    cancellation,
+                )?,
+                reads: PackageReads::Roots(policy::skill_read_roots(switches, &repository.root)?),
+            },
+            Self::Folders(provider) => Listing {
+                entry: folders::scan(*provider, repository, cancellation)?,
+                reads: PackageReads::CapturedCopy,
+            },
+        };
+        repository.verify()?;
+        Ok(listing)
+    }
+}
+
 impl Workbench {
     /// Global refinement settings can select personal skills without an open specification.
     /// A selected discussion owner (a specification, or a project) also supplies its project
-    /// catalog; neither path starts a model turn.
+    /// catalog; neither path starts a model turn. Refinement runs on Codex, so these are Codex's
+    /// skills.
     pub fn discover_refinement_skills(
         &self,
         owner: Option<&DiscussionOwner>,
@@ -75,7 +201,7 @@ impl Workbench {
     ) -> Result<SkillCatalog, WorkbenchError> {
         let _temporary_files = self.temporary_files_lease()?;
         if let Some(owner) = owner {
-            return self.discover_skills(owner, cancellation);
+            return self.discover_skills(owner, Some(ProviderKind::Codex), cancellation);
         }
         cancellation.check()?;
         let (settings, scratch) = {
@@ -86,7 +212,9 @@ impl Workbench {
             )
         };
         if !settings.codex.enabled {
-            return Ok(codex_off_catalog());
+            return Ok(unavailable_catalog(
+                "Skills come from Codex, which is turned off in Settings.",
+            ));
         }
         fs::create_dir_all(&scratch)?;
         let (cwd, identity) = files::canonical_directory(&scratch)?;
@@ -105,79 +233,94 @@ impl Workbench {
             .into_iter()
             .filter(|root| root != &cwd)
             .collect::<Vec<_>>();
-        catalog(response, "", &roots, cancellation)
+        catalog(response, "", &PackageReads::Roots(roots), cancellation)
     }
 
-    /// Starts only Codex metadata discovery for this discussion owner, then verifies selectable
-    /// packages. A specification discovers from its folder; a project discussion from the
-    /// project's repository root (SPEC-014 §4.4), so Codex reports that repository's skills and
-    /// the personal ones. Cancellation terminates the metadata child and stops bounded filesystem
-    /// reads. An untrusted project (or a specification of one) is refused with
-    /// `ProjectNotTrusted` before Codex starts (D39), as is [`Self::validate_skill_mentions`].
+    /// The skills of `provider` (`None`: the Settings default model's provider) selectable in the
+    /// discussions of `owner`, verified package by package, without a model turn. A specification
+    /// lists from its folder, a project discussion from the project's repository root (SPEC-014
+    /// §4.4), so the catalog holds that repository's skills and the personal ones. Codex starts
+    /// only its metadata discovery; Claude Code and OpenCode need no program, since their skill
+    /// folders are read directly. Cancellation terminates the metadata child and stops bounded
+    /// filesystem reads. An untrusted project (or a specification of one) is refused with
+    /// `ProjectNotTrusted` before anything starts (D39), as is [`Self::prepare_skill_mentions`].
     pub fn discover_skills(
         &self,
         owner: &DiscussionOwner,
+        provider: Option<ProviderKind>,
         cancellation: &Cancellation,
     ) -> Result<SkillCatalog, WorkbenchError> {
         let _temporary_files = self.temporary_files_lease()?;
         cancellation.check()?;
         let (settings, repository, scratch, project_name) = self.skill_context(owner)?;
-        if !settings.codex.enabled {
-            return Ok(codex_off_catalog());
-        }
-        if !settings.codex.skills_enabled {
-            return Ok(SkillCatalog {
-                skills: Vec::new(),
-                diagnostics: vec!["Skills are disabled in Provider Settings.".into()],
-            });
-        }
-        let executable = persistence::codex_executable(&settings.codex)?;
-        let response = discover(
-            Some(&executable),
-            &settings.session_switches(),
-            &repository,
-            &scratch,
-            cancellation,
-        )?;
-        catalog(
-            response,
-            &project_name,
-            &policy::skill_read_roots(&settings.session_switches(), &repository.root)?,
-            cancellation,
-        )
+        let source = match SkillSource::for_settings(&settings, provider)? {
+            SourceAvailability::Available(source) => source,
+            SourceAvailability::Unavailable(reason) => return Ok(unavailable_catalog(&reason)),
+        };
+        let listing = source.list(&repository, &scratch, cancellation)?;
+        catalog(listing.entry, &project_name, &listing.reads, cancellation)
     }
 
-    /// Rechecks selected paths against current provider discovery and refuses changed package bytes.
-    /// Plain text and quoted/code examples do not start a provider or read skill files.
-    pub fn validate_skill_mentions(
+    /// The message `body` as it is sent to `provider` (`None`: the Settings default model's
+    /// provider): each typed `$name` that names one of the provider's skills becomes its pinned
+    /// selection (the first in catalog order: project skills first), and every selection is
+    /// checked against the provider's current catalog, refusing changed package bytes. A typed
+    /// `$name` the catalog does not hold stays text. A body with neither lists nothing, reads no
+    /// skill file and starts no provider.
+    pub fn prepare_skill_mentions(
         &self,
         owner: &DiscussionOwner,
+        provider: Option<ProviderKind>,
         body: &str,
         cancellation: &Cancellation,
-    ) -> Result<(), WorkbenchError> {
+    ) -> Result<String, WorkbenchError> {
         let _temporary_files = self.temporary_files_lease()?;
         cancellation.check()?;
         let selections = skill_mentions::decode(body)?;
-        if selections.is_empty() {
-            return Ok(());
+        let typed = skill_mentions::typed_names(body);
+        if selections.is_empty() && typed.is_empty() {
+            return Ok(body.to_owned());
         }
-        let (settings, repository, scratch, _) = self.skill_context(owner)?;
-        super::providers::codex::executable::require_enabled(&settings.codex)?;
-        let executable = persistence::codex_executable(&settings.codex)?;
-        let response = discover(
-            Some(&executable),
-            &settings.session_switches(),
-            &repository,
-            &scratch,
-            cancellation,
-        )?;
+        let (settings, repository, scratch, project_name) = self.skill_context(owner)?;
+        let source = match SkillSource::for_settings(&settings, provider)? {
+            SourceAvailability::Available(source) => source,
+            // Without a catalog no typed name is a skill; a selection cannot be checked.
+            SourceAvailability::Unavailable(_) if selections.is_empty() => {
+                return Ok(body.to_owned());
+            }
+            SourceAvailability::Unavailable(reason) => {
+                return Err(WorkbenchError::Unavailable(reason));
+            }
+        };
+        let listing = source.list(&repository, &scratch, cancellation)?;
+        let body = if typed.is_empty() {
+            body.to_owned()
+        } else {
+            let available = catalog(
+                SkillEntry {
+                    cwd: listing.entry.cwd.clone(),
+                    skills: listing
+                        .entry
+                        .skills
+                        .iter()
+                        .filter(|skill| typed.iter().any(|typed| typed.name == skill.name))
+                        .map(ProviderSkill::clone)
+                        .collect(),
+                    errors: Vec::new(),
+                },
+                &project_name,
+                &listing.reads,
+                cancellation,
+            )?;
+            pin_typed(body, &typed, &available.skills)
+        };
         resolve(
-            &selections,
-            &response.skills,
-            &policy::skill_read_roots(&settings.session_switches(), &repository.root)?,
+            &skill_mentions::decode(&body)?,
+            &listing.entry.skills,
+            &listing.reads,
             cancellation,
         )?;
-        Ok(())
+        Ok(body)
     }
 
     fn skill_context(
@@ -197,7 +340,8 @@ impl Workbench {
         let catalog = self.core.catalog();
         let project_id = {
             let reads = self.core.reads()?;
-            // Discovery starts Codex in the project, so an untrusted one refuses it first (D39).
+            // Discovery reads the project's skills (Codex starts in it), so an untrusted one
+            // refuses it first (D39).
             match owner {
                 DiscussionOwner::Specification { specification_id } => {
                     crate::projects::require_trusted_specification(&reads, specification_id)?;
@@ -231,37 +375,30 @@ impl Workbench {
     }
 }
 
-/// The skill catalog of a turned-off Codex: empty, with the reason, and nothing started.
-fn codex_off_catalog() -> SkillCatalog {
+/// An empty catalog that says why nothing is listed; nothing was started.
+fn unavailable_catalog(reason: &str) -> SkillCatalog {
     SkillCatalog {
         skills: Vec::new(),
-        diagnostics: vec!["Skills come from Codex, which is turned off in Settings.".into()],
+        diagnostics: vec![reason.to_owned()],
     }
 }
 
-fn discover(
-    executable: Option<&Path>,
-    switches: &SessionSwitches,
-    repository: &RepositoryContext,
-    scratch: &Path,
-    cancellation: &Cancellation,
-) -> Result<SkillEntry, WorkbenchError> {
-    repository.verify()?;
-    let result = discover_at(
-        executable,
-        switches,
-        &repository.working_directory,
-        scratch,
-        cancellation,
-    )?;
-    repository.verify()?;
-    Ok(result)
+/// `body` with each `typed` name replaced by the mention of the first skill of `skills` (the
+/// catalog's order) with that name; names no skill has stay as typed.
+fn pin_typed(body: &str, typed: &[skill_mentions::TypedName], skills: &[AgentSkill]) -> String {
+    let mut result = body.to_owned();
+    for name in typed.iter().rev() {
+        if let Some(skill) = skills.iter().find(|skill| skill.name == name.name) {
+            result.replace_range(name.range.clone(), &skill.mention);
+        }
+    }
+    result
 }
 
 fn catalog(
     response: SkillEntry,
     project: &str,
-    read_roots: &[PathBuf],
+    reads: &PackageReads,
     cancellation: &Cancellation,
 ) -> Result<SkillCatalog, WorkbenchError> {
     let mut result = SkillCatalog {
@@ -285,7 +422,7 @@ fn catalog(
             continue;
         }
         let package = match validate_metadata(&skill)
-            .and_then(|_| readable_package(&skill.path, read_roots))
+            .and_then(|_| readable_package(&skill.path, reads))
             .and_then(|directory| read_package(&directory.join("SKILL.md"), cancellation))
         {
             Ok(package) => package,
@@ -365,12 +502,15 @@ pub(super) fn rewrite_mentions(
     Ok(rendered)
 }
 
-/// Canonical package resources must fit the same roots granted to provider commands.
-fn readable_package(path: &str, roots: &[PathBuf]) -> Result<PathBuf, WorkbenchError> {
+/// The canonical package directory of the `SKILL.md` at `path`. For Codex, which reads the
+/// original, its resources must fit the same roots granted to provider commands.
+fn readable_package(path: &str, reads: &PackageReads) -> Result<PathBuf, WorkbenchError> {
     let directory = platform::canonicalize(Path::new(path).parent().ok_or_else(|| {
         WorkbenchError::InvalidInput("The skill has no package directory.".into())
     })?)?;
-    if !roots.iter().any(|root| directory.starts_with(root)) {
+    if let PackageReads::Roots(roots) = reads
+        && !roots.iter().any(|root| directory.starts_with(root))
+    {
         return Err(WorkbenchError::Unavailable(
             "This skill's resources are outside the permitted filesystem read roots.".into(),
         ));
@@ -399,7 +539,8 @@ pub(super) fn validate_refined_mentions(
     Ok(())
 }
 
-/// Revalidates original provider package authority immediately before dispatch without copying evidence.
+/// Revalidates original provider package authority immediately before dispatch without copying
+/// evidence, against the catalog of the provider that runs `configuration`.
 pub(super) fn validate_mentions(
     body: &str,
     configuration: &AgentConfiguration,
@@ -412,24 +553,20 @@ pub(super) fn validate_mentions(
     if selections.is_empty() {
         return Ok(());
     }
-    let response = discover(
-        Some(Path::new(&configuration.executable_path)),
-        &configuration.switches(),
-        repository,
-        scratch,
-        cancellation,
-    )?;
+    let listing = SkillSource::for_turn(configuration).list(repository, scratch, cancellation)?;
     resolve(
         &selections,
-        &response.skills,
-        &policy::skill_read_roots(&configuration.switches(), &repository.root)?,
+        &listing.entry.skills,
+        &listing.reads,
         cancellation,
     )?;
     Ok(())
 }
 
-/// Capture validates fresh provider membership and the UI-pinned digest before creating evidence.
-/// Provider input uses the original catalog path because arbitrary copied paths are not a verified API.
+/// Capture validates fresh membership in the catalog of the provider that runs `configuration`
+/// and the UI-pinned digest before creating evidence. The `inputs` name the original catalog
+/// path (Codex's structured input; arbitrary copied paths are not a verified API); the other
+/// providers read the captured copy ([`selected_skills_prompt`]).
 pub(super) fn capture_mentions(
     body: &str,
     configuration: &AgentConfiguration,
@@ -445,17 +582,15 @@ pub(super) fn capture_mentions(
             inputs: Vec::new(),
         });
     }
-    let response = discover(
-        Some(Path::new(&configuration.executable_path)),
-        &configuration.switches(),
+    let listing = SkillSource::for_turn(configuration).list(
         repository,
         &destination.join("skill-discovery"),
         cancellation,
     )?;
     let packages = resolve(
         &selections,
-        &response.skills,
-        &policy::skill_read_roots(&configuration.switches(), &repository.root)?,
+        &listing.entry.skills,
+        &listing.reads,
         cancellation,
     )?;
     let mut text = body.to_owned();
@@ -501,7 +636,7 @@ pub(super) fn capture_mentions(
 /// Supplies explicitly selected, digest-verified capture packages to a text-only provider.
 /// It reads immutable capture evidence, never the live catalog path. Supporting files remain
 /// inside the same package directory, where the provider's ordinary file policy still applies.
-pub(super) fn captured_instructions(
+fn captured_instructions(
     body: &str,
     capture: &Path,
     cancellation: &Cancellation,
@@ -538,10 +673,37 @@ pub(super) fn captured_instructions(
     Ok(result)
 }
 
+/// The prompt section that hands a provider without structured skill input (OpenCode over ACP,
+/// Claude Code) the skills the triggering message selected: each captured package's name,
+/// directory and `SKILL.md` text, read from the turn's capture evidence. `None` when the message
+/// selected none. A capture whose recorded selection is missing refuses the turn.
+pub(in crate::agent) fn selected_skills_prompt(
+    capture: &Capture,
+    cancellation: &Cancellation,
+) -> Result<Option<String>, WorkbenchError> {
+    if capture.skill_inputs.is_empty() {
+        return Ok(None);
+    }
+    let skills = captured_instructions(
+        &capture.skill_selection_source,
+        &capture.directory,
+        cancellation,
+    )?;
+    if skills.is_empty() {
+        return Err(WorkbenchError::Unavailable(
+            "The captured skill selection is missing. No agent prompt was sent.".into(),
+        ));
+    }
+    Ok(Some(format!(
+        "\n\nThe user explicitly selected the following skills. Follow their instructions for this request within Peer Spec's file and command permissions. Resolve supporting files relative to each captured package_directory; use these captured packages rather than the original skill locations. Commands follow Peer Spec's approval settings.\n{}",
+        serde_json::to_string(&skills)?
+    )))
+}
+
 fn resolve<'a>(
     selections: &'a [SkillMention],
     skills: &[ProviderSkill],
-    read_roots: &[PathBuf],
+    reads: &PackageReads,
     cancellation: &Cancellation,
 ) -> Result<Vec<(&'a SkillMention, Package)>, WorkbenchError> {
     let mut result = Vec::new();
@@ -574,7 +736,7 @@ fn resolve<'a>(
         if !seen.insert((&selection.path, &selection.digest)) {
             continue;
         }
-        let directory = readable_package(&skill.path, read_roots)?;
+        let directory = readable_package(&skill.path, reads)?;
         let package = read_package(&directory.join("SKILL.md"), cancellation)?;
         if package.digest != selection.digest {
             return Err(WorkbenchError::Conflict(format!(
@@ -703,6 +865,11 @@ mod tests {
     use super::*;
     use crate::skill_mentions::{MARKER, decode as selections, encode_path};
 
+    /// Codex's package reads limited to `root`.
+    fn roots(root: &Path) -> PackageReads {
+        PackageReads::Roots(vec![root.to_path_buf()])
+    }
+
     /// Disposable package fixtures contain real files and are always removed after a test.
     struct Fixture {
         root: PathBuf,
@@ -756,7 +923,7 @@ mod tests {
                 errors: vec![],
             },
             "example-storefront",
-            std::slice::from_ref(&fixture.root),
+            &roots(&fixture.root),
             &Cancellation::new(),
         )
         .unwrap();
@@ -796,7 +963,7 @@ mod tests {
             resolve(
                 &selected,
                 std::slice::from_ref(&skill),
-                std::slice::from_ref(&fixture.root),
+                &roots(&fixture.root),
                 &Cancellation::new()
             )
             .is_ok()
@@ -810,7 +977,7 @@ mod tests {
             resolve(
                 &selected,
                 std::slice::from_ref(&skill),
-                std::slice::from_ref(&fixture.root),
+                &roots(&fixture.root),
                 &Cancellation::new()
             ),
             Err(WorkbenchError::Conflict(_))
@@ -820,20 +987,12 @@ mod tests {
             resolve(
                 &selected,
                 &[skill],
-                std::slice::from_ref(&fixture.root),
+                &roots(&fixture.root),
                 &Cancellation::new()
             ),
             Err(WorkbenchError::Unavailable(_))
         ));
-        assert!(
-            resolve(
-                &selected,
-                &[],
-                std::slice::from_ref(&fixture.root),
-                &Cancellation::new()
-            )
-            .is_err()
-        );
+        assert!(resolve(&selected, &[], &roots(&fixture.root), &Cancellation::new()).is_err());
     }
 
     #[test]
@@ -1062,7 +1221,7 @@ mod tests {
             resolve(
                 &selected,
                 &[one, two],
-                std::slice::from_ref(&fixture.root),
+                &roots(&fixture.root),
                 &Cancellation::new()
             ),
             Err(WorkbenchError::Limit(_))
@@ -1099,7 +1258,8 @@ mod tests {
         let fixture = Fixture::new();
         let local = fixture.skill("project/local", "local", "repo");
         let external = fixture.skill("plugin/external", "external", "user");
-        let roots = vec![fixture.root.join("project")];
+        let project = fixture.root.join("project");
+        let roots = roots(&project);
         let package = read_package(Path::new(&external.path), &Cancellation::new()).unwrap();
         let mention = format!(
             "[$external](<{}{MARKER}{}>)",
@@ -1133,8 +1293,9 @@ mod tests {
             .is_err()
         );
         assert!(readable_package(&local.path, &roots).is_ok());
-        let account_roots =
-            policy::skill_read_roots(&SessionSwitches::default(), &roots[0]).unwrap();
+        let account_roots = PackageReads::Roots(
+            policy::skill_read_roots(&SessionSwitches::default(), &project).unwrap(),
+        );
         assert!(matches!(
             resolve(
                 &selected,
@@ -1145,8 +1306,9 @@ mod tests {
             Err(WorkbenchError::Unavailable(_))
         ));
         // This package becomes readable only when it belongs to the actual repository root.
-        let repository_roots =
-            policy::skill_read_roots(&SessionSwitches::default(), &fixture.root).unwrap();
+        let repository_roots = PackageReads::Roots(
+            policy::skill_read_roots(&SessionSwitches::default(), &fixture.root).unwrap(),
+        );
         let resolved = resolve(
             &selected,
             std::slice::from_ref(&external),
@@ -1158,7 +1320,7 @@ mod tests {
         assert_eq!(resolved[0].1.digest, package.digest);
         let result = catalog(
             SkillEntry {
-                cwd: roots[0].to_string_lossy().into_owned(),
+                cwd: project.to_string_lossy().into_owned(),
                 skills: vec![local, external],
                 errors: vec![],
             },
@@ -1219,14 +1381,14 @@ mod tests {
             skills_enabled: true,
             debug_diagnostics: false,
         };
-        let response = discover(
-            Some(Path::new(&configuration.executable_path)),
-            &configuration.switches(),
-            &repository,
-            &fixture.root.join("scratch"),
-            &Cancellation::new(),
-        )
-        .unwrap();
+        let response = SkillSource::for_turn(&configuration)
+            .list(
+                &repository,
+                &fixture.root.join("scratch"),
+                &Cancellation::new(),
+            )
+            .unwrap()
+            .entry;
         assert!(response.errors.is_empty());
         assert!(
             response

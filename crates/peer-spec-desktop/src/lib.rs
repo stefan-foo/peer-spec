@@ -248,7 +248,7 @@ pub fn run() {
             commands::composer::discover_agent,
             commands::composer::latest_agent_setup,
             commands::composer::discover_skills,
-            commands::composer::validate_skill_mentions,
+            commands::composer::prepare_skill_mentions,
             commands::composer::rank_skills,
             commands::composer::locate_skill_mentions,
             commands::composer::locate_peer_tokens,
