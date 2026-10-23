@@ -117,7 +117,18 @@ export function FindBar({
 
   const shown = result?.query === query ? result.result : null;
   return (
-    <div className="find-bar" role="search" aria-label={label}>
+    <div
+      className="find-bar"
+      role="search"
+      aria-label={label}
+      onKeyDown={(event) => {
+        // Escape closes the bar from the field and from its buttons alike.
+        if (event.key === "Escape" && !event.defaultPrevented) {
+          event.preventDefault();
+          close();
+        }
+      }}
+    >
       <input
         ref={inputRef}
         type="text"
@@ -135,9 +146,6 @@ export function FindBar({
           if (event.key === "Enter") {
             event.preventDefault();
             step(event.shiftKey ? "previous" : "next");
-          } else if (event.key === "Escape") {
-            event.preventDefault();
-            close();
           }
         }}
       />

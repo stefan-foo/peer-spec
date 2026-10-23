@@ -205,13 +205,20 @@ export function DiscussionsPanel({
     [backToList, showsThread, floating, expanded, onClose],
   );
 
-  // WebKit can leave focus outside the panel after a mouse click expands it. Menus and dialogs
-  // retain their own Escape handling; the frame forwards its key separately through ContentSurface.
+  // WebKit can leave focus on the page itself after a mouse click expands the panel. Focus in another
+  // region (the document and its find bar) keeps its own Escape; menus and dialogs retain theirs, and
+  // the frame forwards its key separately through ContentSurface.
   useEffect(() => {
     if (!shown || !placement.expanded || !showsThread) return;
-    window.addEventListener("keydown", handleKeyDown);
+    const onWindowKeyDown = (event: globalThis.KeyboardEvent) => {
+      const target = event.target;
+      if (target instanceof Element && target !== document.body && root.current?.contains(target) !== true)
+        return;
+      handleKeyDown(event);
+    };
+    window.addEventListener("keydown", onWindowKeyDown);
     return () => {
-      window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("keydown", onWindowKeyDown);
     };
   }, [shown, placement.expanded, showsThread, handleKeyDown]);
 
