@@ -744,6 +744,9 @@ fn schema_14_store_upgrades_owner_columns_preserving_rows_ordinals_and_triggers(
             "reported_costs_context",
             "reported_costs_conversation",
             "reported_costs_provider",
+            "sqlite_autoindex_agent_asks_1",
+            "agent_asks_conversation",
+            "agent_ask_reservation",
         ]
         .map(str::to_owned),
     );
@@ -1734,9 +1737,15 @@ fn specification_auto_accept_schema_26_upgrade_preserves_options_and_follows_def
     };
     let store = scratch.open().unwrap();
     assert_eq!(owned_rows(&store.connection), before);
-    // Later upgrades add their own indexes; every existing one is kept unchanged.
+    // Later upgrades add their own indexes; every existing one is kept unchanged, except the
+    // personal reservation index that schema 39 narrows to leave asks out.
     let after = schema_entries(&store.connection);
-    assert!(schema.iter().all(|entry| after.contains(entry)));
+    assert!(
+        schema
+            .iter()
+            .filter(|(_, name, _)| name != "agent_personal_reservation")
+            .all(|entry| after.contains(entry))
+    );
     let saved: String = store
         .connection
         .query_row(
@@ -2751,6 +2760,68 @@ fn schema_38_upgrade_records_the_stored_session_costs_once() {
     );
     drop(store);
     assert_eq!(inspect_for(&scratch.0, 37).unwrap(), StoreGeneration::Newer);
+}
+
+/// Schema 39 reserves asks beside the discussion's turn apart from it: every existing reservation
+/// is no ask and keeps its row, a discussion holds at most one ask reservation, and an ask
+/// reservation stands beside the discussion's personal one. Every existing row is kept, no run is
+/// an ask, and a schema 38 build refuses the upgraded store.
+#[test]
+fn schema_39_upgrade_reserves_asks_apart_from_the_discussions_turn() {
+    let scratch = Scratch::new("ask-reservation-upgrade");
+    populated_schema_31(&scratch);
+    {
+        let db = database(&scratch.0);
+        db.execute_batch("PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;")
+            .unwrap();
+        for version in 31..38 {
+            (UPGRADES[(version - BASELINE_VERSION) as usize].apply)(&db).unwrap();
+        }
+        for run in ["ask-1", "ask-2"] {
+            db.execute(
+                "INSERT INTO agent_runs(id,conversation_id,snapshot) VALUES(?1,'d1','{}')",
+                [run],
+            )
+            .unwrap();
+        }
+        db.execute_batch("PRAGMA user_version=38; COMMIT; PRAGMA foreign_keys=ON;")
+            .unwrap();
+    }
+    let owned = owned_rows(&database(&scratch.0));
+    let store = scratch.open().unwrap();
+    let db = &store.connection;
+    assert_eq!(owned_rows(db), owned);
+    let (reservations, asks): (i64, i64) = db
+        .query_row(
+            "SELECT COUNT(*),COALESCE(SUM(ask),0) FROM agent_reservations
+             WHERE conversation_id='d1' AND editing_worker=0",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        (reservations, asks),
+        (1, 0),
+        "the discussion's existing personal reservation is no ask"
+    );
+    let asks: i64 = db
+        .query_row("SELECT COUNT(*) FROM agent_asks", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(asks, 0);
+    let reserve = |run: &str| {
+        db.execute(
+            "INSERT INTO agent_reservations(run_id,conversation_id,specification_id,project_id,owner_id,ask)
+             SELECT ?1,id,specification_id,project_id,'self',1 FROM conversations WHERE id='d1'",
+            [run],
+        )
+    };
+    reserve("ask-1").expect("an ask is reserved beside the discussion's turn");
+    assert!(
+        reserve("ask-2").is_err(),
+        "a discussion holds one ask reservation"
+    );
+    drop(store);
+    assert_eq!(inspect_for(&scratch.0, 38).unwrap(), StoreGeneration::Newer);
 }
 
 #[test]

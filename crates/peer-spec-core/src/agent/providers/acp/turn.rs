@@ -430,13 +430,17 @@ impl Live {
 
     /// Claims one queued steering request (after a wake-up, or at the re-check) and sends it as
     /// another prompt on the session. Nothing is claimed while a steer is in flight, while the
-    /// turn waits for an answer, or after the primary prompt answered. A message that could not
+    /// turn waits for an answer (other than an approval its provider takes prompts during), or
+    /// after the primary prompt answered. A message that could not
     /// be written is `Uncertain`: part of it may have reached the agent.
     fn deliver(&mut self, state: &Arc<CoreState>, run: &AgentRun) -> Result<(), WorkbenchError> {
+        // An open approval does not hold a steer back when the provider takes prompts then.
+        let awaiting_approval =
+            self.open.is_some() && steering::awaits_approval_taking_messages(run);
         if !self.steering.enabled
             || self.answered
             || self.steering.sent.is_some()
-            || run.status != AgentRunStatus::Running
+            || !(run.status == AgentRunStatus::Running || awaiting_approval)
         {
             return Ok(());
         }

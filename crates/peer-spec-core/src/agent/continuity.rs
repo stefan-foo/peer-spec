@@ -2,7 +2,9 @@
 //!
 //! A context's binding is a provider context reference: the provider that owns it and its thread
 //! identifier, with the provider's boundary record stored opaquely (Codex: `codex::boundary`). A
-//! context bound to one provider is never resumed by another (D22).
+//! context bound to one provider is never resumed by another (D22). Its owner is the discussion
+//! (`agent_contexts`), the Single worker (`editing_specs`), a reconciliation request or an ask
+//! beside the discussion's turn (`agent_asks`).
 use super::{AgentRun, ModelRef, capture::Capture, policy};
 use crate::WorkbenchError;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -216,7 +218,10 @@ pub(super) fn load(
         [&run.run_id],
         |r| r.get(0),
     )?;
-    let owner: Option<String> = if reconciliation {
+    let ask = super::asks::provider_thread(connection, &run.run_id)?;
+    let owner: Option<String> = if let Some(thread) = ask {
+        thread
+    } else if reconciliation {
         connection.query_row(
             "SELECT provider_thread_id FROM agent_reconciliation_requests WHERE run_id=?1",
             [&run.run_id],
@@ -314,7 +319,9 @@ pub(super) fn bind(
         [&run.run_id],
         |r| r.get(0),
     )?;
-    let changed = if reconciliation {
+    let changed = if super::asks::is_ask(&transaction, &run.run_id)? {
+        super::asks::bind(&transaction, &run.run_id, id)?
+    } else if reconciliation {
         transaction.execute(
             "UPDATE agent_reconciliation_requests SET provider_thread_id=?2 WHERE run_id=?1",
             params![run.run_id, id],

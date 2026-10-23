@@ -2150,24 +2150,18 @@ fn scheduling_session_pending_mode_allows_waiting_chat_updates_and_personal_ask_
             )
             .is_err()
         );
-        if mode == EditingMode::SequentialSessions {
-            assert!(matches!(app.begin_agent_action(
-            &fixture.conversation_id, &uuid::Uuid::new_v4().to_string(), version,
-            &trigger.id, AgentActionIntent::Answer, None,
-        ), Err(WorkbenchError::Conflict(message)) if message.contains("scheduled editing work")));
-        } else {
-            let ask = app
-                .begin_agent_action(
-                    &fixture.conversation_id,
-                    &uuid::Uuid::new_v4().to_string(),
-                    version,
-                    &trigger.id,
-                    AgentActionIntent::Answer,
-                    None,
-                )
-                .unwrap();
-            action_tests::await_terminal(&app, &ask.run_id);
-        }
+        // An ask beside the discussion's waiting work runs now in every mode (`agent::asks`).
+        let ask = app
+            .begin_agent_action(
+                &fixture.conversation_id,
+                &uuid::Uuid::new_v4().to_string(),
+                version,
+                &trigger.id,
+                AgentActionIntent::Answer,
+                None,
+            )
+            .unwrap();
+        action_tests::await_terminal(&app, &ask.run_id);
         let other_trigger = app.latest_human_message(&chat).unwrap().unwrap();
         let ask = app
             .begin_agent_action(
@@ -3523,36 +3517,22 @@ fn scheduling_session_controls_dequeue_ask_is_atomic_and_preserves_siblings() {
             .unwrap()
             .unwrap();
         let ask_id = uuid::Uuid::new_v4().to_string();
-        if mode == EditingMode::SequentialSessions {
-            assert!(
-                app.begin_agent_action(
-                    &fixture.conversation_id,
-                    &ask_id,
-                    first.captured_message_version,
-                    &trigger.id,
-                    AgentActionIntent::Answer,
-                    None
-                )
-                .is_err()
-            );
-            assert!(app.find_agent_run(&ask_id).unwrap().is_none());
-        } else {
-            let ask = app
-                .begin_agent_action(
-                    &fixture.conversation_id,
-                    &ask_id,
-                    first.captured_message_version,
-                    &trigger.id,
-                    AgentActionIntent::Answer,
-                    None,
-                )
-                .unwrap();
-            action_tests::await_terminal(&app, &ask.run_id);
-            assert_eq!(
-                app.agent_run(&first.run_id).unwrap().status,
-                AgentRunStatus::Queued
-            );
-        }
+        // An ask runs beside the discussion's queued work and leaves it queued (`agent::asks`).
+        let ask = app
+            .begin_agent_action(
+                &fixture.conversation_id,
+                &ask_id,
+                first.captured_message_version,
+                &trigger.id,
+                AgentActionIntent::Answer,
+                None,
+            )
+            .unwrap();
+        action_tests::await_terminal(&app, &ask.run_id);
+        assert_eq!(
+            app.agent_run(&first.run_id).unwrap().status,
+            AgentRunStatus::Queued
+        );
         assert!(
             app.dequeue_editing_session(&fixture.conversation_id, view.revision - 1)
                 .is_err()

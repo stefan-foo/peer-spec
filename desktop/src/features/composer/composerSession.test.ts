@@ -43,6 +43,8 @@ const state: ComposerState = {
   audience: "Solo",
   turn_run_id: null,
   stop_requested: false,
+  ask: null,
+  turn_answers_only: false,
   unsandboxed_commands: false,
   context_change: null,
   to_notice: null,

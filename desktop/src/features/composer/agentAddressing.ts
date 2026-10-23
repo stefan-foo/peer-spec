@@ -1,7 +1,8 @@
 /**
  * The one place that maps what the person types or chooses to the To chip (SPEC-020 D2, REQ-128.4):
- * typed `/ask`, `/chat` and `/agent` at the start, a typed `@agent`, the `@` and `/` suggestions and
- * Alt+1. A command or `@agent` sets To and leaves the text; no agent token is written. `/ask` makes
+ * typed `/ask`, `/chat` and `/agent` at the start, `/ask` anywhere as a word of its own, a typed
+ * `@agent`, the `@` and `/` suggestions, Alt+1 and Shift+Tab. A command or `@agent` sets To and
+ * leaves the text; no agent token is written. `/ask` makes
  * the next message answer only (and sends it to your agent when To was Chat); `@person` only
  * mentions. Every function returns the new text and choice together; the composer session applies
  * both. Tokens of people come encoded by the core (`encode_peer_token`).
@@ -33,6 +34,9 @@ const agentWord = "@agent";
 const typedAgent = /(?:^|[\s(])@agent(?=[\s.,!?:;)])/g;
 /** A typed command at the very start, ended by a space. */
 const typedCommand = /^\/(ask|chat|agent)\s/;
+const askWord = "/ask";
+/** A typed `/ask` anywhere as a word of its own: after a space and ended by one (`/asks` stays text). */
+const typedAsk = /(?:^|\s)\/ask(?=\s)/g;
 
 /** `start..end` removed, with one space after it when it stood at the start or after a space. */
 function removeTyped(projection: Projection, start: number, end: number): Projection {
@@ -43,14 +47,25 @@ function removeTyped(projection: Projection, start: number, end: number): Projec
 
 /**
  * The draft after the person edited its text to `next`: a typed `/ask `, `/chat ` or `/agent ` at
- * the start becomes its command; a typed `@agent` sets To to your agent. Runs on every keystroke,
- * so the patterns are tried only when their first characters are there.
+ * the start becomes its command, and so does `/ask ` typed anywhere else as a word of its own; a
+ * typed `@agent` sets To to your agent. Runs on every keystroke, so the patterns are tried only when
+ * their first characters are there.
  */
 export function addressEdit(previous: Addressed, next: Projection): Addressed {
   const state = { ...previous, projection: next };
   const command = next.text.startsWith("/") ? typedCommand.exec(next.text) : null;
   if (command !== null && mentionAt(next, 0) === undefined) {
     return chooseCommand(state, command[1] as AgentCommand, 0, command[0].length);
+  }
+  if (next.text.includes(askWord)) {
+    for (const match of next.text.matchAll(typedAsk)) {
+      const start = match.index + match[0].length - askWord.length;
+      if (mentionAt(next, start) !== undefined) continue;
+      return {
+        ...chooseCommand(state, "ask", start, start),
+        projection: removeTyped(next, start, start + askWord.length),
+      };
+    }
   }
   if (next.text.includes(agentWord)) {
     for (const match of next.text.matchAll(typedAgent)) {
@@ -107,6 +122,14 @@ export function chooseCommand(
     case "ask":
       return { projection, to: state.to.kind === "chat" ? ownAgent : state.to, answerOnly: true };
   }
+}
+
+/**
+ * Shift+Tab and the mode indicator: a message to an agent switches between continuing with the
+ * agent (it may change things) and asking it for an answer only. Chat has no mode.
+ */
+export function toggleAnswerOnly(state: Addressed): Addressed {
+  return state.to.kind === "chat" ? state : { ...state, answerOnly: !state.answerOnly };
 }
 
 /** Alt+1: Chat goes to your agent; anything else goes to Chat. */

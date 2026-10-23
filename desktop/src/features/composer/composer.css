@@ -521,6 +521,41 @@
 
 /* The few shortcuts that matter for the empty, focused field: one quiet line under it (D1). */
 /* Why the core moved To to your agent (D10); it goes with the next action. */
+/* The mode under the composer: continue with the agent, or ask it (Shift+Tab switches). */
+.composer-mode-row {
+  display: flex;
+  margin-top: calc(-1 * var(--space-1));
+  padding-inline: var(--space-1);
+}
+
+.composer-mode {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 var(--space-2);
+  font: inherit;
+  font-size: 11.5px;
+  color: var(--color-text-secondary);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-small);
+  cursor: default;
+}
+
+.composer-mode[data-mode="ask"] {
+  color: var(--color-accent);
+}
+
+.composer-mode:enabled:hover {
+  color: var(--color-text);
+  background: var(--color-borderless-hover);
+}
+
+.composer-mode:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 0;
+}
+
 .composer-to-notice {
   margin: 0;
   padding-inline: var(--space-1);
