@@ -71,3 +71,7 @@ Discussion passage navigation waits for the matching render generation. Anchors 
 Changing Find in document clears the previous highlights immediately while the new query is searched.
 An empty query, a query with no matches, closing Find, or leaving its view removes its highlights.
 Focused check from `desktop/`: `npm test -- src/features/reader/FindBar.test.ts src/features/reader/tauriFind.test.ts`.
+
+Escape closes the document's find bar from wherever the focus belongs to the document: the find field and its buttons, the page around the document, and the document itself (the reader frame reports its Escape to the reader). It leaves an open discussion in the Discussions panel alone, which only takes Escape while the focus is inside it. Pointer mode ends first when it is on. Real-window check: `node scripts/e2e/run.mjs find-escape` (the reader, `DocumentReader.test.ts`).
+
+A pin of a discussion anchored inside a code block or table that scrolls sideways stands on the block's right edge, in the line of the passage, and stays there while the block scrolls; several pins of one line stand side by side. Pins of blocks that do not overflow stay at the end of their passage. Real-window check: `node scripts/e2e/run.mjs pin-scroll`.
