@@ -171,6 +171,12 @@ pub struct ComposerState {
     /// A stop was requested for [`Self::turn_run_id`] and the turn has not settled yet: the
     /// composer shows it as stopping until the run ends. Always `false` without a turn.
     pub stop_requested: bool,
+    /// The discussion's ask beside its turn in progress (`agent::asks`), with its question and
+    /// whether it is stopping; `None` when none runs.
+    pub ask: Option<super::AskInProgress>,
+    /// [`Self::turn_run_id`] answers only (an ask that is the discussion's turn): a new ask
+    /// waits for it or steers it, instead of running beside it. Always `false` without a turn.
+    pub turn_answers_only: bool,
     /// The next submission goes to your agent and runs Claude Code with commands on and no
     /// command sandbox on this OS (SPEC-026 D9): its commands can change anything the user can, so the composer says so
     /// before sending.
@@ -222,6 +228,10 @@ pub(super) struct ComposerFacts {
     pub turn_run_id: Option<String>,
     /// A stop was requested for that turn ([`ComposerState::stop_requested`]).
     pub stop_requested: bool,
+    /// [`ComposerState::ask`].
+    pub ask: Option<super::AskInProgress>,
+    /// [`ComposerState::turn_answers_only`].
+    pub turn_answers_only: bool,
     pub provider: Provider,
     pub agent_mode_unavailable: Option<AgentModeUnavailableReason>,
     pub attachments_unavailable: Option<crate::attachments::AttachmentsUnavailableReason>,
@@ -337,6 +347,8 @@ pub(super) fn compose(facts: &ComposerFacts) -> ComposerState {
         audience: facts.audience,
         turn_run_id: facts.turn_run_id.clone(),
         stop_requested: facts.stop_requested,
+        ask: facts.ask.clone(),
+        turn_answers_only: facts.turn_answers_only,
         unsandboxed_commands: agent
             && selection
                 .as_ref()
@@ -468,6 +480,8 @@ struct Rows {
     waiting_job_id: Option<String>,
     turn_run_id: Option<String>,
     stop_requested: bool,
+    ask: Option<super::AskInProgress>,
+    turn_answers_only: bool,
     agent_mode_unavailable: Option<AgentModeUnavailableReason>,
     attachments_unavailable: Option<crate::attachments::AttachmentsUnavailableReason>,
     offers_visibility_choice: bool,
@@ -484,6 +498,8 @@ struct DiscussionFacts {
     waiting_job_id: Option<String>,
     turn_run_id: Option<String>,
     stop_requested: bool,
+    ask: Option<super::AskInProgress>,
+    turn_answers_only: bool,
     offers_visibility_choice: bool,
     audience: DiscussionAudience,
     last_used_model: Option<ModelRef>,
@@ -511,6 +527,10 @@ fn read_conversation_rows(
         Some(run_id) => persistence::cancellation_requested(connection, run_id)?,
         None => false,
     };
+    let turn_answers_only = match &turn_run_id {
+        Some(run_id) => super::asks::turn_answers_only(connection, run_id)?,
+        None => false,
+    };
     read_rows(
         connection,
         conversation.owner()?,
@@ -525,6 +545,8 @@ fn read_conversation_rows(
             waiting_job_id,
             turn_run_id,
             stop_requested,
+            ask: super::asks::in_progress_detail(connection, conversation_id)?,
+            turn_answers_only,
             offers_visibility_choice: false,
             audience: workbench.audience(
                 connection,
@@ -552,6 +574,8 @@ fn read_rows(
         waiting_job_id,
         turn_run_id,
         stop_requested,
+        ask,
+        turn_answers_only,
         offers_visibility_choice,
         audience,
         last_used_model,
@@ -570,6 +594,8 @@ fn read_rows(
                 waiting_job_id,
                 turn_run_id,
                 stop_requested,
+                ask,
+                turn_answers_only,
                 agent_mode_unavailable: None,
                 attachments_unavailable: None,
                 offers_visibility_choice,
@@ -599,6 +625,8 @@ fn read_rows(
         waiting_job_id,
         turn_run_id,
         stop_requested,
+        ask,
+        turn_answers_only,
         agent_mode_unavailable: crate::conversations::agent_mode_unavailable(
             connection,
             Some(specification_id),
@@ -685,6 +713,8 @@ impl Workbench {
                 waiting_job_id: None,
                 turn_run_id: None,
                 stop_requested: false,
+                ask: None,
+                turn_answers_only: false,
                 last_used_model: None,
             };
             read_rows(&transaction, owner, facts)?
@@ -719,6 +749,8 @@ impl Workbench {
             waiting_job_id: rows.waiting_job_id,
             turn_run_id: rows.turn_run_id,
             stop_requested: rows.stop_requested,
+            ask: rows.ask,
+            turn_answers_only: rows.turn_answers_only,
             provider,
             agent_mode_unavailable: rows.agent_mode_unavailable,
             attachments_unavailable: rows.attachments_unavailable,

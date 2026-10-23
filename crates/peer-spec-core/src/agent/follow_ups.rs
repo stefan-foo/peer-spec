@@ -164,6 +164,9 @@ pub enum FollowUpState {
     /// Steer now handed it to the running turn; it cannot be changed until it is delivered
     /// (posted and removed from the list), returned (waiting) or held.
     Sending,
+    /// As [`Self::Sending`], and the message was written to the provider: it waits for the agent
+    /// to confirm it, which some providers do only when the turn's loop ends.
+    Sent,
     Held {
         reason: FollowUpHoldReason,
         /// The refusal, for [`FollowUpHoldReason::DeliveryRefused`].
@@ -293,13 +296,15 @@ impl Workbench {
     /// content, a stale revision (`Conflict`), an empty or oversized text; more than
     /// [`MAX_FOLLOW_UPS`] follow-ups is a `Limit`. A steer the running turn cannot take (a session
     /// without message delivery, a turn not started yet, …) is refused with its reason and keeps
-    /// the draft.
+    /// the draft. An answer-only steer of a turn that does not answer only is no steer: it runs
+    /// as an ask beside that turn (`agent::asks`).
     pub fn queue_follow_up(
         &self,
-        request: FollowUpRequest,
+        mut request: FollowUpRequest,
     ) -> Result<FollowUpReceipt, WorkbenchError> {
         let submission = request.submission();
         submission.validate()?;
+
         // A steer is prepared for the turn running now; when that turn ends or another starts
         // while it is prepared, it is judged again against the discussion as it is then.
         let mut attempts = 0;
@@ -314,7 +319,19 @@ impl Workbench {
                     .conversation_id
                 {
                     Some(conversation_id) if request.steer => {
-                        super::discussion_turn_id(&reads, &conversation_id)?
+                        let turn = super::discussion_turn_id(&reads, &conversation_id)?;
+                        // An ask steers only a turn that answers only; beside a work turn it
+                        // runs as its own ask (`asks`), as the same message sent with Enter does.
+                        match turn {
+                            Some(turn)
+                                if request.answer_only
+                                    && !super::asks::turn_answers_only(&reads, &turn)? =>
+                            {
+                                request.steer = false;
+                                None
+                            }
+                            turn => turn,
+                        }
                     }
                     _ => None,
                 }
@@ -394,16 +411,28 @@ impl Workbench {
         if request.steer && turn.as_ref() != steering.map(|(target, _)| target) {
             return Ok(Committed::TurnChanged);
         }
-        let waiting = follow_ups
-            .iter()
-            .any(|follow_up| follow_up.state == FollowUpState::Waiting);
-        if (request.steer && turn.is_none())
-            || (!waiting && !self.has_turn(&transaction, &conversation_id, None)?)
-        {
-            return Ok(Committed::SubmitNow);
-        }
         let conversation =
             crate::conversations::required_conversation(&transaction, &conversation_id)?;
+        if request.steer && turn.is_none() {
+            return Ok(Committed::SubmitNow);
+        }
+        if !request.steer {
+            // An ask runs now unless another ask is in progress, beside a turn in progress
+            // (`asks`). Another message waits while the discussion's turn is in progress or a
+            // message before it waits for that turn.
+            let ask_busy = self.has_ask(&transaction, &conversation_id, None)?;
+            let now = if request.answer_only {
+                !ask_busy
+            } else {
+                !follow_ups.iter().any(|follow_up| {
+                    follow_up.state == FollowUpState::Waiting
+                        && waits_for_turn(follow_up.mode, ask_busy)
+                }) && !self.has_turn(&transaction, &conversation_id, None)?
+            };
+            if now {
+                return Ok(Committed::SubmitNow);
+            }
+        }
         let mode = if request.answer_only
             || crate::conversations::agent_mode_unavailable(
                 &transaction,
@@ -621,7 +650,7 @@ impl Workbench {
                     &follow_up.conversation_id,
                 )?
                 .owner()?;
-                let target = super::discussion_turn_id(&reads, &follow_up.conversation_id)?;
+                let target = steering_target(&reads, &follow_up)?;
                 (follow_up, owner, target)
             };
             let steering = target
@@ -637,7 +666,7 @@ impl Workbench {
             )?;
             let current = load_one(&transaction, follow_up_id)?;
             require_current(&current, expected_version)?;
-            if super::discussion_turn_id(&transaction, &current.conversation_id)? != target {
+            if steering_target(&transaction, &current)? != target {
                 continue;
             }
             let steer = target.as_deref().zip(steering.as_ref());
@@ -675,61 +704,84 @@ impl Workbench {
         phase.settled();
     }
 
+    /// Settles what the end of `run_id` releases: the discussion's turn (unless the run is an ask
+    /// beside it), then its ask lane. A turn lane that held its follow-ups leaves the ask lane
+    /// alone: the follow-ups it held include the asks that waited for it.
     fn deliver_or_hold(
         &self,
         run_id: &str,
         stopped: bool,
         phase: &WorkerPhase,
     ) -> Result<(), WorkbenchError> {
+        let side_ask = super::asks::is_ask(&*self.core.reads()?, run_id)?;
+        if !side_ask && self.settle_lane(run_id, stopped, phase, Lane::Turn)? == Settled::Held {
+            return Ok(());
+        }
+        self.settle_lane(run_id, stopped, phase, Lane::Ask)?;
+        Ok(())
+    }
+
+    /// Settles one lane of the discussion's follow-ups after `run_id` ended. Nothing happens
+    /// while the lane is busy: another turn of the discussion is in progress (the turn lane), or
+    /// another ask (the ask lane); its own end settles them. Otherwise a run of the lane that did
+    /// not complete holds the lane's waiting follow-ups with the reason, and else the first one is
+    /// delivered. The turn lane's follow-ups are every waiting one except, while an ask is in
+    /// progress, the asks that wait for it; the ask lane's are the waiting asks, which an ended
+    /// run that was no ask never holds.
+    fn settle_lane(
+        &self,
+        run_id: &str,
+        stopped: bool,
+        phase: &WorkerPhase,
+        lane: Lane,
+    ) -> Result<Settled, WorkbenchError> {
         for _ in 0..DELIVERY_ATTEMPTS {
             // Decided under the writer, so a follow-up queued meanwhile is either seen here or
             // finds this worker settled and no turn.
-            let (first, owner) = {
+            let (first, owner, only) = {
                 let state = self.writer()?;
                 // A closing workbench delivers and holds nothing; the next open holds what waits.
                 if self.agents.is_closing() {
-                    phase.settled();
-                    return Ok(());
+                    return Ok(Settled::Waiting);
                 }
                 let connection = &state.store.connection;
                 let Some(run) = persistence::load(connection, run_id)? else {
-                    phase.settled();
-                    return Ok(());
+                    return Ok(Settled::Waiting);
                 };
                 // The run's end returned or held the follow-ups it was sending.
                 publish_follow_ups(&state, &run.conversation_id)?;
-                if self.has_turn(connection, &run.conversation_id, Some(run_id))? {
-                    phase.settled();
-                    return Ok(());
-                }
-                let Some(first) = first_waiting(connection, &run.conversation_id)? else {
-                    phase.settled();
-                    return Ok(());
+                let Some(only) =
+                    self.lane_follow_ups(connection, &run.conversation_id, run_id, lane)?
+                else {
+                    return Ok(Settled::Waiting);
                 };
-                if let Some(reason) = hold_reason(connection, &run, stopped)? {
-                    hold_waiting(&state, &run.conversation_id, reason, None)?;
-                    phase.settled();
-                    return Ok(());
+                let Some(first) = first_waiting(connection, &run.conversation_id, only)? else {
+                    return Ok(Settled::Waiting);
+                };
+                let held_by_run = match lane {
+                    Lane::Turn => true,
+                    Lane::Ask => super::asks::was_ask(connection, run_id)?,
+                };
+                if held_by_run && let Some(reason) = hold_reason(connection, &run, stopped)? {
+                    hold_waiting(&state, &run.conversation_id, reason, None, only)?;
+                    return Ok(Settled::Held);
                 }
-                (first, run.owner()?)
+                (first, run.owner()?, only)
             };
             let turn = self.prepare_follow_up_turn(&owner, &first);
             let state = self.writer()?;
             if self.agents.is_closing() {
-                phase.settled();
-                return Ok(());
+                return Ok(Settled::Waiting);
             }
             persistence::recover_published(&state)?;
             let conversation_id = first.conversation_id.as_str();
-            if self.has_turn(&state.store.connection, conversation_id, Some(run_id))? {
-                phase.settled();
-                return Ok(());
+            if self.lane_follow_ups(&state.store.connection, conversation_id, run_id, lane)?
+                != Some(only)
+            {
+                continue;
             }
-            match first_waiting(&state.store.connection, conversation_id)? {
-                None => {
-                    phase.settled();
-                    return Ok(());
-                }
+            match first_waiting(&state.store.connection, conversation_id, only)? {
+                None => return Ok(Settled::Waiting),
                 // Changed while its turn was prepared: prepare the current one.
                 Some(current) if current.version != first.version || current.id != first.id => {
                     continue;
@@ -749,7 +801,8 @@ impl Workbench {
                     // A started turn now holds the discussion; a queued job settles the rest
                     // when its own run ends.
                     phase.settled();
-                    return self.apply_effect(state, effect);
+                    self.apply_effect(state, effect)?;
+                    return Ok(Settled::Delivered);
                 }
                 Err(refusal) => {
                     drop(transaction);
@@ -758,9 +811,9 @@ impl Workbench {
                         conversation_id,
                         FollowUpHoldReason::DeliveryRefused,
                         Some(&refusal.to_string()),
+                        only,
                     )?;
-                    phase.settled();
-                    return Ok(());
+                    return Ok(Settled::Held);
                 }
             }
         }
@@ -769,6 +822,25 @@ impl Workbench {
         ))
     }
 
+    /// Which waiting follow-ups `lane` settles now that `run_id` ended: `None` while the lane is
+    /// busy, else `Some(None)` for every mode or `Some(Some(mode))` for one.
+    fn lane_follow_ups(
+        &self,
+        connection: &Connection,
+        conversation_id: &str,
+        run_id: &str,
+        lane: Lane,
+    ) -> Result<Option<Option<FollowUpMode>>, WorkbenchError> {
+        Ok(match lane {
+            Lane::Turn if self.has_turn(connection, conversation_id, Some(run_id))? => None,
+            Lane::Turn if self.has_ask(connection, conversation_id, Some(run_id))? => {
+                Some(Some(FollowUpMode::Agent))
+            }
+            Lane::Turn => Some(None),
+            Lane::Ask if self.has_ask(connection, conversation_id, Some(run_id))? => None,
+            Lane::Ask => Some(Some(FollowUpMode::Ask)),
+        })
+    }
     /// The turn of a follow-up, prepared without the writer as `submit_and_act` prepares one.
     fn prepare_follow_up_turn(
         &self,
@@ -880,6 +952,7 @@ impl Workbench {
                     && !run.worker.is_finished()
                     && run.phase.awaits_settlement()
             })
+            .filter(|(_, run)| !run.side_ask)
             .map(|(id, run)| (id.clone(), run.editing_worker))
             .collect();
         for (run_id, editing_worker) in unsettled {
@@ -889,6 +962,147 @@ impl Workbench {
         }
         Ok(false)
     }
+
+    /// Whether an ask of the discussion other than `except` is in progress, which a new ask waits
+    /// for (`agent::asks`): an ask beside the turn or a discussion turn that answers only, or the
+    /// worker of one that has not settled the follow-ups yet. Lock order as [`Self::has_turn`].
+    fn has_ask(
+        &self,
+        connection: &Connection,
+        conversation_id: &str,
+        except: Option<&str>,
+    ) -> Result<bool, WorkbenchError> {
+        if super::asks::in_progress(connection, conversation_id, except)? {
+            return Ok(true);
+        }
+        let unsettled: Vec<(String, bool)> = crate::execution::recover_lock(&self.agents.active)
+            .iter()
+            .filter(|(id, run)| {
+                run.conversation_id == conversation_id
+                    && Some(id.as_str()) != except
+                    && !run.worker.is_finished()
+                    && run.phase.awaits_settlement()
+                    && run.answer
+            })
+            .map(|(id, run)| (id.clone(), run.side_ask || !run.editing_worker))
+            .collect();
+        for (run_id, own) in unsettled {
+            if own || super::is_discussion_turn(connection, &run_id)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Asks the agent with a waiting or held follow-up at its displayed version, now: the
+    /// follow-up becomes an ask (mode Ask), leaves the queue and runs at once, beside the
+    /// discussion's turn when one is in progress (`agent::asks`). While another ask of the
+    /// discussion is in progress it waits for that ask instead, as a waiting ask that the ask's
+    /// end delivers. One transaction; a refusal (capacity, an untrusted project, …) keeps the
+    /// follow-up as it was.
+    ///
+    /// Errors: `Conflict` for a changed follow-up or one being sent, `NotFound` for one sent or
+    /// removed, and the refusals of an ask's admission.
+    pub fn ask_follow_up_now(
+        &self,
+        follow_up_id: &str,
+        expected_version: i64,
+    ) -> Result<FollowUpAsked, WorkbenchError> {
+        valid_id(follow_up_id)?;
+        let submission_id = uuid::Uuid::new_v4().to_string();
+        let _in_flight = self.agents.begin_submission(&submission_id);
+        let (follow_up, owner) = {
+            let reads = self.core.reads()?;
+            let follow_up = load_one(&reads, follow_up_id)?;
+            require_current(&follow_up, expected_version)?;
+            let owner =
+                crate::conversations::required_conversation(&reads, &follow_up.conversation_id)?
+                    .owner()?;
+            (follow_up, owner)
+        };
+        let turn = self.prepare_follow_up_turn(&owner, &follow_up);
+        let state = self.writer()?;
+        persistence::recover_published(&state)?;
+        let transaction = rusqlite::Transaction::new_unchecked(
+            &state.store.connection,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        let mut current = load_one(&transaction, follow_up_id)?;
+        require_current(&current, expected_version)?;
+        let conversation_id = current.conversation_id.clone();
+        if self.has_ask(&transaction, &conversation_id, None)? {
+            transaction.execute(
+                "UPDATE discussion_follow_ups SET mode='Ask',hold_reason=NULL,hold_detail=NULL,
+                     version=version+1 WHERE id=?1",
+                [follow_up_id],
+            )?;
+            transaction.commit()?;
+            publish_follow_ups(&state, &conversation_id)?;
+            return Ok(FollowUpAsked::Waiting {
+                follow_up_id: follow_up_id.to_owned(),
+            });
+        }
+        current.mode = FollowUpMode::Ask;
+        let (delivery, effect) =
+            self.post_and_act(&state, &transaction, &current, &submission_id, turn, None)?;
+        transaction.commit()?;
+        crate::conversations::publish_changed(&state, &conversation_id)?;
+        publish_follow_ups(&state, &conversation_id)?;
+        self.apply_effect(state, effect)?;
+        Ok(FollowUpAsked::Sent(delivery))
+    }
+}
+
+/// What [`Workbench::ask_follow_up_now`] did.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum FollowUpAsked {
+    /// Posted as the person's message and asked now.
+    Sent(FollowUpDelivery),
+    /// Kept as a waiting ask: another ask of the discussion is in progress, and its end
+    /// delivers this one.
+    Waiting { follow_up_id: String },
+}
+
+/// The lanes of a discussion's follow-ups: what waits for its turn, and the asks that wait for
+/// an ask in progress (`agent::asks`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Lane {
+    Turn,
+    Ask,
+}
+
+/// What settling one lane did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Settled {
+    /// Nothing to deliver now, or the lane is busy.
+    Waiting,
+    /// The lane's waiting follow-ups were held (the run did not complete, or delivery was refused).
+    Held,
+    /// The lane's first waiting follow-up was posted and acted on.
+    Delivered,
+}
+
+/// Whether a waiting follow-up of `mode` waits for the discussion's turn: every message except an
+/// ask while another ask is in progress, which waits for that ask.
+fn waits_for_turn(mode: FollowUpMode, ask_busy: bool) -> bool {
+    mode == FollowUpMode::Agent || !ask_busy
+}
+
+/// The running turn Send now hands `follow_up` to as a steer: the discussion's turn in progress;
+/// for an ask only a turn that answers only itself, since an ask runs beside a work turn instead
+/// of steering it (`agent::asks`).
+fn steering_target(
+    connection: &Connection,
+    follow_up: &FollowUp,
+) -> Result<Option<String>, WorkbenchError> {
+    let Some(turn) = super::discussion_turn_id(connection, &follow_up.conversation_id)? else {
+        return Ok(None);
+    };
+    if follow_up.mode == FollowUpMode::Ask && !super::asks::turn_answers_only(connection, &turn)? {
+        return Ok(None);
+    }
+    Ok(Some(turn))
 }
 
 /// Holds every waiting follow-up after a restart, before any interface or worker runs: nothing
@@ -1009,7 +1223,10 @@ fn require_current(follow_up: &FollowUp, expected: i64) -> Result<(), WorkbenchE
             "This follow-up changed. Review it again.".into(),
         ));
     }
-    if follow_up.state == FollowUpState::Sending {
+    if matches!(
+        follow_up.state,
+        FollowUpState::Sending | FollowUpState::Sent
+    ) {
         return Err(steering::sending_refusal());
     }
     Ok(())
@@ -1052,12 +1269,18 @@ fn hold_waiting(
     conversation_id: &str,
     reason: FollowUpHoldReason,
     detail: Option<&str>,
+    only: Option<FollowUpMode>,
 ) -> Result<(), WorkbenchError> {
     state.store.connection.execute(
         "UPDATE discussion_follow_ups SET hold_reason=?2,hold_detail=?3,version=version+1
-         WHERE conversation_id=?1 AND hold_reason IS NULL AND id NOT IN
+         WHERE conversation_id=?1 AND hold_reason IS NULL AND (?4 IS NULL OR mode=?4) AND id NOT IN
              (SELECT message_id FROM agent_steering WHERE status IN ('Queued','Sending'))",
-        params![conversation_id, stored_reason(reason), detail],
+        params![
+            conversation_id,
+            stored_reason(reason),
+            detail,
+            only.map(FollowUpMode::stored)
+        ],
     )?;
     publish_follow_ups(state, conversation_id)
 }
@@ -1084,11 +1307,13 @@ fn version(connection: &Connection, conversation_id: &str) -> Result<i64, Workbe
         .unwrap_or(0))
 }
 
-/// The stored columns of a follow-up `f`, and whether a steering request is sending it.
+/// The stored columns of a follow-up `f`, whether a steering request is sending it and whether it
+/// was written to the provider.
 fn columns() -> String {
     format!(
-        "f.id,f.conversation_id,f.body,f.mode,f.choice,f.hold_reason,f.hold_detail,f.created_at,f.version,{}",
-        steering::SENDING_FOLLOW_UP
+        "f.id,f.conversation_id,f.body,f.mode,f.choice,f.hold_reason,f.hold_detail,f.created_at,f.version,{},{}",
+        steering::SENDING_FOLLOW_UP,
+        steering::SENT_FOLLOW_UP
     )
 }
 
@@ -1104,6 +1329,7 @@ type Row = (
     String,
     i64,
     bool,
+    bool,
 );
 
 fn read_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
@@ -1118,15 +1344,28 @@ fn read_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
         row.get(7)?,
         row.get(8)?,
         row.get(9)?,
+        row.get(10)?,
     ))
 }
 
 /// Decodes a stored row; a value outside the schema is an error, never a default.
 fn decode(row: Row, position: i64) -> Result<FollowUp, WorkbenchError> {
-    let (id, conversation_id, body, mode, choice, reason, detail, created_at, version, sending) =
-        row;
+    let (
+        id,
+        conversation_id,
+        body,
+        mode,
+        choice,
+        reason,
+        detail,
+        created_at,
+        version,
+        sending,
+        sent,
+    ) = row;
     let mode = FollowUpMode::from_stored(&mode)?;
     let state = match reason {
+        _ if sent => FollowUpState::Sent,
         _ if sending => FollowUpState::Sending,
         None => FollowUpState::Waiting,
         Some(reason) => FollowUpState::Held {
@@ -1196,13 +1435,18 @@ fn load_one(connection: &Connection, follow_up_id: &str) -> Result<FollowUp, Wor
     Ok(follow_up)
 }
 
+/// The first waiting follow-up, of mode `only` when given.
 fn first_waiting(
     connection: &Connection,
     conversation_id: &str,
+    only: Option<FollowUpMode>,
 ) -> Result<Option<FollowUp>, WorkbenchError> {
     Ok(load_all(connection, conversation_id)?
         .into_iter()
-        .find(|follow_up| follow_up.state == FollowUpState::Waiting))
+        .find(|follow_up| {
+            follow_up.state == FollowUpState::Waiting
+                && only.is_none_or(|mode| follow_up.mode == mode)
+        }))
 }
 
 #[cfg(test)]

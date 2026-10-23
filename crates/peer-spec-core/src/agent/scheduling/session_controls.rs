@@ -5,28 +5,6 @@ use super::*;
 /// The diagnostic of a job a chat withdrew to send in Ask.
 const REMOVED_FOR_ASK: &str = "Removed from queue to send in Ask";
 
-/// Refuses an Ask turn while the chat has unsettled Sequential work or a live stop window: Ask
-/// shares the chat's personal context with its Sequential sessions. A Single worker job runs in
-/// its own worker context, so it does not refuse Ask. Reads only.
-///
-/// # Errors
-///
-/// [`WorkbenchError::Conflict`] while such work exists; `dequeue_editing_session` withdraws it.
-pub(in crate::agent) fn require_ask_available(
-    store: &Store,
-    conversation: &str,
-) -> Result<(), WorkbenchError> {
-    let busy: bool = store.connection.query_row(
-        &format!("SELECT EXISTS(SELECT 1 FROM editing_jobs WHERE conversation_id=?1 AND mode='SequentialSessions' AND (state IN{UNSETTLED_STATES} OR session_stop_until IS NOT NULL))"),
-        [conversation],
-        |r| r.get(0),
-    )?;
-    if busy {
-        return Err(WorkbenchError::Conflict("This chat has scheduled editing work. Remove its queued job before sending in Ask, or start a new chat.".into()));
-    }
-    Ok(())
-}
-
 impl Workbench {
     /// Withdraws only this chat's waiting Sequential work after an explicit Ask submission
     /// decision: waiting jobs become `Skipped` as by Remove, and a stopped job inside its
@@ -89,7 +67,6 @@ impl Workbench {
                     withdraw_stopped_job(&tx, &job.job_id)?;
                 }
             }
-            require_ask_available(&state.store, conversation)?;
             settle_mode_transition(&state.store, &spec)?;
             tx.commit()?;
             publish_editing(&state, &spec)?;

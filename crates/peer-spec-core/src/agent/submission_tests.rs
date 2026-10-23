@@ -242,18 +242,9 @@ fn sequential_submissions_are_queued_and_a_later_one_replaces_the_waiting_job() 
         AgentRunStatus::Queued,
         "no turn starts before the queue reaches it"
     );
-    // Sequential Ask must explicitly withdraw this chat's queued work before admission.
+    // An ask runs now beside this chat's queued work, which stays queued (`agent::asks`).
     let ask = reply_draft(&app, &fixture.conversation_id, "Why this order?");
     let ask_id = uuid::Uuid::new_v4().to_string();
-    assert!(matches!(
-        app.submit_and_act(request(&ask, &ask_id, ComposerRecipient::OwnAgent, true)),
-        Err(WorkbenchError::Conflict(_))
-    ));
-    assert_eq!(app.read_draft(&ask.id).unwrap().body, ask.body);
-    assert!(app.submission_receipt(&ask_id).unwrap().is_none());
-    let before = app.editing_activity(&fixture.specification_id).unwrap();
-    app.dequeue_editing_session(&fixture.conversation_id, before.revision)
-        .unwrap();
     assert_eq!(
         app.submit_and_act(request(&ask, &ask_id, ComposerRecipient::OwnAgent, true))
             .unwrap()
@@ -263,6 +254,16 @@ fn sequential_submissions_are_queued_and_a_later_one_replaces_the_waiting_job() 
         }
     );
     await_terminal(&app, &ask_id);
+    let activity = app.editing_activity(&fixture.specification_id).unwrap();
+    assert_eq!(
+        activity
+            .jobs
+            .iter()
+            .find(|j| j.job_id == second_id)
+            .unwrap()
+            .state,
+        EditingJobState::Queued
+    );
     app.scheduling.stop_and_join().unwrap();
     assert!(
         app.wait_for_agents_to_stop(Duration::from_secs(10))

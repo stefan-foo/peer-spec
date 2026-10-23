@@ -140,6 +140,7 @@ pub const COMMANDS: &[&str] = &[
     "edit_follow_up",
     "remove_follow_up",
     "send_follow_up_now",
+    "ask_follow_up_now",
     "approve_agent_request",
     "decline_agent_request",
     "steer_agent_with_message",

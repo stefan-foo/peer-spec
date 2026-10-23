@@ -57,6 +57,8 @@ fn facts(to: ComposerRecipient, effective: EditingMode) -> ComposerFacts {
         waiting_job_id: None,
         turn_run_id: None,
         stop_requested: false,
+        ask: None,
+        turn_answers_only: false,
         provider: discovered(),
         agent_mode_unavailable: None,
         attachments_unavailable: None,

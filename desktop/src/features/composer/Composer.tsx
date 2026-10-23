@@ -50,6 +50,7 @@ import {
   chooseCommand,
   chooseOtherAgent,
   choosePerson,
+  toggleAnswerOnly,
   toggleChat,
 } from "./agentAddressing";
 import { ownAgent, ownerOf, recipientChoices, recipientName, recipientUnavailableText } from "./recipient";
@@ -73,6 +74,7 @@ import "./composer.css";
 const enterKey = keyLabel("enter", currentPlatform);
 const steerShortcut = shortcutLabel({ key: "enter" }, currentPlatform);
 const lineBreakShortcut = shiftedKeyLabel("enter", currentPlatform);
+const modeShortcut = shiftedKeyLabel("tab", currentPlatform);
 
 /**
  * Where a composer is shown; the compact one (the floating comment composer) has tighter spacing,
@@ -154,6 +156,9 @@ export function Composer({
         ? null
         : personColorOf(toOwner, ownPin);
   const activeRunId = snapshot.activeRunId;
+  // The ask your agent is answering beside the discussion's turn; its end changes what Send does.
+  const ask = snapshot.state?.ask ?? null;
+  const askRunId = ask?.run_id ?? null;
   useTypingReport(specificationId, conversationId, snapshot.projection.text, audience === "Shared");
 
   useEffect(() => (onPosted === undefined ? undefined : session.handlePosted(onPosted)), [session, onPosted]);
@@ -177,11 +182,12 @@ export function Composer({
         : [cache.subscribe(entityKeys.presence(specificationId), refresh)]),
       ...(conversationId === null ? [] : [cache.subscribe(entityKeys.conversation(conversationId), refresh)]),
       ...(activeRunId === null ? [] : [cache.subscribe(entityKeys.run(activeRunId), refresh)]),
+      ...(askRunId === null ? [] : [cache.subscribe(entityKeys.run(askRunId), refresh)]),
     ];
     return () => {
       for (const stop of unsubscribe) stop();
     };
-  }, [session, cache, specificationId, conversationId, activeRunId, models.revision, audience]);
+  }, [session, cache, specificationId, conversationId, activeRunId, askRunId, models.revision, audience]);
 
   // Leaving the composer saves what the pause had not.
   useEffect(
@@ -313,8 +319,31 @@ export function Composer({
   // A project discussion always goes to your agent (REQ-091.6).
   const inProject = specificationId === null;
   const choices = recipientChoices(audience, agents, inProject);
-  // Alt+1 switches between Chat and your agent in any composer (SPEC-020 D2).
+  // The mode of a message to an agent: continue with the agent, or ask it for an answer only. It
+  // switches with the indicator under the composer and with Shift+Tab in the text field; a
+  // discussion that offers answers only has no other mode.
+  const answerOnlyFixed = (snapshot.state?.agent_mode_unavailable ?? null) !== null;
+  const showsMode = !starting && snapshot.to.kind !== "chat";
+  const modeSwitchable = showsMode && !answerOnlyFixed && !modeLocked;
+  const askMode = snapshot.answerOnly || answerOnlyFixed;
+  // Alt+1 switches between Chat and your agent in any composer (SPEC-020 D2); Shift+Tab in the
+  // text field switches the mode. Elsewhere, and where the mode cannot switch, Shift+Tab moves the
+  // focus back as usual.
   const switchToByKey = (event: KeyboardEvent<HTMLElement>) => {
+    if (
+      event.key === "Tab" &&
+      event.shiftKey &&
+      !event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.nativeEvent.isComposing &&
+      event.target instanceof HTMLTextAreaElement &&
+      modeSwitchable
+    ) {
+      event.preventDefault();
+      session.address(toggleAnswerOnly);
+      return;
+    }
     if (starting || inProject || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     // The physical digit key: Alt changes the character some layouts produce.
     if (event.code !== "Digit1") return;
@@ -463,11 +492,15 @@ export function Composer({
       )}
       <FollowUpList
         followUps={followUps.followUps}
+        ask={ask}
         running={hasDiscussionTurn(snapshot)}
+        turnAnswersOnly={snapshot.state?.turn_answers_only === true}
         steerUnavailable={steerUnavailable}
         busy={followUps.busy || busy}
         onEdit={editFollowUp}
         onSendNow={followUps.sendNow}
+        onAskNow={followUps.askNow}
+        onStopAsk={followUps.stopAsk}
         onRemove={followUps.remove}
       />
       {snapshot.toNotice !== null && (
@@ -685,6 +718,29 @@ export function Composer({
           </div>
         )}
       </div>
+      {showsMode && (
+        <div className="composer-mode-row">
+          <button
+            type="button"
+            className="composer-mode"
+            data-mode={askMode ? "ask" : "agent"}
+            aria-label={askMode ? "Mode: Ask" : "Mode: Agent"}
+            title={
+              answerOnlyFixed
+                ? "This discussion supports answers only"
+                : askMode
+                  ? `Ask: answers only. Switch to Agent (${modeShortcut})`
+                  : `Agent: can make changes. Switch to Ask (${modeShortcut})`
+            }
+            disabled={!modeSwitchable}
+            onClick={() => {
+              session.address(toggleAnswerOnly);
+            }}
+          >
+            {askMode ? "Ask" : "Agent"}
+          </button>
+        </div>
+      )}
       {worker !== undefined && <WorkerRunArea runId={worker.run.run_id} />}
     </div>
   );

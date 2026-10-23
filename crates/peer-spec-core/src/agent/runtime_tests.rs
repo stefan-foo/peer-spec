@@ -39,6 +39,8 @@ fn runtime_drop_is_bounded_when_a_worker_ignores_cancellation() {
     runtime.active.lock().unwrap().insert(
         "wedged-worker".into(),
         ActiveRun {
+            side_ask: false,
+            answer: false,
             conversation_id: "discussion".into(),
             specification_id: Some("specification".into()),
             editing_worker: false,
