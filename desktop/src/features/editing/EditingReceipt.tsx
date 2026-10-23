@@ -14,7 +14,8 @@ import "./activity.css";
  * What a discussion's composer shows about its agent requests (`agent.md` §2.7, decision 5): its
  * waiting requests as pending items with Edit and Remove; the paused-queue indicator while the
  * pause affects this discussion (decision 3); and **Retry** for its newest request when the core
- * allows it. A request's state is not repeated here as text: the transcript, change cards and
+ * allows it, except for a request the person stopped: the composer's continue is the one way on
+ * after a stop. A request's state is not repeated here as text: the transcript, change cards and
  * questions already show it. Edit history opens from Agent work in the toolbar.
  */
 export function EditingReceipt({
@@ -35,7 +36,7 @@ export function EditingReceipt({
   if (activity === null || actions === null) return null;
   const pending = pendingJobsOf(activity, conversationId);
   const paused = pauseAffects(activity, conversationId);
-  const retry = job !== null && job.can_retry && !paused;
+  const retry = job !== null && job.can_retry && job.state !== "Cancelled" && !paused;
   if (pending.length === 0 && !retry && !paused) return null;
 
   const edit = (queued: EditingJob): void => {

@@ -270,6 +270,21 @@ pub struct FollowUpDelivery {
     pub action: SubmitAction,
 }
 
+/// How often a command that prepared a steer for the discussion's turn judges it again when that
+/// turn ended or another started meanwhile, before it refuses.
+const TURN_CHANGE_ATTEMPTS: usize = 3;
+
+/// What [`Workbench::commit_follow_up`] did.
+enum Committed {
+    /// The text waits as a follow-up (or an identical retry found its receipt).
+    Queued(FollowUpReceipt),
+    /// Nothing runs or waits: the draft is submitted now instead.
+    SubmitNow,
+    /// The turn the steer was prepared for is no longer the discussion's turn; nothing was
+    /// written, and the caller prepares it again.
+    TurnChanged,
+}
+
 impl Workbench {
     /// Keeps a saved reply-draft revision as a follow-up of its discussion's running turn, or
     /// submits it now when nothing is running or waiting; see the module documentation. With
@@ -285,26 +300,46 @@ impl Workbench {
     ) -> Result<FollowUpReceipt, WorkbenchError> {
         let submission = request.submission();
         submission.validate()?;
-        let target = {
-            let reads = self.core.reads()?;
-            if let Some(receipt) = replayed(&reads, &request, &submission)? {
-                return Ok(receipt);
-            }
-            match crate::conversations::required_draft(&reads, &request.draft_id)?.conversation_id {
-                Some(conversation_id) if request.steer => {
-                    super::discussion_turn_id(&reads, &conversation_id)?
+        // A steer is prepared for the turn running now; when that turn ends or another starts
+        // while it is prepared, it is judged again against the discussion as it is then.
+        let mut attempts = 0;
+        let queued = loop {
+            attempts += 1;
+            let target = {
+                let reads = self.core.reads()?;
+                if let Some(receipt) = replayed(&reads, &request, &submission)? {
+                    return Ok(receipt);
                 }
-                _ => None,
+                match crate::conversations::required_draft(&reads, &request.draft_id)?
+                    .conversation_id
+                {
+                    Some(conversation_id) if request.steer => {
+                        super::discussion_turn_id(&reads, &conversation_id)?
+                    }
+                    _ => None,
+                }
+            };
+            let steering = target
+                .map(|target| {
+                    PreparedSteering::prepare(&self.core, &target)
+                        .map(|prepared| (target, prepared))
+                })
+                .transpose()?;
+            let committed = {
+                let _in_flight = self.agents.begin_submission(&request.submission_id);
+                self.commit_follow_up(&request, &submission, steering.as_ref())?
+            };
+            match committed {
+                Committed::TurnChanged if attempts < TURN_CHANGE_ATTEMPTS => continue,
+                Committed::TurnChanged => {
+                    return Err(WorkbenchError::Conflict(
+                        "The discussion's turn kept changing while this message was prepared. Send it again."
+                            .into(),
+                    ));
+                }
+                Committed::Queued(receipt) => break Some(receipt),
+                Committed::SubmitNow => break None,
             }
-        };
-        let steering = target
-            .map(|target| {
-                PreparedSteering::prepare(&self.core, &target).map(|prepared| (target, prepared))
-            })
-            .transpose()?;
-        let queued = {
-            let _in_flight = self.agents.begin_submission(&request.submission_id);
-            self.commit_follow_up(&request, &submission, steering.as_ref())?
         };
         match queued {
             Some(receipt) => Ok(receipt),
@@ -314,21 +349,20 @@ impl Workbench {
         }
     }
 
-    /// The queue transaction; `None` when the draft must be submitted now instead. `steering` is
-    /// the turn a steer was prepared for.
+    /// The queue transaction. `steering` is the turn a steer was prepared for.
     fn commit_follow_up(
         &self,
         request: &FollowUpRequest,
         submission: &SubmitRequest,
         steering: Option<&(String, PreparedSteering)>,
-    ) -> Result<Option<FollowUpReceipt>, WorkbenchError> {
+    ) -> Result<Committed, WorkbenchError> {
         let state = self.writer()?;
         let transaction = rusqlite::Transaction::new_unchecked(
             &state.store.connection,
             rusqlite::TransactionBehavior::Immediate,
         )?;
         if let Some(receipt) = replayed(&transaction, request, submission)? {
-            return Ok(Some(receipt));
+            return Ok(Committed::Queued(receipt));
         }
         let reused: bool = transaction.query_row(
             "SELECT EXISTS(SELECT 1 FROM submissions WHERE id=?1)",
@@ -352,16 +386,13 @@ impl Workbench {
         let draft = crate::conversations::required_draft(&transaction, &request.draft_id)?;
         let Some(conversation_id) = draft.conversation_id else {
             // A first message has no discussion, so no turn to wait for.
-            return Ok(None);
+            return Ok(Committed::SubmitNow);
         };
         crate::conversations::deletion::require_live(&transaction, &conversation_id)?;
         let follow_ups = load_all(&transaction, &conversation_id)?;
         let turn = super::discussion_turn_id(&transaction, &conversation_id)?;
         if request.steer && turn.as_ref() != steering.map(|(target, _)| target) {
-            return Err(WorkbenchError::Conflict(
-                "The discussion's turn changed while this message was prepared. Send it again."
-                    .into(),
-            ));
+            return Ok(Committed::TurnChanged);
         }
         let waiting = follow_ups
             .iter()
@@ -369,7 +400,7 @@ impl Workbench {
         if (request.steer && turn.is_none())
             || (!waiting && !self.has_turn(&transaction, &conversation_id, None)?)
         {
-            return Ok(None);
+            return Ok(Committed::SubmitNow);
         }
         let conversation =
             crate::conversations::required_conversation(&transaction, &conversation_id)?;
@@ -483,7 +514,7 @@ impl Workbench {
         if let Some(target) = steered {
             self.apply_effect(state, Effect::Steered(target))?;
         }
-        Ok(Some(receipt))
+        Ok(Committed::Queued(receipt))
     }
 
     /// The discussion's follow-ups in delivery order, from the read pool.
@@ -575,45 +606,53 @@ impl Workbench {
         expected_version: i64,
     ) -> Result<FollowUpDelivery, WorkbenchError> {
         valid_id(follow_up_id)?;
-        let (follow_up, owner, target) = {
-            let reads = self.core.reads()?;
-            let follow_up = load_one(&reads, follow_up_id)?;
-            require_current(&follow_up, expected_version)?;
-            let owner =
-                crate::conversations::required_conversation(&reads, &follow_up.conversation_id)?
-                    .owner()?;
-            let target = super::discussion_turn_id(&reads, &follow_up.conversation_id)?;
-            (follow_up, owner, target)
-        };
         let submission_id = uuid::Uuid::new_v4().to_string();
         let _in_flight = self.agents.begin_submission(&submission_id);
-        let steering = target
-            .as_deref()
-            .map(|target| PreparedSteering::prepare(&self.core, target))
-            .transpose()?;
-        let turn = self.prepare_follow_up_turn(&owner, &follow_up);
-        let state = self.writer()?;
-        persistence::recover_published(&state)?;
-        let transaction = rusqlite::Transaction::new_unchecked(
-            &state.store.connection,
-            rusqlite::TransactionBehavior::Immediate,
-        )?;
-        let current = load_one(&transaction, follow_up_id)?;
-        require_current(&current, expected_version)?;
-        if super::discussion_turn_id(&transaction, &current.conversation_id)? != target {
-            return Err(WorkbenchError::Conflict(
-                "The discussion's turn changed while this follow-up was prepared. Send it again."
-                    .into(),
-            ));
+        // The steer and the turn are prepared for the discussion's turn as read now; when that
+        // turn ends or another starts meanwhile, the follow-up is judged again against the
+        // discussion as it is then (a turn that ended takes it as a new turn).
+        for _ in 0..TURN_CHANGE_ATTEMPTS {
+            let (follow_up, owner, target) = {
+                let reads = self.core.reads()?;
+                let follow_up = load_one(&reads, follow_up_id)?;
+                require_current(&follow_up, expected_version)?;
+                let owner = crate::conversations::required_conversation(
+                    &reads,
+                    &follow_up.conversation_id,
+                )?
+                .owner()?;
+                let target = super::discussion_turn_id(&reads, &follow_up.conversation_id)?;
+                (follow_up, owner, target)
+            };
+            let steering = target
+                .as_deref()
+                .map(|target| PreparedSteering::prepare(&self.core, target))
+                .transpose()?;
+            let turn = self.prepare_follow_up_turn(&owner, &follow_up);
+            let state = self.writer()?;
+            persistence::recover_published(&state)?;
+            let transaction = rusqlite::Transaction::new_unchecked(
+                &state.store.connection,
+                rusqlite::TransactionBehavior::Immediate,
+            )?;
+            let current = load_one(&transaction, follow_up_id)?;
+            require_current(&current, expected_version)?;
+            if super::discussion_turn_id(&transaction, &current.conversation_id)? != target {
+                continue;
+            }
+            let steer = target.as_deref().zip(steering.as_ref());
+            let (delivery, effect) =
+                self.post_and_act(&state, &transaction, &current, &submission_id, turn, steer)?;
+            transaction.commit()?;
+            crate::conversations::publish_changed(&state, &current.conversation_id)?;
+            publish_follow_ups(&state, &current.conversation_id)?;
+            self.apply_effect(state, effect)?;
+            return Ok(delivery);
         }
-        let steer = target.as_deref().zip(steering.as_ref());
-        let (delivery, effect) =
-            self.post_and_act(&state, &transaction, &current, &submission_id, turn, steer)?;
-        transaction.commit()?;
-        crate::conversations::publish_changed(&state, &current.conversation_id)?;
-        publish_follow_ups(&state, &current.conversation_id)?;
-        self.apply_effect(state, effect)?;
-        Ok(delivery)
+        Err(WorkbenchError::Conflict(
+            "The discussion's turn kept changing while this follow-up was prepared. Send it again."
+                .into(),
+        ))
     }
 
     /// Settles the discussion's follow-ups after the worker of `run_id` finished (its outcome is

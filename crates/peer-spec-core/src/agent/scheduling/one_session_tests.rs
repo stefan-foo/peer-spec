@@ -63,10 +63,14 @@ fn one_session_orders_asks_and_edits_without_coalescing_and_routes_answers() {
     );
     let state = app.writer().unwrap();
     let input = persistence::admission(&state.store.connection, &first.run_id).unwrap();
-    let context = worker_context(&state, &first.run_id, &input.configuration).unwrap();
+    let context = worker_context(&state, &first.run_id, &input.configuration)
+        .unwrap()
+        .map(|context| context.id);
     let input = persistence::admission(&state.store.connection, &second.run_id).unwrap();
     assert_eq!(
-        worker_context(&state, &second.run_id, &input.configuration).unwrap(),
+        worker_context(&state, &second.run_id, &input.configuration)
+            .unwrap()
+            .map(|context| context.id),
         context
     );
     drop(state);
