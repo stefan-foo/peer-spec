@@ -2215,10 +2215,11 @@
   // itself is a button in an absolutely positioned layer (in document order, for keyboard focus), drawn over an
   // empty inline space at the passage's end that reserves its room in the line, so a pin never covers text. The
   // space holds no text, so source offsets, selections and find are unchanged; it takes no pointer or selection.
-  // A diagram's pin sits on its top right corner. The layer is laid out again whenever the reader's geometry
-  // changes, at most once per animation frame; a new list changes only the pins that differ. Pins are valid for
-  // the source generation they were set for; a render of a new generation drops them until the host lists them
-  // again.
+  // A diagram's pin sits on its top right corner, and the pin of a passage in a code block or table that scrolls
+  // sideways on that block's right edge (the space keeps its line), so scrolled text never carries a pin. The
+  // layer is laid out again whenever the reader's geometry changes, at most once per animation frame; a new list
+  // changes only the pins that differ. Pins are valid for the source generation they were set for; a render of a
+  // new generation drops them until the host lists them again.
   const discussionPinStates = ["needsYou", "review", "draft", "open"];
   const quietAnchorHighlight = "peer-spec-discussion-anchor";
   const openAnchorHighlight = "peer-spec-discussion-anchor-open";
@@ -2551,7 +2552,22 @@
     });
   }
 
-  // Each pin is centred on the space reserved at its passage's end; a diagram's on its top right corner.
+  // The block (a code block, a table) that scrolls sideways around `node`, or null when nothing around it does.
+  // Its content moves under the block's frame, so a pin of a passage inside it is anchored to the block instead.
+  function sidewaysScrollingBlock(node) {
+    const block = node.parentElement?.closest("pre, table");
+    if (!block || !documentRoot.contains(block)) return null;
+    for (let element = node.parentElement; element; element = element.parentElement) {
+      const overflowX = getComputedStyle(element).overflowX;
+      if ((overflowX === "auto" || overflowX === "scroll") && element.scrollWidth > element.clientWidth) return block;
+      if (element === block) break;
+    }
+    return null;
+  }
+
+  // Each pin is centred on the space reserved at its passage's end; a diagram's on its top right corner. A passage
+  // in a block that scrolls sideways has its pin on the block's right edge, in the line of the passage, and pins
+  // of one line there stand side by side, leftwards: the scrolled text never carries a pin with it.
   function positionDiscussionPins() {
     // The tether follows the open pin wherever the pins are laid out, and leaves it once it is gone.
     if (discussionTetherEnabled) scheduleFocusedDiscussionPlacement();
@@ -2560,6 +2576,8 @@
     // Client rectangles are magnified (peerSpecSetMagnification); the pins' offsets are CSS pixels of the root.
     const scale = documentRoot.currentCSSZoom || 1;
     const size = discussionPinSize * scale;
+    // Pins already standing on a block's edge, by block and line.
+    const edgePins = new Map();
     // Reads before writes: one layout for every pin.
     const places = discussionPinGroups.map(group => {
       if (!(group.target instanceof Range)) {
@@ -2569,7 +2587,15 @@
       }
       if (!group.space?.isConnected) return null;
       const rect = group.space.getBoundingClientRect();
-      return { left: rect.left + (rect.width - size) / 2, top: rect.top + (rect.height - size) / 2 };
+      const top = rect.top + (rect.height - size) / 2;
+      const block = sidewaysScrollingBlock(group.space);
+      if (!block) return { left: rect.left + (rect.width - size) / 2, top };
+      const line = `${Math.round(top)}`;
+      const lines = edgePins.get(block) ?? new Map();
+      edgePins.set(block, lines);
+      const beside = lines.get(line) ?? 0;
+      lines.set(line, beside + 1);
+      return { left: block.getBoundingClientRect().right - size / 2 - beside * (size + 4 * scale), top };
     });
     discussionPinGroups.forEach((group, index) => {
       const place = places[index];
