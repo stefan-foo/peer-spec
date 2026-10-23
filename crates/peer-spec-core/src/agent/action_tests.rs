@@ -649,6 +649,8 @@ fn an_action_waits_for_a_turn_that_is_ending_instead_of_refusing() {
     app.agents.active.lock().unwrap().insert(
         "ending-turn".into(),
         crate::agent::ActiveRun {
+            side_ask: false,
+            answer: false,
             editing_worker: false,
             phase: Default::default(),
             conversation_id: fixture.conversation_id.clone(),

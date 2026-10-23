@@ -522,6 +522,15 @@ export type ApprovalMode =
  */
 "full_access";
 
+/**  The ask beside the discussion's turn in progress, for the composer's stop control. */
+export type AskInProgress = {
+	run_id: string,
+	/**  The person's question, the ask's triggering message as posted. */
+	question: string,
+	/**  A stop was requested and the ask has not settled yet. */
+	stop_requested: boolean,
+};
+
 /**
  *  One attached file as a draft, message or follow-up lists it. Immutable: the same record (same
  *  `id`) follows the file from the draft to the message it was posted with.
@@ -1062,6 +1071,16 @@ export type ComposerState = {
 	 *  composer shows it as stopping until the run ends. Always `false` without a turn.
 	 */
 	stop_requested: boolean,
+	/**
+	 *  The discussion's ask beside its turn in progress (`agent::asks`), with its question and
+	 *  whether it is stopping; `None` when none runs.
+	 */
+	ask: AskInProgress | null,
+	/**
+	 *  [`Self::turn_run_id`] answers only (an ask that is the discussion's turn): a new ask
+	 *  waits for it or steers it, instead of running beside it. Always `false` without a turn.
+	 */
+	turn_answers_only: boolean,
 	/**
 	 *  The next submission goes to your agent and runs Claude Code with commands on and no
 	 *  command sandbox on this OS (SPEC-026 D9): its commands can change anything the user can, so the composer says so
@@ -1949,6 +1968,18 @@ export type FollowUp = {
 	attachments: Attachment[],
 };
 
+/**  What [`Workbench::ask_follow_up_now`] did. */
+export type FollowUpAsked = 
+/**  Posted as the person's message and asked now. */
+({ Sent: FollowUpDelivery }) & { Waiting?: never } | 
+/**
+ *  Kept as a waiting ask: another ask of the discussion is in progress, and its end
+ *  delivers this one.
+ */
+({ Waiting: {
+	follow_up_id: string,
+} }) & { Sent?: never };
+
 /**
  *  What sending a follow-up did: the posted message and the run, job or steering request, all
  *  identified by `submission_id` except a steered run (as in [`SubmitReceipt`]).
@@ -2041,7 +2072,12 @@ export type FollowUpState = "Waiting" |
  *  Steer now handed it to the running turn; it cannot be changed until it is delivered
  *  (posted and removed from the list), returned (waiting) or held.
  */
-"Sending" | { Held: {
+"Sending" | 
+/**
+ *  As [`Self::Sending`], and the message was written to the provider: it waits for the agent
+ *  to confirm it, which some providers do only when the turn's loop ends.
+ */
+"Sent" | { Held: {
 	reason: FollowUpHoldReason,
 	/**  The refusal, for [`FollowUpHoldReason::DeliveryRefused`]. */
 	detail: string | null,

@@ -187,6 +187,14 @@ const UPGRADES: &[Upgrade] = &[
         apply: crate::agent::cost::upgrade_to_38,
         rebuilds_tables: false,
     },
+    // Asks beside the discussion's turn: a new table of the runs that are such asks, an `ask`
+    // column of the run reservations (no existing one is) and their unique indexes, so an ask is
+    // reserved apart from the discussion's turn; no table is rebuilt. A schema 38 build refuses
+    // the upgraded store.
+    Upgrade {
+        apply: crate::agent::upgrade_to_39,
+        rebuilds_tables: false,
+    },
 ];
 /// The schema this build writes. A store above it is refused as newer, unmodified.
 pub(crate) const SCHEMA_VERSION: i64 = BASELINE_VERSION + UPGRADES.len() as i64;
