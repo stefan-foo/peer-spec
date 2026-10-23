@@ -321,11 +321,11 @@ fn scn_323_a_specification_edit_resets_and_reapplies_the_pending_proposal() {
     );
 }
 
-/// SCN-330: a stopped revision's unfinished edits are discarded at the next turn's start, which
-/// resets the workspace to the specification plus the pending proposal; the proposal stays in
-/// review.
+/// A stopped turn keeps what it edited as a suggestion (this replaces SCN-330's discard): the
+/// stopped revision publishes a proposal that revises the pending one and holds both turns'
+/// edits, the next turn continues on it, and nothing is reported as discarded.
 #[test]
-fn scn_330_a_stopped_revision_has_its_edits_discarded() {
+fn a_stopped_turn_keeps_its_edits_as_a_suggestion() {
     let (fixture, app, first) = pending(serde_json::json!([
         {"path": "notes.md", "text": "# Notes\n"}
     ]));
@@ -335,21 +335,62 @@ fn scn_330_a_stopped_revision_has_its_edits_discarded() {
     let workspace = working_directory(app.data_directory(), &stopped.context_id).unwrap();
     std::fs::write(workspace.join("draft.md"), "half written").unwrap();
     app.stop_agent(&stopped.run_id).unwrap();
-    finish(&app, &stopped.run_id);
-    post(&app, &fixture, "Try once more");
+    let stopped = finish(&app, &stopped.run_id);
+    assert_eq!(stopped.status, AgentRunStatus::Stopped);
+    assert_eq!(stopped.error, None);
 
-    let next = request_edit(&app, &fixture, serde_json::json!({"write": []}));
-    assert!(next.workspace_notes.contains(&WorkspaceNote::Discarded {
-        paths: vec!["draft.md".into()]
-    }));
-    assert!(!workspace.join("draft.md").exists());
-    assert_eq!(workspace_text(&app, &next, "notes.md"), "# Notes\n");
+    let kept = proposal_of(&app, &stopped);
+    assert_eq!(kept.status, ProposalStatus::Pending);
     assert_eq!(
-        app.read_proposal(&previous.proposal_id)
-            .unwrap()
-            .summary
-            .status,
-        ProposalStatus::Pending
+        kept.predecessor_id.as_deref(),
+        Some(previous.proposal_id.as_str())
+    );
+    assert_eq!(kept.affected_paths, ["draft.md", "notes.md"]);
+    let marked = record(&fixture, &stopped.context_id).unwrap();
+    assert_eq!(marked.settled, SettledState::Collected);
+    assert_eq!(marked.running_run_id, None);
+
+    post(&app, &fixture, "Try once more");
+    let next = request_edit(&app, &fixture, serde_json::json!({"write": []}));
+    assert!(
+        !next
+            .workspace_notes
+            .iter()
+            .any(|note| matches!(note, WorkspaceNote::Discarded { .. })),
+        "{:?}",
+        next.workspace_notes
+    );
+    assert_eq!(workspace_text(&app, &next, "draft.md"), "half written");
+}
+
+/// A decided proposal's edits were collected: after a rejection, the next turn resets the copy
+/// to the specification without reporting the rejected edits as discarded.
+#[test]
+fn a_decided_proposal_is_synchronized_without_a_discard_note() {
+    let (fixture, app, first) = pending(serde_json::json!([
+        {"path": "README.md", "text": "# First\r\n"}
+    ]));
+    let previous = proposal_of(&app, &first);
+    app.reject_proposal(
+        &previous.proposal_id,
+        &previous.group_digest,
+        &previous.base_revision,
+    )
+    .unwrap();
+    post(&app, &fixture, "Try again");
+    let next = request_edit(&app, &fixture, serde_json::json!({"write": []}));
+    assert!(
+        !next
+            .workspace_notes
+            .iter()
+            .any(|note| matches!(note, WorkspaceNote::Discarded { .. })),
+        "{:?}",
+        next.workspace_notes
+    );
+    assert!(
+        next.discarded_files.is_empty(),
+        "{:?}",
+        next.discarded_files
     );
 }
 
@@ -694,6 +735,7 @@ fn another_provider_opens_a_new_context_and_keeps_pending_changes() {
     post(&app, &fixture, "Go on");
     let second = turn(&app, &fixture, AgentActionIntent::Answer, "README".into());
     assert_ne!(second.context_id, first.context_id);
+    assert_eq!(notices(&app, &second), ["New Fake provider session"]);
     assert!(record(&fixture, &first.context_id).is_none());
     assert!(!folder.parent().unwrap().exists());
     assert_eq!(
@@ -709,4 +751,56 @@ fn another_provider_opens_a_new_context_and_keeps_pending_changes() {
             .context_change,
         None
     );
+}
+
+/// The notices of `run`'s work steps.
+fn notices(app: &Workbench, run: &AgentRun) -> Vec<String> {
+    app.run_work_steps(&run.run_id)
+        .unwrap()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|step| step.kind == crate::agent::RunWorkStepKind::Notice)
+        .map(|step| step.label)
+        .collect()
+}
+
+/// A context whose uncertain delivery belongs to a turn that has already ended (stopped or failed
+/// after it sent) is never acknowledged: the next turn ends it and opens a new one with a neutral
+/// notice instead of being refused. A context the provider refused is replaced the same way.
+#[test]
+fn a_context_that_cannot_continue_is_replaced_with_a_notice() {
+    let (fixture, app, first) = pending(serde_json::json!([
+        {"path": "README.md", "text": "# First\r\n"}
+    ]));
+    fixture
+        .database()
+        .execute(
+            "INSERT INTO agent_continuity(context_id,pending_run_id) VALUES(?1,?2)
+                 ON CONFLICT(context_id) DO UPDATE SET pending_run_id=excluded.pending_run_id",
+            rusqlite::params![first.context_id, first.run_id],
+        )
+        .unwrap();
+    post(&app, &fixture, "Go on");
+    let second = turn(&app, &fixture, AgentActionIntent::Answer, "README".into());
+    assert_ne!(second.context_id, first.context_id);
+    assert_eq!(notices(&app, &second), ["New Fake provider session"]);
+
+    fixture
+        .database()
+        .execute(
+            "UPDATE agent_runs SET snapshot=json_set(snapshot,'$.context_refused',json('true'))
+                 WHERE id=?1",
+            [&second.run_id],
+        )
+        .unwrap();
+    post(&app, &fixture, "And again");
+    let third = turn(&app, &fixture, AgentActionIntent::Answer, "README".into());
+    assert_ne!(third.context_id, second.context_id);
+    assert_eq!(notices(&app, &third), ["New Fake provider session"]);
+
+    // A context that can continue is kept, without a notice.
+    post(&app, &fixture, "Once more");
+    let fourth = turn(&app, &fixture, AgentActionIntent::Answer, "README".into());
+    assert_eq!(fourth.context_id, third.context_id);
+    assert!(notices(&app, &fourth).is_empty());
 }

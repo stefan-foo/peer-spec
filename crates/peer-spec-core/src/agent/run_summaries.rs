@@ -152,15 +152,20 @@ impl Workbench {
     /// Otherwise commits on the writer and publishes `ConversationChanged` and the discussion's
     /// group change.
     ///
+    /// The failed run of a queued request, in every ordered mode and also the Single worker's,
+    /// restarts instead: the request runs again as Retry runs it and its paused queue resumes
+    /// ([`Workbench::retry_failed_request`]), so the failure never keeps the queue paused.
+    ///
     /// # Errors
     ///
     /// [`WorkbenchError::NotFound`] for an unknown run; [`WorkbenchError::Conflict`] for a run
-    /// that did not end without a result (failed or interrupted) or that the specification's
-    /// Single worker executes, which is not the discussion's own.
+    /// that did not end without a result (failed or interrupted), or a Single worker run that is
+    /// no retryable request; those of the retry.
     ///
     /// [`DiscussionAttention::RunFailed`]: crate::conversations::DiscussionAttention::RunFailed
     pub fn dismiss_run_failure(&self, run_id: &str) -> Result<(), WorkbenchError> {
         crate::conversations::valid_id(run_id)?;
+        let retried = self.retry_failed_request(run_id)?;
         let state = self.writer()?;
         let transaction = rusqlite::Transaction::new_unchecked(
             &state.store.connection,
@@ -177,7 +182,7 @@ impl Workbench {
             )
             .optional()?
             .ok_or_else(|| WorkbenchError::NotFound("The agent run does not exist.".into()))?;
-        if worker || !ended {
+        if (worker && !retried) || !ended {
             return Err(WorkbenchError::Conflict(
                 "Only a failed or interrupted run of your own agent can be dismissed.".into(),
             ));

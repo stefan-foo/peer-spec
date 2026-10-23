@@ -1,7 +1,7 @@
 import type { AgentRunStatus, RunWorkStep, RunWorkStepKind } from "../../generated/bindings";
 import { pluralize } from "../../components/pluralize";
 import { plainReasoning } from "./plainReasoning";
-import { isActiveStatus, isDismissibleFailure } from "./runPresentation";
+import { isActiveStatus, isDismissibleFailure, isProvisionalPlaceholder } from "./runPresentation";
 
 /** Display metadata for reported work; duration covers observed steps, never an inferred turn. */
 export interface WorkLineModel {
@@ -19,9 +19,9 @@ export interface WorkLineModel {
    */
   failure: string | null;
   /**
-   * A stopped run's line, "Stopped after 41s" or "Stopped" when no duration was reported: stopping is
-   * a regular way for a turn to end, not a failure, so it is told by status alone and in a neutral
-   * tone; `null` for any other status.
+   * A stopped run's line, "Stopped after 41s", or "Stopped" when no duration was reported or it was
+   * under a second: stopping is a regular way for a turn to end, not a failure, so it is told by
+   * status alone and in a neutral tone; `null` for any other status.
    */
   stopped: string | null;
   /** Whether the line starts expanded: while the agent works, and on a failure, which needs the person. */
@@ -39,8 +39,9 @@ export interface WorkLineModel {
     live: boolean;
   }[];
   /**
-   * The agent's interim message of a running turn, shown in chat outside the folded steps; `null` once
-   * the turn settles (the transcript then owns the answer) or while none is streamed.
+   * The agent's interim message of a running turn, shown in chat outside the folded steps, and the
+   * partial answer a stopped turn kept, shown muted under its line; `null` once any other turn
+   * settles (the transcript then owns the answer) or while none is streamed.
    */
   interim: string | null;
   /**
@@ -117,7 +118,8 @@ function instant(value: string | null): number | null {
  * Counts only provider-reported activity. Retention notices never count as work.
  *
  * `interimText` is the run's streamed provisional answer. It carries no observation time, so while
- * the run is active it is shown after every reported step; a settled run has none.
+ * the run is active it is shown after every reported step; a stopped run keeps what it streamed
+ * (never the core's in-progress placeholder), any other settled run has none.
  *
  * `interimHtml` is the run's rendered preview (`AgentRun.provisional_html`), shown the same way.
  *
@@ -137,6 +139,8 @@ export function workLineModel(
   const active = status !== null && isActiveStatus(status);
   const failure = status !== null && isDismissibleFailure(status) ? error : null;
   const stopped = status === "Stopped";
+  // A stopped turn keeps the partial answer it streamed; the placeholder is not the agent's text.
+  const keepsInterim = active || (stopped && !isProvisionalPlaceholder(interimText));
   const reported = steps ?? [];
   const starts = reported.flatMap((step) => {
     const time = instant(step.started_at);
@@ -180,13 +184,17 @@ export function workLineModel(
     elapsed: duration,
     startedAt: start,
     failure,
-    stopped: stopped ? (duration === null ? heading : `${heading} after ${duration}`) : null,
+    stopped: stopped
+      ? elapsed === null || elapsed < 1000 || duration === null
+        ? heading
+        : `${heading} after ${duration}`
+      : null,
     open: active || failure !== null,
     visible: active || reported.length > 0 || failure !== null || stopped,
     // While the agent works the line reads "Working · 0:05"; the counts follow once it settles.
     summary: active ? timing : [timing, ...activities].join(" · "),
-    interim: active && interimText.trim() !== "" ? interimText : null,
-    interimHtml: active && interimHtml !== null && interimHtml.trim() !== "" ? interimHtml : null,
+    interim: keepsInterim && interimText.trim() !== "" ? interimText : null,
+    interimHtml: keepsInterim && interimHtml !== null && interimHtml.trim() !== "" ? interimHtml : null,
     steps: reported.map((step, index) => ({
       kind: step.kind,
       verb: stepVerbs[step.kind],

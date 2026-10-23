@@ -286,6 +286,33 @@ describe("A failed run", () => {
     expect(session.getSnapshot().pendingAction?.notice?.text).toContain("already has an active agent turn");
   });
 
+  it("waits for the discussion's turn when the core refuses while it runs, then admits on its own", async () => {
+    const host = fakeApi();
+    let snapshot: { conversation: { message_version: number }; active_run_id: string | null; latest_run_id: string } = {
+      conversation: { message_version: 7 },
+      active_run_id: "r1",
+      latest_run_id: "r1",
+    };
+    host.api.conversationSnapshot = () => Promise.resolve(snapshot as ConversationSnapshot);
+    host.behavior.begin.push(failure("conflict", "This discussion already has an active agent turn."));
+    const session = await readySession(host);
+
+    await session.retryFailedRun("r-failed");
+    const waiting = session.getSnapshot().pendingAction;
+    expect(waiting?.waitsForTurn).toBe(true);
+    expect(waiting?.notice?.severity).toBe("information");
+    expect(host.calls.begin).toHaveLength(1);
+
+    // The turn ended and answered: the action is admitted again at the new revision, once.
+    snapshot = { conversation: { message_version: 8 }, active_run_id: null, latest_run_id: "r1" };
+    session.requestState();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(host.calls.begin).toHaveLength(2);
+    expect(session.getSnapshot().pendingAction).toBeNull();
+  });
+
   it("dismisses the failure through the core and reads the discussion again", async () => {
     const host = fakeApi();
     const session = await readySession(host);

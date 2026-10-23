@@ -353,6 +353,9 @@ pub(crate) struct PreparationRequest<'a> {
     pub specification: &'a SpecificationRoot,
     /// The context's pending proposal, only while it is still pending.
     pub pending: Option<&'a PendingEntries>,
+    /// The decided proposal a `NeedsSync` record names: its edits were collected, so resetting
+    /// them away is synchronization, not a discard.
+    pub collected: Option<&'a PendingEntries>,
     /// The proposal a refinement turn applies into the workspace (REQ-102.9).
     pub refine: Option<&'a PendingEntries>,
 }
@@ -624,7 +627,7 @@ pub(crate) fn prepare_turn(
     refine: Option<&PendingEntries>,
     cancellation: &Cancellation,
 ) -> Result<Preparation, WorkbenchError> {
-    let (record, pending) = {
+    let (record, pending, collected) = {
         let reads = core.reads()?;
         let record = load(&reads, &run.context_id)?;
         if record
@@ -635,22 +638,35 @@ pub(crate) fn prepare_turn(
                 "The agent workspace is not reserved for this turn.".into(),
             ));
         }
-        let pending = match record.as_ref() {
+        let (pending, collected) = match record.as_ref() {
             Some(record) if record.settled == SettledState::Collected => {
                 match &record.proposal_id {
                     Some(id) => {
                         let carried = crate::review::carried_proposal(&reads, id)?;
-                        carried.pending.then(|| PendingEntries {
+                        let pending = carried.pending.then(|| PendingEntries {
                             proposal_id: id.clone(),
                             entries: carried.entries,
-                        })
+                        });
+                        (pending, None)
                     }
-                    None => None,
+                    None => (None, None),
                 }
             }
-            _ => None,
+            Some(WorkspaceRecord {
+                settled: SettledState::NeedsSync,
+                proposal_id: Some(id),
+                ..
+            }) => {
+                let carried = crate::review::carried_proposal(&reads, id)?;
+                let collected = PendingEntries {
+                    proposal_id: id.clone(),
+                    entries: carried.entries,
+                };
+                (None, Some(collected))
+            }
+            _ => (None, None),
         };
-        (record, pending)
+        (record, pending, collected)
     };
     prepare(
         core.directory(),
@@ -660,6 +676,7 @@ pub(crate) fn prepare_turn(
             record,
             specification,
             pending: pending.as_ref(),
+            collected: collected.as_ref(),
             refine,
         },
         core.objects(),
@@ -797,6 +814,7 @@ pub(crate) fn prepare(
         record,
         specification,
         pending,
+        collected,
         refine,
     } = request;
     if let Some(record) = &record
@@ -860,8 +878,18 @@ pub(crate) fn prepare(
     // The files the settled state says the copy holds, and what differs from them.
     let mut differences = Vec::new();
     let mut expected = None;
+    // What differs from the copy's collected state: the base with the decided proposal's edits
+    // when a `NeedsSync` record names one, else `differences`. Only these paths are discarded.
+    let mut uncollected = None;
     if let (Some(record), Some(observed), Some(root)) = (&record, &observed, &workspace) {
         let base = from_base(&record.base)?;
+        if let Some(collected) = collected.filter(|collected| {
+            record.settled == SettledState::NeedsSync
+                && record.proposal_id.as_deref() == Some(collected.proposal_id.as_str())
+        }) && let Ok(files) = reapplied(&base, collected)
+        {
+            uncollected = Some(observed.differences(root, &files, cancellation)?);
+        }
         match pending.map(|pending| reapplied(&base, pending)) {
             None => {
                 differences = observed.differences(root, &base, cancellation)?;
@@ -948,7 +976,12 @@ pub(crate) fn prepare(
     if let (Some(root), Some(observed)) = (&workspace, &observed)
         && observed.addressable()
     {
-        let discarded = observed.discarded(root, &differences, &target, cancellation)?;
+        let discarded = observed.discarded(
+            root,
+            uncollected.as_ref().unwrap_or(&differences),
+            &target,
+            cancellation,
+        )?;
         match observed.reset(
             root,
             &context,

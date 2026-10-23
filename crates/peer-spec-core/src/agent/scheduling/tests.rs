@@ -860,7 +860,8 @@ fn scheduling_single_worker_includes_origin_history_and_keeps_ask_context_separa
     assert_eq!(frozen.instruction().unwrap(), "Exact worker instruction");
     let context = worker_context(&state, &job.run_id, &frozen.configuration)
         .unwrap()
-        .unwrap();
+        .unwrap()
+        .id;
     assert_ne!(context, job.context_id);
     assert_eq!(
         state
@@ -1097,16 +1098,21 @@ fn scheduling_only_bounded_correspondence_failures_authorize_reconciliation() {
     );
 }
 
+/// A provider context is bound to its configuration: when the worker's configuration changes,
+/// or its context is fenced by an uncertain delivery of a turn that has ended, the next job starts
+/// a new context on its own with a neutral notice instead of being refused.
 #[test]
-fn scheduling_uncertain_worker_context_requires_explicit_fresh_request() {
+fn scheduling_worker_context_rotates_with_a_notice_instead_of_refusing() {
     let fixture = ProposalFixture::new();
     let app = restart_in_mode(&fixture, EditingMode::SingleWorker);
     let job = enqueue(&app, &fixture.conversation_id, None);
     let state = app.writer().unwrap();
     let mut input = persistence::admission(&state.store.connection, &job.run_id).unwrap();
-    let context = worker_context(&state, &job.run_id, &input.configuration)
+    let first = worker_context(&state, &job.run_id, &input.configuration)
         .unwrap()
         .unwrap();
+    assert_eq!(first.notice, None);
+    let context = first.id;
     state
         .store
         .connection
@@ -1115,33 +1121,42 @@ fn scheduling_uncertain_worker_context_requires_explicit_fresh_request() {
             params![context, job.run_id],
         )
         .unwrap();
-    input.configuration.model = crate::agent::ModelRef::codex("different model");
-    assert!(worker_context(&state, &job.run_id, &input.configuration).is_err());
-    drop(state);
-    let view = app.editing_activity(&fixture.specification_id).unwrap();
-    app.next_worker_context(&fixture.specification_id, view.revision, false)
+    // The same configuration continues; the fence of this very run is judged by continuity.
+    let same = worker_context(&state, &job.run_id, &input.configuration)
+        .unwrap()
         .unwrap();
-    let next = enqueue(&app, &fixture.conversation_id, None);
-    let state = app.writer().unwrap();
-    let mut input = persistence::admission(&state.store.connection, &next.run_id).unwrap();
-    input.worker_context_action(Some("Fresh")).unwrap();
-    let encoded = serde_json::to_string(&input).unwrap();
+    assert_eq!(same.id, context);
+    assert_eq!(same.notice, None);
+    input.configuration.model = crate::agent::ModelRef::codex("different model");
+    let rotated = worker_context(&state, &job.run_id, &input.configuration)
+        .unwrap()
+        .unwrap();
+    assert_ne!(rotated.id, context);
+    assert_eq!(rotated.notice.as_deref(), Some("New Codex session"));
+
+    // Another turn that sent into the context ended without an acknowledgement: the context is
+    // replaced although nothing else changed.
     state
         .store
         .connection
         .execute(
-            "UPDATE agent_admissions SET input=?2,digest=?3 WHERE run_id=?1",
-            params![
-                next.run_id,
-                encoded,
-                crate::files::digest(encoded.as_bytes())
-            ],
+            "INSERT INTO agent_continuity(context_id,pending_run_id) VALUES(?1,?2)",
+            params![rotated.id, fixture.run_id],
         )
         .unwrap();
-    let fresh = worker_context(&state, &next.run_id, &input.configuration)
+    state
+        .store
+        .connection
+        .execute(
+            "UPDATE agent_runs SET snapshot=json_set(snapshot,'$.status','Failed') WHERE id=?1",
+            [&fixture.run_id],
+        )
+        .unwrap();
+    let replaced = worker_context(&state, &job.run_id, &input.configuration)
         .unwrap()
         .unwrap();
-    assert_ne!(context, fresh);
+    assert_ne!(replaced.id, rotated.id);
+    assert!(replaced.notice.is_some());
 }
 
 #[test]
@@ -3017,6 +3032,53 @@ fn scheduling_failure_pauses_with_its_reason_and_retry_resumes() {
         app.agent_run(&retry_id).unwrap().status,
         AgentRunStatus::Queued
     );
+}
+
+/// Dismissing a queued request's failure restarts it: the request runs again under a new identity
+/// at its position and the paused queue resumes, in Sequential sessions and for the Single
+/// worker's runs alike; the dismissed failure no longer pauses the queue.
+#[test]
+fn dismissing_a_queued_failure_retries_the_request_and_resumes_the_queue() {
+    for mode in [EditingMode::SequentialSessions, EditingMode::SingleWorker] {
+        let fixture = ProposalFixture::new();
+        let app = restart_in_mode(&fixture, mode);
+        let first = enqueue(&app, &fixture.conversation_id, None);
+        unpause_without_dispatch(&app, &fixture.specification_id);
+        ended(&app, &first, "Running", AgentRunStatus::Failed);
+        assert!(matches!(
+            claim(&app, &fixture.specification_id),
+            dispatch::HeadClaim::Idle
+        ));
+        let paused = app.editing_activity(&fixture.specification_id).unwrap();
+        assert_eq!(paused.pause_reason, Some(QueuePauseReason::RequestFailed));
+
+        make_unavailable(&app, &fixture.specification_id);
+        app.dismiss_run_failure(&first.run_id).unwrap();
+        let resumed = app.editing_activity(&fixture.specification_id).unwrap();
+        assert!(!resumed.paused, "{mode:?}");
+        assert_eq!(resumed.pause_reason, None);
+        assert_eq!(
+            job_of(&resumed, &first.run_id).state,
+            EditingJobState::Skipped
+        );
+        let again = resumed
+            .jobs
+            .iter()
+            .find(|job| job.job_id != first.run_id)
+            .expect("the request runs again");
+        assert_eq!(again.state, EditingJobState::Queued);
+        assert_eq!(again.queue_position, Some(1));
+        assert!(
+            app.core
+                .queue_wakeups()
+                .await_waiting(&fixture.specification_id, WAKE_BOUND)
+        );
+        assert!(
+            !app.editing_activity(&fixture.specification_id)
+                .unwrap()
+                .paused
+        );
+    }
 }
 
 /// Cancel-only removes one settled blocker, preserves immutable run/input/message evidence, and

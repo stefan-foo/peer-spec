@@ -216,6 +216,7 @@ describe("sendAdvice", () => {
       intent: "Answer",
       admitting: false,
       mayRetire: false,
+      waitsForTurn: false,
       notice: null,
     } as const;
     expect(advise({ pendingAction: pending }).canSend).toBe(false);

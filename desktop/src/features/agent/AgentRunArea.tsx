@@ -65,9 +65,11 @@ export function AgentRunArea({
       {shown !== null && (
         <>
           <WorkspaceResult run={shown} />
+          {/* A stopped turn keeps its partial answer in its transcript line instead. */}
           {!active &&
             shown.status !== "Completed" &&
             shown.status !== "Failed" &&
+            shown.status !== "Stopped" &&
             shown.provisional_text !== "" &&
             !isProvisionalPlaceholder(shown.provisional_text) && (
               <ProvisionalText text={shown.provisional_text} />
