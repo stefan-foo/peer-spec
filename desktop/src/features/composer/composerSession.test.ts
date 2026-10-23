@@ -131,7 +131,7 @@ function fakeApi() {
     locateSkillMentions: () => Promise.resolve([]),
     locatePeerTokens: () => Promise.resolve([]),
     locateReferences: () => Promise.resolve([]),
-    validateSkillMentions: never,
+    prepareSkillMentions: never,
     refinePrompt: never,
     cancelOperation: never,
   };

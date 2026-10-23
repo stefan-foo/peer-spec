@@ -511,7 +511,8 @@ export function Composer({
               steer: steerUnavailable === null ? steerShortcut : null,
             })
           }
-          catalog={(operationId) => discoverSkills(operationId, owner)}
+          catalog={(operationId) => discoverSkills(operationId, owner, chosen?.provider ?? null)}
+          catalogKey={chosen?.provider ?? ""}
           focusRequest={focusRequest + returnedFocus}
           onSend={send}
           onSendAlternate={steer}

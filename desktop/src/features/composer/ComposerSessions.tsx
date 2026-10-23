@@ -13,7 +13,7 @@ import {
   setDraftVisibility,
   submissionReceipt,
   submitAndAct,
-  validateSkillMentions,
+  prepareSkillMentions,
 } from "../../ipc/composer";
 import {
   agentAction,
@@ -59,7 +59,7 @@ const hostApi: ComposerApi = {
   locateSkillMentions,
   locatePeerTokens,
   locateReferences,
-  validateSkillMentions,
+  prepareSkillMentions,
   refinePrompt,
   cancelOperation,
 };

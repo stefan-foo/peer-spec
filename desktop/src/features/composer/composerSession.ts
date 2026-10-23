@@ -19,6 +19,7 @@ import type {
   LocatedSkillMention,
   Message,
   PersonAgent,
+  ProviderKind,
   RecipientUnavailable,
   SubmitReceipt,
   SubmitRequest,
@@ -109,7 +110,13 @@ export interface ComposerApi extends SubmissionApi {
   locateSkillMentions: (body: string) => Promise<LocatedSkillMention[]>;
   locatePeerTokens: (body: string) => Promise<LocatedPeerToken[]>;
   locateReferences: (body: string) => Promise<LocatedSpecReference[]>;
-  validateSkillMentions: (operationId: string, owner: DiscussionOwner, body: string) => Promise<unknown>;
+  /** The body as it is sent to `provider`: typed `$name`s of its skills pinned, every selection checked. */
+  prepareSkillMentions: (
+    operationId: string,
+    owner: DiscussionOwner,
+    provider: ProviderKind | null,
+    body: string,
+  ) => Promise<string>;
   refinePrompt: (operationId: string, owner: DiscussionOwner, draft: string) => Promise<string>;
   cancelOperation: (operationId: string) => Promise<unknown>;
 }
@@ -955,13 +962,30 @@ export class ComposerSession {
     };
   }
 
-  /** Pinned skill selections must still match the provider's current discovery (a damaged or changed one is refused). */
+  /**
+   * Pinned skill selections must still match the provider's current discovery (a damaged or changed one is
+   * refused). A message to your agent with a typed `$name` of one of the model's skills takes that skill as a
+   * selection, saved into the draft before it is sent, so it shows in the transcript like a chosen one.
+   */
   private async checkSkills(): Promise<boolean> {
     const body = this.current.draft.body;
     try {
       const located = await this.deps.api.locateSkillMentions(body);
-      if (located.length > 0) {
-        await this.deps.api.validateSkillMentions(this.deps.newId(), this.owner, body);
+      const mayType = this.frozen?.to.kind === "own_agent" && body.includes("$");
+      if (located.length === 0 && !mayType) return true;
+      const prepared = await this.deps.api.prepareSkillMentions(
+        this.deps.newId(),
+        this.owner,
+        this.current.model?.model.provider ?? null,
+        body,
+      );
+      if (prepared === body) return true;
+      this.edits += 1;
+      this.patch({ projection: await this.projectSource(prepared) });
+      await this.save();
+      if (this.hasUnsaved()) {
+        this.patch({ failure: "Message not sent: the draft could not be saved. Your draft is kept." });
+        return false;
       }
       return true;
     } catch (error: unknown) {
