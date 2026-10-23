@@ -10,6 +10,7 @@ mod capture;
 mod choice;
 mod composer;
 mod continuity;
+pub(crate) mod cost;
 mod follow_ups;
 pub mod instructions;
 mod launch_discovery;
@@ -110,6 +111,7 @@ use std::time::{Duration, Instant};
 pub use submission::{
     SubmitAction, SubmitReceipt, SubmitRequest, SuggestedReplyReceipt, TurnStartReason,
 };
+pub use cost::{ContextCost, CostTotal, ProviderCost};
 pub use types::*;
 pub use usage::{
     ContextObservation, ContextScope, ContextState, ContextUsage, TokenCounts, UsageGap,
