@@ -509,6 +509,86 @@ fn follow_up(claude: &Claude, previous: &AgentRun) -> AgentRun {
     run
 }
 
+/// Claude Code's skills are the packages of its skill folders, listed without Codex (turned off
+/// here). A typed `$name` of one is pinned at send, and the turn's user message carries the
+/// captured instructions and package folder, as OpenCode's prompt does.
+#[test]
+fn a_claude_turn_receives_the_captured_instructions_of_a_selected_skill() {
+    let claude = Claude::new(json!({}));
+    let app = &claude.app;
+    app.save_provider_program(
+        ProviderKind::Codex,
+        crate::agent::ProviderProgram {
+            enabled: false,
+            executable_path: None,
+        },
+    )
+    .unwrap();
+    let package = claude
+        .fixture
+        .root
+        .join("spec/.claude/skills/claude-inline-test");
+    std::fs::create_dir_all(package.join("references")).unwrap();
+    std::fs::write(
+        package.join("SKILL.md"),
+        "---\nname: claude-inline-test\ndescription: Inline test\n---\nAsk the hard questions in references/rules.md.\n",
+    )
+    .unwrap();
+    std::fs::write(package.join("references/rules.md"), "Hard questions").unwrap();
+    let owner =
+        crate::conversations::DiscussionOwner::specification(&claude.fixture.specification_id);
+    let catalog = app
+        .discover_skills(&owner, None, &Cancellation::new())
+        .unwrap();
+    let skill = catalog
+        .skills
+        .iter()
+        .find(|skill| skill.name == "claude-inline-test")
+        .unwrap_or_else(|| panic!("{:?}", catalog.diagnostics));
+    assert!(skill.is_project);
+    let body = app
+        .prepare_skill_mentions(
+            &owner,
+            None,
+            "Grill me: $claude-inline-test",
+            &Cancellation::new(),
+        )
+        .unwrap();
+    assert_eq!(body, format!("Grill me: {}", skill.mention));
+    let draft = app
+        .start_reply_draft(
+            &claude.fixture.conversation_id,
+            &uuid::Uuid::new_v4().to_string(),
+        )
+        .unwrap();
+    let draft = app
+        .save_draft(&draft.id, draft.revision, &draft.title, &body)
+        .unwrap();
+    app.submit_message(&draft.id, draft.revision, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+
+    let run = claude.finished(AgentActionIntent::Answer);
+    assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
+    let text = last_user_text(&claude);
+    assert!(text.contains("Grill me: $claude-inline-test"), "{text}");
+    assert!(text.contains("Ask the hard questions in references/rules.md."));
+    let selected = text
+        .split_once("Commands follow Peer Spec's approval settings.\n")
+        .unwrap()
+        .1;
+    let selected: Value = serde_json::Deserializer::from_str(selected)
+        .into_iter()
+        .next()
+        .unwrap()
+        .unwrap();
+    let captured = PathBuf::from(selected[0]["package_directory"].as_str().unwrap());
+    assert_ne!(captured, package);
+    assert_eq!(
+        std::fs::read_to_string(captured.join("references/rules.md")).unwrap(),
+        "Hard questions"
+    );
+}
+
 /// SCN-240, SCN-241: a session start outside the invocation contract (another model, a managed
 /// MCP server) refuses the turn, naming what was found; nothing is posted.
 #[test]

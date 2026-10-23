@@ -1,9 +1,9 @@
 //! One Claude Code turn: checks, continuity, the context's process, its stream and Stop (SPEC-010
 //! E13, SPEC-026 D10).
 //!
-//! 1. Refuses what this increment does not run (`$` skills, reconciliation) and a Claude Code
-//!    that is off, missing, too old or signed out, before anything starts; validates the model
-//!    and level against the program's discovered models (`model_cache`, SPEC-021 D7).
+//! 1. Refuses what this increment does not run (reconciliation) and a Claude Code that is off,
+//!    missing, too old or signed out, before anything starts; validates the model and level
+//!    against the program's discovered models (`model_cache`, SPEC-021 D7).
 //! 2. Loads the context's continuity: a bound context resumes its Claude Code session, whose
 //!    boundary must match; a new one gets a session identity chosen here. The continuity fence
 //!    is set before the message is written, as for Codex.
@@ -114,11 +114,6 @@ pub(in crate::agent) fn turn(
     commands: &mpsc::Receiver<Command>,
 ) -> Result<FinalOutput, WorkbenchError> {
     stop.check()?;
-    if !capture.skill_inputs.is_empty() {
-        return Err(unavailable(
-            "Claude Code cannot use $ skills in Peer Spec yet. Remove the skill mention or choose a Codex model. No agent turn was started.",
-        ));
-    }
     if capture.is_reconciliation()? {
         return Err(unavailable(
             "Claude Code cannot run reconciliation turns in Peer Spec yet. No agent turn was started.",
@@ -189,7 +184,7 @@ pub(in crate::agent) fn turn(
         turn_context: &folder.turn_context,
         attachments: &folder.attachments,
     };
-    let message = user_message(capture, grant, paths, &message_id)?;
+    let message = user_message(capture, grant, paths, &message_id, stop.cancellation())?;
     let model = &configuration.model.model_id;
     let invocation = Invocation {
         executable: &executable,
@@ -343,18 +338,24 @@ fn boundary(capture: &Capture, policy: &ContainmentPolicy) -> Value {
     })
 }
 
-/// The one user message of a turn: the turn prompt, then each application or untrusted context
-/// entry in its own marked section (Codex receives the same entries as structured context), changed
-/// stable instructions included (SPEC-026 D4, probe 1). The turn context states the editing means
-/// of `grant`. The prompt and the entries are recorded as the turn's effective input (SPEC-020
-/// REQ-132.3); no output schema is sent (SPEC-026 D1).
+/// The one user message of a turn: the turn prompt with the skills the message selected (their
+/// captured instructions, as OpenCode receives them; Claude Code's own skill loading stays off),
+/// then each application or untrusted context entry in its own marked section (Codex receives the
+/// same entries as structured context), changed stable instructions included (SPEC-026 D4, probe
+/// 1). The turn context states the editing means of `grant`. The prompt and the entries are
+/// recorded as the turn's effective input (SPEC-020 REQ-132.3); no output schema is sent
+/// (SPEC-026 D1).
 fn user_message(
     capture: &Capture,
     grant: Grant<'_>,
     paths: TurnPaths<'_>,
     message_id: &str,
+    cancellation: &Cancellation,
 ) -> Result<Value, WorkbenchError> {
-    let prompt = capture.turn_prompt()?;
+    let mut prompt = capture.turn_prompt()?;
+    if let Some(skills) = crate::agent::skills::selected_skills_prompt(capture, cancellation)? {
+        prompt.push_str(&skills);
+    }
     let context = capture.additional_context(grant.editing_means(), Some(paths))?;
     instructions::record_effective_input(capture, &prompt, &context, None)?;
     let mut text = prompt;
@@ -1328,6 +1329,20 @@ impl Live<'_> {
                 ));
             }
             let id = delivery.receipt.request_id;
+            // A skill's instructions come with a turn's own message, so a message selecting
+            // one waits for the next turn, as OpenCode's does.
+            let refusal = match crate::skill_mentions::decode(&delivery.source_body) {
+                Ok(mentions) if mentions.is_empty() => None,
+                Ok(_) => Some(
+                    "Claude Code can't take skill selections during a turn. The message will be sent after the turn."
+                        .to_owned(),
+                ),
+                Err(error) => Some(error.to_string()),
+            };
+            if let Some(refusal) = refusal {
+                self.settle(state, run, &id, AgentSteeringStatus::Rejected, &refusal);
+                continue;
+            }
             let message = json!({
                 "type": "user",
                 "uuid": id,

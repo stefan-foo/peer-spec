@@ -50,7 +50,7 @@ function offlineSession(): ComposerSession {
         locateSkillMentions: never,
         locatePeerTokens: never,
         locateReferences: never,
-        validateSkillMentions: never,
+        prepareSkillMentions: never,
         refinePrompt: never,
         cancelOperation: never,
       },

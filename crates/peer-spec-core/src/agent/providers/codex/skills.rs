@@ -1,5 +1,6 @@
 //! Codex skill discovery (`skills/list`): the catalog Codex reports for one working directory.
-//! Binding selections to verified package bytes is `agent::skills`.
+//! Binding selections to verified package bytes, and the other providers' catalogs, is
+//! `agent::skills`.
 use super::{executable, policy, transport::Transport};
 use crate::agent::SessionSwitches;
 use crate::platform;
@@ -13,7 +14,8 @@ use std::path::Path;
 const CATALOG_LIMIT: usize = 2_000;
 
 /// Required provider metadata is decoded explicitly; malformed entries cannot become selections.
-#[derive(Deserialize)]
+/// The skill folders of the other providers (`agent::skills`) produce the same entries.
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(in crate::agent) struct ProviderSkill {
     pub(in crate::agent) name: String,

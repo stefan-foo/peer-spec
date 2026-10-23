@@ -85,6 +85,42 @@ fn only_active_markdown_links_decode_and_damaged_selections_are_errors() {
 }
 
 #[test]
+fn typed_names_are_plain_text_outside_links_code_and_quotes() {
+    let mention = encode(
+        "picked",
+        &crate::test_support::absolute("/p/SKILL.md"),
+        &"d".repeat(64),
+    )
+    .unwrap();
+    let body = format!(
+        "$grill-me first, then $my_skill.\nCost: US$5, a\\$escaped and $HOME/x {mention}\n\n`$code`\n\n```\n$fenced\n```\n\n> $quoted\n\n[$label](https://example.com) ($paren) $"
+    );
+    let typed = typed_names(&body);
+    let names: Vec<&str> = typed.iter().map(|typed| typed.name.as_str()).collect();
+    assert_eq!(names, ["grill-me", "my_skill", "HOME", "paren"]);
+    for found in &typed {
+        assert_eq!(&body[found.range.clone()], format!("${}", found.name));
+    }
+}
+
+#[test]
+fn readable_text_shows_selections_by_their_name() {
+    let mention = encode(
+        "grill-me",
+        &crate::test_support::absolute("/p/SKILL.md"),
+        &"e".repeat(64),
+    )
+    .unwrap();
+    let body = format!("Grill me with {mention} now. `{mention}`");
+    assert_eq!(
+        readable(&body),
+        format!("Grill me with $grill-me now. `{mention}`")
+    );
+    let damaged = "Use [$x](</p/SKILL.md#peer-skill=short>).";
+    assert_eq!(readable(damaged), damaged);
+}
+
+#[test]
 fn encoding_refuses_identities_that_decoding_would_not_accept() {
     let digest = "c".repeat(64);
     assert!(encode("", "/p/SKILL.md", &digest).is_err());

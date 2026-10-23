@@ -8,8 +8,8 @@
 use peer_spec_core::agent::skills::{AgentSkill, SkillCatalog};
 use peer_spec_core::agent::{
     AgentConfiguration, AgentRequestReceipt, AgentSetup, ComposerState, FollowUpDelivery,
-    FollowUpList, FollowUpReceipt, FollowUpRequest, SteerWithMessage, SubmitReceipt, SubmitRequest,
-    SuggestedReplyReceipt,
+    FollowUpList, FollowUpReceipt, FollowUpRequest, ProviderKind, SteerWithMessage, SubmitReceipt,
+    SubmitRequest, SuggestedReplyReceipt,
 };
 use peer_spec_core::anchors::{AnchorKind, Utf16Range};
 use peer_spec_core::conversations::{
@@ -393,39 +393,42 @@ pub async fn latest_agent_setup(
     Ok(workbench.latest_agent_setup().await)
 }
 
-/// The skills selectable in the discussions of `owner` (a specification's folder, or a project
-/// discussion's repository root), discovered without a model turn. Cancellable under
-/// `operation_id`.
+/// The skills of `provider` (`None`: the Settings default model's provider) selectable in the
+/// discussions of `owner` (a specification's folder, or a project discussion's repository root),
+/// discovered without a model turn. Cancellable under `operation_id`.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn discover_skills(
     launched: State<'_, LaunchedWorkbench>,
     operation_id: String,
     owner: DiscussionOwner,
+    provider: Option<ProviderKind>,
 ) -> Result<SkillCatalog, WorkbenchFailure> {
     run_operation(
         workbench(&launched)?,
         Lane::External,
         operation_id,
-        move |workbench, cancellation| workbench.discover_skills(&owner, &cancellation),
+        move |workbench, cancellation| workbench.discover_skills(&owner, provider, &cancellation),
     )
     .await
 }
 
-/// Refuses a body whose pinned skill selections changed or became unavailable. Cancellable under
-/// `operation_id`.
+/// The `body` as it is sent to `provider` (`None`: the Settings default model's provider): typed
+/// `$name`s of its skills pinned, and every selection checked; refuses a selection that changed
+/// or became unavailable. Cancellable under `operation_id`.
 #[tauri::command(rename_all = "snake_case")]
-pub async fn validate_skill_mentions(
+pub async fn prepare_skill_mentions(
     launched: State<'_, LaunchedWorkbench>,
     operation_id: String,
     owner: DiscussionOwner,
+    provider: Option<ProviderKind>,
     body: String,
-) -> Result<(), WorkbenchFailure> {
+) -> Result<String, WorkbenchFailure> {
     run_operation(
         workbench(&launched)?,
         Lane::External,
         operation_id,
         move |workbench, cancellation| {
-            workbench.validate_skill_mentions(&owner, &body, &cancellation)
+            workbench.prepare_skill_mentions(&owner, provider, &body, &cancellation)
         },
     )
     .await

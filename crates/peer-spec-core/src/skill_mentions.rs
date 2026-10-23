@@ -9,6 +9,8 @@
 //! - [`encode`] builds the canonical mention for a validated skill identity and package digest.
 //! - [`decode`] finds the active mentions of a body. Only real Markdown links outside block quotes
 //!   activate; code spans, fenced code and quoted text stay ordinary text.
+//! - [`typed_names`] finds `$name`s typed as plain text, which `agent::skills` pins when they name
+//!   a skill of the provider's catalog.
 //! - [`rank`] orders a discovered catalog for a completion query: project skills first, then the
 //!   best match bucket, then the earliest or closest match, then the name in natural order.
 //!
@@ -113,6 +115,115 @@ pub fn decode(body: &str) -> Result<Vec<SkillMention>, WorkbenchError> {
         }
     }
     Ok(result)
+}
+
+/// `body` with each active mention written as its `$name` label, as a reader sees it (a
+/// discussion's provisional title). A damaged selection stays as written: a submitted body was
+/// already checked by [`decode`], so this only presents text.
+pub fn readable(body: &str) -> String {
+    let Ok(mentions) = decode(body) else {
+        return body.to_owned();
+    };
+    let mut text = String::with_capacity(body.len());
+    let mut copied = 0;
+    for mention in mentions {
+        text.push_str(&body[copied..mention.range.start]);
+        text.push('$');
+        text.push_str(&mention.name);
+        copied = mention.range.end;
+    }
+    text.push_str(&body[copied..]);
+    text
+}
+
+/// A `$name` typed as plain text rather than chosen from the list: outside links, code and block
+/// quotes, after a space, punctuation or the start of a line. `range` covers `$name` in the body
+/// it was found in. Whether it names a skill is the provider catalog's answer
+/// (`agent::skills`); here it is only text of the invocation name's form.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TypedName {
+    pub range: Range<usize>,
+    pub name: String,
+}
+
+/// Finds the typed `$name`s of `body` in source order (see [`TypedName`]). Sentence punctuation
+/// after a name (`$review.` or `$review:`) is not part of it; text whose source differs from what
+/// Markdown shows (an escape such as `\$review`, an entity) is never a typed name.
+pub fn typed_names(body: &str) -> Vec<TypedName> {
+    let mut result = Vec::new();
+    let mut quoted = 0usize;
+    let mut linked = 0usize;
+    let mut fenced = 0usize;
+    // Adjacent text events (Markdown splits text at possible delimiters such as `_`) form one run
+    // of plain source; a part whose source is not its text ends the run and is skipped.
+    let mut run: Option<Range<usize>> = None;
+    for (event, range) in Parser::new(body).into_offset_iter() {
+        if let Event::Text(text) = &event
+            && quoted == 0
+            && linked == 0
+            && fenced == 0
+        {
+            let exact = &body[range.clone()] == text.as_ref();
+            let adjacent = run
+                .as_ref()
+                .is_some_and(|current| current.end == range.start);
+            if exact && adjacent {
+                if let Some(current) = run.as_mut() {
+                    current.end = range.end;
+                }
+                continue;
+            }
+            if let Some(done) = run.take() {
+                scan_typed(body, done, &mut result);
+            }
+            run = exact.then_some(range);
+            continue;
+        }
+        if let Some(done) = run.take() {
+            scan_typed(body, done, &mut result);
+        }
+        match event {
+            Event::Start(Tag::BlockQuote(_)) => quoted += 1,
+            Event::End(TagEnd::BlockQuote(_)) => quoted = quoted.saturating_sub(1),
+            Event::Start(Tag::Link { .. } | Tag::Image { .. }) => linked += 1,
+            Event::End(TagEnd::Link | TagEnd::Image) => linked = linked.saturating_sub(1),
+            Event::Start(Tag::CodeBlock(_)) => fenced += 1,
+            Event::End(TagEnd::CodeBlock) => fenced = fenced.saturating_sub(1),
+            _ => {}
+        }
+    }
+    if let Some(done) = run {
+        scan_typed(body, done, &mut result);
+    }
+    result
+}
+
+/// The typed names in the plain source `range` of `body`.
+fn scan_typed(body: &str, range: Range<usize>, result: &mut Vec<TypedName>) {
+    let name_character = |c: char| c.is_alphanumeric() || matches!(c, '-' | '_' | ':' | '.');
+    let text = &body[range.clone()];
+    for (offset, _) in text.match_indices('$') {
+        let start = range.start + offset;
+        if body[..start]
+            .chars()
+            .next_back()
+            .is_some_and(|before| name_character(before) || before == '$' || before == '\\')
+        {
+            continue;
+        }
+        let rest = &text[offset + 1..];
+        let length = rest
+            .find(|c: char| !name_character(c))
+            .unwrap_or(rest.len());
+        let name = rest[..length].trim_end_matches(['.', ':']);
+        if name.is_empty() || name.len() > MAX_NAME_BYTES {
+            continue;
+        }
+        result.push(TypedName {
+            range: start..start + 1 + name.len(),
+            name: name.to_owned(),
+        });
+    }
 }
 
 /// One active mention of a body as an interface receives it. The `utf8` offsets index the body's
