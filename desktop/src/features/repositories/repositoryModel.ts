@@ -91,6 +91,22 @@ export function filterWorktrees(
     : worktrees.filter((tree) => contains(tree.path, query) || contains(tree.branch, query));
 }
 
+/** A specification a sheet lets the user show or hide: its project-relative path and the title shown for it. */
+export interface SpecificationChoice {
+  path: string;
+  title: string;
+}
+
+/** Specifications whose title or path contains `query` (blank keeps all), in their order. */
+export function filterSpecificationChoices<T extends SpecificationChoice>(
+  choices: readonly T[],
+  query: string,
+): T[] {
+  return query.trim() === ""
+    ? [...choices]
+    : choices.filter((choice) => contains(choice.title, query) || contains(choice.path, query));
+}
+
 /** A worktree's title: its branch, `Detached at <sha>`, or `Bare repository`. */
 export function worktreeName(tree: RepositoryWorktree): string {
   return headName(tree.branch, tree.head, "Detached at ", "Bare repository");

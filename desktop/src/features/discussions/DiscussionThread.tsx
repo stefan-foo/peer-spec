@@ -1,4 +1,4 @@
-import { type CSSProperties, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Button, Icon, InlineNotice, type MenuAction, MenuButton, useFocusAfterBusy } from "../../components";
 import { useOpenDocument } from "../../app/OpenDocuments";
@@ -28,8 +28,6 @@ import { FindBar, type FindTarget } from "../reader/FindBar";
 import { copyFrameText } from "../reader/frameCopy";
 import { type ReaderControls, useReaderControls } from "../reader/ReaderControls";
 import { transcriptKey } from "../reader/readerState";
-import { readingColumnWidth } from "../reader/readingPresentation";
-import { useReadingPreferences } from "../reader/useReadingPreferences";
 import { CreationProposals } from "../review/CreationProposals";
 import { useTranscriptSuggestions } from "../review/ProposalSuggestions";
 import { firstTranscriptSpan } from "../review/transcriptSlots";
@@ -64,6 +62,7 @@ import { ThreadComposer } from "./ThreadComposer";
 import { ThreadParticipants } from "./ThreadParticipants";
 import { transcriptMarkup, transcriptWorkUpdates, unsentMessages } from "./transcriptMarkup";
 import { useReadAcknowledgement } from "./useReadAcknowledgement";
+import { useThreadColumnStyle } from "./useThreadColumnStyle";
 import { useTranscript } from "./useTranscript";
 import { useTranscriptFailure } from "./useTranscriptFailure";
 import { useTranscriptWork } from "./useTranscriptWork";
@@ -161,7 +160,7 @@ export function DiscussionThread({
   const reportReadingFailure = useCallback((message: string) => {
     setActionFailure(message);
   }, []);
-  const reading = useReadingPreferences(reportReadingFailure);
+  const columnStyle = useThreadColumnStyle(reportReadingFailure);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -595,15 +594,7 @@ export function DiscussionThread({
       : undefined;
 
   return (
-    <div
-      className="discussion-thread"
-      data-presentation={presentation}
-      style={
-        reading === null
-          ? undefined
-          : ({ "--thread-column-width": readingColumnWidth(reading) } as CSSProperties)
-      }
-    >
+    <div className="discussion-thread" data-presentation={presentation} style={columnStyle}>
       <ThreadBar
         panel={panel}
         participants={
