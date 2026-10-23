@@ -286,6 +286,7 @@ pub fn run() {
             commands::agent_settings::set_agent_talk_override,
             commands::usage::context_usage,
             commands::usage::provider_limits,
+            commands::usage::provider_cost,
             commands::usage::refresh_provider_limits,
             commands::agent_settings::default_models,
             commands::agent_settings::save_inline_chat_defaults,

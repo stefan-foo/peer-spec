@@ -13,8 +13,13 @@
 //! so the previous observation stops being returned without any cleanup (R2.4). Reading starts no
 //! provider and writes nothing.
 //!
+//! A reported session cost is also recorded in the cost ledger (`cost`) in the same transaction
+//! as the snapshot, and the read adds the ledger's totals for the context's session, the
+//! discussion and the provider.
+//!
 //! Dependency direction: used by the provider adapters and the interfaces; uses `persistence` for
-//! change notices and the provider capability table.
+//! change notices and the provider capability table, and `cost` for the ledger.
+use super::cost::{self, ContextCost};
 use super::{AgentRun, ModelRef, ProviderKind, UsageCapabilities, UsageSupport, persistence};
 use super::{unavailable, work_steps::PERSIST_INTERVAL};
 use crate::conversations::ComposerPreferences;
@@ -67,8 +72,9 @@ pub struct ContextObservation {
     pub session_cost: Option<SessionCost>,
 }
 
-/// A provider-reported cumulative session cost. A decimal string preserves the provider's
-/// numeric value without introducing binary-float equality into persisted context readings.
+/// A provider-reported cumulative session cost (OpenCode's `usage_update.cost`, Claude Code's
+/// `total_cost_usd`). A decimal string preserves the provider's numeric value without introducing
+/// binary-float equality into persisted context readings; the cost ledger sums it exactly.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct SessionCost {
@@ -132,6 +138,9 @@ pub struct ContextUsage {
     pub gap: Option<UsageGap>,
     /// The discussion saved a model other than the observation's, so the reading is historical.
     pub selected_model_differs: bool,
+    /// What the context's session, the discussion and the provider cost, from the cost ledger;
+    /// `None` when the provider does not report cost or no run of the context exists.
+    pub cost: Option<ContextCost>,
 }
 
 /// A decoded provider report, before the core records whose run it is and when it arrived.
@@ -175,6 +184,9 @@ fn percent_used(footprint: u64, window: u64) -> u32 {
 /// interval passes; the turn's teardown flushes before the caller records a terminal outcome.
 pub(super) struct TurnContextUsage {
     pending: Option<ContextObservation>,
+    /// The discussion of the run whose observation is pending; the cost ledger attributes the
+    /// session's growth to it.
+    conversation_id: String,
     last_persisted: Instant,
 }
 
@@ -182,12 +194,14 @@ impl TurnContextUsage {
     pub(super) fn new() -> Self {
         Self {
             pending: None,
+            conversation_id: String::new(),
             last_persisted: Instant::now(),
         }
     }
 
     /// Replaces the pending observation with `report` for `run`'s context.
     pub(super) fn record(&mut self, run: &AgentRun, report: UsageReport) {
+        run.conversation_id.clone_into(&mut self.conversation_id);
         self.pending = Some(ContextObservation {
             context_id: run.context_id.clone(),
             run_id: run.run_id.clone(),
@@ -216,7 +230,8 @@ impl TurnContextUsage {
         Ok(())
     }
 
-    /// Writes the pending observation into the run's snapshot and publishes the run.
+    /// Writes the pending observation into the run's snapshot and its reported session cost into
+    /// the cost ledger, in one transaction, and publishes the run.
     pub(super) fn flush(&mut self, core: &CoreState, run_id: &str) -> Result<(), WorkbenchError> {
         let Some(observation) = self.pending.take() else {
             return Ok(());
@@ -224,13 +239,25 @@ impl TurnContextUsage {
         let state = core
             .writer()
             .map_err(|_| unavailable("Workbench storage is unavailable."))?;
-        let changed = state.store.connection.execute(
+        let transaction = state.store.connection.unchecked_transaction()?;
+        let changed = transaction.execute(
             "UPDATE agent_runs SET snapshot=json_set(snapshot,'$.context_usage',json(?2)) WHERE id=?1",
             params![run_id, serde_json::to_string(&observation)?],
         )?;
         if changed != 1 {
             return Err(unavailable("Agent run is unavailable."));
         }
+        if let Some(cost) = &observation.session_cost {
+            let entry = cost::Entry {
+                run_id,
+                conversation_id: &self.conversation_id,
+                context_id: &observation.context_id,
+                provider: observation.model.provider,
+                currency: &cost.currency,
+            };
+            cost::record(&transaction, &entry, &cost.amount, &observation.observed_at)?;
+        }
+        transaction.commit()?;
         persistence::publish_run(&state, run_id)?;
         self.last_persisted = Instant::now();
         Ok(())
@@ -288,6 +315,7 @@ impl Workbench {
             percent_used: None,
             gap: Some(UsageGap::NoRunYet),
             selected_model_differs: false,
+            cost: None,
         };
         let Some(context_id) = context_id else {
             return Ok(usage);
@@ -321,6 +349,14 @@ impl Workbench {
         let capabilities = provider.usage();
         usage.provider = Some(provider);
         usage.capabilities = Some(capabilities);
+        if capabilities.cost != UsageSupport::NotReported {
+            usage.cost = Some(cost::context_cost(
+                &reads,
+                &context_id,
+                conversation_id,
+                provider,
+            )?);
+        }
         let observed = newest(" AND json_type(r.snapshot,'$.context_usage') IS NOT NULL")?
             .and_then(|(observation, _)| observation);
         let Some(observation) = observed else {
@@ -630,6 +666,78 @@ mod tests {
                 .context_usage(&fixture.conversation_id)
                 .unwrap(),
             expected
+        );
+    }
+
+    /// A reported session cost reaches the ledger with the observation, and the read carries the
+    /// session's, the discussion's and the provider's totals; Codex reports no cost.
+    #[test]
+    fn reported_session_costs_reach_the_ledger_and_the_reading() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let mut run = app.agent_run(&fixture.run_id).unwrap();
+        bind_context(&fixture, &run.context_id);
+        record(&app, &run, report(10, Some(100)));
+        assert_eq!(app.context_usage(&fixture.conversation_id).unwrap().cost, None);
+        run.requested_model = ModelRef {
+            provider: ProviderKind::ClaudeCode,
+            model_id: "claude-haiku-4-5".into(),
+        };
+        persistence::save(&app.writer().unwrap().store.connection, &run).unwrap();
+        let costed = |amount: &str| {
+            let mut report = report(10, Some(100));
+            report.session_cost = Some(SessionCost {
+                amount: amount.into(),
+                currency: "USD".into(),
+            });
+            report
+        };
+        record(&app, &run, costed("0.075357"));
+        record(&app, &run, costed("0.0824451"));
+        let usage = app.context_usage(&fixture.conversation_id).unwrap();
+        let total = vec![cost::CostTotal {
+            currency: "USD".into(),
+            amount: "0.0824451".into(),
+        }];
+        assert_eq!(
+            usage.cost,
+            Some(ContextCost {
+                session: total.clone(),
+                discussion: total.clone(),
+                provider: total,
+            })
+        );
+        let ContextState::Reported(observation) = usage.state else {
+            panic!("the observation is reported");
+        };
+        assert_eq!(observation.session_cost.unwrap().amount, "0.0824451");
+        // A new context of the discussion has no session cost yet; the discussion keeps its own.
+        app.reset_agent_context(&fixture.conversation_id).unwrap();
+        let mut next = run.clone();
+        next.run_id = uuid::Uuid::new_v4().to_string();
+        next.context_id = uuid::Uuid::new_v4().to_string();
+        fixture
+            .database()
+            .execute(
+                "INSERT INTO agent_runs(id,conversation_id,snapshot) VALUES(?1,?2,?3)",
+                params![
+                    next.run_id,
+                    next.conversation_id,
+                    serde_json::to_string(&next).unwrap()
+                ],
+            )
+            .unwrap();
+        bind_context(&fixture, &next.context_id);
+        let cost = app
+            .context_usage(&fixture.conversation_id)
+            .unwrap()
+            .cost
+            .unwrap();
+        assert!(cost.session.is_empty());
+        assert_eq!(cost.discussion[0].amount, "0.0824451");
+        assert_eq!(
+            app.provider_cost(ProviderKind::ClaudeCode).unwrap().totals,
+            cost.provider
         );
     }
 

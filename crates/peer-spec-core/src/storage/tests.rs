@@ -739,6 +739,11 @@ fn schema_14_store_upgrades_owner_columns_preserving_rows_ordinals_and_triggers(
             "draft_attachment_released",
             "message_attachment_released",
             "follow_up_attachment_released",
+            "sqlite_autoindex_reported_costs_1",
+            "sqlite_autoindex_reported_costs_2",
+            "reported_costs_context",
+            "reported_costs_conversation",
+            "reported_costs_provider",
         ]
         .map(str::to_owned),
     );
@@ -2689,6 +2694,63 @@ fn schema_37_upgrade_keeps_rows_and_attaches_nothing() {
     assert_eq!((count("message_attachments"), count("attachments")), (0, 0));
     drop(store);
     assert_eq!(inspect_for(&scratch.0, 36).unwrap(), StoreGeneration::Newer);
+}
+
+/// Schema 38 adds the reported cost ledger, filled from the session costs the runs' stored context
+/// observations hold, in run order: a later run of the same session adds only its growth, and an
+/// unreadable stored cost is not counted. Every existing row is kept, and a schema 37 build
+/// refuses the upgraded store.
+#[test]
+fn schema_38_upgrade_records_the_stored_session_costs_once() {
+    let scratch = Scratch::new("cost-ledger-upgrade");
+    populated_schema_31(&scratch);
+    {
+        let db = database(&scratch.0);
+        db.execute_batch("PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;")
+            .unwrap();
+        for version in 31..37 {
+            (UPGRADES[(version - BASELINE_VERSION) as usize].apply)(&db).unwrap();
+        }
+        let run = |id: &str, amount: &str| {
+            format!(
+                r#"{{"run_id":"{id}","context_id":"c1","context_usage":{{"model":{{"provider":"opencode","model_id":"m"}},"observed_at":"2026-10-23T10:00:00Z","session_cost":{{"amount":"{amount}","currency":"USD"}}}}}}"#
+            )
+        };
+        for (id, amount) in [("ra", "0.5"), ("rb", "0.75"), ("rc", "x")] {
+            db.execute(
+                "INSERT INTO agent_runs(id,conversation_id,snapshot) VALUES(?1,'d1',?2)",
+                rusqlite::params![id, run(id, amount)],
+            )
+            .unwrap();
+        }
+        db.execute_batch("PRAGMA user_version=37; COMMIT; PRAGMA foreign_keys=ON;")
+            .unwrap();
+    }
+    let owned = owned_rows(&database(&scratch.0));
+    let store = scratch.open().unwrap();
+    let db = &store.connection;
+    assert_eq!(owned_rows(db), owned);
+    let rows = db
+        .prepare(
+            "SELECT run_id,provider,context_id,conversation_id,baseline,amount FROM reported_costs ORDER BY sequence",
+        )
+        .unwrap()
+        .query_map([], |r| {
+            Ok([r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?])
+        })
+        .unwrap()
+        .collect::<Result<Vec<[String; 6]>, _>>()
+        .unwrap();
+    assert_eq!(
+        rows,
+        [
+            ["ra", "opencode", "c1", "d1", "0", "0.5"],
+            ["rb", "opencode", "c1", "d1", "0.5", "0.75"],
+        ]
+        .map(|row| row.map(str::to_owned))
+    );
+    drop(store);
+    assert_eq!(inspect_for(&scratch.0, 37).unwrap(), StoreGeneration::Newer);
 }
 
 #[test]
