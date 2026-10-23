@@ -228,6 +228,7 @@ body {
 .discussion-work.is-expanded .discussion-work-steps { display: grid; }
 /* The streamed answer is laid out as the posted message will be: the blocks of its body, the last one without a margin. */
 .discussion-work-interim { overflow-wrap: anywhere; }
+.discussion-work.is-stopped + .discussion-work-interim { color: color-mix(in srgb, CanvasText 60%, Canvas); }
 .discussion-transcript .discussion-message-body .discussion-work-interim > :last-child { margin-bottom: 0; }
 /* Spacing: these outweigh the transcript's block rules for message text above. */
 .discussion-transcript .discussion-message-body .discussion-work-summary { margin: 0; }

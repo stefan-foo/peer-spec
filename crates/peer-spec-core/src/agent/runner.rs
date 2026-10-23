@@ -44,9 +44,27 @@ pub(super) fn execute(
         .and_then(|_| super::reconciliation::execute(&state, &run, &cancellation));
     if let Err(error) = outcome {
         record_failure(&mut run, &error, &stop, &cancellation);
+        // A stopped turn keeps the edits it made as a suggestion; the terminal save is part of
+        // that commit. Edits it cannot keep are reported by their code and the stop is saved.
+        let kept = if run.status == AgentRunStatus::Stopped {
+            output::commit_stopped(&state, &run).unwrap_or_else(|error| {
+                crate::diagnostics_log::warning(
+                    "agent.stop",
+                    format_args!(
+                        "the edits of a stopped turn were not kept ({}).",
+                        error.code()
+                    ),
+                );
+                false
+            })
+        } else {
+            false
+        };
         // A failed terminal write leaves its reservation for lease-based recovery and is returned
         // through the owned worker's join result; it must not become a false Stop acknowledgement.
-        persist(&state, &run)?;
+        if !kept {
+            persist(&state, &run)?;
+        }
     }
     let state = state
         .writer()
@@ -62,8 +80,8 @@ pub(super) fn execute(
 /// committed durable request (so a provider error racing the stop is still a stop), else `Failed`
 /// with the error. A stop is a regular outcome and records no error; an error other than the
 /// cancellation itself goes to the diagnostics log by its code only. A context the provider cannot
-/// continue is marked on the run ([`AgentRun::context_refused`]), which the interface offers a new
-/// agent session for instead of a retry.
+/// continue is marked on the run ([`AgentRun::context_refused`]), stopped or failed: the next
+/// admission then starts a new context on its own.
 fn record_failure(
     run: &mut AgentRun,
     error: &WorkbenchError,
@@ -90,8 +108,9 @@ fn record_failure(
         run.status = AgentRunStatus::Failed;
         run.error = Some(error.to_string());
     }
-    run.context_refused =
-        run.status == AgentRunStatus::Failed && matches!(error, WorkbenchError::ContextRefused(_));
+    // Marked whether or not a stop raced the refusal: the next admission ends a refused context
+    // instead of sending another turn into it.
+    run.context_refused = matches!(error, WorkbenchError::ContextRefused(_));
 }
 
 /// One short writer section per persisted run snapshot, published after its commit.
@@ -149,9 +168,9 @@ mod tests {
     use super::*;
     use crate::review::test_support::ProposalFixture;
 
-    /// SPEC-026: a turn refused because its context cannot continue is marked on the failed run, so
-    /// the interface offers a new agent session instead of a retry that would be refused again;
-    /// any other failure, and a stopped run, carries no such mark.
+    /// SPEC-026: a turn refused because its context cannot continue is marked on the run, also
+    /// when a stop raced the refusal, so the next admission starts a new context instead of being
+    /// refused again; any other failure carries no such mark.
     #[test]
     fn only_a_refused_context_marks_the_failed_run() {
         let fixture = ProposalFixture::new();
@@ -175,7 +194,7 @@ mod tests {
         cancelled.cancel();
         let stopped = outcome(crate::agent::continuity::refused(), &cancelled);
         assert_eq!(stopped.status, AgentRunStatus::Stopped);
-        assert!(!stopped.context_refused);
+        assert!(stopped.context_refused);
     }
 
     /// A stop is a regular outcome: the stopped run records no error. A provider error that ends

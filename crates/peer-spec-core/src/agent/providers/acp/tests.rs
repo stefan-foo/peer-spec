@@ -449,7 +449,10 @@ fn permissions_use_correlated_tool_paths_and_reject_canonical_edits() {
 
 #[test]
 fn stop_cancels_and_incomplete_prompt_cannot_resume() {
-    let provider = FakeAgent::new(script(json!([{"stall":true}])));
+    // Each new session gets an id of its own (its working directory), as OpenCode gives one.
+    let mut stalling = script(json!([{"stall":true}]));
+    stalling["rules"][1]["steps"][0]["respond"]["sessionId"] = json!("oc-session ${/params/cwd}");
+    let provider = FakeAgent::new(stalling);
     let run = provider.ask(AgentActionIntent::Answer);
     provider.wait(&run.run_id, |run| {
         run.status == AgentRunStatus::Running
@@ -467,10 +470,34 @@ fn stop_cancels_and_incomplete_prompt_cannot_resume() {
             .iter()
             .any(|frame| frame["method"] == "session/prompt")
     );
-    // The uncertain prompt remains fenced; another request must explicitly replace its context.
+    // The uncertain prompt is never acknowledged: the next request replaces the fenced context
+    // on its own, with a neutral notice, instead of being refused.
     let next = provider.ask(AgentActionIntent::Answer);
-    let next = provider.wait(&next.run_id, |run| !run.status.is_active());
-    assert!(next.context_refused, "{:?}", next.error);
+    let next = provider.wait(&next.run_id, |run| {
+        !run.status.is_active()
+            || (run.status == AgentRunStatus::Running
+                && provider
+                    .frames()
+                    .iter()
+                    .filter(|frame| frame["method"] == "session/prompt")
+                    .count()
+                    >= 2)
+    });
+    assert_eq!(next.status, AgentRunStatus::Running, "{:?}", next.error);
+    assert_ne!(next.context_id, run.context_id);
+    assert!(!next.context_refused);
+    let notices: Vec<String> = provider
+        .app
+        .run_work_steps(&next.run_id)
+        .unwrap()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|step| step.kind == crate::agent::RunWorkStepKind::Notice)
+        .map(|step| step.label)
+        .collect();
+    assert_eq!(notices, ["New OpenCode session"]);
+    provider.app.stop_agent(&next.run_id).unwrap();
+    provider.wait(&next.run_id, |run| !run.status.is_active());
 }
 
 #[test]

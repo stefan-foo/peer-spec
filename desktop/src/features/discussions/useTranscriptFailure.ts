@@ -17,7 +17,8 @@ import type { TranscriptMarkers } from "./transcriptMarkup";
  * the person stopped, or a queued request they removed, is not a failure and offers nothing.
  * Retry, Start new session and Dismiss are the discussion composer's own commands (`retryFailedRun`,
  * `startNewSession`, `dismissRunFailure`), which guard against a second request in flight and report their failures
- * above the composer; Retry is left to a queued request's receipt, which offers its own.
+ * above the composer. A queued request offers no Retry here: the core runs it again and resumes its queue on
+ * Dismiss (and on Start new session, after the new context).
  */
 export function useTranscriptFailure(
   specificationId: string | null,

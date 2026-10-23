@@ -103,8 +103,9 @@ pub async fn stop_agent(
 }
 
 /// Dismisses the failure of the person's own failed or interrupted run, so its discussion no
-/// longer needs them; the run stays in the history unchanged. Repeating it changes nothing; the
-/// change arrives as `ConversationChanged` and group notices.
+/// longer needs them; the run stays in the history unchanged. A queued request's failed run
+/// (any ordered mode, the Single worker's too) runs again and its queue resumes. Repeating it
+/// changes nothing; the change arrives as `ConversationChanged`, editing and group notices.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn dismiss_run_failure(
     launched: State<'_, LaunchedWorkbench>,

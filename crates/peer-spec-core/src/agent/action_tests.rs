@@ -630,3 +630,48 @@ fn ask_and_request_edit_share_context_but_explicit_reset_and_other_discussions_d
     );
     assert_ne!(other.context_id, third.context_id);
 }
+
+/// A turn whose outcome is saved but whose worker has not settled yet (no reservation, phase
+/// still running) does not refuse the next action: admission waits a bounded time for it.
+#[test]
+fn an_action_waits_for_a_turn_that_is_ending_instead_of_refusing() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    configure(&fixture);
+    let trigger = app.list_messages(&fixture.conversation_id, 0).unwrap()[0]
+        .id
+        .clone();
+    let (commands, _receiver) = std::sync::mpsc::sync_channel(1);
+    let worker = std::thread::spawn(|| {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        Ok(())
+    });
+    app.agents.active.lock().unwrap().insert(
+        "ending-turn".into(),
+        crate::agent::ActiveRun {
+            editing_worker: false,
+            phase: Default::default(),
+            conversation_id: fixture.conversation_id.clone(),
+            specification_id: Some(fixture.specification_id.clone()),
+            cancellation: crate::Cancellation::new(),
+            commands,
+            worker,
+        },
+    );
+    let version = app
+        .read_conversation(&fixture.conversation_id)
+        .unwrap()
+        .message_version;
+    let run = app
+        .begin_agent_action(
+            &fixture.conversation_id,
+            &uuid::Uuid::new_v4().to_string(),
+            version,
+            &trigger,
+            AgentActionIntent::Answer,
+            None,
+        )
+        .unwrap();
+    await_terminal(&app, &run.run_id);
+    app.stop_all_agents().unwrap();
+}
