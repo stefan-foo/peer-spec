@@ -7,7 +7,6 @@ use crate::agent::{
     AgentActionIntent, AgentAnswer, AgentRunStatus, AgentSteeringStatus, ApprovalMode,
     ContextState, ProviderKind, ProviderProgram, steering,
 };
-use crate::test_support::fake_provider;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -151,23 +150,14 @@ fn sends_explicit_selected_skill_instructions_and_captured_resource_paths() {
     std::fs::create_dir_all(package.join("references")).unwrap();
     std::fs::write(package.join("SKILL.md"), "---\nname: open-code-test\ndescription: Test selected instructions\n---\nFollow the selected rule and read references/rules.md.\n").unwrap();
     std::fs::write(package.join("references/rules.md"), "Selected reference").unwrap();
-    let codex = fake_provider::install(
-        &provider.folder,
-        "skill-catalog",
-        &json!({"rules":[
-            {"method":"initialize","steps":[{"respond":{}}]},
-        {"method":"skills/list","steps":[{"respond":{"data":[{"cwd":"${/params/cwds/0}","skills":[
-                {"name":"open-code-test","description":"Test selected instructions","path":package.join("SKILL.md"),"scope":"repo","enabled":true}
-            ],"errors":[]}]}}]}
-        ]}),
-    );
+    // OpenCode's catalog is its skill folders; Codex is not involved.
     provider
         .app
         .save_provider_program(
             ProviderKind::Codex,
             ProviderProgram {
-                enabled: true,
-                executable_path: Some(codex.to_string_lossy().into_owned()),
+                enabled: false,
+                executable_path: None,
             },
         )
         .unwrap();
@@ -175,13 +165,30 @@ fn sends_explicit_selected_skill_instructions_and_captured_resource_paths() {
         crate::conversations::DiscussionOwner::specification(&provider.fixture.specification_id);
     let catalog = provider
         .app
-        .discover_skills(&owner, &Cancellation::new())
+        .discover_skills(&owner, Some(ProviderKind::OpenCode), &Cancellation::new())
         .unwrap();
     let skill = catalog
         .skills
         .iter()
         .find(|skill| skill.name == "open-code-test")
         .unwrap();
+    // The typed name becomes the same pinned selection the list inserts; an unknown one stays.
+    let body = provider
+        .app
+        .prepare_skill_mentions(
+            &owner,
+            Some(ProviderKind::OpenCode),
+            "Use $open-code-test for this request, not $unknown-skill.",
+            &Cancellation::new(),
+        )
+        .unwrap();
+    assert_eq!(
+        body,
+        format!(
+            "Use {} for this request, not $unknown-skill.",
+            skill.mention
+        )
+    );
     let draft = provider
         .app
         .start_reply_draft(
@@ -191,12 +198,7 @@ fn sends_explicit_selected_skill_instructions_and_captured_resource_paths() {
         .unwrap();
     let draft = provider
         .app
-        .save_draft(
-            &draft.id,
-            draft.revision,
-            &draft.title,
-            &format!("Use {} for this request.", skill.mention),
-        )
+        .save_draft(&draft.id, draft.revision, &draft.title, &body)
         .unwrap();
     provider
         .app
@@ -688,6 +690,112 @@ fn steer_refused_by_an_error_response_is_rejected() {
             .iter()
             .any(|message| message.body == "First.")
     );
+    drop(provider);
+    std::fs::remove_file(marker).unwrap();
+}
+
+/// A turn that writes `text`, starts an `execute` tool call and asks to run it. After the allow
+/// reply it behaves as OpenCode with a steer merged into its running loop: it touches `tool`,
+/// reads the steer prompt, finishes the tool and answers both prompts only when the loop ends.
+fn command_turn(text: &str, tool: &Path) -> Value {
+    let mut script = script(json!([
+        chunk(text),
+        {"emit":{"method":"session/update","params":{"sessionId":"oc-session","update":{"sessionUpdate":"tool_call","toolCallId":"shell","kind":"execute","status":"in_progress","title":"sleep 8","rawInput":{"command":"sleep 8"}}}}},
+        {"emit":{"id":"permission","method":"session/request_permission","params":{"sessionId":"oc-session","toolCall":{"toolCallId":"shell","kind":"execute","rawInput":{}},"options":[{"optionId":"once","kind":"allow_once"},{"optionId":"reject","kind":"reject_once"}]}}}
+    ]));
+    script["rules"].as_array_mut().unwrap().insert(
+        0,
+        json!({"reply":true,"id":"permission","when":[{"pointer":"/result/outcome/optionId","equals":"once"}],"steps":[
+            {"touch":tool},
+            {"read":"frame"},
+            {"emit":{"method":"session/update","params":{"sessionId":"oc-session","update":{"sessionUpdate":"tool_call_update","toolCallId":"shell","status":"completed"}}}},
+            chunk("Steered."),
+            {"emit":{"id":5,"result":{"stopReason":"end_turn"}}},
+            {"respond":{"stopReason":"end_turn"}}
+        ]}),
+    );
+    script
+}
+
+/// Asserts the steered message `message_id` was posted and the combined answer is `text`.
+fn posted(provider: &FakeAgent, message_id: &str, text: &str) {
+    let messages = provider
+        .app
+        .list_messages(&provider.fixture.conversation_id, 0)
+        .unwrap();
+    assert!(messages.iter().any(|message| message.id == message_id));
+    assert!(messages.iter().any(|message| message.body == text));
+}
+
+/// A steer sent while a command runs under Full access goes to the running loop, stays `Sending`
+/// while the tool runs (OpenCode answers it only when its loop ends) and is `Delivered` with the
+/// turn's completion: it does not stay sending after the turn.
+#[test]
+fn steer_while_a_tool_call_runs_settles_with_the_turn() {
+    let tool = std::env::temp_dir().join(format!("peer-acp-tool-{}", uuid::Uuid::new_v4()));
+    let provider = FakeAgent::new(command_turn("Running. ", &tool));
+    provider
+        .app
+        .save_provider_approval_mode(ProviderKind::OpenCode, ApprovalMode::FullAccess)
+        .unwrap();
+    let run_id = running_turn(&provider);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !tool.exists() {
+        assert!(Instant::now() < deadline, "the command never started");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let request = uuid::Uuid::new_v4().to_string();
+    let receipt = provider
+        .app
+        .steer_text(&run_id, &request, "Stop after the command.")
+        .unwrap();
+    let finished = provider.wait(&run_id, |run| !run.status.is_active());
+    assert_eq!(
+        finished.status,
+        AgentRunStatus::Completed,
+        "{:?}",
+        finished.error
+    );
+    let delivered = provider.app.agent_steering(&request).unwrap().unwrap();
+    assert_eq!(delivered.status, AgentSteeringStatus::Delivered);
+    posted(&provider, &receipt.message_id, "Running. Steered.");
+    drop(provider);
+    std::fs::remove_file(tool).unwrap();
+}
+
+/// A steer that reaches OpenCode just as its loop finishes: the original prompt answers first and
+/// OpenCode runs the steer as a loop of its own, answering it later. The turn waits for that
+/// answer, so the steer is `Delivered` and its reply is part of the turn's answer.
+#[test]
+fn steer_as_the_turn_ends_is_answered_by_its_own_loop() {
+    let marker = std::env::temp_dir().join(format!("peer-acp-steer-{}", uuid::Uuid::new_v4()));
+    let provider = FakeAgent::new(steering_script(
+        &marker,
+        json!([
+            chunk("Done. "),
+            {"read":"frame"},
+            {"emit":{"id":5,"result":{"stopReason":"end_turn"}}},
+            {"sleep_ms":500},
+            chunk("Own loop."),
+            {"respond":{"stopReason":"end_turn"}}
+        ]),
+    ));
+    let run_id = running_turn(&provider);
+    let request = uuid::Uuid::new_v4().to_string();
+    let receipt = provider
+        .app
+        .steer_text(&run_id, &request, "One more thing.")
+        .unwrap();
+    let finished = provider.wait(&run_id, |run| !run.status.is_active());
+    assert_eq!(
+        finished.status,
+        AgentRunStatus::Completed,
+        "{:?}",
+        finished.error
+    );
+    let delivered = provider.app.agent_steering(&request).unwrap().unwrap();
+    assert_eq!(delivered.status, AgentSteeringStatus::Delivered);
+    posted(&provider, &receipt.message_id, "Done. Own loop.");
     drop(provider);
     std::fs::remove_file(marker).unwrap();
 }

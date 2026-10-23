@@ -15,10 +15,10 @@
 //! - `turn_folder`: the context's stable scratch and turn context folder (SPEC-026 D10);
 //! - `live`: the context's long-lived process, kept across turns (SPEC-026 D10);
 //! - `turn`: one turn from checks to its completed output, with messages steered into it
-//!   (SPEC-016 DD-13a).
+//!   (SPEC-016 DD-13a), questions through the shared question form (its `AskUserQuestion` hook)
+//!   and selected `$` skills as captured instructions in the user message.
 //!
-//! Not yet: clarifying-question forms (questions come as prose), `$` skills, prompt refinement,
-//! compaction and reconciliation.
+//! Not yet: prompt refinement, compaction and reconciliation.
 //!
 //! Dependency direction: uses the neutral `agent` modules (runs, captures, continuity, output,
 //! policy) and the shared process owner; they reach Claude Code only through `ProviderKind`
