@@ -240,6 +240,7 @@ pub fn run() {
             commands::composer::edit_follow_up,
             commands::composer::remove_follow_up,
             commands::composer::send_follow_up_now,
+            commands::composer::ask_follow_up_now,
             commands::composer::approve_agent_request,
             commands::composer::decline_agent_request,
             commands::composer::steer_agent_with_message,

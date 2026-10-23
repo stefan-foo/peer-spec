@@ -76,6 +76,10 @@ struct CapturedMessage {
     /// stay in the object store ([`attachments`] copies the ones a turn states).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     attachments: Vec<crate::attachments::Attachment>,
+    /// The owner's agent wrote it in an ask beside the discussion's turn (`agent::asks`), in a
+    /// context of its own, so the discussion's context has not received it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    ask_answer: bool,
 }
 
 impl Manifest {
@@ -94,9 +98,10 @@ impl CapturedMessage {
     }
 
     /// Whether the message is an answer of the owner's own agent, which its context already
-    /// holds (SPEC-026 D8). An answer whose owner was not recorded is not.
+    /// holds (SPEC-026 D8). An answer whose owner was not recorded is not, nor an answer of an
+    /// ask beside the turn, which another context wrote.
     fn is_own_answer(&self) -> bool {
-        !self.is_human() && self.author == Some(CapturedPerson::Owner)
+        !self.is_human() && self.author == Some(CapturedPerson::Owner) && !self.ask_answer
     }
 }
 
@@ -754,7 +759,8 @@ fn capture_messages(
     trigger_message_id: &str,
 ) -> Result<Vec<CapturedMessage>, WorkbenchError> {
     let mut query = connection.prepare(
-        "SELECT m.id,m.version,v.actor,v.body,p.is_self,p.label FROM messages m
+        "SELECT m.id,m.version,v.actor,v.body,p.is_self,p.label,
+                EXISTS(SELECT 1 FROM agent_asks k WHERE k.run_id=m.id) FROM messages m
          JOIN message_versions v ON v.message_id=m.id AND v.version=m.version
          JOIN people p ON p.id=v.person_id
          WHERE m.conversation_id=?1
@@ -773,6 +779,7 @@ fn capture_messages(
             body: row.get(3)?,
             author: Some(CapturedPerson::from_row(row, 4)?),
             attachments: Vec::new(),
+            ask_answer: row.get(6)?,
         })
     })? {
         let item = item?;
@@ -946,6 +953,7 @@ pub(super) fn freeze(
         refinement_proposal_id,
         action_request,
         admission,
+        true,
     )
 }
 
@@ -969,6 +977,10 @@ struct OwnerInput {
 /// A project discussion's run requires an opened project, takes Ask and Agent turns (an Agent turn
 /// may end with a creation proposal; worker requests are refused with `InvalidInput`) and is never
 /// applied automatically.
+///
+/// `in_discussion_context` is false for an ask beside the discussion's turn (`asks`), whose own
+/// new context has received nothing: its request is always the triggering message.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn freeze_prepared(
     state: &WriterSection<'_>,
     conversation_id: &str,
@@ -977,6 +989,7 @@ pub(super) fn freeze_prepared(
     refinement_proposal_id: Option<&str>,
     action_request: (AgentActionIntent, &str),
     admission: Result<AdmissionContext, WorkbenchError>,
+    in_discussion_context: bool,
 ) -> Result<FrozenInput, WorkbenchError> {
     let conversation =
         crate::conversations::required_conversation(&state.store.connection, conversation_id)?;
@@ -1072,10 +1085,11 @@ pub(super) fn freeze_prepared(
             |row| row.get(0),
         )
         .optional()?;
-    let already_sent = sent_messages
-        .map(|saved| serde_json::from_str::<Vec<(String, i64)>>(&saved))
-        .transpose()?
-        .is_some_and(|receipts| receipts.contains(&(trigger.id.clone(), trigger.version)));
+    let already_sent = in_discussion_context
+        && sent_messages
+            .map(|saved| serde_json::from_str::<Vec<(String, i64)>>(&saved))
+            .transpose()?
+            .is_some_and(|receipts| receipts.contains(&(trigger.id.clone(), trigger.version)));
     let request = if already_sent
         && !(owner_input.single_worker && intent == AgentActionIntent::RequestEdit)
     {
@@ -2777,6 +2791,7 @@ Later.
             body: String::new(),
             author: Some(author),
             attachments: Vec::new(),
+            ask_answer: false,
         };
         let anna = CapturedPerson::Other {
             name: "Anna".into(),

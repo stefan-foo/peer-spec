@@ -8,6 +8,7 @@ import {
   chooseCommand,
   chooseOtherAgent,
   choosePerson,
+  toggleAnswerOnly,
   toggleChat,
 } from "./agentAddressing";
 import { addressingSource, commandSource, itemPresentation } from "./completion";
@@ -149,5 +150,36 @@ describe("typed @agent and Alt+1", () => {
     expect(agent).toEqual({ projection: plain("hello"), to: ownAgent, answerOnly: false });
     expect(toggleChat({ ...agent, answerOnly: true })).toEqual(toChat("hello"));
     expect(toggleChat({ ...toChat("hi"), to: personAgent(jana) }).to).toEqual(chat);
+  });
+});
+
+describe("/ask anywhere and the mode toggle", () => {
+  it("turns a /ask typed anywhere as a word of its own into ask mode and removes it", () => {
+    const toAgent: Addressed = { projection: plain("why does this "), to: ownAgent, answerOnly: false };
+    expect(type(toAgent, "/ask fail?")).toEqual({
+      projection: plain("why does this fail?"),
+      to: ownAgent,
+      answerOnly: true,
+    });
+    // From Chat, as at the start, the ask goes to your agent.
+    expect(type(toChat("so "), "/ask what now")).toEqual({
+      projection: plain("so what now"),
+      to: ownAgent,
+      answerOnly: true,
+    });
+  });
+
+  it("leaves /ask inside a word, a path or a word not yet ended as text", () => {
+    const toAgent: Addressed = { projection: plain("see "), to: ownAgent, answerOnly: false };
+    for (const typed of ["/asks ", "docs/ask ", "/ask"]) {
+      expect(type(toAgent, typed)).toEqual({ ...toAgent, projection: plain(`see ${typed}`) });
+    }
+  });
+
+  it("switches an agent's message between continuing with the agent and asking; Chat has no mode", () => {
+    const toAgent: Addressed = { projection: plain("hello"), to: ownAgent, answerOnly: false };
+    expect(toggleAnswerOnly(toAgent)).toEqual({ ...toAgent, answerOnly: true });
+    expect(toggleAnswerOnly(toggleAnswerOnly(toAgent))).toEqual(toAgent);
+    expect(toggleAnswerOnly(toChat("hello"))).toEqual(toChat("hello"));
   });
 });

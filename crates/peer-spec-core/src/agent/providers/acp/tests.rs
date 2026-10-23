@@ -732,6 +732,16 @@ fn stop_with_a_steer_outstanding_leaves_it_uncertain() {
         AgentSteeringStatus::Sending,
         "a written steer is not delivered without its response"
     );
+    assert_eq!(
+        provider
+            .app
+            .list_follow_ups(&provider.fixture.conversation_id)
+            .unwrap()
+            .follow_ups[0]
+            .state,
+        crate::agent::FollowUpState::Sent,
+        "the follow-up shows it was sent and waits for the agent"
+    );
     provider.app.stop_agent(&run_id).unwrap();
     let stopped = provider.wait(&run_id, |run| !run.status.is_active());
     assert_eq!(stopped.status, AgentRunStatus::Stopped);
@@ -751,6 +761,72 @@ fn stop_with_a_steer_outstanding_leaves_it_uncertain() {
     drop(provider);
     std::fs::remove_file(marker).unwrap();
     std::fs::remove_file(received).unwrap();
+}
+
+/// OpenCode takes another prompt while an approval card waits for the person: a steer sent then
+/// is delivered by its own `end_turn` response while the turn still waits for the approval, and
+/// the turn completes once the approval is answered.
+#[test]
+fn steer_while_an_approval_waits_is_delivered() {
+    let marker = std::env::temp_dir().join(format!("peer-acp-steer-{}", uuid::Uuid::new_v4()));
+    let mut script = steering_script(
+        &marker,
+        json!([
+            chunk("Checking. "),
+            {"emit":{"id":"permission","method":"session/request_permission","params":{"sessionId":"oc-session","toolCall":{"toolCallId":"shell","kind":"execute","rawInput":{"command":"git status"}},"options":[{"optionId":"once","kind":"allow_once"},{"optionId":"reject","kind":"reject_once"}]}}}
+        ]),
+    );
+    script["rules"].as_array_mut().unwrap().push(json!({
+        "reply":true,"id":"permission","steps":[{"emit":{"id":5,"result":{"stopReason":"end_turn"}}}]
+    }));
+    let provider = FakeAgent::new(script);
+    let run = provider.ask(AgentActionIntent::Answer);
+    let waiting = provider.wait(&run.run_id, |run| {
+        run.status == AgentRunStatus::WaitingForAnswers
+    });
+    let request = uuid::Uuid::new_v4().to_string();
+    provider
+        .app
+        .steer_text(&run.run_id, &request, "Also check the README.")
+        .unwrap();
+    wait_for_steering(&provider, &request, AgentSteeringStatus::Delivered);
+    assert_eq!(
+        provider.app.agent_run(&run.run_id).unwrap().status,
+        AgentRunStatus::WaitingForAnswers,
+        "the approval still waits for the person"
+    );
+    assert!(
+        prompts(&provider)[1]["params"]["prompt"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Also check the README.")
+    );
+    let approval = waiting.question_request.unwrap();
+    let draft = provider
+        .app
+        .save_agent_question_draft(
+            &run.run_id,
+            &approval.request_id,
+            0,
+            vec![AgentAnswer {
+                question_id: "approval".into(),
+                answers: vec!["Allow".into()],
+            }],
+        )
+        .unwrap();
+    provider
+        .app
+        .answer_agent_questions(&run.run_id, &approval.request_id, draft.revision)
+        .unwrap();
+    let finished = provider.wait(&run.run_id, |run| !run.status.is_active());
+    assert_eq!(
+        finished.status,
+        AgentRunStatus::Completed,
+        "{:?}",
+        finished.error
+    );
+    drop(provider);
+    std::fs::remove_file(marker).unwrap();
 }
 
 /// A steer selecting a skill is refused explicitly instead of sending it without the skill:

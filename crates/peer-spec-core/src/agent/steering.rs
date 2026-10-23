@@ -45,6 +45,12 @@ END;";
 
 /// SQL condition, for a follow-up row aliased `f`, that a steering request is sending it.
 pub(crate) const SENDING_FOLLOW_UP: &str = "EXISTS(SELECT 1 FROM agent_steering s WHERE s.message_id=f.id AND s.status IN ('Queued','Sending'))";
+/// SQL condition, for a follow-up row aliased `f`, that its steering request was handed to the
+/// provider and waits for the agent to confirm it: the run worker commits `Sending` right before
+/// it writes the message ([`claim`]), and a write that fails settles it at once. A provider may
+/// confirm only when its loop ends (OpenCode over ACP answers a prompt then).
+pub(crate) const SENT_FOLLOW_UP: &str =
+    "EXISTS(SELECT 1 FROM agent_steering s WHERE s.message_id=f.id AND s.status='Sending')";
 /// The run snapshot key recording why the run's provider session takes no messages; every
 /// snapshot save keeps it (`persistence::RECORDED_KEYS`).
 pub(super) const UNAVAILABLE_KEY: &str = "$.steering_unavailable";
@@ -196,6 +202,18 @@ impl Workbench {
     }
 }
 
+/// Whether `run` waits for the person's answer to an approval card and its provider takes a
+/// steered message meanwhile ([`super::ProviderKind::steers_during_approval`]). A turn waiting
+/// for answers to the agent's own questions takes none.
+pub(super) fn awaits_approval_taking_messages(run: &AgentRun) -> bool {
+    run.status == AgentRunStatus::WaitingForAnswers
+        && run
+            .question_request
+            .as_ref()
+            .is_some_and(|request| request.approval.is_some())
+        && run.requested_model.provider.steers_during_approval()
+}
+
 /// The refusal for a turn that is not taking messages now; nothing was sent.
 fn not_accepting() -> WorkbenchError {
     WorkbenchError::Conflict(
@@ -205,8 +223,8 @@ fn not_accepting() -> WorkbenchError {
 
 /// Admits one steering request for `run_id` inside the caller's open transaction: an equal retry
 /// returns its receipt, a terminal run returns [`SteeringAdmission::Ended`], and an active run that
-/// cannot take the message (a session without message delivery, stopping, waiting for answers, not
-/// yet acknowledged) is refused with the reason, as is a follow-up with attachments
+/// cannot take the message (a session without message delivery, stopping, waiting for answers other
+/// than an approval its provider takes messages during, not yet acknowledged) is refused with the reason, as is a follow-up with attachments
 /// ([`crate::attachments::steer_refusal`]). The request carries the follow-up row
 /// `follow_up_id` of the run's discussion, which delivery posts as version 1 of a message with the
 /// row's id. A row being sent is refused; admitting one advances its version, so the list shows it
@@ -239,7 +257,9 @@ pub(super) fn admit(
     if let Some(reason) = unavailable_reason(db, run_id)? {
         return Err(WorkbenchError::Conflict(reason));
     }
-    if run.status != AgentRunStatus::Running || persistence::cancellation_requested(db, run_id)? {
+    if !(run.status == AgentRunStatus::Running || awaits_approval_taking_messages(&run))
+        || persistence::cancellation_requested(db, run_id)?
+    {
         return Err(not_accepting());
     }
     let (thread, turn): (String, String) = db
@@ -656,6 +676,52 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    /// A turn waiting for an approval takes a steered message when its provider takes prompts
+    /// then (OpenCode); another provider's turn, or a turn waiting for answers to the agent's own
+    /// questions, refuses it until the person answers.
+    #[test]
+    fn a_turn_waiting_for_an_approval_takes_messages_only_where_its_provider_does() {
+        let approval = crate::agent::approvals::question_request(
+            "approval-1".into(),
+            crate::agent::AgentApprovalRequest {
+                kind: crate::agent::AgentApprovalKind::Command,
+                command: Some("git status".into()),
+                tool: None,
+                input: None,
+                cwd: None,
+                paths: Vec::new(),
+                network_host: None,
+                reason: None,
+            },
+        );
+        let mut question = approval.clone();
+        question.approval = None;
+        for (provider, request, takes) in [
+            (ProviderKind::OpenCode, approval.clone(), true),
+            (ProviderKind::Codex, approval.clone(), false),
+            (ProviderKind::ClaudeCode, approval, false),
+            (ProviderKind::OpenCode, question, false),
+        ] {
+            let fixture = ProposalFixture::new();
+            let app = fixture.app();
+            let mut run = running(&app, &fixture.run_id);
+            run.status = AgentRunStatus::WaitingForAnswers;
+            run.requested_model.provider = provider;
+            run.question_request = Some(request);
+            persistence::save(&app.writer().unwrap().store.connection, &run).unwrap();
+            let steered = app.steer_text(&run.run_id, &uuid::Uuid::new_v4().to_string(), "Also");
+            if takes {
+                assert_eq!(steered.unwrap().status, AgentSteeringStatus::Queued);
+            } else {
+                assert_eq!(
+                    steered.unwrap_err().to_string(),
+                    not_accepting().to_string(),
+                    "{provider:?}"
+                );
+            }
+        }
     }
 
     /// SPEC-016 DD-13a: a session that reported no message delivery refuses steering with the

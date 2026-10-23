@@ -12,7 +12,7 @@ function followUp(id: string, body: string, state: FollowUp["state"]): FollowUp 
     conversation_id: "c1",
     position: 1,
     body,
-    mode: "Ask",
+    mode: "Agent",
     choice: null,
     created_at: "2026-10-06T10:00:00Z",
     version: 1,
@@ -28,7 +28,15 @@ describe("FollowUpList", () => {
   });
 
   it("offers Steer for every follow-up while the turn runs, and shows why one is held", () => {
-    const handlers = { onEdit: vi.fn(), onSendNow: vi.fn(), onRemove: vi.fn() };
+    const handlers = {
+      ask: null,
+      turnAnswersOnly: false,
+      onEdit: vi.fn(),
+      onSendNow: vi.fn(),
+      onAskNow: vi.fn(),
+      onStopAsk: vi.fn(),
+      onRemove: vi.fn(),
+    };
     const view = mount(
       h(FollowUpList, {
         followUps: [waiting, held],
@@ -40,7 +48,7 @@ describe("FollowUpList", () => {
     );
     const items = view.container.querySelectorAll("li");
     expect(items).toHaveLength(2);
-    expect(items[0]?.textContent).toContain("Queued · Ask");
+    expect(items[0]?.textContent).toContain("Queued · Agent");
     expect(items[1]?.textContent).toContain("Held: not sent");
     expect(query(items[1] as HTMLElement, "[data-held='true']").getAttribute("title")).toBe(
       "Four agent conversations are already active.",
@@ -59,7 +67,15 @@ describe("FollowUpList", () => {
   });
 
   it("sends a waiting follow-up instead of steering when no turn runs, and renders nothing when empty", () => {
-    const handlers = { onEdit: vi.fn(), onSendNow: vi.fn(), onRemove: vi.fn() };
+    const handlers = {
+      ask: null,
+      turnAnswersOnly: false,
+      onEdit: vi.fn(),
+      onSendNow: vi.fn(),
+      onAskNow: vi.fn(),
+      onStopAsk: vi.fn(),
+      onRemove: vi.fn(),
+    };
     const view = mount(
       h(FollowUpList, {
         followUps: [waiting],
@@ -79,7 +95,15 @@ describe("FollowUpList", () => {
   });
 
   it("disables Steer with the core's reason when the turn takes no messages", () => {
-    const handlers = { onEdit: vi.fn(), onSendNow: vi.fn(), onRemove: vi.fn() };
+    const handlers = {
+      ask: null,
+      turnAnswersOnly: false,
+      onEdit: vi.fn(),
+      onSendNow: vi.fn(),
+      onAskNow: vi.fn(),
+      onStopAsk: vi.fn(),
+      onRemove: vi.fn(),
+    };
     const reason =
       "This Claude Code session can't take messages during a turn. The message will be sent after the turn.";
     const view = mount(
@@ -107,7 +131,15 @@ describe("FollowUpList", () => {
   });
 
   it("shows a row being sent as Sending, with nothing to change until it is delivered or returned", () => {
-    const handlers = { onEdit: vi.fn(), onSendNow: vi.fn(), onRemove: vi.fn() };
+    const handlers = {
+      ask: null,
+      turnAnswersOnly: false,
+      onEdit: vi.fn(),
+      onSendNow: vi.fn(),
+      onAskNow: vi.fn(),
+      onStopAsk: vi.fn(),
+      onRemove: vi.fn(),
+    };
     const sending = followUp("f3", "Also read the tests", "Sending");
     const view = mount(
       h(FollowUpList, {
@@ -123,10 +155,21 @@ describe("FollowUpList", () => {
     for (const button of Array.from((first as HTMLElement).querySelectorAll("button"))) {
       expect(button.disabled).toBe(true);
     }
-    expect(second?.textContent).toContain("Queued · Ask");
+    expect(second?.textContent).toContain("Queued · Agent");
     expect(
       (query(second as HTMLElement, "button[aria-label^='Steer with']") as HTMLButtonElement).disabled,
     ).toBe(false);
+    // Written to the agent, it waits for the agent to confirm it.
+    view.rerender(
+      h(FollowUpList, {
+        followUps: [followUp("f3", "Also read the tests", "Sent")],
+        running: true,
+        steerUnavailable: null,
+        busy: false,
+        ...handlers,
+      }),
+    );
+    expect(query(view.container, "li").textContent).toContain("Sent, waiting for the agent");
     view.unmount();
   });
 
@@ -150,14 +193,18 @@ describe("FollowUpList", () => {
         running: true,
         steerUnavailable: null,
         busy: false,
+        ask: null,
+        turnAnswersOnly: false,
         onEdit: vi.fn(),
         onSendNow: vi.fn(),
+        onAskNow: vi.fn(),
+        onStopAsk: vi.fn(),
         onRemove: vi.fn(),
       }),
     );
     const row = query(view.container, "li");
     expect(row.textContent).toContain("image.png, notes.pdf");
-    expect(row.textContent).toContain("Queued · Ask · 2 files");
+    expect(row.textContent).toContain("Queued · Agent · 2 files");
     const steer = query(row, "button[aria-label^='Steer with']") as HTMLButtonElement;
     expect(steer.disabled).toBe(true);
     expect(steer.title).toMatch(/Attachments can’t steer a running turn/);

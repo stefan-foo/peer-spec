@@ -203,6 +203,14 @@ impl ProviderKind {
         }
     }
 
+    /// Whether a turn of this provider takes a steered message while an approval card waits for
+    /// the person: OpenCode (over ACP) accepts another prompt on the session then. Codex and
+    /// Claude Code are not known to, so their turns keep refusing messages until the approval is
+    /// answered.
+    pub(super) fn steers_during_approval(self) -> bool {
+        matches!(self, Self::OpenCode)
+    }
+
     /// Why a session of this provider without [`Self::steer_turn`] has Steer now disabled; the
     /// message waits for the next turn instead (SPEC-016 A12).
     pub(super) fn steering_unavailable_reason(self) -> String {

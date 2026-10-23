@@ -1,5 +1,6 @@
 import type {
   Draft,
+  FollowUpAsked,
   FollowUpDelivery,
   FollowUpList,
   FollowUpReceipt,
@@ -43,4 +44,12 @@ export function removeFollowUp(followUpId: string, expectedVersion: number): Pro
 /** `send_follow_up_now`: steers the running turn with a follow-up, else posts and acts on it now. */
 export function sendFollowUpNow(followUpId: string, expectedVersion: number): Promise<FollowUpDelivery> {
   return call("send_follow_up_now", { follow_up_id: followUpId, expected_version: expectedVersion });
+}
+
+/**
+ * `ask_follow_up_now`: asks your agent with a follow-up now: it leaves the queue and runs as an ask
+ * beside the running turn, or waits as an ask while another ask of the discussion is in progress.
+ */
+export function askFollowUpNow(followUpId: string, expectedVersion: number): Promise<FollowUpAsked> {
+  return call("ask_follow_up_now", { follow_up_id: followUpId, expected_version: expectedVersion });
 }

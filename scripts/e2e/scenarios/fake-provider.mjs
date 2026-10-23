@@ -21,15 +21,15 @@ export const CLAUDE_CHOICE = { model: { provider: "claude", model_id: "claude-op
 
 /**
  * Starts one Ask in the specification through the core, as the composer would: of the fake Codex,
- * or of the provider `choice` names.
+ * or of the provider `choice` names. With `answerOnly: false` it is an Agent turn, which may make changes.
  */
-export async function ask(window, specificationId, body, choice = { model: { provider: "codex", model_id: "fixture" }, reasoning_effort: "high", integrations: null }) {
+export async function ask(window, specificationId, body, choice = { model: { provider: "codex", model_id: "fixture" }, reasoning_effort: "high", integrations: null }, { answerOnly = true } = {}) {
   let draft = await invoke(window, "start_chat_draft", { owner: { Specification: { specification_id: specificationId } }, draft_id: randomUUID() });
   draft = await invoke(window, "save_draft", { draft_id: draft.id, expected_revision: draft.revision, title: body, body });
   await invoke(window, "save_composer_preferences", { draft_id: draft.id, preferences: { ...draft.composer_preferences, to: { kind: "own_agent" } } });
   const id = randomUUID();
   return invoke(window, "submit_and_act", { request: { draft_id: draft.id, draft_revision: draft.revision,
-    submission_id: id, content_digest: id, to: { kind: "own_agent" }, answer_only: true,
+    submission_id: id, content_digest: id, to: { kind: "own_agent" }, answer_only: answerOnly,
     choice, refinement_id: null } });
 }
 
@@ -71,7 +71,7 @@ const finishSteps = (finalText, thread = "${/params/threadId}") => [
 const PERSON_APPROVALS = { policy: "on-request", reviewer: "user" };
 
 /** Mirrors the core tests' scripted provider, including a simulated probe (not containment proof). */
-function providerScript(finalText, { models, workSteps = false, releaseFile = null, usage = null, workspaceSteps = [], threadSteps = [], stream = null, accountRules = [], approval = null, approvals, requests = null, localImages = false }) {
+function providerScript(finalText, { models, workSteps = false, releaseFile = null, usage = null, workspaceSteps = [], threadSteps = [], stream = null, accountRules = [], approval = null, approvals, requests = null, localImages = false, answers = [] }) {
   // A started thread gets an id of its own (a request id and the turn's workspace), as Codex gives
   // each thread one: the core keeps one provider thread per agent context. A resumed thread is the one asked for.
   const boundary = (threadId) => ({
@@ -130,6 +130,10 @@ function providerScript(finalText, { models, workSteps = false, releaseFile = nu
       { method: "turn/steer", steps: [{ respond: { turnId: "fixture-turn" } }] },
       { method: "thread/start", steps: [...threadSteps, { respond: boundary("fixture-thread ${/id} ${/params/cwd}") }] },
       { method: "thread/resume", steps: [...threadSteps, { respond: boundary("${/params/threadId}") }] },
+      // A turn whose prompt holds an answer's text answers it at once, never held.
+      ...answers.map(({ contains, finalText: text }) => ({ method: "turn/start", when: [{ pointer: "/params/input/0/text", contains }], steps: [
+        { respond: { turn: { id: "fixture-turn" } } }, ...finishSteps(text),
+      ] })),
       { method: "turn/start", steps: [
         { respond: { turn: { id: "fixture-turn" } } },
         ...(usage === null ? [] : [{ emit: { method: "thread/tokenUsage/updated", params: { threadId: "${/params/threadId}", turnId: "fixture-turn",
@@ -189,13 +193,15 @@ const FIXTURE_MODELS = [{ id: "fixture", displayName: "Fixture", efforts: ["high
  * root, as `${/params/runtimeWorkspaceRoots/2}/<root>/<folder>/<relative path>`.
  * `accountRules` are fake-codex rules matched before all others, for a scenario that scripts the
  * sign-in (`account/read`, `account/login/start`, `account/logout`); see `codexKeyAccount`.
+ * `answers` (`[{ contains, finalText }]`) answer a turn whose prompt contains `contains` with
+ * `finalText` at once, without `releaseFile`, `workSteps` or `approval`: an ask beside a held turn.
  */
-export async function installFakeProvider(app, finalText, { models = FIXTURE_MODELS, workSteps = false, releaseFile = null, usage = null, workspaceSteps = [], threadSteps = [], fileName = "provider", stream = null, accountRules = [], approval = null, approvals = PERSON_APPROVALS, requests = null, localImages = false } = {}) {
+export async function installFakeProvider(app, finalText, { models = FIXTURE_MODELS, workSteps = false, releaseFile = null, usage = null, workspaceSteps = [], threadSteps = [], fileName = "provider", stream = null, accountRules = [], approval = null, approvals = PERSON_APPROVALS, requests = null, localImages = false, answers = [] } = {}) {
   const fake = process.env.PEER_SPEC_E2E_FAKE_CODEX ?? join(targetDirectory(), "debug", "fake-codex.exe");
   if (!existsSync(fake)) throw new Error("Build the repository's fake-codex binary first or set PEER_SPEC_E2E_FAKE_CODEX; this scenario never uses a real provider.");
   const executable = join(app.runDirectory, `${fileName}.exe`);
   copyFileSync(fake, executable);
-  writeFileSync(join(app.runDirectory, `${fileName}.json`), JSON.stringify(providerScript(finalText, { models, workSteps, releaseFile, usage, workspaceSteps, threadSteps, stream, accountRules, approval, approvals, requests, localImages })));
+  writeFileSync(join(app.runDirectory, `${fileName}.json`), JSON.stringify(providerScript(finalText, { models, workSteps, releaseFile, usage, workspaceSteps, threadSteps, stream, accountRules, approval, approvals, requests, localImages, answers })));
   await invoke(app.window, "save_provider_program", { provider: "codex", program: { enabled: true, executable_path: executable } });
   for (const name of ["mcp_servers_enabled", "plugins_enabled", "skills_enabled"]) {
     await invoke(app.window, "save_session_switch", { switch: name, enabled: false });
