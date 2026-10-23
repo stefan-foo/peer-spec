@@ -118,14 +118,15 @@ export function DocumentReader({
   const [linkFailure, setLinkFailure] = useState<string | null>(null);
   const [reveal, setReveal] = useState<AnchorReveal | null>(null);
   const revealSerial = useRef(0);
-  // The line a citation named, in the revision the core verified it against, until that document's
-  // source map is built and the line is scrolled to.
+  // The line a citation named, in the revision the core verified it against; it is scrolled to
+  // once, when that document's source map is built (`shownCitation` is the one already shown).
   const [citedLine, setCitedLine] = useState<{
     path: string;
     revision: string;
     start: number;
     end: number;
   } | null>(null);
+  const shownCitation = useRef<typeof citedLine>(null);
   const [sourceReveal, setSourceReveal] = useState<{ byte: number; serial: number } | null>(null);
   const [readTarget, setReadTarget] = useState<FindTarget | null>(null);
   const [sourceTarget, setSourceTarget] = useState<FindTarget | null>(null);
@@ -368,7 +369,8 @@ export function DocumentReader({
   // line is not shown.
   useEffect(() => {
     if (citedLine === null || sourceMap === null || sourceMap.relativePath !== citedLine.path) return;
-    setCitedLine(null);
+    if (shownCitation.current === citedLine) return;
+    shownCitation.current = citedLine;
     if (sourceMap.revision !== citedLine.revision) return;
     if (mode === "source") {
       setSourceReveal({ byte: citedLine.start, serial: ++revealSerial.current });
