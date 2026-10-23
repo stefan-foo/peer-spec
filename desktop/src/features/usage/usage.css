@@ -32,6 +32,21 @@
   outline-offset: 0;
 }
 
+/* With a reported session cost the button also shows it, rounded to cents, after the pie. */
+.usage-meter-button:has(.usage-meter-cost) {
+  grid-auto-flow: column;
+  gap: var(--space-2);
+  width: auto;
+  padding: 0 var(--space-2);
+}
+
+.usage-meter-cost {
+  font-size: var(--font-size-caption);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  white-space: nowrap;
+}
+
 .usage-pie {
   box-sizing: border-box;
   display: block;
@@ -208,8 +223,38 @@
 /* An unavailable figure reads quieter than a reported one. */
 .usage-context [data-unavailable="true"],
 .usage-limits [data-unavailable="true"],
-.usage-limits-section [data-unavailable="true"] {
+.usage-limits-section [data-unavailable="true"],
+.usage-cost [data-unavailable="true"] {
   color: var(--color-text-secondary);
+}
+
+/* The popover's reported cost: each figure in full, as the provider reported it. */
+.usage-cost {
+  display: grid;
+  gap: var(--space-2-5);
+  min-width: 0;
+}
+
+.usage-cost-rows {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.usage-cost-row {
+  display: flex;
+  gap: var(--space-3);
+  align-items: baseline;
+  justify-content: space-between;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.usage-cost-row dd {
+  min-width: 0;
+  margin: 0;
+  text-align: end;
+  overflow-wrap: anywhere;
 }
 
 .usage-bucket-footer,

@@ -186,6 +186,7 @@ pub const COMMANDS: &[&str] = &[
     "set_agent_talk_override",
     "context_usage",
     "provider_limits",
+    "provider_cost",
     "refresh_provider_limits",
     "default_models",
     "save_inline_chat_defaults",

@@ -1141,6 +1141,22 @@ export type ContextChange =
 } }) & { Model?: never };
 
 /**
+ *  What a discussion's agent context cost, as its provider reported it. Each list holds one total
+ *  per currency, by currency code; an empty list is nothing reported yet, never zero.
+ */
+export type ContextCost = {
+	/**  The context the discussion continues now (its provider session). */
+	session: CostTotal[],
+	/**
+	 *  Every session the discussion's runs reported, including earlier and deleted contexts; in
+	 *  One session, the share its own runs added to the shared session.
+	 */
+	discussion: CostTotal[],
+	/**  Every session of the provider ever reported, including deleted discussions. */
+	provider: CostTotal[],
+};
+
+/**
  *  One provider report of how full a context was after a request (SPEC-012 D3). Stored in the
  *  reporting run's snapshot; immutable once recorded except by a newer report of the same run.
  */
@@ -1210,6 +1226,11 @@ export type ContextUsage = {
 	gap: UsageGap | null,
 	/**  The discussion saved a model other than the observation's, so the reading is historical. */
 	selected_model_differs: boolean,
+	/**
+	 *  What the context's session, the discussion and the provider cost, from the cost ledger;
+	 *  `None` when the provider does not report cost or no run of the context exists.
+	 */
+	cost: ContextCost | null,
 };
 
 /**  Stable conversation identity and independent message/resolution concurrency tokens. */
@@ -1285,6 +1306,15 @@ export type ConversationSnapshot = {
 	 *  (REQ-115.7, "Steer my agent"). `None` while nothing runs.
 	 */
 	steerable_after_ordinal: number | null,
+};
+
+/**
+ *  A summed cost in one currency: an exact decimal string (`"1.2734"`) and the ISO 4217 code the
+ *  provider reported (`"USD"`). Never a balance, a bill or an estimate.
+ */
+export type CostTotal = {
+	currency: string,
+	amount: string,
 };
 
 /**  A creation preview names every new directory before the explicit create command. */
@@ -3273,10 +3303,21 @@ export type ProviderApprovals = {
 	offered: ApprovalMode[],
 };
 
+/**  One provider's reported cost across all its sessions (provider settings). */
+export type ProviderCost = {
+	provider: ProviderKind,
+	/**  How the provider reports cost (`UsageCapabilities::cost`); `NotReported` has no totals. */
+	support: UsageSupport,
+	/**  One total per currency, by currency code; empty until a session reports. */
+	totals: CostTotal[],
+};
+
 /**
  *  A registered agent provider. Its wire, stored-settings and persisted form is its
  *  [`id`](Self::id) (`"codex"`, `"claude"`; SPEC-021 REQ-143.2), which is also the prefix of a
- *  provider message's stored author, so a later provider adds a variant, not a new shape.
+ *  provider message's stored author, so a later provider adds a variant, not a new shape. The
+ *  variant names that files written before that (`"Codex"`, `"ClaudeCode"`, `"OpenCode"`) hold
+ *  are still read; only the id is written.
  */
 export type ProviderKind = "codex" | 
 /**
@@ -3893,8 +3934,9 @@ export type SendUnavailableReason =
 } }) & { EffortUnsupported?: never; ModelNotAdvertised?: never; ProviderUnavailable?: never };
 
 /**
- *  A provider-reported cumulative session cost. A decimal string preserves the provider's
- *  numeric value without introducing binary-float equality into persisted context readings.
+ *  A provider-reported cumulative session cost (OpenCode's `usage_update.cost`, Claude Code's
+ *  `total_cost_usd`). A decimal string preserves the provider's numeric value without introducing
+ *  binary-float equality into persisted context readings; the cost ledger sums it exactly.
  */
 export type SessionCost = {
 	amount: string,
@@ -4573,6 +4615,12 @@ export type UsageCapabilities = {
 	context_window: UsageSupport,
 	/**  Account-wide limit buckets and windows. */
 	account_limits: UsageSupport,
+	/**
+	 *  The money a session cost, as the provider reports it (the `cost` ledger). Both reporting
+	 *  providers report a cumulative figure per provider session; `NotReported` shows nothing,
+	 *  never zero.
+	 */
+	cost: UsageSupport,
 	/**  Refresh limits: a model-free metadata read that starts the provider program. */
 	refresh_limits: UsageActionSupport,
 	/**  Compact the context immediately, outside a turn. */

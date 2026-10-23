@@ -1,7 +1,8 @@
 //! Context usage and limit events in Claude Code's stream (SPEC-012 D6, SPEC-010 REQ-068.4).
 //!
 //! Only what Claude Code reports in the user's own runs is read: an `assistant` message's `usage`,
-//! the `result` line's `modelUsage[<model>].contextWindow` and `rate_limit_event`s. No credential,
+//! the `result` line's `modelUsage[<model>].contextWindow` and `total_cost_usd`, and
+//! `rate_limit_event`s. No credential,
 //! account endpoint, side process or transcript estimate is involved.
 //!
 //! Field names, casing and units are not verified for 2.1.293 (U4): each field is read in
@@ -12,7 +13,7 @@
 use crate::agent::limits::{
     LimitBucket, LimitStatus, LimitWindow, LimitWindowSlot, identifier, utc, utc_from_unix_seconds,
 };
-use crate::agent::usage::{TokenCounts, UsageReport};
+use crate::agent::usage::{SessionCost, TokenCounts, UsageReport};
 use serde_json::Value;
 use std::time::SystemTime;
 
@@ -91,9 +92,35 @@ pub(super) fn context_window(model_usage: &Value, model: &str) -> Option<u64> {
         .filter(|window| *window > 0)
 }
 
-/// The approximate report of the last request against the reported window (U5).
-pub(super) fn report(request: RequestUsage, window: Option<u64>) -> UsageReport {
-    UsageReport::new(request.footprint, window, true, request.counts, None)
+/// The session's cost the `result` line reports in `total_cost_usd` (or `totalCostUsd`), in US
+/// dollars. A probe of Claude Code 2.1.296 showed it cumulative for the whole session: it grows
+/// across the turns of one process and continues across `--resume`, like OpenCode's session cost.
+/// `None` when absent or not a non-negative finite number, never zero.
+pub(super) fn session_cost(result: &Value) -> Option<SessionCost> {
+    let amount = ["total_cost_usd", "totalCostUsd"]
+        .iter()
+        .map(|name| &result[*name])
+        .find(|value| !value.is_null())?
+        .as_number()?;
+    amount
+        .as_f64()
+        .is_some_and(|value| value.is_finite() && value >= 0.0)
+        .then(|| SessionCost {
+            amount: amount.to_string(),
+            currency: "USD".into(),
+        })
+}
+
+/// The approximate report of the last request against the reported window (U5), with the
+/// session's reported cost.
+pub(super) fn report(
+    request: RequestUsage,
+    window: Option<u64>,
+    cost: Option<SessionCost>,
+) -> UsageReport {
+    let mut report = UsageReport::new(request.footprint, window, true, request.counts, None);
+    report.session_cost = cost;
+    report
 }
 
 /// A reset time as reported: integer or decimal seconds or milliseconds, or digits in a string.
@@ -180,7 +207,7 @@ mod tests {
             "cacheCreationInputTokens": 800, "outputTokens": 300}))
         .unwrap();
         assert_eq!(snake, camel);
-        let report = report(snake, Some(200_000));
+        let report = report(snake, Some(200_000), None);
         assert_eq!(report.footprint_tokens, 32_000);
         assert!(report.approximate);
         assert_eq!(report.last.input, Some(32_000));
@@ -199,6 +226,26 @@ mod tests {
             json!([1, 2]),
         ] {
             assert_eq!(request_usage(&unknown), None, "{unknown}");
+        }
+    }
+
+    #[test]
+    fn the_session_cost_is_read_exactly_in_dollars_and_otherwise_unavailable() {
+        let cost = session_cost(&json!({"type": "result", "total_cost_usd": 0.08762579999999999}))
+            .unwrap();
+        assert_eq!(cost.amount, "0.08762579999999999");
+        assert_eq!(cost.currency, "USD");
+        assert_eq!(
+            session_cost(&json!({"totalCostUsd": 0})).unwrap().amount,
+            "0"
+        );
+        for unknown in [
+            json!({"type": "result"}),
+            json!({"total_cost_usd": -0.5}),
+            json!({"total_cost_usd": "0.5"}),
+            json!({"total_cost_usd": null}),
+        ] {
+            assert_eq!(session_cost(&unknown), None, "{unknown}");
         }
     }
 

@@ -1,5 +1,6 @@
 import type {
   ContextUsage,
+  CostTotal,
   LimitBucket,
   LimitWindow,
   LimitsFailure,
@@ -83,8 +84,80 @@ export interface ContextReading {
   label: string;
   /** The pie's tooltip. */
   tooltip: string;
-  /** Provider-reported cumulative session cost; never a remaining balance or account charge. */
-  sessionCostText: string | null;
+  /** What the provider reported the context cost; `null` when it does not report cost. */
+  cost: CostReading | null;
+}
+
+/**
+ * Provider-reported cost beside the meter (the core's cost ledger): never a remaining balance, an
+ * account charge or an estimate. A figure with nothing reported yet says so rather than zero.
+ */
+export interface CostReading {
+  /** "Claude Code", "OpenCode". */
+  providerName: string;
+  /** The session's cost rounded to cents ("$1.27"); `null` while the session reported none. */
+  badge: string | null;
+  /** The figures in full, as reported ("$0.0824451"), or "Not reported yet". */
+  session: string;
+  discussion: string;
+  provider: string;
+}
+
+/** The text of a cost with nothing reported yet. */
+export const costNotReportedText = "Not reported yet";
+
+/** `Intl.NumberFormat` formats a decimal string exactly; the ES2022 typings accept only numbers. */
+interface DecimalFormat {
+  format(value: string): string;
+}
+
+/** "$1.27", or "<$0.01" for a positive cost below a cent, per currency, joined with " + ". The narrow
+ * symbol, so English locales outside the US read "$" rather than "US$". */
+export function roundedCostText(totals: readonly CostTotal[]): string | null {
+  if (totals.length === 0) return null;
+  return totals
+    .map(({ currency, amount }) => {
+      const format = new Intl.NumberFormat(undefined, {
+        style: "currency",
+        currencyDisplay: "narrowSymbol",
+        currency,
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      });
+      const value = Number(amount);
+      return value > 0 && value < 0.005 ? `<${format.format(0.01)}` : format.format(value);
+    })
+    .join(" + ");
+}
+
+/** Every reported digit ("$0.0824451"), per currency, joined with " + "; "Not reported yet" when empty. */
+export function fullCostText(totals: readonly CostTotal[]): string {
+  if (totals.length === 0) return costNotReportedText;
+  return totals
+    .map(({ currency, amount }) =>
+      (
+        new Intl.NumberFormat(undefined, {
+          style: "currency",
+          currencyDisplay: "narrowSymbol",
+          currency,
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 20,
+        }) as unknown as DecimalFormat
+      ).format(amount),
+    )
+    .join(" + ");
+}
+
+/** The cost reading of `usage`; `null` when its provider does not report cost. */
+function costReading(usage: ContextUsage): CostReading | null {
+  if (usage.cost === null || usage.provider === null) return null;
+  return {
+    providerName: providerNames[usage.provider],
+    badge: roundedCostText(usage.cost.session),
+    session: fullCostText(usage.cost.session),
+    discussion: fullCostText(usage.cost.discussion),
+    provider: fullCostText(usage.cost.provider),
+  };
 }
 
 /** The reading of `usage`; `null` (not read yet) reads as unavailable. */
@@ -93,7 +166,7 @@ export function contextReading(usage: ContextUsage | null, now: Date): ContextRe
   if (usage === null) return unavailableReading(heading, "Context usage is not read yet");
   if (usage.state === "NoContext") return unavailableReading(heading, "No agent context yet");
   if (usage.state === "NotReportedYet" || usage.state === "Unreadable") {
-    return unavailableReading(heading, gapText[usage.gap ?? "NoRunYet"]);
+    return { ...unavailableReading(heading, gapText[usage.gap ?? "NoRunYet"]), cost: costReading(usage) };
   }
   const observation = usage.state.Reported;
   const approximate = observation.approximate;
@@ -109,10 +182,12 @@ export function contextReading(usage: ContextUsage | null, now: Date): ContextRe
   const unavailableReason = percent === null ? gapText[usage.gap ?? "WindowUnknown"] : null;
   const reportedAt = localInstant(new Date(observation.observed_at), now);
   const historical = usage.selected_model_differs;
+  const cost = costReading(usage);
   const sentence =
     percent === null
       ? `${heading} usage unavailable`
       : `${heading} ${approximate ? "about " : ""}${String(percent)} percent used${percent > 100 ? ", over the window" : ""}`;
+  const costPart = cost?.badge == null ? "" : ` · session cost ${cost.badge}`;
   return {
     heading,
     percent,
@@ -124,12 +199,9 @@ export function contextReading(usage: ContextUsage | null, now: Date): ContextRe
     model: observation.model.model_id,
     reportedAt,
     historical,
-    label: sentence,
-    tooltip: `${sentence} · ${tokensText}${historical ? " · an earlier model" : ""} · reported ${reportedAt}`,
-    sessionCostText:
-      observation.session_cost == null
-        ? null
-        : `${observation.session_cost.currency} ${observation.session_cost.amount}`,
+    label: `${sentence}${costPart}`,
+    tooltip: `${sentence} · ${tokensText}${historical ? " · an earlier model" : ""} · reported ${reportedAt}${costPart}`,
+    cost,
   };
 }
 
@@ -147,7 +219,7 @@ function unavailableReading(heading: string, reason: string): ContextReading {
     historical: false,
     label: `${heading} usage unavailable`,
     tooltip: `${heading} usage unavailable · ${reason}`,
-    sessionCostText: null,
+    cost: null,
   };
 }
 
