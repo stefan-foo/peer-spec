@@ -33,25 +33,37 @@ use serde_json::Value;
 /// [`id`](Self::id) (`"codex"`, `"claude"`; SPEC-021 REQ-143.2), which is also the prefix of a
 /// provider message's stored author, so a later provider adds a variant, not a new shape. The
 /// variant names that files written before that (`"Codex"`, `"ClaudeCode"`, `"OpenCode"`) hold
-/// are still read; only the id is written.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// are still read (by the `Deserialize` impl below, since specta's formatter rejects
+/// `#[serde(alias)]`); only the id is written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum ProviderKind {
-    #[serde(rename = "codex", alias = "Codex")]
+    #[serde(rename = "codex")]
     Codex,
     /// Anthropic's Claude Code CLI, installed and signed in by the user (SPEC-010). Off until the
     /// user turns it on in Settings (E12).
-    #[serde(rename = "claude", alias = "ClaudeCode")]
+    #[serde(rename = "claude")]
     ClaudeCode,
     /// The user's authenticated OpenCode CLI, driven over ACP. Commands require approval and
     /// run without an OS sandbox. Off until enabled in Settings.
-    #[serde(rename = "opencode", alias = "OpenCode")]
+    #[serde(rename = "opencode")]
     OpenCode,
     /// A scripted in-process provider for core tests (SCN-235, SCN-252). It cannot compact
     /// context. Never part of a release build.
     #[cfg(test)]
     #[serde(rename = "fake")]
     Fake,
+}
+
+impl<'de> Deserialize<'de> for ProviderKind {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let name = String::deserialize(deserializer)?;
+        Self::from_id(&name)
+            .or_else(|| Self::from_earlier_variant_name(&name))
+            .ok_or_else(|| {
+                serde::de::Error::unknown_variant(&name, &["codex", "claude", "opencode"])
+            })
+    }
 }
 
 /// Whether a provider can perform one worker-context maintenance action (REQ-062.3).
@@ -148,6 +160,17 @@ impl ProviderKind {
     /// The registered provider with stored identifier `id`, if any.
     pub fn from_id(id: &str) -> Option<Self> {
         Self::all().iter().copied().find(|kind| kind.id() == id)
+    }
+
+    /// The provider that files written before SPEC-021 name by its variant (`"Codex"`,
+    /// `"ClaudeCode"`, `"OpenCode"`). Only reading uses it; every writer uses [`id`](Self::id).
+    fn from_earlier_variant_name(name: &str) -> Option<Self> {
+        match name {
+            "Codex" => Some(Self::Codex),
+            "ClaudeCode" => Some(Self::ClaudeCode),
+            "OpenCode" => Some(Self::OpenCode),
+            _ => None,
+        }
     }
 
     /// The name shown to people.
@@ -442,7 +465,8 @@ mod tests {
         }
         assert_eq!(ProviderKind::from_id("other"), None);
         assert_eq!(ProviderKind::from_id("Codex"), None);
-        // SPEC-021 REQ-143.2: the wire form is the stored identifier, and no other form is read.
+        // SPEC-021 REQ-143.2: the wire form is the stored identifier. Files written before it hold
+        // the variant names, which still read.
         for kind in ProviderKind::all() {
             assert_eq!(serde_json::to_value(kind).unwrap(), json!(kind.id()));
         }
@@ -450,7 +474,11 @@ mod tests {
             serde_json::from_value::<ProviderKind>(json!("claude")).unwrap(),
             ProviderKind::ClaudeCode
         );
-        assert!(serde_json::from_value::<ProviderKind>(json!("ClaudeCode")).is_err());
+        assert_eq!(
+            serde_json::from_value::<ProviderKind>(json!("ClaudeCode")).unwrap(),
+            ProviderKind::ClaudeCode
+        );
+        assert!(serde_json::from_value::<ProviderKind>(json!("Claude")).is_err());
     }
 
     /// SPEC-012 D2: every provider answers; only Codex offers Refresh limits, no provider offers
