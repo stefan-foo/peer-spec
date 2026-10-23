@@ -207,6 +207,8 @@ export function Composer({
   const busy = snapshot.posting || admitting;
   // The discussion’s own turn is in progress, so the composer offers its Stop (the worker has its own).
   const running = snapshot.activeRunId !== null;
+  // The send button is Stop while the turn runs and nothing is written or attached.
+  const stopsTurn = running && !hasContent(snapshot);
   // Sending disables the Send button that had focus, so when the message is recorded (or refused)
   // the input takes focus again, ready for the next message. The same when Stop ends the turn and
   // takes its own button away.
@@ -611,20 +613,6 @@ export function Composer({
               hasText={hasText}
               busy={busy}
             />
-            {/* While the turn is running Stop sits beside Send, which queues a follow-up or steers the turn. */}
-            {running && (
-              <IconButton
-                size="small"
-                variant="borderless"
-                label={stopping ? "Stopping…" : "Stop"}
-                {...(stopping ? {} : { shortcut: "Esc" })}
-                icon={<span className="agent-stop-glyph" aria-hidden="true" />}
-                disabled={stopping}
-                onClick={() => {
-                  void session.stopRun();
-                }}
-              />
-            )}
             <input
               ref={picker}
               type="file"
@@ -646,7 +634,21 @@ export function Composer({
                 picker.current?.click();
               }}
             />
-            {advice.resume ? (
+            {stopsTurn ? (
+              // While the turn runs and nothing is written, the send button is Stop; once there is
+              // something to send it is Send again, which queues a follow-up or steers the turn.
+              <IconButton
+                variant="prominent"
+                size="small"
+                label={stopping ? "Stopping…" : "Stop"}
+                {...(stopping ? {} : { shortcut: "Esc" })}
+                icon={<span className="agent-stop-glyph" aria-hidden="true" />}
+                disabled={stopping}
+                onClick={() => {
+                  void session.stopRun();
+                }}
+              />
+            ) : advice.resume ? (
               // Play (D4): your agent responds to what was written since its last turn.
               <IconButton
                 variant="prominent"

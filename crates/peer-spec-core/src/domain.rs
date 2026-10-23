@@ -421,7 +421,7 @@ impl std::fmt::Display for WorkbenchError {
         let (kind, detail) = match self {
             Self::InvalidInput(s) => ("Invalid input", s),
             Self::Unavailable(s) => ("Unavailable", s),
-            Self::Conflict(s) => ("Source changed", s),
+            Self::Conflict(s) => ("Not possible now", s),
             Self::Limit(s) => ("Limit reached", s),
             Self::Storage(s) => ("Could not save local data", s),
             Self::Io(s) => ("File operation failed", s),

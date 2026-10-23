@@ -119,6 +119,23 @@ describe("failed state", () => {
     });
     expect(workLineModel("Completed", [step("FileEdit")], Date.parse(end)).stopped).toBeNull();
   });
+  it("says Stopped alone under a second and keeps the partial answer a stopped turn streamed", () => {
+    const quick = workLineModel(
+      "Stopped",
+      [step("FileRead", { ended_at: "2026-10-11T10:00:00.400Z" })],
+      Date.parse(end),
+      "Half an answer",
+      null,
+      "<p>Half an answer</p>",
+    );
+    expect(quick.stopped).toBe("Stopped");
+    expect(quick.interim).toBe("Half an answer");
+    expect(quick.interimHtml).toBe("<p>Half an answer</p>");
+    // The core's in-progress placeholder is not the agent's text.
+    const placeholder = workLineModel("Stopped", null, Date.parse(end), "Preparing response and suggested changes…");
+    expect(placeholder.interim).toBeNull();
+    expect(workLineModel("Completed", null, Date.parse(end), "Answer").interim).toBeNull();
+  });
   it("is the state of a failed or interrupted run that ended with an error, worded by its status", () => {
     expect(workLineModel("Interrupted", null, Date.parse(end), "", reason)).toMatchObject({
       summary: "Interrupted",

@@ -188,6 +188,11 @@ export interface PendingAgentAction {
   admitting: boolean;
   /** The action is known not to have reached the core, so it can be retired and chosen again. */
   mayRetire: boolean;
+  /**
+   * The core refused the action while the discussion's turn was in progress: it is admitted again
+   * on its own, at the discussion's then current revision, once that turn has ended.
+   */
+  waitsForTurn: boolean;
   /** Why the action is still pending; `null` while it is being admitted. */
   notice: { text: string; severity: "error" | "information" } | null;
 }
@@ -877,6 +882,7 @@ export class ComposerSession {
         latestHuman,
       });
       this.adoptMovedRecipient(state);
+      this.admitAfterTurn();
     } catch (error: unknown) {
       this.state = null;
       this.stateChoices = null;
@@ -1207,6 +1213,7 @@ export class ComposerSession {
         intent: resumeIntent(snapshot),
         admitting: false,
         mayRetire: false,
+        waitsForTurn: false,
         notice: null,
       },
     });
@@ -1244,13 +1251,17 @@ export class ComposerSession {
         intent: action.intent,
         admitting: false,
         mayRetire: false,
+        waitsForTurn: false,
         notice: null,
       },
     });
     await this.admitPendingAction();
   }
 
-  /** Dismiss on the discussion's own failed run: it no longer needs the person; the run stays in the history. */
+  /**
+   * Dismiss on the discussion's own failed run: it no longer needs the person; the run stays in the
+   * history. The failed run of a queued request runs again and its queue resumes (the core decides).
+   */
   async dismissRunFailure(runId: string): Promise<void> {
     if (this.current.runFailureBusy) return;
     this.patch({ runFailureBusy: true, runFailureActionFailure: null });
@@ -1269,7 +1280,8 @@ export class ComposerSession {
   /**
    * Start new session on the discussion's own failed run whose agent context cannot continue: the
    * discussion's next turn opens a new context, and the failure, which a retry would only repeat,
-   * no longer needs the person.
+   * no longer needs the person. A queued request then runs again in the new context and its queue
+   * resumes, by the core's dismissal.
    */
   async startNewSession(runId: string, conversationId: string): Promise<void> {
     if (this.current.runFailureBusy) return;
@@ -1316,9 +1328,25 @@ export class ComposerSession {
     if (pending !== null) this.patch({ pendingAction: { ...pending, ...change } });
   }
 
+  /**
+   * Admits the pending action that waits for the discussion's turn once that turn has ended, at the
+   * discussion's current revision (the turn's answer advanced it). Once only: a second refusal is
+   * shown as any other.
+   */
+  private admitAfterTurn(): void {
+    const { pendingAction: pending, activeRunId, messageVersion } = this.current;
+    if (pending?.waitsForTurn !== true || pending.admitting || activeRunId !== null || messageVersion === null)
+      return;
+    this.enteredCoreAdmission = false;
+    this.patchPending({ waitsForTurn: false, expectedMessageVersion: messageVersion });
+    void this.admitPendingAction();
+  }
+
   private async admitPendingAction(): Promise<void> {
     const pending = this.current.pendingAction;
     if (pending === null || pending.admitting) return;
+    // A turn in progress when the action was sent, whose end a refusal may be about.
+    const turnAtStart = this.current.activeRunId;
     this.patchPending({ admitting: true, notice: null });
     const { api } = this.deps;
     if (!this.enteredCoreAdmission) {
@@ -1347,6 +1375,18 @@ export class ComposerSession {
         (found) => found === null,
         () => false,
       );
+      // Refused because the discussion's turn is still in progress: it waits for that turn instead.
+      const turnInProgress = turnAtStart !== null || this.current.activeRunId !== null;
+      if (absent && turnInProgress && !pending.waitsForTurn && failureCode(error) === "conflict") {
+        this.patchPending({
+          admitting: false,
+          mayRetire: true,
+          waitsForTurn: true,
+          notice: { text: "Your agent continues when its current turn ends", severity: "information" },
+        });
+        this.admitAfterTurn();
+        return;
+      }
       this.patchPending(
         absent
           ? {

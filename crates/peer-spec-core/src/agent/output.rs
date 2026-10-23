@@ -693,6 +693,120 @@ pub(super) fn commit(
     Ok(())
 }
 
+/// The rationale of the change a stopped turn left in its workspace.
+const STOPPED_RATIONALE: &str =
+    "The agent was stopped before it finished; these are the changes it had made.";
+
+/// Saves `run`, a turn the person stopped (`Stopped`), and keeps what its workspace holds as a
+/// reviewable suggestion, like a completed turn's change: the copy is compared with its base
+/// (without the writer, after the provider's turn returned), and the stopped snapshot, the derived
+/// proposal and the workspace's settled state share one transaction. The suggestion waits for
+/// review even when automatic approval is on, and no answer is posted.
+///
+/// Returns `false`, saving nothing, when there is nothing to keep: a project discussion's turn,
+/// a turn that never published its capture, an Ask or reconciliation turn, or a workspace this
+/// turn does not hold. The caller then saves the stopped run itself.
+///
+/// Errors: derivation (`Limit`, `NotFound`, `Io`), storage, and `Conflict` when the saved run is
+/// no longer the live turn.
+pub(super) fn commit_stopped(core: &CoreState, run: &AgentRun) -> Result<bool, WorkbenchError> {
+    debug_assert_eq!(run.status, AgentRunStatus::Stopped);
+    if run.project_id.is_some() || run.capture == super::AgentCaptureState::Pending {
+        return Ok(false);
+    }
+    let held = super::workspace::load(&*core.reads()?, &run.context_id)?
+        .is_some_and(|record| record.running_run_id.as_deref() == Some(run.run_id.as_str()));
+    if !held {
+        return Ok(false);
+    }
+    let Some(TurnDerivation {
+        proposal_id: output_id,
+        derivation,
+    }) = derive_turn(core, run)?
+    else {
+        return Ok(false);
+    };
+    let state = core.writer()?;
+    let transaction = rusqlite::Transaction::new_unchecked(
+        &state.store.connection,
+        rusqlite::TransactionBehavior::Immediate,
+    )?;
+    let saved = persistence::load(&transaction, &run.run_id)?
+        .ok_or_else(|| unavailable("The stopped turn has no admitted provider run."))?;
+    if !saved.status.is_active() || saved.capture != run.capture {
+        return Err(WorkbenchError::Conflict(
+            "Only the admitted live run can keep the edits of its stopped turn.".into(),
+        ));
+    }
+    let identity = super::capture::identity(&state, &saved)?;
+    if identity.reconciliation.is_some() {
+        return Ok(false);
+    }
+    let mut stopped = run.clone();
+    stopped.excluded_files = derivation.excluded;
+    let Some(plan) = super::workspace::plan(
+        &transaction,
+        run,
+        derivation.proposal,
+        identity.selected_refinement_proposal_id.as_deref(),
+    )?
+    else {
+        return Ok(false);
+    };
+    if let PlannedPublication::Publish {
+        may_contain_rejected: Some(rejected),
+        ..
+    } = &plan.publication
+    {
+        stopped
+            .workspace_notes
+            .push(WorkspaceNote::MayContainRejected {
+                proposal_id: rejected.clone(),
+            });
+    }
+    // The terminal save releases the workspace and the reservation; the plan above read the
+    // record while this turn still held it, and publication requires the settled status.
+    persistence::save(&transaction, &stopped)?;
+    let mut proposal_id = None;
+    if let PlannedPublication::Publish {
+        entries,
+        inventory,
+        root_identity,
+        predecessor_id,
+        ..
+    } = &plan.publication
+    {
+        proposal_id = Some(crate::review::publish_derived(
+            &transaction,
+            crate::review::DerivedPublication {
+                run_id: run.run_id.clone(),
+                proposal_id: output_id,
+                predecessor_id: predecessor_id.clone(),
+                rationale: STOPPED_RATIONALE.into(),
+                root_identity: root_identity.clone(),
+                inventory: inventory.clone(),
+                entries: entries.clone(),
+            },
+        )?);
+    }
+    super::workspace::record_derivation(&transaction, &plan, proposal_id.as_deref())?;
+    // The run's result receipt names its suggestion, as a completed turn's does; its digest says
+    // it is a stop, so a late completed result for the run is refused as a different one.
+    if let Some(proposal_id) = &proposal_id {
+        transaction.execute(
+            "INSERT INTO agent_result_receipts(run_id,digest,proposal_id) VALUES(?1,?2,?3)",
+            params![
+                run.run_id,
+                crate::digest::DigestEncoder::new("agent-stopped").finish(),
+                proposal_id
+            ],
+        )?;
+    }
+    transaction.commit()?;
+    persistence::publish_run(&state, &run.run_id)?;
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

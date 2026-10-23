@@ -251,6 +251,35 @@ pub(super) fn load(
     }
 }
 
+/// Whether `context_id` cannot take the turn of `run_id` and is replaced instead of refusing
+/// it: an uncertain delivery of another run that has already ended fences it (that run stopped,
+/// failed or was interrupted after sending, so it will never acknowledge), or its provider
+/// refused the latest other run that worked in it ([`AgentRun::context_refused`]). A fence of a
+/// run still in progress, or of `run_id` itself, is not judged here: [`load`] refuses it.
+pub(super) fn unusable(
+    connection: &Connection,
+    context_id: &str,
+    run_id: &str,
+) -> Result<bool, WorkbenchError> {
+    Ok(connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM agent_continuity c JOIN agent_runs r ON r.id=c.pending_run_id
+                 WHERE c.context_id=?1 AND c.pending_run_id!=?2
+                     AND json_extract(r.snapshot,'$.status')
+                         NOT IN ('Queued','Preparing','Running','WaitingForAnswers','Applying'))
+             OR COALESCE((SELECT COALESCE(json_extract(snapshot,'$.context_refused'),0)
+                 FROM agent_runs WHERE json_extract(snapshot,'$.context_id')=?1 AND id!=?2
+                 ORDER BY ordinal DESC LIMIT 1),0)",
+        params![context_id, run_id],
+        |row| row.get(0),
+    )?)
+}
+
+/// The neutral notice of a turn that starts a new provider session on its own (SPEC-026 D14):
+/// the provider changed, or the previous context could not continue ([`unusable`]).
+pub(super) fn new_session_notice(provider: super::ProviderKind) -> String {
+    format!("New {} session", provider.display_name())
+}
+
 /// Fence an uncertain RPC before sending it. Recovery retains the fence until explicit context replacement.
 /// A new context records the current containment policy version; an existing one keeps its own (D20).
 pub(super) fn pending(connection: &Connection, run: &AgentRun) -> Result<(), WorkbenchError> {
