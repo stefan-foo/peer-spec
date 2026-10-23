@@ -387,7 +387,11 @@ fn a_decided_proposal_is_synchronized_without_a_discard_note() {
         "{:?}",
         next.workspace_notes
     );
-    assert!(next.discarded_files.is_empty(), "{:?}", next.discarded_files);
+    assert!(
+        next.discarded_files.is_empty(),
+        "{:?}",
+        next.discarded_files
+    );
 }
 
 /// SCN-331: a pending proposal whose modified target the person edited is not re-applied, all or
