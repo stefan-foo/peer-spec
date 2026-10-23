@@ -148,7 +148,7 @@
     "allow-discover-agent",
     "allow-latest-agent-setup",
     "allow-discover-skills",
-    "allow-validate-skill-mentions",
+    "allow-prepare-skill-mentions",
     "allow-rank-skills",
     "allow-locate-skill-mentions",
     "allow-locate-peer-tokens",

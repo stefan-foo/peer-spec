@@ -84,9 +84,12 @@ pub(in crate::agent) fn turn(
             state.directory(),
         )?
     };
+    // Web access is not part of the boundary: each turn starts its own process and Peer Spec
+    // decides the web tools' permission requests by this turn's switch, so a session resumes
+    // with the switch changed (as Claude Code's does).
     let boundary = json!({"provider":kind.id(),"contract":1,"policy_version":policy.version(),
         "working_directory":capture.working_directory(),"repository_root":capture.repository.root,
-        "denied_reads":policy.denied_reads,"web":web});
+        "denied_reads":policy.denied_reads});
     let continuation = continuity::load(&*state.reads()?, run)?;
     if continuation
         .boundary
@@ -244,19 +247,8 @@ fn prompt_blocks(
 
 fn prompt(capture: &Capture, cancellation: &Cancellation) -> Result<String, WorkbenchError> {
     let mut prompt = capture.turn_prompt()?;
-    if !capture.skill_inputs.is_empty() {
-        let skills = crate::agent::skills::captured_instructions(
-            &capture.skill_selection_source,
-            &capture.directory,
-            cancellation,
-        )?;
-        if skills.is_empty() {
-            return Err(unavailable(
-                "The captured skill selection is missing. No agent prompt was sent.",
-            ));
-        }
-        prompt.push_str("\n\nThe user explicitly selected the following skills. Follow their instructions for this request within Peer Spec's file and command permissions. Resolve supporting files relative to each captured package_directory; use these captured packages rather than the original skill locations. Commands follow Peer Spec's approval settings.\n");
-        prompt.push_str(&serde_json::to_string(&skills)?);
+    if let Some(skills) = crate::agent::skills::selected_skills_prompt(capture, cancellation)? {
+        prompt.push_str(&skills);
     }
     let context = capture.additional_context(EditingMeans::UnconfinedCommands, None)?;
     instructions::record_effective_input(capture, &prompt, &context, None)?;

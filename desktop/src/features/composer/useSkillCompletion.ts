@@ -72,12 +72,14 @@ const noCatalogs: ReadonlyArray<CatalogCompletionSource> = [];
  * because a view rendered), and again after a failed discovery when the next token starts. Ranking
  * is the core's; the matches shown stay until the answer for the newest query arrives, and a
  * superseded answer is dropped. `local` adds the box's own sources (`@`, `/`), whose rows follow
- * the query at once.
+ * the query at once. A new `sourceKey` (the composer's model moved to another provider) discards
+ * the skills discovered for the previous one, cancelling a discovery still running.
  */
 export function useCompletion(
   source: SkillCatalogSource,
   local: ReadonlyArray<LocalCompletionSource> = noSources,
   catalogs: ReadonlyArray<CatalogCompletionSource> = noCatalogs,
+  sourceKey = "",
 ): Completion {
   const sourceRef = useRef(source);
   const catalogsRef = useRef(catalogs);
@@ -131,12 +133,15 @@ export function useCompletion(
     setDiagnostics((current) => ({ ...current, [trigger]: null }));
     discoverCatalog(operation).then(
       (catalog) => {
+        // A discovery for a previous source key was dropped.
+        if (discovery.current.get(trigger) !== operation) return;
         discovery.current.delete(trigger);
         setLoading((current) => ({ ...current, [trigger]: false }));
         setDiscovered((current) => ({ ...current, [trigger]: catalog }));
         setDiagnostics((current) => ({ ...current, [trigger]: catalog.diagnostic }));
       },
       (error: unknown) => {
+        if (discovery.current.get(trigger) !== operation) return;
         discovery.current.delete(trigger);
         setLoading((current) => ({ ...current, [trigger]: false }));
         if (failureCode(error) === "cancelled") return;
@@ -145,6 +150,28 @@ export function useCompletion(
       },
     );
   }, []);
+
+  // Another provider lists other skills: the discovered ones go, and an open `$` list discovers again.
+  const discoveredFor = useRef(sourceKey);
+  useEffect(() => {
+    if (discoveredFor.current === sourceKey) return;
+    discoveredFor.current = sourceKey;
+    const running = discovery.current.get("$");
+    if (running !== undefined) {
+      discovery.current.delete("$");
+      void cancelOperation(running).catch(() => undefined);
+    }
+    failed.current.delete("$");
+    const forget = <T>(current: Partial<Record<CatalogTrigger, T>>) => {
+      const next = { ...current };
+      delete next.$;
+      return next;
+    };
+    setDiscovered(forget);
+    setLoading(forget);
+    setDiagnostics(forget);
+    if (shown.current?.trigger === "$") discover("$");
+  }, [sourceKey, discover]);
 
   const catalogTrigger = token !== null && isCatalogTrigger(token.trigger) ? token.trigger : null;
   const catalogQuery = catalogTrigger === null || token === null ? null : token.query;

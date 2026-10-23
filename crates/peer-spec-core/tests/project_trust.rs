@@ -159,6 +159,7 @@ fn an_untrusted_project_is_readable_but_refuses_agents_and_fetch_until_trusted()
     assert!(matches!(
         f.app().discover_skills(
             &DiscussionOwner::specification(&specification_id),
+            None,
             &Cancellation::new()
         ),
         Err(WorkbenchError::ProjectNotTrusted(_))
@@ -204,7 +205,7 @@ fn an_untrusted_project_is_readable_but_refuses_agents_and_fetch_until_trusted()
     );
     assert!(matches!(
         f.app()
-            .discover_skills(&project_owner, &Cancellation::new()),
+            .discover_skills(&project_owner, None, &Cancellation::new()),
         Err(WorkbenchError::ProjectNotTrusted(_))
     ));
     // Refine in a project discussion starts Codex at the repository root (SPEC-014 T5).
