@@ -3317,7 +3317,8 @@ export type ProviderCost = {
  *  [`id`](Self::id) (`"codex"`, `"claude"`; SPEC-021 REQ-143.2), which is also the prefix of a
  *  provider message's stored author, so a later provider adds a variant, not a new shape. The
  *  variant names that files written before that (`"Codex"`, `"ClaudeCode"`, `"OpenCode"`) hold
- *  are still read; only the id is written.
+ *  are still read (by the `Deserialize` impl below, since specta's formatter rejects
+ *  `#[serde(alias)]`); only the id is written.
  */
 export type ProviderKind = "codex" | 
 /**
