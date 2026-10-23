@@ -1489,9 +1489,13 @@ pub(crate) fn first_message_title(
     Ok(body.as_deref().map(initial_title))
 }
 
-/// Uses the opening sentence (or its first 80 Unicode characters) as the provisional name.
+/// Uses the opening sentence (or its first 80 Unicode characters) as the provisional name; a
+/// selected skill reads as its `$name`, not its link.
 fn initial_title(body: &str) -> String {
-    let normalized = body.split_whitespace().collect::<Vec<_>>().join(" ");
+    let normalized = crate::skill_mentions::readable(body)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
     let mut characters = normalized.chars().peekable();
     let mut title = String::new();
     for _ in 0..80 {

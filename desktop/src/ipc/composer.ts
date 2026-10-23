@@ -14,6 +14,7 @@ import type {
   LocatedPeerToken,
   LocatedSkillMention,
   LocatedSpecReference,
+  ProviderKind,
   ReferenceCandidate,
   SkillCatalog,
   SteerWithMessage,
@@ -172,18 +173,29 @@ export function latestAgentSetup(): Promise<AgentSetup | null> {
   return call("latest_agent_setup");
 }
 
-/** `discover_skills`: the skills selectable in a specification's or project's discussions. Cancellable under `operationId`. */
-export function discoverSkills(operationId: string, owner: DiscussionOwner): Promise<SkillCatalog> {
-  return call("discover_skills", { operation_id: operationId, owner });
-}
-
-/** `validate_skill_mentions`: refuses a body whose pinned skill selections changed. */
-export function validateSkillMentions(
+/**
+ * `discover_skills`: the skills of `provider` (`null`: the Settings default model's provider) selectable in a
+ * specification's or project's discussions. Cancellable under `operationId`.
+ */
+export function discoverSkills(
   operationId: string,
   owner: DiscussionOwner,
+  provider: ProviderKind | null,
+): Promise<SkillCatalog> {
+  return call("discover_skills", { operation_id: operationId, owner, provider });
+}
+
+/**
+ * `prepare_skill_mentions`: the body as it is sent to `provider` (`null`: the Settings default model's provider),
+ * with typed `$name`s of its skills pinned; refuses a body whose pinned skill selections changed.
+ */
+export function prepareSkillMentions(
+  operationId: string,
+  owner: DiscussionOwner,
+  provider: ProviderKind | null,
   body: string,
-): Promise<null> {
-  return call("validate_skill_mentions", { operation_id: operationId, owner, body });
+): Promise<string> {
+  return call("prepare_skill_mentions", { operation_id: operationId, owner, provider, body });
 }
 
 /** `rank_skills`: the discovered skills that match a completion query, best first. */

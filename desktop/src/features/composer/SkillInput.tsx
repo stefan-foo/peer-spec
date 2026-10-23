@@ -122,7 +122,7 @@ export interface ProjectionEditor {
 /**
  * The skill-aware text input of the composers (`conversations-review.md` §6.1, §7) and of the
  * prompt refiner's instructions in Settings: a plain-text area that grows from three to fifteen lines
- * and then scrolls, `$` offers the skills of `catalog`, and a selected skill is a compact name that
+ * and then scrolls, `$` offers the skills of `catalog` (discovered again when `catalogKey` changes), and a selected skill is a compact name that
  * serializes to the core's canonical mention. With `submitsOnReturn`, Enter sends and Shift+Enter
  * adds a line (never while an input method is composing); without it Enter adds a line. Mentions
  * are highlighted by a layer behind the text, so the input stays one native text field (selection,
@@ -141,6 +141,7 @@ export function SkillInput({
   placeholder,
   suggestedPrompt = null,
   catalog,
+  catalogKey = "",
   focusRequest,
   submitsOnReturn = true,
   onSend,
@@ -166,6 +167,8 @@ export function SkillInput({
   suggestedPrompt?: string | null;
   /** Discovers the skills the text may mention; called when the first `$` token is typed. */
   catalog: SkillCatalogSource;
+  /** Names whose skills `catalog` lists (the composer's provider); a change discards the skills discovered before. */
+  catalogKey?: string;
   /** Increases to ask for the focus. */
   focusRequest: number;
   /** Whether Enter sends (the composers) or adds a line (the refiner's instructions). */
@@ -198,7 +201,7 @@ export function SkillInput({
   const layer = useRef<HTMLDivElement>(null);
   const [anchor, setAnchor] = useState<HTMLSpanElement | null>(null);
   const [ime] = useState(() => new ImeGuard());
-  const completion = useCompletion(catalog, sources, catalogs);
+  const completion = useCompletion(catalog, sources, catalogs, catalogKey);
   const popupId = useId();
   const [frame, setFrame] = useState<PopupFrame | null>(null);
   // Where the suggestions are attached: the modal dialog around the input, if any, else the window.

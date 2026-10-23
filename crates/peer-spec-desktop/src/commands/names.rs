@@ -148,7 +148,7 @@ pub const COMMANDS: &[&str] = &[
     "discover_agent",
     "latest_agent_setup",
     "discover_skills",
-    "validate_skill_mentions",
+    "prepare_skill_mentions",
     "rank_skills",
     "locate_skill_mentions",
     "locate_peer_tokens",

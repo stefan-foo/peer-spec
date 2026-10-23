@@ -560,7 +560,11 @@ fn project_skills_are_discovered_at_the_repository_root_and_mentions_validate() 
     }
 
     let catalog = app
-        .discover_skills(&fixture.owner(), &Cancellation::new())
+        .discover_skills(
+            &fixture.owner(),
+            Some(crate::agent::ProviderKind::Codex),
+            &Cancellation::new(),
+        )
         .unwrap();
     let listed: Vec<_> = catalog
         .skills
@@ -582,11 +586,26 @@ fn project_skills_are_discovered_at_the_repository_root_and_mentions_validate() 
         2
     );
     let body = format!("Use {} for this.", catalog.skills[0].mention);
-    app.validate_skill_mentions(&fixture.owner(), &body, &Cancellation::new())
-        .unwrap();
+    let codex = Some(crate::agent::ProviderKind::Codex);
+    assert_eq!(
+        app.prepare_skill_mentions(&fixture.owner(), codex, &body, &Cancellation::new())
+            .unwrap(),
+        body
+    );
+    // A typed name of a Codex skill is pinned like the chosen one.
+    assert_eq!(
+        app.prepare_skill_mentions(
+            &fixture.owner(),
+            codex,
+            "Use $exports for this.",
+            &Cancellation::new()
+        )
+        .unwrap(),
+        body
+    );
     std::fs::write(root.join(".agents/skills/exports/SKILL.md"), "changed").unwrap();
     assert!(
-        app.validate_skill_mentions(&fixture.owner(), &body, &Cancellation::new())
+        app.prepare_skill_mentions(&fixture.owner(), codex, &body, &Cancellation::new())
             .is_err()
     );
 }
