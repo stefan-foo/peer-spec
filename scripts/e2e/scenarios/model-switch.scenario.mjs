@@ -24,7 +24,7 @@ const MODELS = [
 
 const COMPOSER = `${PANEL_THREAD} .composer`;
 const CHIP = `${COMPOSER} .composer-options .composer-chip`;
-const MENU = '.ps-menu[aria-label="Message options"]';
+const MENU = '.ps-menu[aria-label="Model and reasoning"]';
 const WARNING = `${COMPOSER} .ps-notice[data-severity="warning"]`;
 
 /** The composer's warning line, or `null` when it shows none. */
