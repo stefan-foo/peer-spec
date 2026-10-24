@@ -153,11 +153,10 @@ pub struct EditingJob {
     /// and source fences are checked again when it starts.
     pub can_run_now: bool,
     /// Swapping with the previous or next waiting job keeps every prerequisite before its
-    /// dependent, which `reorder_editing_queue` enforces.
+    /// dependent.
     pub can_move_earlier: bool,
     pub can_move_later: bool,
-    /// `resume_editing_session` admits this job: a stopped ordered job whose run is confirmed
-    /// `Stopped`, inside its continuation window.
+    /// A stopped ordered job whose run is confirmed `Stopped`, inside its continuation window.
     pub can_resume: bool,
 }
 /// Current and saved policy plus an ordered, attributable view of this specification's editing work.

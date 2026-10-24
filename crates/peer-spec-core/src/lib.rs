@@ -51,8 +51,7 @@ pub use application_job::{
 };
 pub use cancellation::Cancellation;
 pub use catalog_view::{
-    CatalogPresentation, CatalogSort, CatalogVisibility, ProjectSort, RepositoryMembership,
-    SpecificationSort,
+    CatalogPresentation, CatalogSort, CatalogVisibility, ProjectSort, SpecificationSort,
 };
 pub use change_feed::{
     ChangeKind, ChangeNotice, LONGEST_WAIT, OperationOutcome, OperationProgress, SUBSCRIBER_QUEUE,
@@ -61,7 +60,6 @@ pub use change_feed::{
 pub use collaboration::hosting::{
     GeneralAccess, ShareOptions, SharePerson, ShareRequest, ShareState, ShareStatus,
 };
-pub use creation::SpecificationOrigin;
 pub use diagnostics::{DiagnosticsExport, HostDiagnosticFacts};
 pub use diagnostics_log::{LogLevel, record_application_event};
 pub use domain::*;
@@ -69,7 +67,6 @@ pub use execution::{Executor, ExecutorConfig, Lane, LaneLimits};
 pub use instrumentation::HistogramSnapshot;
 pub use operations::OperationId;
 pub use recovery::{RecoveryAction, RecoveryBlocker, RecoveryBlockerKind, RecoveryScope};
-use rusqlite::OptionalExtension;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 pub use watch::{OpenDocument, WatchOwner, WatchRoot, WatchRoots};
@@ -468,19 +465,6 @@ impl Workbench {
         specification(&self.core.catalog(), &id)
     }
 
-    /// Returns the retained creation history, or explicit absence for a manual or discovered specification.
-    pub fn specification_origin(
-        &self,
-        specification_id: &str,
-    ) -> Result<Option<SpecificationOrigin>, WorkbenchError> {
-        let reads = self.core.reads()?;
-        let origin: Option<String>=reads.query_row("SELECT creation_proposal_id FROM creation_operations WHERE specification_id=?1 AND state='complete' AND creation_proposal_id IS NOT NULL",[specification_id],|r|r.get(0)).optional()?;
-        origin.map(|id| {
-            let proposal=review::creation::load(&reads,&id)?;
-            let operation: String=reads.query_row("SELECT id FROM creation_operations WHERE specification_id=?1 AND creation_proposal_id=?2 AND state='complete'",rusqlite::params![specification_id,id],|r|r.get(0))?;
-            creation::origin(&reads,&operation,&proposal,specification_id)
-        }).transpose()
-    }
     pub fn list_documents(
         &self,
         specification_id: &str,
@@ -563,31 +547,6 @@ impl Workbench {
     ) -> Result<String, WorkbenchError> {
         self.core
             .document_revision(specification_id, relative_path, cancellation)
-    }
-    /// Captures immutable evidence only if saved bytes still match the displayed
-    /// revision, retaining its source object for later relocation.
-    pub fn capture_source_anchor(
-        &self,
-        specification_id: &str,
-        relative_path: &str,
-        expected_revision: &str,
-        range: anchors::Utf8Range,
-        kind: anchors::AnchorKind,
-    ) -> Result<anchors::SourceAnchor, WorkbenchError> {
-        let snapshot = self.source_snapshot_with_cancellation(
-            specification_id,
-            relative_path,
-            &Cancellation::new(),
-        )?;
-        snapshot
-            .require_revision(expected_revision)
-            .map_err(anchor_error)?;
-        let anchor =
-            anchors::SourceAnchor::capture(&snapshot, range, kind).map_err(anchor_error)?;
-        self.core
-            .objects()
-            .install(expected_revision, snapshot.source())?;
-        Ok(anchor)
     }
     /// Converts UTF-16 coordinates after checking the saved revision and retains
     /// the original source object for later relocation.

@@ -8,6 +8,21 @@ use crate::{ChangeKind, Workbench};
 use serde_json::Value;
 use std::time::Duration;
 
+/// The completed creation that registered `specification` from a creation proposal, as retained
+/// in `creation_operations`; `None` for a manual or discovered specification.
+fn retained_creation(app: &Workbench, specification: &str) -> Option<CreationRecord> {
+    let reads = app.core.reads().unwrap();
+    let operation: Option<String> = reads
+        .query_row(
+            "SELECT id FROM creation_operations WHERE specification_id=?1 AND state='complete' AND creation_proposal_id IS NOT NULL",
+            [specification],
+            |r| r.get(0),
+        )
+        .optional()
+        .unwrap();
+    operation.map(|id| CreationRecord::read(&reads, &id).unwrap())
+}
+
 fn create(
     f: &Fixture,
     p: &crate::review::CreationProposalDetail,
@@ -121,18 +136,20 @@ fn reviewed_creation_moves_the_same_discussion_and_drafts_and_retains_exact_orig
             file.source.as_bytes()
         );
     }
-    let origin = app
-        .specification_origin(&specification.id)
-        .unwrap()
-        .unwrap();
-    assert_eq!(origin.creation_proposal_id, p.summary.proposal_id);
-    assert_eq!(origin.conversation_id, *conversation);
-    assert_eq!(origin.origin, p.summary.origin);
+    let origin = retained_creation(&app, &specification.id).unwrap();
     assert_eq!(
-        origin.files,
+        origin.creation_proposal_id.as_deref(),
+        Some(p.summary.proposal_id.as_str())
+    );
+    assert_eq!(origin.conversation_id.as_ref(), Some(conversation));
+    assert_eq!(
+        origin.manifest,
         p.files
             .iter()
-            .map(|f| (f.relative_path.clone(), f.revision.clone()))
+            .map(|f| ManifestEntry {
+                relative_path: f.relative_path.clone(),
+                digest: f.revision.clone(),
+            })
             .collect::<Vec<_>>()
     );
     let notices =
@@ -174,10 +191,10 @@ fn reviewed_creation_moves_the_same_discussion_and_drafts_and_retains_exact_orig
     for source in manifest["sources"].as_array().unwrap() {
         assert!(
             origin
-                .files
+                .manifest
                 .iter()
-                .any(|(path, digest)| source["relative_path"] == *path
-                    && source["digest"] == *digest)
+                .any(|entry| source["relative_path"] == *entry.relative_path
+                    && source["digest"] == *entry.digest)
         );
     }
     assert_eq!(f.finish(&run, None).status, AgentRunStatus::Completed);
@@ -406,7 +423,7 @@ fn every_multifile_journal_row_recovers_by_disk_identity_and_moves_only_after_pu
                 if registered {
                     let spec = proposal.summary.specification_id.unwrap();
                     assert_eq!(conversation.specification_id, Some(spec.clone()), "{label}");
-                    assert!(f.app().specification_origin(&spec).unwrap().is_some());
+                    assert!(retained_creation(&f.app(), &spec).is_some());
                     for file in &p.files {
                         assert_eq!(
                             std::fs::read(
@@ -481,7 +498,7 @@ fn failed_manifest_stage_discard_removes_owned_files_and_keeps_user_files_withou
     let manual = app
         .create_specification(&other, "specs", "A * title", "Manual", &plan.plan_id)
         .unwrap();
-    assert!(app.specification_origin(&manual.id).unwrap().is_none());
+    assert!(retained_creation(&app, &manual.id).is_none());
     assert_eq!(
         std::fs::read(std::path::Path::new(&manual.path).join("README.md")).unwrap(),
         b"# A \\* title\n"

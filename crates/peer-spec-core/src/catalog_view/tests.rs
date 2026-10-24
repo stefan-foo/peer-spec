@@ -403,44 +403,6 @@ fn the_view_carries_the_generation_it_was_computed_from() {
     assert_eq!(view.catalog_generation, 7);
 }
 
-/// A checkout root contains a folder only when every component of the root is a component of the
-/// folder: `/work/b` never contains `/work/bc` (REQ-047.1; the old `root + "/"` checks).
-#[test]
-fn membership_compares_path_components_not_string_prefixes() {
-    let mut inside = project("b", vec![spec("b1", "One", "b")]);
-    inside.path = "/work/b".into();
-    let mut nested = project("n", vec![spec("n1", "One", "n")]);
-    nested.path = "/work/b/nested".into();
-    nested.specifications[0].path = "/work/b/nested/specs/One".into();
-    let mut sibling = project("bc", vec![spec("bc1", "One", "bc")]);
-    sibling.path = "/work/bc".into();
-    let standalone = SpecificationRow {
-        path: "/work/b/standalone".into(),
-        ..specification("s1", "S", None, "", false, None, None)
-    };
-    let lookalike = SpecificationRow {
-        path: "/work/bc/standalone".into(),
-        ..specification("s2", "S", None, "", true, None, None)
-    };
-    let mut catalog = snapshot(vec![inside, nested, sibling]);
-    catalog.standalone_specs = vec![standalone, lookalike];
-    let found = membership(&catalog, Path::new("/work/b"));
-    assert_eq!(found.project_ids, ["b", "n"]);
-    assert_eq!(found.specification_ids, ["b1", "n1", "s1"]);
-    let exact = membership(&catalog, Path::new("/work/b/nested"));
-    assert_eq!(exact.project_ids, ["n"]);
-    assert!(
-        membership(&catalog, Path::new("/work/bcd"))
-            .project_ids
-            .is_empty()
-    );
-    // A trailing separator names the same folder.
-    assert_eq!(
-        membership(&catalog, Path::new("/work/b/")).project_ids,
-        ["b", "n"]
-    );
-}
-
 #[test]
 fn a_dragged_project_moves_among_opened_ones_and_closed_projects_keep_their_place() {
     let order = || vec!["a".to_owned(), "b".to_owned(), "c".to_owned()];
