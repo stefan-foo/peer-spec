@@ -173,9 +173,12 @@ password made for that start and kept only in memory (`OPENCODE_PASSWORD`; OpenC
 its own environment before any tool runs, and it is never logged or written). The server must print
 its address and report version 2 on `/api/info` within 30 seconds. Every discussion has its own
 OpenCode session on that server. A server whose process ended (a crash) or whose program changed is
-replaced at the next use; one unused for 10 minutes stops; Peer Spec stops it when it quits. Closing
-its stdin ends `--stdio` mode and the process tree is killed after a short grace, so no server is
-left running. A turn whose server ends fails with "OpenCode ended before completing the prompt".
+replaced at the next use; one unused for 10 minutes stops; Peer Spec stops it when it quits, also
+while a model check still uses it. Closing its stdin ends `--stdio` mode and the process tree is
+killed after a short grace, so no server is left running. A turn whose server ends fails with
+"OpenCode ended before completing the prompt". A discussion whose OpenCode session the server no
+longer knows (removed in OpenCode, or OpenCode's data reset) fails that turn once; the next turn
+starts a new OpenCode session with the "New OpenCode session" notice.
 
 **Isolation.** The launch gives OpenCode an empty configuration folder under the data directory
 (`opencode-server/`), no project configuration (`OPENCODE_DISABLE_PROJECT_CONFIG`), no Claude Code
@@ -207,7 +210,9 @@ with a reason.
 
 **Steer.** A steered message is sent as another prompt with delivery `steer`. It is confirmed when
 OpenCode records it in the session (`session.inbox.delivered`), which happens at the agent loop's
-next step, not when the loop ends; the row then leaves the list while the turn goes on. A refused
+next step, not when the loop ends; the row then leaves the list while the turn goes on. While an
+approval card waits, a steered message is sent at once and OpenCode delivers it after the
+approval is answered. A refused
 prompt returns it to the list; a send that may have reached OpenCode becomes uncertain and is not
 re-sent. Messages that select a `$` skill run as the next turn, as for 1.x.
 
