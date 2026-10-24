@@ -2360,7 +2360,11 @@ fn compact_now_sends_the_command_in_the_contexts_process_and_posts_nothing() {
         claude.app.list_messages(conversation_id, 0).unwrap().len(),
         messages
     );
-    assert_eq!(claude.invocations().len(), 1, "one process served everything");
+    assert_eq!(
+        claude.invocations().len(),
+        1,
+        "one process served everything"
+    );
     let commands = lines(&claude.requests)
         .into_iter()
         .filter(|line| {
