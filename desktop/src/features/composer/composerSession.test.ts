@@ -325,7 +325,9 @@ describe("A failed run", () => {
     let settle = () => {};
     host.api.compactAgentContext = () =>
       new Promise((resolve) => {
-        settle = () => resolve("Compacted");
+        settle = () => {
+          resolve("Compacted");
+        };
       });
     host.behavior.begin.push(
       failure("conflict", "Your agent is compacting its context. Send again when it is done."),
