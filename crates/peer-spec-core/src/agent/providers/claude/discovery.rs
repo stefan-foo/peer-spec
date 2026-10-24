@@ -20,7 +20,11 @@
 //! - The model identifier is the row's `value`: what `--model` accepts, including aliases
 //!   (`sonnet`) and context variants (`claude-fable-5-1[1m]`), which only `value` selects. A
 //!   turn's `system/init` may report the `value` or its `resolvedModel` ([`ClaudeModels::reported_ids`]).
-//! - The display name is `displayName`, the description `description`, as the program gives them.
+//! - The description is `description` as the program gives it. The display name carries the exact
+//!   model version: the program's `displayName` is the family alone ("Sonnet") for an alias that
+//!   follows its latest model, so it is the family and version of `resolvedModel`
+//!   ("claude-sonnet-5-5" is "Sonnet 5.5", [`exact_display_name`]). A `default` row and a
+//!   `resolvedModel` that is not of that form keep the program's `displayName`.
 //! - Rows with the same `resolvedModel` are one model. The program's synthetic `default` row is
 //!   dropped when another row resolves to the same model; when it is the only row for its model
 //!   it is kept under its own display name. Of two other rows for one model the first is kept.
@@ -255,6 +259,36 @@ impl Row {
     }
 }
 
+/// The display name of the module documentation: the family and version of the row's
+/// `resolvedModel` when it is `claude-<family>-<major>-<minor>` ("claude-opus-5-5" is "Opus 5.5"),
+/// else the program's own name.
+fn exact_display_name(row: &Row) -> String {
+    let is_version = |segment: &str| {
+        (1..=2).contains(&segment.len()) && segment.bytes().all(|byte| byte.is_ascii_digit())
+    };
+    let parts: Vec<&str> = row
+        .resolved_model
+        .strip_prefix("claude-")
+        .map(|rest| rest.split('-').collect())
+        .unwrap_or_default();
+    match parts.as_slice() {
+        [family, major, minor]
+            if row.value != DEFAULT_ALIAS
+                && !family.is_empty()
+                && family.bytes().all(|byte| byte.is_ascii_lowercase())
+                && is_version(major)
+                && is_version(minor) =>
+        {
+            format!(
+                "{}{} {major}.{minor}",
+                family[..1].to_uppercase(),
+                &family[1..]
+            )
+        }
+        _ => row.display_name.clone(),
+    }
+}
+
 /// Applies the mapping rules of the module documentation to an `initialize` answer.
 fn listed_models(answer: Initialize) -> Result<Vec<ListedModel>, WorkbenchError> {
     let rows = match answer.models {
@@ -315,7 +349,7 @@ fn listed_models(answer: Initialize) -> Result<Vec<ListedModel>, WorkbenchError>
             model: AgentModel {
                 provider: ProviderKind::ClaudeCode,
                 id: row.value.clone(),
-                display_name: row.display_name.clone(),
+                display_name: exact_display_name(row),
                 description: row.description.clone(),
                 reasoning_efforts: row.levels().to_vec(),
                 default_reasoning_effort: default_level(&row.resolved_model, row.levels()),

@@ -74,7 +74,6 @@ import "./composer.css";
 const enterKey = keyLabel("enter", currentPlatform);
 const steerShortcut = shortcutLabel({ key: "enter" }, currentPlatform);
 const lineBreakShortcut = shiftedKeyLabel("enter", currentPlatform);
-const modeShortcut = shiftedKeyLabel("tab", currentPlatform);
 
 /**
  * Where a composer is shown; the compact one (the floating comment composer) has tighter spacing,
@@ -347,12 +346,11 @@ export function Composer({
   const inProject = specificationId === null;
   const choices = recipientChoices(audience, agents, inProject);
   // The mode of a message to an agent: continue with the agent, or ask it for an answer only. It
-  // switches with the indicator under the composer and with Shift+Tab in the text field; a
-  // discussion that offers answers only has no other mode.
+  // switches with Answer only in the To menu and with Shift+Tab in the text field; a discussion
+  // that offers answers only has no other mode.
   const answerOnlyFixed = (snapshot.state?.agent_mode_unavailable ?? null) !== null;
   const showsMode = !starting && snapshot.to.kind !== "chat";
   const modeSwitchable = showsMode && !answerOnlyFixed && !modeLocked;
-  const askMode = snapshot.answerOnly || answerOnlyFixed;
   // Alt+1 switches between Chat and your agent in any composer (SPEC-020 D2); Shift+Tab in the
   // text field switches the mode. Elsewhere, and where the mode cannot switch, Shift+Tab moves the
   // focus back as usual.
@@ -614,6 +612,28 @@ export function Composer({
           )}
         </div>
         <div className="composer-controls">
+          {/* Attach sits at the start of the row; the model and Send are at the end. */}
+          <input
+            ref={picker}
+            type="file"
+            multiple
+            hidden
+            tabIndex={-1}
+            aria-hidden="true"
+            data-attach-input="true"
+            onChange={addPicked}
+          />
+          <IconButton
+            size="small"
+            variant="borderless"
+            label={attachmentsBlock ?? "Attach files"}
+            icon={<Icon name="attach" size={14} />}
+            disabled={attachmentsBlock !== null || modeLocked}
+            data-attach="true"
+            onClick={() => {
+              picker.current?.click();
+            }}
+          />
           {leading}
           {/* A new discussion of a shared specification chooses who can read it (REQ-116.1). */}
           {snapshot.state?.offers_visibility_choice === true && (
@@ -683,27 +703,6 @@ export function Composer({
               />
             )}
             <ComposerOptions session={session} agentControls={showsAgentControls} />
-            <input
-              ref={picker}
-              type="file"
-              multiple
-              hidden
-              tabIndex={-1}
-              aria-hidden="true"
-              data-attach-input="true"
-              onChange={addPicked}
-            />
-            <IconButton
-              size="small"
-              variant="borderless"
-              label={attachmentsBlock ?? "Attach files"}
-              icon={<Icon name="attach" size={14} />}
-              disabled={attachmentsBlock !== null || modeLocked}
-              data-attach="true"
-              onClick={() => {
-                picker.current?.click();
-              }}
-            />
             {stopsTurn ? (
               // While the turn runs and nothing is written, the send button is Stop; once there is
               // something to send it is Send again, which queues a follow-up or steers the turn.
@@ -752,29 +751,6 @@ export function Composer({
           </div>
         )}
       </div>
-      {showsMode && (
-        <div className="composer-mode-row">
-          <button
-            type="button"
-            className="composer-mode"
-            data-mode={askMode ? "ask" : "agent"}
-            aria-label={askMode ? "Mode: Ask" : "Mode: Agent"}
-            title={
-              answerOnlyFixed
-                ? "This discussion supports answers only"
-                : askMode
-                  ? `Ask: answers only${modeLocked ? "" : `. Switch to Agent (${modeShortcut})`}`
-                  : `Agent: can make changes${modeLocked ? "" : `. Switch to Ask (${modeShortcut})`}`
-            }
-            disabled={!modeSwitchable}
-            onClick={() => {
-              session.address(toggleAnswerOnly);
-            }}
-          >
-            {askMode ? "Ask" : "Agent"}
-          </button>
-        </div>
-      )}
       {worker !== undefined && <WorkerRunArea runId={worker.run.run_id} />}
     </div>
   );
