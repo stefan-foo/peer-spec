@@ -38,7 +38,7 @@ const MODELS = [
   { id: "texty", displayName: "Texty", efforts: ["high"], defaultEffort: "high", inputModalities: ["text"] },
 ];
 const CHIP = `${COMPOSER} .composer-options .composer-chip`;
-const MENU = '.ps-menu[aria-label="Message options"]';
+const MENU = '.ps-menu[aria-label="Model and reasoning"]';
 const NOTICE = `${COMPOSER} .ps-notice`;
 
 const png = (name, hue, width = 240, height = 160) => ({ name, type: "image/png", bytes: pngBytes(width, height, hue) });
