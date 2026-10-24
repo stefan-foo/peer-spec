@@ -3,8 +3,8 @@
 //!
 //! The native app used to re-derive these from the job list (`EditingActivity.swift`:
 //! `orderedQueuedJobs`, the blocker set, `needsAttention`, `canRunNow`, `EditingQueueArrows.canMove`),
-//! next to the commands that enforce the same rules (`claim_parallel_dispatch`,
-//! `resume_editing_queue` and the dispatcher). Here the rules live once:
+//! next to the commands that enforce the same rules (`resume_editing_queue` and the
+//! dispatcher). Here the rules live once:
 //! the commands and the presentation call the same predicate or the same function, so a control
 //! is offered exactly when its command would be admitted by the rule it names. Commands still
 //! revalidate under the writer (job versions, queue revision, capacity, source fences); the
@@ -33,12 +33,11 @@ pub(super) const REVISABLE: &str = "state IN('Queued','NeedsResubmission','Faile
 /// The SQL form of [`EditingJobState::retryable`]; the two lists change together.
 pub(super) const RETRYABLE: &str = "state IN('Failed','Rejected','Cancelled','NeedsClarification')";
 
-/// The jobs a person may start now, outside the queue (Run now), and the claim that starts one.
+/// The jobs a person may start now, outside the queue (Run now).
 ///
 /// The job is a waiting Sequential request without a prerequisite whose run has not started,
 /// in a Sequential specification whose selected mode has become effective, in the generation
-/// that admitted it. [`claim_parallel_dispatch`](super::claim_parallel_dispatch) adds the job's
-/// identity and version to this condition; [`annotate`] lists the matching jobs.
+/// that admitted it. [`annotate`] lists the matching jobs.
 pub(super) const RUN_NOW_ELIGIBLE: &str = "FROM editing_jobs j JOIN agent_runs r ON r.id=j.id JOIN editing_specs e ON e.specification_id=j.specification_id WHERE j.mode='SequentialSessions' AND j.state='Queued' AND j.requires_job_id IS NULL AND json_extract(r.snapshot,'$.status')='Queued' AND e.effective_mode='SequentialSessions' AND e.selected_mode=e.effective_mode AND j.generation=e.generation";
 
 impl EditingJobState {
