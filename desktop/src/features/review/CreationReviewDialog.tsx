@@ -26,7 +26,7 @@ import {
 import { useDiscussionActions } from "../discussions/DiscussionsContext";
 import { ContentSurface } from "../reader/ContentSurface";
 import { useReaderControls } from "../reader/ReaderControls";
-import { SourceView } from "../reader/SourceView";
+import { LazySourceView } from "../reader/LazySourceView";
 import {
   createdSpecificationDocument,
   creationFileItems,
@@ -449,7 +449,7 @@ function ProposedFile({
             onFindTarget={noFind}
           />
         ) : (
-          <SourceView
+          <LazySourceView
             key={path}
             text={file.source}
             documentKey={key}
