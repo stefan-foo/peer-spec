@@ -979,10 +979,12 @@ export class ComposerSession {
       const located = await this.deps.api.locateSkillMentions(body);
       const mayType = this.frozen?.to.kind === "own_agent" && body.includes("$");
       if (located.length === 0 && !mayType) return true;
+      // The provider the message is sent to: the explicit choice, else the one the core would use (as the `$` list shows).
+      const provider = this.current.model?.model.provider ?? this.state?.selection?.model.provider ?? null;
       const prepared = await this.deps.api.prepareSkillMentions(
         this.deps.newId(),
         this.owner,
-        this.current.model?.model.provider ?? null,
+        provider,
         body,
       );
       if (prepared === body) return true;
