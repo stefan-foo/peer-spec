@@ -1,5 +1,5 @@
 # Cross-platform gate and core jobs (SPEC-008 REQ-060.1, design §9.4, task T0.3).
-# The native macOS job in macos.yml builds Swift/WKWebView without the Tauri host. Jobs marked non-blocking become required when the task
+# macos.yml runs the core tests on Apple Silicon. Jobs marked non-blocking become required when the task
 # named beside them lands: the core does not build on Windows or Linux until increment 1.
 name: Cross-platform
 
@@ -41,7 +41,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cargo/registry
-          key: gate-registry-${{ hashFiles('Cargo.lock', 'tools/uniffi-cli/Cargo.lock', 'tools/sqlite-build/Cargo.lock') }}
+          key: gate-registry-${{ hashFiles('Cargo.lock', 'tools/sqlite-build/Cargo.lock') }}
           restore-keys: gate-registry-
 
       - name: Install cargo-deny
@@ -53,7 +53,6 @@ jobs:
       - name: Fetch locked crates
         run: |
           cargo fetch --locked --manifest-path Cargo.toml
-          cargo fetch --locked --manifest-path tools/uniffi-cli/Cargo.toml
           cargo fetch --locked --manifest-path tools/sqlite-build/Cargo.toml
 
       - name: Gate self-tests
@@ -69,7 +68,6 @@ jobs:
       - name: Rust dependency gate
         run: |
           python scripts/dependency-gate.py cargo
-          python scripts/dependency-gate.py cargo --manifest-path tools/uniffi-cli/Cargo.toml
           python scripts/dependency-gate.py cargo --manifest-path tools/sqlite-build/Cargo.toml
 
       # T1.3: hashes, shared reviewed compile options, digest vectors.
@@ -118,8 +116,8 @@ jobs:
         include:
           # The macOS target is type-checked on Linux; a type-check never links SQLite.
           # The desktop crate's Apple dependencies compile C, which needs an Apple toolchain, so
-          # the cross type-check covers core, FFI and probe; macos.yml builds the native app.
-          - { os: ubuntu-24.04, target: aarch64-apple-darwin, stub_sqlite: true, packages: "-p peer-spec-core -p peer-spec-ffi -p peer-spec-probe" }
+          # the cross type-check covers core and probe.
+          - { os: ubuntu-24.04, target: aarch64-apple-darwin, stub_sqlite: true, packages: "-p peer-spec-core -p peer-spec-probe" }
           - { os: ubuntu-24.04, target: x86_64-unknown-linux-gnu, stub_sqlite: false, packages: "--workspace" }
           - { os: windows-2025, target: x86_64-pc-windows-msvc, stub_sqlite: false, packages: "--workspace" }
     steps:

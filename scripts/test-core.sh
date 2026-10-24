@@ -51,16 +51,16 @@ export RUSTFLAGS="${RUSTFLAGS:-} -C strip=none"
 
 # Arguments follow cargo test syntax, including an optional -- for harness flags.
 # Retain serial execution by default until process-global test state is audited.
-select_native_packages=true
+select_default_packages=true
 for argument in "$@"; do
   case "$argument" in
     --) break ;;
-    -p|--package|--package=*|-p?*) select_native_packages=false ;;
+    -p|--package|--package=*|-p?*) select_default_packages=false ;;
   esac
 done
 export RUST_TEST_THREADS="${RUST_TEST_THREADS:-1}"
 cargo_args=(test --manifest-path "$repo_root/Cargo.toml" --locked --offline --target aarch64-apple-darwin)
-if "$select_native_packages"; then
-  cargo_args+=(-p peer-spec-core -p peer-spec-ffi -p peer-spec-probe)
+if "$select_default_packages"; then
+  cargo_args+=(-p peer-spec-core -p peer-spec-probe)
 fi
 "$cargo_bin" "${cargo_args[@]}" "$@"

@@ -79,7 +79,7 @@ else:
         call = json.loads(self.calls.read_text())
         self.assertNotIn('--workspace', call['args'])
         packages = [call['args'][i + 1] for i, arg in enumerate(call['args']) if arg == '-p']
-        self.assertEqual(packages, ['peer-spec-core', 'peer-spec-ffi', 'peer-spec-probe'])
+        self.assertEqual(packages, ['peer-spec-core', 'peer-spec-probe'])
         self.assertIn('--offline', call['args'])
         self.assertIn('--locked', call['args'])
         self.assert_reviewed_pkg_config(call)
