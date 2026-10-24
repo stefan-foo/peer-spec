@@ -1,14 +1,9 @@
 .DS_Store
 .build/
-DerivedData/
 build/
-*.xcuserstate
-xcuserdata/
 node_modules/
 target/
 .local/
-macOS/PeerSpecApp/Generated/
-macOS/PeerSpecApp/GeneratedFFI/
 
 # Agent worktrees
 .claude/worktrees/
