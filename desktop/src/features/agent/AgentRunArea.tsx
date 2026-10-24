@@ -37,7 +37,8 @@ export function AgentRunArea({
   const { sessions: questions, failure: questionFailure } = useQuestionSessions(shown);
   const { pendingAction: pending, stopFailure, runFailureActionFailure } = snapshot;
   // Only a turn in progress has a status line; an ended turn says nothing here ("Stopped", "Interrupted").
-  const showRunLine = shown !== null && active && shown.status !== "Running";
+  // A starting or running turn is the transcript's work line ("Starting…", "Cooking…").
+  const showRunLine = shown !== null && active && shown.status !== "Preparing" && shown.status !== "Running";
 
   const nothing =
     shown === null &&
