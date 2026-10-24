@@ -478,6 +478,55 @@ fn a_steer_is_confirmed_when_opencode_records_it_and_lands_in_the_turn() {
     );
 }
 
+/// A message steered while an approval card waits is sent at once (it is Sent, not held back as
+/// queued) and confirmed Delivered when OpenCode takes it from the inbox after the approval.
+#[test]
+fn a_steer_during_an_approval_is_sent_and_confirmed_after_it() {
+    let server = FakeServer::new(json!({
+        "turns":[[
+            {"tool":{"name":"shell","input":{"command":"git status","workdir":"."}},
+             "permission":{"action":"shell","resources":["git status"]}},
+            {"text":"Done."}
+        ]],
+        "steer_steps":[{"text":"Steered."}]
+    }));
+    let run = server.ask(AgentActionIntent::Answer);
+    let waiting = server.wait(&run.run_id, |run| {
+        run.status == AgentRunStatus::WaitingForAnswers
+    });
+    let request = uuid::Uuid::new_v4().to_string();
+    server
+        .app
+        .steer_text(&run.run_id, &request, "Also check the README.")
+        .unwrap();
+    assert!(eventually(|| server
+        .requests("POST", "/prompt")
+        .iter()
+        .any(|prompt| prompt["body"]["delivery"] == "steer")));
+    assert_eq!(
+        server.app.agent_steering(&request).unwrap().unwrap().status,
+        AgentSteeringStatus::Sending
+    );
+    server.answer(
+        &waiting,
+        vec![AgentAnswer {
+            question_id: "approval".into(),
+            answers: vec!["Deny".into()],
+        }],
+    );
+    let finished = server.wait(&run.run_id, |run| !run.status.is_active());
+    assert_eq!(
+        finished.status,
+        AgentRunStatus::Completed,
+        "{:?}",
+        finished.error
+    );
+    assert_eq!(
+        server.app.agent_steering(&request).unwrap().unwrap().status,
+        AgentSteeringStatus::Delivered
+    );
+}
+
 #[test]
 fn a_refused_steer_returns_to_the_list() {
     let server = FakeServer::new(json!({
@@ -584,6 +633,71 @@ fn a_crashed_server_is_replaced_and_an_idle_one_stops() {
     assert!(servers.is_running());
     servers.set_idle_limit(Duration::from_millis(200));
     assert!(eventually(|| !servers.is_running()));
+}
+
+/// Closing ends the server within the teardown bound even while a lease (a discovery that has
+/// not returned yet) still holds it, so no server outlives the workbench.
+#[test]
+fn closing_ends_the_server_a_lease_still_holds() {
+    let server = FakeServer::new(json!({}));
+    let servers = server.app.core.opencode_servers();
+    let executable = server
+        .folder
+        .join(format!("opencode{}", std::env::consts::EXE_SUFFIX));
+    let lease = servers
+        .checkout(
+            &executable,
+            &super::directory(server.app.core.directory()).unwrap(),
+            &Cancellation::new(),
+        )
+        .unwrap();
+    assert!(lease.server.running());
+    let started = Instant::now();
+    servers.close();
+    assert!(!lease.server.running());
+    assert!(
+        started.elapsed() < Duration::from_secs(7),
+        "{:?}",
+        started.elapsed()
+    );
+    drop(lease);
+}
+
+/// A completed context whose session the server no longer knows (here: a restarted fake server,
+/// which keeps sessions in memory) is refused once, marking the run, and the next turn starts a
+/// new session with the neutral notice instead of being refused again.
+#[test]
+fn a_session_the_server_no_longer_knows_is_replaced_by_the_next_turn() {
+    let server = FakeServer::with_turns(json!([[{"text":"First."}]]));
+    let first = server.finished(AgentActionIntent::Answer);
+    assert_eq!(first.status, AgentRunStatus::Completed, "{:?}", first.error);
+    let servers = server.app.core.opencode_servers();
+    servers.set_idle_limit(Duration::from_millis(100));
+    assert!(eventually(|| !servers.is_running()));
+    servers.set_idle_limit(Duration::from_secs(600));
+
+    server.reply_to_continue();
+    let unknown = server.finished(AgentActionIntent::Answer);
+    assert_eq!(unknown.status, AgentRunStatus::Failed);
+    assert!(unknown.context_refused, "{:?}", unknown.error);
+    assert_eq!(unknown.context_id, first.context_id);
+    assert!(server.requests("POST", "/prompt").len() == 1);
+
+    server.reply_to_continue();
+    let next = server.finished(AgentActionIntent::Answer);
+    assert_eq!(next.status, AgentRunStatus::Completed, "{:?}", next.error);
+    assert_ne!(next.context_id, first.context_id);
+    assert_eq!(server.requests("POST", "/api/session").len(), 2);
+    let notices: Vec<String> = server
+        .app
+        .run_work_steps(&next.run_id)
+        .unwrap()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|step| step.kind == crate::agent::RunWorkStepKind::Notice)
+        .map(|step| step.label)
+        .collect();
+    assert_eq!(notices, ["New OpenCode session"]);
 }
 
 /// Deliberate check against an installed OpenCode 2.x with a free model (no cost): a Request edit

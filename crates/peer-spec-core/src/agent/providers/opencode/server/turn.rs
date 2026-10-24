@@ -143,10 +143,19 @@ pub(in crate::agent) fn turn(
     let rules = launch::rules();
     let session = match &continuation.thread_id {
         Some(id) => {
-            let session = http.get(
+            let read = http.request(
+                Method::Get,
                 &format!("/api/session/{}", segment(id)?),
-                "the session read",
+                &[],
+                None,
             )?;
+            // A session the server no longer knows (removed, or OpenCode's data reset) cannot
+            // continue: the refusal marks the run, and the next turn starts a new context with a
+            // "New OpenCode session" notice like any other unusable context.
+            if read.status == 404 {
+                return Err(continuity::refused());
+            }
+            let session = read.into_success("the session read")?;
             for (path, body) in [
                 ("agent", json!({"agent":launch::AGENT})),
                 ("model", json!({"model":model_ref})),
@@ -1150,11 +1159,15 @@ impl Live {
 
     /// Claims one queued steering request (after a wake-up, or at the re-check) and sends it as
     /// a `steer` prompt. Nothing is claimed while a steer is undelivered, while the turn waits
-    /// for an answer, or once the turn has completed.
+    /// for answers to a question form, or once the turn has completed. An open approval does not
+    /// hold a steer back: OpenCode records it in the session's inbox meanwhile and delivers it
+    /// at the loop's next step ([`steering::awaits_approval_taking_messages`]).
     fn deliver(&mut self, state: &Arc<CoreState>, run: &AgentRun) -> Result<(), WorkbenchError> {
+        let awaiting_approval = matches!(self.open, Some(Ask::Permission { .. }))
+            && steering::awaits_approval_taking_messages(run);
         if !self.steering.enabled
             || self.steering.sent.is_some()
-            || run.status != AgentRunStatus::Running
+            || !(run.status == AgentRunStatus::Running || awaiting_approval)
             || (self.prompt_delivered && self.idle)
         {
             return Ok(());
