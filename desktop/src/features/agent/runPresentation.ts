@@ -97,15 +97,13 @@ export function statusLabel(status: AgentRunStatus, awaitingApproval: boolean): 
   }
 }
 
-/** Where a question's answers went. */
+/** Where a question's answers went; a normal delivery or queueing says nothing. */
 export function deliveryLabel(delivery: AgentAnswerDelivery | null): string | null {
   switch (delivery) {
     case null:
-      return null;
     case "Queued":
-      return "Answers queued";
     case "Delivered":
-      return "Answers delivered";
+      return null;
     case "Uncertain":
       return "Delivery uncertain · answers retained";
     case "Posted":

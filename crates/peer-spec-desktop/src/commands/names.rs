@@ -211,6 +211,7 @@ pub const COMMANDS: &[&str] = &[
     "stop_agent",
     "dismiss_run_failure",
     "reset_agent_context",
+    "compact_agent_context",
     "agent_action",
     "agent_run_proposal",
     "agent_run_containment",

@@ -665,7 +665,7 @@ fn closing_ends_the_server_a_lease_still_holds() {
 
 /// A completed context whose session the server no longer knows (here: a restarted fake server,
 /// which keeps sessions in memory) is refused once, marking the run, and the next turn starts a
-/// new session with the neutral notice instead of being refused again.
+/// new session, without a notice, instead of being refused again.
 #[test]
 fn a_session_the_server_no_longer_knows_is_replaced_by_the_next_turn() {
     let server = FakeServer::with_turns(json!([[{"text":"First."}]]));
@@ -697,7 +697,7 @@ fn a_session_the_server_no_longer_knows_is_replaced_by_the_next_turn() {
         .filter(|step| step.kind == crate::agent::RunWorkStepKind::Notice)
         .map(|step| step.label)
         .collect();
-    assert_eq!(notices, ["New OpenCode session"]);
+    assert!(notices.is_empty(), "{notices:?}");
 }
 
 /// Deliberate check against an installed OpenCode 2.x with a free model (no cost): a Request edit
@@ -793,4 +793,42 @@ fn real_opencode2_free_model_edit() {
     );
     app.stop_all_agents().unwrap();
     app.core.opencode_servers().close();
+}
+
+/// Compact now on an OpenCode 2.x context: the session's `compact` route with a Peer Spec input
+/// ID, confirmed by the compaction's end, clears what the context is on record as having received
+/// and posts nothing; a failed compaction is refused with its error type.
+#[test]
+fn compact_now_compacts_the_session_on_the_server_and_posts_nothing() {
+    let server = FakeServer::new(json!({"compactions": ["ended", "failed"]}));
+    let first = server.finished(AgentActionIntent::Answer);
+    assert_eq!(first.status, AgentRunStatus::Completed, "{:?}", first.error);
+    let messages = server.messages();
+    let compact = || {
+        server
+            .app
+            .compact_agent_context(&server.fixture.conversation_id, &Cancellation::new())
+    };
+    assert_eq!(compact().unwrap(), crate::agent::CompactionOutcome::Compacted);
+    let requests = server.requests("POST", "/compact");
+    assert_eq!(requests.len(), 1);
+    assert!(
+        requests[0]["body"]["id"]
+            .as_str()
+            .is_some_and(|id| id.starts_with("msg_"))
+    );
+    assert_eq!(server.messages(), messages);
+    let delivered: Option<String> = server
+        .fixture
+        .database()
+        .query_row(
+            "SELECT delivered FROM agent_continuity WHERE context_id=?1",
+            [&first.context_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(delivered, None);
+
+    let refused = compact().unwrap_err().to_string();
+    assert!(refused.contains("FakeCompactionError"), "{refused}");
 }

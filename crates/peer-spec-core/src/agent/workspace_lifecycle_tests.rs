@@ -722,20 +722,10 @@ fn another_provider_opens_a_new_context_and_keeps_pending_changes() {
             ],
         )
         .unwrap();
-    assert_eq!(
-        app.composer_state(&fixture.conversation_id)
-            .unwrap()
-            .context_change,
-        Some(crate::agent::ContextChange::Provider {
-            from: ProviderKind::Codex,
-            to: ProviderKind::Fake,
-        })
-    );
-
     post(&app, &fixture, "Go on");
     let second = turn(&app, &fixture, AgentActionIntent::Answer, "README".into());
     assert_ne!(second.context_id, first.context_id);
-    assert_eq!(notices(&app, &second), ["New Fake provider session"]);
+    assert!(notices(&app, &second).is_empty());
     assert!(record(&fixture, &first.context_id).is_none());
     assert!(!folder.parent().unwrap().exists());
     assert_eq!(
@@ -744,12 +734,6 @@ fn another_provider_opens_a_new_context_and_keeps_pending_changes() {
             .summary
             .status,
         ProposalStatus::Pending
-    );
-    assert_eq!(
-        app.composer_state(&fixture.conversation_id)
-            .unwrap()
-            .context_change,
-        None
     );
 }
 
@@ -765,10 +749,10 @@ fn notices(app: &Workbench, run: &AgentRun) -> Vec<String> {
 }
 
 /// A context whose uncertain delivery belongs to a turn that has already ended (stopped or failed
-/// after it sent) is never acknowledged: the next turn ends it and opens a new one with a neutral
-/// notice instead of being refused. A context the provider refused is replaced the same way.
+/// after it sent) is never acknowledged: the next turn ends it and opens a new one, without a
+/// notice, instead of being refused. A context the provider refused is replaced the same way.
 #[test]
-fn a_context_that_cannot_continue_is_replaced_with_a_notice() {
+fn a_context_that_cannot_continue_is_replaced_without_a_notice() {
     let (fixture, app, first) = pending(serde_json::json!([
         {"path": "README.md", "text": "# First\r\n"}
     ]));
@@ -783,7 +767,7 @@ fn a_context_that_cannot_continue_is_replaced_with_a_notice() {
     post(&app, &fixture, "Go on");
     let second = turn(&app, &fixture, AgentActionIntent::Answer, "README".into());
     assert_ne!(second.context_id, first.context_id);
-    assert_eq!(notices(&app, &second), ["New Fake provider session"]);
+    assert!(notices(&app, &second).is_empty());
 
     fixture
         .database()
@@ -796,9 +780,9 @@ fn a_context_that_cannot_continue_is_replaced_with_a_notice() {
     post(&app, &fixture, "And again");
     let third = turn(&app, &fixture, AgentActionIntent::Answer, "README".into());
     assert_ne!(third.context_id, second.context_id);
-    assert_eq!(notices(&app, &third), ["New Fake provider session"]);
+    assert!(notices(&app, &third).is_empty());
 
-    // A context that can continue is kept, without a notice.
+    // A context that can continue is kept.
     post(&app, &fixture, "Once more");
     let fourth = turn(&app, &fixture, AgentActionIntent::Answer, "README".into());
     assert_eq!(fourth.context_id, third.context_id);

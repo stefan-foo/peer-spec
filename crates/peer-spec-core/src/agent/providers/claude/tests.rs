@@ -1762,18 +1762,6 @@ fn scn_430_a_claude_turn_after_a_codex_context_opens_a_new_context() {
             )
             .unwrap();
     }
-    assert_eq!(
-        claude
-            .app
-            .composer_state(&claude.fixture.conversation_id)
-            .unwrap()
-            .context_change,
-        Some(crate::agent::ContextChange::Provider {
-            from: ProviderKind::Codex,
-            to: ProviderKind::ClaudeCode,
-        })
-    );
-
     let second = claude.finished(AgentActionIntent::Answer);
     assert_eq!(
         second.status,
@@ -1785,14 +1773,6 @@ fn scn_430_a_claude_turn_after_a_codex_context_opens_a_new_context() {
     let second_argv = argv(&claude.invocations()[1]);
     assert_eq!(after(&second_argv, "--resume"), None);
     assert!(second_argv.iter().any(|a| a == "--session-id"));
-    assert_eq!(
-        claude
-            .app
-            .composer_state(&claude.fixture.conversation_id)
-            .unwrap()
-            .context_change,
-        None
-    );
 }
 
 /// SPEC-026 D4, D7, SCN-419, SCN-420 with Claude Code: a rewording reaches the resumed session
@@ -2046,7 +2026,7 @@ fn stop_keeps_the_process_and_the_next_turn_runs_in_it() {
 /// D10 (probe 6): the fence clears on the message's `started` lifecycle event, not at process
 /// start or `system/init`. A message only `queued` when the process dies leaves the fence set,
 /// so the context is not resumed: the next turn ends it and starts a new Claude Code session in a
-/// new context with a neutral notice (SPEC-026 D14).
+/// new context, without a notice (SPEC-026 D14).
 #[test]
 fn the_fence_clears_only_when_the_message_started() {
     let claude = Claude::new(json!({"turns": [{"own_lifecycle": "queued", "die": true}]}));
@@ -2083,7 +2063,7 @@ fn the_fence_clears_only_when_the_message_started() {
         .filter(|step| step.kind == RunWorkStepKind::Notice)
         .map(|step| step.label.as_str())
         .collect();
-    assert_eq!(notices, ["New Claude Code session"]);
+    assert!(notices.is_empty(), "{notices:?}");
 }
 
 /// D10: a process that dies after its message started fails the turn; the context holds the
@@ -2283,4 +2263,52 @@ fn images_are_base64_blocks_before_the_text_and_files_are_listed_in_the_readable
         text.contains(escaped.trim_matches('"')),
         "{escaped} not in {text}"
     );
+}
+
+/// Compact now (`/compact`) on a Claude Code context: the command goes as a user message into the
+/// process that serves the context's turns, a `compact_boundary` before its `result` is the
+/// compaction and clears what the context is on record as having received, and a `result`
+/// without one is nothing to compact. Nothing is posted to the discussion, and the process stays
+/// for the next turn.
+#[test]
+fn compact_now_sends_the_command_in_the_contexts_process_and_posts_nothing() {
+    let claude = Claude::new(json!({"turns": [{}, {"compact": true}, {}]}));
+    let conversation_id = &claude.fixture.conversation_id;
+    let first = claude.finished(AgentActionIntent::Answer);
+    assert_eq!(first.status, AgentRunStatus::Completed, "{:?}", first.error);
+    let messages = claude.app.list_messages(conversation_id, 0).unwrap().len();
+    let delivered = || -> Option<String> {
+        claude
+            .fixture
+            .database()
+            .query_row(
+                "SELECT delivered FROM agent_continuity WHERE context_id=?1",
+                [&first.context_id],
+                |row| row.get(0),
+            )
+            .unwrap()
+    };
+    assert!(delivered().is_some());
+
+    let compact = || {
+        claude
+            .app
+            .compact_agent_context(conversation_id, &Cancellation::new())
+            .unwrap()
+    };
+    assert_eq!(compact(), crate::agent::CompactionOutcome::Compacted);
+    assert_eq!(delivered(), None);
+    assert_eq!(compact(), crate::agent::CompactionOutcome::NothingToCompact);
+    assert_eq!(
+        claude.app.list_messages(conversation_id, 0).unwrap().len(),
+        messages
+    );
+    assert_eq!(claude.invocations().len(), 1, "one process served everything");
+    let commands = lines(&claude.requests)
+        .into_iter()
+        .filter(|line| {
+            line["type"] == "user" && line["message"]["content"][0]["text"] == "/compact"
+        })
+        .count();
+    assert_eq!(commands, 2);
 }

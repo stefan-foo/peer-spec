@@ -30,6 +30,11 @@
 //!   queued (`session.inbox.enqueued`) and delivered at the next step boundary, a `wait_steer`
 //!   step or the end of the steps (`session.inbox.delivered`), each followed by `steer_steps`
 //!   (default `[{"text": "Steered: <text>"}]`).
+//! - `compactions`: how each `POST /api/session/{id}/compact` ends after it was admitted
+//!   (`session.inbox.enqueued`, then `session.inbox.delivered` and `session.compaction.started`
+//!   naming the input), by its index in the process (the last entry repeats): `"ended"` (the
+//!   default) with `session.compaction.ended`, `"failed"` with `session.compaction.failed` (error
+//!   type `FakeCompactionError`), `"silent"` with nothing more.
 //!
 //! Steps: `{"text": s}` (text started, two deltas, ended), `{"reasoning": s}`, `{"child": s}`
 //! (a child session whose text `s` the root must not show), `{"tool": {"name", "input"},
@@ -130,6 +135,7 @@ struct State {
     replies: BTreeMap<String, Value>,
     interrupted: BTreeSet<String>,
     prompts: usize,
+    compactions: usize,
     info_reads: u64,
 }
 
@@ -242,6 +248,7 @@ impl Server {
                 }
             }
             ("POST", ["api", "session", id, "prompt"]) => self.prompt(id, &request.body),
+            ("POST", ["api", "session", id, "compact"]) => self.compact(id, &request.body),
             ("POST", ["api", "session", id, "interrupt"]) => {
                 let mut state = self.state.lock().unwrap();
                 let running = state.running.contains(*id);
@@ -340,6 +347,64 @@ impl Server {
         let session = session.to_owned();
         std::thread::spawn(move || server.execute(&session, &message, &steps));
         (200, reply)
+    }
+
+    /// Admits a compaction of `session` and runs it on its own thread as `compaction` says.
+    fn compact(self: &Arc<Self>, session: &str, body: &Value) -> (u16, Value) {
+        let ending = {
+            let mut state = self.state.lock().unwrap();
+            if !state.sessions.contains_key(session) {
+                return (404, json!({"_tag":"NotFound"}));
+            }
+            let endings = self.script["compactions"].as_array().cloned().unwrap_or_default();
+            let ending = endings
+                .get(state.compactions)
+                .or(endings.last())
+                .and_then(Value::as_str)
+                .unwrap_or("ended")
+                .to_owned();
+            state.compactions += 1;
+            ending
+        };
+        let input = body["id"]
+            .as_str()
+            .map_or_else(|| self.id("msg"), str::to_owned);
+        self.emit(
+            "session.inbox.enqueued",
+            json!({"sessionID":session,"inboxID":input}),
+        );
+        let server = self.clone();
+        let (compacted, id) = (session.to_owned(), input.clone());
+        std::thread::spawn(move || {
+            let session = compacted;
+            std::thread::sleep(Duration::from_millis(100));
+            server.emit(
+                "session.inbox.delivered",
+                json!({"sessionID":session,"inboxID":id}),
+            );
+            server.emit(
+                "session.compaction.started",
+                json!({"sessionID":session,"reason":"manual","inputID":id}),
+            );
+            match ending.as_str() {
+                "failed" => server.emit(
+                    "session.compaction.failed",
+                    json!({"sessionID":session,"reason":"manual","inputID":id,
+                        "error":{"type":"FakeCompactionError","message":"Fake failure"}}),
+                ),
+                "silent" => {}
+                _ => server.emit(
+                    "session.compaction.ended",
+                    json!({"sessionID":session,"reason":"manual","native":false,
+                        "text":"Fake summary","cost":0,"tokens":{}}),
+                ),
+            }
+        });
+        (
+            200,
+            json!({"data":{"id":input,"sessionID":session,"type":"compaction","payload":{},
+                "delivery":"steer"}}),
+        )
     }
 
     /// Runs one session execution: the prompt's steps, then the queued steers.

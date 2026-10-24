@@ -57,9 +57,9 @@
 //! [`FinalOutput`] path.
 use super::executable;
 use super::invocation::{
-    ASK_USER_QUESTION, CONTRACT_VERSION, Grant, Invocation, PermissionMode, Session, turn_tools,
+    ASK_USER_QUESTION, CONTRACT_VERSION, Grant, PermissionMode, Session, turn_tools,
 };
-use super::live::{LaunchIdentity, LiveProcess};
+use super::live::{LiveProcess, SessionLaunch};
 use super::model_cache::Freshness;
 use super::stream::{Expected, Line, MessageProgress, Stream, ToolKind, tool_kind};
 use super::turn_folder;
@@ -67,7 +67,6 @@ use crate::agent::policy::{
     ContainmentPolicy, ContainmentProperty, Enforcement, Integration, IntegrationRecord,
     IntegrationState, PropertyRecord, RunContainment, ToolClass,
 };
-use crate::agent::providers::process::ProviderProcess;
 use crate::agent::runner::{Command, persist};
 use crate::agent::{
     AgentAnswer, AgentAnswerDelivery, AgentApprovalKind, AgentApprovalRequest, AgentConfiguration,
@@ -86,7 +85,7 @@ use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 /// How long a started process may take to report `system/init`.
-const INIT_TIMEOUT: Duration = Duration::from_secs(120);
+pub(super) const INIT_TIMEOUT: Duration = Duration::from_secs(120);
 /// How long an interrupted turn gets to report its `result` before its tree ends.
 const INTERRUPT_GRACE: Duration = Duration::from_secs(5);
 /// Live run snapshots are persisted at most this often while only the preview changes.
@@ -96,7 +95,7 @@ const STEERING_RECHECK: Duration = Duration::from_secs(1);
 /// How long a finished turn waits for the outcome of cancelling messages that did not start.
 const CANCEL_GRACE: Duration = Duration::from_secs(5);
 /// The id of the control request that registers the question hook.
-const HOOK_REQUEST_ID: &str = "peer-spec-hooks";
+pub(super) const HOOK_REQUEST_ID: &str = "peer-spec-hooks";
 /// The callback id Claude Code names when the question tool is called.
 const ASK_HOOK: &str = "ask_hook";
 /// The run-details notice, and the denial reason, when Claude Code refuses the question hook.
@@ -144,7 +143,11 @@ pub(in crate::agent) fn turn(
         let version = continuity::policy_version(&reads, &run.context_id)?;
         ContainmentPolicy::for_version(version, state.directory())?
     };
-    let requested = boundary(capture, &policy);
+    let requested = boundary(
+        capture.working_directory(),
+        &capture.repository.root,
+        &policy,
+    );
     let continuation = continuity::load(
         &*state
             .reads()
@@ -165,19 +168,21 @@ pub(in crate::agent) fn turn(
         &policy.denied_reads,
     )?;
     let folder = turn_folder::prepare(state.directory(), &run.context_id, &capture.directory)?;
-    let grant = Grant::for_turn(
-        capture
-            .workspace
-            .as_deref()
-            .or(capture.new_specification.as_deref()),
-        &folder.scratch,
-        settings.claude_commands,
-        [&capture.repository.root, &folder.context],
-    );
     let session = match continuation.thread_id {
         Some(id) => Session::Resume(id),
         None => Session::New(uuid::Uuid::new_v4().to_string()),
     };
+    let launch = SessionLaunch::new(
+        state.claude_processes(),
+        &executable,
+        configuration,
+        &session,
+        &capture.place(),
+        &folder,
+        &policy,
+        &settings,
+    )?;
+    let grant = launch.invocation.grant;
     let message_id = uuid::Uuid::new_v4().to_string();
     let paths = TurnPaths {
         scratch: &folder.scratch,
@@ -185,38 +190,8 @@ pub(in crate::agent) fn turn(
         attachments: &folder.attachments,
     };
     let message = user_message(capture, grant, paths, &message_id, stop.cancellation())?;
-    let model = &configuration.model.model_id;
-    let invocation = Invocation {
-        executable: &executable,
-        model,
-        effort: &configuration.reasoning_effort,
-        session: &session,
-        repository: &capture.repository.root,
-        context: &folder.context,
-        scratch: &folder.scratch,
-        new_specification: capture.new_specification.as_deref(),
-        instructions: continuity::DEVELOPER_INSTRUCTIONS,
-        policy: &policy,
-        grant,
-        web,
-        permission_mode,
-    };
-    invocation.verify_protected()?;
-    let launch = LaunchIdentity {
-        program: state.claude_processes().program(&executable)?,
-        working_directory: capture.working_directory().to_owned(),
-        arguments: invocation.launch_arguments(),
-    };
     let mut lease = state.claude_processes().checkout(&run.context_id)?;
-    // A process started with anything else, or running another session, restarts: with
-    // `--resume` for the context's session, or with a new one.
-    if let Some(mut live) = lease.live.take() {
-        if live.launch == launch && session == Session::Resume(live.session_id.clone()) {
-            lease.live = Some(live);
-        } else {
-            live.process.terminate();
-        }
-    }
+    lease.reuse(&launch.identity, &session);
     if let Err(stopped) = stop.check() {
         // Nothing was written: an idle process stays for the next turn.
         lease.keep();
@@ -234,33 +209,8 @@ pub(in crate::agent) fn turn(
     // switched in place and confirmed by the turn's `system/init` (probe 6).
     let mut model_request = None;
     let delivered = (|| {
-        if lease.live.is_none() {
-            let mut process = ProviderProcess::<Value>::spawn(
-                invocation.command(),
-                capture.working_directory(),
-                &folder.scratch,
-                "Claude Code",
-            )?;
-            process.send(&hook_registration(), stop.cancellation())?;
-            lease.live = Some(LiveProcess {
-                process,
-                launch,
-                session_id: session.id().to_owned(),
-                model: model.clone(),
-                hook_registered: true,
-            });
-        }
+        model_request = lease.start(launch, stop)?;
         let live = lease.live.as_mut().expect("the process was started");
-        if &live.model != model {
-            let request_id = format!("peer-spec-model-{}", uuid::Uuid::new_v4());
-            live.process.send(
-                &json!({"type": "control_request", "request_id": request_id,
-                    "request": {"subtype": "set_model", "model": model}}),
-                stop.cancellation(),
-            )?;
-            live.model = model.clone();
-            model_request = Some(request_id);
-        }
         live.process.send(&message, stop.cancellation())
     })();
     if let Err(error) = delivered {
@@ -281,7 +231,8 @@ pub(in crate::agent) fn turn(
         live,
         stream: Stream::default(),
         work_steps,
-        session,
+        // The launch's grant borrows the session for the rest of the turn.
+        session: session.clone(),
         message_id,
         model_request,
         requested,
@@ -326,14 +277,18 @@ pub(in crate::agent) fn turn(
 /// working directory (the workspace), repository or deny list is refused (D20). The grant is not
 /// part of it: a session resumes with another tool set (proven), so the commands setting applies
 /// from the next turn (SPEC-016, changed 2026-10-14).
-fn boundary(capture: &Capture, policy: &ContainmentPolicy) -> Value {
+pub(super) fn boundary(
+    working_directory: &std::path::Path,
+    repository_root: &std::path::Path,
+    policy: &ContainmentPolicy,
+) -> Value {
     let read_rules = json!(super::invocation::read_rules(policy));
     json!({
         "provider": ProviderKind::ClaudeCode.id(),
         "contract": CONTRACT_VERSION,
         "policy_version": policy.version(),
-        "working_directory": capture.working_directory(),
-        "repository_root": capture.repository.root,
+        "working_directory": working_directory,
+        "repository_root": repository_root,
         "settings_digest": crate::files::digest(read_rules.to_string().as_bytes()),
     })
 }
@@ -460,7 +415,7 @@ fn integrations(web: bool) -> Vec<IntegrationRecord> {
 
 /// The control request that registers the PreToolUse hook for the question tool, sent before
 /// the user message (probe 3).
-fn hook_registration() -> Value {
+pub(super) fn hook_registration() -> Value {
     json!({"type": "control_request", "request_id": HOOK_REQUEST_ID, "request": {
         "subtype": "initialize",
         "hooks": {"PreToolUse": [{"matcher": ASK_USER_QUESTION,
@@ -651,7 +606,7 @@ fn approval_request(request: &Value) -> AgentApprovalRequest {
 
 /// The denial of the control request `request_id` of `subtype` with `reason`: a hook callback's
 /// `deny`, a permission request's `deny`, else an error response.
-fn denial(request_id: &str, subtype: Option<&str>, reason: &str) -> Value {
+pub(super) fn denial(request_id: &str, subtype: Option<&str>, reason: &str) -> Value {
     let response = match subtype {
         Some(HOOK_CALLBACK) => json!({"hookSpecificOutput": {"hookEventName": "PreToolUse",
             "permissionDecision": "deny", "permissionDecisionReason": reason}}),
@@ -884,7 +839,7 @@ impl Live<'_> {
                     let guard = state
                         .writer()
                         .map_err(|_| unavailable("Workbench storage is unavailable."))?;
-                    continuity::compacted(&guard.store.connection, run)?;
+                    continuity::compacted(&guard.store.connection, &run.context_id)?;
                 }
                 Line::Answering => self.close_steering(),
                 Line::Message { uuid, progress } if uuid == self.message_id => match progress {

@@ -4,6 +4,7 @@ import type {
   AgentActionIntent,
   AgentChoice,
   AgentRun,
+  CompactionOutcome,
   ComposerPreferences,
   ComposerState,
   ConversationSnapshot,
@@ -38,6 +39,7 @@ import { attachmentsBlockedReason, canResumeConversation, resumeIntent, steersTu
 import { type ComposerRecipient, ownAgent, sameRecipient } from "./recipient";
 import {
   type Projection,
+  emptyProjection,
   joinProjections,
   locateProjection,
   mayHoldReference,
@@ -106,6 +108,8 @@ export interface ComposerApi extends SubmissionApi {
   dismissRunFailure: (runId: string) => Promise<unknown>;
   /** `reset_agent_context`: the discussion's next turn opens a new agent context. */
   resetAgentContext: (conversationId: string) => Promise<unknown>;
+  /** `compact_agent_context`: compacts the discussion's own agent context now, as a long operation. */
+  compactAgentContext: (operationId: string, conversationId: string) => Promise<CompactionOutcome>;
   stopAgent: (runId: string) => Promise<unknown>;
   locateSkillMentions: (body: string) => Promise<LocatedSkillMention[]>;
   locatePeerTokens: (body: string) => Promise<LocatedPeerToken[]>;
@@ -281,6 +285,8 @@ export interface ComposerSnapshot {
   saveFailure: string | null;
   refinement: RefinementState;
   refinementFailure: string | null;
+  /** The operation of `/compact` compacting your agent's context, `null` when none runs; Stop cancels it. */
+  compactionOperation: string | null;
   /** Text or choices that the core has not confirmed yet. */
   unsaved: boolean;
   /** Files being added, after the draft's stored attachments in the order they were chosen. */
@@ -402,6 +408,7 @@ export class ComposerSession {
       saveFailure: null,
       refinement: { kind: "idle" },
       refinementFailure: null,
+      compactionOperation: null,
       unsaved: false,
       pendingAttachments: [],
       attachmentPreviews: new Map(),
@@ -1355,16 +1362,17 @@ export class ComposerSession {
   }
 
   /**
-   * Admits the pending action that waits for the discussion's turn once that turn has ended, at the
-   * discussion's current revision (the turn's answer advanced it). Once only: a second refusal is
-   * shown as any other.
+   * Admits the pending action that waits for the discussion's turn, or for this composer's
+   * compaction, once that has ended, at the discussion's current revision (the turn's answer
+   * advanced it). Once only: a second refusal is shown as any other.
    */
   private admitAfterTurn(): void {
-    const { pendingAction: pending, activeRunId, messageVersion } = this.current;
+    const { pendingAction: pending, activeRunId, compactionOperation, messageVersion } = this.current;
     if (
       pending?.waitsForTurn !== true ||
       pending.admitting ||
       activeRunId !== null ||
+      compactionOperation !== null ||
       messageVersion === null
     )
       return;
@@ -1376,8 +1384,10 @@ export class ComposerSession {
   private async admitPendingAction(): Promise<void> {
     const pending = this.current.pendingAction;
     if (pending === null || pending.admitting) return;
-    // A turn in progress when the action was sent, whose end a refusal may be about.
+    // A turn or this composer's compaction in progress when the action was sent, whose end a
+    // refusal may be about.
     const turnAtStart = this.current.activeRunId;
+    const compactingAtStart = this.current.compactionOperation !== null;
     this.patchPending({ admitting: true, notice: null });
     const { api } = this.deps;
     if (!this.enteredCoreAdmission) {
@@ -1406,14 +1416,21 @@ export class ComposerSession {
         (found) => found === null,
         () => false,
       );
-      // Refused because the discussion's turn is still in progress: it waits for that turn instead.
-      const turnInProgress = turnAtStart !== null || this.current.activeRunId !== null;
+      // Refused because the discussion's turn, or its compaction, is still in progress: it waits for
+      // that instead.
+      const compacting = compactingAtStart || this.current.compactionOperation !== null;
+      const turnInProgress = turnAtStart !== null || this.current.activeRunId !== null || compacting;
       if (absent && turnInProgress && !pending.waitsForTurn && failureCode(error) === "conflict") {
         this.patchPending({
           admitting: false,
           mayRetire: true,
           waitsForTurn: true,
-          notice: { text: "Your agent continues when its current turn ends", severity: "information" },
+          notice: {
+            text: compacting
+              ? "Your agent continues when it finishes compacting"
+              : "Your agent continues when its current turn ends",
+            severity: "information",
+          },
         });
         this.admitAfterTurn();
         return;
@@ -1524,6 +1541,43 @@ export class ComposerSession {
   /** Dismisses the failure of the last send. */
   dismissFailure(): void {
     this.patch({ failure: null, steerRefusal: null });
+  }
+
+  // --- compact now -----------------------------------------------------------------------------
+
+  /**
+   * `/compact` sent: does what the core decides for discussion `conversationId`, as its own long
+   * operation: compacts your agent's context now, outside a turn, or in One session sets "Compact
+   * before next request". The command's text leaves the draft and nothing is posted;
+   * {@link ComposerSnapshot.compactionOperation} holds until the core settles it, and success adds
+   * nothing else. A refusal or failure is the composer's failure; {@link cancelCompaction} stops it.
+   */
+  async compactContext(conversationId: string): Promise<void> {
+    const { posting, submissionPending, compactionOperation } = this.current;
+    if (posting || submissionPending || compactionOperation !== null) return;
+    const operation = this.deps.newId();
+    this.replaceProjection(emptyProjection);
+    this.patch({ compactionOperation: operation, failure: null, steerRefusal: null });
+    try {
+      await this.deps.api.compactAgentContext(operation, conversationId);
+    } catch (error: unknown) {
+      if (failureCode(error) !== "cancelled") {
+        this.patch({ failure: `Your agent's context was not compacted. ${failureWording(error)}` });
+      }
+    } finally {
+      this.patch({ compactionOperation: null });
+      // What `/compact` does now changed with it, and the re-read admits an action that waited for it.
+      this.requestState();
+    }
+  }
+
+  /** Stop while compacting: cancels the compaction, which then settles as cancelled. */
+  cancelCompaction(): void {
+    const operation = this.current.compactionOperation;
+    if (operation === null) return;
+    this.deps.api.cancelOperation(operation).catch((error: unknown) => {
+      this.patch({ failure: `The compaction could not be stopped: ${describeFailure(error)}` });
+    });
   }
 
   /** Dismisses the refinement's failure. */

@@ -49,9 +49,9 @@ describe("FollowUpList", () => {
     const items = view.container.querySelectorAll("li");
     expect(items).toHaveLength(2);
     expect(items[0]?.textContent).toContain("Queued · Agent");
-    expect(items[1]?.textContent).toContain("Held: not sent");
+    expect(items[1]?.textContent).toContain("Not sent");
     expect(query(items[1] as HTMLElement, "[data-held='true']").getAttribute("title")).toBe(
-      "Four agent conversations are already active.",
+      "Not sent · Four agent conversations are already active.",
     );
 
     click(query(view.container, "button[aria-label^='Steer with follow-up “Then']"));

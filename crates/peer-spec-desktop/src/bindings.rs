@@ -207,6 +207,7 @@ fn types() -> Types {
         .register::<ConflictPolicy>()
         .register::<EditingOptions>()
         .register::<AgentRun>()
+        .register::<peer_spec_core::agent::CompactionOutcome>()
         .register::<RunWorkStep>()
         .register::<ConversationRunWorkSteps>()
         .register::<RunWorkStepKind>()
