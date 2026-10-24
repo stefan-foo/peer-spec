@@ -484,12 +484,11 @@ fn deliver(
     status: crate::agent::AgentSteeringStatus,
     detail: Option<&str>,
 ) {
-    let state = app.writer().unwrap();
-    let claimed = steering::claim(&state.store.connection, &fixture.run_id)
+    let claimed = steering::claim(&app.writer().unwrap().store.connection, &fixture.run_id)
         .unwrap()
         .unwrap();
     steering::settle(
-        &state,
+        &app.core,
         &fixture.run_id,
         &claimed.receipt.request_id,
         status,

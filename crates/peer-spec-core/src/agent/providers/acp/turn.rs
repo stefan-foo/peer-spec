@@ -41,9 +41,6 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
-/// How often the turn looks for steering requests whose wake-up was lost (C-06).
-const STEERING_RECHECK: Duration = Duration::from_secs(1);
-
 /// What a provider supplies to one ACP turn: the parts its agent program does differently.
 pub(in crate::agent) struct Agent {
     /// The provider of record: its name in messages, its id in boundaries, approvals and steps.
@@ -286,9 +283,7 @@ struct OpenApproval {
 struct Steering {
     /// The session takes messages during its turn and its live turn is registered.
     enabled: bool,
-    /// A wake-up arrived (or the re-check found queued requests): claim one when idle.
-    wanted: bool,
-    last_check: Option<Instant>,
+    pull: steering::Pull,
     /// The steer prompt awaiting its response: its RPC id and steering request id.
     sent: Option<(u64, String)>,
 }
@@ -336,7 +331,7 @@ impl Live {
                         request_id,
                         admission_id,
                     } => self.answer(state, run, &request_id, &admission_id)?,
-                    Command::Steering => self.steering.wanted = true,
+                    Command::Steering => self.steering.pull.wake(),
                 }
             }
             self.deliver(state, run)?;
@@ -421,16 +416,16 @@ impl Live {
         frame: Value,
     ) -> Result<(), WorkbenchError> {
         if frame.get("error").is_some() {
-            return settle(
+            return steering::settle(
                 state,
-                run,
+                &run.run_id,
                 id,
                 AgentSteeringStatus::Rejected,
                 Some(steering::RETURNED),
             );
         }
         self.end_turn(frame)?;
-        settle(state, run, id, AgentSteeringStatus::Delivered, None)
+        steering::settle(state, &run.run_id, id, AgentSteeringStatus::Delivered, None)
     }
 
     /// Claims one queued steering request (after a wake-up, or at the re-check) and sends it as
@@ -449,55 +444,27 @@ impl Live {
         {
             return Ok(());
         }
-        if !self.steering.wanted
-            && self
-                .steering
-                .last_check
-                .is_none_or(|checked| checked.elapsed() >= STEERING_RECHECK)
-        {
-            self.steering.last_check = Some(Instant::now());
-            let reads = state.reads()?;
-            self.steering.wanted = steering::has_queued(&reads, &run.run_id)?;
-        }
-        if !std::mem::take(&mut self.steering.wanted) {
-            return Ok(());
-        }
-        let delivery = {
-            let guard = state.writer()?;
-            let delivery = steering::claim(&guard.store.connection, &run.run_id)?;
-            if delivery.is_some() {
-                persistence::publish_run(&guard, &run.run_id)?;
-            }
-            delivery
-        };
-        let Some(delivery) = delivery else {
-            return Ok(());
-        };
         // Further queued requests are claimed one at a time, after this one's response.
-        self.steering.wanted = true;
-        if delivery.thread_id != self.session_id || delivery.turn_id != run.run_id {
-            return Err(unavailable(
-                "Steering belongs to a different provider turn.",
-            ));
-        }
-        let id = delivery.receipt.request_id;
-        let refusal = match crate::skill_mentions::decode(&delivery.source_body) {
-            Ok(mentions) if mentions.is_empty() => None,
-            Ok(_) => Some(format!(
-                "{} can't take skill selections during a turn. The message will be sent after the turn.",
-                self.name()
-            )),
-            Err(error) => Some(error.to_string()),
+        let delivery = match self.steering.pull.next(
+            state,
+            &run.run_id,
+            self.client.provider(),
+            &self.session_id,
+            &run.run_id,
+        )? {
+            None => return Ok(()),
+            Some(steering::Pulled::Refused { request_id, reason }) => {
+                return steering::settle(
+                    state,
+                    &run.run_id,
+                    &request_id,
+                    AgentSteeringStatus::Rejected,
+                    Some(&reason),
+                );
+            }
+            Some(steering::Pulled::Send(delivery)) => delivery,
         };
-        if let Some(refusal) = refusal {
-            return settle(
-                state,
-                run,
-                &id,
-                AgentSteeringStatus::Rejected,
-                Some(&refusal),
-            );
-        }
+        let id = delivery.receipt.request_id;
         let sent = self.client.send(
             "session/prompt",
             json!({"sessionId":self.session_id,"prompt":[{"type":"text","text":delivery.body}]}),
@@ -510,9 +477,9 @@ impl Live {
                     "{} may not have received this message ({error}). It will not be resent.",
                     self.name()
                 );
-                settle(
+                steering::settle(
                     state,
-                    run,
+                    &run.run_id,
                     &id,
                     AgentSteeringStatus::Uncertain,
                     Some(&detail),
@@ -835,18 +802,6 @@ fn option_id<'a>(params: &'a Value, kind: &str) -> Option<&'a str> {
         .find(|option| option["kind"] == kind)?["optionId"]
         .as_str()
         .filter(|id| !id.is_empty() && id.len() <= 256)
-}
-
-/// Records a steering outcome and publishes the run, its discussion and its follow-ups.
-fn settle(
-    state: &Arc<CoreState>,
-    run: &AgentRun,
-    id: &str,
-    status: AgentSteeringStatus,
-    detail: Option<&str>,
-) -> Result<(), WorkbenchError> {
-    let guard = state.writer()?;
-    steering::settle(&guard, &run.run_id, id, status, detail)
 }
 
 /// ACP permission metadata may omit read/search paths and shell input. Its toolCallId joins it

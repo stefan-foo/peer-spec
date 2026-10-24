@@ -554,6 +554,48 @@ fn a_refused_steer_returns_to_the_list() {
     assert_eq!(rejected.detail.as_deref(), Some(steering::RETURNED));
 }
 
+/// A steer selecting a skill is refused before it is sent: the session gets no steer prompt and
+/// the follow-up waits for the next turn.
+#[test]
+fn a_steer_with_a_skill_selection_is_refused_before_sending() {
+    let server = FakeServer::new(json!({"turns":[[{"text":"First."},{"sleep":1500}]]}));
+    let run = server.ask(AgentActionIntent::Answer);
+    server.wait(&run.run_id, |run| {
+        run.status == AgentRunStatus::Running && !server.requests("POST", "/prompt").is_empty()
+    });
+    let request = uuid::Uuid::new_v4().to_string();
+    let body = format!(
+        "Use {} too.",
+        crate::skill_mentions::encode(
+            "review",
+            &crate::test_support::absolute("/fixture/SKILL.md"),
+            &"a".repeat(64),
+        )
+        .unwrap()
+    );
+    server.app.steer_text(&run.run_id, &request, &body).unwrap();
+    let finished = server.wait(&run.run_id, |run| !run.status.is_active());
+    assert_eq!(
+        finished.status,
+        AgentRunStatus::Completed,
+        "{:?}",
+        finished.error
+    );
+    let rejected = server.app.agent_steering(&request).unwrap().unwrap();
+    assert_eq!(rejected.status, AgentSteeringStatus::Rejected);
+    assert_eq!(
+        rejected.detail.as_deref(),
+        Some(
+            "OpenCode can't take skill selections during a turn. The message will be sent after the turn."
+        )
+    );
+    assert_eq!(
+        server.requests("POST", "/prompt").len(),
+        1,
+        "nothing was sent"
+    );
+}
+
 #[test]
 fn stop_interrupts_the_session_and_its_children_and_keeps_the_server() {
     let server = FakeServer::with_turns(json!([[
