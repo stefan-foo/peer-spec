@@ -1,5 +1,5 @@
-// The composer's options menu lists Approvals (Ask, Auto review, Full access) for the chosen model's
-// provider: all three for Codex, with Auto review disabled and explained for OpenCode, which has no
+// The composer's approvals icon button shows the approval mode of the chosen model's provider and opens a
+// menu of Ask, Auto review and Full access: all three for Codex, with Auto review disabled and explained for OpenCode, which has no
 // automatic reviewer. Choosing Full access for OpenCode saves the provider's setting, which Settings >
 // Providers > OpenCode then shows, and Codex's stays Ask. Needs fake-codex.exe.
 
@@ -10,19 +10,20 @@ import { fixtureSpecification, openDiscussionRow, transcriptShows } from "./conv
 
 export const name = "composer-approvals";
 export const description =
-  "the composer's options menu lists Approvals after Reasoning, with Auto review disabled for OpenCode and enabled for Codex; choosing Full access for OpenCode shows in Settings";
+  "the composer's approvals button shows the mode and opens Ask, Auto review and Full access, with Auto review disabled for OpenCode and enabled for Codex; choosing Full access for OpenCode shows in Settings";
 
 const CHIP = `${PANEL_THREAD} .composer .composer-options .composer-chip`;
-const MENU = '.ps-menu[aria-label="Message options"]';
+const APPROVALS = `${PANEL_THREAD} .composer .composer-options [data-approvals]`;
+const BUTTON = `${APPROVALS} button`;
+const MODEL_MENU = '.ps-menu[aria-label="Model and reasoning"]';
+const MENU = '.ps-menu[aria-label^="Approvals"]';
 const MODES = ["Ask", "Auto review", "Full access"];
 
-/** The Approvals entries of the open menu: label, checked, disabled, tooltip; plus the order of the section among the menu's entries. */
+/** The entries of the open Approvals menu: label, checked, disabled, tooltip. */
 const approvals = (window) =>
   window.evaluate(`(() => {
     const menu = document.querySelector(${JSON.stringify(MENU)});
-    const labels = [...menu.querySelectorAll('[role=menuitemradio], [role=menuitem], [role=heading], .ps-menu-header, .ps-menu-control')].map((entry) => entry.textContent.trim());
     return {
-      order: labels,
       entries: ${JSON.stringify(MODES)}.map((mode) => {
         const entry = [...menu.querySelectorAll('[role=menuitemradio]')].find((item) => item.textContent.trim() === mode);
         return entry === undefined ? null : { mode, checked: entry.getAttribute('aria-checked') === 'true', disabled: entry.disabled || entry.getAttribute('aria-disabled') === 'true', title: entry.title };
@@ -31,7 +32,7 @@ const approvals = (window) =>
   })()`);
 
 async function openMenu(window) {
-  await window.click(CHIP);
+  await window.click(BUTTON);
   await window.waitForSelector(MENU);
 }
 
@@ -74,18 +75,21 @@ export async function run(app) {
   await transcriptShows(window, "Codex answer.");
   await window.waitForSelector(CHIP, { timeout: 30_000 });
 
-  // Codex: all three modes are available, Ask is the default, after Reasoning and before Refresh models.
+  // Codex: all three modes are available and Ask is the default, shown on the button.
+  await window.waitForSelector(`${APPROVALS}[data-approvals=ask]`, { timeout: 30_000 });
   await openMenu(window);
   const codex = await expectApprovals(window, "Ask");
   if (codex.entries.some((entry) => entry.disabled)) throw new StepFailure(`Codex has a disabled approval mode: ${JSON.stringify(codex.entries)}`);
-  const at = (label) => codex.order.indexOf(label);
-  if (!(at("Reasoning") < at("Approvals") && at("Approvals") < at("Ask") && at("Full access") < at("Refresh models"))) {
-    throw new StepFailure(`The menu entries are ordered ${JSON.stringify(codex.order)}; expected Reasoning, Approvals, the modes, then Refresh models.`);
-  }
   await menuShots(window, "01-codex-menu");
+  await closeMenu(window);
 
   // OpenCode: Auto review is disabled with the reason.
+  await window.click(CHIP);
+  await window.waitForSelector(MODEL_MENU);
   await window.clickByName("Anthropic / Claude Sonnet", { role: "menuitemradio" });
+  await window.press("Escape");
+  await window.waitUntil("the model menu to close", () => window.evaluate(`document.querySelector(${JSON.stringify(MODEL_MENU)}) === null`));
+  await openMenu(window);
   const opencode = await expectApprovals(window, "Ask");
   const auto = opencode.entries.find((entry) => entry.mode === "Auto review");
   if (!auto.disabled || auto.title !== "OpenCode has no automatic reviewer" || opencode.entries.some((entry) => entry.mode !== "Auto review" && entry.disabled)) {
@@ -93,8 +97,8 @@ export async function run(app) {
   }
   await menuShots(window, "02-opencode-menu");
   await window.clickByName("Full access", { role: "menuitemradio" });
-  await expectApprovals(window, "Full access");
-  await closeMenu(window);
+  await window.waitForSelector(`${APPROVALS}[data-approvals=full_access]`, { timeout: 30_000 });
+  await window.waitUntil("the menu to close", () => window.evaluate(`document.querySelector(${JSON.stringify(MENU)}) === null`));
 
   // Settings shows the provider's setting: OpenCode Full access, Codex still Ask.
   await window.focusApplicationPage();

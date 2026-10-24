@@ -532,46 +532,62 @@ export function Composer({
             setReturnedFocus((count) => count + 1);
           }}
         />
-        <SkillInput
-          editor={session}
-          projection={snapshot.projection}
-          disabled={!snapshot.loaded}
-          readOnly={busy}
-          label="Message"
-          suggestedPrompt={snapshot.to.kind === "own_agent" && !running ? suggestedPrompt : null}
-          placeholder={
-            placeholder ??
-            placeholderFor(snapshot, toName, advice.resume, {
-              enter: enterKey,
-              steer: steerUnavailable === null ? steerShortcut : null,
-            })
-          }
-          catalog={(operationId) => discoverSkills(operationId, owner, chosen?.provider ?? null)}
-          catalogKey={chosen?.provider ?? ""}
-          focusRequest={focusRequest + returnedFocus}
-          onSend={send}
-          onSendAlternate={steer}
-          onRecall={() => {
-            // Up in the empty composer takes the newest follow-up back, as Claude Code does.
-            const newest = followUps.followUps.at(-1);
-            if (newest === undefined || busy || followUps.busy) return false;
-            editFollowUp(newest);
-            return true;
-          }}
-          onEscape={() => {
-            // Esc in the empty composer (the one whose send button is Stop) stops the discussion's own turn.
-            if (!stopsTurn || stopping) return false;
-            void session.stopRun();
-            return true;
-          }}
-          onFailure={setPasteFailure}
-          onFiles={(files) => {
-            session.addAttachments(files, true);
-          }}
-          sources={sources}
-          catalogs={catalogs}
-          onChooseItem={chooseItem}
-        />
+        <div className="composer-input-host">
+          <SkillInput
+            editor={session}
+            projection={snapshot.projection}
+            disabled={!snapshot.loaded}
+            readOnly={busy}
+            label="Message"
+            suggestedPrompt={snapshot.to.kind === "own_agent" && !running ? suggestedPrompt : null}
+            placeholder={
+              placeholder ??
+              placeholderFor(snapshot, toName, advice.resume, {
+                enter: enterKey,
+                steer: steerUnavailable === null ? steerShortcut : null,
+              })
+            }
+            catalog={(operationId) => discoverSkills(operationId, owner, chosen?.provider ?? null)}
+            catalogKey={chosen?.provider ?? ""}
+            focusRequest={focusRequest + returnedFocus}
+            onSend={send}
+            onSendAlternate={steer}
+            onRecall={() => {
+              // Up in the empty composer takes the newest follow-up back, as Claude Code does.
+              const newest = followUps.followUps.at(-1);
+              if (newest === undefined || busy || followUps.busy) return false;
+              editFollowUp(newest);
+              return true;
+            }}
+            onEscape={() => {
+              // Esc in the empty composer (the one whose send button is Stop) stops the discussion's own turn.
+              if (!stopsTurn || stopping) return false;
+              void session.stopRun();
+              return true;
+            }}
+            onFailure={setPasteFailure}
+            onFiles={(files) => {
+              session.addAttachments(files, true);
+            }}
+            sources={sources}
+            catalogs={catalogs}
+            onChooseItem={chooseItem}
+          />
+          {/* Refine prompt shows over the input's bottom corner while it has text and is hovered or focused. */}
+          {showsAgentControls && hasText && (
+            <span className="composer-refine">
+              <IconButton
+                size="small"
+                label="Refine prompt"
+                icon={<Icon name="agent" size={14} />}
+                disabled={busy || refining}
+                onClick={() => {
+                  session.refine();
+                }}
+              />
+            </span>
+          )}
+        </div>
         <div className="composer-controls">
           {leading}
           {/* A new discussion of a shared specification chooses who can read it (REQ-116.1). */}
@@ -641,12 +657,7 @@ export function Composer({
                 fallbackProvider={selectedProvider}
               />
             )}
-            <ComposerOptions
-              session={session}
-              agentControls={showsAgentControls}
-              hasText={hasText}
-              busy={busy}
-            />
+            <ComposerOptions session={session} agentControls={showsAgentControls} />
             <input
               ref={picker}
               type="file"
