@@ -90,8 +90,6 @@ pub(super) const INIT_TIMEOUT: Duration = Duration::from_secs(120);
 const INTERRUPT_GRACE: Duration = Duration::from_secs(5);
 /// Live run snapshots are persisted at most this often while only the preview changes.
 const SNAPSHOT_INTERVAL: Duration = Duration::from_secs(1);
-/// How often the turn looks for steering requests whose wake-up was lost (C-06).
-const STEERING_RECHECK: Duration = Duration::from_secs(1);
 /// How long a finished turn waits for the outcome of cancelling messages that did not start.
 const CANCEL_GRACE: Duration = Duration::from_secs(5);
 /// The id of the control request that registers the question hook.
@@ -137,9 +135,7 @@ pub(in crate::agent) fn turn(
     let web = settings.claude_web;
     let permission_mode = PermissionMode::for_turn(settings.claude_approvals);
     let policy = {
-        let reads = state
-            .reads()
-            .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+        let reads = state.reads()?;
         let version = continuity::policy_version(&reads, &run.context_id)?;
         ContainmentPolicy::for_version(version, state.directory())?
     };
@@ -148,12 +144,7 @@ pub(in crate::agent) fn turn(
         &capture.repository.root,
         &policy,
     );
-    let continuation = continuity::load(
-        &*state
-            .reads()
-            .map_err(|_| unavailable("Workbench storage is unavailable."))?,
-        run,
-    )?;
+    let continuation = continuity::load(&*state.reads()?, run)?;
     if continuation
         .boundary
         .as_ref()
@@ -198,9 +189,7 @@ pub(in crate::agent) fn turn(
         return Err(stopped);
     }
     {
-        let guard = state
-            .writer()
-            .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+        let guard = state.writer()?;
         continuity::pending(&guard.store.connection, run)?;
     }
     // Until Claude Code reports that the message started, nothing was submitted for certain: a
@@ -214,9 +203,7 @@ pub(in crate::agent) fn turn(
         live.process.send(&message, stop.cancellation())
     })();
     if let Err(error) = delivered {
-        let guard = state
-            .writer()
-            .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+        let guard = state.writer()?;
         continuity::clear_pending(&guard.store.connection, run)?;
         return Err(error);
     }
@@ -671,9 +658,7 @@ struct Live<'a> {
 struct Steering {
     /// The session reported message lifecycle events and its live turn is registered.
     enabled: bool,
-    /// A wake-up arrived; claim queued requests now instead of at the re-check.
-    wanted: bool,
-    last_check: Option<Instant>,
+    pull: steering::Pull,
     /// Sent and neither started nor dropped yet, by request id (the message's `uuid`).
     sent: Vec<String>,
     /// Cancel control requests awaiting their response, by control request id → request id.
@@ -701,7 +686,7 @@ impl Live<'_> {
             self.work_steps.flush_due(state, &run.run_id)?;
             while let Ok(command) = commands.try_recv() {
                 match command {
-                    Command::Steering => self.steering.wanted = true,
+                    Command::Steering => self.steering.pull.wake(),
                     Command::Answers {
                         request_id,
                         admission_id,
@@ -836,9 +821,7 @@ impl Live<'_> {
                     return FinalOutput::parse(&output, false);
                 }
                 Line::Compacted => {
-                    let guard = state
-                        .writer()
-                        .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+                    let guard = state.writer()?;
                     continuity::compacted(&guard.store.connection, &run.context_id)?;
                 }
                 Line::Answering => self.close_steering(),
@@ -987,9 +970,7 @@ impl Live<'_> {
         run.question_request = Some(question);
         run.status = AgentRunStatus::WaitingForAnswers;
         let recorded = {
-            let guard = state
-                .writer()
-                .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+            let guard = state.writer()?;
             let transaction = guard.store.connection.unchecked_transaction()?;
             match questions::record(&transaction, run) {
                 Ok(()) => {
@@ -1046,9 +1027,7 @@ impl Live<'_> {
             return Ok(());
         }
         let answers = {
-            let guard = state
-                .writer()
-                .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+            let guard = state.writer()?;
             let Some(answers) = questions::admitted_answers(
                 &guard.store.connection,
                 &run.run_id,
@@ -1078,9 +1057,7 @@ impl Live<'_> {
         self.preview_into(run);
         run.question_request = None;
         run.status = AgentRunStatus::Running;
-        let guard = state
-            .writer()
-            .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+        let guard = state.writer()?;
         let transaction = guard.store.connection.unchecked_transaction()?;
         questions::resolve(&transaction, &run.run_id, request_id)?;
         persistence::save(&transaction, run)?;
@@ -1104,9 +1081,7 @@ impl Live<'_> {
         {
             return Ok(());
         }
-        let guard = state
-            .writer()
-            .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+        let guard = state.writer()?;
         questions::mark_answer_delivery(
             &guard.store.connection,
             &run.run_id,
@@ -1150,9 +1125,7 @@ impl Live<'_> {
         run: &AgentRun,
         capabilities: &[String],
     ) -> Result<(), WorkbenchError> {
-        let guard = state
-            .writer()
-            .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+        let guard = state.writer()?;
         let connection = &guard.store.connection;
         if let Session::New(id) = &self.session {
             continuity::bind(connection, run, id, &self.requested)?;
@@ -1201,9 +1174,7 @@ impl Live<'_> {
         if self.acknowledged {
             return Ok(());
         }
-        let guard = state
-            .writer()
-            .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+        let guard = state.writer()?;
         continuity::acknowledged(&guard.store.connection, run, capture)?;
         self.acknowledged = true;
         Ok(())
@@ -1251,53 +1222,28 @@ impl Live<'_> {
         if !self.steering.enabled || self.steering.closed || self.interrupt.is_some() {
             return Ok(());
         }
-        if !self.steering.wanted
-            && self
-                .steering
-                .last_check
-                .is_none_or(|checked| checked.elapsed() >= STEERING_RECHECK)
-        {
-            self.steering.last_check = Some(Instant::now());
-            let reads = state.reads()?;
-            self.steering.wanted = steering::has_queued(&reads, &run.run_id)?;
-        }
-        if !std::mem::take(&mut self.steering.wanted) {
-            return Ok(());
-        }
         loop {
-            let delivery = {
-                let guard = state
-                    .writer()
-                    .map_err(|_| unavailable("Workbench storage is unavailable."))?;
-                let delivery = steering::claim(&guard.store.connection, &run.run_id)?;
-                if delivery.is_some() {
-                    persistence::publish_run(&guard, &run.run_id)?;
+            let delivery = match self.steering.pull.next(
+                state,
+                &run.run_id,
+                ProviderKind::ClaudeCode,
+                self.session.id(),
+                &run.run_id,
+            )? {
+                None => return Ok(()),
+                Some(steering::Pulled::Refused { request_id, reason }) => {
+                    self.settle(
+                        state,
+                        run,
+                        &request_id,
+                        AgentSteeringStatus::Rejected,
+                        &reason,
+                    );
+                    continue;
                 }
-                delivery
+                Some(steering::Pulled::Send(delivery)) => delivery,
             };
-            let Some(delivery) = delivery else {
-                return Ok(());
-            };
-            if delivery.thread_id != self.session.id() || delivery.turn_id != run.run_id {
-                return Err(unavailable(
-                    "Steering belongs to a different provider turn.",
-                ));
-            }
             let id = delivery.receipt.request_id;
-            // A skill's instructions come with a turn's own message, so a message selecting
-            // one waits for the next turn, as OpenCode's does.
-            let refusal = match crate::skill_mentions::decode(&delivery.source_body) {
-                Ok(mentions) if mentions.is_empty() => None,
-                Ok(_) => Some(
-                    "Claude Code can't take skill selections during a turn. The message will be sent after the turn."
-                        .to_owned(),
-                ),
-                Err(error) => Some(error.to_string()),
-            };
-            if let Some(refusal) = refusal {
-                self.settle(state, run, &id, AgentSteeringStatus::Rejected, &refusal);
-                continue;
-            }
             let message = json!({
                 "type": "user",
                 "uuid": id,
@@ -1451,9 +1397,7 @@ impl Live<'_> {
             }
         }
         if self.steering.started_after_result || !self.steering.sent.is_empty() {
-            let guard = state
-                .writer()
-                .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+            let guard = state.writer()?;
             continuity::pending(&guard.store.connection, run)?;
         }
         Ok(())
@@ -1470,18 +1414,13 @@ impl Live<'_> {
         status: AgentSteeringStatus,
         detail: &str,
     ) {
-        let settled = state
-            .writer()
-            .map_err(|_| unavailable("Workbench storage is unavailable."))
-            .and_then(|guard| {
-                steering::settle(
-                    &guard,
-                    &run.run_id,
-                    id,
-                    status,
-                    (!detail.is_empty()).then_some(detail),
-                )
-            });
+        let settled = steering::settle(
+            state,
+            &run.run_id,
+            id,
+            status,
+            (!detail.is_empty()).then_some(detail),
+        );
         if let Err(error) = settled {
             crate::diagnostics_log::warning(
                 "agent.steering",

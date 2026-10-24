@@ -165,9 +165,7 @@ impl Workbench {
 
 /// Starts evidence capture once the adapter starts a provider turn, without inventing a step.
 pub(super) fn begin(core: &CoreState, run_id: &str) -> Result<TurnWorkSteps, WorkbenchError> {
-    let state = core
-        .writer()
-        .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+    let state = core.writer()?;
     let steps = load(&state.store.connection, run_id)?;
     let changed = state.store.connection.execute("UPDATE agent_runs SET snapshot=json_set(snapshot,'$.work_steps',json('[]')) WHERE id=?1 AND json_type(snapshot,'$.work_steps') IS NULL", [run_id])?;
     if changed != 0 {
@@ -318,9 +316,7 @@ impl TurnWorkSteps {
 
     pub(super) fn flush(&mut self, core: &CoreState, run_id: &str) -> Result<(), WorkbenchError> {
         if self.dirty {
-            let state = core
-                .writer()
-                .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+            let state = core.writer()?;
             let changed = state.store.connection.execute(
             "UPDATE agent_runs SET snapshot=json_set(snapshot,'$.work_steps',json(?2)) WHERE id=?1",
             params![run_id, serde_json::to_string(&self.steps)?],
