@@ -51,7 +51,6 @@ const glyphs = {
   revert: "ArrowUUpLeft", // arrow.uturn.backward, undo an applied suggestion
   attached: "Link", // link
   unattached: "LinkBreak", // link.badge.plus
-  ask: "Chat", // bubble.left, the agent asks before it acts (the Ask approval mode)
   question: "Question", // questionmark.bubble, an agent question waiting for an answer
   review: "PencilSimple", // pencil, a suggestion waiting for review
   person: "User", // person.fill

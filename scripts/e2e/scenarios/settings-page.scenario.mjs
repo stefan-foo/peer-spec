@@ -196,7 +196,7 @@ export async function run(app) {
   await pointAtWord(window, "a", "small");
   await window.waitUntil("the composer to read 'Astra · Low' as plain text", () =>
     window.evaluate(`(() => {
-      const chip = document.querySelector(${JSON.stringify(`${POINTED_COMPOSER} .composer-chip:not(.composer-to-chip)`)});
+      const chip = document.querySelector(${JSON.stringify(`${POINTED_COMPOSER} .composer-options .composer-chip`)});
       return chip?.dataset.choice === "none" && chip.textContent === "Astra · Low";
     })()`),
   { timeout: 30_000 });

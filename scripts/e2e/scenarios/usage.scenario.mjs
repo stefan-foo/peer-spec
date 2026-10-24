@@ -82,7 +82,7 @@ export async function run(app) {
   { timeout: 30_000 });
   const pie = await window.evaluate(`(() => {
     const button = document.querySelector(${JSON.stringify(PIE)});
-    const chip = button.closest(".composer-controls").querySelector(".composer-chip:not(.composer-to-chip)");
+    const chip = button.closest(".composer-controls").querySelector(".composer-options .composer-chip");
     const pieRect = button.getBoundingClientRect(), chipRect = chip.getBoundingClientRect();
     return { title: button.title, before: pieRect.right <= chipRect.left + 1, sameRow: Math.abs((pieRect.top + pieRect.bottom) / 2 - (chipRect.top + chipRect.bottom) / 2) < 6 };
   })()`);
