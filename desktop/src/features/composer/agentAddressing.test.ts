@@ -99,11 +99,17 @@ describe("the / list (SCN-364)", () => {
     expect(findCompletionToken("/", 1, ["$", "@", "/"])).toMatchObject({ trigger: "/", query: "" });
     expect(findCompletionToken("see /", 5, ["$", "@", "/"])).toBeNull();
     expect(
-      commandSource(null)
+      commandSource({ unavailable: null })
         .items("")
         .map((item) => itemPresentation(item).name),
     ).toEqual(["/ask", "/chat", "/agent", "/compact"]);
-    expect(commandSource(null).items("e")).toEqual([]);
+    expect(commandSource({ unavailable: null }).items("e")).toEqual([]);
+    // Only a message to your own agent compacts; to Chat or another person's agent `/compact` is text.
+    expect(
+      commandSource(null)
+        .items("")
+        .map((item) => itemPresentation(item).name),
+    ).toEqual(["/ask", "/chat", "/agent"]);
   });
 
   it("sets To with /chat and /agent, and both leave the text", () => {

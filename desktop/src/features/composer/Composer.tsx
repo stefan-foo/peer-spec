@@ -274,10 +274,18 @@ export function Composer({
   const compactReason = compactUnavailableText(
     compacting ? { Unavailable: { reason: "Compacting" } } : (snapshot.state?.compact_command ?? null),
   );
+  // `/compact` acts only on a message to your own agent; to Chat or another person's agent it is text.
+  const compactsOnSend = snapshot.to.kind === "own_agent";
   // `@` and `/` set To (and `/compact` acts); the start composer always goes to the agent and has no To chip.
   const sources = useMemo(
-    () => (starting ? [] : [addressingSource(people, agents, snapshot.to), commandSource(compactReason)]),
-    [starting, people, agents, snapshot.to, compactReason],
+    () =>
+      starting
+        ? []
+        : [
+            addressingSource(people, agents, snapshot.to),
+            commandSource(compactsOnSend ? { unavailable: compactReason } : null),
+          ],
+    [starting, people, agents, snapshot.to, compactsOnSend, compactReason],
   );
 
   const followUps = useFollowUps(conversationId);
@@ -291,7 +299,12 @@ export function Composer({
     else void session.stopRun();
   };
   const send = () => {
-    if (!starting && conversationId !== null && isCompactCommand(snapshot.projection.text)) {
+    if (
+      !starting &&
+      compactsOnSend &&
+      conversationId !== null &&
+      isCompactCommand(snapshot.projection.text)
+    ) {
       void session.compactContext(conversationId);
       return;
     }
