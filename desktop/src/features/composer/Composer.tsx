@@ -20,6 +20,7 @@ import { EditingReceipt } from "../editing/EditingReceipt";
 import { receiptJobOf } from "../editing/editingModel";
 import { RecoveryBlockerList } from "../recovery/RecoveryBlockerList";
 import { ContextMeter } from "../usage/ContextMeter";
+import { useContextUsage } from "../usage/useContextUsage";
 import { useAgentRun } from "../agent/useRunData";
 import { WorkerRunArea } from "../agent/WorkerRunArea";
 import { isActiveStatus } from "../agent/runPresentation";
@@ -58,6 +59,8 @@ import { type CompletionItem, addressingSource, commandSource } from "./completi
 import { useAddressablePeople } from "./addressablePeople";
 import { ComposerAttachments } from "./ComposerAttachments";
 import { draftOwner } from "./composerSession";
+import { emptyProjection } from "./mentionProjection";
+import { chooseCompact, compactUnavailable, compactsNextRequest, isCompactCommand } from "./compactCommand";
 import { ComposerOptions } from "./ComposerOptions";
 import { useComposerSession, useComposerSnapshot } from "./ComposerSessions";
 import { FollowUpList, useFollowUps } from "./FollowUps";
@@ -212,8 +215,9 @@ export function Composer({
   const busy = snapshot.posting || admitting;
   // The discussion’s own turn is in progress, so the composer offers its Stop (the worker has its own).
   const running = snapshot.activeRunId !== null;
-  // The send button is Stop while the turn runs and nothing is written or attached.
-  const stopsTurn = running && !hasContent(snapshot);
+  // The send button is Stop while the turn runs (or `/compact` compacts) and nothing is written or attached.
+  const stoppable = running || snapshot.compacting;
+  const stopsTurn = stoppable && !hasContent(snapshot);
   // Sending disables the Send button that had focus, so when the message is recorded (or refused)
   // the input takes focus again, ready for the next message. The same when Stop ends the turn and
   // takes its own button away.
@@ -226,19 +230,14 @@ export function Composer({
   }, [busy]);
   useEffect(() => {
     const lost = document.activeElement === null || document.activeElement === document.body;
-    if (wasRunning.current && !running && lost) setReturnedFocus((count) => count + 1);
-    wasRunning.current = running;
-  }, [running]);
+    if (wasRunning.current && !stoppable && lost) setReturnedFocus((count) => count + 1);
+    wasRunning.current = stoppable;
+  }, [stoppable]);
   useFocusAfterBusy(snapshot.stopping);
   const refining = snapshot.refinement.kind === "running";
   // The start composer goes to the agent whatever the draft saved (SPEC-015 D6): it has no To chip.
   const starting = presentation === "start";
   const showsAgentControls = starting || snapshot.to.kind === "own_agent" || activeRunId !== null;
-  // `@` and `/` set To; the start composer always goes to the agent and has no To chip.
-  const sources = useMemo(
-    () => (starting ? [] : [addressingSource(people, agents, snapshot.to), commandSource]),
-    [starting, people, agents, snapshot.to],
-  );
 
   // `#` lists the specification's requirements, headings and files (SPEC-018 §10); a project has none.
   const catalogs = useMemo<CatalogCompletionSource[]>(
@@ -272,6 +271,21 @@ export function Composer({
     snapshot.state?.selection?.model.provider ??
     models.configuration?.model.provider ??
     null;
+  // `/compact` compacts your agent's context now, or in One session the shared session's next request.
+  const compactingNext = compactsNextRequest(editing.activity);
+  const { usage } = useContextUsage(starting || compactingNext ? null : conversationId, meterRuns);
+  const compactReason = compactUnavailable({
+    conversationId,
+    compacting: snapshot.compacting,
+    turnRunning: running,
+    activity: editing.activity,
+    usage,
+  });
+  // `@` and `/` set To (and `/compact` acts); the start composer always goes to the agent and has no To chip.
+  const sources = useMemo(
+    () => (starting ? [] : [addressingSource(people, agents, snapshot.to), commandSource(compactReason)]),
+    [starting, people, agents, snapshot.to, compactReason],
+  );
 
   const followUps = useFollowUps(conversationId);
   // A stop under way (requested here, or already asked of the turn) ends the turn: nothing can steer it.
@@ -279,7 +293,25 @@ export function Composer({
   const steerUnavailable = stopping ? "The agent is stopping" : followUps.steerUnavailable;
   const steerable = canSteerNow(advice, snapshot, steerUnavailable);
 
+  const compact = () => {
+    if (conversationId === null) return;
+    if (compactingNext) {
+      void editing.actions?.chooseNextContext(true).then((chosen) => {
+        if (chosen) session.address((state) => ({ ...state, projection: emptyProjection }));
+      });
+      return;
+    }
+    void session.compactContext(conversationId);
+  };
+  const stop = () => {
+    if (snapshot.compacting) session.cancelCompaction();
+    else void session.stopRun();
+  };
   const send = () => {
+    if (!starting && conversationId !== null && isCompactCommand(snapshot.projection.text)) {
+      compact();
+      return;
+    }
     if (!advice.canSend) return;
     if (advice.resume) {
       session.continueConversation();
@@ -361,6 +393,9 @@ export function Composer({
           return choosePerson(state, start, end, item.token);
         case "command":
           return chooseCommand(state, item.command, start, end);
+        case "compact":
+          // An action, not an address: it leaves To and is handled when sent.
+          return { ...state, projection: chooseCompact(state.projection, start, end) };
         case "skill":
         case "reference":
           return state;
@@ -555,7 +590,7 @@ export function Composer({
           onEscape={() => {
             // Esc in the empty composer (the one whose send button is Stop) stops the discussion's own turn.
             if (!stopsTurn || stopping) return false;
-            void session.stopRun();
+            stop();
             return true;
           }}
           onFailure={setPasteFailure}
@@ -672,9 +707,7 @@ export function Composer({
                 {...(stopping ? {} : { shortcut: "Esc" })}
                 icon={<span className="agent-stop-glyph" aria-hidden="true" />}
                 disabled={stopping}
-                onClick={() => {
-                  void session.stopRun();
-                }}
+                onClick={stop}
               />
             ) : advice.resume ? (
               // Play (D4): your agent responds to what was written since its last turn.

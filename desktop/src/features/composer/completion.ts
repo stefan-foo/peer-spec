@@ -1,7 +1,7 @@
 /**
  * What the message box's one completion list offers (SPEC-018 design §4.2): skills for `$`, who to
  * address for `@` (your agent and other people's agents set To, a person is mentioned), the
- * commands for `/` (SPEC-020 D2) and the specification's requirements, headings and files for `#`
+ * commands for `/` (SPEC-020 D2, and the `/compact` action) and the specification's requirements, headings and files for `#`
  * (§10). Skills and references come from catalogs the core discovers and ranks
  * (`useCompletion`); the other sources are the box's own short lists, filtered by what was typed.
  * The list, its keyboard and its placement are the same for every source.
@@ -15,6 +15,7 @@ import type {
 } from "../../generated/bindings";
 import { personAgentLabel } from "../discussions/discussionModel";
 import { type AgentCommand, agentCommands } from "./agentAddressing";
+import { compactCommand } from "./compactCommand";
 import { type ComposerRecipient, recipientUnavailableText } from "./recipient";
 import type { CompletionTrigger } from "./skillToken";
 
@@ -28,6 +29,8 @@ export type CompletionItem =
   /** A person with their token as the core encoded it. */
   | { kind: "person"; person: PersonRef; token: EncodedPeerToken }
   | { kind: "command"; command: AgentCommand; name: string; description: string }
+  /** `/compact`, an action sent on its own; `unavailable` greys it out with the reason. */
+  | { kind: "compact"; unavailable: string | null }
   /** A requirement, heading or file of the specification, with its reference as the core encoded it. */
   | { kind: "reference"; reference: ReferenceCandidate };
 
@@ -51,6 +54,8 @@ export function itemKey(item: CompletionItem): string {
       return `person:${item.person.id}`;
     case "command":
       return `command:${item.command}`;
+    case "compact":
+      return "compact";
     case "reference":
       return `reference:${item.reference.source}`;
   }
@@ -105,6 +110,14 @@ export function itemPresentation(item: CompletionItem): {
         description: item.description,
         title: item.description,
         unavailable: null,
+      };
+    case "compact":
+      return {
+        name: compactCommand.name,
+        note: "",
+        description: compactCommand.description,
+        title: item.unavailable ?? compactCommand.description,
+        unavailable: item.unavailable,
       };
     case "reference":
       return {
@@ -184,14 +197,26 @@ export function addressingSource(
   };
 }
 
-/** The `/` source: `/ask`, `/chat` and `/agent` with their descriptions. */
-export const commandSource: LocalCompletionSource = {
-  trigger: "/",
-  items: (query) =>
-    agentCommands
-      .filter((command) => command.name.slice(1).startsWith(query.toLocaleLowerCase()))
-      .map((command) => ({ kind: "command", ...command }) as const),
-};
+/**
+ * The `/` source: `/ask`, `/chat` and `/agent` with their descriptions, then `/compact` greyed out
+ * with `compactUnavailable` when that is a reason.
+ */
+export function commandSource(compactUnavailable: string | null): LocalCompletionSource {
+  return {
+    trigger: "/",
+    items: (query) => {
+      const typed = query.toLocaleLowerCase();
+      return [
+        ...agentCommands
+          .filter((command) => command.name.slice(1).startsWith(typed))
+          .map((command) => ({ kind: "command", ...command }) as const),
+        ...(compactCommand.name.slice(1).startsWith(typed)
+          ? [{ kind: "compact", unavailable: compactUnavailable } as const]
+          : []),
+      ];
+    },
+  };
+}
 
 /** What the empty list says for a trigger. */
 export function emptyListText(trigger: CompletionTrigger, loading: boolean): string {

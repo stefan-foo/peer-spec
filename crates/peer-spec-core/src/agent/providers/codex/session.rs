@@ -1191,7 +1191,7 @@ impl TurnSession {
             let guard = state
                 .writer()
                 .map_err(|_| unavailable("Workbench storage unavailable."))?;
-            continuity::compacted(&guard.store.connection, run)?;
+            continuity::compacted(&guard.store.connection, &run.context_id)?;
             if !continuity::owns_discussion(&guard.store.connection, run)? {
                 guard.store.connection.execute("INSERT INTO editing_context_events(specification_id,run_id,kind) VALUES(?1,?2,'Provider compacted context')",rusqlite::params![run.specification_id,run.run_id])?;
             }

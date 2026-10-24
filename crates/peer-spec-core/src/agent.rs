@@ -9,6 +9,7 @@ mod approvals;
 mod asks;
 mod capture;
 mod choice;
+mod compaction;
 mod composer;
 mod continuity;
 pub(crate) mod cost;
@@ -53,6 +54,8 @@ pub use asks::AskInProgress;
 pub(crate) use asks::upgrade_to_39;
 pub(crate) use choice::offered_effort;
 pub use choice::{AgentChoice, AgentIntegrations};
+pub(crate) use compaction::DIRECTORY as COMPACTIONS_DIRECTORY;
+pub use compaction::CompactionOutcome;
 pub use composer::{ComposerSelection, ComposerState, EditingAction, SendUnavailableReason};
 pub use cost::{ContextCost, CostTotal, ProviderCost};
 pub use follow_ups::{
@@ -258,6 +261,8 @@ pub(crate) struct AgentRuntime {
     /// the several reads of one persisted snapshot render it once (D13). Bounded by
     /// [`PREVIEW_CACHE_LIMIT`]; a run's entry goes when it is read settled.
     previews: Mutex<HashMap<String, (String, String)>>,
+    /// The discussions whose agent context is compacting now (Compact now, `compaction`).
+    compactions: compaction::Compactions,
 }
 /// How long an admission waits for a worker whose run already ended to leave its discussion's
 /// turn ([`Workbench::await_ended_turns`]) before it judges the discussion as it finds it.
@@ -1249,6 +1254,10 @@ impl Workbench {
                 "This discussion already has an active agent turn.".into(),
             ));
         }
+        // Compact now holds the discussion's context outside a turn (`compaction`).
+        if !editing_worker && !side_ask && self.agents.compactions.contains(conversation_id) {
+            return Err(compaction::compacting());
+        }
         {
             // Lock order: writer, then the lifecycle map. Admissions serialize on the writer, and
             // the reservation written below fences capacity once committed.
@@ -1802,6 +1811,7 @@ impl Workbench {
         for run in recover_lock(&self.agents.active).values() {
             run.cancellation.cancel();
         }
+        self.agents.compactions.cancel_all();
         Ok(())
     }
 

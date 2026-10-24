@@ -334,13 +334,14 @@ pub(super) fn acknowledged(
     Ok(())
 }
 
-/// Records, when the provider reports it, that it compacted `run`'s context: what the context
-/// received is no longer known to be in it, so the next turn states it all again (SPEC-026 D7).
-/// The posted messages it holds stay on record; the provider's summary keeps the discussion.
-pub(super) fn compacted(connection: &Connection, run: &AgentRun) -> Result<(), WorkbenchError> {
+/// Records, when the provider reports it or may have done it (Compact now, before its request is
+/// sent), that it compacted `context_id`: what the context received is no longer known to be in
+/// it, so the next turn states it all again (SPEC-026 D7). The posted messages it holds stay on
+/// record; the provider's summary keeps the discussion.
+pub(super) fn compacted(connection: &Connection, context_id: &str) -> Result<(), WorkbenchError> {
     connection.execute(
         "UPDATE agent_continuity SET delivered=NULL WHERE context_id=?1",
-        [&run.context_id],
+        [context_id],
     )?;
     Ok(())
 }

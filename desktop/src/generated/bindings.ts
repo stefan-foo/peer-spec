@@ -958,6 +958,16 @@ export type CommitSource = {
 	commit_present: boolean,
 };
 
+/**  What Compact now did. */
+export type CompactionOutcome = 
+/**  The provider compacted the context; its next turn states everything again. */
+"Compacted" | 
+/**
+ *  The provider found nothing to compact (Claude Code: not enough messages yet) and left the
+ *  context as it was.
+ */
+"NothingToCompact";
+
 /**
  *  Durable discussion choices. An absent model uses the saved provider defaults until selected.
  *  `to` is required in the stored JSON: a missing or unknown recipient makes the stored value
@@ -4591,8 +4601,6 @@ export type UsageActionSupport = "Available" |
 
 /**  Why a usage action is unavailable. */
 export type UsageActionUnavailable = 
-/**  Peer Spec does not perform it yet (Compact now before SPEC-012 Increment 2, U7). */
-"NotYetSupported" | 
 /**
  *  The provider offers no way to do it that Peer Spec may use (for example, Claude Code
  *  limits are read only from the user's own runs, SPEC-010 REQ-068.4).
@@ -4619,7 +4627,11 @@ export type UsageCapabilities = {
 	cost: UsageSupport,
 	/**  Refresh limits: a model-free metadata read that starts the provider program. */
 	refresh_limits: UsageActionSupport,
-	/**  Compact the context immediately, outside a turn. */
+	/**
+	 *  Compact now: compact a discussion's context at once, outside a turn (the composer's
+	 *  `/compact`, `Workbench::compact_agent_context`). For OpenCode it depends on how the
+	 *  context's session is driven, which a context reading judges (`compaction::support`).
+	 */
 	compact_now: UsageActionSupport,
 };
 

@@ -98,12 +98,12 @@ describe("the / list (SCN-364)", () => {
   it("opens only at the start of the message and offers /ask, /chat and /agent", () => {
     expect(findCompletionToken("/", 1, ["$", "@", "/"])).toMatchObject({ trigger: "/", query: "" });
     expect(findCompletionToken("see /", 5, ["$", "@", "/"])).toBeNull();
-    expect(commandSource.items("").map((item) => item.kind === "command" && item.name)).toEqual([
-      "/ask",
-      "/chat",
-      "/agent",
-    ]);
-    expect(commandSource.items("e")).toEqual([]);
+    expect(
+      commandSource(null)
+        .items("")
+        .map((item) => itemPresentation(item).name),
+    ).toEqual(["/ask", "/chat", "/agent", "/compact"]);
+    expect(commandSource(null).items("e")).toEqual([]);
   });
 
   it("sets To with /chat and /agent, and both leave the text", () => {

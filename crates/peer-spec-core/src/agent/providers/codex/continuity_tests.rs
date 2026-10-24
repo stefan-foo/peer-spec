@@ -525,7 +525,7 @@ fn model_and_instruction_updates_preserve_context_but_repository_changes_do_not(
     bind_context(&app, &run);
     let capture = captured(&app, &run);
     let policy = context_policy(&app, &run);
-    let requested = boundary::requested(&configuration(), &capture, &[], &policy).unwrap();
+    let requested = boundary::requested(&configuration(), &capture.place(), &[], &policy).unwrap();
     let mut response =
         establish(&app, &run, &capture, &Provider::new(&fixture.root, "ok")).unwrap();
     let instructions = fixture.root.join("AGENTS.md");
@@ -535,7 +535,7 @@ fn model_and_instruction_updates_preserve_context_but_repository_changes_do_not(
         requested.clone(),
         &response,
         &configuration(),
-        &capture,
+        &capture.place(),
         policy::Approvals::Person,
     )
     .unwrap();
@@ -555,7 +555,7 @@ fn model_and_instruction_updates_preserve_context_but_repository_changes_do_not(
         restricted_request.clone(),
         &response,
         &configuration(),
-        &capture,
+        &capture.place(),
         policy::Approvals::Person,
     )
     .unwrap();
@@ -571,7 +571,7 @@ fn model_and_instruction_updates_preserve_context_but_repository_changes_do_not(
     // records as off. A record that still holds approval overrides compares without them.
     let reviewed_request = boundary::requested(
         &configuration(),
-        &capture,
+        &capture.place(),
         &[
             ("approval_policy".into(), "\"on-request\"".into()),
             ("approvals_reviewer".into(), "\"auto_review\"".into()),
@@ -593,7 +593,7 @@ fn model_and_instruction_updates_preserve_context_but_repository_changes_do_not(
     assert!(boundary.verify_requested(&reviewed).is_ok());
     let with_network = boundary::requested(
         &configuration(),
-        &capture,
+        &capture.place(),
         &[(
             "permissions".into(),
             "{peer-ask={network={enabled=true}}}".into(),
@@ -612,7 +612,7 @@ fn model_and_instruction_updates_preserve_context_but_repository_changes_do_not(
         requested.clone(),
         &response,
         &configuration(),
-        &capture,
+        &capture.place(),
         policy::Approvals::Person,
     )
     .unwrap();
@@ -623,7 +623,7 @@ fn model_and_instruction_updates_preserve_context_but_repository_changes_do_not(
             requested,
             &response,
             &configuration(),
-            &capture,
+            &capture.place(),
             policy::Approvals::Person,
         )
         .unwrap();
@@ -632,7 +632,7 @@ fn model_and_instruction_updates_preserve_context_but_repository_changes_do_not(
     // A working directory in the context's workspace is another boundary (SPEC-016 REQ-105.1).
     let mut in_workspace = captured(&app, &run);
     in_workspace.workspace = Some(fixture.root.join("workspace"));
-    let elsewhere = boundary::requested(&configuration(), &in_workspace, &[], &policy).unwrap();
+    let elsewhere = boundary::requested(&configuration(), &in_workspace.place(), &[], &policy).unwrap();
     assert!(boundary.verify_requested(&elsewhere).is_err());
 }
 
@@ -742,7 +742,7 @@ fn a_workspace_context_starts_and_resumes_its_thread_in_the_workspace() {
             .contains(&json!(workspace))
     );
     let requested =
-        boundary::requested(&configuration(), &capture, &[], &context_policy(&app, &run)).unwrap();
+        boundary::requested(&configuration(), &capture.place(), &[], &context_policy(&app, &run)).unwrap();
     assert_eq!(requested["cwd"], json!(workspace));
     let permissions = requested["overrides"]
         .as_array()
@@ -777,7 +777,7 @@ fn only_a_security_change_refuses_the_context() {
     bind_context(&app, &run);
     let capture = captured(&app, &run);
     let policy = context_policy(&app, &run);
-    let requested = boundary::requested(&configuration(), &capture, &[], &policy).unwrap();
+    let requested = boundary::requested(&configuration(), &capture.place(), &[], &policy).unwrap();
     assert!(requested.get("developerInstructions").is_none());
     let response = establish(&app, &run, &capture, &Provider::new(&fixture.root, "ok")).unwrap();
     let mut earlier = requested.clone();
@@ -786,7 +786,7 @@ fn only_a_security_change_refuses_the_context() {
         earlier,
         &response,
         &configuration(),
-        &capture,
+        &capture.place(),
         policy::Approvals::Person,
     )
     .unwrap();
