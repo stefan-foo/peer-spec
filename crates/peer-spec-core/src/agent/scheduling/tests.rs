@@ -3062,6 +3062,10 @@ fn dismissing_a_queued_failure_retries_the_request_and_resumes_the_queue() {
             .expect("the request runs again");
         assert_eq!(again.state, EditingJobState::Queued);
         assert_eq!(again.queue_position, Some(1));
+        // A repeated Dismiss changes nothing: no second retry, no refusal.
+        app.dismiss_run_failure(&first.run_id).unwrap();
+        let repeated = app.editing_activity(&fixture.specification_id).unwrap();
+        assert_eq!(repeated.jobs.len(), resumed.jobs.len(), "{mode:?}");
         assert!(
             app.core
                 .queue_wakeups()
@@ -3846,6 +3850,33 @@ mod revision_dispatch {
             claim(&app, &fixture.specification_id),
             dispatch::HeadClaim::Wait
         ));
+    }
+
+    /// A stopped revision keeps its workspace changes as a suggestion; like a completed revision's,
+    /// it replaces the pending one and the waiting job becomes Superseded, so only one version of
+    /// the job waits for review.
+    #[test]
+    fn a_stopped_revision_supersedes_its_waiting_job() {
+        let fixture = ProposalFixture::new();
+        let app = restart_in_mode(&fixture, EditingMode::SequentialSessions);
+        let (waiting, _, revision) = revision_queue(&fixture, &app);
+        let pending = app.agent_run_proposal(&waiting.run_id).unwrap().unwrap();
+
+        app.dispatch_editing_head(&fixture.specification_id)
+            .unwrap();
+        let mut run = action_tests::await_terminal(&app, &revision.run_id);
+        run.status = AgentRunStatus::Running;
+        persistence::save(&app.writer().unwrap().store.connection, &run).unwrap();
+        edit_workspace(&app, &run, &[("README.md", "# Stopped\r\n")]);
+        run.status = AgentRunStatus::Stopped;
+        assert!(output::commit_stopped(&app.core, &run).unwrap());
+
+        let revised = app.agent_run_proposal(&revision.run_id).unwrap().unwrap();
+        assert_eq!(
+            revised.predecessor_id.as_deref(),
+            Some(pending.proposal_id.as_str())
+        );
+        assert_eq!(job_state(&fixture, &waiting.run_id), "Superseded");
     }
 
     /// SCN-332 (REQ-102.8): a revision that publishes nothing leaves the waiting job and its pending
