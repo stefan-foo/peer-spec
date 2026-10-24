@@ -53,7 +53,9 @@
 //! published catalog, slow work runs with no lock, and a short `BEGIN IMMEDIATE` transaction on the
 //! writer revalidates generations, revisions and identities before it commits.
 use crate::agent::scheduling::QueueWakeups;
-use crate::agent::{ClaudeModelCache, ClaudeProcesses, ProviderCache, ProviderLimitsStore};
+use crate::agent::{
+    ClaudeModelCache, ClaudeProcesses, OpenCodeServers, ProviderCache, ProviderLimitsStore,
+};
 use crate::change_feed::{ChangeFeed, ChangeKind, SettingsArea};
 use crate::diagnostics_log::Attachment;
 use crate::instrumentation::{Histogram, HistogramSnapshot};
@@ -100,6 +102,8 @@ pub(crate) struct CoreState {
     claude_models: ClaudeModelCache,
     /// The agent contexts' long-lived Claude Code processes (SPEC-026 D10), ended on close.
     claude_processes: ClaudeProcesses,
+    /// The shared OpenCode 2.x server, ended on close.
+    opencode_servers: OpenCodeServers,
     provider_limits: ProviderLimitsStore,
     writer_hold: Histogram,
     directory: PathBuf,
@@ -234,6 +238,7 @@ impl CoreState {
             provider_cache: ProviderCache::default(),
             claude_models: ClaudeModelCache::default(),
             claude_processes: ClaudeProcesses::default(),
+            opencode_servers: OpenCodeServers::default(),
             provider_limits: ProviderLimitsStore::default(),
             writer_hold: Histogram::new(),
             directory,
@@ -325,6 +330,11 @@ impl CoreState {
     /// The agent contexts' live Claude Code processes.
     pub(crate) fn claude_processes(&self) -> &ClaudeProcesses {
         &self.claude_processes
+    }
+
+    /// The shared OpenCode 2.x server.
+    pub(crate) fn opencode_servers(&self) -> &OpenCodeServers {
+        &self.opencode_servers
     }
 
     /// Account limits held in memory for every provider.

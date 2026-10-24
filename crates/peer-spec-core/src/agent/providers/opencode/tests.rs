@@ -204,7 +204,7 @@ fn opencode_off_starts_nothing() {
 #[test]
 fn opencode_discovery_rejects_unsupported_versions() {
     let provider = FakeAgent::new(script(completed("Answer")));
-    for version in ["1.18.0", "2.0.18"] {
+    for version in ["1.18.0", "3.0.0"] {
         let mut script = script(completed("Answer"));
         script["version"] = json!(version);
         fake_provider::write_script(&provider.executable, &script);
@@ -374,6 +374,7 @@ fn installed_opencode() -> (ProposalFixture, Workbench) {
         .unwrap();
     assert_eq!(status.state, InstallState::Ready);
     let (_, models) = discover(
+        &app.core,
         &app.provider_program(ProviderKind::OpenCode).unwrap(),
         &fixture.root,
         &Cancellation::new(),
