@@ -31,6 +31,9 @@
 //! opening a discussion never points at an agent out of reach; a written message keeps To and is
 //! refused with the reason (`to_unavailable`).
 //!
+//! **`/compact`.** What the command does now comes from Compact now's own rules
+//! ([`compaction::command`]), so the composer and [`Workbench::compact_agent_context`] agree.
+//!
 //! **No process starts.** Provider readiness comes from the discovery caches (Claude Code's
 //! [`ClaudeModelCache::known`](super::ClaudeModelCache::known); for Codex
 //! [`ProviderCache::advertised_models`](super::provider_cache::ProviderCache::advertised_models)
@@ -47,8 +50,9 @@
 //! (`require_editing_admission`), so a stale state can enable a send that is then refused with
 //! the matching typed error, never the other way round.
 use super::{
-    AgentConfiguration, AgentModel, ClaudeCodeSettings, CodexSettings, InputSupport, ModelRef,
-    ProviderKind, choice, continuity, persistence,
+    AgentConfiguration, AgentModel, ClaudeCodeSettings, CodexSettings, CompactCommand,
+    CompactUnavailableReason, InputSupport, ModelRef, ProviderKind, choice, compaction,
+    persistence,
     providers::codex::executable,
     repository::RepositoryContext,
     requests::{PersonAgent, RecipientUnavailable, agent_unavailable},
@@ -81,21 +85,6 @@ pub enum EditingAction {
 pub struct ComposerSelection {
     pub model: ModelRef,
     pub reasoning_effort: String,
-}
-
-/// How the composer's choice differs from what the discussion's agent context last used
-/// (SPEC-026 D14): the interface warns before Send. Another reasoning level is no difference.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
-pub enum ContextChange {
-    /// Same provider, another model: the provider cache is not reused. `from` is the previous
-    /// model's display name, or its identifier when its provider's models are not discovered.
-    Model { from: String },
-    /// Another provider: sending opens a new agent context.
-    Provider {
-        from: ProviderKind,
-        to: ProviderKind,
-    },
 }
 
 /// Why the composer cannot send now. Interfaces map each reason to text and, where it applies, to
@@ -181,15 +170,13 @@ pub struct ComposerState {
     /// command sandbox on this OS (SPEC-026 D9): its commands can change anything the user can, so the composer says so
     /// before sending.
     pub unsandboxed_commands: bool,
-    /// How the next turn to your agent changes the discussion's agent context: another model
-    /// or another provider than its latest run used (SPEC-026 D14). `None` without a context,
-    /// without a selection, for a Single worker submission (it runs in the worker's context) and
-    /// when only the reasoning level differs.
-    pub context_change: Option<ContextChange>,
     /// Whether the selected model can look at an image, for Send while an image is pending.
     /// `Unknown` while no provider is selected and until the selected provider's models are
     /// discovered, which the core cannot start from here.
     pub image_input: InputSupport,
+    /// What `/compact` does now ([`Workbench::compact_agent_context`]): it compacts your agent's
+    /// context, in One session it sets "Compact before next request", or why it cannot be sent.
+    pub compact_command: CompactCommand,
 }
 
 /// What the cached provider facts say about a configured provider.
@@ -244,12 +231,11 @@ pub(super) struct ComposerFacts {
     pub to_unavailable: Option<RecipientUnavailable>,
     /// Claude Code commands are on and this OS has no command sandbox.
     pub unsandboxed_claude_commands: bool,
-    /// The model the discussion's open agent context last used
-    /// ([`continuity::last_used_model`]).
-    pub last_used_model: Option<ModelRef>,
     /// The latest settled provider discovery ([`Workbench::discovered_models`]). It is where the
     /// models of a provider the core keeps no discovery cache for (OpenCode) are known from.
     pub discovered: Vec<AgentModel>,
+    /// [`ComposerState::compact_command`].
+    pub compact_command: CompactCommand,
 }
 
 /// Applies the composer rules. A pure function of the gathered facts.
@@ -312,22 +298,12 @@ pub(super) fn compose(facts: &ComposerFacts) -> ComposerState {
     } else {
         provider_reason(&facts.provider, selection.as_ref())
     };
-    let context_change = if agent && !is_worker_submission {
-        context_change(
-            facts.last_used_model.as_ref(),
-            selection.as_ref(),
-            &facts.provider,
-        )
-    } else {
-        None
-    };
     let image_input = selection
         .as_ref()
         .map_or(InputSupport::Unknown, |selection| {
             selected_image_input(&facts.provider, &selection.model, &facts.discovered)
         });
     ComposerState {
-        context_change,
         image_input,
         to,
         to_notice,
@@ -349,6 +325,7 @@ pub(super) fn compose(facts: &ComposerFacts) -> ComposerState {
         stop_requested: facts.stop_requested,
         ask: facts.ask.clone(),
         turn_answers_only: facts.turn_answers_only,
+        compact_command: facts.compact_command,
         unsandboxed_commands: agent
             && selection
                 .as_ref()
@@ -380,43 +357,6 @@ fn selected_image_input(
         .iter()
         .find(|candidate| candidate.is(model))
         .map_or(InputSupport::Unknown, |candidate| candidate.image_input)
-}
-
-/// How `selection` differs from `last_used` (D14); the reasoning level is not compared.
-fn context_change(
-    last_used: Option<&ModelRef>,
-    selection: Option<&ComposerSelection>,
-    provider: &Provider,
-) -> Option<ContextChange> {
-    let (last_used, selection) = (last_used?, selection?);
-    if last_used.provider != selection.model.provider {
-        return Some(ContextChange::Provider {
-            from: last_used.provider,
-            to: selection.model.provider,
-        });
-    }
-    if last_used.model_id == selection.model.model_id {
-        return None;
-    }
-    let discovered = match provider {
-        Provider::Configured { readiness, .. } => {
-            readiness
-                .iter()
-                .find_map(|(kind, readiness)| match readiness {
-                    Readiness::Discovered(models) if *kind == last_used.provider => {
-                        models.iter().find(|model| model.is(last_used))
-                    }
-                    _ => None,
-                })
-        }
-        Provider::NoneEnabled | Provider::NotConfigured => None,
-    };
-    Some(ContextChange::Model {
-        from: discovered.map_or_else(
-            || last_used.model_id.clone(),
-            |model| model.display_name.clone(),
-        ),
-    })
 }
 
 fn provider_reason(
@@ -482,11 +422,11 @@ struct Rows {
     stop_requested: bool,
     ask: Option<super::AskInProgress>,
     turn_answers_only: bool,
+    compact_command: CompactCommand,
     agent_mode_unavailable: Option<AgentModeUnavailableReason>,
     attachments_unavailable: Option<crate::attachments::AttachmentsUnavailableReason>,
     offers_visibility_choice: bool,
     audience: DiscussionAudience,
-    last_used_model: Option<ModelRef>,
 }
 
 /// The discussion-specific facts both targets read around their owner's editing state.
@@ -500,9 +440,9 @@ struct DiscussionFacts {
     stop_requested: bool,
     ask: Option<super::AskInProgress>,
     turn_answers_only: bool,
+    compact_command: CompactCommand,
     offers_visibility_choice: bool,
     audience: DiscussionAudience,
-    last_used_model: Option<ModelRef>,
 }
 
 /// Reads a posted discussion's rows. A posted discussion's visibility is fixed, so it offers no
@@ -531,9 +471,17 @@ fn read_conversation_rows(
         Some(run_id) => super::asks::turn_answers_only(connection, run_id)?,
         None => false,
     };
+    let owner = conversation.owner()?;
+    let compact_command = compaction::command(
+        connection,
+        workbench.core.directory(),
+        &workbench.agents.compactions,
+        &owner,
+        conversation_id,
+    )?;
     read_rows(
         connection,
-        conversation.owner()?,
+        owner,
         DiscussionFacts {
             conversation_id: Some(conversation_id.to_owned()),
             draft_empty,
@@ -547,13 +495,13 @@ fn read_conversation_rows(
             stop_requested,
             ask: super::asks::in_progress_detail(connection, conversation_id)?,
             turn_answers_only,
+            compact_command,
             offers_visibility_choice: false,
             audience: workbench.audience(
                 connection,
                 conversation.specification_id.as_deref(),
                 conversation.visibility,
             )?,
-            last_used_model: continuity::last_used_model(connection, conversation_id)?,
         },
     )
 }
@@ -576,9 +524,9 @@ fn read_rows(
         stop_requested,
         ask,
         turn_answers_only,
+        compact_command,
         offers_visibility_choice,
         audience,
-        last_used_model,
     } = discussion;
     let specification_id = match &owner {
         DiscussionOwner::Specification { specification_id } => specification_id.clone(),
@@ -596,11 +544,11 @@ fn read_rows(
                 stop_requested,
                 ask,
                 turn_answers_only,
+                compact_command,
                 agent_mode_unavailable: None,
                 attachments_unavailable: None,
                 offers_visibility_choice,
                 audience,
-                last_used_model,
             });
         }
     };
@@ -627,6 +575,7 @@ fn read_rows(
         stop_requested,
         ask,
         turn_answers_only,
+        compact_command,
         agent_mode_unavailable: crate::conversations::agent_mode_unavailable(
             connection,
             Some(specification_id),
@@ -639,7 +588,6 @@ fn read_rows(
         )?,
         offers_visibility_choice,
         audience,
-        last_used_model,
     })
 }
 
@@ -715,7 +663,10 @@ impl Workbench {
                 stop_requested: false,
                 ask: None,
                 turn_answers_only: false,
-                last_used_model: None,
+                // An unposted discussion has no agent context yet.
+                compact_command: CompactCommand::Unavailable {
+                    reason: CompactUnavailableReason::NoContext,
+                },
             };
             read_rows(&transaction, owner, facts)?
         };
@@ -751,6 +702,7 @@ impl Workbench {
             stop_requested: rows.stop_requested,
             ask: rows.ask,
             turn_answers_only: rows.turn_answers_only,
+            compact_command: rows.compact_command,
             provider,
             agent_mode_unavailable: rows.agent_mode_unavailable,
             attachments_unavailable: rows.attachments_unavailable,
@@ -758,7 +710,6 @@ impl Workbench {
             audience: rows.audience,
             unsandboxed_claude_commands: settings.claude_commands
                 && crate::platform::command_sandbox().is_none(),
-            last_used_model: rows.last_used_model,
             discovered: self.discovered_models(),
         }))
     }

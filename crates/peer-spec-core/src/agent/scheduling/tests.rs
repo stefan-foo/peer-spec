@@ -860,8 +860,7 @@ fn scheduling_single_worker_includes_origin_history_and_keeps_ask_context_separa
     assert_eq!(frozen.instruction().unwrap(), "Exact worker instruction");
     let context = worker_context(&state, &job.run_id, &frozen.configuration)
         .unwrap()
-        .unwrap()
-        .id;
+        .unwrap();
     assert_ne!(context, job.context_id);
     assert_eq!(
         state
@@ -1098,21 +1097,19 @@ fn scheduling_only_bounded_correspondence_failures_authorize_reconciliation() {
     );
 }
 
-/// A provider context is bound to its configuration: when the worker's configuration changes,
-/// or its context is fenced by an uncertain delivery of a turn that has ended, the next job starts
-/// a new context on its own with a neutral notice instead of being refused.
+/// A provider context is bound to its provider: another model of the same provider continues the
+/// worker's context, while another provider, or a context fenced by an uncertain delivery of a
+/// turn that has ended, starts a new context on its own instead of refusing the job.
 #[test]
-fn scheduling_worker_context_rotates_with_a_notice_instead_of_refusing() {
+fn scheduling_worker_context_rotates_only_for_a_provider_or_an_unusable_context() {
     let fixture = ProposalFixture::new();
     let app = restart_in_mode(&fixture, EditingMode::SingleWorker);
     let job = enqueue(&app, &fixture.conversation_id, None);
     let state = app.writer().unwrap();
     let mut input = persistence::admission(&state.store.connection, &job.run_id).unwrap();
-    let first = worker_context(&state, &job.run_id, &input.configuration)
+    let context = worker_context(&state, &job.run_id, &input.configuration)
         .unwrap()
         .unwrap();
-    assert_eq!(first.notice, None);
-    let context = first.id;
     state
         .store
         .connection
@@ -1125,14 +1122,33 @@ fn scheduling_worker_context_rotates_with_a_notice_instead_of_refusing() {
     let same = worker_context(&state, &job.run_id, &input.configuration)
         .unwrap()
         .unwrap();
-    assert_eq!(same.id, context);
-    assert_eq!(same.notice, None);
+    assert_eq!(same, context);
+    // Another model and reasoning effort of the same provider continue the context and are saved.
     input.configuration.model = crate::agent::ModelRef::codex("different model");
+    input.configuration.reasoning_effort = "high".into();
+    let remodelled = worker_context(&state, &job.run_id, &input.configuration)
+        .unwrap()
+        .unwrap();
+    assert_eq!(remodelled, context);
+    let saved: String = state
+        .store
+        .connection
+        .query_row(
+            "SELECT worker_configuration FROM editing_specs WHERE specification_id=?1",
+            [&fixture.specification_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(saved, serde_json::to_string(&input.configuration).unwrap());
+    // Another provider starts a new context.
+    input.configuration.model = crate::agent::ModelRef {
+        provider: crate::agent::ProviderKind::ClaudeCode,
+        ..input.configuration.model.clone()
+    };
     let rotated = worker_context(&state, &job.run_id, &input.configuration)
         .unwrap()
         .unwrap();
-    assert_ne!(rotated.id, context);
-    assert_eq!(rotated.notice.as_deref(), Some("New Codex session"));
+    assert_ne!(rotated, context);
 
     // Another turn that sent into the context ended without an acknowledgement: the context is
     // replaced although nothing else changed.
@@ -1141,7 +1157,7 @@ fn scheduling_worker_context_rotates_with_a_notice_instead_of_refusing() {
         .connection
         .execute(
             "INSERT INTO agent_continuity(context_id,pending_run_id) VALUES(?1,?2)",
-            params![rotated.id, fixture.run_id],
+            params![rotated, fixture.run_id],
         )
         .unwrap();
     state
@@ -1155,8 +1171,7 @@ fn scheduling_worker_context_rotates_with_a_notice_instead_of_refusing() {
     let replaced = worker_context(&state, &job.run_id, &input.configuration)
         .unwrap()
         .unwrap();
-    assert_ne!(replaced.id, rotated.id);
-    assert!(replaced.notice.is_some());
+    assert_ne!(replaced, rotated);
 }
 
 #[test]

@@ -1,11 +1,9 @@
 import type {
   AgentActionIntent,
   ComposerState,
-  ContextChange,
   EditingMode,
   SendUnavailableReason,
 } from "../../generated/bindings";
-import { providerNames } from "../settings/providerState";
 import { isImageAttachment } from "../discussions/attachmentModel";
 import type { ComposerSnapshot } from "./composerSession";
 import { type ComposerRecipient, chatName, recipientUnavailableText } from "./recipient";
@@ -62,18 +60,6 @@ export function placeholderFor(
     case "person_agent":
       return `Message ${toName} · /agent for your own agent`;
   }
-}
-
-/**
- * The line shown before Send when the choice differs from what the discussion's agent context last
- * used (SPEC-026 D14). The core reports the difference; this only words it.
- */
-export function contextChangeNotice(change: ContextChange): string {
-  if ("Model" in change) {
-    return "Other model: the next reply re-reads this discussion without the provider's cache, so it uses more of your limits.";
-  }
-  const { from, to } = change.Provider;
-  return `Switching to ${providerNames[to]} starts a new agent session. It reads the whole discussion again and cannot reuse ${providerNames[from]}'s session, so the first reply uses noticeably more of your limits.`;
 }
 
 /** The editing mode's name, as the native app calls it. */

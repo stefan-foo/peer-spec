@@ -55,6 +55,8 @@ describe("run status", () => {
 describe("answers", () => {
   it("says where a question's answers went", () => {
     expect(deliveryLabel(null)).toBeNull();
+    expect(deliveryLabel("Queued")).toBeNull();
+    expect(deliveryLabel("Delivered")).toBeNull();
     expect(deliveryLabel("Posted")).toContain("Answers posted");
     expect(deliveryLabel("Uncertain")).toContain("answers retained");
   });

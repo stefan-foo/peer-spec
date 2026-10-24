@@ -30,7 +30,8 @@ export function WorkerRunArea({ runId }: { runId: string }) {
       {stopFailure !== null && <InlineNotice>{stopFailure}</InlineNotice>}
       {run !== null && (
         <>
-          {isActiveStatus(run.status) && (
+          {/* While the turn starts or runs the work line says so; the other active states have a status line. */}
+          {isActiveStatus(run.status) && run.status !== "Preparing" && run.status !== "Running" && (
             <div className="agent-run-line" data-active>
               <span role="status">{statusLabel(run.status, run.question_request?.approval != null)}</span>
             </div>

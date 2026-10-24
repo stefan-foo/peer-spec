@@ -130,24 +130,6 @@ pub(super) fn policy_version(
         .unwrap_or(policy::CONTAINMENT_POLICY_VERSION))
 }
 
-/// The newer-policy notice of the discussion's own agent context, when it records an older
-/// version (D20, SCN-258). A discussion without a context has none.
-pub(crate) fn discussion_notice(
-    connection: &Connection,
-    conversation_id: &str,
-) -> Result<Option<policy::ContainmentPolicyNotice>, WorkbenchError> {
-    let version: Option<i64> = connection
-        .query_row(
-            "SELECT c.policy_version FROM agent_contexts a
-             JOIN agent_continuity c ON c.context_id=a.context_id
-             WHERE a.conversation_id=?1 AND a.closed_reason IS NULL",
-            [conversation_id],
-            |row| row.get(0),
-        )
-        .optional()?;
-    Ok(version.and_then(policy::ContainmentPolicyNotice::for_context))
-}
-
 /// The model the discussion's open agent context last used: the requested model of the latest
 /// run admitted under it (SPEC-026 D14). `None` when the discussion has no open context or its
 /// context has no run yet.
@@ -256,33 +238,28 @@ pub(super) fn load(
     }
 }
 
-/// Whether `context_id` cannot take the turn of `run_id` and is replaced instead of refusing
-/// it: an uncertain delivery of another run that has already ended fences it (that run stopped,
-/// failed or was interrupted after sending, so it will never acknowledge), or its provider
-/// refused the latest other run that worked in it ([`AgentRun::context_refused`]). A fence of a
-/// run still in progress, or of `run_id` itself, is not judged here: [`load`] refuses it.
+/// Whether `context_id` cannot take the turn of `run_id` (Compact now: `None`, no run) and is
+/// replaced instead of refusing it: an uncertain delivery of another run that has already ended
+/// fences it (that run stopped, failed or was interrupted after sending, so it will never
+/// acknowledge), or its provider refused the latest other run that worked in it
+/// ([`AgentRun::context_refused`]). A fence of a run still in progress, or of `run_id` itself, is
+/// not judged here: [`load`] refuses it.
 pub(super) fn unusable(
     connection: &Connection,
     context_id: &str,
-    run_id: &str,
+    run_id: Option<&str>,
 ) -> Result<bool, WorkbenchError> {
     Ok(connection.query_row(
         "SELECT EXISTS(SELECT 1 FROM agent_continuity c JOIN agent_runs r ON r.id=c.pending_run_id
-                 WHERE c.context_id=?1 AND c.pending_run_id!=?2
+                 WHERE c.context_id=?1 AND c.pending_run_id IS NOT ?2
                      AND json_extract(r.snapshot,'$.status')
                          NOT IN ('Queued','Preparing','Running','WaitingForAnswers','Applying'))
              OR COALESCE((SELECT COALESCE(json_extract(snapshot,'$.context_refused'),0)
-                 FROM agent_runs WHERE json_extract(snapshot,'$.context_id')=?1 AND id!=?2
+                 FROM agent_runs WHERE json_extract(snapshot,'$.context_id')=?1 AND id IS NOT ?2
                  ORDER BY ordinal DESC LIMIT 1),0)",
         params![context_id, run_id],
         |row| row.get(0),
     )?)
-}
-
-/// The neutral notice of a turn that starts a new provider session on its own (SPEC-026 D14):
-/// the provider changed, or the previous context could not continue ([`unusable`]).
-pub(super) fn new_session_notice(provider: super::ProviderKind) -> String {
-    format!("New {} session", provider.display_name())
 }
 
 /// Fence an uncertain RPC before sending it. Recovery retains the fence until explicit context replacement.
@@ -358,13 +335,14 @@ pub(super) fn acknowledged(
     Ok(())
 }
 
-/// Records, when the provider reports it, that it compacted `run`'s context: what the context
-/// received is no longer known to be in it, so the next turn states it all again (SPEC-026 D7).
-/// The posted messages it holds stay on record; the provider's summary keeps the discussion.
-pub(super) fn compacted(connection: &Connection, run: &AgentRun) -> Result<(), WorkbenchError> {
+/// Records, when the provider reports it or may have done it (Compact now, before its request is
+/// sent), that it compacted `context_id`: what the context received is no longer known to be in
+/// it, so the next turn states it all again (SPEC-026 D7). The posted messages it holds stay on
+/// record; the provider's summary keeps the discussion.
+pub(super) fn compacted(connection: &Connection, context_id: &str) -> Result<(), WorkbenchError> {
     connection.execute(
         "UPDATE agent_continuity SET delivered=NULL WHERE context_id=?1",
-        [&run.context_id],
+        [context_id],
     )?;
     Ok(())
 }

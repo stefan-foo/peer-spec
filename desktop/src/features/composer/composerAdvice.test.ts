@@ -42,12 +42,12 @@ const readyState: ComposerState = {
   ask: null,
   turn_answers_only: false,
   unsandboxed_commands: false,
-  context_change: null,
   to_notice: null,
   to_unavailable: null,
   agents: [],
   attachments_unavailable: null,
   image_input: "Supported",
+  compact_command: "CompactsNow",
 };
 
 /** The core's answer while the discussion's own turn `r1` runs. */
@@ -89,6 +89,7 @@ function snapshot(overrides: Partial<ComposerSnapshot>): ComposerSnapshot {
     saveFailure: null,
     refinement: { kind: "idle" },
     refinementFailure: null,
+    compactionOperation: null,
     unsaved: false,
     pendingAttachments: [],
     attachmentPreviews: new Map(),

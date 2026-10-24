@@ -490,13 +490,14 @@ describe("markers of messages to an agent (SPEC-018 §4.4)", () => {
     expect(markup).not.toContain("cat a.md");
     expect(markup).not.toContain("discussion-work-interim");
     expect(markup.match(/Cooking…/g)).toHaveLength(1);
-    // No step has begun yet: the line has no clock to count from.
+    // The provider is still starting the turn: the line says so and has no clock to count from.
     const early = transcriptMarkup([message({})], new Map(), new Map(), false, {
       working: { runId: "run-1", work: workLineModel("Preparing", null, 0) },
     });
-    expect(early).toContain("Cooking…");
+    expect(early).toContain("Starting…");
+    expect(early).not.toContain("Cooking…");
     expect(early).not.toContain("discussion-work-clock");
-    expect(markup).toBe(early);
+    expect(markup).toBe(early.replace("Starting…", "Cooking…").replace("The agent is starting", "The agent is cooking"));
     const nextWork = {
       ...working,
       work: workLineModel(

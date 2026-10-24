@@ -12,7 +12,7 @@ use super::{
 };
 use crate::agent::policy::{ContainmentPolicy, RunContainment};
 use crate::agent::{
-    capture::{Capture, attachments::ImageInput},
+    capture::{Capture, SessionPlace, attachments::ImageInput},
     instructions,
     runner::Command,
     stop::StopCheckpoint,
@@ -261,10 +261,8 @@ fn open_thread(
         // states everything again (SPEC-026 D7).
         continuation.delivered = continuity::Delivered::default();
     }
-    let mut requested = boundary::requested(configuration, capture, overrides, policy)?;
-    requested["effectiveSettingsDigest"] = json!(crate::files::digest(&serde_json::to_vec(
-        integration_settings
-    )?));
+    let place = capture.place();
+    let requested = requested_boundary(configuration, &place, overrides, integration_settings, policy)?;
     let previous: Option<Boundary> = continuation
         .boundary
         .clone()
@@ -279,19 +277,7 @@ fn open_thread(
         web,
         &policy.denied_reads,
     )?;
-    let runtime_workspace_roots = policy::runtime_workspace_roots(
-        &capture.repository.root,
-        &capture.directory,
-        capture
-            .workspace
-            .as_deref()
-            .or(capture.new_specification.as_deref()),
-        configuration,
-    )?;
-    let mut params = json!({"cwd":capture.working_directory(),"model":configuration.model.model_id,
-        "permissions":"peer-ask","developerInstructions":continuity::DEVELOPER_INSTRUCTIONS,
-        "runtimeWorkspaceRoots":runtime_workspace_roots,"config":policy::thread_config(web)});
-    approvals.thread_params(&mut params);
+    let mut params = thread_params(configuration, &place, web, approvals)?;
     let method = if let Some(id) = &continuation.thread_id {
         params["threadId"] = json!(id);
         params["excludeTurns"] = json!(true);
@@ -317,7 +303,7 @@ fn open_thread(
             return Err(error);
         }
     };
-    let boundary = Boundary::from_response(requested, &response, configuration, capture, approvals)
+    let boundary = Boundary::from_response(requested, &response, configuration, &place, approvals)
         .map_err(|_| continuity::refused())?;
     capture
         .repository
@@ -359,6 +345,39 @@ fn open_thread(
         }
     }
     Ok(response)
+}
+
+/// The requested boundary of a thread at `place` ([`boundary::requested`]) with the digest of
+/// the integration settings its process reported.
+pub(super) fn requested_boundary(
+    configuration: &AgentConfiguration,
+    place: &SessionPlace<'_>,
+    overrides: &[(String, String)],
+    integration_settings: &Value,
+    policy: &ContainmentPolicy,
+) -> Result<Value, WorkbenchError> {
+    let mut requested = boundary::requested(configuration, place, overrides, policy)?;
+    requested["effectiveSettingsDigest"] = json!(crate::files::digest(&serde_json::to_vec(
+        integration_settings
+    )?));
+    Ok(requested)
+}
+
+/// The parameters every `thread/start` and `thread/resume` of a context sends: its working
+/// directory and roots at `place`, the model, the stable instructions, the web access `web` and
+/// the approvals.
+pub(super) fn thread_params(
+    configuration: &AgentConfiguration,
+    place: &SessionPlace<'_>,
+    web: bool,
+    approvals: policy::Approvals,
+) -> Result<Value, WorkbenchError> {
+    let mut params = json!({"cwd":place.working_directory(),"model":configuration.model.model_id,
+        "permissions":"peer-ask","developerInstructions":continuity::DEVELOPER_INSTRUCTIONS,
+        "runtimeWorkspaceRoots":boundary::runtime_workspace_roots(place, configuration)?,
+        "config":policy::thread_config(web)});
+    approvals.thread_params(&mut params);
+    Ok(params)
 }
 
 #[cfg(test)]
