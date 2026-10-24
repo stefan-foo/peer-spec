@@ -26,7 +26,7 @@ import { selectedModel } from "./selectedModel";
  * there for models that offer it (a lone level is shown selected and quiet) and invisible copies of
  * every level set reserve the room of the largest (SPEC-021 D5). Choosing a model or level saves the
  * discussion's own selection and leaves the Settings defaults alone. The approval mode of the model's
- * provider is its own icon button beside the chip ({@link ComposerApprovals}), a provider setting
+ * provider is its own icon button left of the chip ({@link ComposerApprovals}), a provider setting
  * and not a choice of this message. The launch discovers the models (SPEC-014 D12); until a
  * discovery settled with models the menu offers to load them. Discovery never happens because a
  * composer rendered. A composer without agent controls (a Comment) shows no model control. One model
@@ -197,6 +197,7 @@ export function ComposerOptions({
   if (onlyModel && onlyEffort && !models.discovering) {
     return (
       <span className="composer-options">
+        <ComposerApprovals provider={provider} />
         <span
           className="composer-chip"
           data-choice="none"
@@ -204,13 +205,13 @@ export function ComposerOptions({
         >
           {chipLabel}
         </span>
-        <ComposerApprovals provider={provider} />
       </span>
     );
   }
 
   return (
     <span className="composer-options">
+      <ComposerApprovals provider={provider} />
       <button
         ref={button}
         type="button"
@@ -245,7 +246,6 @@ export function ComposerOptions({
           }}
         />
       )}
-      <ComposerApprovals provider={provider} />
     </span>
   );
 }

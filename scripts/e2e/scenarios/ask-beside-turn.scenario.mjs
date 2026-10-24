@@ -1,5 +1,5 @@
 // An ask beside a cooking turn on the real window: an Agent turn of the fake Codex is held, the
-// person writes `/ask …` in the reply composer (the mode indicator switches to Ask and the word
+// person writes `/ask …` in the reply composer (the To chip says answer only and the word
 // leaves the text) and sends it with Enter; the ask is answered and posted while the turn is still
 // cooking, and the turn ends with its own answer once released. Needs fake-codex.exe.
 import { writeFileSync } from "node:fs";
@@ -17,8 +17,7 @@ export const description =
 const TURN = "Tighten the reading fixture";
 const QUESTION = "Which file holds the overview?";
 const ANSWER = "The overview is in requirements.md.";
-const MODE = `${PANEL_THREAD} .composer-mode`;
-
+const TO = `${PANEL_THREAD} .composer-to-chip`;
 
 export async function run(app) {
   const { window } = app;
@@ -44,8 +43,8 @@ export async function run(app) {
   // `/ask` as a whole word switches the composer to Ask and leaves the text.
   await window.click(FIELD);
   await window.type(`/ask ${QUESTION}`);
-  await window.waitUntil("the mode indicator to show Ask", () =>
-    window.evaluate(`document.querySelector(${JSON.stringify(MODE)})?.dataset.mode === "ask"`),
+  await window.waitUntil("the To chip to say answer only", () =>
+    window.evaluate(`document.querySelector(${JSON.stringify(TO)})?.getAttribute("aria-label")?.endsWith("answer only") === true`),
   );
   const field = await window.evaluate(`document.querySelector(${JSON.stringify(FIELD)}).value`);
   if (field.includes("/ask")) throw new StepFailure(`The /ask word stayed in the text: ${JSON.stringify(field)}.`);

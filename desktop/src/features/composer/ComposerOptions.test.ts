@@ -69,7 +69,7 @@ function render(agentControls = true) {
 }
 
 describe("composer model control", () => {
-  it("shows the approval mode as an icon button beside the chip, saves a choice and disables a mode the provider lacks", () => {
+  it("shows the approval mode as an icon button left of the chip, saves a choice and disables a mode the provider lacks", () => {
     const model: AgentModel = {
       ...astra,
       provider: "opencode",
@@ -84,6 +84,10 @@ describe("composer model control", () => {
     expect(query(container, "[data-approvals]").getAttribute("data-approvals")).toBe("ask");
     expect(button.getAttribute("aria-label")).toBe("Approvals: Ask");
     expect(button.textContent).toBe("");
+    // The button comes before the model chip.
+    expect(query(container, ".composer-options").firstElementChild).toBe(
+      query(container, "[data-approvals]"),
+    );
     click(button);
     const item = (label: string) =>
       [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(
