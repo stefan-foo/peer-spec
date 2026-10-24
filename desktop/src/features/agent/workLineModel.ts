@@ -11,6 +11,8 @@ export interface WorkLineModel {
   /** When the first reported step began (epoch milliseconds), from which a running clock counts; `null` before one did. */
   startedAt: number | null;
   active: boolean;
+  /** The provider is still starting the turn (`Preparing`): the line reads "Starting" instead of "Working". */
+  starting: boolean;
   /**
    * The failed state: the run's error once its provider turn ended without a result for a reason other
    * than the person's own Stop or withdrawal (failed or interrupted, {@link isDismissibleFailure}),
@@ -165,7 +167,8 @@ export function workLineModel(
     const count = reported.filter((step) => step.kind === kind).length;
     return count === 0 ? [] : [pluralize(count, one, many)];
   });
-  const heading = active ? "Working" : status === "Completed" ? "Worked" : status === null ? "Work" : status;
+  const starting = status === "Preparing";
+  const heading = starting ? "Starting" : active ? "Working" : status === "Completed" ? "Worked" : status === null ? "Work" : status;
   // Missing timing is not stated while the run works or once it failed (the failure is its end); a
   // settled run says what was not reported, so a run without a reported end never reads as a clean success.
   const timing = active
@@ -181,6 +184,7 @@ export function workLineModel(
           : `${heading} · duration not reported`;
   return {
     active,
+    starting,
     elapsed: duration,
     startedAt: start,
     failure,
