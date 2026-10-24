@@ -17,7 +17,7 @@
 //!   ([`SubmitAction::Queued`], or [`SubmitAction::ReplacedQueued`] when it replaces the chat's
 //!   waiting job at the same position, SCN-245). While a mode change is pending, a submission that
 //!   needs new editing admission fails with [`WorkbenchError::ModeChangePending`] and the draft is
-//!   kept (SCN-249). `Ask` is never queued. Run now stays `run_queued_edit_now`.
+//!   kept (SCN-249). `Ask` is never queued.
 //!
 //! The receipt, the posted message, the draft clearing and the run or job identity are
 //! written in one transaction; every refusal rolls all of them back. After
@@ -583,7 +583,6 @@ impl Workbench {
                 refinement_proposal_id: refinement,
                 action: (intent, message_id),
                 queued: None,
-                run_now_version: None,
             },
             Some(turn),
         )? {
