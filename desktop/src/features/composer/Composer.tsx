@@ -32,7 +32,6 @@ import { currentPlatform, keyLabel, shiftedKeyLabel, shortcutLabel } from "../..
 import {
   canSteerNow,
   attachmentsBlockedReason,
-  contextChangeNotice,
   hasContent,
   hasDiscussionTurn,
   imagesBlockedReason,
@@ -507,11 +506,6 @@ export function Composer({
         <p className="composer-to-notice" role="status">
           {`${recipientUnavailableText(snapshot.toNotice)} · switched to your agent`}
         </p>
-      )}
-      {showsAgentControls && snapshot.state?.context_change != null && (
-        <InlineNotice severity="warning" density="compact">
-          {contextChangeNotice(snapshot.state.context_change)}
-        </InlineNotice>
       )}
       {/* The field and its controls share one frame. */}
       <div

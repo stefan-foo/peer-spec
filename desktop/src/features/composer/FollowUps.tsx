@@ -16,19 +16,22 @@ import { instructionExcerpt } from "../editing/editingModel";
 import { type PendingItem, type PendingItemAction, PendingItemList } from "../editing/PendingRequests";
 import { failureWording } from "./submitFlow";
 
-/** What the badge of a held follow-up says. */
-function holdLabel(reason: FollowUpHoldReason): string {
+/** The badge of every held follow-up; why it is held is in the badge's tooltip. */
+const heldBadgeLabel = "Not sent";
+
+/** Why a follow-up is held, as the badge's tooltip begins. */
+function holdReasonText(reason: FollowUpHoldReason): string {
   switch (reason) {
     case "TurnStopped":
-      return "Held: turn stopped";
+      return "The turn was stopped";
     case "TurnFailed":
-      return "Held: turn failed";
+      return "The turn failed";
     case "QuestionPending":
-      return "Held: the agent asked a question";
+      return "The agent asked a question";
     case "Restarted":
-      return "Held: app restarted";
+      return "The app restarted";
     case "DeliveryRefused":
-      return "Held: not sent";
+      return "Not sent";
   }
 }
 
@@ -185,12 +188,21 @@ export function FollowUpList({
         ? "Sending"
         : held === null
           ? `Queued · ${followUp.mode}`
-          : holdLabel(held.reason);
+          : heldBadgeLabel;
     return {
       id: followUp.id,
       text,
       status: attachments === null ? status : `${status} · ${attachments}`,
-      ...(held === null ? {} : { badge: { detail: held.detail } }),
+      ...(held === null
+        ? {}
+        : {
+            badge: {
+              detail:
+                held.detail === null
+                  ? holdReasonText(held.reason)
+                  : `${holdReasonText(held.reason)} · ${held.detail}`,
+            },
+          }),
       actions,
     };
   });

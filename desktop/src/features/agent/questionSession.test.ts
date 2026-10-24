@@ -172,7 +172,7 @@ describe("QuestionSession saving and sending", () => {
     expect(host.calls.save).toBe(1);
     expect(host.calls.answer).toEqual([2]);
     expect(form.getSnapshot().showsForm).toBe(false);
-    expect(form.getSnapshot().deliveryLabel).toBe("Answers delivered");
+    expect(form.getSnapshot().deliveryLabel).toBeNull();
   });
 
   it("keeps the input when a save fails, shows why, and sends nothing until a retry saves", async () => {

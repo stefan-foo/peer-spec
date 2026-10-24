@@ -665,7 +665,7 @@ fn closing_ends_the_server_a_lease_still_holds() {
 
 /// A completed context whose session the server no longer knows (here: a restarted fake server,
 /// which keeps sessions in memory) is refused once, marking the run, and the next turn starts a
-/// new session with the neutral notice instead of being refused again.
+/// new session, without a notice, instead of being refused again.
 #[test]
 fn a_session_the_server_no_longer_knows_is_replaced_by_the_next_turn() {
     let server = FakeServer::with_turns(json!([[{"text":"First."}]]));
@@ -697,7 +697,7 @@ fn a_session_the_server_no_longer_knows_is_replaced_by_the_next_turn() {
         .filter(|step| step.kind == crate::agent::RunWorkStepKind::Notice)
         .map(|step| step.label)
         .collect();
-    assert_eq!(notices, ["New OpenCode session"]);
+    assert!(notices.is_empty(), "{notices:?}");
 }
 
 /// Deliberate check against an installed OpenCode 2.x with a free model (no cost): a Request edit

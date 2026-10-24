@@ -1088,13 +1088,6 @@ export type ComposerState = {
 	 */
 	unsandboxed_commands: boolean,
 	/**
-	 *  How the next turn to your agent changes the discussion's agent context: another model
-	 *  or another provider than its latest run used (SPEC-026 D14). `None` without a context,
-	 *  without a selection, for a Single worker submission (it runs in the worker's context) and
-	 *  when only the reasoning level differs.
-	 */
-	context_change: ContextChange | null,
-	/**
 	 *  Whether the selected model can look at an image, for Send while an image is pending.
 	 *  `Unknown` while no provider is selected and until the selected provider's models are
 	 *  discovered, which the core cannot start from here.
@@ -1104,17 +1097,6 @@ export type ComposerState = {
 
 /**  Additional captured authority, independent of edit approval and execution order. */
 export type ConflictPolicy = "CurrentBehavior" | "CleanMerge" | "ReconcileOverlap";
-
-/**
- *  Shown on an existing agent context that runs under an older policy version than new contexts
- *  get (D20, SCN-258). Starting a new agent context applies the current version.
- */
-export type ContainmentPolicyNotice = {
-	/**  The version the context recorded and keeps resuming under. */
-	context_version: number,
-	/**  The version a new context records. */
-	current_version: number,
-};
 
 /**  A property of the containment policy (design §5.1, §5.2). */
 export type ContainmentProperty = 
@@ -1140,24 +1122,6 @@ export type ContainmentStatusView = {
 	expected: RunContainmentView,
 	provider: ProviderState,
 };
-
-/**
- *  How the composer's choice differs from what the discussion's agent context last used
- *  (SPEC-026 D14): the interface warns before Send. Another reasoning level is no difference.
- */
-export type ContextChange = 
-/**
- *  Same provider, another model: the provider cache is not reused. `from` is the previous
- *  model's display name, or its identifier when its provider's models are not discovered.
- */
-({ Model: {
-	from: string,
-} }) & { Provider?: never } | 
-/**  Another provider: sending opens a new agent context. */
-({ Provider: {
-	from: ProviderKind,
-	to: ProviderKind,
-} }) & { Model?: never };
 
 /**
  *  What a discussion's agent context cost, as its provider reported it. Each list holds one total
@@ -1308,11 +1272,6 @@ export type ConversationSnapshot = {
 	 *  (`Workbench::dismiss_run_failure`); false without one or while it was not dismissed.
 	 */
 	latest_run_failure_dismissed: boolean,
-	/**
-	 *  Present when the discussion's agent context runs under an older containment policy than
-	 *  a new context would (D20, SCN-258); starting a new agent context applies the newer one.
-	 */
-	newer_containment_policy: ContainmentPolicyNotice | null,
 	/**
 	 *  Other people whose agents are introduced here, so others may tag them (SPEC-018
 	 *  REQ-115.1): each posted a message here addressed to their own agent. Empty in a

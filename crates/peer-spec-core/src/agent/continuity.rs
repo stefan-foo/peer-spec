@@ -130,24 +130,6 @@ pub(super) fn policy_version(
         .unwrap_or(policy::CONTAINMENT_POLICY_VERSION))
 }
 
-/// The newer-policy notice of the discussion's own agent context, when it records an older
-/// version (D20, SCN-258). A discussion without a context has none.
-pub(crate) fn discussion_notice(
-    connection: &Connection,
-    conversation_id: &str,
-) -> Result<Option<policy::ContainmentPolicyNotice>, WorkbenchError> {
-    let version: Option<i64> = connection
-        .query_row(
-            "SELECT c.policy_version FROM agent_contexts a
-             JOIN agent_continuity c ON c.context_id=a.context_id
-             WHERE a.conversation_id=?1 AND a.closed_reason IS NULL",
-            [conversation_id],
-            |row| row.get(0),
-        )
-        .optional()?;
-    Ok(version.and_then(policy::ContainmentPolicyNotice::for_context))
-}
-
 /// The model the discussion's open agent context last used: the requested model of the latest
 /// run admitted under it (SPEC-026 D14). `None` when the discussion has no open context or its
 /// context has no run yet.
@@ -277,12 +259,6 @@ pub(super) fn unusable(
         params![context_id, run_id],
         |row| row.get(0),
     )?)
-}
-
-/// The neutral notice of a turn that starts a new provider session on its own (SPEC-026 D14):
-/// the provider changed, or the previous context could not continue ([`unusable`]).
-pub(super) fn new_session_notice(provider: super::ProviderKind) -> String {
-    format!("New {} session", provider.display_name())
 }
 
 /// Fence an uncertain RPC before sending it. Recovery retains the fence until explicit context replacement.
