@@ -165,8 +165,8 @@
 }
 
 /*
- * The control row: Attach, then the project (Home) and To at the start, then the One session destination,
- * the approval mode, the model chip and Send at the end. Send is a 24 px accent circle; a disabled Send keeps its
+ * The control row: the project (Home) and To at the start, then the One session destination, the
+ * context meter, Attach, the approval mode, the model chip and Send at the end. Send is a 24 px accent circle; a disabled Send keeps its
  * shape and fades its fill, so "cannot send yet" reads at a glance.
  * In a narrow panel the end group (`.composer-controls-end`) wraps to a second line, aligned to the end.
  */
@@ -247,6 +247,15 @@
   margin-inline-start: auto;
 }
 
+/* The approval mode and the model chip sit close together and wrap as one. */
+.composer-agent-choices {
+  display: inline-flex;
+  flex: 0 1 auto;
+  gap: var(--space-1);
+  align-items: center;
+  min-width: 0;
+}
+
 /* The model chip: 12 px secondary text and a small chevron, filled only on hover. */
 /*
  * The chip shrinks, but never below a few characters of the name plus the full level and the
@@ -256,22 +265,28 @@
 .composer-options {
   display: inline-flex;
   flex: 0 1 auto;
-  gap: var(--space-1);
   align-items: center;
-  /* The chip's room, plus the approvals button and its gap. */
-  min-width: calc(7rem + var(--space-1) + 24px);
+  min-width: 7rem;
 }
 
-.composer-approvals-pending {
+/* The approval mode is a chip like the model's that never shrinks; Full access is tinted as a caution. */
+.composer-approvals {
+  display: inline-flex;
   flex: none;
-  width: 24px;
-  height: 24px;
 }
 
-/* The approval mode is an icon button left of the chip; Full access is tinted as a caution. */
-.composer-approvals[data-approvals="full_access"] .ps-button,
-.composer-approvals[data-approvals="failed"] .ps-button {
+.composer-approvals-chip {
+  flex: none;
+}
+
+.composer-approvals[data-approvals="full_access"] .composer-chip,
+.composer-approvals[data-approvals="failed"] .composer-chip {
   color: var(--color-warning);
+}
+
+/* While the mode is read, an invisible chip of the default mode keeps its room. */
+.composer-approvals-pending {
+  visibility: hidden;
 }
 
 /*
