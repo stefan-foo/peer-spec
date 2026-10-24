@@ -94,25 +94,7 @@ impl Workbench {
         revision: i64,
         compact: bool,
     ) -> Result<EditingActivity, WorkbenchError> {
-        {
-            let state = self.writer()?;
-            if compact {
-                let options = options(&state.store, Some(id))?.0;
-                if let Some(provider) = super::state::worker_provider(&state.store, &options)?
-                    && provider.compact_context() == Capability::Unavailable
-                {
-                    return Err(super::super::unavailable(&format!(
-                        "{} cannot compact its context. Choose Fresh context instead.",
-                        provider.display_name()
-                    )));
-                }
-            }
-            let changed=state.store.connection.execute("UPDATE editing_specs SET next_context_action=?3,revision=revision+1 WHERE specification_id=?1 AND revision=?2",params![id,revision,if compact{"Compact"}else{"Fresh"}])?;
-            if changed != 1 {
-                return Err(stale());
-            }
-            publish_editing(&state, id)?;
-        }
+        choose_next_context(&self.writer()?, id, revision, compact)?;
         self.editing_activity(id)
     }
     /// Changes mode when active work settles. One session transitions retain waiting requests
@@ -1070,4 +1052,34 @@ pub(in crate::agent) struct Enqueued {
     pub position: i64,
     /// The identity was already admitted with the same request; nothing was written.
     pub existing: bool,
+}
+
+/// Sets the context One session gives its next request ([`Workbench::next_worker_context`]):
+/// compacted, or fresh, at the queue's `revision`. Also Compact now's choice in One session
+/// (`compaction`), which reads the revision under the same writer.
+///
+/// # Errors
+///
+/// [`WorkbenchError::Unavailable`] for Compact when the worker's provider cannot compact its
+/// context ([`worker_cannot_compact`]), and the stale refusal for another revision.
+pub(in crate::agent) fn choose_next_context(
+    state: &WriterSection<'_>,
+    id: &str,
+    revision: i64,
+    compact: bool,
+) -> Result<(), WorkbenchError> {
+    if compact
+        && let Some(provider) =
+            worker_cannot_compact(&state.store.connection, &state.store.directory, id)?
+    {
+        return Err(super::super::unavailable(&format!(
+            "{} cannot compact its context. Choose Fresh context instead.",
+            provider.display_name()
+        )));
+    }
+    let changed=state.store.connection.execute("UPDATE editing_specs SET next_context_action=?3,revision=revision+1 WHERE specification_id=?1 AND revision=?2",params![id,revision,if compact{"Compact"}else{"Fresh"}])?;
+    if changed != 1 {
+        return Err(stale());
+    }
+    publish_editing(state, id)
 }

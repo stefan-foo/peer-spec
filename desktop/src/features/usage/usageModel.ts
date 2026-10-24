@@ -50,11 +50,15 @@ export function formatTokens(count: number): string {
   return `${String(Math.round(count / 100_000) / 10)}M`;
 }
 
+/** The one wording of every context reading that is absent rather than faulty. */
+const notReportedText = "Not reported";
+
 /** The text of an unavailable reading, by the core's reason. */
 const gapText: Readonly<Record<UsageGap, string>> = {
-  ProviderDoesNotReport: "This provider does not report context use",
-  WindowUnknown: "The context window is not reported",
-  NoRunYet: "No run has reported usage yet",
+  ProviderDoesNotReport: notReportedText,
+  WindowUnknown: notReportedText,
+  NoRunYet: notReportedText,
+  // A report that arrived but could not be read is a fault, not an absence, so it keeps its own words.
   InvalidReport: "The last report could not be read",
 };
 
@@ -155,8 +159,8 @@ function costReading(usage: ContextUsage): CostReading | null {
 /** The reading of `usage`; `null` (not read yet) reads as unavailable. */
 export function contextReading(usage: ContextUsage | null, now: Date): ContextReading {
   const heading = usage?.scope !== undefined && usage.scope !== "Personal" ? "Shared session" : "Context";
-  if (usage === null) return unavailableReading(heading, "Context usage is not read yet");
-  if (usage.state === "NoContext") return unavailableReading(heading, "No agent context yet");
+  if (usage === null) return unavailableReading(heading, notReportedText);
+  if (usage.state === "NoContext") return unavailableReading(heading, notReportedText);
   if (usage.state === "NotReportedYet" || usage.state === "Unreadable") {
     return { ...unavailableReading(heading, gapText[usage.gap ?? "NoRunYet"]), cost: costReading(usage) };
   }
@@ -171,7 +175,8 @@ export function contextReading(usage: ContextUsage | null, now: Date): ContextRe
       : `${approximate ? "About " : ""}${footprint} of ${formatTokens(window)} tokens`;
   const percentText =
     percent === null ? unavailableText : `${approximate ? "About " : ""}${String(percent)}%`;
-  const unavailableReason = percent === null ? gapText[usage.gap ?? "WindowUnknown"] : null;
+  // "65k tokens, window unknown" already says what is missing; only a fault adds a reason.
+  const unavailableReason = percent === null && usage.gap === "InvalidReport" ? gapText.InvalidReport : null;
   const reportedAt = localInstant(new Date(observation.observed_at), now);
   const historical = usage.selected_model_differs;
   const cost = costReading(usage);

@@ -549,7 +549,8 @@ pub(super) fn activity(
     let (options, uses_app_default) = options(&state.store, Some(id))?;
     let (automatically_apply_edits_override, automatically_apply_edits) =
         automatically_apply_edits(&state.store, id)?;
-    let compact_context = worker_provider(&state.store, &options)?.map(|p| p.compact_context());
+    let compact_context =
+        worker_provider(&state.store.directory, &options)?.map(|p| p.compact_context());
     let effective_mode: EditingMode = decoded(effective.clone())?;
     let blocker = super::presentation::annotate(
         &state.store.connection,
@@ -590,18 +591,31 @@ pub(super) fn activity(
     })
 }
 
-/// The provider a Single worker of these options runs: the worker override's, else the Settings
-/// default model's. `None` while no provider is configured.
-pub(super) fn worker_provider(
-    store: &Store,
+/// The provider a Single worker of these options runs: the worker override's, else the default
+/// model's of the Settings saved in `directory`. `None` while no provider is configured.
+fn worker_provider(
+    directory: &std::path::Path,
     options: &EditingOptions,
 ) -> Result<Option<super::super::ProviderKind>, WorkbenchError> {
     Ok(match &options.worker_model {
         Some(model) => Some(model.provider),
-        None => persistence::settings(store)?
+        None => persistence::settings_at(directory)?
             .default_model
             .map(|defaults| defaults.model.provider),
     })
+}
+
+/// The provider of the specification's Single worker when it cannot compact its context
+/// ("Compact before next request", [`EditingActivity::compact_context`]); `None` when it can or
+/// no provider is configured.
+pub(crate) fn worker_cannot_compact(
+    connection: &rusqlite::Connection,
+    directory: &std::path::Path,
+    specification_id: &str,
+) -> Result<Option<super::super::ProviderKind>, WorkbenchError> {
+    let options = options_at(connection, Some(specification_id))?.0;
+    Ok(worker_provider(directory, &options)?
+        .filter(|provider| provider.compact_context() == Capability::Unavailable))
 }
 pub(super) fn source_receipt(
     state: &WriterSection<'_>,

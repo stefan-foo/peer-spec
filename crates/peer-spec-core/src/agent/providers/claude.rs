@@ -23,6 +23,7 @@
 //! Dependency direction: uses the neutral `agent` modules (runs, captures, continuity, output,
 //! policy) and the shared process owner; they reach Claude Code only through `ProviderKind`
 //! dispatch.
+pub(in crate::agent) mod compaction;
 pub(in crate::agent) mod discovery;
 pub(in crate::agent) mod executable;
 pub(in crate::agent) mod invocation;

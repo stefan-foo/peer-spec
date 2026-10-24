@@ -18,6 +18,7 @@ import {
 import {
   agentAction,
   beginAgentAction,
+  compactAgentContext,
   dismissRunFailure,
   findAgentRun,
   latestHumanMessage,
@@ -55,6 +56,7 @@ const hostApi: ComposerApi = {
   agentAction,
   dismissRunFailure,
   resetAgentContext,
+  compactAgentContext,
   stopAgent,
   locateSkillMentions,
   locatePeerTokens,

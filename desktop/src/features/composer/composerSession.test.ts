@@ -46,12 +46,12 @@ const state: ComposerState = {
   ask: null,
   turn_answers_only: false,
   unsandboxed_commands: false,
-  context_change: null,
   to_notice: null,
   to_unavailable: null,
   agents: [],
   attachments_unavailable: null,
   image_input: "Supported",
+  compact_command: "CompactsNow",
 };
 
 const comment = {
@@ -125,6 +125,7 @@ function fakeApi() {
     agentAction: () =>
       Promise.resolve({ intent: "RequestEdit", trigger_message_id: "m0", trigger_message_version: 1 }),
     resetAgentContext: () => Promise.resolve(null),
+    compactAgentContext: () => Promise.resolve("Compacted"),
     dismissRunFailure: (runId) => {
       calls.dismissed.push(runId);
       return Promise.resolve(null);
@@ -312,6 +313,34 @@ describe("A failed run", () => {
     // The turn ended and answered: the action is admitted again at the new revision, once.
     snapshot = { conversation: { message_version: 8 }, active_run_id: null, latest_run_id: "r1" };
     session.requestState();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(host.calls.begin).toHaveLength(2);
+    expect(session.getSnapshot().pendingAction).toBeNull();
+  });
+
+  it("waits for its own compaction when the core refuses while it runs, then admits when it settles", async () => {
+    const host = fakeApi();
+    let settle = () => {};
+    host.api.compactAgentContext = () =>
+      new Promise((resolve) => {
+        settle = () => resolve("Compacted");
+      });
+    host.behavior.begin.push(
+      failure("conflict", "Your agent is compacting its context. Send again when it is done."),
+    );
+    const session = await readySession(host);
+
+    const compaction = session.compactContext("c1");
+    await session.retryFailedRun("r-failed");
+    const waiting = session.getSnapshot().pendingAction;
+    expect(waiting?.waitsForTurn).toBe(true);
+    expect(waiting?.notice?.text).toContain("finishes compacting");
+    expect(host.calls.begin).toHaveLength(1);
+
+    settle();
+    await compaction;
     await new Promise((resolve) => setTimeout(resolve, 0));
     await new Promise((resolve) => setTimeout(resolve, 0));
 

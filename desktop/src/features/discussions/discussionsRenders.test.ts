@@ -149,11 +149,11 @@ const composerState: ComposerState = {
   ask: null,
   turn_answers_only: false,
   unsandboxed_commands: false,
-  context_change: null,
   to_notice: null,
   to_unavailable: null,
   attachments_unavailable: null,
   image_input: "Supported",
+  compact_command: "CompactsNow",
   agents: [],
 };
 
@@ -179,6 +179,7 @@ function typingSession(): ComposerSession {
     agentAction: never,
     dismissRunFailure: never,
     resetAgentContext: never,
+    compactAgentContext: never,
     stopAgent: never,
     locateSkillMentions: () => Promise.resolve([]),
     locatePeerTokens: () => Promise.resolve([]),

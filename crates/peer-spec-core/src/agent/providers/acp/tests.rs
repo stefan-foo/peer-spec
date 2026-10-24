@@ -473,7 +473,7 @@ fn stop_cancels_and_incomplete_prompt_cannot_resume() {
             .any(|frame| frame["method"] == "session/prompt")
     );
     // The uncertain prompt is never acknowledged: the next request replaces the fenced context
-    // on its own, with a neutral notice, instead of being refused.
+    // on its own, without a notice, instead of being refused.
     let next = provider.ask(AgentActionIntent::Answer);
     let next = provider.wait(&next.run_id, |run| {
         !run.status.is_active()
@@ -497,7 +497,7 @@ fn stop_cancels_and_incomplete_prompt_cannot_resume() {
         .filter(|step| step.kind == crate::agent::RunWorkStepKind::Notice)
         .map(|step| step.label)
         .collect();
-    assert_eq!(notices, ["New OpenCode session"]);
+    assert!(notices.is_empty(), "{notices:?}");
     provider.app.stop_agent(&next.run_id).unwrap();
     provider.wait(&next.run_id, |run| !run.status.is_active());
 }

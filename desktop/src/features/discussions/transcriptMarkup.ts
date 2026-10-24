@@ -124,18 +124,22 @@ function failureMarkup(failure: string, actions: readonly RunFailureAction[]): s
   );
 }
 
-/** A running turn's disclosure below its name; no clock is invented before a step has begun. */
-function runningSummary(startedAt: number | null): string {
+/**
+ * A running turn's disclosure below its name, "Starting…" while the provider starts the turn and
+ * "Cooking…" after; no clock is invented before a step has begun.
+ */
+function runningSummary(startedAt: number | null, starting: boolean): string {
   const clock =
     startedAt === null
       ? ""
       : ` <time class="discussion-work-clock" datetime="${new Date(startedAt).toISOString()}" aria-hidden="true"></time>`;
-  return `<p class="discussion-work-summary"><span class="discussion-work-toggle"><span class="discussion-work-label">Cooking…</span>${clock}</span></p>`;
+  const label = starting ? "Starting…" : "Cooking…";
+  return `<p class="discussion-work-summary"><span class="discussion-work-toggle"><span class="discussion-work-label">${label}</span>${clock}</span></p>`;
 }
 
 /**
  * The work of an agent turn: the steps it reported, hidden until the renderer's toggle opens them. While
- * the turn runs the toggle is "Cooking… ‹clock›" below the agent's name; the clock counts from
+ * the turn starts the toggle is "Starting…", then while it runs "Cooking… ‹clock›" below the agent's name; the clock counts from
  * the first reported step and the renderer ticks it. Progress text stays visible below the folded work.
  * Once the turn settled the toggle is the name line's
  * metadata ({@link workMeta}) instead. `runId` names the container, which the renderer remembers open.
@@ -152,7 +156,7 @@ function workMarkup(runId: string, model: WorkLineModel, actions: readonly RunFa
   const failed = model.failure !== null;
   const stopped = model.stopped !== null;
   const status = model.active
-    ? '<span class="visually-hidden" role="status">The agent is cooking</span>'
+    ? `<span class="visually-hidden" role="status">${model.starting ? "The agent is starting" : "The agent is cooking"}</span>`
     : failed
       ? '<span class="visually-hidden" role="status">The agent’s turn failed</span>'
       : stopped
@@ -161,7 +165,7 @@ function workMarkup(runId: string, model: WorkLineModel, actions: readonly RunFa
   // A settled turn's own line: "Failed" for a failure, "Stopped after 41s" for a stop.
   const settledLabel = failed ? model.summary : model.stopped;
   const summary = model.active
-    ? runningSummary(model.startedAt)
+    ? runningSummary(model.startedAt, model.starting)
     : settledLabel !== null
       ? `<p class="discussion-work-summary"><span class="discussion-work-toggle"><span class="discussion-work-label">${escapeText(settledLabel)}</span></span></p>`
       : "";

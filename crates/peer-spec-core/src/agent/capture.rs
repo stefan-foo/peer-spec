@@ -1310,17 +1310,7 @@ pub(super) fn build(
     let source_root =
         files::open_root(Path::new(&input.source_path), Some(&input.source_identity))?;
     let run_root = storage_directory.join("agent-runs").join(run_id);
-    fs::create_dir_all(run_root.parent().ok_or_else(|| {
-        WorkbenchError::InvalidInput("Agent storage path has no parent.".into())
-    })?)?;
-    fs::create_dir(&run_root)?;
-    let directory = run_root.join("capture");
-    let scratch = run_root.join("scratch");
-    fs::create_dir(&directory)?;
-    fs::create_dir(&scratch)?;
-    platform::set_access_mode(&run_root, AccessMode::OWNER_ONLY_DIRECTORY)?;
-    let directory = platform::canonicalize(&directory)?;
-    let scratch = platform::canonicalize(&scratch)?;
+    let (directory, scratch) = session_folders(&run_root)?;
     // The specification files are the workspace's base, read once by its synchronization
     // (SPEC-016 DD-02); the agent works in the copy, so the capture holds no copy of its own. A
     // project discussion's run has no workspace and captures no source (SPEC-014 §4.3).
@@ -1489,13 +1479,64 @@ pub(super) fn build(
     })
 }
 
+/// Makes `root`, which must not exist yet, owner only, with the `capture` folder a provider
+/// session reads and its `scratch`; returns both canonical. A run's capture lives in
+/// `agent-runs/<run id>`, Compact now's in a folder of its own (`compaction`).
+///
+/// Errors: filesystem errors, and an existing `root`.
+pub(super) fn session_folders(root: &Path) -> Result<(PathBuf, PathBuf), WorkbenchError> {
+    fs::create_dir_all(root.parent().ok_or_else(|| {
+        WorkbenchError::InvalidInput("Agent storage path has no parent.".into())
+    })?)?;
+    fs::create_dir(root)?;
+    let capture = root.join("capture");
+    let scratch = root.join("scratch");
+    fs::create_dir(&capture)?;
+    fs::create_dir(&scratch)?;
+    platform::set_access_mode(root, AccessMode::OWNER_ONLY_DIRECTORY)?;
+    Ok((
+        platform::canonicalize(&capture)?,
+        platform::canonicalize(&scratch)?,
+    ))
+}
+
+/// Where a provider session of an agent context runs: the repository, the folders the provider
+/// reads (`capture`) and writes (`scratch`, the context's workspace or `new-specification`
+/// folder). A turn takes it from its capture ([`Capture::place`]); Compact now derives it for the
+/// context without a run (`compaction`), with a capture and scratch of its own.
+#[derive(Clone, Copy)]
+pub(super) struct SessionPlace<'a> {
+    pub repository: &'a RepositoryContext,
+    pub capture: &'a Path,
+    pub scratch: &'a Path,
+    pub workspace: Option<&'a Path>,
+    pub new_specification: Option<&'a Path>,
+}
+
+impl<'a> SessionPlace<'a> {
+    /// The provider's working directory: the context's workspace when there is one, else the
+    /// repository context's working directory (a project discussion's repository root).
+    pub(super) fn working_directory(&self) -> &'a Path {
+        self.workspace.unwrap_or(&self.repository.working_directory)
+    }
+}
+
 impl Capture {
+    /// Where this turn's provider session runs.
+    pub(super) fn place(&self) -> SessionPlace<'_> {
+        SessionPlace {
+            repository: &self.repository,
+            capture: &self.directory,
+            scratch: &self.scratch,
+            workspace: self.workspace.as_deref(),
+            new_specification: self.new_specification.as_deref(),
+        }
+    }
+
     /// The provider's working directory: the context's workspace when the run holds one, else the
     /// repository context's working directory (a project discussion's repository root).
     pub(super) fn working_directory(&self) -> &Path {
-        self.workspace
-            .as_deref()
-            .unwrap_or(&self.repository.working_directory)
+        self.place().working_directory()
     }
 
     pub(super) fn compact_requested(&self) -> Result<bool, WorkbenchError> {
