@@ -120,6 +120,7 @@ fn types() -> Types {
         .register::<StorageCleanupResult>()
         .register::<DiagnosticsExport>()
         .register::<RepositorySnapshot>()
+        .register::<peer_spec_core::repository::RecentBranch>()
         .register::<RepositoryBranchPreview>()
         .register::<peer_spec_core::repository::CommitSource>()
         .register::<peer_spec_core::repository::SwitchCarry>()
