@@ -61,7 +61,20 @@ const snapshot: RepositorySnapshot = {
   branch: "main",
   head: "b".repeat(40),
   has_changes: false,
-  branches: [{ reference: remote, name: "origin/feature/x", remote: true, worktree_path: null }],
+  upstream: "origin/main",
+  ahead: 0,
+  behind: 0,
+  last_fetch: 1792800000,
+  branches: [
+    {
+      reference: remote,
+      name: "origin/feature/x",
+      remote: true,
+      worktree_path: null,
+      upstream: null,
+      committed_at: 1792800000,
+    },
+  ],
   worktrees: [],
 };
 

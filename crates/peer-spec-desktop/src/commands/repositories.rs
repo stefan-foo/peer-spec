@@ -7,7 +7,7 @@
 //! interface-chosen operation identifier that `cancel_operation` can reach, as the FFI does.
 
 use peer_spec_core::repository::{
-    CommitSource, RepositoryBranchPreview, RepositorySnapshot, SwitchCarry,
+    CommitSource, RecentBranch, RepositoryBranchPreview, RepositorySnapshot, SwitchCarry,
 };
 use peer_spec_core::{AddProjectResult, CatalogSnapshot, Lane, OperationId, WorkbenchFailure};
 use tauri::State;
@@ -25,6 +25,21 @@ pub async fn repository_snapshot(
     let workbench = workbench(&launched)?;
     submit(Lane::External, move |cancellation| {
         workbench.repository_snapshot(&project_id, &cancellation)
+    })
+    .await
+}
+
+/// At most `limit` branches recently checked out in the project's worktree, newest first, from
+/// its HEAD reflog (a switch made outside Peer Spec counts). Reading starts no fetch or hook.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn repository_recent_branches(
+    launched: State<'_, LaunchedWorkbench>,
+    project_id: String,
+    limit: u32,
+) -> Result<Vec<RecentBranch>, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::External, move |cancellation| {
+        workbench.repository_recent_branches(&project_id, limit as usize, &cancellation)
     })
     .await
 }
