@@ -236,9 +236,7 @@ impl TurnContextUsage {
         let Some(observation) = self.pending.take() else {
             return Ok(());
         };
-        let state = core
-            .writer()
-            .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+        let state = core.writer()?;
         let transaction = state.store.connection.unchecked_transaction()?;
         let changed = transaction.execute(
             "UPDATE agent_runs SET snapshot=json_set(snapshot,'$.context_usage',json(?2)) WHERE id=?1",

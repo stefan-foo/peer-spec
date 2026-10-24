@@ -51,18 +51,14 @@ pub(in crate::agent) fn maintain(
         stop,
     )?;
     {
-        let state = state
-            .writer()
-            .map_err(|_| unavailable("Workbench storage unavailable."))?;
+        let state = state.writer()?;
         continuity::pending(&state.store.connection, run)?;
     }
     run.provisional_text = "Compacting worker context…".into();
     persist(state, run)?;
     match compact(transport, thread_id, stop) {
         Ok(()) => {
-            let guard = state
-                .writer()
-                .map_err(|_| unavailable("Workbench storage unavailable."))?;
+            let guard = state.writer()?;
             continuity::clear_pending(&guard.store.connection, run)?;
             continuity::compacted(&guard.store.connection, &run.context_id)?;
             guard.store.connection.execute("INSERT INTO editing_context_events(specification_id,run_id,kind) VALUES(?1,?2,'Compacted')",params![run.specification_id,run.run_id])?;
@@ -77,9 +73,7 @@ pub(in crate::agent) fn maintain(
         Err(ended) => {
             if matches!(ended, Ended::Rejected(_)) {
                 // A rejected request changed nothing: the context is not fenced.
-                let guard = state
-                    .writer()
-                    .map_err(|_| unavailable("Workbench storage unavailable."))?;
+                let guard = state.writer()?;
                 continuity::clear_pending(&guard.store.connection, run)?;
             }
             Err(worker_refusal(ended.into_error()))

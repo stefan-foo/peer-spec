@@ -2132,9 +2132,7 @@ fn prepare_run(
             })
             .transpose()?;
         stop.check_now()?;
-        let state = state
-            .writer()
-            .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+        let state = state.writer()?;
         let transaction = rusqlite::Transaction::new_unchecked(
             &state.store.connection,
             rusqlite::TransactionBehavior::Immediate,
@@ -2197,9 +2195,7 @@ fn prepare_run(
             // If the outcome cannot be stored, retain the reservation for lease-based recovery.
             // Re-read before cleanup: a commit with an uncertain result may already be Ready.
             let cleanup = {
-                let state = state
-                    .writer()
-                    .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+                let state = state.writer()?;
                 run = persistence::load(&state.store.connection, &run.run_id)?
                     .ok_or_else(|| unavailable("Admitted run is unavailable."))?;
                 drop(state);
@@ -2209,9 +2205,7 @@ fn prepare_run(
                     None
                 }
             };
-            let state = state
-                .writer()
-                .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+            let state = state.writer()?;
             let transaction = rusqlite::Transaction::new_unchecked(
                 &state.store.connection,
                 rusqlite::TransactionBehavior::Immediate,
