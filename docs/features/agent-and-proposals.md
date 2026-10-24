@@ -45,11 +45,14 @@ Focused validation (Windows): `cargo build -p peer-spec-core --bin fake-claude` 
 ## OpenCode provider
 
 OpenCode can run Claude and other connected backend models through the same Ask and Request edit
-flows. Install OpenCode **1.19.3 or a later 1.x release**, run `opencode auth login`, select Anthropic
+flows. Install OpenCode **1.19.3 or a later 1.x release** (`opencode-ai`) or **OpenCode 2**
+(`@opencode/cli`, verified with 2.1.4), run `opencode auth login`, select Anthropic
 and enter your Anthropic API key, then enable **OpenCode** in Settings → Providers and check it.
 Choose an OpenCode model such as `anthropic/<model>` in the model menu. Peer Spec never reads or
-stores that key. A Claude Code subscription login is separate from an Anthropic API key. OpenCode
-2 is not supported by this adapter.
+stores that key. A Claude Code subscription login is separate from an Anthropic API key. The
+installed version chooses how Peer Spec drives it: 1.x over ACP (this section), 2.x over its
+HTTP server ([OpenCode 2](#opencode-2), which adds question forms and earlier steer confirmation).
+Nothing else in the interface differs.
 The composer's menu shows full backend-qualified names; the selected chip shows just the model
 name, such as **Claude Opus 5.5**, without the **Anthropic/** prefix.
 
@@ -156,6 +159,98 @@ run on the macOS WebKit build; native app verification must use its real window.
 OpenCode-only Home → Send → command approval → Allow → completed reply flow in the rebuilt
 macOS app with disposable state. The original directory/tool kind mismatch did not occur.
 
+### OpenCode 2
+
+OpenCode 2 (`opencode --version` prints `opencode v2.x`) has no ACP server; Peer Spec drives its
+HTTP server and event stream instead (`crates/peer-spec-core/src/agent/providers/opencode/server/`).
+The npm package's native program (`%APPDATA%\npm\node_modules\@opencode\cli\bin\opencode.exe` on
+Windows) is found like 1.x's; a saved program path wins. OpenCode 1.x keeps the ACP path above,
+including its ACP-only limits. A major version other than 1 or 2 is refused.
+
+**The server.** The core starts one server per OpenCode program on first use (discovery or a
+turn): `opencode serve --stdio --hostname 127.0.0.1 --port 0`, on this computer only, with a random
+password made for that start and kept only in memory (`OPENCODE_PASSWORD`; OpenCode removes it from
+its own environment before any tool runs, and it is never logged or written). The server must print
+its address and report version 2 on `/api/info` within 30 seconds. Every discussion has its own
+OpenCode session on that server. A server whose process ended (a crash) or whose program changed is
+replaced at the next use; one unused for 10 minutes stops; Peer Spec stops it when it quits. Closing
+its stdin ends `--stdio` mode and the process tree is killed after a short grace, so no server is
+left running. A turn whose server ends fails with "OpenCode ended before completing the prompt".
+
+**Isolation.** The launch gives OpenCode an empty configuration folder under the data directory
+(`opencode-server/`), no project configuration (`OPENCODE_DISABLE_PROJECT_CONFIG`), no Claude Code
+import, no plugins, MCP servers, skills, instructions, formatters, language servers, snapshots,
+sharing or updates, and one primary agent, `peer-spec`. Every session is created with that agent
+and with Peer Spec's permission rules (deny everything, ask for read, glob, grep, edit, shell,
+external_directory, webfetch and websearch, allow questions; the last matching rule wins). A
+resumed session gets the agent, model and rules again. OpenCode merges "Always allow" approvals
+saved for a project after the configured rules, so a project with saved approvals is refused
+before the prompt: remove them in OpenCode first. The commands' environment is Peer Spec's own
+(passwords removed) with the turn's scratch folder as their temporary folder. Credentials and the
+data directory stay OpenCode's own.
+
+**Requests.** Each permission request is decided as for 1.x: read and edit name files (relative to
+the session's folder), checked against the turn's file authority; glob and grep must keep their
+patterns inside the searched folder, which must be readable without reaching a denied path;
+entering a folder outside the project (`external_directory`) needs only the folder to be readable,
+since every file used there asks again; web tools follow Web access; commands follow the approval
+mode with the approval card (the command line and folder come from the tool call). Everything else
+(subagents, OpenCode's own skill tool, todo lists, MCP tools) is refused. A refusal carries a reason,
+so the model goes on without the tool; OpenCode then also refuses that session's other open
+requests, and their cards close. Requests that need you are shown one at a time, in order.
+
+**Questions.** OpenCode 2's question tool opens a form; Peer Spec shows it in the shared question
+form (each question's header, text and options, Other when the question takes a typed answer,
+several choices for a multiple-choice question) and sends the answers back as the form's reply.
+A form that is not a question form, or one with a field type the form cannot show, is cancelled
+with a reason.
+
+**Steer.** A steered message is sent as another prompt with delivery `steer`. It is confirmed when
+OpenCode records it in the session (`session.inbox.delivered`), which happens at the agent loop's
+next step, not when the loop ends; the row then leaves the list while the turn goes on. A refused
+prompt returns it to the list; a send that may have reached OpenCode becomes uncertain and is not
+re-sent. Messages that select a `$` skill run as the next turn, as for 1.x.
+
+**Stop** interrupts the turn's child sessions and its session (OpenCode also interrupts a running
+subagent with its parent), refuses the open requests, and leaves the server running.
+
+**Usage and cost.** The context meter shows the last step's tokens (input, cache read and write,
+output) against the model's context window from `/api/model`. OpenCode's cumulative session cost
+(`session.usage.updated`, in US dollars) goes into the reported cost ledger, a reported zero
+included. Models are the server's enabled models, offered as `<backend>/<model>`; their variants are
+the reasoning levels (no variants: no reasoning control); image input follows the model's reported
+input types. Answers stream from the session's text events; a subagent's text is not the answer.
+
+**Not supported with OpenCode 2:** reconciliation turns, prompt refinement and manual compaction (as
+for 1.x), project skills loaded by OpenCode itself, and subagents (refused by the rules).
+
+Research, from OpenCode's own source at tag `v2.1.4` (github.com/anomalyco/opencode, commit
+68bc26b7) and the running server's `/openapi.json`, with t3code only as a cross-check:
+`packages/cli/src/server-process.ts` (launch, `--stdio`, password handling), `packages/server/src/`
+(routes: sessions, prompt with `delivery`, interrupt, environment, permission and form replies,
+models, saved permissions; Basic auth with user `opencode`; the event stream with a first
+`server.connected` event and a heartbeat every 15 seconds, live only), `packages/core/src/tool/plugin/`
+(each tool's permission action and resources; `question.ts` for the form fields), `permission.ts`
+(last matching rule wins, saved rules merged after configured ones) and `file-access.ts` (relative and
+absolute resources, `external_directory`). Message IDs are unique across OpenCode's whole database,
+so Peer Spec generates each prompt's ID in OpenCode's own ascending form. Probed with the real 2.1.4
+server and the free `opencode/deepseek-v4.1-flash-free` model (cost 0): the question form and
+permission replies round-trip, a steer is delivered before the execution ends, and an interrupt
+ends a running command (`tool.failed` aborted, then `execution.interrupted`).
+
+The HTTP client is `ureq` 3.4.2 (MIT OR Apache-2.0) without TLS; the event-stream framing is Peer
+Spec's own. Focused validation: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib opencode`
+(macOS: `./scripts/test-core.sh -p peer-spec-core opencode`; the scripted server
+`tools/fake-opencode` is built with the package's binaries), and with the real window
+`node scripts/e2e/run.mjs opencode2-edit opencode2-question opencode2-steer opencode2-stop` (the 1.x
+fallback: `opencode-approval opencode-steer opencode-skill`). Deliberate check with an installed
+OpenCode 2 and a free model: `PEER_SPEC_REAL_OPENCODE2=<path to opencode.exe>` then
+`pwsh scripts/test-core.ps1 -p peer-spec-core --lib real_opencode2 -- --ignored --nocapture`.
+Checked with OpenCode 2.1.4 on Windows and `opencode/deepseek-v4.1-flash-free`: the Request edit
+turn edited the README through a permission request, became a proposal, and reported cost 0 USD.
+Not checked with a real model: question forms, steering and Stop (covered by the scripted server
+and the probes above), images, and macOS.
+
 ## Switching model or provider in a discussion
 
 When the composer's model differs from the one the discussion's agent context last used, one warning line shows above the composer's controls, inside its frame, until the choice is sent or changed back. Another model of the same provider: "Other model: the next reply re-reads this discussion without the provider's cache, so it uses more of your limits." Another provider: "Switching to Claude Code starts a new agent session. It reads the whole discussion again and cannot reuse Codex's session, so the first reply uses noticeably more of your limits." (provider names as chosen). A reasoning-level change shows nothing. The core reports the difference (`ComposerState.context_change`); the interface only words it. Sending with another provider closes the old agent context and opens a new one, which receives the discussion as every first turn does; changes waiting for review stay in their change cards. This holds in every editing mode, One session's worker included (any change of its provider, model or reasoning starts a new worker context). The new turn's work steps begin with a neutral "New Claude Code session" notice; it is never a failure. A context that cannot continue is replaced the same way on the next turn, with the same notice, instead of refusing it: one whose last delivery was never acknowledged because that turn stopped, failed or was interrupted after sending, and one whose provider refused the latest turn (also when a Stop raced that refusal). A context still in use by a running turn is never replaced. Focused validation: `node scripts/e2e/run.mjs model-switch`; core: `pwsh scripts/test-core.ps1 -p peer-spec-core another_provider_opens a_context_that_cannot_continue scheduling_worker_context_rotates`.
@@ -216,7 +311,7 @@ Focused validation: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- agent
 
 ## Attachments reach the agent
 
-A message's attachments reach the agent with the turn it triggers. **Images** go to the model as images: Codex gets `localImage` input items after the text (the installed Codex must advertise them, else the turn is refused before anything is sent), Claude Code gets base64 image blocks before the text in its user message, and OpenCode gets ACP image blocks when its `initialize` result says `promptCapabilities.image`. **Other files** are listed with their name, type, size and path in the turn's `peerspec_attachments` context entry (untrusted), and the agent opens them with its own tools. Peer Spec copies the files into the run's `capture/attachments/` folder first (`<n>-<name>`), checking each against its digest; for Claude Code the copy also lives in the context's readable `claude-turn/context/attachments/<run id>/` folder. A model that cannot read images is shown to the composer so Send can be disabled: each model in the picker carries `image_input` (`Supported`, `Unsupported` or `Unknown`; Codex says so in `model/list`, every Claude Code model reads images, OpenCode says so once at start-up and `Unsupported` is also what ACP means by saying nothing), and the composer state repeats it for the selected model. Any other file is read through its path by every provider, so it needs no capability. The core still refuses a turn with an image for a model that cannot read it ("can't read images"), so no image is dropped silently. A message may consist of attachments only (a new discussion is then named after the first file); a message with neither text nor attachments is still refused.
+A message's attachments reach the agent with the turn it triggers. **Images** go to the model as images: Codex gets `localImage` input items after the text (the installed Codex must advertise them, else the turn is refused before anything is sent), Claude Code gets base64 image blocks before the text in its user message, and OpenCode gets ACP image blocks when its `initialize` result says `promptCapabilities.image` (OpenCode 2: `data:` URIs among the prompt's files when the model reports image input). **Other files** are listed with their name, type, size and path in the turn's `peerspec_attachments` context entry (untrusted), and the agent opens them with its own tools. Peer Spec copies the files into the run's `capture/attachments/` folder first (`<n>-<name>`), checking each against its digest; for Claude Code the copy also lives in the context's readable `claude-turn/context/attachments/<run id>/` folder. A model that cannot read images is shown to the composer so Send can be disabled: each model in the picker carries `image_input` (`Supported`, `Unsupported` or `Unknown`; Codex says so in `model/list`, every Claude Code model reads images, OpenCode says so once at start-up and `Unsupported` is also what ACP means by saying nothing), and the composer state repeats it for the selected model. Any other file is read through its path by every provider, so it needs no capability. The core still refuses a turn with an image for a model that cannot read it ("can't read images"), so no image is dropped silently. A message may consist of attachments only (a new discussion is then named after the first file); a message with neither text nor attachments is still refused.
 
 Earlier images are never sent again. A fresh context (another provider or model, a new session) lists the earlier messages' attachments by name, type and path in the captured history (within 128 MiB of copies, newest first; older ones are listed without a path) so any agent can open them. Steer now with attachments is refused (the message waits for the turn).
 

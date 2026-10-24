@@ -88,6 +88,7 @@ pub(crate) use providers::claude::model_cache::ClaudeModelCache;
 use providers::claude::model_cache::Freshness;
 pub(crate) use providers::codex::provider_cache::ProviderCache;
 pub(crate) use providers::legacy_model;
+pub(crate) use providers::opencode::OpenCodeServers;
 pub use providers::{
     Capability, ModelRef, ProviderKind, UsageActionSupport, UsageActionUnavailable,
     UsageCapabilities, UsageSupport,
@@ -695,9 +696,12 @@ impl Workbench {
                 freshness,
                 cancellation,
             ),
-            ProviderKind::OpenCode => {
-                providers::opencode::discover(&settings.opencode, directory, cancellation)
-            }
+            ProviderKind::OpenCode => providers::opencode::discover(
+                &self.core,
+                &settings.opencode,
+                directory,
+                cancellation,
+            ),
             #[cfg(test)]
             ProviderKind::Fake => Ok((
                 ProviderStatus::new(
@@ -1897,6 +1901,7 @@ impl Workbench {
             .wait_until_refreshes_end(deadline);
         // Every turn has ended, so each Claude Code process is idle; they end in parallel.
         self.core.claude_processes().close();
+        self.core.opencode_servers().close();
         self.core.close();
         Ok(())
     }
