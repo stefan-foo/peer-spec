@@ -737,26 +737,32 @@ impl Workbench {
     ) -> Result<Settled, WorkbenchError> {
         for _ in 0..DELIVERY_ATTEMPTS {
             // Decided under the writer, so a follow-up queued meanwhile is either seen here or
-            // finds this worker settled and no turn.
+            // finds this worker settled and no turn: every outcome settles `phase` before the
+            // writer is released. Settled later, a follow-up queued in between would still count
+            // this ended worker as the discussion's turn (or ask) and wait for nobody.
+            let settled = |outcome: Settled| -> Result<Settled, WorkbenchError> {
+                phase.settled();
+                Ok(outcome)
+            };
             let (first, owner, only) = {
                 let state = self.writer()?;
                 // A closing workbench delivers and holds nothing; the next open holds what waits.
                 if self.agents.is_closing() {
-                    return Ok(Settled::Waiting);
+                    return settled(Settled::Waiting);
                 }
                 let connection = &state.store.connection;
                 let Some(run) = persistence::load(connection, run_id)? else {
-                    return Ok(Settled::Waiting);
+                    return settled(Settled::Waiting);
                 };
                 // The run's end returned or held the follow-ups it was sending.
                 publish_follow_ups(&state, &run.conversation_id)?;
                 let Some(only) =
                     self.lane_follow_ups(connection, &run.conversation_id, run_id, lane)?
                 else {
-                    return Ok(Settled::Waiting);
+                    return settled(Settled::Waiting);
                 };
                 let Some(first) = first_waiting(connection, &run.conversation_id, only)? else {
-                    return Ok(Settled::Waiting);
+                    return settled(Settled::Waiting);
                 };
                 let held_by_run = match lane {
                     Lane::Turn => true,
@@ -764,14 +770,14 @@ impl Workbench {
                 };
                 if held_by_run && let Some(reason) = hold_reason(connection, &run, stopped)? {
                     hold_waiting(&state, &run.conversation_id, reason, None, only)?;
-                    return Ok(Settled::Held);
+                    return settled(Settled::Held);
                 }
                 (first, run.owner()?, only)
             };
             let turn = self.prepare_follow_up_turn(&owner, &first);
             let state = self.writer()?;
             if self.agents.is_closing() {
-                return Ok(Settled::Waiting);
+                return settled(Settled::Waiting);
             }
             persistence::recover_published(&state)?;
             let conversation_id = first.conversation_id.as_str();
@@ -781,7 +787,7 @@ impl Workbench {
                 continue;
             }
             match first_waiting(&state.store.connection, conversation_id, only)? {
-                None => return Ok(Settled::Waiting),
+                None => return settled(Settled::Waiting),
                 // Changed while its turn was prepared: prepare the current one.
                 Some(current) if current.version != first.version || current.id != first.id => {
                     continue;
@@ -813,7 +819,7 @@ impl Workbench {
                         Some(&refusal.to_string()),
                         only,
                     )?;
-                    return Ok(Settled::Held);
+                    return settled(Settled::Held);
                 }
             }
         }
