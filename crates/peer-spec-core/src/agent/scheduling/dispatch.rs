@@ -5,8 +5,8 @@
 //! [`FALLBACK_RECHECK`]. Signals are raised after the commits that can make a head eligible:
 //!
 //! - every commit that advances the specification's editing revision (admission, resume,
-//!   reorder, revision, withdrawal, mode or option changes, job settlement and a queued job's run
-//!   reaching a terminal status), through `publish_editing`;
+//!   revision, withdrawal, mode or option changes, job settlement and a queued job's run reaching
+//!   a terminal status), through `publish_editing`;
 //! - review decisions and source recovery, which release the holds of a waiting job;
 //! - released provider capacity: any run reaching a terminal status (its reservation is deleted
 //!   in the same commit) raises every dispatcher, and so does every dispatch claim, which changes
@@ -532,7 +532,6 @@ impl Workbench {
                 refinement_proposal_id: identity.selected_refinement_proposal_id.as_deref(),
                 action: (identity.action.intent, &identity.action.trigger_message_id),
                 queued: Some(frozen),
-                run_now_version: None,
             },
             None,
         ) {

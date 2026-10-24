@@ -6,6 +6,7 @@ use super::{
 use crate::attachments::{Attachment, Holder};
 use crate::{Workbench, WorkbenchError, anchors::SourceAnchor, storage::Store};
 use rusqlite::{Connection, OptionalExtension, params};
+use std::sync::Arc;
 
 /// A live composer that deliberately has no durable draft content yet.
 ///
@@ -21,10 +22,12 @@ pub(crate) struct TransientDraft {
 }
 
 /// Inline evidence kept with an otherwise empty live composer.
+///
+/// `source` is the captured document revision, shared by every live composer on that revision.
 #[derive(Clone)]
 pub(crate) struct TransientInlineAnchor {
     pub(crate) anchor: SourceAnchor,
-    pub(crate) source: Vec<u8>,
+    pub(crate) source: Arc<[u8]>,
 }
 
 /// `installed` names the source object the caller installed for an inline draft's first
@@ -382,7 +385,10 @@ pub(crate) fn transient_inline_anchor(
     };
     let source = crate::discussions::retained_source(&store.directory, &revision)?;
     let anchor = SourceAnchor::decode(&evidence, &digest, &source)?;
-    Ok(Some(TransientInlineAnchor { anchor, source }))
+    Ok(Some(TransientInlineAnchor {
+        anchor,
+        source: source.into(),
+    }))
 }
 
 /// Saves the next revision of the durable `draft` with the same text and attachments, but for the

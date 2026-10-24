@@ -367,7 +367,8 @@ fn the_unsettled_sql_list_matches_the_predicate() {
         assert_eq!(REVISABLE.contains(&quoted), state.revisable(), "{state:?}");
         assert_eq!(
             HOLDS_PAUSED_QUEUE.contains(&quoted),
-            state.holds_paused_queue(),
+            state.holds_queue_until_skipped()
+                || matches!(state, RecoveryRequired | NeedsResubmission),
             "{state:?}"
         );
         assert_eq!(RETRYABLE.contains(&quoted), state.retryable(), "{state:?}");
@@ -446,7 +447,7 @@ fn prerequisites_must_come_strictly_before_their_dependents() {
 }
 
 #[test]
-fn the_activity_of_a_real_queue_agrees_with_reorder_and_run_now() {
+fn the_activity_of_a_real_queue_offers_moves_and_remove() {
     let fixture = ProposalFixture::new();
     let app = super::super::tests::restart_in_mode(&fixture, EditingMode::SequentialSessions);
     let first = super::super::tests::enqueue(&app, &fixture.conversation_id, None);
@@ -487,38 +488,9 @@ fn the_activity_of_a_real_queue_agrees_with_reorder_and_run_now() {
         ]
     );
 
-    // The offered move is admitted; the refused one is refused by the same rule.
-    let order = |ids: [&AgentRun; 3]| ids.map(|run| run.run_id.clone()).to_vec();
-    assert!(
-        app.reorder_editing_queue(
-            &fixture.specification_id,
-            activity.revision,
-            order([&third, &second, &first]),
-        )
-        .is_err()
-    );
-    let moved = app
-        .reorder_editing_queue(
-            &fixture.specification_id,
-            activity.revision,
-            order([&second, &first, &third]),
-        )
-        .unwrap();
-    assert_eq!(
-        facts(&moved)
-            .iter()
-            .map(|(id, position, ..)| (id.as_str(), *position))
-            .collect::<Vec<_>>(),
-        [
-            (second.run_id.as_str(), Some(1)),
-            (first.run_id.as_str(), Some(2)),
-            (third.run_id.as_str(), Some(3)),
-        ]
-    );
-
     // Remove withdraws the request without blocking or pausing anything: it is skipped, offers
     // no Retry, and later positions close up.
-    let withdrawn = &moved.jobs[1];
+    let withdrawn = &activity.jobs[0];
     app.cancel_queued_edit(&withdrawn.job_id, withdrawn.version)
         .unwrap();
     let after = app.editing_activity(&fixture.specification_id).unwrap();
@@ -533,22 +505,4 @@ fn the_activity_of_a_real_queue_agrees_with_reorder_and_run_now() {
     assert!(!removed.can_retry);
     assert_eq!(removed.queue_position, None);
     assert_eq!(find(&after.jobs, &third.run_id).queue_position, Some(2));
-}
-
-#[test]
-fn run_now_is_refused_by_the_claim_exactly_when_the_activity_withholds_it() {
-    let fixture = ProposalFixture::new();
-    let app = super::super::tests::restart_in_mode(&fixture, EditingMode::SequentialSessions);
-    let first = super::super::tests::enqueue(&app, &fixture.conversation_id, None);
-    let chat = super::super::tests::new_conversation(
-        &app,
-        &fixture.specification_id,
-        "Second instruction",
-    );
-    let dependent = super::super::tests::enqueue(&app, &chat, Some(&first.run_id));
-    let activity = app.editing_activity(&fixture.specification_id).unwrap();
-    assert!(find(&activity.jobs, &first.run_id).can_run_now);
-    assert!(!find(&activity.jobs, &dependent.run_id).can_run_now);
-    let writer = app.writer().unwrap();
-    assert!(claim_parallel_dispatch(&writer, &dependent.run_id, 0).is_err());
 }

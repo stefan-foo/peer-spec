@@ -18,8 +18,7 @@
 //!
 //! The renderer receives the same grammar through `renderer/protocol.json` (the prefixes, the
 //! character class `[\p{Alphabetic}\p{N}_-]`, which is exactly `char::is_alphanumeric` plus the
-//! two ASCII symbols, and [`MAXIMUM_SLUG_SCALARS`]); Swift validates through the core
-//! (`validate_heading_anchor`). Both receive only anchors this module accepted.
+//! two ASCII symbols, and [`MAXIMUM_SLUG_SCALARS`]). It receives only anchors this module accepted.
 use crate::{
     WorkbenchError,
     renderer_protocol::{

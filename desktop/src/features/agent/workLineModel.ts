@@ -168,7 +168,15 @@ export function workLineModel(
     return count === 0 ? [] : [pluralize(count, one, many)];
   });
   const starting = status === "Preparing";
-  const heading = starting ? "Starting" : active ? "Working" : status === "Completed" ? "Worked" : status === null ? "Work" : status;
+  const heading = starting
+    ? "Starting"
+    : active
+      ? "Working"
+      : status === "Completed"
+        ? "Worked"
+        : status === null
+          ? "Work"
+          : status;
   // Missing timing is not stated while the run works or once it failed (the failure is its end); a
   // settled run says what was not reported, so a run without a reported end never reads as a clean success.
   const timing = active

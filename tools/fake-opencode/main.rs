@@ -175,7 +175,8 @@ impl Server {
                 .append(true)
                 .open(path)
                 .unwrap();
-            writeln!(file, "{line}").unwrap();
+            // One write per line, so a reader never sees a partial line.
+            file.write_all(format!("{line}\n").as_bytes()).unwrap();
         }
     }
 
@@ -356,7 +357,10 @@ impl Server {
             if !state.sessions.contains_key(session) {
                 return (404, json!({"_tag":"NotFound"}));
             }
-            let endings = self.script["compactions"].as_array().cloned().unwrap_or_default();
+            let endings = self.script["compactions"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
             let ending = endings
                 .get(state.compactions)
                 .or(endings.last())

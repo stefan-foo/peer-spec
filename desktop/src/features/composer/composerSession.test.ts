@@ -14,7 +14,7 @@ import type {
 import { CommandError } from "../../ipc/host";
 import { type ComposerApi, ComposerSession } from "./composerSession";
 import { chooseOtherAgent, toggleChat } from "./agentAddressing";
-import { editProjection } from "./mentionProjection";
+import { editProjectionAt } from "./mentionProjection";
 import { chat, ownAgent, personAgent } from "./recipient";
 
 const draft: Draft = {
@@ -325,7 +325,9 @@ describe("A failed run", () => {
     let settle = () => {};
     host.api.compactAgentContext = () =>
       new Promise((resolve) => {
-        settle = () => resolve("Compacted");
+        settle = () => {
+          resolve("Compacted");
+        };
       });
     host.behavior.begin.push(
       failure("conflict", "Your agent is compacting its context. Send again when it is done."),
@@ -600,7 +602,7 @@ describe("the To chip", () => {
     session.setProjection({ text: "/ask ", mentions: [] });
     expect(session.getSnapshot()).toMatchObject({ to: ownAgent, answerOnly: true });
     session.setProjection(
-      editProjection(session.getProjection(), `${session.getProjection().text}what changed?`),
+      editProjectionAt(session.getProjection(), `${session.getProjection().text}what changed?`).projection,
     );
     expect(session.getProjection().text).toBe("what changed?");
     await session.submit();
@@ -680,7 +682,7 @@ describe("a request for another person's agent (REQ-115.2)", () => {
     session.setProjection({ text: "@Ja", mentions: [] });
     session.address((current) => chooseOtherAgent(current, 0, 3, jana));
     expect(session.getSnapshot().to).toEqual(personAgent(jana));
-    session.setProjection(editProjection(session.getProjection(), "check REQ-012"));
+    session.setProjection(editProjectionAt(session.getProjection(), "check REQ-012").projection);
     await session.submit();
     expect(submitted[0]).toMatchObject({ to: personAgent(jana), answer_only: false, choice: null });
     session.setProjection({ text: "/ask why?", mentions: [] });

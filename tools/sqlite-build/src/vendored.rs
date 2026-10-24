@@ -99,7 +99,10 @@ mod tests {
 
     #[test]
     fn the_vendored_sources_verify() {
-        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let repo = Path::new(
+            &std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets the manifest directory"),
+        )
+        .join("../..");
         let verified = verify(&repo).expect("vendored SQLite verifies");
         assert!(!verified.source_id.is_empty());
     }

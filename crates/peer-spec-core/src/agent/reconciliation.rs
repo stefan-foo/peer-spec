@@ -15,9 +15,7 @@ pub(super) fn execute(
     cancellation.check()?;
     let core = state;
     let proposal = {
-        let state = core.writer().map_err(|_| {
-            WorkbenchError::RecoveryRequired("Workbench storage unavailable.".into())
-        })?;
+        let state = core.writer()?;
         let identity = capture::identity(&state, origin)?;
         if identity.conflict_policy != ConflictPolicy::ReconcileOverlap
             || identity.reconciliation.is_some()
@@ -44,9 +42,7 @@ pub(super) fn execute(
         return Ok(());
     }
     let prepared = {
-        let state = core.writer().map_err(|_| {
-            WorkbenchError::RecoveryRequired("Workbench storage unavailable.".into())
-        })?;
+        let state = core.writer()?;
         let tx = rusqlite::Transaction::new_unchecked(
             &state.store.connection,
             rusqlite::TransactionBehavior::Immediate,

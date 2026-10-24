@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { AgentTalkSettings } from "../../generated/bindings";
-import { hasTalkOverride, overrideForToggle, talkPolicyFor } from "./agentTalk";
+import { overrideForToggle, talkPolicyFor } from "./agentTalk";
 
 const janaPin = "b".repeat(64);
 const settings = (
@@ -15,8 +15,6 @@ describe("Let others talk to my agent (REQ-115.3, .4)", () => {
     expect(talkPolicyFor(withOverride, janaPin)).toBe("without_asking");
     expect(talkPolicyFor(withOverride, "c".repeat(64))).toBe("ask_each_time");
     expect(talkPolicyFor(settings("without_asking"), janaPin)).toBe("without_asking");
-    expect(hasTalkOverride(withOverride, janaPin)).toBe(true);
-    expect(hasTalkOverride(settings("ask_each_time"), janaPin)).toBe(false);
   });
 
   it("saves the switch as an override, and clears it when it is what the global choice already is", () => {

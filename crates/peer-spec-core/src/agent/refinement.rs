@@ -66,12 +66,6 @@ impl Workbench {
         read_settings(&self.writer()?)
     }
 
-    /// Effective choice for the next refinement; an unset Discussions default requires setup.
-    pub fn effective_prompt_refinement_model(&self) -> Result<InlineChatDefaults, WorkbenchError> {
-        let state = self.writer()?;
-        read_settings(&state)?.model.resolve_at(&state.store)
-    }
-
     /// Validates and atomically saves global preferences; active refinements keep their captured settings.
     pub fn save_prompt_refinement_settings(
         &self,
@@ -169,7 +163,7 @@ impl Workbench {
     }
 }
 
-fn read_settings(
+pub(crate) fn read_settings(
     state: &crate::WriterSection<'_>,
 ) -> Result<PromptRefinementSettings, WorkbenchError> {
     let (settings, upgrade) = load_stored(&state.store.directory)?;

@@ -8,8 +8,8 @@
 //!
 //! The private key (PKCS#8) and the certificate are kept together in the owner-only file
 //! [`USER_KEY_FILE`] of the data directory, like the personal settings, under the local trust
-//! model (SPEC-008 D32). This replaces the OS credential store of ADR-002: both apps on a Mac
-//! share the identity of a shared data directory, and copying the file to another computer
+//! model (SPEC-008 D32). This replaces the OS credential store of ADR-002: every build that
+//! opens the same data directory shares its identity, and copying the file to another computer
 //! makes that computer the same person. Agent commands are denied reading it
 //! ([`crate::storage::PRIVATE_STORE_FILES`]). The key is never written to SQLite, logs or error
 //! texts. Loading turns the PKCS#8 bytes into a `ring` signing key and wipes every buffer this

@@ -82,7 +82,10 @@ mod tests {
 
     #[test]
     fn the_checked_in_shared_list_is_valid() {
-        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let repo = Path::new(
+            &std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets the manifest directory"),
+        )
+        .join("../..");
         let options = read(&repo).expect("checked-in options parse");
         assert!(options.defines.len() >= REQUIRED_DEFINES.len());
     }

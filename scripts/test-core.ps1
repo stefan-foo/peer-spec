@@ -47,9 +47,9 @@ $sqliteOut = Join-Path $env:LOCALAPPDATA 'peerspec-sqlite'
 $sqliteManifest = Join-Path $Repo 'tools\sqlite-build\Cargo.toml'
 # Reuse the verified build (`env`); build only when it does not verify, so concurrent jobs do not
 # rewrite the shared object files under each other.
-$lines = cargo run -q --release --locked --manifest-path $sqliteManifest -- env --target x86_64-pc-windows-msvc --out $sqliteOut --format powershell 2>$null
+$lines = cargo run -q --release --locked --manifest-path $sqliteManifest -- env --repo $Repo --target x86_64-pc-windows-msvc --out $sqliteOut --format powershell 2>$null
 if ($LASTEXITCODE -ne 0) {
-    $lines = cargo run -q --release --locked --manifest-path $sqliteManifest -- build --target x86_64-pc-windows-msvc --out $sqliteOut --format powershell
+    $lines = cargo run -q --release --locked --manifest-path $sqliteManifest -- build --repo $Repo --target x86_64-pc-windows-msvc --out $sqliteOut --format powershell
     if ($LASTEXITCODE -ne 0) { throw "sqlite-build failed ($LASTEXITCODE)" }
 }
 foreach ($line in $lines) { if ($line -match '^\s*\$env:[A-Za-z0-9_]+\s*=') { Invoke-Expression $line } }

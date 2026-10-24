@@ -4,7 +4,7 @@
 //! revalidation of status, source operation, group digest, base revision and reviewed acceptance
 //! digest under the writer when a decision is sent. A decision that the platform cannot carry out
 //! (a volume without persistent identity) is refused by the core as `unavailable` with its reason.
-//! These commands only forward on the lane the native app's FFI uses: reads on the interactive
+//! These commands only forward on the matching execution lane: reads on the interactive
 //! lane, decisions on the mutation lane. Decisions publish `DocumentChanged` and `RecoveryChanged`
 //! notices from the core; nothing here polls.
 
@@ -87,8 +87,7 @@ pub async fn outstanding_proposals(
 
 /// One suggestion of a discussion's history with the two values the core derives from its stored
 /// row, so the interface shows and groups it without a presentation read: the message it follows
-/// and whether it can still be decided. The same values the FFI's `ProposalSummary` carries;
-/// both come from the core's presentation rules, never from the interface.
+/// and whether it can still be decided. Both come from the core's presentation rules, never from the interface.
 #[derive(Clone, Debug, Serialize, specta::Type)]
 pub struct ProposalRow {
     #[serde(flatten)]

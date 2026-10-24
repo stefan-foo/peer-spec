@@ -632,7 +632,8 @@ fn model_and_instruction_updates_preserve_context_but_repository_changes_do_not(
     // A working directory in the context's workspace is another boundary (SPEC-016 REQ-105.1).
     let mut in_workspace = captured(&app, &run);
     in_workspace.workspace = Some(fixture.root.join("workspace"));
-    let elsewhere = boundary::requested(&configuration(), &in_workspace.place(), &[], &policy).unwrap();
+    let elsewhere =
+        boundary::requested(&configuration(), &in_workspace.place(), &[], &policy).unwrap();
     assert!(boundary.verify_requested(&elsewhere).is_err());
 }
 
@@ -741,8 +742,13 @@ fn a_workspace_context_starts_and_resumes_its_thread_in_the_workspace() {
             .unwrap()
             .contains(&json!(workspace))
     );
-    let requested =
-        boundary::requested(&configuration(), &capture.place(), &[], &context_policy(&app, &run)).unwrap();
+    let requested = boundary::requested(
+        &configuration(),
+        &capture.place(),
+        &[],
+        &context_policy(&app, &run),
+    )
+    .unwrap();
     assert_eq!(requested["cwd"], json!(workspace));
     let permissions = requested["overrides"]
         .as_array()

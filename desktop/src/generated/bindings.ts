@@ -733,7 +733,7 @@ export type ChangeKind =
 } }) & { AgentSetupChanged?: never; CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**
  *  A specification's editing mode, options, queue, job state or pause reason changed;
- *  `revision` is the value `Workbench::editing_queue_revision` returns.
+ *  `revision` is the specification's `EditingActivity::revision`.
  */
 ({ EditingChanged: {
 	specification_id: string,
@@ -1400,7 +1400,7 @@ export type CreationProposalSummary = {
  *  this record, decides ownership, so a record may be stale or absent while another process holds it.
  */
 export type DataDirectoryHolder = {
-	/**  The interface that opened the directory, for example "Peer Spec" for the native app. */
+	/**  The interface that opened the directory, for example "Peer Spec Desktop". */
 	interface: string,
 	process_id: number,
 	/**  UTC time the lock was acquired, formatted `yyyy-mm-ddThh:mm:ssZ`. */
@@ -1704,7 +1704,7 @@ export type DocumentEntry = {
 
 /**
  *  The documents of a specification and a warning naming each entry that was skipped.
- *  Additive: the desktop interface reads it (`document_inventory`); the FFI does not carry it yet.
+ *  The desktop interface reads it (`document_inventory`).
  */
 export type DocumentInventory = {
 	entries: DocumentEntry[],
@@ -1862,14 +1862,11 @@ export type EditingJob = {
 	can_run_now: boolean,
 	/**
 	 *  Swapping with the previous or next waiting job keeps every prerequisite before its
-	 *  dependent, which `reorder_editing_queue` enforces.
+	 *  dependent.
 	 */
 	can_move_earlier: boolean,
 	can_move_later: boolean,
-	/**
-	 *  `resume_editing_session` admits this job: a stopped ordered job whose run is confirmed
-	 *  `Stopped`, inside its continuation window.
-	 */
+	/**  A stopped ordered job whose run is confirmed `Stopped`, inside its continuation window. */
 	can_resume: boolean,
 };
 
@@ -3258,8 +3255,7 @@ export type ProposalPresentation = {
 /**
  *  One suggestion of a discussion's history with the two values the core derives from its stored
  *  row, so the interface shows and groups it without a presentation read: the message it follows
- *  and whether it can still be decided. The same values the FFI's `ProposalSummary` carries;
- *  both come from the core's presentation rules, never from the interface.
+ *  and whether it can still be decided. Both come from the core's presentation rules, never from the interface.
  */
 export type ProposalRow = {
 	/**
@@ -4428,13 +4424,6 @@ export type SpecificationMarks = {
 	working: number,
 };
 
-/**  Immutable first source history of a specification created from a project discussion. */
-export type SpecificationOrigin = {
-	creation_proposal_id: string,
-	conversation_id: string,
-	files: ([string, string])[],
-} & ProposalOrigin;
-
 /**  A catalog identity that survives temporary source unavailability. */
 export type SpecificationRow = {
 	id: string,
@@ -4760,8 +4749,8 @@ export type WebEngineInfo = {
 };
 
 /**
- *  A [`WorkbenchError`] as the desktop interface receives it: the same code, message and typed
- *  store refusal the native interface gets through the FFI. Interfaces select presentation by
+ *  A [`WorkbenchError`] as the desktop interface receives it: its code, message and typed store
+ *  refusal. Interfaces select presentation by
  *  `code`; `message` is for people.
  * 
  *  The whole value may hold local paths, the lock holder's process, and raw Git or SQLite output

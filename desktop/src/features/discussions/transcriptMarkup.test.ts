@@ -497,7 +497,9 @@ describe("markers of messages to an agent (SPEC-018 §4.4)", () => {
     expect(early).toContain("Starting…");
     expect(early).not.toContain("Cooking…");
     expect(early).not.toContain("discussion-work-clock");
-    expect(markup).toBe(early.replace("Starting…", "Cooking…").replace("The agent is starting", "The agent is cooking"));
+    expect(markup).toBe(
+      early.replace("Starting…", "Cooking…").replace("The agent is starting", "The agent is cooking"),
+    );
     const nextWork = {
       ...working,
       work: workLineModel(

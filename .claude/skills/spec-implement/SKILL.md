@@ -45,8 +45,7 @@ under `.specs/`.
   leave them alone.
 - Implemented and frozen specifications are read-only: record anything that overrides them in the current
   specification.
-- The Swift app and `crates/peer-spec-ffi` are frozen unless the specification says otherwise (Tauri first; macOS core
-  wiring best-effort and reported as unvalidated).
+- The Tauri app is the only app; macOS-specific core and host wiring is best-effort and reported as unvalidated.
 
 ## 3. Delegate: subagents whenever work can be handed off
 
