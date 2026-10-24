@@ -1,0 +1,1551 @@
+//! One admitted OpenCode 2.x turn over the shared server (see the parent module).
+//!
+//! Setup subscribes to the event stream first (events are live only), then opens or resumes
+//! the context's session with the `peer-spec` agent, the chosen model and reasoning variant and
+//! Peer Spec's permission rules, refuses a session whose project has saved ("always") approvals,
+//! sets the commands' environment (the turn's scratch as their temporary folder) and sends the
+//! prompt under a Peer Spec message ID. A durable fence precedes the prompt; only the session's
+//! idle return after the delivered prompt clears it.
+//!
+//! The turn follows its session and the child sessions created under it: streamed text and
+//! reasoning, tool steps, usage and cost (`session.usage.updated` is the session's cumulative
+//! cost in USD), permission requests ([`super::permissions`]) and question forms. Requests that
+//! need the person wait in arrival order; one at a time is the run's open request. A refusal is
+//! sent with a reason, so the model continues without the tool (OpenCode then refuses every other
+//! pending request of that session, which arrives as `permission.replied` and closes them here).
+//!
+//! Steer now (SPEC-016 DD-13a): a claimed request is sent as another prompt with delivery
+//! `steer`; OpenCode records it in the session's inbox and takes it into the running agent loop
+//! at its next step. `session.inbox.delivered` for its message is the delivery evidence, so it
+//! settles `Delivered` as soon as OpenCode records the message, not when the loop ends. A refused
+//! prompt settles `Rejected` (it returns to the list); a send that may have reached OpenCode
+//! settles `Uncertain`. A steer still undelivered when the turn stops stays `Sending`, which the
+//! terminal save makes `Uncertain`. The turn completes when the prompt and every steer were
+//! delivered and the session's execution ended after the last of them.
+//!
+//! Stop interrupts the child sessions and the session (OpenCode also interrupts a running
+//! subagent with its parent), refuses the open requests and waits briefly for the interruption;
+//! the shared server keeps running.
+use super::catalog::CatalogModel;
+use super::http::{Method, SILENCE_LIMIT, StreamItem};
+use super::permissions::{self, Decision};
+use super::{Lease, launch};
+use crate::agent::providers::acp::file_authority::FileAuthority;
+use crate::agent::providers::acp::turn::{matrix, prompt};
+use crate::agent::{
+    AgentAnswer, AgentAnswerDelivery, AgentApprovalKind, AgentApprovalRequest, AgentConfiguration,
+    AgentQuestion, AgentQuestionOption, AgentQuestionRequest, AgentRun, AgentRunStatus,
+    AgentSteeringStatus, Capability, InputSupport, ProviderKind, approvals,
+    capture::Capture,
+    choice, continuity, images_unreadable,
+    output::{FINAL_LIMIT, FinalOutput, preview::without_trailer},
+    persistence,
+    policy::ContainmentPolicy,
+    questions,
+    runner::{Command, persist},
+    steering,
+    stop::StopCheckpoint,
+    unavailable,
+    usage::{SessionCost, TokenCounts, TurnContextUsage, UsageReport},
+    work_steps::{self, RunWorkStepKind, StepUpdate},
+};
+use crate::{CoreState, WorkbenchError};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::{Arc, mpsc};
+use std::time::{Duration, Instant};
+
+const PROVIDER: ProviderKind = ProviderKind::OpenCode;
+/// How often the turn looks for steering requests whose wake-up was lost (C-06).
+const STEERING_RECHECK: Duration = Duration::from_secs(1);
+/// Longest wait for the event stream's first event.
+const CONNECT_LIMIT: Duration = Duration::from_secs(10);
+/// Longest wait for the interruption after Stop.
+const INTERRUPT_GRACE: Duration = Duration::from_secs(2);
+/// The most tool calls whose input is kept for their permission requests.
+const TOOL_LIMIT: usize = 64;
+/// The most requests waiting for the person behind the open one.
+const WAITING_LIMIT: usize = 32;
+/// The reason OpenCode passes to the model when the person denies a request.
+const DENIED: &str = "The person denied this request. Continue without it.";
+/// The reason for a form Peer Spec cannot show.
+const UNSHOWN_FORM: &str = "Peer Spec cannot show this form. Continue without the answer.";
+/// The reason for requests refused because the turn stopped.
+const STOPPED: &str = "The person stopped the turn.";
+
+/// What the caller resolved for this turn: the server lease, the offered models and the switch.
+pub(in crate::agent) struct Agent {
+    pub lease: Lease,
+    pub models: Vec<CatalogModel>,
+    pub web: bool,
+}
+
+/// Runs Ask and Request edit on the OpenCode server.
+pub(in crate::agent) fn turn(
+    state: &Arc<CoreState>,
+    run: &mut AgentRun,
+    configuration: &AgentConfiguration,
+    capture: &Capture,
+    stop: &StopCheckpoint,
+    commands: &mpsc::Receiver<Command>,
+    agent: Agent,
+) -> Result<FinalOutput, WorkbenchError> {
+    let Agent { lease, models, web } = agent;
+    let offered: Vec<_> = models.iter().map(|entry| entry.model.clone()).collect();
+    let configuration = choice::with_offered_effort(configuration.clone(), &offered)?;
+    let model = models
+        .iter()
+        .find(|entry| entry.model.id == configuration.model.model_id)
+        .ok_or_else(|| {
+            unavailable("OpenCode no longer offers the selected model. Check its models again. No prompt was sent.")
+        })?
+        .clone();
+    let policy = {
+        let reads = state.reads()?;
+        ContainmentPolicy::for_version(
+            continuity::policy_version(&reads, &run.context_id)?,
+            state.directory(),
+        )?
+    };
+    // Contract 2 is the HTTP driver; a context bound over ACP (contract 1) is not resumed here.
+    let boundary = json!({"provider":PROVIDER.id(),"contract":2,"policy_version":policy.version(),
+        "working_directory":capture.working_directory(),"repository_root":capture.repository.root,
+        "denied_reads":policy.denied_reads});
+    let continuation = continuity::load(&*state.reads()?, run)?;
+    if continuation
+        .boundary
+        .as_ref()
+        .is_some_and(|previous| previous != &boundary)
+    {
+        return Err(continuity::refused());
+    }
+    let server = lease.server.clone();
+    let http = server.http();
+    let events = http.events()?;
+    let deadline = Instant::now() + CONNECT_LIMIT;
+    loop {
+        stop.check()?;
+        match events.receiver.recv_timeout(Duration::from_millis(50)) {
+            Ok(Ok(StreamItem::Connected)) => break,
+            Ok(Ok(_)) => {}
+            Ok(Err(_)) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(unavailable(
+                    "OpenCode's event stream ended before it connected.",
+                ));
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) if Instant::now() >= deadline => {
+                return Err(unavailable("OpenCode's event stream did not connect."));
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
+    }
+    let model_ref = model_reference(&model, &configuration.reasoning_effort);
+    let rules = launch::rules();
+    let session = match &continuation.thread_id {
+        Some(id) => {
+            let session = http.get(
+                &format!("/api/session/{}", segment(id)?),
+                "the session read",
+            )?;
+            for (path, body) in [
+                ("agent", json!({"agent":launch::AGENT})),
+                ("model", json!({"model":model_ref})),
+            ] {
+                http.post(
+                    &format!("/api/session/{}/{path}", segment(id)?),
+                    &body,
+                    "the session's setup",
+                )?;
+            }
+            http.request(
+                Method::Patch,
+                &format!("/api/session/{}", segment(id)?),
+                &[],
+                Some(&json!({"permissions":rules})),
+            )?
+            .into_success("the session's permissions")?;
+            session["data"].clone()
+        }
+        None => {
+            let created = http.post(
+                "/api/session",
+                &json!({"agent":launch::AGENT,"model":model_ref,"permissions":rules,
+                    "location":{"directory":capture.working_directory()}}),
+                "a new session",
+            )?;
+            let session = created["data"].clone();
+            let id = session_id(&session)?;
+            let writer = state.writer()?;
+            continuity::pending(&writer.store.connection, run)?;
+            continuity::bind(&writer.store.connection, run, &id, &boundary)?;
+            session
+        }
+    };
+    let session_id = session_id(&session)?;
+    if continuation
+        .thread_id
+        .as_ref()
+        .is_some_and(|id| id != &session_id)
+    {
+        return Err(continuity::refused());
+    }
+    let project = session["projectID"]
+        .as_str()
+        .filter(|project| !project.is_empty() && project.len() <= 256)
+        .ok_or_else(|| unavailable("OpenCode sent a session without its project."))?;
+    let saved = http
+        .request(
+            Method::Get,
+            "/api/permission/saved",
+            &[("projectID", project)],
+            None,
+        )?
+        .into_success("its saved approvals read")?;
+    if saved["data"]
+        .as_array()
+        .is_none_or(|saved| !saved.is_empty())
+    {
+        return Err(unavailable(
+            "OpenCode has saved approvals (Always allow) for this project, which would let its tools run without Peer Spec's checks. Remove them in OpenCode, then try again. No prompt was sent.",
+        ));
+    }
+    http.request(
+        Method::Put,
+        &format!("/api/session/{}/environment", segment(&session_id)?),
+        &[],
+        Some(&json!({"variables":launch::session_environment(server.launch_environment(), &capture.scratch)})),
+    )?
+    .into_success("the session's command environment")?;
+    capture.write_turn_context(
+        &continuation,
+        continuation.thread_id.is_some(),
+        web,
+        &policy.denied_reads,
+    )?;
+    let text = prompt(capture, stop.cancellation())?;
+    let files = attachments(capture, model.model.image_input)?;
+    let authority = FileAuthority::new(
+        vec![
+            capture.repository.root.clone(),
+            capture.working_directory().to_owned(),
+            capture.directory.clone(),
+            capture.scratch.clone(),
+        ],
+        capture
+            .workspace
+            .iter()
+            .chain(capture.new_specification.iter())
+            .chain(std::iter::once(&capture.scratch))
+            .cloned()
+            .collect(),
+        &policy,
+    );
+    run.effective_model = Some(configuration.model.clone());
+    run.effective_reasoning_effort = Some(configuration.reasoning_effort.clone());
+    run.status = AgentRunStatus::Running;
+    persist(state, run)?;
+    {
+        let writer = state.writer()?;
+        persistence::record_containment(
+            &writer.store.connection,
+            &run.run_id,
+            &matrix(PROVIDER, &policy, web),
+        )?;
+        if steering::record_session(&writer.store.connection, run, &[], &session_id, &run.run_id)? {
+            crate::agent::publish_follow_ups(&writer, &run.conversation_id)?;
+        }
+        continuity::pending(&writer.store.connection, run)?;
+    }
+    stop.check()?;
+    let prompt_id = message_id();
+    http.post(
+        &format!("/api/session/{}/prompt", segment(&session_id)?),
+        &json!({"id":prompt_id,"text":text,"files":files}),
+        "the prompt",
+    )?;
+    let mut live = Live {
+        lease,
+        events: events.receiver,
+        last_item: Instant::now(),
+        directory: capture.working_directory().to_owned(),
+        session_id: session_id.clone(),
+        sessions: BTreeSet::from([session_id]),
+        prompt_id,
+        prompt_delivered: false,
+        idle: false,
+        text: Text::default(),
+        authority,
+        web,
+        last_persisted: Instant::now(),
+        steps: work_steps::begin(state, &run.run_id)?,
+        usage: TurnContextUsage::new(),
+        reading: Reading {
+            window: model.context_window,
+            ..Reading::default()
+        },
+        tools: BTreeMap::new(),
+        open: None,
+        waiting: VecDeque::new(),
+        answered: None,
+        steering: Steering {
+            enabled: PROVIDER.steer_turn(&[]) == Capability::Available,
+            ..Steering::default()
+        },
+    };
+    let result = live.drive(state, run, capture, stop, commands);
+    run.provisional_text = without_trailer(&live.text.joined()).to_owned();
+    live.steps.flush(state, &run.run_id)?;
+    live.usage.flush(state, &run.run_id)?;
+    result
+}
+
+/// The session's model reference: OpenCode's backend and model, and the variant unless the
+/// level is the no-override `default`.
+fn model_reference(model: &CatalogModel, effort: &str) -> Value {
+    let mut reference = json!({"providerID":model.provider_id,"id":model.model_id});
+    if effort != "default" {
+        reference["variant"] = json!(effort);
+    }
+    reference
+}
+
+/// The prompt's image attachments as `data:` URIs; images the model cannot take refuse the turn.
+fn attachments(capture: &Capture, support: InputSupport) -> Result<Vec<Value>, WorkbenchError> {
+    let images = capture.image_inputs()?;
+    if !images.is_empty() && support != InputSupport::Supported {
+        return Err(images_unreadable(PROVIDER.display_name()));
+    }
+    images
+        .iter()
+        .map(|image| {
+            let bytes = std::fs::read(&image.path)?;
+            Ok(json!({"uri":format!("data:{};base64,{}", image.media_type, crate::agent::providers::base64::encode(&bytes)),
+                "name":image.name}))
+        })
+        .collect()
+}
+
+/// A message ID in OpenCode's ascending form (`msg_` + 12 hex digits of the time in
+/// milliseconds times 4096 + 14 random base62 characters), so a Peer Spec message sorts where
+/// OpenCode's own would. Message IDs are unique across OpenCode's whole database.
+fn message_id() -> String {
+    const CHARACTERS: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let millis = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_millis() as u64);
+    let counter = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 0x1000;
+    let value = (millis * 0x1000 + counter) & 0xffff_ffff_ffff;
+    let random = uuid::Uuid::new_v4();
+    let suffix: String = random.as_bytes()[..14]
+        .iter()
+        .map(|byte| CHARACTERS[usize::from(*byte) % CHARACTERS.len()] as char)
+        .collect();
+    format!("msg_{value:012x}{suffix}")
+}
+
+fn session_id(session: &Value) -> Result<String, WorkbenchError> {
+    session["id"]
+        .as_str()
+        .filter(|id| id.starts_with("ses") && id.len() <= 128)
+        .map(str::to_owned)
+        .ok_or_else(|| unavailable("OpenCode sent a session without a valid ID."))
+}
+
+/// An identifier OpenCode chose, as one path segment: letters, digits, `_` and `-` only.
+fn segment(id: &str) -> Result<&str, WorkbenchError> {
+    if !id.is_empty()
+        && id.len() <= 128
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    {
+        Ok(id)
+    } else {
+        Err(unavailable("OpenCode sent an invalid identifier."))
+    }
+}
+
+/// The answer text in stream order: each text part of each assistant message, replaced by its
+/// full value when it ends.
+#[derive(Default)]
+struct Text {
+    parts: Vec<(String, String)>,
+    length: usize,
+}
+
+impl Text {
+    fn part(&mut self, key: String) -> &mut String {
+        let index = match self.parts.iter().position(|(known, _)| *known == key) {
+            Some(index) => index,
+            None => {
+                self.parts.push((key, String::new()));
+                self.parts.len() - 1
+            }
+        };
+        &mut self.parts[index].1
+    }
+
+    fn append(&mut self, key: String, delta: &str) -> Result<(), WorkbenchError> {
+        self.bound(delta.len())?;
+        self.part(key).push_str(delta);
+        self.length += delta.len();
+        Ok(())
+    }
+
+    fn replace(&mut self, key: String, text: &str) -> Result<(), WorkbenchError> {
+        let part = self.part(key);
+        let previous = part.len();
+        *part = text.to_owned();
+        self.length = self.length - previous + text.len();
+        self.bound(0)
+    }
+
+    fn bound(&self, more: usize) -> Result<(), WorkbenchError> {
+        if self.length.saturating_add(more) > FINAL_LIMIT {
+            return Err(unavailable("OpenCode's answer exceeded 6 MiB."));
+        }
+        Ok(())
+    }
+
+    /// The parts joined with a blank line where one does not end a line already.
+    fn joined(&self) -> String {
+        let mut text = String::new();
+        for (_, part) in &self.parts {
+            if part.is_empty() {
+                continue;
+            }
+            if !text.is_empty() && !text.ends_with('\n') {
+                text.push_str("\n\n");
+            }
+            text.push_str(part);
+        }
+        text
+    }
+}
+
+/// The figures of the latest usage report.
+#[derive(Default)]
+struct Reading {
+    window: Option<u64>,
+    /// The last finished step's tokens: its request's context footprint.
+    last: Option<TokenCounts>,
+    cumulative: Option<TokenCounts>,
+    cost: Option<SessionCost>,
+}
+
+/// One request that needs the person.
+enum Ask {
+    Permission {
+        id: String,
+        session: String,
+        approval: AgentApprovalRequest,
+    },
+    Form {
+        id: String,
+        session: String,
+        question: AgentQuestionRequest,
+        /// Each field's key and whether it takes several values.
+        fields: Vec<(String, bool)>,
+    },
+}
+
+impl Ask {
+    fn provider_id(&self) -> &str {
+        match self {
+            Self::Permission { id, .. } | Self::Form { id, .. } => id,
+        }
+    }
+
+    /// The run's request ID of this ask.
+    fn request_id(&self) -> String {
+        format!("{}-{}", PROVIDER.id(), self.provider_id())
+    }
+}
+
+/// The message steered into the running turn that is not decided yet. The durable
+/// `agent_steering` rows stay the source of truth.
+#[derive(Default)]
+struct Steering {
+    enabled: bool,
+    wanted: bool,
+    last_check: Option<Instant>,
+    /// The steer awaiting its delivery: its OpenCode message ID and steering request ID.
+    sent: Option<(String, String)>,
+}
+
+/// Turn-local protocol and evidence state. Nothing here outlives the turn but the lease's server.
+struct Live {
+    lease: Lease,
+    events: mpsc::Receiver<Result<StreamItem, String>>,
+    last_item: Instant,
+    /// The session's directory, which relative paths of its requests are resolved against.
+    directory: std::path::PathBuf,
+    session_id: String,
+    /// The session and every child session created under it during the turn.
+    sessions: BTreeSet<String>,
+    prompt_id: String,
+    prompt_delivered: bool,
+    /// The session's execution ended after the last delivered input.
+    idle: bool,
+    text: Text,
+    authority: FileAuthority,
+    web: bool,
+    last_persisted: Instant,
+    steps: work_steps::TurnWorkSteps,
+    usage: TurnContextUsage,
+    reading: Reading,
+    /// Tool calls by ID: their name and input, kept until they end.
+    tools: BTreeMap<String, (String, Value)>,
+    /// The request shown to the person.
+    open: Option<Ask>,
+    /// Requests waiting behind it, in arrival order.
+    waiting: VecDeque<Ask>,
+    /// The answered form awaiting OpenCode's confirmation: its form ID and request ID.
+    answered: Option<(String, String)>,
+    steering: Steering,
+}
+
+impl Live {
+    fn drive(
+        &mut self,
+        state: &Arc<CoreState>,
+        run: &mut AgentRun,
+        capture: &Capture,
+        stop: &StopCheckpoint,
+        commands: &mpsc::Receiver<Command>,
+    ) -> Result<FinalOutput, WorkbenchError> {
+        loop {
+            if let Err(error) = stop.check() {
+                self.cancel();
+                return Err(error);
+            }
+            while let Ok(command) = commands.try_recv() {
+                match command {
+                    Command::Answers {
+                        request_id,
+                        admission_id,
+                    } => self.answer(state, run, &request_id, &admission_id)?,
+                    Command::Steering => self.steering.wanted = true,
+                }
+            }
+            self.deliver(state, run)?;
+            match self.events.recv_timeout(Duration::from_millis(50)) {
+                Ok(Ok(StreamItem::Event(event))) => {
+                    self.last_item = Instant::now();
+                    self.event(state, run, &event)?;
+                }
+                Ok(Ok(StreamItem::Heartbeat | StreamItem::Connected)) => {
+                    self.last_item = Instant::now();
+                }
+                Ok(Err(_)) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err(self.ended());
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    if self.last_item.elapsed() >= SILENCE_LIMIT {
+                        self.cancel();
+                        return Err(unavailable(
+                            "OpenCode stopped sending events. Its context will not be resumed automatically.",
+                        ));
+                    }
+                }
+            }
+            if self.prompt_delivered && self.idle && self.steering.sent.is_none() {
+                if self.open.is_some() || !self.waiting.is_empty() {
+                    return Err(unavailable(
+                        "OpenCode completed with an unanswered request.",
+                    ));
+                }
+                let writer = state.writer()?;
+                continuity::acknowledged(&writer.store.connection, run, capture)?;
+                return FinalOutput::parse(&self.text.joined(), false);
+            }
+            self.steps.flush_due(state, &run.run_id)?;
+            self.usage.flush_due(state, &run.run_id)?;
+            if self.last_persisted.elapsed() >= Duration::from_millis(250) {
+                run.provisional_text = without_trailer(&self.text.joined()).to_owned();
+                persist(state, run)?;
+                self.last_persisted = Instant::now();
+            }
+        }
+    }
+
+    /// The failure of a turn whose event stream ended: the server ended, or it closed the stream.
+    fn ended(&self) -> WorkbenchError {
+        // The connection closes moments before the ended process can be observed.
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while self.lease.server.running() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        if self.lease.server.running() {
+            unavailable(
+                "OpenCode closed its event stream before completing the prompt. Its context will not be resumed automatically.",
+            )
+        } else {
+            unavailable(
+                "OpenCode ended before completing the prompt. Its context will not be resumed automatically.",
+            )
+        }
+    }
+
+    fn event(
+        &mut self,
+        state: &Arc<CoreState>,
+        run: &mut AgentRun,
+        event: &Value,
+    ) -> Result<(), WorkbenchError> {
+        let data = &event["data"];
+        let kind = event["type"].as_str().unwrap_or_default();
+        // Form events carry their session inside the form.
+        let session = data["sessionID"]
+            .as_str()
+            .or_else(|| data["form"]["sessionID"].as_str());
+        if kind == "session.created" {
+            if let (Some(child), Some(parent)) = (session, data["parentID"].as_str())
+                && self.sessions.contains(parent)
+                && self.sessions.len() < 64
+            {
+                self.sessions.insert(child.to_owned());
+            }
+            return Ok(());
+        }
+        let Some(session) = session.filter(|session| self.sessions.contains(*session)) else {
+            return Ok(());
+        };
+        let root = session == self.session_id;
+        match kind {
+            "session.inbox.delivered" if root => {
+                let inbox = data["inboxID"].as_str();
+                if inbox == Some(self.prompt_id.as_str()) {
+                    self.prompt_delivered = true;
+                    self.idle = false;
+                } else if let Some((message, id)) = &self.steering.sent
+                    && inbox == Some(message.as_str())
+                {
+                    let id = id.clone();
+                    self.steering.sent = None;
+                    self.idle = false;
+                    settle(state, run, &id, AgentSteeringStatus::Delivered, None)?;
+                }
+            }
+            "session.execution.started" if root => self.idle = false,
+            "session.execution.succeeded" if root => self.idle = true,
+            "session.execution.failed" if root => {
+                let reason = data["error"]["type"]
+                    .as_str()
+                    .filter(|reason| {
+                        reason.len() <= 64
+                            && reason
+                                .bytes()
+                                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+                    })
+                    .unwrap_or("unknown");
+                return Err(unavailable(&format!(
+                    "OpenCode could not complete the turn ({reason}). Check its authentication and the selected model."
+                )));
+            }
+            "session.execution.interrupted" if root => {
+                return Err(unavailable("OpenCode interrupted the turn."));
+            }
+            "session.text.delta" if root => {
+                let delta = data["delta"].as_str().ok_or_else(malformed)?;
+                self.text.append(part_key(data)?, delta)?;
+            }
+            "session.text.ended" if root => {
+                let text = data["text"].as_str().ok_or_else(malformed)?;
+                self.text.replace(part_key(data)?, text)?;
+            }
+            "session.reasoning.started" | "session.reasoning.delta" | "session.reasoning.ended" => {
+                self.reasoning(state, run, kind, data)?;
+            }
+            "session.tool.input.started" => {
+                let id = text(data, "id")?;
+                let name = text(data, "name")?;
+                self.remember_tool(id, name, Value::Null)?;
+            }
+            "session.tool.called" => {
+                let id = text(data, "id")?;
+                let name = self
+                    .tools
+                    .get(id)
+                    .map(|(name, _)| name.clone())
+                    .unwrap_or_default();
+                let input = data["input"].clone();
+                let label = tool_label(&name, &input);
+                self.remember_tool(id, &name, input)?;
+                self.steps.record(
+                    state,
+                    &run.run_id,
+                    vec![StepUpdate {
+                        id: id.into(),
+                        kind: tool_kind(&name),
+                        label,
+                        detail: None,
+                        started: true,
+                        ended: false,
+                        append_detail: false,
+                    }],
+                )?;
+            }
+            "session.tool.success" | "session.tool.failed" => {
+                let id = text(data, "id")?;
+                let name = self
+                    .tools
+                    .remove(id)
+                    .map(|(name, _)| name)
+                    .unwrap_or_default();
+                self.steps.record(
+                    state,
+                    &run.run_id,
+                    vec![StepUpdate {
+                        id: id.into(),
+                        kind: tool_kind(&name),
+                        label: String::new(),
+                        detail: None,
+                        started: false,
+                        ended: true,
+                        append_detail: false,
+                    }],
+                )?;
+            }
+            "session.step.ended" if root => {
+                self.reading.last = data.get("tokens").and_then(tokens);
+                self.report(run);
+            }
+            "session.usage.updated" if root => {
+                self.reading.cumulative = data.get("tokens").and_then(tokens);
+                self.reading.cost = cost(&data["cost"]);
+                self.report(run);
+            }
+            "permission.asked" => self.permission(state, run, data)?,
+            "permission.replied" => {
+                let id = data["requestID"].as_str().unwrap_or_default();
+                self.withdrawn(state, run, id)?;
+            }
+            "form.created" => self.form(state, run, &data["form"])?,
+            "form.replied" | "form.cancelled" => {
+                let id = data["id"].as_str().unwrap_or_default();
+                if kind == "form.replied"
+                    && let Some((form, request)) = &self.answered
+                    && form == id
+                {
+                    let request = request.clone();
+                    self.answered = None;
+                    let guard = state.writer()?;
+                    questions::mark_answer_delivery(
+                        &guard.store.connection,
+                        &run.run_id,
+                        &request,
+                        AgentAnswerDelivery::Delivered,
+                    )?;
+                    persistence::publish_run(&guard, &run.run_id)?;
+                }
+                self.withdrawn(state, run, id)?;
+            }
+            // Other events (instructions, statuses, shells, retries, compaction) are not evidence.
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn remember_tool(&mut self, id: &str, name: &str, input: Value) -> Result<(), WorkbenchError> {
+        if self.tools.len() >= TOOL_LIMIT && !self.tools.contains_key(id) {
+            return Err(unavailable(
+                "OpenCode reported more than 64 simultaneous tool calls.",
+            ));
+        }
+        if serde_json::to_vec(&input)?.len() > 64 * 1024 {
+            // Only the authority fields matter; a large input (an edit's text) keeps those.
+            let mut kept = serde_json::Map::new();
+            for key in [
+                "command", "workdir", "path", "filePath", "pattern", "url", "query",
+            ] {
+                if let Some(value) = input
+                    .get(key)
+                    .filter(|value| value.as_str().is_some_and(|text| text.len() <= 16 * 1024))
+                {
+                    kept.insert(key.into(), value.clone());
+                }
+            }
+            self.tools
+                .insert(id.into(), (name.into(), Value::Object(kept)));
+        } else {
+            self.tools.insert(id.into(), (name.into(), input));
+        }
+        Ok(())
+    }
+
+    fn reasoning(
+        &mut self,
+        state: &Arc<CoreState>,
+        run: &AgentRun,
+        kind: &str,
+        data: &Value,
+    ) -> Result<(), WorkbenchError> {
+        let ended = kind == "session.reasoning.ended";
+        let detail = match kind {
+            "session.reasoning.delta" => Some(data["delta"].as_str().ok_or_else(malformed)?),
+            _ => None,
+        };
+        self.steps.record(
+            state,
+            &run.run_id,
+            vec![StepUpdate {
+                id: format!("{}-thought-{}", PROVIDER.id(), part_key(data)?),
+                kind: RunWorkStepKind::ReasoningSummary,
+                label: "Reasoning summary".into(),
+                detail: detail.map(|detail| work_steps::bounded(detail, work_steps::DETAIL_LIMIT)),
+                started: true,
+                ended,
+                append_detail: true,
+            }],
+        )
+    }
+
+    /// Records the latest usage: the last step's footprint against the model's window, the
+    /// session's cumulative tokens and its cumulative cost. Nothing is reported before a step
+    /// has finished; a missing figure stays missing.
+    fn report(&mut self, run: &AgentRun) {
+        let Some(last) = self.reading.last.clone() else {
+            return;
+        };
+        let footprint = [
+            last.input,
+            last.cached_input,
+            last.cache_write_input,
+            last.output,
+        ]
+        .iter()
+        .flatten()
+        .sum();
+        let mut report = UsageReport::new(
+            footprint,
+            self.reading.window,
+            false,
+            last,
+            self.reading.cumulative.clone(),
+        );
+        report.session_cost = self.reading.cost.clone();
+        self.usage.record(run, report);
+    }
+
+    /// Decides one permission request of the turn's sessions: at once when Peer Spec's rules
+    /// or the approval mode decide it, otherwise it waits for the person.
+    fn permission(
+        &mut self,
+        state: &Arc<CoreState>,
+        run: &mut AgentRun,
+        request: &Value,
+    ) -> Result<(), WorkbenchError> {
+        let id = text(request, "id")?.to_owned();
+        segment(&id)?;
+        let session = text(request, "sessionID")?.to_owned();
+        let input = request["source"]["id"]
+            .as_str()
+            .and_then(|tool| self.tools.get(tool))
+            .map(|(_, input)| input);
+        match permissions::decide(request, input, &self.directory, &self.authority, self.web) {
+            Decision::Allow => self.reply_permission(&session, &id, true, None),
+            Decision::Deny(reason) => self.reply_permission(&session, &id, false, Some(reason)),
+            Decision::Command { command, cwd } => {
+                if approvals::automatic_decision(state.directory(), PROVIDER)?
+                    == Some(approvals::ApprovalDecision::Allow)
+                {
+                    return self.reply_permission(&session, &id, true, None);
+                }
+                let approval = AgentApprovalRequest {
+                    kind: AgentApprovalKind::Command,
+                    command: Some(command),
+                    tool: Some(format!("{} command", PROVIDER.display_name())),
+                    input: None,
+                    cwd,
+                    paths: Vec::new(),
+                    network_host: None,
+                    reason: Some("This command runs without an OS sandbox and can access files and the network with your permissions.".into()),
+                };
+                self.ask(
+                    state,
+                    run,
+                    Ask::Permission {
+                        id,
+                        session,
+                        approval,
+                    },
+                )
+            }
+        }
+    }
+
+    /// Maps a question form to Peer Spec's question form; any other form, or one whose fields
+    /// the form cannot show, is cancelled with the reason.
+    fn form(
+        &mut self,
+        state: &Arc<CoreState>,
+        run: &mut AgentRun,
+        form: &Value,
+    ) -> Result<(), WorkbenchError> {
+        let id = text(form, "id")?.to_owned();
+        segment(&id)?;
+        let session = text(form, "sessionID")?.to_owned();
+        match question_form(&id, form) {
+            Some((question, fields)) => self.ask(
+                state,
+                run,
+                Ask::Form {
+                    id,
+                    session,
+                    question,
+                    fields,
+                },
+            ),
+            None => self.cancel_form(&session, &id, UNSHOWN_FORM),
+        }
+    }
+
+    /// Shows `ask` when nothing else is shown, else queues it.
+    fn ask(
+        &mut self,
+        state: &Arc<CoreState>,
+        run: &mut AgentRun,
+        ask: Ask,
+    ) -> Result<(), WorkbenchError> {
+        if self.open.is_some() {
+            if self.waiting.len() >= WAITING_LIMIT {
+                return self.refuse(&ask, "Too many requests are waiting for the person.");
+            }
+            self.waiting.push_back(ask);
+            return Ok(());
+        }
+        self.show(state, run, ask)
+    }
+
+    /// Records `ask` as the run's open request. One the question form cannot hold (over its
+    /// bounds) is refused with the reason instead.
+    fn show(
+        &mut self,
+        state: &Arc<CoreState>,
+        run: &mut AgentRun,
+        ask: Ask,
+    ) -> Result<(), WorkbenchError> {
+        let request = match &ask {
+            Ask::Permission { approval, .. } => {
+                approvals::question_request(ask.request_id(), approval.clone())
+            }
+            Ask::Form { question, .. } => question.clone(),
+        };
+        run.question_request = Some(request);
+        run.status = AgentRunStatus::WaitingForAnswers;
+        let recorded = {
+            let writer = state.writer()?;
+            let tx = writer.store.connection.unchecked_transaction()?;
+            match questions::record(&tx, run) {
+                Ok(()) => {
+                    persistence::save(&tx, run)?;
+                    tx.commit()?;
+                    persistence::publish_run(&writer, &run.run_id)?;
+                    Ok(())
+                }
+                Err(error) => Err(error),
+            }
+        };
+        match recorded {
+            Ok(()) => {
+                self.open = Some(ask);
+                Ok(())
+            }
+            Err(WorkbenchError::InvalidInput(reason) | WorkbenchError::Limit(reason)) => {
+                run.question_request = None;
+                run.status = AgentRunStatus::Running;
+                crate::diagnostics_log::warning(
+                    "agent.opencode",
+                    format_args!(
+                        "a request could not be shown ({} bytes of reason).",
+                        reason.len()
+                    ),
+                );
+                self.refuse(&ask, "Peer Spec could not show this request.")
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Refuses `ask` at OpenCode with `reason`.
+    fn refuse(&mut self, ask: &Ask, reason: &str) -> Result<(), WorkbenchError> {
+        match ask {
+            Ask::Permission { id, session, .. } => {
+                self.reply_permission(session, id, false, Some(reason))
+            }
+            Ask::Form { id, session, .. } => self.cancel_form(session, id, reason),
+        }
+    }
+
+    /// The admitted answer to the open request: the approval decision or the form's answers.
+    fn answer(
+        &mut self,
+        state: &Arc<CoreState>,
+        run: &mut AgentRun,
+        request_id: &str,
+        admission_id: &str,
+    ) -> Result<(), WorkbenchError> {
+        if self
+            .open
+            .as_ref()
+            .is_none_or(|open| open.request_id() != request_id)
+        {
+            return Ok(());
+        }
+        let answers = {
+            // The writer, not a read connection: the answer is sent to this worker before its
+            // admission commits, and the writer waits for that commit.
+            let guard = state.writer()?;
+            let connection = &guard.store.connection;
+            let Some(answers) =
+                questions::admitted_answers(connection, &run.run_id, request_id, admission_id)?
+            else {
+                return Ok(());
+            };
+            questions::validate_answers(connection, run, request_id, &answers)?;
+            answers
+        };
+        let open = self.open.take().expect("the open request was checked");
+        let delivery = match &open {
+            Ask::Permission { id, session, .. } => {
+                let allow = approvals::decision(&answers)? == approvals::ApprovalDecision::Allow;
+                self.reply_permission(session, id, allow, (!allow).then_some(DENIED))?;
+                None
+            }
+            Ask::Form {
+                id,
+                session,
+                fields,
+                ..
+            } => {
+                let reply = json!({"answer": form_answer(fields, &answers)});
+                let sent = self.lease.server.http().request(
+                    Method::Post,
+                    &format!(
+                        "/api/session/{}/form/{}/reply",
+                        segment(session)?,
+                        segment(id)?
+                    ),
+                    &[],
+                    Some(&reply),
+                );
+                match sent {
+                    Ok(reply) if reply.succeeded() => {
+                        self.answered = Some((id.clone(), request_id.to_owned()));
+                        None
+                    }
+                    // Settled meanwhile (cancelled by OpenCode): the answer was not taken.
+                    Ok(_) => Some(AgentAnswerDelivery::Uncertain),
+                    Err(_) => Some(AgentAnswerDelivery::Uncertain),
+                }
+            }
+        };
+        run.question_request = None;
+        run.status = AgentRunStatus::Running;
+        {
+            let writer = state.writer()?;
+            let tx = writer.store.connection.unchecked_transaction()?;
+            questions::resolve(&tx, &run.run_id, request_id)?;
+            if let Some(delivery) = delivery {
+                questions::mark_answer_delivery(&tx, &run.run_id, request_id, delivery)?;
+            }
+            persistence::save(&tx, run)?;
+            tx.commit()?;
+            persistence::publish_run(&writer, &run.run_id)?;
+        }
+        self.next(state, run)
+    }
+
+    /// Shows the next waiting request. Under full access (chosen meanwhile, for example by
+    /// Allow all) waiting commands are allowed at once.
+    fn next(&mut self, state: &Arc<CoreState>, run: &mut AgentRun) -> Result<(), WorkbenchError> {
+        let automatic = approvals::automatic_decision(state.directory(), PROVIDER)?;
+        while self.open.is_none()
+            && let Some(ask) = self.waiting.pop_front()
+        {
+            match ask {
+                Ask::Permission { id, session, .. }
+                    if automatic == Some(approvals::ApprovalDecision::Allow) =>
+                {
+                    self.reply_permission(&session, &id, true, None)?;
+                }
+                ask => self.show(state, run, ask)?,
+            }
+        }
+        Ok(())
+    }
+
+    /// A request OpenCode settled itself (another refusal of its session, a cancelled form):
+    /// its card closes and the next waiting request is shown.
+    fn withdrawn(
+        &mut self,
+        state: &Arc<CoreState>,
+        run: &mut AgentRun,
+        id: &str,
+    ) -> Result<(), WorkbenchError> {
+        self.waiting.retain(|ask| ask.provider_id() != id);
+        if self
+            .open
+            .as_ref()
+            .is_none_or(|open| open.provider_id() != id)
+        {
+            return Ok(());
+        }
+        let open = self.open.take().expect("the open request was checked");
+        run.question_request = None;
+        run.status = AgentRunStatus::Running;
+        {
+            let writer = state.writer()?;
+            let tx = writer.store.connection.unchecked_transaction()?;
+            questions::resolve(&tx, &run.run_id, &open.request_id())?;
+            persistence::save(&tx, run)?;
+            tx.commit()?;
+            persistence::publish_run(&writer, &run.run_id)?;
+        }
+        self.next(state, run)
+    }
+
+    fn reply_permission(
+        &mut self,
+        session: &str,
+        id: &str,
+        allow: bool,
+        reason: Option<&str>,
+    ) -> Result<(), WorkbenchError> {
+        let mut body = json!({"decision": if allow { "once" } else { "reject" }});
+        if let Some(reason) = reason {
+            body["message"] = json!(reason);
+        }
+        let reply = self.lease.server.http().request(
+            Method::Post,
+            &format!(
+                "/api/session/{}/permission/{}/reply",
+                segment(session)?,
+                segment(id)?
+            ),
+            &[],
+            Some(&body),
+        )?;
+        // A request OpenCode settled meanwhile (404) needs no answer.
+        if reply.succeeded() || reply.status == 404 {
+            return Ok(());
+        }
+        reply.into_success("the permission reply").map(|_| ())
+    }
+
+    fn cancel_form(&mut self, session: &str, id: &str, reason: &str) -> Result<(), WorkbenchError> {
+        let reply = self.lease.server.http().request(
+            Method::Delete,
+            &format!("/api/session/{}/form/{}", segment(session)?, segment(id)?),
+            &[("message", reason)],
+            None,
+        )?;
+        if reply.succeeded() || matches!(reply.status, 404 | 409) {
+            return Ok(());
+        }
+        reply.into_success("the form cancellation").map(|_| ())
+    }
+
+    /// Claims one queued steering request (after a wake-up, or at the re-check) and sends it as
+    /// a `steer` prompt. Nothing is claimed while a steer is undelivered, while the turn waits
+    /// for an answer, or once the turn has completed.
+    fn deliver(&mut self, state: &Arc<CoreState>, run: &AgentRun) -> Result<(), WorkbenchError> {
+        if !self.steering.enabled
+            || self.steering.sent.is_some()
+            || run.status != AgentRunStatus::Running
+            || (self.prompt_delivered && self.idle)
+        {
+            return Ok(());
+        }
+        if !self.steering.wanted
+            && self
+                .steering
+                .last_check
+                .is_none_or(|checked| checked.elapsed() >= STEERING_RECHECK)
+        {
+            self.steering.last_check = Some(Instant::now());
+            let reads = state.reads()?;
+            self.steering.wanted = steering::has_queued(&reads, &run.run_id)?;
+        }
+        if !std::mem::take(&mut self.steering.wanted) {
+            return Ok(());
+        }
+        let delivery = {
+            let guard = state.writer()?;
+            let delivery = steering::claim(&guard.store.connection, &run.run_id)?;
+            if delivery.is_some() {
+                persistence::publish_run(&guard, &run.run_id)?;
+            }
+            delivery
+        };
+        let Some(delivery) = delivery else {
+            return Ok(());
+        };
+        self.steering.wanted = true;
+        if delivery.thread_id != self.session_id || delivery.turn_id != run.run_id {
+            return Err(unavailable(
+                "Steering belongs to a different provider turn.",
+            ));
+        }
+        let id = delivery.receipt.request_id;
+        let refusal = match crate::skill_mentions::decode(&delivery.source_body) {
+            Ok(mentions) if mentions.is_empty() => None,
+            Ok(_) => Some("OpenCode can't take skill selections during a turn. The message will be sent after the turn.".to_owned()),
+            Err(error) => Some(error.to_string()),
+        };
+        if let Some(refusal) = refusal {
+            return settle(
+                state,
+                run,
+                &id,
+                AgentSteeringStatus::Rejected,
+                Some(&refusal),
+            );
+        }
+        let message = message_id();
+        let sent = self.lease.server.http().request(
+            Method::Post,
+            &format!("/api/session/{}/prompt", segment(&self.session_id)?),
+            &[],
+            Some(&json!({"id":message,"text":delivery.body,"delivery":"steer"})),
+        );
+        match sent {
+            Ok(reply) if reply.succeeded() => {
+                self.steering.sent = Some((message, id));
+                Ok(())
+            }
+            // Refused before admission: the message never reached the session.
+            Ok(_) => settle(
+                state,
+                run,
+                &id,
+                AgentSteeringStatus::Rejected,
+                Some(steering::RETURNED),
+            ),
+            Err(error) => {
+                let detail = format!(
+                    "OpenCode may not have received this message ({error}). It will not be resent."
+                );
+                settle(
+                    state,
+                    run,
+                    &id,
+                    AgentSteeringStatus::Uncertain,
+                    Some(&detail),
+                )
+            }
+        }
+    }
+
+    /// Refuses the open and waiting requests, interrupts the child sessions and the session and
+    /// waits briefly for the interruption. The server keeps running.
+    fn cancel(&mut self) {
+        let asks: Vec<_> = self
+            .open
+            .take()
+            .into_iter()
+            .chain(self.waiting.drain(..))
+            .collect();
+        for ask in &asks {
+            let _ = self.refuse(ask, STOPPED);
+        }
+        let http = self.lease.server.http();
+        let children: Vec<_> = self
+            .sessions
+            .iter()
+            .filter(|session| **session != self.session_id)
+            .cloned()
+            .collect();
+        for session in children.iter().chain(std::iter::once(&self.session_id)) {
+            if let Ok(session) = segment(session) {
+                let _ = http.request(
+                    Method::Post,
+                    &format!("/api/session/{session}/interrupt"),
+                    &[],
+                    None,
+                );
+            }
+        }
+        let deadline = Instant::now() + INTERRUPT_GRACE;
+        while Instant::now() < deadline {
+            match self.events.recv_timeout(Duration::from_millis(50)) {
+                Ok(Ok(StreamItem::Event(event)))
+                    if event["data"]["sessionID"] == self.session_id.as_str()
+                        && event["type"].as_str().is_some_and(|kind| {
+                            matches!(
+                                kind,
+                                "session.execution.interrupted"
+                                    | "session.execution.succeeded"
+                                    | "session.execution.failed"
+                            )
+                        }) =>
+                {
+                    break;
+                }
+                Ok(Err(_)) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                _ => {}
+            }
+        }
+    }
+}
+
+/// Records a steering outcome and publishes the run, its discussion and its follow-ups.
+fn settle(
+    state: &Arc<CoreState>,
+    run: &AgentRun,
+    id: &str,
+    status: AgentSteeringStatus,
+    detail: Option<&str>,
+) -> Result<(), WorkbenchError> {
+    let guard = state.writer()?;
+    steering::settle(&guard, &run.run_id, id, status, detail)
+}
+
+fn malformed() -> WorkbenchError {
+    unavailable("OpenCode sent a malformed event.")
+}
+
+fn text<'a>(value: &'a Value, key: &str) -> Result<&'a str, WorkbenchError> {
+    value[key]
+        .as_str()
+        .filter(|text| !text.is_empty() && text.len() <= 256)
+        .ok_or_else(malformed)
+}
+
+/// The key of a text or reasoning part: its assistant message and ordinal.
+fn part_key(data: &Value) -> Result<String, WorkbenchError> {
+    let message = text(data, "assistantMessageID")?;
+    let ordinal = data["ordinal"].as_u64().ok_or_else(malformed)?;
+    Ok(format!("{message}-{ordinal}"))
+}
+
+fn tool_kind(name: &str) -> RunWorkStepKind {
+    match name {
+        "read" => RunWorkStepKind::FileRead,
+        "edit" | "write" | "patch" => RunWorkStepKind::FileEdit,
+        "glob" | "grep" | "websearch" => RunWorkStepKind::Search,
+        "shell" => RunWorkStepKind::Command,
+        "webfetch" => RunWorkStepKind::WebFetch,
+        _ => RunWorkStepKind::ToolCall,
+    }
+}
+
+/// The step's label: the tool and its main argument, bounded.
+fn tool_label(name: &str, input: &Value) -> String {
+    let argument = ["command", "path", "filePath", "pattern", "url", "query"]
+        .iter()
+        .find_map(|key| input[*key].as_str());
+    let label = match argument {
+        Some(argument) => format!("{name} {argument}"),
+        None => name.to_owned(),
+    };
+    work_steps::bounded(&label, 200)
+}
+
+/// OpenCode's token usage (`TokenUsage.Info`) as token counts; a malformed figure is no report.
+fn tokens(usage: &Value) -> Option<TokenCounts> {
+    let number = |value: &Value| {
+        value
+            .as_f64()
+            .filter(|n| n.is_finite() && *n >= 0.0 && n.fract() == 0.0)
+            .map(|n| n as u64)
+    };
+    Some(TokenCounts {
+        input: Some(number(&usage["input"])?),
+        cached_input: Some(number(&usage["cache"]["read"])?),
+        cache_write_input: Some(number(&usage["cache"]["write"])?),
+        output: Some(number(&usage["output"])?),
+        reasoning_output: Some(number(&usage["reasoning"])?),
+        total: None,
+    })
+}
+
+/// The session's cumulative cost (OpenCode's `Money.USD`, a number of dollars). A negative or
+/// non-finite figure is no cost, never zero.
+fn cost(amount: &Value) -> Option<SessionCost> {
+    let number = amount.as_number()?;
+    number.as_f64().filter(|n| n.is_finite() && *n >= 0.0)?;
+    Some(SessionCost {
+        amount: number.to_string(),
+        currency: "USD".into(),
+    })
+}
+
+/// The question form of an OpenCode question tool form (`metadata.kind` = `question`: fields of
+/// type `string` with options, or `multiselect`), with each field's key and whether it takes
+/// several values; `None` for any other form.
+fn question_form(id: &str, form: &Value) -> Option<(AgentQuestionRequest, Vec<(String, bool)>)> {
+    if form["metadata"]["kind"] != "question" {
+        return None;
+    }
+    let mut questions = Vec::new();
+    let mut fields = Vec::new();
+    for field in form["fields"].as_array()? {
+        let key = field["key"]
+            .as_str()
+            .filter(|key| !key.is_empty() && key.len() <= 64)?;
+        let multiple = match field["type"].as_str()? {
+            "string" => false,
+            "multiselect" => true,
+            _ => return None,
+        };
+        let options = match &field["options"] {
+            Value::Null => Vec::new(),
+            Value::Array(options) => options
+                .iter()
+                .map(|option| {
+                    Some(AgentQuestionOption {
+                        label: option["value"].as_str()?.to_owned(),
+                        description: option["description"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_owned(),
+                    })
+                })
+                .collect::<Option<_>>()?,
+            _ => return None,
+        };
+        let question = field["description"]
+            .as_str()
+            .or_else(|| field["title"].as_str())
+            .filter(|question| !question.trim().is_empty())?;
+        questions.push(AgentQuestion {
+            id: key.to_owned(),
+            header: field["title"].as_str().unwrap_or_default().to_owned(),
+            question: question.to_owned(),
+            is_other: options.is_empty() || field["custom"] == true,
+            options,
+            is_secret: false,
+        });
+        fields.push((key.to_owned(), multiple));
+    }
+    if questions.is_empty() {
+        return None;
+    }
+    Some((
+        AgentQuestionRequest {
+            request_id: format!("{}-{id}", PROVIDER.id()),
+            questions,
+            is_blocking: true,
+            is_async_message: false,
+            approval: None,
+        },
+        fields,
+    ))
+}
+
+/// The form reply's answer: each answered field by key, several values as a list, one value as
+/// its text (several chosen labels of a single-value field joined with ", ").
+fn form_answer(fields: &[(String, bool)], answers: &[AgentAnswer]) -> Value {
+    let mut answer = serde_json::Map::new();
+    for (key, multiple) in fields {
+        let Some(given) = answers.iter().find(|answer| &answer.question_id == key) else {
+            continue;
+        };
+        if given.answers.is_empty() {
+            continue;
+        }
+        let value = if *multiple {
+            json!(given.answers)
+        } else {
+            json!(given.answers.join(", "))
+        };
+        answer.insert(key.clone(), value);
+    }
+    Value::Object(answer)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn message_ids_ascend_in_opencode_form() {
+        let first = message_id();
+        let second = message_id();
+        assert!(first.starts_with("msg_") && first.len() == 30, "{first}");
+        assert!(first[4..16].bytes().all(|b| b.is_ascii_hexdigit()));
+        assert!(second[..16] >= first[..16]);
+        assert_ne!(first, second);
+    }
+
+    #[test]
+    fn question_forms_map_to_the_shared_form_and_answers_back() {
+        let form = json!({"id":"frm_1","sessionID":"ses_1","title":"Questions","metadata":{"kind":"question"},
+            "fields":[{"key":"q0","title":"Colour","description":"Your favourite colour?","type":"string","custom":true,
+                "options":[{"value":"Blue","label":"Blue","description":"Calm"},{"value":"Red","label":"Red"}]},
+                {"key":"q1","title":"Days","description":"Which days?","type":"multiselect","options":[{"value":"Mon","label":"Mon"},{"value":"Tue","label":"Tue"}]}]});
+        let (question, fields) = question_form("frm_1", &form).unwrap();
+        assert_eq!(question.request_id, "opencode-frm_1");
+        assert_eq!(question.questions[0].id, "q0");
+        assert_eq!(question.questions[0].header, "Colour");
+        assert_eq!(question.questions[0].question, "Your favourite colour?");
+        assert_eq!(question.questions[0].options[0].description, "Calm");
+        assert!(question.questions[0].is_other);
+        assert!(!question.questions[1].is_other);
+        assert_eq!(fields, [("q0".to_owned(), false), ("q1".to_owned(), true)]);
+        let answers = [
+            AgentAnswer {
+                question_id: "q0".into(),
+                answers: vec!["Teal".into()],
+            },
+            AgentAnswer {
+                question_id: "q1".into(),
+                answers: vec!["Mon".into(), "Tue".into()],
+            },
+        ];
+        assert_eq!(
+            form_answer(&fields, &answers),
+            json!({"q0":"Teal","q1":["Mon","Tue"]})
+        );
+        let mut other = form.clone();
+        other["metadata"]["kind"] = json!("mcp");
+        assert!(question_form("frm_1", &other).is_none());
+        let mut boolean = form;
+        boolean["fields"][0]["type"] = json!("boolean");
+        assert!(question_form("frm_1", &boolean).is_none());
+    }
+
+    #[test]
+    fn usage_figures_are_never_invented() {
+        let usage = json!({"input":101,"output":49,"reasoning":31,"cache":{"read":2944,"write":0}});
+        let counts = tokens(&usage).unwrap();
+        assert_eq!(
+            (counts.input, counts.cached_input, counts.output),
+            (Some(101), Some(2944), Some(49))
+        );
+        assert!(tokens(&json!({"input":1})).is_none());
+        assert!(
+            tokens(&json!({"input":-1,"output":0,"reasoning":0,"cache":{"read":0,"write":0}}))
+                .is_none()
+        );
+        assert_eq!(cost(&json!(0)).unwrap().amount, "0");
+        assert_eq!(cost(&json!(0.01234)).unwrap().amount, "0.01234");
+        assert!(
+            cost(&json!(-1)).is_none()
+                && cost(&Value::Null).is_none()
+                && cost(&json!("1")).is_none()
+        );
+    }
+
+    #[test]
+    fn text_parts_join_in_order_and_ended_values_replace_their_deltas() {
+        let mut text = Text::default();
+        text.append("m1-0".into(), "I'll read").unwrap();
+        text.append("m1-0".into(), " it").unwrap();
+        text.replace("m1-0".into(), "I'll read it first.").unwrap();
+        text.append("m2-0".into(), "DONE").unwrap();
+        assert_eq!(text.joined(), "I'll read it first.\n\nDONE");
+        assert_eq!(text.length, "I'll read it first.".len() + 4);
+    }
+
+    #[test]
+    fn identifiers_are_single_path_segments() {
+        assert!(segment("ses_example0123456789").is_ok());
+        for bad in ["", "a/b", "..", "a b", "ses%2F"] {
+            assert!(segment(bad).is_err(), "{bad}");
+        }
+    }
+}

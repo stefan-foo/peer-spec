@@ -1,0 +1,682 @@
+//! OpenCode 2.x server driver tests against the scripted server (`tools/fake-opencode`): discovery
+//! and transport choice, streamed answers, usage and cost, edits, permission and question round
+//! trips, steering with early acknowledgement, Stop and the shared server's lifecycle. No model
+//! or real credentials are used.
+use crate::Cancellation;
+use crate::Workbench;
+use crate::agent::{
+    AgentActionIntent, AgentAnswer, AgentRun, AgentRunStatus, AgentSteeringStatus, ContextState,
+    InstallState, ProviderKind, ProviderProgram, steering,
+};
+use crate::preferences::InlineChatDefaults;
+use crate::review::test_support::ProposalFixture;
+use crate::test_support::fake_provider;
+use serde_json::{Value, json};
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+/// A scripted OpenCode 2.x server installed as the OpenCode program of a disposable store.
+struct FakeServer {
+    app: Workbench,
+    fixture: ProposalFixture,
+    folder: PathBuf,
+    log: PathBuf,
+}
+
+impl FakeServer {
+    fn new(mut script: Value) -> Self {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let folder = std::env::temp_dir().join(format!("peer-opencode2-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let log = folder.join("log.jsonl");
+        std::fs::write(&log, b"").unwrap();
+        script["log"] = json!(log);
+        let executable = fake_provider::install_opencode(&folder, &script);
+        app.save_provider_program(
+            ProviderKind::OpenCode,
+            ProviderProgram {
+                enabled: true,
+                executable_path: Some(executable.to_string_lossy().into_owned()),
+            },
+        )
+        .unwrap();
+        app.save_default_model(&InlineChatDefaults {
+            model: crate::agent::ModelRef {
+                provider: ProviderKind::OpenCode,
+                model_id: "opencode/free".into(),
+            },
+            reasoning_effort: "high".into(),
+        })
+        .unwrap();
+        Self {
+            app,
+            fixture,
+            folder,
+            log,
+        }
+    }
+
+    fn with_turns(turns: Value) -> Self {
+        Self::new(json!({ "turns": turns }))
+    }
+
+    fn ask(&self, intent: AgentActionIntent) -> AgentRun {
+        let conversation = self
+            .app
+            .read_conversation(&self.fixture.conversation_id)
+            .unwrap();
+        let trigger = self
+            .app
+            .latest_human_message(&self.fixture.conversation_id)
+            .unwrap()
+            .unwrap();
+        self.app
+            .begin_agent_action(
+                &self.fixture.conversation_id,
+                &uuid::Uuid::new_v4().to_string(),
+                conversation.message_version,
+                &trigger.id,
+                intent,
+                None,
+            )
+            .unwrap()
+    }
+
+    fn wait(&self, id: &str, ready: impl Fn(&AgentRun) -> bool) -> AgentRun {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let run = self.app.agent_run(id).unwrap();
+            if ready(&run) {
+                return run;
+            }
+            assert!(Instant::now() < deadline, "run state not reached: {run:?}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn finished(&self, intent: AgentActionIntent) -> AgentRun {
+        let run = self.ask(intent);
+        self.wait(&run.run_id, |run| !run.status.is_active())
+    }
+
+    /// Every logged line: server starts and requests, in order.
+    fn log(&self) -> Vec<Value> {
+        std::fs::read_to_string(&self.log)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+
+    fn requests(&self, method: &str, suffix: &str) -> Vec<Value> {
+        self.log()
+            .into_iter()
+            .filter(|line| {
+                line["method"] == method
+                    && line["path"]
+                        .as_str()
+                        .is_some_and(|path| path.ends_with(suffix))
+            })
+            .collect()
+    }
+
+    fn starts(&self) -> Vec<Value> {
+        self.log()
+            .into_iter()
+            .filter_map(|line| line.get("start").cloned())
+            .collect()
+    }
+
+    fn answer(&self, run: &AgentRun, answers: Vec<AgentAnswer>) {
+        let request = run.question_request.as_ref().unwrap();
+        let draft = self
+            .app
+            .save_agent_question_draft(&run.run_id, &request.request_id, 0, answers)
+            .unwrap();
+        self.app
+            .answer_agent_questions(&run.run_id, &request.request_id, draft.revision)
+            .unwrap();
+    }
+
+    fn messages(&self) -> Vec<String> {
+        self.app
+            .list_messages(&self.fixture.conversation_id, 0)
+            .unwrap()
+            .into_iter()
+            .map(|message| message.body)
+            .collect()
+    }
+
+    fn reply_to_continue(&self) {
+        let draft = self
+            .app
+            .start_reply_draft(
+                &self.fixture.conversation_id,
+                &uuid::Uuid::new_v4().to_string(),
+            )
+            .unwrap();
+        let draft = self
+            .app
+            .save_draft(
+                &draft.id,
+                draft.revision,
+                &draft.title,
+                "Continue the discussion.",
+            )
+            .unwrap();
+        self.app
+            .submit_message(&draft.id, draft.revision, &uuid::Uuid::new_v4().to_string())
+            .unwrap();
+    }
+}
+
+impl Drop for FakeServer {
+    fn drop(&mut self) {
+        self.app.stop_all_agents().unwrap();
+        assert!(
+            self.app
+                .wait_for_agents_to_stop(Duration::from_secs(10))
+                .unwrap()
+        );
+        self.app.core.opencode_servers().close();
+        // The server process has released its executable and log once it ended.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while std::fs::remove_dir_all(&self.folder).is_err() {
+            assert!(Instant::now() < deadline, "the fake server did not end");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+fn eventually(condition: impl Fn() -> bool) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
+        if condition() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    false
+}
+
+fn usage(cost: Value) -> Value {
+    json!({"usage":{"cost":cost,"tokens":{"input":101,"output":49,"reasoning":31,"cache":{"read":2944,"write":6}}}})
+}
+
+#[test]
+fn discovery_of_version_2_lists_the_servers_models_with_their_variants() {
+    let server = FakeServer::with_turns(json!([]));
+    let status = server
+        .app
+        .check_provider(ProviderKind::OpenCode, &Cancellation::new())
+        .unwrap();
+    assert_eq!(status.state, InstallState::Ready, "{status:?}");
+    assert_eq!(status.version.as_deref(), Some("2.1.4"));
+    let start = &server.starts()[0];
+    assert_eq!(start["argv"][1], "serve");
+    assert!(
+        start["argv"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|arg| arg == "--stdio")
+    );
+    assert_eq!(start["env"]["OPENCODE_PASSWORD"], "<set>");
+    assert_eq!(start["env"]["OPENCODE_DISABLE_PROJECT_CONFIG"], "true");
+    assert_eq!(start["env"]["OPENCODE_DISABLE_CLAUDE_CODE"], "true");
+    let configuration: Value =
+        serde_json::from_str(start["env"]["OPENCODE_CONFIG_CONTENT"].as_str().unwrap()).unwrap();
+    assert_eq!(configuration["default_agent"], "peer-spec");
+    assert_eq!(
+        configuration["permissions"][0],
+        json!({"action":"*","resource":"*","effect":"deny"})
+    );
+    // A second discovery reuses the running server.
+    server
+        .app
+        .check_provider(ProviderKind::OpenCode, &Cancellation::new())
+        .unwrap();
+    assert_eq!(server.starts().len(), 1);
+}
+
+#[test]
+fn a_turn_streams_its_answer_records_cost_and_resumes_its_session() {
+    let server = FakeServer::with_turns(json!([[
+        {"reasoning":"Look at the README."},
+        {"child":"A subagent's text is not the answer."},
+        {"text":"OpenCode answer."},
+        usage(json!(0.0123))
+    ]]));
+    let first = server.finished(AgentActionIntent::Answer);
+    assert_eq!(first.status, AgentRunStatus::Completed, "{:?}", first.error);
+    let messages = server.messages();
+    assert!(
+        messages.iter().any(|body| body == "OpenCode answer."),
+        "{messages:?}"
+    );
+    assert!(!messages.iter().any(|body| body.contains("subagent")));
+    let usage = server
+        .app
+        .context_usage(&server.fixture.conversation_id)
+        .unwrap();
+    let ContextState::Reported(observation) = usage.state else {
+        panic!("usage not reported: {usage:?}");
+    };
+    assert_eq!(observation.footprint_tokens, 101 + 2944 + 6 + 49);
+    let cost = observation.session_cost.unwrap();
+    assert_eq!(
+        (cost.amount.as_str(), cost.currency.as_str()),
+        ("0.0123", "USD")
+    );
+    let created = server.requests("POST", "/api/session");
+    assert_eq!(created.len(), 1);
+    assert_eq!(created[0]["body"]["agent"], "peer-spec");
+    assert_eq!(
+        created[0]["body"]["model"],
+        json!({"providerID":"opencode","id":"free","variant":"high"})
+    );
+    assert_eq!(created[0]["body"]["permissions"][0]["effect"], "deny");
+    let environment = &server.requests("PUT", "/environment")[0]["body"]["variables"];
+    assert!(environment["TMPDIR"].is_string() && environment.get("OPENCODE_PASSWORD").is_none());
+    let prompt = &server.requests("POST", "/prompt")[0]["body"];
+    assert!(prompt["id"].as_str().unwrap().starts_with("msg_"));
+    server.reply_to_continue();
+    let second = server.finished(AgentActionIntent::Answer);
+    assert_eq!(
+        second.status,
+        AgentRunStatus::Completed,
+        "{:?}",
+        second.error
+    );
+    // The context's session is resumed on the same server, and its rules are set again.
+    assert_eq!(server.requests("POST", "/api/session").len(), 1);
+    assert_eq!(server.requests("PATCH", "").len(), 1);
+    let prompts = server.requests("POST", "/prompt");
+    assert_eq!(prompts.len(), 2);
+    assert_eq!(prompts[0]["path"], prompts[1]["path"]);
+    assert_ne!(prompts[0]["body"]["id"], prompts[1]["body"]["id"]);
+    assert_eq!(server.starts().len(), 1);
+}
+
+#[test]
+fn edits_inside_the_workspace_become_a_proposal_and_others_are_refused() {
+    let server = FakeServer::with_turns(json!([[
+        {"tool":{"name":"edit","input":{"filePath":"../../outside.md"}},
+         "permission":{"action":"edit","resources":["../../outside.md"]},
+         "write":{"path":"../../outside.md","text":"Must not be written."}},
+        {"tool":{"name":"edit","input":{"filePath":"README.md"}},
+         "permission":{"action":"edit","resources":["README.md"]},
+         "write":{"path":"README.md","text":"# Proposed\nReview me.\n"}},
+        {"text":"Changed the workspace for review."}
+    ]]));
+    let before = std::fs::read(server.fixture.root.join("spec/README.md")).unwrap();
+    let run = server.finished(AgentActionIntent::RequestEdit);
+    assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
+    assert_eq!(
+        std::fs::read(server.fixture.root.join("spec/README.md")).unwrap(),
+        before
+    );
+    assert!(
+        server
+            .app
+            .agent_run_proposal(&run.run_id)
+            .unwrap()
+            .is_some()
+    );
+    let replies: Vec<_> = server
+        .requests("POST", "/reply")
+        .into_iter()
+        .map(|reply| reply["body"]["decision"].clone())
+        .collect();
+    assert_eq!(replies, [json!("reject"), json!("once")]);
+    assert!(server.requests("POST", "/reply")[0]["body"]["message"].is_string());
+}
+
+#[test]
+fn a_question_form_is_shown_and_its_answer_returned() {
+    let server = FakeServer::with_turns(json!([[
+        {"form":[
+            {"key":"q0","title":"Colour","description":"Which colour?","type":"string","custom":true,
+             "options":[{"value":"Blue","label":"Blue","description":"Calm"},{"value":"Red","label":"Red"}]},
+            {"key":"q1","title":"Days","description":"Which days?","type":"multiselect",
+             "options":[{"value":"Mon","label":"Mon"},{"value":"Tue","label":"Tue"}]}
+        ]}
+    ]]));
+    let run = server.ask(AgentActionIntent::Answer);
+    let waiting = server.wait(&run.run_id, |run| {
+        run.status == AgentRunStatus::WaitingForAnswers
+    });
+    let request = waiting.question_request.clone().unwrap();
+    assert!(request.approval.is_none());
+    assert_eq!(request.questions.len(), 2);
+    assert_eq!(request.questions[0].question, "Which colour?");
+    server.answer(
+        &waiting,
+        vec![
+            AgentAnswer {
+                question_id: "q0".into(),
+                answers: vec!["Blue".into()],
+            },
+            AgentAnswer {
+                question_id: "q1".into(),
+                answers: vec!["Mon".into(), "Tue".into()],
+            },
+        ],
+    );
+    let finished = server.wait(&run.run_id, |run| !run.status.is_active());
+    assert_eq!(
+        finished.status,
+        AgentRunStatus::Completed,
+        "{:?}",
+        finished.error
+    );
+    let reply = &server.requests("POST", "/reply")[0];
+    assert!(reply["path"].as_str().unwrap().contains("/form/"));
+    assert_eq!(
+        reply["body"]["answer"],
+        json!({"q0":"Blue","q1":["Mon","Tue"]})
+    );
+}
+
+#[test]
+fn a_command_waits_for_approval_and_a_denial_lets_the_turn_continue() {
+    let marker =
+        std::env::temp_dir().join(format!("peer-opencode2-command-{}", uuid::Uuid::new_v4()));
+    let server = FakeServer::with_turns(json!([[
+        {"tool":{"name":"shell","input":{"command":"git status","workdir":"."}},
+         "permission":{"action":"shell","resources":["git status"]},
+         "write":{"path":marker,"text":"ran"}},
+        {"text":"Done without the command."}
+    ]]));
+    let run = server.ask(AgentActionIntent::Answer);
+    let waiting = server.wait(&run.run_id, |run| {
+        run.status == AgentRunStatus::WaitingForAnswers
+    });
+    let approval = waiting.question_request.clone().unwrap().approval.unwrap();
+    assert_eq!(approval.command.as_deref(), Some("git status"));
+    server.answer(
+        &waiting,
+        vec![AgentAnswer {
+            question_id: "approval".into(),
+            answers: vec!["Deny".into()],
+        }],
+    );
+    let finished = server.wait(&run.run_id, |run| !run.status.is_active());
+    assert_eq!(
+        finished.status,
+        AgentRunStatus::Completed,
+        "{:?}",
+        finished.error
+    );
+    assert!(!marker.exists());
+    let reply = &server.requests("POST", "/reply")[0]["body"];
+    assert_eq!(reply["decision"], "reject");
+    assert!(
+        server
+            .messages()
+            .iter()
+            .any(|body| body == "Done without the command.")
+    );
+}
+
+#[test]
+fn a_steer_is_confirmed_when_opencode_records_it_and_lands_in_the_turn() {
+    let server = FakeServer::new(json!({
+        "turns":[[{"text":"First."},{"wait_steer":true}]],
+        "steer_steps":[{"sleep":1500},{"text":"Steered."}]
+    }));
+    let run = server.ask(AgentActionIntent::Answer);
+    server.wait(&run.run_id, |run| {
+        run.status == AgentRunStatus::Running && !server.requests("POST", "/prompt").is_empty()
+    });
+    let request = uuid::Uuid::new_v4().to_string();
+    let receipt = server
+        .app
+        .steer_text(&run.run_id, &request, "Also check the README.")
+        .unwrap();
+    assert!(eventually(|| server
+        .app
+        .agent_steering(&request)
+        .unwrap()
+        .unwrap()
+        .status
+        == AgentSteeringStatus::Delivered));
+    // Confirmed while the turn still runs: on delivery, not at the end of the loop.
+    assert!(
+        server
+            .app
+            .agent_run(&run.run_id)
+            .unwrap()
+            .status
+            .is_active()
+    );
+    let finished = server.wait(&run.run_id, |run| !run.status.is_active());
+    assert_eq!(
+        finished.status,
+        AgentRunStatus::Completed,
+        "{:?}",
+        finished.error
+    );
+    let prompts = server.requests("POST", "/prompt");
+    assert_eq!(prompts[1]["body"]["delivery"], "steer");
+    assert_eq!(prompts[1]["body"]["text"], "Also check the README.");
+    let messages = server
+        .app
+        .list_messages(&server.fixture.conversation_id, 0)
+        .unwrap();
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.id == receipt.message_id)
+    );
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.body == "First.\n\nSteered."),
+        "{messages:?}"
+    );
+}
+
+#[test]
+fn a_refused_steer_returns_to_the_list() {
+    let server = FakeServer::new(json!({
+        "turns":[[{"text":"First."},{"sleep":1500}]],
+        "steer":"refuse"
+    }));
+    let run = server.ask(AgentActionIntent::Answer);
+    server.wait(&run.run_id, |run| {
+        run.status == AgentRunStatus::Running && !server.requests("POST", "/prompt").is_empty()
+    });
+    let request = uuid::Uuid::new_v4().to_string();
+    server
+        .app
+        .steer_text(&run.run_id, &request, "Try this instead.")
+        .unwrap();
+    let finished = server.wait(&run.run_id, |run| !run.status.is_active());
+    assert_eq!(
+        finished.status,
+        AgentRunStatus::Completed,
+        "{:?}",
+        finished.error
+    );
+    let rejected = server.app.agent_steering(&request).unwrap().unwrap();
+    assert_eq!(rejected.status, AgentSteeringStatus::Rejected);
+    assert_eq!(rejected.detail.as_deref(), Some(steering::RETURNED));
+}
+
+#[test]
+fn stop_interrupts_the_session_and_its_children_and_keeps_the_server() {
+    let server = FakeServer::with_turns(json!([[
+        {"child":"Working in a subagent."},
+        {"wait_interrupt":true}
+    ]]));
+    let run = server.ask(AgentActionIntent::Answer);
+    server.wait(&run.run_id, |run| {
+        run.status == AgentRunStatus::Running && !server.requests("POST", "/prompt").is_empty()
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    server.app.stop_agent(&run.run_id).unwrap();
+    let stopped = server.wait(&run.run_id, |run| !run.status.is_active());
+    assert_eq!(stopped.status, AgentRunStatus::Stopped);
+    let interrupts = server.requests("POST", "/interrupt");
+    assert_eq!(interrupts.len(), 2, "{interrupts:?}");
+    let session = server.requests("POST", "/prompt")[0]["path"]
+        .as_str()
+        .unwrap()
+        .replace("/prompt", "/interrupt");
+    assert_eq!(interrupts[1]["path"], session.as_str());
+    assert!(server.app.core.opencode_servers().is_running());
+}
+
+#[test]
+fn saved_project_approvals_and_failures_are_refused_without_their_detail() {
+    let server = FakeServer::new(json!({
+        "saved":[{"action":"shell","resource":"*","effect":"allow"}],
+        "turns":[[{"text":"Must not run."}]]
+    }));
+    let refused = server.finished(AgentActionIntent::Answer);
+    assert_eq!(refused.status, AgentRunStatus::Failed);
+    assert!(
+        refused
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("saved approvals"),
+        "{:?}",
+        refused.error
+    );
+    assert!(server.requests("POST", "/prompt").is_empty());
+    drop(server);
+
+    let server = FakeServer::with_turns(json!([[{"fail":"ProviderAuthError"}]]));
+    let failed = server.finished(AgentActionIntent::Answer);
+    assert_eq!(failed.status, AgentRunStatus::Failed);
+    let error = failed.error.unwrap();
+    assert!(
+        error.contains("ProviderAuthError") && !error.contains("secret"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_crashed_server_is_replaced_and_an_idle_one_stops() {
+    let server = FakeServer::new(json!({}));
+    let marker = server.folder.join("crashed");
+    fake_provider::write_script(
+        &server
+            .folder
+            .join(format!("opencode{}", std::env::consts::EXE_SUFFIX)),
+        &json!({"log":server.log,"turns":[[{"exit_once":marker},{"text":"Recovered."}]]}),
+    );
+    let crashed = server.finished(AgentActionIntent::Answer);
+    assert_eq!(crashed.status, AgentRunStatus::Failed);
+    assert!(
+        crashed.error.as_deref().unwrap().contains("OpenCode ended"),
+        "{:?}",
+        crashed.error
+    );
+    server.reply_to_continue();
+    let next = server.finished(AgentActionIntent::Answer);
+    assert_eq!(next.status, AgentRunStatus::Completed, "{:?}", next.error);
+    assert_eq!(server.starts().len(), 2);
+    let servers = server.app.core.opencode_servers();
+    assert!(servers.is_running());
+    servers.set_idle_limit(Duration::from_millis(200));
+    assert!(eventually(|| !servers.is_running()));
+}
+
+/// Deliberate check against an installed OpenCode 2.x with a free model (no cost): a Request edit
+/// turn that edits the fixture's README through a permission request and answers, so the edit
+/// becomes a proposal and the reported session cost is zero. `PEER_SPEC_REAL_OPENCODE2` names the
+/// native program (for example `<prefix>\node_modules\@opencode\cli\bin\opencode.exe`) and
+/// `PEER_SPEC_REAL_OPENCODE2_MODEL` the model (default `opencode/deepseek-v4.1-flash-free`).
+#[test]
+#[ignore = "runs the installed OpenCode 2.x with a free model; no paid model call"]
+fn real_opencode2_free_model_edit() {
+    let executable = std::env::var("PEER_SPEC_REAL_OPENCODE2")
+        .expect("PEER_SPEC_REAL_OPENCODE2 names the installed OpenCode 2.x program");
+    let model = std::env::var("PEER_SPEC_REAL_OPENCODE2_MODEL")
+        .unwrap_or_else(|_| "opencode/deepseek-v4.1-flash-free".into());
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let program = ProviderProgram {
+        enabled: true,
+        executable_path: Some(executable),
+    };
+    app.save_provider_program(ProviderKind::OpenCode, program.clone())
+        .unwrap();
+    let (status, offered) =
+        super::super::discover(&app.core, &program, &fixture.root, &Cancellation::new()).unwrap();
+    assert_eq!(status.state, InstallState::Ready, "{status:?}");
+    let chosen = offered
+        .iter()
+        .find(|offered| offered.id == model)
+        .unwrap_or_else(|| panic!("OpenCode offers {model}"));
+    app.save_default_model(&InlineChatDefaults {
+        model: crate::agent::ModelRef {
+            provider: ProviderKind::OpenCode,
+            model_id: model.clone(),
+        },
+        reasoning_effort: chosen.default_reasoning_effort.clone(),
+    })
+    .unwrap();
+    let draft = app
+        .start_reply_draft(&fixture.conversation_id, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    let draft = app
+        .save_draft(
+            &draft.id,
+            draft.revision,
+            &draft.title,
+            "Use your edit tool once to append the line `Edited by OpenCode 2.` to README.md in the current directory. Do not run commands. Then reply briefly.",
+        )
+        .unwrap();
+    app.submit_message(&draft.id, draft.revision, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    let conversation = app.read_conversation(&fixture.conversation_id).unwrap();
+    let trigger = app
+        .latest_human_message(&fixture.conversation_id)
+        .unwrap()
+        .unwrap();
+    let run = app
+        .begin_agent_action(
+            &fixture.conversation_id,
+            &uuid::Uuid::new_v4().to_string(),
+            conversation.message_version,
+            &trigger.id,
+            AgentActionIntent::RequestEdit,
+            None,
+        )
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(300);
+    let finished = loop {
+        let current = app.agent_run(&run.run_id).unwrap();
+        if !current.status.is_active() {
+            break current;
+        }
+        assert!(Instant::now() < deadline, "the real turn did not finish");
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    assert_eq!(
+        finished.status,
+        AgentRunStatus::Completed,
+        "{:?}",
+        finished.error
+    );
+    assert!(app.agent_run_proposal(&run.run_id).unwrap().is_some());
+    let usage = app.context_usage(&fixture.conversation_id).unwrap();
+    let ContextState::Reported(observation) = usage.state else {
+        panic!("usage not reported: {usage:?}");
+    };
+    let cost = observation
+        .session_cost
+        .expect("OpenCode reported its session cost");
+    assert_eq!((cost.amount.as_str(), cost.currency.as_str()), ("0", "USD"));
+    println!(
+        "Real OpenCode 2.x {model}: {} tokens, cost {} {}",
+        observation.footprint_tokens, cost.amount, cost.currency
+    );
+    app.stop_all_agents().unwrap();
+    app.core.opencode_servers().close();
+}

@@ -51,6 +51,17 @@ pub(crate) fn install_claude(directory: &Path, script: &Value) -> PathBuf {
     path
 }
 
+/// Installs a copy of `fake-opencode` (`tools/fake-opencode`, the scripted OpenCode 2.x server)
+/// as `directory/opencode` (with the platform's executable suffix) that runs `script`, and returns
+/// the executable's path. Build it first with `cargo build -p peer-spec-core --bin fake-opencode`
+/// for a `--lib`-only test run.
+pub(crate) fn install_opencode(directory: &Path, script: &Value) -> PathBuf {
+    let path = directory.join(format!("opencode{}", std::env::consts::EXE_SUFFIX));
+    std::fs::copy(built_program("fake-opencode"), &path).unwrap();
+    write_script(&path, script);
+    path
+}
+
 /// Replaces the script of the installed fake at `path`.
 pub(crate) fn write_script(path: &Path, script: &Value) {
     std::fs::write(
