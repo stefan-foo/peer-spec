@@ -50,11 +50,17 @@ RecentBranch { reference: String, name: String, remote: bool }
 ```
 
 - `ahead`, `behind` come from `rev-list --left-right --count HEAD...@{upstream}`; `0` and `0` when there is no
-  upstream (the `upstream` field says which). `last_fetch` is the mtime of `FETCH_HEAD` (the common directory's), or
-  `None` when the repository was never fetched.
+  upstream (the `upstream` field says which). `last_fetch` is the newest mtime of `FETCH_HEAD` in the common directory and in
+  each linked worktree's Git directory (`<common>/worktrees/<name>`), because Git writes `FETCH_HEAD` per worktree
+  while the remote-tracking refs, and so the counts, are shared (found in T1 with Git 2.42); `None` when no worktree
+  ever fetched. An upstream that is configured but whose remote-tracking ref is gone keeps its name in `upstream` and
+  counts `0` and `0`.
 - Recent branches: `git reflog show --format=%gs -n 200 HEAD` parsed for `checkout: moving from A to B`, newest first,
   deduplicated, branches that no longer exist dropped, the current one excluded; at most 5. A detached name (a commit
-  id) is skipped.
+  id) is skipped. Each entry gives B, then A, so the branch a clone started on counts; a name that is not a local
+  branch but an existing remote-tracking branch (a detached checkout of it) is returned as remote; symbolic refs
+  (`origin/HEAD`) are skipped as in the snapshot. Outside Git the read is `Unavailable`, like the other repository
+  reads.
 - Change times: for a branch preview, one `git log --format=%ct --name-only -z` pass limited to the configured roots
   at the tip, folded into the newest time per specification folder (bounded like `branch_specifications`: 10,000
   entries per root, and a commit limit of 2,000 with the remainder shown without a time). For an opened project the
