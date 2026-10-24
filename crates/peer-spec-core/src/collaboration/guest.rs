@@ -662,8 +662,9 @@ fn open_paths(
 
 /// Opens one data connection with the host pinned and attaches it as `path`: a control attach
 /// (no token) returns the new group's token; an object or presence attach presents it.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
-pub fn attach(
+pub(crate) fn attach(
     scope: &Arc<CollaborationConnectionScope>,
     identity: &DeviceIdentity,
     host: KeyPin,
@@ -700,8 +701,9 @@ struct GroupMembership {
     member: WireUuid,
 }
 
-/// [`attach`] with a prepared pinned configuration, an explicit socket owner and the Hello to
-/// send.
+/// Opens one data connection for `owner` with the pinned `config` and attaches it as `path`,
+/// sending `hello`: a control attach (no token) returns the new group's token; an object or
+/// presence attach presents it.
 #[allow(clippy::too_many_arguments)]
 fn attach_path(
     owner: SocketOwner<'_>,
