@@ -26,7 +26,7 @@ use crate::collaboration::share::{
 };
 use crate::execution::recover_lock;
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
@@ -61,6 +61,9 @@ impl Live {
 /// What the link last reported: written by the sink on the link's threads, read by status.
 pub(crate) struct LiveStatus {
     link: Mutex<LinkState>,
+    /// The link ended and its binding records the end: the entry is released
+    /// ([`ReplicaRuntime::remove_ended`]) and the replica stays readable from its binding.
+    end_recorded: AtomicBool,
     /// The host's last presence state and when it arrived.
     presence: Mutex<(Vec<PresenceEntry>, Instant)>,
     /// This person's own agent turn in a shared discussion, as last set.
@@ -110,6 +113,7 @@ impl LiveStatus {
         }
         Arc::new(Self {
             link: Mutex::new(LinkState::Connecting),
+            end_recorded: AtomicBool::new(false),
             presence: Mutex::new((Vec::new(), Instant::now())),
             activity: Mutex::new(None),
             activities: RunActivities::default(),
@@ -154,6 +158,11 @@ impl LiveStatus {
 
     pub(super) fn link(&self) -> LinkState {
         recover_lock(&self.link).clone()
+    }
+
+    /// The binding recorded the link's end; the entry may be released.
+    pub(super) fn record_end(&self) {
+        self.end_recorded.store(true, Ordering::SeqCst);
     }
 
     /// Records the host's presence state; the new presence version when it differs from the
@@ -368,6 +377,21 @@ impl ReplicaRuntime {
 
     pub(super) fn remove(&self, session: WireUuid) -> Option<Live> {
         recover_lock(&self.live).remove(&session)
+    }
+
+    /// Removes the live replica of `session` once the binding recorded its link's end
+    /// ([`LiveStatus::record_end`]), for the caller to stop; `None` while it is not ended.
+    pub(super) fn remove_ended(&self, session: WireUuid) -> Option<Live> {
+        let mut live = recover_lock(&self.live);
+        if !live
+            .get(&session)?
+            .status
+            .end_recorded
+            .load(Ordering::SeqCst)
+        {
+            return None;
+        }
+        live.remove(&session)
     }
 
     /// Tells the link of `session` that its outbox grew.
