@@ -6,8 +6,7 @@
 //!   SQLite writer connection and the in-memory records that change together with SQL rows. It is
 //!   held only for one short transaction, never across directory walks, source-file reads or
 //!   hashing, rendering, Git, provider processes or file deletion. The remaining exceptions are
-//!   `recover_source_review` (it observes and settles one specification's blocked source
-//!   operations; startup recovery runs before the store is shared) and bounded reads or writes of
+//!   startup recovery (it runs before the store is shared) and bounded reads or writes of
 //!   retained objects and personal settings files;
 //! - the [`ReadPool`] lends one of two read-only WAL connections per query and is never held
 //!   across file-system work;

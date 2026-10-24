@@ -32,7 +32,6 @@ reopened and verified before publication. On restart, a published folder is regi
 verified stage with publication intent is published; an owned partial stage is removed. Unknown
 or replaced entries produce a failed creation offering Discard, which removes only journal-owned
 entries and keeps user files. Failed creations do not block other creation or project closure.
-`specification_origin` retains the original proposal, run, discussion and file revisions.
 
 Focused core checks: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- creation recovery
 journal review::creation conversations`, then `--test project_lifecycle --test workbench_flows

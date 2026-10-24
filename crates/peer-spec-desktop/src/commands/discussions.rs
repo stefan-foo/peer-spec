@@ -2,7 +2,7 @@
 //! messages, anchors and reattachment, and the actions on a discussion (read state, rename,
 //! resolve, edit a message, copy, delete) and opening one in its own window. The core owns ordering, filters, unread state, paging,
 //! the editable message, attachment and every concurrency check; these commands only forward its
-//! calls on the lane the native app's FFI uses. Composing and sending are in `composer`.
+//! calls on the matching execution lane. Composing and sending are in `composer`.
 
 use peer_spec_core::anchors::{AnchorKind, Utf16Range};
 use peer_spec_core::conversations::{
@@ -121,20 +121,6 @@ pub async fn message_page(
     let workbench = workbench(&launched)?;
     submit(Lane::Interactive, move |_| {
         workbench.message_page(&conversation_id, after)
-    })
-    .await
-}
-
-/// The immutable original evidence of an inline discussion and where the core finds it in the
-/// current source of its own file now; `null` for a global discussion.
-#[tauri::command(rename_all = "snake_case")]
-pub async fn read_conversation_anchor(
-    launched: State<'_, LaunchedWorkbench>,
-    conversation_id: String,
-) -> Result<Option<DiscussionAnchor>, WorkbenchFailure> {
-    let workbench = workbench(&launched)?;
-    submit(Lane::Interactive, move |_| {
-        workbench.read_conversation_anchor(&conversation_id, None)
     })
     .await
 }

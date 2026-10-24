@@ -96,7 +96,6 @@ pub use providers::{
 pub(crate) use questions::AWAITING_ANSWER;
 pub(crate) use requests::steerable_after_ordinal;
 pub use requests::{AgentRequestReceipt, PersonAgent, RecipientUnavailable, SteerWithMessage};
-pub use run_summaries::AgentRunSummary;
 pub(crate) use run_summaries::{
     ACTIVE_RUN, DISCUSSION_TURN, WORKER_RUN, discussion_turn_id, failure_dismissed,
     is_discussion_turn, latest_personal_run_failed, personal_run_ids, upgrade_to_34,
@@ -444,7 +443,6 @@ struct CapturedRequest<'a> {
     pub action: (AgentActionIntent, &'a str),
     /// The frozen input of a queued job being dispatched; `None` freezes a new admission.
     pub queued: Option<capture::FrozenInput>,
-    pub run_now_version: Option<i64>,
 }
 
 /// The inputs of a new admission read without the writer: the capture context (repository walk,
@@ -1090,7 +1088,6 @@ impl Workbench {
                 refinement_proposal_id,
                 action: (intent, trigger_message_id),
                 queued: None,
-                run_now_version: None,
             },
             choice,
         )
@@ -1155,12 +1152,8 @@ impl Workbench {
             refinement_proposal_id,
             action: action_request,
             queued,
-            run_now_version,
         } = request;
         crate::conversations::deletion::require_live(transaction, conversation_id)?;
-        if let Some(version) = run_now_version {
-            scheduling::claim_parallel_dispatch(state, run_id, version)?;
-        }
         if let Some(run) = persistence::load(transaction, run_id)?
             && run.status != AgentRunStatus::Queued
         {
@@ -1647,17 +1640,6 @@ impl Workbench {
         Ok(run)
     }
 
-    /// What contained the run's provider session: its containment policy and probe versions, the
-    /// enforcement matrix that passed the probe and the integrations the provider reported (D19,
-    /// REQ-053.3, REQ-053.8). `None` until the session opened, and for runs from before schema
-    /// 12.
-    pub fn agent_run_containment(
-        &self,
-        run_id: &str,
-    ) -> Result<Option<RunContainment>, WorkbenchError> {
-        let reads = self.core.reads()?;
-        persistence::containment(&reads, run_id)
-    }
     /// The protection new agent contexts of `provider` get on this computer, for Settings
     /// (REQ-053.8, SPEC-021 REQ-142.1): for a provider whose protection is checked on request
     /// ([`ProtectionCheck::OnRequest`]), the current policy version and this OS's expected
@@ -2132,9 +2114,7 @@ fn prepare_run(
             })
             .transpose()?;
         stop.check_now()?;
-        let state = state
-            .writer()
-            .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+        let state = state.writer()?;
         let transaction = rusqlite::Transaction::new_unchecked(
             &state.store.connection,
             rusqlite::TransactionBehavior::Immediate,
@@ -2197,9 +2177,7 @@ fn prepare_run(
             // If the outcome cannot be stored, retain the reservation for lease-based recovery.
             // Re-read before cleanup: a commit with an uncertain result may already be Ready.
             let cleanup = {
-                let state = state
-                    .writer()
-                    .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+                let state = state.writer()?;
                 run = persistence::load(&state.store.connection, &run.run_id)?
                     .ok_or_else(|| unavailable("Admitted run is unavailable."))?;
                 drop(state);
@@ -2209,9 +2187,7 @@ fn prepare_run(
                     None
                 }
             };
-            let state = state
-                .writer()
-                .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+            let state = state.writer()?;
             let transaction = rusqlite::Transaction::new_unchecked(
                 &state.store.connection,
                 rusqlite::TransactionBehavior::Immediate,

@@ -1,6 +1,6 @@
 //! Startup assertion that the linked SQLite library is the reviewed build (REQ-072.2, design §2.6).
 //!
-//! The reviewed source ID is compiled in from `PEERSPEC_SQLITE_SOURCE_ID`, which `build-app.sh` and
+//! The reviewed source ID is compiled in from `PEERSPEC_SQLITE_SOURCE_ID`, which `run-desktop.sh` and
 //! `test-core.sh` (macOS) and `tools/sqlite-build` (Windows, Linux, CI) export from the vendored
 //! SQLite build manifest. Release builds refuse storage on
 //! any difference; debug builds report it as a warning so ad hoc development builds stay usable.

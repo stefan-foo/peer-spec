@@ -160,7 +160,8 @@ fn append(path: &Value, line: &str) {
             .append(true)
             .open(path)
             .unwrap();
-        writeln!(file, "{line}").unwrap();
+        // One write per line, so a reader never sees a partial line.
+        file.write_all(format!("{line}\n").as_bytes()).unwrap();
     }
 }
 

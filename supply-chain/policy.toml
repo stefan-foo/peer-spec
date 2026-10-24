@@ -64,16 +64,6 @@ rejected = [
     "SSPL-1.0",
 ]
 
-# EPL-2.0 is allowed only for these unmodified components, listed in notices and tracked as
-# replaceable (ADR-005). The UniFFI entry predates D30, which now allows MPL-2.0 for every
-# unmodified registry package; it is kept because deny.toml repeats it and the consistency check
-# compares the two, and it still records that UniFFI is replaceable.
-[[weak-copyleft-exception]]
-ecosystem = "cargo"
-names = ["uniffi", "uniffi_bindgen", "uniffi_core", "uniffi_internal_macros", "uniffi_macros", "uniffi_meta", "uniffi_pipeline", "uniffi_udl"]
-license = "MPL-2.0"
-replaceable-by = "Retiring the native app removes UniFFI."
-
 # Per-crate licence exceptions for build-only crates (D34). cargo-deny has no build-only class, so
 # deny.toml admits each licence for the exact crate version only; `consistency` requires deny.toml's
 # exceptions to equal the weak-copyleft cargo exceptions plus these.
@@ -89,6 +79,8 @@ license = "CDLA-Permissive-2.0"
 reason = "Reached only through cef-dll-sys's build-dependency download-cef; never shipped."
 approval = "user, D34, 2026-10-05"
 
+# EPL-2.0 is allowed only for these unmodified components, listed in notices and tracked as
+# replaceable (ADR-005).
 [[weak-copyleft-exception]]
 ecosystem = "renderer"
 names = ["elkjs"]
@@ -203,15 +195,12 @@ product = "Peer Spec desktop"
 shipped-crates = ["peer-spec-desktop", "peer-spec-probe"]
 npm = true
 
-# The native Swift app that `scripts/build-app.sh` builds. The Tauri desktop app is not part of
-# the macOS bundle it produces; add `peer-spec-desktop` and `npm = true` when a macOS desktop
-# package ships (T5.2).
 [[release-target]]
 target = "aarch64-apple-darwin"
 os = "macos"
-product = "Peer Spec"
-shipped-crates = ["peer-spec-ffi", "peer-spec-probe"]
-npm = false
+product = "Peer Spec desktop"
+shipped-crates = ["peer-spec-desktop", "peer-spec-probe"]
+npm = true
 
 # The vendored renderer (`vendor/renderer/manifest.json`) ships in every target. `version` pins
 # the audited release; `verify-renderer` compares it with the manifest and the manifest's file
@@ -325,9 +314,7 @@ evidence = "The archive has no licence file and no README; Cargo.toml declares A
 
 [[license-text-fallback]]
 crates = [
-    "selectors@0.24.0", "selectors@0.38.0", "uniffi@0.32.1", "uniffi_bindgen@0.32.1",
-    "uniffi_core@0.32.1", "uniffi_internal_macros@0.32.1", "uniffi_macros@0.32.1",
-    "uniffi_meta@0.32.1", "uniffi_pipeline@0.32.1", "uniffi_udl@0.32.1",
+    "selectors@0.24.0", "selectors@0.38.0",
 ]
 licenses = ["MPL-2.0"]
 evidence = "The archives have no licence file; Cargo.toml declares MPL-2.0 (D30: unmodified registry source)."

@@ -2,7 +2,7 @@
 //!
 //! Message names, payload schemas, limits and the scheme-neutral reference attributes shared by
 //! the shared renderer (`renderer/`) and its hosts live here as Rust constants. [`document`] turns
-//! them into the checked-in `renderer/protocol.json`, which the renderer and the Swift app read; a
+//! them into the checked-in `renderer/protocol.json`, which the renderer and its host read; a
 //! test fails when the file differs from the constants. This module depends on nothing but
 //! `serde`, `serde_json` and the heading-anchor grammar (`heading_anchor`, which takes its constants
 //! from here), and is depended on by the document presentation (`reader`) and citation parsing
@@ -10,9 +10,8 @@
 //!
 //! Both directions are described. Renderer-to-host messages (`messages`) are what the renderer
 //! posts through `peerSpecHost.post`. Host-to-renderer calls (`hostMessages`) are the renderer
-//! functions a host invokes; the native macOS app calls them directly, while a host that runs the
-//! renderer in a sandboxed frame (the Tauri desktop app, SPEC-008 design §7.3) sends them as `call`
-//! envelopes (`frame`) through `postMessage`. [`check_frame_message`] is the host-side validation
+//! functions a host invokes; the host runs the renderer in a sandboxed frame (the Tauri desktop
+//! app, SPEC-008 design §7.3) and sends them as `call` envelopes (`frame`) through `postMessage`. [`check_frame_message`] is the host-side validation
 //! of every envelope such a frame posts (S-10).
 //!
 //! Regenerate the file after changing a constant with
@@ -640,19 +639,10 @@ const MESSAGES: &[Message] = &[
             Field::new("geometry", Kind::Record("viewportRectangle")).nullable(),
         ],
     },
-    Message {
-        name: "startDiscussion",
-        purpose: "The user asked to start a discussion on a source selection from a block's start control. Sent only while setDiscussionCreationEnabled is on, which the native macOS app uses until it adopts pointer mode (SPEC-015 REQ-090).",
-        fields: &[
-            GENERATION,
-            Field::new("selection", Kind::Record("selection")),
-            Field::new("geometry", Kind::Record("viewportRectangle")).nullable(),
-        ],
-    },
 ];
 
-/// A host-to-renderer call: a renderer function and its arguments, in call order. The native
-/// macOS app calls the function directly; a frame host sends a `call` envelope naming the message.
+/// A host-to-renderer call: a renderer function and its arguments, in call order. The frame host
+/// sends a `call` envelope naming the message.
 /// The renderer function validates its arguments itself.
 struct HostMessage {
     name: &'static str,
@@ -665,12 +655,6 @@ const GENERATION_ID: Field = Field::new("generationID", Kind::String);
 const MARKER_ID: Field = Field::new("markerID", Kind::String).limited("maximumIdentifierBytes");
 
 const HOST_MESSAGES: &[HostMessage] = &[
-    HostMessage {
-        name: "clearDiscussionFind",
-        function: "peerSpecClearDiscussionFind",
-        purpose: "Removes the find highlight from a discussion transcript.",
-        arguments: &[],
-    },
     HostMessage {
         name: "clearFind",
         function: "peerSpecClearFind",
@@ -685,12 +669,6 @@ const HOST_MESSAGES: &[HostMessage] = &[
             Field::new("copyID", Kind::Integer).limited("maximumPlacementSequence"),
             Field::new("copied", Kind::Boolean),
         ],
-    },
-    HostMessage {
-        name: "discussionTexts",
-        function: "peerSpecDiscussionTexts",
-        purpose: "The searchable text of each discussion message's markup, in order.",
-        arguments: &[Field::new("markup", Kind::Strings)],
     },
     HostMessage {
         name: "findInDocument",
@@ -710,15 +688,6 @@ const HOST_MESSAGES: &[HostMessage] = &[
             GENERATION_ID,
             Field::new("reveal", Kind::Boolean),
             Field::new("reserveScrollSpace", Kind::Boolean),
-        ],
-    },
-    HostMessage {
-        name: "highlightDiscussionFind",
-        function: "peerSpecHighlightDiscussionFind",
-        purpose: "Highlights a find match in a discussion transcript and returns its rectangle.",
-        arguments: &[
-            Field::new("start", Kind::Integer).limited("maximumTextOffset"),
-            Field::new("length", Kind::Integer).limited("maximumTextOffset"),
         ],
     },
     HostMessage {
@@ -758,26 +727,6 @@ const HOST_MESSAGES: &[HostMessage] = &[
         arguments: &[Field::new("anchor", Kind::String)],
     },
     HostMessage {
-        name: "revealDiscussionCard",
-        function: "peerSpecRevealDiscussionCard",
-        purpose: "Scrolls so that an overlay discussion card of the given height fits below its block.",
-        arguments: &[
-            MARKER_ID,
-            GENERATION_ID,
-            Field::new("height", Kind::Number).limited("maximumGeometryMagnitude"),
-            Field::new("viewportHeight", Kind::Number).limited("maximumGeometryMagnitude"),
-        ],
-    },
-    HostMessage {
-        name: "revealInlineSlot",
-        function: "peerSpecRevealInlineSlot",
-        purpose: "Scrolls a host-owned inline slot into view.",
-        arguments: &[
-            Field::new("slotID", Kind::String).limited("maximumIdentifierBytes"),
-            GENERATION_ID,
-        ],
-    },
-    HostMessage {
         name: "revealSpan",
         function: "peerSpecRevealSpan",
         purpose: "Shows the passage of a source span (a line a link or citation names) a third of the way down the view, briefly highlighted; returns false when the generation is stale or the span has no element.",
@@ -795,12 +744,6 @@ const HOST_MESSAGES: &[HostMessage] = &[
             GENERATION_ID,
             Field::new("requestID", Kind::String).nullable(),
         ],
-    },
-    HostMessage {
-        name: "setDiscussionCreationEnabled",
-        function: "peerSpecSetDiscussionCreationEnabled",
-        purpose: "Shows or hides the block start controls (startDiscussion): the native macOS app's affordance until it adopts pointer mode. The Tauri host uses setPointerMode instead.",
-        arguments: &[Field::new("enabled", Kind::Boolean), GENERATION_ID],
     },
     HostMessage {
         name: "setDiscussionMarkers",
@@ -854,7 +797,7 @@ const HOST_MESSAGES: &[HostMessage] = &[
     HostMessage {
         name: "setMagnification",
         function: "peerSpecSetMagnification",
-        purpose: "Magnifies the document by a factor (1 is actual size). Defined by the Tauri host's shim only; the native app scales its web view.",
+        purpose: "Magnifies the document by a factor (1 is actual size). Defined by the Tauri host's shim only.",
         arguments: &[Field::new("factor", Kind::Number)],
     },
     HostMessage {
@@ -875,7 +818,7 @@ const HOST_MESSAGES: &[HostMessage] = &[
     HostMessage {
         name: "setPresentation",
         function: "peerSpecSetPresentation",
-        purpose: "Sets the appearance (`light` or `dark`), the font stacks and the reading presentation of the host's theme: the text size in pixels (`minimumReaderSize` to `maximumReaderSize`), the line width (`narrow`, `medium`, `wide`, or `full` for no maximum) or an optional custom `widthPercent` (30 to 100, null selects the preset), and the line spacing (`compact` or `comfortable`), which apply to documents and discussion messages (REQ-094.3). `fontFamily` is the reading font's stack. Defined by the Tauri host's shim only; the native app's web view follows the system.",
+        purpose: "Sets the appearance (`light` or `dark`), the font stacks and the reading presentation of the host's theme: the text size in pixels (`minimumReaderSize` to `maximumReaderSize`), the line width (`narrow`, `medium`, `wide`, or `full` for no maximum) or an optional custom `widthPercent` (30 to 100, null selects the preset), and the line spacing (`compact` or `comfortable`), which apply to documents and discussion messages (REQ-094.3). `fontFamily` is the reading font's stack. Defined by the Tauri host's shim only.",
         arguments: &[
             Field::new("appearance", Kind::String),
             Field::new("fontFamily", Kind::String).limited("maximumIdentifierBytes"),
@@ -903,12 +846,6 @@ const HOST_MESSAGES: &[HostMessage] = &[
                 .non_negative(),
             Field::new("scrollSequence", Kind::Integer).limited("maximumPlacementSequence"),
         ],
-    },
-    HostMessage {
-        name: "startDiscussionOnFocusedBlock",
-        function: "peerSpecStartDiscussionOnFocusedBlock",
-        purpose: "Starts a discussion on the focused marker's block, as its start control would (native macOS app only, with setDiscussionCreationEnabled).",
-        arguments: &[MARKER_ID, GENERATION_ID],
     },
     HostMessage {
         name: "zoomDiagram",
@@ -1593,7 +1530,6 @@ mod tests {
         let scripts: String = [
             "renderer.js",
             "diagram-viewport.js",
-            "discussion-find.js",
             "host-bridge.js",
             "hosts/tauri.js",
         ]
@@ -2000,7 +1936,6 @@ mod tests {
                 "scrollOverview",
                 "shortcut",
                 "sourceSelection",
-                "startDiscussion",
             ]
         );
     }

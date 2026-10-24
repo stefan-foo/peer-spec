@@ -19,11 +19,13 @@
 //! ([`record_session`]): a capable session registers its live turn; one that is not records why,
 //! and the follow-up list shows that reason on Steer now.
 use super::{
-    AgentRun, AgentRunStatus, AgentSteering, AgentSteeringStatus, Capability, persistence,
+    AgentRun, AgentRunStatus, AgentSteering, AgentSteeringStatus, Capability, ProviderKind,
+    persistence,
 };
 use crate::conversations::DiscussionOwner;
-use crate::{CoreState, Workbench, WorkbenchError, WriterSection};
+use crate::{CoreState, Workbench, WorkbenchError};
 use rusqlite::{Connection, OptionalExtension, params};
+use std::time::{Duration, Instant};
 
 pub(crate) const SCHEMA: &str = "
 CREATE TABLE agent_live_turns (
@@ -346,7 +348,7 @@ pub(super) fn sending_refusal() -> WorkbenchError {
 }
 
 /// Whether `run_id` has steering waiting to be claimed. A read for the worker's fallback re-check.
-pub(super) fn has_queued(db: &Connection, run_id: &str) -> Result<bool, WorkbenchError> {
+fn has_queued(db: &Connection, run_id: &str) -> Result<bool, WorkbenchError> {
     Ok(db.query_row(
         "SELECT EXISTS(SELECT 1 FROM agent_steering WHERE run_id=?1 AND status='Queued')",
         [run_id],
@@ -384,6 +386,125 @@ pub(super) fn claim(db: &Connection, run_id: &str) -> Result<Option<Delivery>, W
         thread_id,
         turn_id,
     }))
+}
+
+/// How often a run worker re-checks the read pool for queued steering when no wake-up arrived
+/// (a wake-up lost to a full command channel).
+const RECHECK: Duration = Duration::from_secs(1);
+
+/// A run worker's claim side of steering: whether queued requests wait for its turn. A
+/// `Command::Steering` wake-up sets it ([`Self::wake`]); without one the worker re-checks the read
+/// pool at most once per [`RECHECK`]. Requests are claimed one at a time: after a claim the next
+/// one is wanted at once. The durable `agent_steering` rows stay the source of truth.
+#[derive(Default)]
+pub(super) struct Pull {
+    wanted: bool,
+    last_check: Option<Instant>,
+}
+
+/// The next claimed request of a turn.
+pub(super) enum Pulled {
+    /// Send this request's body into the turn.
+    Send(Delivery),
+    /// The turn cannot take this request: record it `Rejected` with `reason`; nothing was sent.
+    Refused { request_id: String, reason: String },
+}
+
+impl Pull {
+    /// A pull whose first re-check is one interval from now.
+    pub(super) fn checked_now() -> Self {
+        Self {
+            wanted: false,
+            last_check: Some(Instant::now()),
+        }
+    }
+
+    /// Queued requests wait: claim now instead of at the re-check.
+    pub(super) fn wake(&mut self) {
+        self.wanted = true;
+    }
+
+    pub(super) fn is_wanted(&self) -> bool {
+        self.wanted
+    }
+
+    /// The fallback for lost wake-ups: once per [`RECHECK`], while nothing is wanted, a read-pool
+    /// query for queued steering of `run_id`.
+    pub(super) fn recheck(&mut self, core: &CoreState, run_id: &str) -> Result<(), WorkbenchError> {
+        if self.wanted
+            || self
+                .last_check
+                .is_some_and(|checked| checked.elapsed() < RECHECK)
+        {
+            return Ok(());
+        }
+        self.last_check = Some(Instant::now());
+        self.wanted = has_queued(&*core.reads()?, run_id)?;
+        Ok(())
+    }
+
+    /// Claims the oldest queued request of `run_id` ([`claim`]) and publishes the run. The request
+    /// must belong to the live turn `thread`/`turn`; one admitted for another turn ends this one.
+    pub(super) fn claim(
+        &mut self,
+        core: &CoreState,
+        run_id: &str,
+        thread: &str,
+        turn: &str,
+    ) -> Result<Option<Delivery>, WorkbenchError> {
+        let delivery = {
+            let guard = core.writer()?;
+            let delivery = claim(&guard.store.connection, run_id)?;
+            if delivery.is_some() {
+                persistence::publish_run(&guard, run_id)?;
+            }
+            delivery
+        };
+        self.wanted = delivery.is_some();
+        match delivery {
+            Some(delivery) if delivery.thread_id != thread || delivery.turn_id != turn => {
+                Err(WorkbenchError::Unavailable(
+                    "Steering belongs to a different provider turn.".into(),
+                ))
+            }
+            delivery => Ok(delivery),
+        }
+    }
+
+    /// The next request for the live turn `thread`/`turn` of `run_id` when one is wanted (after a
+    /// wake-up or the re-check), claimed. A message selecting a skill is refused for `provider`:
+    /// a skill's instructions come with a turn's own message, so it waits for the next turn.
+    pub(super) fn next(
+        &mut self,
+        core: &CoreState,
+        run_id: &str,
+        provider: ProviderKind,
+        thread: &str,
+        turn: &str,
+    ) -> Result<Option<Pulled>, WorkbenchError> {
+        self.recheck(core, run_id)?;
+        if !std::mem::take(&mut self.wanted) {
+            return Ok(None);
+        }
+        let Some(delivery) = self.claim(core, run_id, thread, turn)? else {
+            return Ok(None);
+        };
+        let refusal = match crate::skill_mentions::decode(&delivery.source_body) {
+            Ok(mentions) if mentions.is_empty() => None,
+            Ok(_) => Some(format!(
+                "{} can't take skill selections during a turn. The message will be sent after the turn.",
+                provider.display_name()
+            )),
+            Err(error) => Some(error.to_string()),
+        };
+        Ok(Some(match refusal {
+            Some(reason) => Pulled::Refused {
+                request_id: delivery.receipt.request_id,
+                reason,
+            },
+            None => Pulled::Send(delivery),
+        }))
+    }
 }
 
 /// Records a `Sending` request's outcome in one transaction, with what it means for its message:
@@ -464,23 +585,24 @@ pub(super) fn complete(
     Ok(())
 }
 
-/// [`complete`] on the section's writer, then publishes the run, its discussion and its
+/// [`complete`] in its own writer section, then publishes the run, its discussion and its
 /// follow-ups.
 pub(super) fn settle(
-    state: &WriterSection<'_>,
+    core: &CoreState,
     run_id: &str,
     id: &str,
     status: AgentSteeringStatus,
     detail: Option<&str>,
 ) -> Result<(), WorkbenchError> {
+    let state = core.writer()?;
     complete(&state.store.connection, id, status, detail)?;
-    persistence::publish_run(state, run_id)?;
+    persistence::publish_run(&state, run_id)?;
     let conversation_id: String = state.store.connection.query_row(
         "SELECT conversation_id FROM agent_runs WHERE id=?1",
         [run_id],
         |r| r.get(0),
     )?;
-    super::follow_ups::publish_follow_ups(state, &conversation_id)
+    super::follow_ups::publish_follow_ups(&state, &conversation_id)
 }
 
 /// What a request that is no longer sending means for its follow-up row, if `message_id` is one:

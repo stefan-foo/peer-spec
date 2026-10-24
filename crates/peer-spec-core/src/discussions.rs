@@ -7,6 +7,7 @@ use crate::conversations::{
 use crate::{Cancellation, Workbench, WorkbenchError, files};
 use rusqlite::OptionalExtension;
 use std::io::Read;
+use std::sync::Arc;
 mod reattachment;
 pub(crate) use reattachment::original_anchor;
 pub use reattachment::{
@@ -193,15 +194,22 @@ impl Workbench {
             attachments: Vec::new(),
         };
         draft.composer_preferences = self.new_draft_preferences(&state.store.connection, &draft)?;
+        // A composer left without text stays live; those on one revision share its bytes.
+        let source = state
+            .transient_drafts
+            .values()
+            .filter_map(|transient| transient.inline.as_ref())
+            .find(|inline| inline.anchor.original_revision() == expected_revision)
+            .map_or_else(
+                || Arc::from(snapshot.source()),
+                |inline| Arc::clone(&inline.source),
+            );
         state.transient_drafts.insert(
             draft_id.to_owned(),
             TransientDraft {
                 draft: draft.clone(),
                 durable_revision: None,
-                inline: Some(TransientInlineAnchor {
-                    anchor,
-                    source: snapshot.source().to_vec(),
-                }),
+                inline: Some(TransientInlineAnchor { anchor, source }),
             },
         );
         Ok(draft)
@@ -247,7 +255,7 @@ impl Workbench {
                 (
                     draft.require_specification()?.to_owned(),
                     SourceAnchor::decode(&evidence, &digest, &source)?,
-                    source,
+                    source.into(),
                 )
             }
         };
@@ -356,3 +364,7 @@ pub(crate) fn retained_source(
     }
     Ok(bytes)
 }
+
+#[cfg(test)]
+#[path = "discussions_tests.rs"]
+mod tests;

@@ -389,9 +389,7 @@ export function limitsModel(provider: ProviderKind, limits: ProviderLimits | nul
         ? null
         : limits.state === "Unsupported"
           ? "This provider reports no account limits"
-          : limits.refresh.Unavailable.reason === "NotOfferedByProvider"
-            ? `${providerNames[provider]} reports limits during your runs`
-            : "Not available yet",
+          : `${providerNames[provider]} reports limits during your runs`,
   };
   if (limits === null) return { ...base, absence: unavailableText };
   const failure = limits.last_failure === null ? null : failureText(limits.last_failure, now);

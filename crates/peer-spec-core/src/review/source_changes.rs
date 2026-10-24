@@ -1617,10 +1617,10 @@ pub(crate) struct UnrecordedOperation {
 pub(super) fn recover_at_startup(
     store: &Store,
 ) -> Result<Vec<UnrecordedOperation>, WorkbenchError> {
-    let reserved = reservations(store, None)?;
+    let reserved = reservations(store)?;
     let mut unrecorded = Vec::new();
     for (specification_id, operation_id) in reserved {
-        let Err(error) = recover_reserved(store, &operation_id, true) else {
+        let Err(error) = recover_reserved(store, &operation_id) else {
             continue;
         };
         let cause = format!("Recovery could not classify this operation: {error}. ");
@@ -1632,7 +1632,7 @@ pub(super) fn recover_at_startup(
             });
         }
     }
-    for operation_id in cleanup_candidates(store, None)? {
+    for operation_id in cleanup_candidates(store)? {
         if let Err(error) = resume_cleanup(store, &operation_id) {
             // The settled outcome stands; the cleanup diagnostic could not be saved either.
             // The code only: an error's text can name specification files and database rows.
@@ -1648,51 +1648,27 @@ pub(super) fn recover_at_startup(
     Ok(unrecorded)
 }
 
-/// `recover_source_review`: re-observes this specification's blocked operations (never one in
-/// flight) and retries staging removal that previously failed.
-pub(super) fn recover_specification(
-    store: &Store,
-    specification_id: &str,
-) -> Result<(), WorkbenchError> {
-    for (_, operation_id) in reservations(store, Some(specification_id))? {
-        recover_reserved(store, &operation_id, false)?;
-    }
-    for operation_id in cleanup_candidates(store, Some(specification_id))? {
-        resume_cleanup(store, &operation_id)?;
-    }
-    Ok(())
-}
-
-fn reservations(
-    store: &Store,
-    specification_id: Option<&str>,
-) -> Result<Vec<(String, String)>, WorkbenchError> {
-    let mut query = store.connection.prepare(
-        "SELECT specification_id,operation_id FROM source_reservations WHERE (?1 IS NULL OR specification_id=?1) ORDER BY rowid",
-    )?;
+fn reservations(store: &Store) -> Result<Vec<(String, String)>, WorkbenchError> {
+    let mut query = store
+        .connection
+        .prepare("SELECT specification_id,operation_id FROM source_reservations ORDER BY rowid")?;
     let rows = query
-        .query_map([specification_id], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
         .collect::<Result<Vec<_>, _>>()?;
     Ok(rows)
 }
 
-/// Settled operations whose `Settled` row is missing. At runtime only those whose earlier attempt
-/// recorded a diagnostic are retried, so a live application's own cleanup is never raced.
-fn cleanup_candidates(
-    store: &Store,
-    specification_id: Option<&str>,
-) -> Result<Vec<String>, WorkbenchError> {
+/// Settled operations whose `Settled` row is missing.
+fn cleanup_candidates(store: &Store) -> Result<Vec<String>, WorkbenchError> {
     let mut query = store.connection.prepare(
-        "SELECT o.id FROM source_operations o WHERE (?1 IS NULL OR o.specification_id=?1)
-         AND json_valid(o.journal)
+        "SELECT o.id FROM source_operations o WHERE json_valid(o.journal)
          AND json_extract(o.journal,'$.status') IN ('Applied','Failed','Reverted')
-         AND (?1 IS NULL OR json_extract(o.journal,'$.cleanup_diagnostic') IS NOT NULL)
          AND EXISTS(SELECT 1 FROM operation_steps s WHERE s.operation_id=o.id AND s.kind='SettleIntent')
          AND NOT EXISTS(SELECT 1 FROM operation_steps s WHERE s.operation_id=o.id AND s.kind='Settled')
          ORDER BY o.rowid",
     )?;
     let rows = query
-        .query_map([specification_id], |row| row.get(0))?
+        .query_map([], |row| row.get(0))?
         .collect::<Result<Vec<_>, _>>()?;
     Ok(rows)
 }
@@ -1704,16 +1680,11 @@ fn resume_cleanup(store: &Store, operation_id: &str) -> Result<(), WorkbenchErro
     staging::cleanup(journal, &mut operation, root)
 }
 
-/// Classifies one reserved operation. At startup (`interrupted`) an operation still `Preparing`
-/// was interrupted; at runtime it is in flight and left alone.
-fn recover_reserved(
-    store: &Store,
-    operation_id: &str,
-    interrupted: bool,
-) -> Result<(), WorkbenchError> {
+/// Classifies one reserved operation at startup, where an operation still `Preparing` was
+/// interrupted.
+fn recover_reserved(store: &Store, operation_id: &str) -> Result<(), WorkbenchError> {
     let mut operation = persistence::operation_by_id(&store.connection, operation_id)?;
     match operation.status {
-        SourceOperationStatus::Preparing if !interrupted => return Ok(()),
         SourceOperationStatus::Preparing | SourceOperationStatus::RecoveryRequired => {}
         _ => {
             return Err(WorkbenchError::RecoveryRequired(
@@ -1739,7 +1710,7 @@ fn recover_reserved(
     let observed = observe(&operation, &steps, || {
         journal.root(&operation.specification_id)
     });
-    let cause = if interrupted && operation.status == SourceOperationStatus::Preparing {
+    let cause = if operation.status == SourceOperationStatus::Preparing {
         "Source application was interrupted. "
     } else {
         ""

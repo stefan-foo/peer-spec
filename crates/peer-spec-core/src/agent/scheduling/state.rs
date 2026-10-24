@@ -306,44 +306,7 @@ pub(crate) fn publish_editing(state: &WriterSection<'_>, id: &str) -> Result<(),
     }
     Ok(())
 }
-/// Claims an explicit one-job bypass inside the caller's provider-admission transaction.
-/// The immutable admission is unchanged; the durable execution mode and event record the choice.
-pub(crate) fn claim_parallel_dispatch(
-    state: &WriterSection<'_>,
-    run_id: &str,
-    version: i64,
-) -> Result<(), WorkbenchError> {
-    let db = &state.store.connection;
-    let event = format!("Queued request explicitly started in parallel (version {version})");
-    let replay: bool = db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM editing_jobs j JOIN agent_runs r ON r.id=j.id WHERE j.id=?1 AND j.mode='ParallelSessions' AND json_extract(r.snapshot,'$.status')!='Queued' AND EXISTS(SELECT 1 FROM editing_context_events e WHERE e.run_id=j.id AND e.kind=?2))",
-        params![run_id,event], |row| row.get(0),
-    )?;
-    if replay {
-        return Ok(());
-    }
-    // The eligibility is the one the activity presentation lists as `can_run_now`.
-    let id: String = db
-        .query_row(
-            &format!(
-                "SELECT j.specification_id {} AND j.id=?1 AND j.version=?2",
-                super::presentation::RUN_NOW_ELIGIBLE
-            ),
-            params![run_id, version],
-            |row| row.get(0),
-        )
-        .optional()?
-        .ok_or_else(stale)?;
-    require_available(state, &id)?;
-    crate::review::require_no_reservation(&state.store.connection, &id)?;
-    db.execute("UPDATE editing_jobs SET mode='ParallelSessions',state='Running',version=version+1 WHERE id=?1", [run_id])?;
-    bump_revision(db, &id)?;
-    db.execute(
-        "INSERT INTO editing_context_events(specification_id,run_id,kind) VALUES(?1,?2,?3)",
-        params![id, run_id, event],
-    )?;
-    Ok(())
-}
+
 pub(crate) fn require_dispatch(
     state: &WriterSection<'_>,
     run_id: &str,

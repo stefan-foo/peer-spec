@@ -719,22 +719,6 @@ fn creation_review_wire_shapes_are_pinned() {
     );
 }
 
-#[test]
-fn specification_origin_wire_is_explicit() {
-    let origin = crate::SpecificationOrigin {
-        creation_proposal_id: "proposal".into(),
-        conversation_id: "discussion".into(),
-        origin: crate::review::ProposalOrigin::LocalRun {
-            run_id: "run".into(),
-        },
-        files: vec![("requirements.md".into(), "revision".into())],
-    };
-    assert_eq!(
-        serde_json::to_value(origin).unwrap(),
-        json!({"creation_proposal_id":"proposal","conversation_id":"discussion","run_id":"run","files":[["requirements.md","revision"]]})
-    );
-}
-
 /// SPEC-020 REQ-132.3: the read-only view of what a run's agent was told.
 #[test]
 fn agent_instruction_views_have_a_pinned_shape() {

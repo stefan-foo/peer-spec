@@ -1,6 +1,6 @@
 //! The JSON format of values crossing an interface boundary that speaks JSON (the desktop
 //! interface, SPEC-008 D28), and the required-field rule shared with the provider's final-message
-//! contract. The native interface maps types through the FFI and does not use this format.
+//! contract.
 //!
 //! The format is serde's default, which the core already persists and queries: field names as
 //! written in Rust, enums externally tagged by variant name (a unit variant is a bare string).

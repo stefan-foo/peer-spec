@@ -13,7 +13,6 @@ import {
   IconButton,
   InfoButton,
   InlineNotice,
-  ListRow,
   PopUpButton,
   SegmentedControl,
   SelectableList,
@@ -25,6 +24,7 @@ import {
   ToolbarTitle,
 } from "./index";
 import { Icon } from "./icons/Icon";
+import { ListRow } from "./SelectableList";
 
 import "./Gallery.css";
 
@@ -102,7 +102,6 @@ export function Gallery(): ReactElement {
             value={appearance}
             onChange={setAppearance}
           />
-          <IconButton label="Hide outline" icon={<Icon name="outline" />} variant="borderless" />
         </ToolbarGroup>
       </Toolbar>
 

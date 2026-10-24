@@ -458,7 +458,8 @@ pub fn encode_preface(out: &mut Vec<u8>) {
 }
 
 /// Appends one frame of `kind` holding `payload` to `out`.
-pub fn encode_frame(
+#[cfg(test)]
+pub(crate) fn encode_frame(
     out: &mut Vec<u8>,
     kind: FrameKind,
     payload: &[u8],

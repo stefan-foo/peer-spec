@@ -218,15 +218,10 @@ export function sourceOfRange(projection: Projection, start: number, end: number
  * deleting, pasting and cutting leave the text after the caret as it was, so the change ends there.
  * When the text after the caret does not match (a spelling correction, an input method), the
  * texts are compared alone.
- */
-export function editProjection(projection: Projection, next: string, caret?: number): Projection {
-  return editProjectionAt(projection, next, caret).projection;
-}
-
-/**
- * {@link editProjection}, with chips kept whole: an edit that touches an agent or person token or a
- * `#` reference removes what is left of it, as Backspace removes a chip. Returns the caret in the resulting text
- * (`caret` moved by what was removed before it; the end of the change when no caret was given).
+ *
+ * Chips are kept whole: an edit that touches an agent or person token or a `#` reference removes
+ * what is left of it, as Backspace removes a chip. Returns the caret in the resulting text (`caret`
+ * moved by what was removed before it; the end of the change when no caret was given).
  */
 export function editProjectionAt(
   projection: Projection,
