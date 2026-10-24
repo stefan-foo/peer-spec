@@ -1362,16 +1362,17 @@ export class ComposerSession {
   }
 
   /**
-   * Admits the pending action that waits for the discussion's turn once that turn has ended, at the
-   * discussion's current revision (the turn's answer advanced it). Once only: a second refusal is
-   * shown as any other.
+   * Admits the pending action that waits for the discussion's turn, or for this composer's
+   * compaction, once that has ended, at the discussion's current revision (the turn's answer
+   * advanced it). Once only: a second refusal is shown as any other.
    */
   private admitAfterTurn(): void {
-    const { pendingAction: pending, activeRunId, messageVersion } = this.current;
+    const { pendingAction: pending, activeRunId, compactionOperation, messageVersion } = this.current;
     if (
       pending?.waitsForTurn !== true ||
       pending.admitting ||
       activeRunId !== null ||
+      compactionOperation !== null ||
       messageVersion === null
     )
       return;
@@ -1383,8 +1384,10 @@ export class ComposerSession {
   private async admitPendingAction(): Promise<void> {
     const pending = this.current.pendingAction;
     if (pending === null || pending.admitting) return;
-    // A turn in progress when the action was sent, whose end a refusal may be about.
+    // A turn or this composer's compaction in progress when the action was sent, whose end a
+    // refusal may be about.
     const turnAtStart = this.current.activeRunId;
+    const compactingAtStart = this.current.compactionOperation !== null;
     this.patchPending({ admitting: true, notice: null });
     const { api } = this.deps;
     if (!this.enteredCoreAdmission) {
@@ -1413,14 +1416,21 @@ export class ComposerSession {
         (found) => found === null,
         () => false,
       );
-      // Refused because the discussion's turn is still in progress: it waits for that turn instead.
-      const turnInProgress = turnAtStart !== null || this.current.activeRunId !== null;
+      // Refused because the discussion's turn, or its compaction, is still in progress: it waits for
+      // that instead.
+      const compacting = compactingAtStart || this.current.compactionOperation !== null;
+      const turnInProgress = turnAtStart !== null || this.current.activeRunId !== null || compacting;
       if (absent && turnInProgress && !pending.waitsForTurn && failureCode(error) === "conflict") {
         this.patchPending({
           admitting: false,
           mayRetire: true,
           waitsForTurn: true,
-          notice: { text: "Your agent continues when its current turn ends", severity: "information" },
+          notice: {
+            text: compacting
+              ? "Your agent continues when it finishes compacting"
+              : "Your agent continues when its current turn ends",
+            severity: "information",
+          },
         });
         this.admitAfterTurn();
         return;
@@ -1556,7 +1566,7 @@ export class ComposerSession {
       }
     } finally {
       this.patch({ compactionOperation: null });
-      // What `/compact` does now changed with it.
+      // What `/compact` does now changed with it, and the re-read admits an action that waited for it.
       this.requestState();
     }
   }

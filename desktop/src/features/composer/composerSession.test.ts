@@ -320,6 +320,34 @@ describe("A failed run", () => {
     expect(session.getSnapshot().pendingAction).toBeNull();
   });
 
+  it("waits for its own compaction when the core refuses while it runs, then admits when it settles", async () => {
+    const host = fakeApi();
+    let settle = () => {};
+    host.api.compactAgentContext = () =>
+      new Promise((resolve) => {
+        settle = () => resolve("Compacted");
+      });
+    host.behavior.begin.push(
+      failure("conflict", "Your agent is compacting its context. Send again when it is done."),
+    );
+    const session = await readySession(host);
+
+    const compaction = session.compactContext("c1");
+    await session.retryFailedRun("r-failed");
+    const waiting = session.getSnapshot().pendingAction;
+    expect(waiting?.waitsForTurn).toBe(true);
+    expect(waiting?.notice?.text).toContain("finishes compacting");
+    expect(host.calls.begin).toHaveLength(1);
+
+    settle();
+    await compaction;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(host.calls.begin).toHaveLength(2);
+    expect(session.getSnapshot().pendingAction).toBeNull();
+  });
+
   it("dismisses the failure through the core and reads the discussion again", async () => {
     const host = fakeApi();
     const session = await readySession(host);

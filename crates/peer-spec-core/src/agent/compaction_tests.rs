@@ -153,11 +153,25 @@ fn compact_now_and_the_discussions_turn_exclude_each_other() {
             None,
         )
     };
+    // Beginning and ending the compaction each announce the discussion, so its other composers
+    // re-read what Send and `/compact` do.
+    let announced = |after: u64| {
+        app.core
+            .changes()
+            .notices_after(after)
+            .into_iter()
+            .any(|notice| matches!(&notice.kind, crate::ChangeKind::ConversationChanged { conversation_id: changed, .. } if changed == conversation_id))
+    };
+    let before = app.core.changes().latest_sequence();
+    let begun;
     {
-        let _compacting = app
-            .agents
-            .compactions
-            .begin(conversation_id, &Cancellation::new());
+        let _compacting = {
+            let state = app.writer().unwrap();
+            app.begin_compaction(&state, conversation_id, &Cancellation::new())
+                .unwrap()
+        };
+        assert!(announced(before));
+        begun = app.core.changes().latest_sequence();
         assert!(
             matches!(refusal(&app, &fixture), WorkbenchError::Conflict(message) if message.contains("already compacting")),
         );
@@ -167,6 +181,7 @@ fn compact_now_and_the_discussions_turn_exclude_each_other() {
         );
     }
     assert!(!app.agents.compactions.contains(conversation_id));
+    assert!(announced(begun));
     admit().unwrap();
 }
 
@@ -183,7 +198,10 @@ fn in_one_session_compact_now_compacts_the_next_request() {
             [&fixture.specification_id],
         )
         .unwrap();
-    assert_eq!(offered(&app, &fixture), CompactCommand::CompactsBeforeNextRequest);
+    assert_eq!(
+        offered(&app, &fixture),
+        CompactCommand::CompactsBeforeNextRequest
+    );
     assert_eq!(
         app.compact_agent_context(&fixture.conversation_id, &Cancellation::new())
             .unwrap(),

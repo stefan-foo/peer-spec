@@ -198,10 +198,10 @@ export function addressingSource(
 }
 
 /**
- * The `/` source: `/ask`, `/chat` and `/agent` with their descriptions, then `/compact` greyed out
- * with `compactUnavailable` when that is a reason.
+ * The `/` source: `/ask`, `/chat` and `/agent` with their descriptions, then `/compact` when
+ * `compact` offers it (the message goes to your agent), greyed out with its `unavailable` reason.
  */
-export function commandSource(compactUnavailable: string | null): LocalCompletionSource {
+export function commandSource(compact: { unavailable: string | null } | null): LocalCompletionSource {
   return {
     trigger: "/",
     items: (query) => {
@@ -210,8 +210,8 @@ export function commandSource(compactUnavailable: string | null): LocalCompletio
         ...agentCommands
           .filter((command) => command.name.slice(1).startsWith(typed))
           .map((command) => ({ kind: "command", ...command }) as const),
-        ...(compactCommand.name.slice(1).startsWith(typed)
-          ? [{ kind: "compact", unavailable: compactUnavailable } as const]
+        ...(compact !== null && compactCommand.name.slice(1).startsWith(typed)
+          ? [{ kind: "compact", unavailable: compact.unavailable } as const]
           : []),
       ];
     },
