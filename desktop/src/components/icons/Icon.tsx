@@ -61,7 +61,6 @@ const glyphs = {
   collapse: "ArrowsInSimple", // arrow.down.right.and.up.left, the panel returns to its size
   zoomOut: "MagnifyingGlassMinus", // minus.magnifyingglass
   zoomIn: "MagnifyingGlassPlus", // plus.magnifyingglass
-  outline: "TextIndent", // list.bullet.indent
   pin: "PushPin", // pin, pin.fill
   send: "ArrowUp", // arrow.up
   model: "Cpu", // cpu
@@ -69,9 +68,6 @@ const glyphs = {
   settings: "Gear", // gearshape
   storage: "HardDrive", // internaldrive
   selected: "CheckCircle", // checkmark.circle(.fill)
-  desktop: "Desktop", // desktopcomputer
-  lightTheme: "Sun", // sun.max
-  darkTheme: "Moon", // moon
   shown: "Eye", // eye
   hidden: "EyeSlash", // eye.slash
   // Notices
@@ -93,9 +89,6 @@ const drawnStrokeWidth = 1.5;
 
 /** What an icon means. */
 export type IconName = keyof typeof glyphs | keyof typeof drawn;
-
-/** Every icon meaning, for the gallery and tests. */
-export const iconNames = [...Object.keys(glyphs), ...Object.keys(drawn)] as IconName[];
 
 /** Props of {@link Icon}. */
 export interface IconProps {
