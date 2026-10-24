@@ -28,6 +28,9 @@ impl Fixture {
         std::fs::create_dir_all(root.join("repo/specs/change/details")).unwrap();
         std::fs::create_dir_all(root.join("repo/src")).unwrap();
         std::fs::create_dir(root.join("repo/.git")).unwrap();
+        // A repository marker: an empty `.git` folder is none, and the search would go on to a
+        // Git repository above the temporary folder (a user profile that is a Git root).
+        std::fs::write(root.join("repo/.git/HEAD"), "ref: refs/heads/main\n").unwrap();
         std::fs::write(
             root.join("repo/specs/change/tasks.md"),
             "# Tasks\r\nCafé 🚀\r\nThird\n",
@@ -275,6 +278,7 @@ fn project_citations_resolve_against_the_repository_root() {
     std::fs::create_dir_all(root.join("repo/specs/change")).unwrap();
     std::fs::create_dir_all(root.join("repo/src")).unwrap();
     std::fs::create_dir(root.join("repo/.git")).unwrap();
+    std::fs::write(root.join("repo/.git/HEAD"), "ref: refs/heads/main\n").unwrap();
     std::fs::write(root.join("repo/specs/change/README.md"), "# Change\n").unwrap();
     std::fs::write(root.join("repo/specs/change/tasks.md"), "# Tasks\nSecond\n").unwrap();
     std::fs::write(root.join("repo/src/app.rs"), "fn main() {\n}\n").unwrap();
