@@ -1,8 +1,9 @@
 //! Portable unit-test support shared across modules (SPEC-008 T1.18): the scripted fake provider,
-//! an isolated Git environment and platform-absolute path fixtures. Test-only; it uses no OS
-//! constructs, so the same tests run on Windows, Linux and macOS.
+//! an isolated Git environment, platform-absolute path fixtures and test-only `Workbench` shortcuts.
+//! It uses no OS constructs, so the same tests run on Windows, Linux and macOS.
 pub(crate) mod fake_provider;
 pub(crate) mod git;
+mod workbench;
 
 /// A temporary parent outside every enclosing Git worktree. Non-Git fixtures must not inherit
 /// a developer's repository (including a repository rooted at their home directory).

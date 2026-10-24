@@ -33,19 +33,6 @@ use std::path::Path;
 
 const README: &str = "README.md";
 
-/// Immutable first source history of a specification created from a project discussion.
-#[derive(Clone, Debug, Serialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
-pub struct SpecificationOrigin {
-    pub creation_proposal_id: String,
-    pub conversation_id: String,
-    /// Who proposed the specification, as on its creation proposal; a local run serializes as
-    /// the original `run_id` field.
-    #[serde(flatten)]
-    pub origin: crate::review::ProposalOrigin,
-    pub files: Vec<(String, String)>,
-}
-
 /// Publishes an origin only after the catalog, proposal decision and move have committed.
 fn publish_origin(
     state: &mut crate::WriterSection<'_>,
@@ -267,41 +254,6 @@ impl CreationRecord {
     fn stage_name(&self) -> Result<String, WorkbenchError> {
         file_name(&self.stage)
     }
-}
-
-/// Verifies the retained operation manifest against immutable proposal evidence.
-pub(crate) fn origin(
-    connection: &rusqlite::Connection,
-    operation: &str,
-    proposal: &crate::review::creation::CreationProposal,
-    specification: &str,
-) -> Result<SpecificationOrigin, WorkbenchError> {
-    let record = CreationRecord::read(connection, operation)?;
-    let manifest = proposal
-        .files
-        .iter()
-        .map(|f| ManifestEntry {
-            relative_path: f.relative_path.clone(),
-            digest: f.digest.clone(),
-        })
-        .collect::<Vec<_>>();
-    if manifest != record.manifest
-        || proposal.summary.status != crate::review::CreationProposalStatus::Created
-        || proposal.summary.specification_id.as_deref() != Some(specification)
-    {
-        return Err(WorkbenchError::RecoveryRequired(
-            "The specification origin does not match its retained proposal.".into(),
-        ));
-    }
-    Ok(SpecificationOrigin {
-        creation_proposal_id: proposal.summary.proposal_id.clone(),
-        conversation_id: proposal.summary.conversation_id.clone(),
-        origin: proposal.summary.origin.clone(),
-        files: manifest
-            .into_iter()
-            .map(|f| (f.relative_path, f.digest))
-            .collect(),
-    })
 }
 
 fn file_name(relative: &str) -> Result<String, WorkbenchError> {

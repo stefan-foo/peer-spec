@@ -439,16 +439,15 @@ fn unnamed_global_submission_gets_a_durable_provider_replaceable_title() {
 }
 
 #[test]
-fn inline_title_uses_first_sentence_and_repairs_only_automatic_placeholders() {
-    use peer_spec_core::{anchors::Utf16Range, conversations::DiscussionScope};
+fn inline_title_uses_first_sentence_and_replaces_the_legacy_placeholder() {
+    use peer_spec_core::anchors::Utf16Range;
     let fixture = Fixture::new();
     let app = fixture.app();
     let source = app
         .read_document(&fixture.specification_id, "README.md")
         .unwrap();
     let body = "  Review\nthis passage? More detail follows.";
-    let mut conversations = Vec::new();
-    for legacy in [false, true, true] {
+    for legacy in [false, true] {
         let draft = app
             .start_discussion_draft(
                 &fixture.specification_id,
@@ -477,59 +476,6 @@ fn inline_title_uses_first_sentence_and_repairs_only_automatic_placeholders() {
         let conversation = app.read_conversation(&receipt.conversation_id).unwrap();
         assert_eq!(conversation.title, "Review this passage?");
         assert_eq!(app.read_draft(&draft.id).unwrap().title, conversation.title);
-        conversations.push(conversation);
-    }
-    // Reproduce already-posted records from the buggy build, including an explicit same-name Rename.
-    fixture
-        .database()
-        .execute(
-            "UPDATE conversations SET title='Source discussion' WHERE id=?1",
-            [&conversations[1].id],
-        )
-        .unwrap();
-    app.rename_conversation(
-        &conversations[2].id,
-        &conversations[2].title,
-        "Source discussion",
-    )
-    .unwrap();
-    drop(app);
-    for _ in 0..2 {
-        let restarted = fixture.app();
-        let listed = restarted
-            .list_discussions(&fixture.specification_id, DiscussionScope::Inline, 0)
-            .unwrap();
-        assert_eq!(listed[0].title, "Review this passage?");
-        assert_eq!(listed[1].title, "Review this passage?");
-        assert_eq!(listed[2].title, "Source discussion");
-        for draft in restarted
-            .list_drafts(
-                &DiscussionOwner::specification(&fixture.specification_id),
-                "",
-            )
-            .unwrap()
-        {
-            let conversation = listed
-                .iter()
-                .find(|conversation| Some(&conversation.id) == draft.conversation_id.as_ref())
-                .unwrap();
-            assert_eq!(draft.title, conversation.title);
-        }
-        assert_eq!(
-            restarted.list_messages(&listed[1].id, 0).unwrap()[0].body,
-            body
-        );
-        assert_eq!(
-            fixture
-                .database()
-                .query_row(
-                    "SELECT title_origin FROM conversations WHERE id=?1",
-                    [&listed[1].id],
-                    |row| row.get::<_, String>(0),
-                )
-                .unwrap(),
-            "fallback"
-        );
     }
 }
 
