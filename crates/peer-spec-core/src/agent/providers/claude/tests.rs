@@ -1090,6 +1090,63 @@ fn scn_328_a_claude_session_without_message_lifecycle_refuses_steer_now() {
     claude.await_run(&run.run_id, |run| !run.status.is_active());
 }
 
+/// A steered message selecting a skill is refused before it is written into the turn, and the
+/// turn keeps taking the messages queued after it.
+#[test]
+fn a_steer_with_a_skill_selection_is_refused_and_the_next_is_delivered() {
+    let claude = Claude::new(lifecycle_script(json!({})));
+    let run = claude.ask(AgentActionIntent::Answer);
+    let skill = uuid::Uuid::new_v4().to_string();
+    let body = format!(
+        "Use {} too.",
+        crate::skill_mentions::encode(
+            "review",
+            &crate::test_support::absolute("/fixture/SKILL.md"),
+            &"a".repeat(64),
+        )
+        .unwrap()
+    );
+    let deadline = Instant::now() + Duration::from_secs(30);
+    // Admission waits for the session start to register the live turn.
+    while claude.app.steer_text(&run.run_id, &skill, &body).is_err() {
+        assert!(
+            Instant::now() < deadline,
+            "the live turn was not registered"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let request = uuid::Uuid::new_v4().to_string();
+    claude
+        .app
+        .steer_text(&run.run_id, &request, "Also read the tests")
+        .unwrap();
+    let finished = claude.await_run(&run.run_id, |run| !run.status.is_active());
+    assert_eq!(
+        finished.status,
+        AgentRunStatus::Completed,
+        "{:?}",
+        finished.error
+    );
+    let rejected = claude.app.agent_steering(&skill).unwrap().unwrap();
+    assert_eq!(rejected.status, AgentSteeringStatus::Rejected);
+    assert_eq!(
+        rejected.detail.as_deref(),
+        Some(
+            "Claude Code can't take skill selections during a turn. The message will be sent after the turn."
+        )
+    );
+    assert_eq!(
+        claude.app.agent_steering(&request).unwrap().unwrap().status,
+        AgentSteeringStatus::Delivered
+    );
+    assert!(
+        !lines(&claude.requests)
+            .iter()
+            .any(|line| line["uuid"] == json!(skill)),
+        "the skill steer was not written"
+    );
+}
+
 /// SCN-334: a message still only queued when the final answer starts is cancelled; a confirmed
 /// cancel returns the row to the list, and as a waiting row it starts the next turn.
 #[test]
@@ -2303,7 +2360,11 @@ fn compact_now_sends_the_command_in_the_contexts_process_and_posts_nothing() {
         claude.app.list_messages(conversation_id, 0).unwrap().len(),
         messages
     );
-    assert_eq!(claude.invocations().len(), 1, "one process served everything");
+    assert_eq!(
+        claude.invocations().len(),
+        1,
+        "one process served everything"
+    );
     let commands = lines(&claude.requests)
         .into_iter()
         .filter(|line| {

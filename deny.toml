@@ -40,16 +40,7 @@ confidence-threshold = 0.93
 # The allowlist is shared with npm, so a Rust graph need not use every entry.
 unused-allowed-license = "allow"
 # Weak-copyleft exceptions from supply-chain/policy.toml: unmodified, listed in notices, replaceable.
-# Redundant for MPL-2.0 since D30, kept equal to the policy's UniFFI record.
 exceptions = [
-    { allow = ["MPL-2.0"], crate = "uniffi" },
-    { allow = ["MPL-2.0"], crate = "uniffi_bindgen" },
-    { allow = ["MPL-2.0"], crate = "uniffi_core" },
-    { allow = ["MPL-2.0"], crate = "uniffi_internal_macros" },
-    { allow = ["MPL-2.0"], crate = "uniffi_macros" },
-    { allow = ["MPL-2.0"], crate = "uniffi_meta" },
-    { allow = ["MPL-2.0"], crate = "uniffi_pipeline" },
-    { allow = ["MPL-2.0"], crate = "uniffi_udl" },
     # Build-only licences (D34): cargo-deny cannot express a class, so each is scoped to the exact
     # crate version. Both are reached only through cef-dll-sys's build-dependency download-cef.
     { allow = ["bzip2-1.0.6"], crate = "libbz2-rs-sys@0.2.5" },

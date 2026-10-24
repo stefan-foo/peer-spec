@@ -100,10 +100,11 @@ impl FakeServer {
         self.wait(&run.run_id, |run| !run.status.is_active())
     }
 
-    /// Every logged line: server starts and requests, in order.
+    /// Every logged line: server starts and requests, in order. A line the fake server is still
+    /// writing (no newline yet) is left for the next read.
     fn log(&self) -> Vec<Value> {
-        std::fs::read_to_string(&self.log)
-            .unwrap()
+        let log = std::fs::read_to_string(&self.log).unwrap();
+        log[..log.rfind('\n').map_or(0, |end| end + 1)]
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())
             .collect()
@@ -554,6 +555,48 @@ fn a_refused_steer_returns_to_the_list() {
     assert_eq!(rejected.detail.as_deref(), Some(steering::RETURNED));
 }
 
+/// A steer selecting a skill is refused before it is sent: the session gets no steer prompt and
+/// the follow-up waits for the next turn.
+#[test]
+fn a_steer_with_a_skill_selection_is_refused_before_sending() {
+    let server = FakeServer::new(json!({"turns":[[{"text":"First."},{"sleep":1500}]]}));
+    let run = server.ask(AgentActionIntent::Answer);
+    server.wait(&run.run_id, |run| {
+        run.status == AgentRunStatus::Running && !server.requests("POST", "/prompt").is_empty()
+    });
+    let request = uuid::Uuid::new_v4().to_string();
+    let body = format!(
+        "Use {} too.",
+        crate::skill_mentions::encode(
+            "review",
+            &crate::test_support::absolute("/fixture/SKILL.md"),
+            &"a".repeat(64),
+        )
+        .unwrap()
+    );
+    server.app.steer_text(&run.run_id, &request, &body).unwrap();
+    let finished = server.wait(&run.run_id, |run| !run.status.is_active());
+    assert_eq!(
+        finished.status,
+        AgentRunStatus::Completed,
+        "{:?}",
+        finished.error
+    );
+    let rejected = server.app.agent_steering(&request).unwrap().unwrap();
+    assert_eq!(rejected.status, AgentSteeringStatus::Rejected);
+    assert_eq!(
+        rejected.detail.as_deref(),
+        Some(
+            "OpenCode can't take skill selections during a turn. The message will be sent after the turn."
+        )
+    );
+    assert_eq!(
+        server.requests("POST", "/prompt").len(),
+        1,
+        "nothing was sent"
+    );
+}
+
 #[test]
 fn stop_interrupts_the_session_and_its_children_and_keeps_the_server() {
     let server = FakeServer::with_turns(json!([[
@@ -809,7 +852,10 @@ fn compact_now_compacts_the_session_on_the_server_and_posts_nothing() {
             .app
             .compact_agent_context(&server.fixture.conversation_id, &Cancellation::new())
     };
-    assert_eq!(compact().unwrap(), crate::agent::CompactionOutcome::Compacted);
+    assert_eq!(
+        compact().unwrap(),
+        crate::agent::CompactionOutcome::Compacted
+    );
     let requests = server.requests("POST", "/compact");
     assert_eq!(requests.len(), 1);
     assert!(

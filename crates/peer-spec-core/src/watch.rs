@@ -1,11 +1,9 @@
 //! The core watch set: watch-root resolution and change coalescing (REQ-047.5; design §6;
-//! SCN-213). It replaces the native `ProjectWatchSet.swift`, which kept the same rules per
-//! FSEvents stream.
+//! SCN-213).
 //!
-//! **Event sources are platform integration** (AGENTS.md). The native app keeps its FSEvents
-//! streams, configures them from [`Workbench::watch_roots`] and forwards the changed paths to
-//! [`Workbench::note_file_events`]. The core's own `notify` source ([`Workbench::start_file_events`],
-//! SPEC-008 T1.16, D25) feeds the same entry point; see `file_events`.
+//! **Event sources are platform integration** (AGENTS.md). The core's own `notify` source
+//! ([`Workbench::start_file_events`], SPEC-008 T1.16, D25) watches [`Workbench::watch_roots`] and
+//! forwards the changed paths to [`Workbench::note_file_events`]; see `file_events`.
 //!
 //! **Owners and sources.** An owner is a project or the set of standalone specifications. Its
 //! sources are the locations whose change can affect its catalog rows: a project's configured
@@ -141,8 +139,7 @@ impl Workbench {
 
     /// Starts the core's file-event source (REQ-073.5, D25): it watches [`Self::watch_roots`]
     /// recursively, follows catalog changes, and reports changes through the coalescing path of
-    /// [`Self::note_file_events`]. Interfaces that own an event source (the native app's FSEvents
-    /// streams) do not call it. Opening a workbench starts no watcher; call this once after
+    /// [`Self::note_file_events`]. Opening a workbench starts no watcher; call this once after
     /// opening. Idempotent. The source stops on [`Self::close`] or when the workbench is dropped.
     /// Fails with [`WorkbenchError::Io`] when the platform watcher cannot be created; a root that
     /// cannot be watched is reported as a failed `file-watch:events` operation notice instead.

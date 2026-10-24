@@ -2,7 +2,7 @@
 //! availability, the idempotent submission and its receipt, prompt refinement, model discovery and
 //! the skill mention catalog. The core owns every rule (draft revisions, the send gating in
 //! `composer_state`, submission identity and receipts, refinement, the skill codec and ranking);
-//! these commands only forward its calls on the lane the native app's FFI uses. Long operations
+//! these commands only forward its calls on the matching execution lane. Long operations
 //! run as cancellable operations under an interface-chosen identifier (`cancel_operation`).
 
 use peer_spec_core::agent::skills::{AgentSkill, SkillCatalog};

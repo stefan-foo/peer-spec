@@ -1,45 +1,23 @@
 /** The shared base controls (SPEC-008 T2.6). Features import them from here. */
-export {
-  Button,
-  IconButton,
-  type ButtonProps,
-  type ButtonVariant,
-  type ControlSize,
-  type IconButtonProps,
-} from "./Button";
-export { Icon, iconNames, type IconName, type IconProps } from "./icons/Icon";
-export { InfoButton, type InfoButtonProps } from "./InfoButton";
-export { InlineNotice, type InlineNoticeProps, type NoticeSeverity } from "./InlineNotice";
-export { LoadingStatus, loadingDelayMs, type LoadingStatusProps } from "./LoadingStatus";
+export { Button, IconButton, type ButtonProps, type ControlSize } from "./Button";
+export { Icon, type IconName } from "./icons/Icon";
+export { InfoButton } from "./InfoButton";
+export { InlineNotice } from "./InlineNotice";
+export { LoadingStatus } from "./LoadingStatus";
 export { formatBytes } from "./formatBytes";
 export { pluralize } from "./pluralize";
-export { nextIndexForKey, type NavigationAxes, type NavigationOptions } from "./indexNavigation";
-export {
-  MenuButton,
-  MenuPopup,
-  type MenuAction,
-  type MenuButtonProps,
-  type MenuPopupProps,
-  type MenuItemAction,
-  type MenuSubmenu,
-} from "./MenuButton";
+export { nextIndexForKey } from "./indexNavigation";
+export { MenuButton, MenuPopup, type MenuAction, type MenuItemAction } from "./MenuButton";
 export { ModalDialog, useModalDialog } from "./ModalDialog";
-export { ListRow, SelectableList, type ListRowProps, type SelectableListProps } from "./SelectableList";
-export { PopUpButton, type PopUpButtonProps, type PopUpOption } from "./PopUpButton";
+export { SelectableList } from "./SelectableList";
+export { PopUpButton, type PopUpOption } from "./PopUpButton";
 export { SearchField } from "./SearchField";
-export { SegmentedControl, type Segment, type SegmentedControlProps } from "./SegmentedControl";
+export { SegmentedControl, type Segment } from "./SegmentedControl";
 export { useFocusAfterBusy } from "./useFocusAfterBusy";
-export { useAgeClock, useMinuteClock, useSecondClock } from "./useMinuteClock";
+export { useAgeClock, useMinuteClock } from "./useMinuteClock";
 export { useReturnFocusOnClose } from "./useReturnFocusOnClose";
-export { Separator, type SeparatorProps } from "./Separator";
-export {
-  Tooltip,
-  tooltipHoverDelayMilliseconds,
-  useTooltip,
-  type TooltipBinding,
-  type TooltipContent,
-  type TooltipProps,
-} from "./Tooltip";
-export { SplitView, type SplitPaneSpec, type SplitViewProps } from "./SplitView";
-export { Switch, type SwitchProps } from "./Switch";
-export { Toolbar, ToolbarGroup, ToolbarSpacer, ToolbarTitle, type ToolbarProps } from "./Toolbar";
+export { Separator } from "./Separator";
+export { Tooltip, useTooltip } from "./Tooltip";
+export { SplitView } from "./SplitView";
+export { Switch } from "./Switch";
+export { Toolbar, ToolbarGroup, ToolbarSpacer, ToolbarTitle } from "./Toolbar";

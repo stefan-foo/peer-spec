@@ -250,8 +250,6 @@ fn failed_prepare_commit_does_not_change_source_and_all_after_restart_finalizes_
             .status,
         ProposalStatus::Accepted
     );
-    app.recover_source_review(&fixture.specification_id)
-        .unwrap();
     assert_eq!(
         database
             .query_row("SELECT count(*) FROM source_operations", [], |r| r
@@ -402,81 +400,6 @@ fn conflict_comparison_keeps_first_external_bytes_after_further_edits_and_restar
         conflict.files[0].after_source,
         proposal.files[0].after_source
     );
-}
-
-#[test]
-#[ignore = "Explicit disposable native proposal fixture; retains its printed UUID temporary directory"]
-fn seed_native_proposal_fixture() {
-    let fixture = Fixture::new();
-    let app = fixture.app();
-    let proposal = fixture.propose(&app);
-    assert_eq!(proposal.summary.status, ProposalStatus::Pending);
-    assert_eq!(
-        app.agent_run(&fixture.run_id).unwrap().requested_model,
-        crate::agent::ModelRef::codex("fixture")
-    );
-    drop(app);
-    let root = fixture.root.clone();
-    // This fixture owns only strings/path values; forgetting it suppresses its test cleanup.
-    // No provider, open database, worker or source outside this new directory is retained.
-    std::mem::forget(fixture);
-    println!("NATIVE_PROPOSAL_FIXTURE={}", root.display());
-}
-
-#[test]
-#[ignore = "Explicit disposable native history fixture; retains its printed UUID temporary directory"]
-fn seed_native_proposal_history_fixture() {
-    let fixture = Fixture::new();
-    let app = fixture.app();
-    for _ in 0..52 {
-        fixture.propose(&app);
-    }
-    {
-        let state = app.writer().unwrap();
-        let transaction = state.store.connection.unchecked_transaction().unwrap();
-        crate::conversations::append_agent_message(
-            &transaction,
-            &fixture.conversation_id,
-            &fixture.run_id,
-            "Suggested changes are ready.",
-            "codex:fixture",
-            &crate::conversations::newest_message_id(&transaction, &fixture.conversation_id),
-            &[],
-        )
-        .unwrap();
-        transaction.commit().unwrap();
-    }
-    drop(app);
-    let root = fixture.root.clone();
-    std::mem::forget(fixture);
-    println!("NATIVE_PROPOSAL_FIXTURE={}", root.display());
-}
-
-/// Seeds an owned anchored discussion for the native inline-review walkthrough.
-/// The completed run is fixture evidence only; it does not represent a provider result or source decision.
-#[test]
-#[ignore = "Explicit disposable native inline proposal fixture; retains its printed UUID temporary directory"]
-fn seed_native_inline_proposal_fixture() {
-    let fixture = Fixture::new_inline();
-    let app = fixture.app();
-    let anchor = app
-        .read_discussion_anchor(&fixture.draft_id, None)
-        .unwrap()
-        .expect("inline fixture must retain its verified anchor");
-    assert_eq!(anchor.original.selected_source(), "Café 🚀");
-    let proposal = fixture.propose(&app);
-    assert_eq!(proposal.summary.status, ProposalStatus::Pending);
-    assert_eq!(proposal.summary.conversation_id, fixture.conversation_id);
-    assert_eq!(
-        app.agent_run(&fixture.run_id).unwrap().requested_model,
-        crate::agent::ModelRef::codex("fixture")
-    );
-    drop(app);
-    let root = fixture.root.clone();
-    // This fixture owns only strings/path values; forgetting it suppresses its test cleanup.
-    // No provider, open database, worker or source outside this new directory is retained.
-    std::mem::forget(fixture);
-    println!("NATIVE_INLINE_PROPOSAL_FIXTURE={}", root.display());
 }
 
 /// A local run's summary still serializes the original `run_id` field (retained evidence and

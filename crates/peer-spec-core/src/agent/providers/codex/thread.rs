@@ -33,9 +33,7 @@ pub(in crate::agent) fn turn(
     commands: &mpsc::Receiver<Command>,
 ) -> Result<output::FinalOutput, WorkbenchError> {
     let policy = {
-        let reads = state
-            .reads()
-            .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+        let reads = state.reads()?;
         let version = continuity::policy_version(&reads, &run.context_id)?;
         ContainmentPolicy::for_version(version, state.directory())?
     };
@@ -99,9 +97,7 @@ pub(in crate::agent) fn turn(
         stop,
     )?;
     {
-        let guard = state
-            .writer()
-            .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+        let guard = state.writer()?;
         persistence::record_containment(
             &guard.store.connection,
             &run.run_id,
@@ -166,9 +162,7 @@ pub(in crate::agent) fn turn(
         output_schema.as_ref(),
     )?;
     {
-        let guard = state
-            .writer()
-            .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+        let guard = state.writer()?;
         continuity::pending(&guard.store.connection, run)?;
     }
     let mut params = json!({"threadId":thread_id,"model":configuration.model.model_id,"effort":configuration.reasoning_effort,
@@ -250,19 +244,20 @@ fn open_thread(
     approvals: policy::Approvals,
     transport: &mut Transport,
 ) -> Result<Value, WorkbenchError> {
-    let mut continuation = continuity::load(
-        &*state
-            .reads()
-            .map_err(|_| unavailable("Workbench storage is unavailable."))?,
-        run,
-    )?;
+    let mut continuation = continuity::load(&*state.reads()?, run)?;
     if capture.compact_requested()? {
         // The worker context is compacted before this turn (`compaction::maintain`), so the turn
         // states everything again (SPEC-026 D7).
         continuation.delivered = continuity::Delivered::default();
     }
     let place = capture.place();
-    let requested = requested_boundary(configuration, &place, overrides, integration_settings, policy)?;
+    let requested = requested_boundary(
+        configuration,
+        &place,
+        overrides,
+        integration_settings,
+        policy,
+    )?;
     let previous: Option<Boundary> = continuation
         .boundary
         .clone()
@@ -288,17 +283,13 @@ fn open_thread(
         "thread/start"
     };
     {
-        let state = state
-            .writer()
-            .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+        let state = state.writer()?;
         continuity::pending(&state.store.connection, run)?;
     }
     let response = match transport.request(method, params) {
         Ok(response) => response,
         Err(error) => {
-            let guard = state
-                .writer()
-                .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+            let guard = state.writer()?;
             continuity::clear_pending(&guard.store.connection, run)?;
             return Err(error);
         }
@@ -324,9 +315,7 @@ fn open_thread(
         return Err(continuity::refused());
     }
     {
-        let state = state
-            .writer()
-            .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+        let state = state.writer()?;
         continuity::bind(
             &state.store.connection,
             run,

@@ -26,7 +26,7 @@ ureq.workspace = true
 uuid.workspace = true
 zeroize.workspace = true
 # TypeScript type derives on interface DTOs for the desktop host (SPEC-008 C4, D27). Off by
-# default, so the native app's build and the serde format are unchanged.
+# default; enabling it does not change the serde format.
 specta = { workspace = true, optional = true }
 
 [features]

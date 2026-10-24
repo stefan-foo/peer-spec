@@ -1512,32 +1512,6 @@ fn initial_title(body: &str) -> String {
     title.trim_end().to_owned()
 }
 
-/// Repairs only automatically owned inline placeholders from earlier builds.
-/// Original message and draft versions stay immutable; explicit Rename remains authoritative.
-pub(crate) fn repair_placeholder_titles(connection: &Connection) -> Result<(), WorkbenchError> {
-    let transaction = connection.unchecked_transaction()?;
-    {
-        let mut query = transaction.prepare(
-            "SELECT c.id,v.body FROM conversations c
-             JOIN messages m ON m.ordinal=(SELECT MIN(ordinal) FROM messages WHERE conversation_id=c.id)
-             JOIN message_versions v ON v.message_id=m.id AND v.version=1
-             WHERE c.scope='inline' AND c.title_origin='fallback' AND c.title='Source discussion'",
-        )?;
-        let rows = query.query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })?;
-        for row in rows {
-            let (id, body) = row?;
-            transaction.execute(
-                "UPDATE conversations SET title=?2 WHERE id=?1 AND title_origin='fallback' AND title='Source discussion'",
-                params![id, initial_title(&body)],
-            )?;
-        }
-    }
-    transaction.commit()?;
-    Ok(())
-}
-
 /// Imports a provider title once for a newly created discussion. Invalid provider metadata is ignored;
 /// it must never make an otherwise valid agent turn fail.
 pub(crate) fn adopt_provider_title(

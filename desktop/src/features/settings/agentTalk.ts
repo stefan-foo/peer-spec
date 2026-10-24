@@ -24,11 +24,6 @@ export function talkPolicyFor(settings: AgentTalkSettings, pin: string): AgentTa
   return settings.overrides.find((entry) => entry.pin === pin)?.policy ?? settings.policy;
 }
 
-/** Whether the person with device key `pin` has a choice of their own. */
-export function hasTalkOverride(settings: AgentTalkSettings, pin: string): boolean {
-  return settings.overrides.some((entry) => entry.pin === pin);
-}
-
 /**
  * The override to save when "Talk to my agent without asking" is switched `on` or off for a person:
  * the matching policy, or `null` (follow the global choice) when that is what the global choice

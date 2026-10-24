@@ -1,6 +1,6 @@
 # macOS continuous integration (SPEC-007 REQ-072.1, design section 9).
-# Native Swift/WKWebView validation is separate from the Tauri host.
-# macos-14 provides the Apple Silicon runner used by the pinned native scripts.
+# Runs the core and probe tests and the macOS build-script checks on Apple Silicon.
+# macos-14 provides the Apple Silicon runner used by the pinned macOS scripts.
 name: macOS
 
 on:
@@ -11,21 +11,11 @@ permissions:
   contents: read
 
 jobs:
-  core-and-app:
+  core:
     runs-on: macos-14
     timeout-minutes: 90
-    env:
-      # Swift 6 (swift-tools-version 6.0 in Package.swift) needs Xcode 16 or later.
-      # The macos-14 image default is older, so select Xcode explicitly.
-      XCODE_VERSION: "16.2"
     steps:
       - uses: actions/checkout@v4
-
-      - name: Select Xcode
-        run: |
-          sudo xcode-select --switch "/Applications/Xcode_${XCODE_VERSION}.app/Contents/Developer"
-          swift --version
-          clang --version
 
       - uses: actions/setup-python@v5
         with:
@@ -38,6 +28,7 @@ jobs:
           rustup show active-toolchain || rustup toolchain install
           rustup show
           cargo --version
+          clang --version
 
       - name: Cache Cargo registry and build outputs
         uses: actions/cache@v4
@@ -45,52 +36,26 @@ jobs:
           path: |
             ~/.cargo/registry
             .build
-          key: macos14-xcode${{ env.XCODE_VERSION }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'tools/uniffi-cli/Cargo.lock', 'tools/sqlite-build/Cargo.lock', 'tools/sqlite-build/reviewed-options.txt', 'vendor/sqlite/SOURCE-MANIFEST.txt', 'Package.swift') }}
+          key: macos14-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'tools/sqlite-build/Cargo.lock', 'tools/sqlite-build/reviewed-options.txt', 'vendor/sqlite/SOURCE-MANIFEST.txt') }}
           restore-keys: |
-            macos14-xcode${{ env.XCODE_VERSION }}-
+            macos14-
 
-      # The scripts build with --locked --offline, so every crate in all three
-      # native/tool lockfiles must already be in the Cargo registry cache.
+      # The scripts build with --locked --offline, so every crate in the
+      # workspace and tool lockfiles must already be in the Cargo registry cache.
       - name: Fetch locked crates
         run: |
           cargo fetch --locked --manifest-path Cargo.toml
-          cargo fetch --locked --manifest-path tools/uniffi-cli/Cargo.toml
           cargo fetch --locked --manifest-path tools/sqlite-build/Cargo.toml
 
-      - name: Native build script regressions
+      - name: macOS build script regressions
         run: |
           python3 scripts/test-build-cache.py
-          python3 scripts/test-native-build-scripts.py
+          python3 scripts/test-macos-build-scripts.py
           python3 scripts/test-release-inventory.py
-          bash -n scripts/build-app.sh scripts/test-core.sh scripts/compile-sqlite.sh scripts/prepare-sqlite.sh
+          bash -n scripts/run-desktop.sh scripts/test-core.sh scripts/compile-sqlite.sh scripts/prepare-sqlite.sh
 
       - name: Reviewed SQLite tool self-tests
         run: cargo test --locked --offline --manifest-path tools/sqlite-build/Cargo.toml
 
-      - name: Native core, FFI and probe tests
+      - name: Core and probe tests
         run: ./scripts/test-core.sh
-
-      - name: Build app
-        run: CARGO_BIN="$(command -v cargo)" ./scripts/build-app.sh
-
-      - name: Native regression suites
-        run: |
-          ./scripts/test-native-projects.sh
-          ./scripts/test-native-projects.sh --trust-only
-          ./scripts/test-native-project-ordering.sh
-          ./scripts/test-native-storage.sh
-          ./scripts/test-native-storage.sh --collaboration-only
-          ./scripts/test-native-reader.sh
-          ./scripts/test-native-reader-rail.sh
-          ./scripts/test-diagram-zoom.sh
-          ./scripts/test-native-transcript.sh
-          ./scripts/test-native-conversations.sh
-          ./scripts/test-native-conversations.sh --provider-settings-only
-          ./scripts/test-native-conversations.sh --follow-ups-only
-          ./scripts/test-native-conversations.sh --open-document-views-only
-          ./scripts/test-native-proposals.sh
-          ./scripts/test-native-external-files.sh
-          ./scripts/test-native-repositories.sh
-          # Hosted runners cannot grant the palette's foreground keyboard focus.
-          ./scripts/test-native-adaptation.sh --without-palette-focus
-          ./scripts/test-native-errors.sh

@@ -7,6 +7,7 @@ use crate::collaboration::guest::{
 };
 use crate::collaboration::invitation::INVITATION_LIFETIME;
 use crate::collaboration::lifecycle::CollaborationConnectionScope;
+use crate::collaboration::pairing::NonceCommitment;
 use crate::collaboration::protocol::frame::Frame;
 use crate::collaboration::protocol::hello::{Hello, PROTOCOL_MINOR};
 use crate::collaboration::protocol::presence::TYPING_LEASE;
@@ -314,7 +315,7 @@ fn a_secured_join_shows_equal_codes_and_opens_a_group_of_three() {
     let admission = host.session.admit(request.id, MemberRole::Editor).unwrap();
 
     let (joined, codes) = joining.join().unwrap();
-    let mut joined = joined.unwrap();
+    let joined = joined.unwrap();
     assert_eq!(codes, vec![code]);
     assert_eq!(joined.admission, admission);
     assert_eq!(joined.admission.role, MemberRole::Editor);
@@ -364,13 +365,6 @@ fn a_secured_join_shows_equal_codes_and_opens_a_group_of_three() {
             .expectation(host.session.session(), None),
         Ok(HostKeyExpectation::Pinned(host.pin))
     );
-
-    // Queued control content reaches the guest over its control path.
-    host.session
-        .queue_control(admission.member, &Heartbeat {})
-        .unwrap();
-    let frame = joined.group.control.receive(Instant::now() + WAIT).unwrap();
-    assert_eq!(frame.kind, FrameKind::Heartbeat);
 }
 
 #[test]
@@ -461,6 +455,51 @@ fn a_known_person_joins_directly_only_with_access_and_with_its_current_role() {
         }
     );
     assert!(second.session.pending().is_empty());
+}
+
+/// The host removes a known person's access after the request read it but before the reveal: the
+/// reveal reads the access again and declines, so the person never becomes a member.
+#[test]
+fn a_known_person_whose_access_ends_before_the_reveal_is_declined() {
+    let host = host(JoinMode::Secured);
+    let guest = Guest::new();
+    host.known_people
+        .lock()
+        .unwrap()
+        .remember(guest.pin(), "Bob", MemberRole::Editor, 1)
+        .unwrap();
+    let deadline = Instant::now() + WAIT;
+    let socket = TcpStream::connect(host.session.enrollment_addresses()[0]).unwrap();
+    let config = tls::guest_config(&guest.identity, HostKeyExpectation::FirstSeen).unwrap();
+    let secure = transport::connect(socket, config, deadline).unwrap();
+    let mut connection =
+        FramedConnection::open(secure, &Hello::local(), FrameLimits::enrollment(), deadline)
+            .unwrap();
+    let nonce = Nonce::random().unwrap();
+    connection
+        .send(
+            &PairRequest {
+                op: new_uuid(),
+                session: host.session.session(),
+                name: name("Bob"),
+                invitation: None,
+                commitment: NonceCommitment::of(&nonce),
+            },
+            deadline,
+        )
+        .unwrap();
+    let offer: PairOffer = connection.receive(deadline).unwrap().decode().unwrap();
+    assert!(offer.known);
+
+    host.authority.set_role(guest.pin(), None);
+    connection.send(&PairReveal { nonce }, deadline).unwrap();
+    let answer: AdmissionResult = connection.receive(deadline).unwrap().decode().unwrap();
+    assert_eq!(answer.state, AdmissionState::Declined);
+    assert!(host.session.members().is_empty());
+    assert_eq!(
+        host.session.membership(&guest.pin()),
+        Err(MembershipRefusal::NotAdmitted)
+    );
 }
 
 #[test]
@@ -673,10 +712,6 @@ fn revocation_closes_every_path_promptly_and_rejoining_needs_admit() {
     assert_eq!(
         host.session.membership(&guest.pin()),
         Err(MembershipRefusal::Revoked)
-    );
-    assert_eq!(
-        host.session.queue_control(member, &Heartbeat {}),
-        Err(QueueError::NotMember)
     );
     assert!(matches!(
         guest::attach(

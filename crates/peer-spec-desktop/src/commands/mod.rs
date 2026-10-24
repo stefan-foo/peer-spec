@@ -1,8 +1,8 @@
 //! Application commands, one module per feature area (design §7.1). A command only forwards to
 //! the core and maps its result; domain rules stay in the core. Every command returns
 //! [`peer_spec_core::WorkbenchFailure`] as its error, in the core's wire format (D28), takes its
-//! arguments in snake_case (`rename_all = "snake_case"`, D28), and is listed in `COMMANDS`
-//! (`names.rs`) so the window capabilities gate it.
+//! arguments in snake_case (`rename_all = "snake_case"`, D28), and is listed once in `names.rs`,
+//! which registers it with Tauri and declares it so the window capabilities gate it.
 //!
 //! Commands await the core's execution futures on Tauri's async runtime: the job runs on a core
 //! lane thread and the command's task is suspended until it settles, so no runtime thread blocks.
@@ -53,7 +53,8 @@ pub(crate) mod storage;
 pub(crate) mod usage;
 pub(crate) mod window_selection;
 
-// `COMMANDS`, the list of every application command, shared with `build.rs`.
+// `application_commands!` and `COMMANDS`, the list of every application command, shared with
+// `build.rs`.
 include!("names.rs");
 
 /// The open workbench, shared so a lane job can own it, or the failure that refused it at launch.

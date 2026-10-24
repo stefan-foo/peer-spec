@@ -3,7 +3,7 @@
 //! again, sign-in and sign-out per provider, and the model choices of inline discussions and
 //! diagram repair. Reading the saved selection and discovering models are
 //! `composer.rs` commands, shared with the composers. The core validates every value and owns the
-//! files; these commands only forward its calls on the lane the native app's FFI uses.
+//! files; these commands only forward its calls on the matching execution lane.
 
 use peer_spec_core::agent::{ApiKey, ModelRef};
 use peer_spec_core::agent::{

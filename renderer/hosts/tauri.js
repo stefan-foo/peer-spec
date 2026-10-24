@@ -3,7 +3,7 @@
 // Tauri host shim (SPEC-008 design §7.3). The Tauri desktop app serves the renderer from its renderer
 // protocol into an opaque-origin iframe (sandbox="allow-scripts") whose CSP header allows packaged scripts
 // only. host-definitions.js, which the app generates, runs first and defines window.peerSpecProtocol (the
-// content of protocol.json) and window.peerSpecTauriOrigins. Like hosts/webkit.js, this file supplies
+// content of protocol.json) and window.peerSpecTauriOrigins. This file supplies
 // window.peerSpecHost for the shared renderer. The host window cannot call renderer functions directly, so
 // everything crosses the frame boundary as protocol.json "frame" envelopes through postMessage:
 //   post(name, payload)      sends a "message" envelope to the parent window;
@@ -14,9 +14,9 @@
 //                            see, which must be none (SPEC-008 D37).
 // The host validates every envelope (source window, generation, schema and limits) and reports rejections.
 //
-// The shim also implements the host messages the native macOS app does not need (its web view follows the
-// system and magnifies itself): peerSpecSetPresentation, peerSpecSetMagnification, peerSpecFindInDocument,
-// peerSpecClearFind and peerSpecSetReaderViewport. It posts "openDocumentLink", "openFileCitation" or
+// The shim also implements the host messages for presentation, magnification, find and the viewport:
+// peerSpecSetPresentation, peerSpecSetMagnification, peerSpecFindInDocument, peerSpecClearFind and
+// peerSpecSetReaderViewport. It posts "openDocumentLink", "openFileCitation" or
 // "openExternalLink" when a link is followed, "linkMenu" when one is asked for its menu, and "documentHeight"
 // when the document's layout changes or it asks the host to scroll: the host window owns scrolling
 // (peerSpecHost.viewport, see "Host-owned scrolling"). Nothing here changes the renderer's scripts.
@@ -59,7 +59,7 @@
     }
   }
 
-  // Percent-encodes UTF-8 bytes, keeping only the unreserved characters A-Z a-z 0-9 - . _ ~, as hosts/webkit.js.
+  // Percent-encodes UTF-8 bytes, keeping only the unreserved characters A-Z a-z 0-9 - . _ ~.
   function encode(value) {
     return encodeURIComponent(value).replace(/[!'()*]/g, character =>
       "%" + character.charCodeAt(0).toString(16).toUpperCase());
@@ -77,12 +77,11 @@
         return `${origins.asset}/${encode(reference.specification)}/${path}?revision=${reference.revision}`;
       },
       // { digest } -> <asset origin>/attachment/<sha-256>, the message attachment route of the app's asset
-      // protocol (crates/peer-spec-desktop/src/content/asset_url.rs). The native macOS host has no such route.
+      // protocol (crates/peer-spec-desktop/src/content/asset_url.rs).
       attachmentURL(reference) {
         return `${origins.asset}/attachment/${encode(reference.digest)}`;
       },
-      // Document, citation and external references keep the scheme-neutral form of hosts/webkit.js. They are
-      // never loaded: activating a link is intercepted below.
+      // Document, citation and external references keep a scheme-neutral form. They are never loaded: activating a link is intercepted below.
       documentURL(reference) {
         const fragment = reference.fragment === null ? "" : `#${encode(reference.fragment)}`;
         return `peerspec-document:///${encode(reference.path)}${fragment}`;
