@@ -1,6 +1,6 @@
 # Features
 
-User-facing behavior of the Tauri desktop app (Windows, Linux and macOS; one navigator, the document, and a Discussions panel), grouped by area. The Swift app in `macOS/` depends on the unmaintained FFI crate and is not documented here. Each section names its focused validation command where one exists; run only the checks for the behavior you change.
+User-facing behavior of the Tauri desktop app (Windows, Linux and macOS; one navigator, the document, and a Discussions panel), grouped by area. Each section names its focused validation command where one exists; run only the checks for the behavior you change.
 
 - [Projects and catalog](projects-and-catalog.md) — The navigator, command palette and specification switcher, projects, specification discovery, catalog search, sorting, renaming and the specification archive.
 - [Reader](reader.md) — The title and document bars, document tabs, overview track, review keys, reading positions, find and external opening.

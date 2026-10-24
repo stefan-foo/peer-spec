@@ -1,90 +1,34 @@
 # Discussions
 
-Global and inline discussions, composers, drafts, transcripts and notifications. The sections down to **Project discussions** describe the native macOS app; **Discussions in the desktop app** and the sections after it describe the Windows and Linux app, where discussions live in the Discussions panel.
-
-## Comment from the gutter and delete discussions
-
-The Markdown gutter plus opens a comment beneath its block. Discussions and unposted drafts have checked Delete actions; source files and immutable run/proposal/source history remain retained. See [appearance and deletion validation](../../.specs/SPEC-001-local-macos-workbench/evidence/reports/appearance-and-discussion-deletion.md) for the remaining native pilot checks.
-
-## Empty composers and draft autosave
-
-Empty discussion composers stay in memory only while an editor is open; closing the last editor removes an empty unposted draft from the workspace. Draft autosave begins with non-whitespace comment text; clearing an unposted draft removes its saved content, while clearing an unsent reply preserves the posted discussion and its history.
-
-## Resolve all
-
-Discussions → Resolve all resolves the current specification's Global or Inline scope separately, according to the selected segment. It includes unloaded pages and ignores the status filter. Drafts and already resolved threads remain intact; concurrent changes refuse the entire batch. Validate with `scripts/test-native-conversations.sh --resolve-all-only` after building the app.
-
-## Discussions pane
-
-Discussions slide in and out from the right within the main content area, with a compact selectable list on the left and the full discussion on the right. Escape or the Discussions toolbar button returns to the reader; there is no close button. The toolbar places Discussions beside Notifications on the left, with Open in and Read/Source on the right. New global discussion stays above the list in either scope. Transitions respect Reduce Motion. Inline discussions have an explicit Show in document action. Open in window remains a secondary menu action. The core decides the list's order (newest activity first, new unposted composers above), the status filter and which discussions are unread, so every view of a specification agrees. The list shows a page at a time; **More discussions** loads the next page without moving the selection, and posting keeps the newest page visible. Run `./scripts/test-core.sh -p peer-spec-core --test discussion_rules` for the rules and `scripts/test-native-conversations.sh --discussion-ordering-only` after building for ordering and paging.
+Global and inline discussions, composers, drafts, transcripts and notifications. Discussions live in the Discussions panel of the desktop app.
 
 ## Inline anchor relocation
 
 Inline discussions retain their location across atomic saves, accepted proposals, and edits around unchanged passages. Rust uses retained source revisions, exact quotes/context, and bounded diff mapping to relocate them. Edited passages and diagrams now follow a unique replacement block between unchanged Markdown landmarks, with character-level mapping for passage selections. Ambiguous duplicates, competing replacements and deleted selections remain unattached with their original evidence; reopening existing discussions recomputes their attachment without a data migration.
 
-## Inline discussion overlay
-
-Inline discussions now open in a native overlay below the selected passage without expanding the document. The card aligns with the source block and stays directly beneath it while scrolling, with a compact composer and independently scrolling transcript.
-
-## Home and agent status
-
-With no specification selected, Home offers New specification and up to five discussions waiting
-for you across the open catalog. Show all expands the list. The sidebar Home row shares the core's
-waiting count; launch reopens the last available specification selected in that native window.
-
-One Agent status control replaces the session-only bell and Activity toolbar buttons. Its popover
-shows Needs you, Working and unread agent replies from durable core queries, including after restart.
-Mark replies read acknowledges only the displayed message versions; newer replies stay unread.
-Working discussions offer Stop. Edit history retains the native queue/history, mode and Pause/Resume
-controls. Arrivals never navigate or take focus; choosing a row explicitly opens its discussion and,
-for a located block discussion, its passage. Project-owned rows retain their owner and explain that
-the native editor is unavailable.
-
-Focused native check: `scripts/test-native-adaptation.sh` after `scripts/build-app.sh`.
-
-## Comment, Ask and Agent modes
-
-The compact composer offers **Comment**, **Ask**, and **Agent** in Parallel and Sequential; Single worker labels its editing action **Submit work**. Comment saves only; Ask posts a personal answer request; the editing action submits the exact draft under the specification's execution mode. In Parallel sessions, Ask and Agent can steer an active personal run. Single worker submissions use separate worker context and leave a personal Ask running. Switching the composer action applies to the next submission; a submitted message keeps its captured action and target. During a personal Ask/Agent turn, Enter queues a follow-up and Command–Enter sends it now. An ended target can start the explicitly requested next turn. Held follow-ups survive failures, Stop and restart; Edit restores their text to the saved reply draft, Remove withdraws them, and Send now delivers the exact displayed version. Send is one core command, so a retried or interrupted send posts at most once; see [sending from the composer](agent-and-proposals.md#sending-from-the-composer). Sender icons and subtle separators identify messages. Drag the inline card's right edge to widen it; its width is retained while browsing discussions in that reader.
-
 ## File citations in messages
 
 File citations such as `payload-contract.md:723` and `tasks.md:87` in formatted messages are clickable. Specification documents open at the cited line: in Read the cited passage is shown a third of the way down the reader and briefly highlighted (a blank line shows the passage next to it), in Source the line itself; repository code opens in the application selected from the reader's Open menu. VS Code and IntelliJ receive the line number; other applications open the file. Missing or ambiguous references report an error and require a qualified path. Citations resolve current saved content, not historical agent evidence.
 
-## Mode menu and message scrolling
-
-The Comment/Ask/Agent menu uses the same compact, text-only style as the model controls. Scrolling over message text moves the entire conversation; loaded message views retain their content and heights while scrolling. See [citation and scrolling validation](../../.specs/SPEC-001-local-macos-workbench/evidence/reports/message-citations-and-scrolling.md).
-
-## Inline transcript scrolling
-
-Inline discussion transcripts use an AppKit viewport with retained message renderers. Scrolling no longer publishes changes to the shared conversation, and reopening restores the measured message position. See [inline transcript scrolling validation](../../.specs/SPEC-001-local-macos-workbench/evidence/reports/inline-transcript-scrolling.md) and run `scripts/test-native-transcript.sh` after building for the mounted native regression check.
-
 ## Global discussion titles
 
-Global discussion titles are optional. The first posted message supplies a short provisional title; an available Codex thread name replaces it. While the title is still the provisional one, the agent's first reply can set it: the turn context asks for a title of at most six words in the reply's hidden trailer, the core removes the trailer from the shown answer and adopts the title (Codex's own thread name takes the same path; whichever arrives first wins). A title the person set, with **Rename**, is never replaced by a later reply. Focused validation: `node scripts/e2e/run.mjs discussion-title`. Explicit Rename remains authoritative. The mounted transcript regression now covers first submission in the full workbench’s discussions pane. `scripts/test-native-transcript.sh --ask` additionally uses the existing `~/.peerspec/settings.toml` provider selection for a real, short Ask in a disposable repository; this opt-in check starts a model turn. See [global discussion validation](../../.specs/SPEC-001-local-macos-workbench/evidence/reports/global-discussion-submission.md) for results and the unresolved reported hang.
+Global discussion titles are optional. The first posted message supplies a short provisional title; an available Codex thread name replaces it. While the title is still the provisional one, the agent's first reply can set it: the turn context asks for a title of at most six words in the reply's hidden trailer, the core removes the trailer from the shown answer and adopts the title (Codex's own thread name takes the same path; whichever arrives first wins). A title the person set, with **Rename**, is never replaced by a later reply. Focused validation: `node scripts/e2e/run.mjs discussion-title`. Explicit Rename remains authoritative.
 
 ## Suggested replies (desktop)
 
 An agent may end its answer with a hidden trailer of up to three short replies the person is likely to send next (for example "Yes, make this change" after it offers to do something). The core removes the trailer from the answer and its streaming preview and stores the replies with the message. While that answer is the discussion's latest message, its owner sees the first reply as placeholder text in the empty composer addressed to their own agent. No reply buttons appear under the answer. **Tab** copies the suggestion into the editable draft and keeps focus there; it does not send. **Enter** then sends normally, using the composer's current model and reasoning level. Existing draft text is preserved, and Shift+Tab keeps normal focus navigation. A new message or a running turn removes the suggestion; other people's replies and composers addressed to Chat or another agent do not offer it. Focused validation: `npx vitest run src/features/composer/SkillInput.test.ts src/features/discussions/transcriptMarkup.test.ts` in `desktop/`; on Windows, `node scripts/e2e/run.mjs suggested-replies`.
 
-## Discussion activity
-
-The Discussions list shows a small native spinner beside each discussion with a starting or active Codex run. Posted discussions sort by their latest human comment or Codex response, including after restart; unposted composers remain above them. Activity reorders rows without changing the selected discussion. See [discussion activity validation](../../.specs/SPEC-001-local-macos-workbench/evidence/reports/discussion-activity.md).
-
 ## Streaming answers
 
-Discussion answers now appear progressively in the live response area while Codex works. The answer text is shown as it arrives (the desktop app renders it as Markdown, see [the agent's work](agent-and-proposals.md#durable-agent-status-in-the-desktop-app)); a completed answer and the changes the agent made in its copy still pass the existing publication checks. See [streaming validation](../../.specs/SPEC-001-local-macos-workbench/evidence/reports/streaming-discussion-answers.md).
-
-## Find in a discussion
-
-Use **Ctrl+F** to find text in the open discussion. **Command+F** also searches a focused discussion or composer. Find covers all posted message pages, highlights matches and supports previous/next navigation with wraparound; Escape closes Find first. Formatted mode searches displayed text, while message source mode searches Markdown. Drafts are preserved. Validate with `scripts/test-native-transcript.sh --find-only`.
+Discussion answers now appear progressively in the live response area while Codex works. The answer text is shown as it arrives (the desktop app renders it as Markdown, see [the agent's work](agent-and-proposals.md#durable-agent-status-in-the-desktop-app)); a completed answer and the changes the agent made in its copy still pass the existing publication checks.
 
 ## Project discussions
 
-A discussion can belong to a project instead of a specification (SPEC-014 REQ-079). The core drafts, posts, replies to, corrects, renames, resolves, marks read, exports (naming the project) and deletes project discussions, and hides them while their project is removed; Ask turns run from the repository root (see [project discussion turns](agent-and-proposals.md)), Agent mode proposes a new specification for review (see [creation proposals](agent-and-proposals.md#creation-proposals-from-project-discussions-core-and-host)). Once created through the core, a project discussion appears in Home's **Waiting for you** and in Agent Status like any other (same groups, counts, Resolved filter and group notices); its row names the project where a specification's name would be, and the project filter of the inbox returns its project discussions with its specifications' discussions. It leaves the inbox when its project is removed and returns when the same folder is added again. In the desktop app a project discussion starts from Home's start composer or a project's page and opens on that project's page (see **Home and project pages** below); the native app still refuses them. Validate with `pwsh scripts/test-core.ps1 -p peer-spec-core --test conversations project_discussions`, `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- conversations::inbox agent::project_run_tests` and `pwsh scripts/test-core.ps1 -p peer-spec-core storage::tests`.
+A discussion can belong to a project instead of a specification (SPEC-014 REQ-079). The core drafts, posts, replies to, corrects, renames, resolves, marks read, exports (naming the project) and deletes project discussions, and hides them while their project is removed; Ask turns run from the repository root (see [project discussion turns](agent-and-proposals.md)), Agent mode proposes a new specification for review (see [creation proposals](agent-and-proposals.md#creation-proposals-from-project-discussions-core-and-host)). Once created through the core, a project discussion appears in Home's **Waiting for you** and in Agent Status like any other (same groups, counts, Resolved filter and group notices); its row names the project where a specification's name would be, and the project filter of the inbox returns its project discussions with its specifications' discussions. It leaves the inbox when its project is removed and returns when the same folder is added again. In the desktop app a project discussion starts from Home's start composer or a project's page and opens on that project's page (see **Home and project pages** below). Validate with `pwsh scripts/test-core.ps1 -p peer-spec-core --test conversations project_discussions`, `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- conversations::inbox agent::project_run_tests` and `pwsh scripts/test-core.ps1 -p peer-spec-core storage::tests`.
 
 ## Discussions in the desktop app
 
-The desktop app (`desktop/`, Windows and Linux) keeps discussions beside the document: the navigator is on the left, the document in the middle and the **Discussions panel** on the right. There is no Document | Discussions switch, no card under a block and no discussion column in the document's margin; SPEC-015 retired them. Every thread has one home, the panel, and **Expand** gives the open thread the document's area. The native macOS app is unchanged and keeps the sections above.
+The desktop app (`desktop/`) keeps discussions beside the document: the navigator is on the left, the document in the middle and the **Discussions panel** on the right. There is no Document | Discussions switch, no card under a block and no discussion column in the document's margin; SPEC-015 retired them. Every thread has one home, the panel, and **Expand** gives the open thread the document's area.
 
 **Opening and pinning.** The **Discussions** button at the end of the title bar (a right-panel icon, filled while the panel is open, with a small amber count of discussions that need you) and **Ctrl+Shift+D** show and hide the panel. The pin at the right end of the panel header, and of an open thread's bar, pins it (it takes layout width beside the document) or unpins it (it floats over the document's right side, with a **Close** button and Escape to dismiss it). Drag its divider to change the width (300 to 520 px); double-click the divider to restore the default. Whether the panel is open, pinned and how wide are saved in the core's presentation preferences and survive restart. Wider saved widths load at the new maximum; widths below 300 px remain invalid. The navigator has the same pin and width choices (see [Projects and catalog](projects-and-catalog.md#navigator-desktop)). Focused core validation: `pwsh scripts/test-core.ps1 -p peer-spec-core panel_widths_clamp_on_load` and `pwsh scripts/test-core.ps1 -p peer-spec-core layout_and_reading_preferences`.
 
@@ -327,8 +271,6 @@ move within the document, and is shown as missing once that text is gone. Clicki
 document at the section that holds the passage. Your agent receives the passage within the same
 limits. A passage of at most 4 KB can be referenced.
 
-Not yet: `#` in the macOS app.
-
 Validation: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- spec_references
 agent::capture::tests::the_agent_receives_the_referenced_requirement_text peer_tokens reader::`; from
 `desktop/`, `npx vitest run src/features/composer src/features/discussions
@@ -361,19 +303,7 @@ For the shown specification only, the footer offers Agent mode, Pause / Resume a
 
 Focused validation: `core-test-a.ps1 -p peer-spec-core --lib conversations::` (includes summaries, inbox and the SCN-271 same-directory reopen test), `core-test-a.ps1 -p peer-spec-core --lib change_feed`, `core-test-a.ps1 -p peer-spec-core --lib wire`; in desktop, `npm run typecheck`, `npm run lint` and `npx vitest run src/features/agent src/features/editing src/features/home src/app`. The toolbar e2e assertion checks one agent item, no bell and no Activity button. `node scripts/e2e/run.mjs toolbar` shows the idle item and its empty popover; rows and restart persistence not seen on screen.
 
-## Native command palette
-
-View → Command palette (Command–K) searches the available native commands, catalog specifications
-and loaded discussions. Each query word must match; accents and case are ignored. Up/Down wrap,
-Return opens the selection, and Escape or clicking outside closes the panel and restores the previous
-native responder. Commands run after dismissal. Opening the palette starts no source scan or agent.
-Focused native check: `scripts/test-native-adaptation.sh`.
-
-Follow-up and independent source-registration checks:
-`scripts/test-native-conversations.sh --follow-ups-only` and
-`scripts/test-native-conversations.sh --open-document-views-only`.
-
-## Native message attribution and delivery
+## Message attribution and delivery
 
 Transcript and Home previews use the core's person identity: your human comments say **You**,
 remote comments name their author, and another person's agent answer says, for example,
@@ -382,14 +312,7 @@ The human actor kind alone does not identify a message as yours.
 
 Shared-message delivery shows **Sending…** until host confirmation, or **Not sent** after rejection.
 Conversation notices refresh these states even when the message version has not changed.
-Native Share, Join and message retry controls remain unavailable; displaying received state does
-not start discovery, a listener or a provider.
-
-Focused check: `scripts/test-native-conversations.sh --message-provenance-only` after rebuilding.
-For a disposable real-app walkthrough, `scripts/test-native-conversations.sh --message-provenance-ui-fixture`
-prints a JSON file with the isolated state directory and specification; launch the rebuilt app with
-`--data-directory` pointing to that state and open its **Authorship committed** discussion. Remove
-that fixture directory after inspection.
+Displaying received state does not start discovery, a listener or a provider.
 
 Focused desktop navigation regressions: in `desktop/`, run `npm test -- src/features/discussions/DiscussionsPanel.test.ts src/features/reader/ContentSurface.test.ts src/features/reader/tauriKeyboard.test.ts src/features/composer/ComposerOptions.test.ts` for expanded-thread return, the list beside an expanded thread, the pin/expand/close controls and model-menu choice/dismissal. Real-window check: `node scripts/e2e/run.mjs discussions-panel`.
 
