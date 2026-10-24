@@ -125,20 +125,6 @@ pub async fn message_page(
     .await
 }
 
-/// The immutable original evidence of an inline discussion and where the core finds it in the
-/// current source of its own file now; `null` for a global discussion.
-#[tauri::command(rename_all = "snake_case")]
-pub async fn read_conversation_anchor(
-    launched: State<'_, LaunchedWorkbench>,
-    conversation_id: String,
-) -> Result<Option<DiscussionAnchor>, WorkbenchFailure> {
-    let workbench = workbench(&launched)?;
-    submit(Lane::Interactive, move |_| {
-        workbench.read_conversation_anchor(&conversation_id, None)
-    })
-    .await
-}
-
 /// Every posted inline discussion of a specification with its anchor, oldest first, in one core
 /// read; a discussion whose anchor cannot be read carries its failure.
 #[tauri::command(rename_all = "snake_case")]

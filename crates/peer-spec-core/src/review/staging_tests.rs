@@ -250,8 +250,6 @@ fn interrupted_preparation_reclaims_verified_unused_stages_after_restart() {
             .unwrap(),
         0
     );
-    app.recover_source_review(&fixture.specification_id)
-        .unwrap();
     assert_eq!(
         app.read_proposal(&proposal.summary.proposal_id)
             .unwrap()

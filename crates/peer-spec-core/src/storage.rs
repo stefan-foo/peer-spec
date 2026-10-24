@@ -717,7 +717,6 @@ impl Store {
                 OBJECT_LAYOUT.to_string().as_bytes(),
             )?;
         }
-        crate::conversations::repair_placeholder_titles(&connection)?;
         // Recovery of runs, operations and queues runs in `Workbench::from_store`, each record
         // isolated, so that one bad record never refuses the store (design §4.3).
         Ok(Self {

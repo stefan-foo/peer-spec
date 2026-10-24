@@ -277,32 +277,6 @@ impl Workbench {
         self.proposal_detail(proposal_id)
     }
 
-    /// Observes this specification's blocked source operations again (an operation in flight is
-    /// left alone): one that turns out fully installed settles `Applied`, one that changed nothing
-    /// settles `Failed`, others keep their blocker. Settled operations retry removal of verified
-    /// redundant private stages whose earlier removal failed.
-    pub fn recover_source_review(
-        &self,
-        specification_id: &str,
-    ) -> Result<Vec<ProposalSummary>, WorkbenchError> {
-        let state = self.writer()?;
-        source_changes::recover_specification(&state.store, specification_id)?;
-        crate::agent::scheduling::settle_mode_transition(&state.store, specification_id)?;
-        state.publish(crate::ChangeKind::RecoveryChanged {
-            specification_id: specification_id.to_owned(),
-        })?;
-        publish_decision(&state, specification_id)?;
-        let mut query = state.store.connection.prepare(
-            "SELECT proposal_id FROM source_operations WHERE specification_id=?1 GROUP BY proposal_id ORDER BY MIN(rowid)",
-        )?;
-        let ids = query
-            .query_map([specification_id], |r| r.get::<_, String>(0))?
-            .collect::<Result<Vec<_>, _>>()?;
-        ids.into_iter()
-            .map(|id| Ok(persistence::load(&state.store.connection, &id)?.summary))
-            .collect()
-    }
-
     /// Builds a retained proposal's detail: records through the read pool, then object files with
     /// no connection held.
     fn proposal_detail(&self, proposal_id: &str) -> Result<ProposalDetail, WorkbenchError> {
