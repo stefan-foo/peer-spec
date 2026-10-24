@@ -69,7 +69,8 @@ fn folders(
 }
 
 /// The skills of `provider`'s folders for `repository`. A folder that does not exist has no
-/// skills; a package whose `SKILL.md` cannot be read or named is reported in `errors`. A package
+/// skills; a folder or folder entry that cannot be read, and a package whose `SKILL.md` cannot be
+/// read or named, is reported in `errors` while the rest is still listed. A package
 /// reachable through two folders (a link) is listed once, under the first.
 pub(super) fn scan(
     provider: ProviderKind,
@@ -112,17 +113,28 @@ fn scan_folders(
                 continue;
             }
         };
-        let mut packages = names
-            .map(|name| name.map(|name| name.path()))
-            .collect::<Result<Vec<_>, _>>()?;
-        packages.sort();
+        let packages = readable(
+            names.map(|name| name.map(|name| name.path())),
+            &folder.path,
+            &mut entry.errors,
+        );
         for package in packages {
             cancellation.check()?;
             let instructions = package.join("SKILL.md");
             if !instructions.is_file() {
                 continue;
             }
-            if !seen.insert(platform::canonicalize(&instructions)?) {
+            let identity = match platform::canonicalize(&instructions) {
+                Ok(identity) => identity,
+                Err(error) => {
+                    entry.errors.push(SkillError {
+                        path: instructions.to_string_lossy().into_owned(),
+                        message: error.to_string(),
+                    });
+                    continue;
+                }
+            };
+            if !seen.insert(identity) {
                 continue;
             }
             if entry.skills.len() >= CATALOG_LIMIT {
@@ -140,6 +152,29 @@ fn scan_folders(
         }
     }
     Ok(entry)
+}
+
+/// The entries of the skill folder `folder` in name order. An entry that cannot be read is
+/// reported in `errors` under the folder and skipped; the other packages are still listed.
+fn readable(
+    entries: impl Iterator<Item = std::io::Result<PathBuf>>,
+    folder: &Path,
+    errors: &mut Vec<SkillError>,
+) -> Vec<PathBuf> {
+    let mut packages: Vec<PathBuf> = entries
+        .filter_map(|entry| {
+            entry
+                .map_err(|error| {
+                    errors.push(SkillError {
+                        path: folder.to_string_lossy().into_owned(),
+                        message: error.to_string(),
+                    });
+                })
+                .ok()
+        })
+        .collect();
+    packages.sort();
+    packages
 }
 
 /// The catalog entry of the package `directory`: its front matter's `name` (else the folder's
@@ -366,5 +401,30 @@ mod tests {
             ]
         );
         assert!(fixture.scan(ProviderKind::Codex).skills.is_empty());
+    }
+
+    /// One entry of a skill folder that cannot be read is reported with its folder; the folder's
+    /// other packages are still listed instead of the whole catalog failing.
+    #[test]
+    fn an_unreadable_entry_is_reported_and_the_other_packages_listed() {
+        let folder = Path::new("skills");
+        let mut errors = Vec::new();
+        let packages = readable(
+            [
+                Ok(folder.join("b")),
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "entry unreadable",
+                )),
+                Ok(folder.join("a")),
+            ]
+            .into_iter(),
+            folder,
+            &mut errors,
+        );
+        assert_eq!(packages, [folder.join("a"), folder.join("b")]);
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].path, "skills");
+        assert!(errors[0].message.contains("entry unreadable"));
     }
 }

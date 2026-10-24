@@ -167,6 +167,16 @@ impl Workbench {
     /// [`DiscussionAttention::RunFailed`]: crate::conversations::DiscussionAttention::RunFailed
     pub fn dismiss_run_failure(&self, run_id: &str) -> Result<(), WorkbenchError> {
         crate::conversations::valid_id(run_id)?;
+        // A repeated Dismiss: the first one recorded the dismissal (and retried a queued
+        // request, which is then no longer retryable).
+        let dismissed: bool = self.core.reads()?.query_row(
+            "SELECT EXISTS(SELECT 1 FROM agent_run_dismissals WHERE run_id=?1)",
+            [run_id],
+            |row| row.get(0),
+        )?;
+        if dismissed {
+            return Ok(());
+        }
         let retried = self.retry_failed_request(run_id)?;
         let state = self.writer()?;
         let transaction = rusqlite::Transaction::new_unchecked(
