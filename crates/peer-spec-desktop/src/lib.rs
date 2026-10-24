@@ -16,8 +16,7 @@
 //! without it (Tauri's development mode, whatever the Cargo profile) the window loads the
 //! development server named by `devUrl`, and `build.rs` refuses such a release build.
 
-// `WorkbenchFailure` is the core's wire-format error (D28); the host forwards it unchanged, as the
-// FFI crate does.
+// `WorkbenchFailure` is the core's wire-format error (D28); the host forwards it unchanged.
 #![allow(clippy::result_large_err)]
 
 mod app_windows;

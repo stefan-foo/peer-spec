@@ -3,7 +3,7 @@
 //! flight ([`ShutdownPreparation`] and its predicates); the interface words the warning and asks;
 //! the host only forwards and, once the core released the directory, exits.
 //!
-//! The order is the native app's (`PeerSpecLifecycle.swift`): `prepare_shutdown`, the person's
+//! The order: `prepare_shutdown`, the person's
 //! confirmation, `stop_all_agents`, the interface saves its drafts, `stop_all_agents` again (a
 //! submission admitted meanwhile), then `release_and_quit`. Nothing is inferred from timing: the
 //! release waits on the core's own bounded join and reports when a worker has not stopped.
@@ -71,7 +71,7 @@ pub async fn stop_all_agents(
 pub async fn release_and_quit<R: Runtime>(app: AppHandle<R>) -> Result<(), WorkbenchFailure> {
     let releasing = app.clone();
     // The core's close joins workers within its own bound; it blocks, so it runs off the
-    // runtime's threads, as the FFI runs it on the external lane.
+    // runtime's threads.
     tauri::async_runtime::spawn_blocking(move || releasing.state::<LaunchedWorkbench>().release())
         .await
         .map_err(|error| failure(WorkbenchError::Unavailable(error.to_string())))??;
