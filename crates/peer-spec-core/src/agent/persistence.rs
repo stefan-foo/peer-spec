@@ -107,25 +107,6 @@ pub(super) fn record_containment(
     Ok(())
 }
 
-/// The containment record of `run_id`, `None` when its session has not opened (or opened
-/// before schema 12).
-pub(super) fn containment(
-    connection: &Connection,
-    run_id: &str,
-) -> Result<Option<RunContainment>, WorkbenchError> {
-    let value: Option<Option<String>> = connection
-        .query_row(
-            "SELECT containment FROM agent_runs WHERE id=?1",
-            [run_id],
-            |row| row.get(0),
-        )
-        .optional()?;
-    value
-        .ok_or_else(|| WorkbenchError::NotFound("Agent run is unavailable.".into()))?
-        .map(|text| serde_json::from_str(&text).map_err(Into::into))
-        .transpose()
-}
-
 pub(super) fn admission(
     connection: &Connection,
     run_id: &str,
