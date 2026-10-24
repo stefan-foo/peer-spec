@@ -54,7 +54,13 @@ fn the_probe_list_maps_by_peer_spec_rules() {
     let opus = &listed[0];
     assert_eq!(opus.resolved, "claude-opus-5-5");
     assert_eq!(opus.model.provider, ProviderKind::ClaudeCode);
-    assert_eq!(opus.model.display_name, "Opus");
+    // The program's name is the family alone; the model's exact version is shown.
+    assert_eq!(opus.model.display_name, "Opus 5.5");
+    let names: Vec<&str> = listed
+        .iter()
+        .map(|listed| listed.model.display_name.as_str())
+        .collect();
+    assert_eq!(names, ["Opus 5.5", "Fable 5.1", "Sonnet 5.5", "Haiku 5.5"]);
     assert_eq!(
         opus.model.description,
         "Opus 5.5 · Best for everyday, complex tasks"

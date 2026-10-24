@@ -1,30 +1,35 @@
-// The composer's mode on the real window: in a reply to your agent the indicator under the field
-// reads Agent, Shift+Tab in the field switches it to Ask and back without moving the focus, its
-// tooltip names the shortcut, and a click on it switches too. Needs fake-codex.exe.
+// The composer's answer-only mode on the real window: in a reply to your agent the To chip names
+// only the agent and nothing sits under the field, Shift+Tab in the field switches the chip to
+// "answer only" and back without moving the focus or changing the text, and the To menu's Answer
+// only item switches too. Needs fake-codex.exe.
 import { StepFailure } from "../window.mjs";
 import { FIELD, fixtureSpecification, openDiscussionRow, transcriptShows } from "./conversation-steps.mjs";
 import { ask, installFakeProvider } from "./fake-provider.mjs";
-import { addFixtureProject, openFixtureDocument, PANEL_THREAD, setRecipient } from "./fixture-project.mjs";
+import { addFixtureProject, openFixtureDocument, PANEL_THREAD, setRecipient, TO_CHIP } from "./fixture-project.mjs";
 
 export const name = "composer-mode-toggle";
-export const description = "Shift+Tab in the reply composer switches the mode indicator between Agent and Ask, as a click on it does";
+export const description =
+  "Shift+Tab in the reply composer switches the To chip between your agent and answer only, as the To menu's Answer only item does; nothing sits under the field";
 
 const QUESTION = "Summarize the reading fixture";
-const MODE = `${PANEL_THREAD} .composer-mode`;
+const CHIP = `${PANEL_THREAD} ${TO_CHIP}`;
+const ANSWER_ONLY_ITEM = '[role="menu"][aria-label="Send to"] [role="menuitemcheckbox"]';
 
-const indicator = (window) =>
+const state = (window) =>
   window.evaluate(`(() => {
-    const button = document.querySelector(${JSON.stringify(MODE)});
-    return button === null ? null : { mode: button.dataset.mode, text: button.textContent, title: button.title,
-      focused: document.activeElement === document.querySelector(${JSON.stringify(FIELD)}) };
+    const chip = document.querySelector(${JSON.stringify(CHIP)});
+    const field = document.querySelector(${JSON.stringify(FIELD)});
+    return chip === null ? null : { label: chip.getAttribute("aria-label"), text: chip.textContent.trim(),
+      focused: document.activeElement === field, underField: document.querySelector(${JSON.stringify(`${PANEL_THREAD} .composer-mode-row, ${PANEL_THREAD} .composer-mode`)}) !== null };
   })()`);
 
-async function expectMode(window, mode) {
-  await window.waitUntil(`the mode indicator to show ${mode}`, async () => (await indicator(window))?.mode === mode);
-  const shown = await indicator(window);
-  const other = mode === "agent" ? "Ask" : "Agent";
-  if (!shown.title.includes(`Switch to ${other}`) || !shown.title.includes("Shift+Tab"))
-    throw new StepFailure(`The indicator's tooltip does not name the switch and its shortcut: ${JSON.stringify(shown)}.`);
+async function expectAnswerOnly(window, answerOnly) {
+  await window.waitUntil(`the To chip to ${answerOnly ? "say" : "stop saying"} answer only`, async () =>
+    ((await state(window))?.label ?? "").endsWith("answer only") === answerOnly,
+  );
+  const shown = await state(window);
+  if (shown.underField) throw new StepFailure("A mode indicator sits under the composer.");
+  if (answerOnly && !shown.text.includes("answer only")) throw new StepFailure(`The chip reads ${JSON.stringify(shown.text)}.`);
   return shown;
 }
 
@@ -42,12 +47,11 @@ export async function run(app) {
 
   await window.click(FIELD);
   await window.type("Then shorten it");
-  const start = await expectMode(window, "agent");
-  if (start.text !== "Agent") throw new StepFailure(`The indicator reads ${JSON.stringify(start.text)}, not Agent.`);
+  await expectAnswerOnly(window, false);
   await window.screenshot("01-agent-mode");
 
   await window.press("Tab", { shift: true });
-  const asking = await expectMode(window, "ask");
+  const asking = await expectAnswerOnly(window, true);
   if (!asking.focused) throw new StepFailure("Shift+Tab moved the focus out of the field.");
   if ((await window.evaluate(`document.querySelector(${JSON.stringify(FIELD)}).value`)) !== "Then shorten it")
     throw new StepFailure("Shift+Tab changed the text.");
@@ -59,9 +63,11 @@ export async function run(app) {
 
   await window.click(FIELD);
   await window.press("Tab", { shift: true });
-  await expectMode(window, "agent");
-  await window.click(MODE);
-  await expectMode(window, "ask");
-  await window.click(MODE);
-  await expectMode(window, "agent");
+  await expectAnswerOnly(window, false);
+
+  // The To menu's Answer only item switches too.
+  await window.click(CHIP);
+  await window.waitForSelector(ANSWER_ONLY_ITEM);
+  await window.click(ANSWER_ONLY_ITEM);
+  await expectAnswerOnly(window, true);
 }

@@ -74,7 +74,7 @@ export function ToChip({
   const style =
     tint === null ? undefined : ({ "--to-tint": `var(--person-${String(tint)})` } as CSSProperties);
   return (
-    <span className="composer-to">
+    <span className="composer-to" data-answer-only={answerOnly ? true : undefined}>
       <button
         ref={button}
         type="button"
