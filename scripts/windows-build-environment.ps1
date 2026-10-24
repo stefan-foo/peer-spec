@@ -98,7 +98,7 @@ function Initialize-WindowsBuildEnvironment {
     $invokeSqliteBuild = {
         param([string] $Command)
         & cargo run -q --release --locked --manifest-path $sqliteManifest -- $Command `
-            --target $Target --out $SqliteDir --format powershell
+            --repo $Repo --target $Target --out $SqliteDir --format powershell
     }
     Step "Verifying the reviewed SQLite in $SqliteDir"
     $sqliteEnvironment = & $invokeSqliteBuild 'env' 2>$null
