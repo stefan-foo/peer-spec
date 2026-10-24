@@ -206,53 +206,56 @@ impl Workbench {
         {
             return Ok(Vec::new());
         }
-        let current = repository.optional_text(
-            &["symbolic-ref", "--quiet", "--short", "HEAD"],
-            cancellation,
-        )?;
         let reflog = repository.text(
             &["reflog", "show", "--format=%gs", "-n", "200", "HEAD"],
             cancellation,
         )?;
+        // `%(HEAD)` marks the branch checked out in this worktree, so no separate symbolic-ref.
         let refs = repository.text(
             &[
                 "for-each-ref",
-                "--format=%(refname)",
+                "--format=%(HEAD)%(refname)",
                 "refs/heads",
                 "refs/remotes",
             ],
             cancellation,
         )?;
-        let existing: std::collections::HashSet<&str> =
-            refs.lines().filter(|line| !line.is_empty()).collect();
+        let mut current = None;
+        let mut existing = std::collections::HashSet::new();
+        for line in refs.lines().filter(|line| !line.is_empty()) {
+            let (marker, reference) = line.split_at_checked(1).ok_or_else(|| {
+                WorkbenchError::InvalidEncoding("Git returned an invalid branch record.".into())
+            })?;
+            if marker == "*" {
+                current = reference.strip_prefix("refs/heads/");
+            }
+            existing.insert(reference);
+        }
         let mut recent: Vec<RecentBranch> = Vec::new();
         for name in checked_out_names(&reflog) {
             if recent.len() == limit {
                 break;
             }
-            if current.as_deref() == Some(name)
+            if current == Some(name)
                 || !branch_name(name)
                 || crate::collaboration::protocol::presence::is_commit(name)
                 || recent.iter().any(|branch| branch.name == name)
             {
                 continue;
             }
-            let local = format!("refs/heads/{name}");
-            let remote = format!("refs/remotes/{name}");
-            let found = if existing.contains(local.as_str()) {
-                Some((local, false))
-            } else if existing.contains(remote.as_str()) {
-                Some((remote, true))
-            } else {
-                None
+            let Some((reference, remote)) = [
+                (format!("refs/heads/{name}"), false),
+                (format!("refs/remotes/{name}"), true),
+            ]
+            .into_iter()
+            .find(|(reference, _)| existing.contains(reference.as_str())) else {
+                continue;
             };
-            if let Some((reference, remote)) = found {
-                recent.push(RecentBranch {
-                    reference,
-                    name: name.into(),
-                    remote,
-                });
-            }
+            recent.push(RecentBranch {
+                reference,
+                name: name.into(),
+                remote,
+            });
         }
         Ok(recent)
     }
@@ -1358,8 +1361,8 @@ fn inspect(
     let invalid_record =
         || WorkbenchError::InvalidEncoding("Git returned an invalid branch record.".into());
     let mut branches = Vec::new();
-    // The current branch's upstream ref, when it is configured and still exists.
-    let mut current_upstream = None;
+    // The current branch's configured upstream: its full ref and the name Git abbreviates it to.
+    let mut current_upstream: Option<(&str, &str)> = None;
     for line in refs.lines().filter(|s| !s.is_empty()) {
         let fields: Vec<&str> = line.split('\0').collect();
         let [
@@ -1376,14 +1379,12 @@ fn inspect(
         if !symbolic.is_empty() {
             continue;
         }
-        let committed = if committed.is_empty() {
-            peeled_committed
-        } else {
-            committed
-        };
-        if committed.is_empty() {
+        let Some(committed) = [committed, peeled_committed]
+            .into_iter()
+            .find(|time| !time.is_empty())
+        else {
             continue;
-        }
+        };
         let committed_at = committed.parse::<i64>().map_err(|_| invalid_record())?;
         let (name, remote) = if let Some(n) = reference.strip_prefix("refs/heads/") {
             (n, false)
@@ -1395,7 +1396,7 @@ fn inspect(
             ));
         };
         if !remote && branch.as_deref() == Some(name) && !upstream_ref.is_empty() {
-            current_upstream = Some(upstream_ref.to_owned());
+            current_upstream = Some((upstream_ref, upstream));
         }
         branches.push(RepositoryBranch {
             upstream: (!remote && !upstream.is_empty()).then(|| upstream.to_owned()),
@@ -1413,17 +1414,10 @@ fn inspect(
             },
         });
     }
-    let upstream = branch.as_deref().and_then(|name| {
-        branches
-            .iter()
-            .find(|candidate| !candidate.remote && candidate.name == name)
-            .and_then(|candidate| candidate.upstream.clone())
-    });
-    let upstream_present = current_upstream
-        .as_deref()
-        .is_some_and(|reference| branches.iter().any(|b| b.reference == reference));
     let (ahead, behind) = match current_upstream {
-        Some(reference) if upstream_present && head.is_some() => {
+        Some((reference, _))
+            if head.is_some() && branches.iter().any(|b| b.reference == reference) =>
+        {
             commit_counts(&repository, &format!("HEAD...{reference}"), cancellation)?
         }
         _ => (0, 0),
@@ -1467,7 +1461,7 @@ fn inspect(
         branch,
         head,
         has_changes,
-        upstream,
+        upstream: current_upstream.map(|(_, short)| short.to_owned()),
         ahead,
         behind,
         last_fetch,
