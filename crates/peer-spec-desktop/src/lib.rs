@@ -180,6 +180,7 @@ pub fn run() {
             commands::diagnostics::export_diagnostics,
             commands::diagnostics::reveal_diagnostics_export,
             commands::repositories::repository_snapshot,
+            commands::repositories::repository_recent_branches,
             commands::repositories::repository_branch_preview,
             commands::repositories::repository_commit_source,
             commands::repositories::repository_switch_carry,
