@@ -1,7 +1,7 @@
 //! Settings of the agent's wording: the comment prompt templates (`prompts.json`) and the prompt
 //! refiner's instructions and model (`prompt-refinement.json`). The core owns validation, the file
 //! formats, the sample rendering and the skill discovery; these commands only forward its calls on
-//! the lane the native app's FFI uses. Reading, saving and previewing start no provider process;
+//! the matching execution lane. Reading, saving and previewing start no provider process;
 //! `discover_refinement_skills` starts the provider's metadata discovery only, as a cancellable
 //! operation under an interface-chosen identifier (`cancel_operation`).
 

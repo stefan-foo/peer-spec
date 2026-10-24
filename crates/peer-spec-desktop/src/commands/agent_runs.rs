@@ -3,7 +3,7 @@
 //! run published, what contained its provider session and Compact now. The core owns every rule (run states,
 //! the stop request, question drafts and their revision check, answer delivery, the steering
 //! receipt, admission and its identity, the containment record and its weakest label); these
-//! commands only forward its calls on the lane the native app's FFI uses. Run and steering
+//! commands only forward its calls on the matching execution lane. Run and steering
 //! changes arrive as `RunChanged` and `SteeringChanged` notices; nothing here polls or starts a
 //! provider.
 

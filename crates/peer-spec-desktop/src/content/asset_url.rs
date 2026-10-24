@@ -3,9 +3,8 @@
 //! never builds or parses one.
 //!
 //! `<asset origin>/<specification id>/<path segments>?revision=<sha-256>`: every segment
-//! percent-encoded, the revision the lowercase hex SHA-256 the document was rendered against. The
-//! path grammar is the one `ReaderAssetRequest.swift` parses for the native app, where the
-//! specification id is the URL host instead of the first segment. Parsing is strict because the URL
+//! percent-encoded, the revision the lowercase hex SHA-256 the document was rendered against.
+//! Parsing is strict because the URL
 //! comes from page content; the core still checks the path against the specification inventory.
 //!
 //! The same origin also serves message attachments at `<asset origin>/attachment/<sha-256>`

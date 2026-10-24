@@ -1267,65 +1267,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "creates a disposable native automatic-edit fixture"]
-    fn seed_native_automatic_edit_fixture() {
-        let fixture = ProposalFixture::new();
-        let app = fixture.app();
-        let run = automatic_run(&fixture, &app, true);
-        fixture.edit_workspace(&app, &run);
-        commit(&app.core, &run, &proposed()).unwrap();
-        println!("NATIVE_PROPOSAL_FIXTURE={}", fixture.root.display());
-        drop(app);
-        std::mem::forget(fixture);
-    }
-
-    #[test]
-    #[ignore = "creates a disposable native Activity preview fixture with a real editing admission"]
-    fn seed_native_activity_preview_fixture() {
-        let fixture = ProposalFixture::new();
-        let app = fixture.app();
-        super::action_tests::configure(&fixture);
-        app.save_agent_edit_preferences(crate::preferences::AgentEditPreferences {
-            automatically_apply: false,
-        })
-        .unwrap();
-        let run_id = uuid::Uuid::new_v4().to_string();
-        let admitted = begin_action(
-            &app,
-            &fixture.conversation_id,
-            &run_id,
-            1,
-            super::super::AgentActionIntent::RequestEdit,
-            None,
-        )
-        .unwrap();
-        let mut run = super::action_tests::await_terminal(&app, &admitted.run_id);
-        app.stop_all_agents().unwrap();
-        assert!(matches!(
-            run.capture,
-            super::super::AgentCaptureState::Ready { .. }
-        ));
-        assert!(
-            persistence::admission(&app.writer().unwrap().store.connection, &run.run_id).is_ok()
-        );
-        // Only final output is synthetic; admission, capture and publication are real.
-        run.status = AgentRunStatus::Running;
-        persistence::save(&app.writer().unwrap().store.connection, &run).unwrap();
-        fixture.edit_workspace(&app, &run);
-        commit(&app.core, &run, &proposed()).unwrap();
-        let proposal = app.agent_run_proposal(&run.run_id).unwrap().unwrap();
-        assert_eq!(proposal.status, crate::review::ProposalStatus::Pending);
-        let activity = app.editing_activity(&fixture.specification_id).unwrap();
-        assert!(activity.jobs.iter().any(|job| {
-            job.job_id == run.run_id
-                && job.proposal_id.as_deref() == Some(proposal.proposal_id.as_str())
-        }));
-        println!("NATIVE_PROPOSAL_FIXTURE={}", fixture.root.display());
-        drop(app);
-        std::mem::forget(fixture);
-    }
-
-    #[test]
     fn commentary_shows_as_written_and_never_commits_a_result() {
         let mut output = OutputStream::default();
         output

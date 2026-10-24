@@ -1,4 +1,4 @@
-//! Command-line launch options, matching the native app's `WorkbenchLaunchConfiguration`.
+//! Command-line launch options.
 
 use std::ffi::OsString;
 
