@@ -234,6 +234,41 @@ fn a_stopped_or_failed_turn_and_a_restart_hold_waiting_follow_ups() {
     drop(turn);
 }
 
+/// The settlement that holds the waiting follow-ups, or finds nothing to deliver, releases the
+/// ended worker in the same writer section that decided it: a follow-up queued right after then
+/// finds no turn and is submitted, instead of waiting for a worker that will deliver nothing.
+#[test]
+fn a_settlement_that_delivers_nothing_releases_the_worker_under_the_writer() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let turn = running(&app, &fixture);
+    let draft = reply_draft(&app, &fixture.conversation_id, "After the stop");
+    app.queue_follow_up(request(
+        &draft,
+        &uuid::Uuid::new_v4().to_string(),
+        FollowUpMode::Agent,
+    ))
+    .unwrap();
+    record(&app, &fixture, AgentRunStatus::Stopped);
+    let phase = WorkerPhase::default();
+    app.deliver_or_hold(&fixture.run_id, true, &phase).unwrap();
+    assert!(matches!(
+        follow_ups(&app, &fixture)[0].state,
+        FollowUpState::Held { .. }
+    ));
+    assert!(!phase.awaits_settlement(), "holding releases the worker");
+
+    record(&app, &fixture, AgentRunStatus::Running);
+    record(&app, &fixture, AgentRunStatus::Completed);
+    let phase = WorkerPhase::default();
+    app.deliver_or_hold(&fixture.run_id, false, &phase).unwrap();
+    assert!(
+        !phase.awaits_settlement(),
+        "finding nothing to deliver releases the worker"
+    );
+    drop(turn);
+}
+
 #[test]
 fn edit_takes_a_follow_up_back_after_the_drafts_text_and_refuses_a_stale_version() {
     let fixture = ProposalFixture::new();
