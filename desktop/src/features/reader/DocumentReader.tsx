@@ -55,7 +55,7 @@ import type { FrameLink } from "./frameLinks";
 import { imageMarkup } from "./imageMarkup";
 import { readingRecords } from "./readingRecords";
 import { useReaderControls } from "./ReaderControls";
-import { SourceView } from "./SourceView";
+import { LazySourceView } from "./LazySourceView";
 import { useDocumentDiscussions } from "./useDocumentDiscussions";
 
 /** The window’s recorded readings as the content surface restores and updates them. */
@@ -1003,7 +1003,7 @@ export function DocumentReader({
           />
         )}
         {showsSource && (
-          <SourceView
+          <LazySourceView
             text={result.snapshot.source}
             documentKey={key}
             zoom={zoom}

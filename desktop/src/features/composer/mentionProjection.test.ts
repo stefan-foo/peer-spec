@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { LocatedSkillMention } from "../../generated/bindings";
 import {
-  editProjection,
+  editProjectionAt,
   mentionAt,
   projectBody,
   replaceRange,
@@ -36,20 +36,20 @@ describe("mention projection", () => {
   });
 
   it("keeps a mention through edits before and after it", () => {
-    const before = editProjection(shown, "Please, please use $review on this.");
+    const before = editProjectionAt(shown, "Please, please use $review on this.").projection;
     expect(before.mentions[0]).toMatchObject({ start: 19, end: 26 });
     expect(sourceOf(before)).toBe(`Please, please use ${link} on this.`);
-    const after = editProjection(shown, "Please use $review on this, now.");
+    const after = editProjectionAt(shown, "Please use $review on this, now.").projection;
     expect(sourceOf(after)).toBe(`Please use ${link} on this, now.`);
   });
 
   it("turns a mention the edit touches into ordinary text", () => {
-    const edited = editProjection(shown, "Please use $xreview on this.");
+    const edited = editProjectionAt(shown, "Please use $xreview on this.").projection;
     expect(edited.mentions).toEqual([]);
     expect(sourceOf(edited)).toBe("Please use $xreview on this.");
-    expect(editProjection(shown, "Please use $rview on this.").mentions).toEqual([]);
+    expect(editProjectionAt(shown, "Please use $rview on this.").projection.mentions).toEqual([]);
     // Text typed right after the name is its own plain text; the name stays intact.
-    expect(sourceOf(editProjection(shown, "Please use $reviews on this."))).toBe(
+    expect(sourceOf(editProjectionAt(shown, "Please use $reviews on this.").projection)).toBe(
       `Please use ${link}s on this.`,
     );
   });
@@ -58,14 +58,14 @@ describe("mention projection", () => {
     // A `w` typed before the last letter of `$review` is inside the name, but the two texts alone
     // read as a `w` typed after it.
     const typed = "Please use $revieww on this.";
-    expect(editProjection(shown, typed).mentions).toHaveLength(1);
-    expect(editProjection(shown, typed, 18).mentions).toEqual([]);
+    expect(editProjectionAt(shown, typed).projection.mentions).toHaveLength(1);
+    expect(editProjectionAt(shown, typed, 18).projection.mentions).toEqual([]);
     // A `w` typed after the name is still its own text.
-    expect(editProjection(shown, typed, 19).mentions).toHaveLength(1);
+    expect(editProjectionAt(shown, typed, 19).projection.mentions).toHaveLength(1);
   });
 
   it("falls back to comparing the texts when the caret does not fit the edit", () => {
-    const corrected = editProjection(shown, "Please use $review on thus.", 5);
+    const corrected = editProjectionAt(shown, "Please use $review on thus.", 5).projection;
     expect(corrected.mentions).toHaveLength(1);
     expect(sourceOf(corrected)).toBe(`Please use ${link} on thus.`);
   });

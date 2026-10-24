@@ -74,11 +74,6 @@ export function messagePage(conversationId: string, after: number): Promise<Mess
   return call("message_page", { conversation_id: conversationId, after });
 }
 
-/** `read_conversation_anchor`: an inline discussion's original evidence and current location; `null` when global. */
-export function readConversationAnchor(conversationId: string): Promise<DiscussionAnchor | null> {
-  return call("read_conversation_anchor", { conversation_id: conversationId });
-}
-
 /**
  * `discussion_anchors`: every posted inline discussion of a specification, oldest first, with its
  * anchor or why that anchor could not be read, in one core read.
