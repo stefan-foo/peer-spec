@@ -141,8 +141,8 @@ pub(crate) fn insert_shared_conversation(
     )?;
     let draft_id = uuid::Uuid::new_v4().to_string();
     connection.execute(
-        "INSERT INTO drafts(id,specification_id,project_id,conversation_id,revision,scope) VALUES(?1,?2,?3,?4,1,?5)",
-        params![draft_id, specification_id, project_id, shared.id, shared.scope.as_str()],
+        "INSERT INTO drafts(id,specification_id,project_id,conversation_id,revision,scope,composer_preferences) VALUES(?1,?2,?3,?4,1,?5,?6)",
+        params![draft_id, specification_id, project_id, shared.id, shared.scope.as_str(), preferences],
     )?;
     connection.execute(
         "INSERT INTO draft_versions(draft_id,revision,title,body) VALUES(?1,1,?2,'')",

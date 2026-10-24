@@ -195,6 +195,14 @@ const UPGRADES: &[Upgrade] = &[
         apply: crate::agent::upgrade_to_39,
         rebuilds_tables: false,
     },
+    // Composer choices name their recipient: discussion and draft rows stored before the
+    // recipient replaced the composer mode are rewritten in place (`comment` → Chat, `agent` and
+    // `ask` → your own agent); no table is rebuilt, so the columns' DEFAULT keeps the old shape
+    // and every insert writes its choices. A schema 39 build refuses the upgraded store.
+    Upgrade {
+        apply: crate::conversations::upgrade_to_40,
+        rebuilds_tables: false,
+    },
 ];
 /// The schema this build writes. A store above it is refused as newer, unmodified.
 pub(crate) const SCHEMA_VERSION: i64 = BASELINE_VERSION + UPGRADES.len() as i64;

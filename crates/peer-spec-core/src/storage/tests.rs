@@ -588,24 +588,50 @@ fn populated_schema_14(scratch: &Scratch) {
 }
 
 /// Every row of the rebuilt tables, with ordinals and rowids, and the store's other evidence.
+/// A stored composer choice as schema 40 holds it (SPEC-020 D1), written apart from
+/// `conversations::upgrade_to_40` so stores compare across that step: a schema 39 `mode` becomes
+/// the recipient `to` and `request_action` is dropped; anything else is kept. It is plain text (no
+/// JSON subtype), so `json_array` embeds it as the stored column would be.
+const COMPOSER_PREFERENCES_40: &str = "CASE
+    WHEN NOT json_valid(composer_preferences) THEN composer_preferences
+    WHEN json_type(composer_preferences,'$.to') IS NOT NULL THEN composer_preferences
+    WHEN json_type(composer_preferences,'$.mode') IS NOT 'text' THEN composer_preferences
+    WHEN json_extract(composer_preferences,'$.mode')='comment'
+        THEN json_set(json_remove(composer_preferences,'$.mode','$.request_action'),
+            '$.to',json('{\"kind\":\"chat\"}'))
+    WHEN json_extract(composer_preferences,'$.mode') IN ('agent','ask')
+        THEN json_set(json_remove(composer_preferences,'$.mode','$.request_action'),
+            '$.to',json('{\"kind\":\"own_agent\"}'))
+    ELSE composer_preferences END||''";
+
+/// The rows every upgrade keeps. Composer choices compare as schema 40 stores them
+/// ([`COMPOSER_PREFERENCES_40`]), and a discussion's change version as advanced once by that
+/// rewrite, so a store from before schema 40 still compares equal to its upgraded self.
 fn owned_rows(db: &Connection) -> Vec<String> {
     [
-        "SELECT json_array(rowid,ordinal,id,specification_id,title,composer_preferences,
+        format!(
+            "SELECT json_array(rowid,ordinal,id,specification_id,title,{COMPOSER_PREFERENCES_40},
             title_origin,message_version,resolution_version,resolved,scope,read_message_version,
-            version) FROM conversations ORDER BY ordinal",
-        "SELECT json_array(rowid,id,specification_id,conversation_id,revision,composer_preferences,
-            scope) FROM drafts ORDER BY rowid",
+            version+(({COMPOSER_PREFERENCES_40}) IS NOT composer_preferences))
+            FROM conversations ORDER BY ordinal"
+        ),
+        format!(
+            "SELECT json_array(rowid,id,specification_id,conversation_id,revision,
+            {COMPOSER_PREFERENCES_40},scope) FROM drafts ORDER BY rowid"
+        ),
         "SELECT json_array(rowid,run_id,conversation_id,editing_worker,specification_id,owner_id,
-            cancel_requested) FROM agent_reservations ORDER BY rowid",
+            cancel_requested) FROM agent_reservations ORDER BY rowid"
+            .into(),
         "SELECT json_array(m.ordinal,m.id,m.conversation_id,v.version,v.body,v.recorded_at)
-            FROM messages m JOIN message_versions v ON v.message_id=m.id ORDER BY m.ordinal",
-        "SELECT json_array(id,draft_id,draft_revision,message_id) FROM submissions",
-        "SELECT json_array(conversation_id,version,resolved) FROM resolution_events",
-        "SELECT json_array(conversation_id,revision_token) FROM discussion_deletions",
-        "SELECT json_array(id,snapshot) FROM agent_runs",
-        "SELECT json_array(id,state,ordinal) FROM editing_jobs",
-        "SELECT json_array(id,conversation_id,body) FROM discussion_follow_ups",
-        "SELECT json_array(name,seq) FROM sqlite_sequence ORDER BY name",
+            FROM messages m JOIN message_versions v ON v.message_id=m.id ORDER BY m.ordinal"
+            .into(),
+        "SELECT json_array(id,draft_id,draft_revision,message_id) FROM submissions".into(),
+        "SELECT json_array(conversation_id,version,resolved) FROM resolution_events".into(),
+        "SELECT json_array(conversation_id,revision_token) FROM discussion_deletions".into(),
+        "SELECT json_array(id,snapshot) FROM agent_runs".into(),
+        "SELECT json_array(id,state,ordinal) FROM editing_jobs".into(),
+        "SELECT json_array(id,conversation_id,body) FROM discussion_follow_ups".into(),
+        "SELECT json_array(name,seq) FROM sqlite_sequence ORDER BY name".into(),
     ]
     .iter()
     .flat_map(|sql| {
@@ -2847,4 +2873,122 @@ fn a_failed_schema_32_upgrade_leaves_the_schema_31_store_unmodified() {
             .unwrap(),
         31
     );
+}
+
+/// Schema 40 stores every composer choice in the current encoding (SPEC-020 D1): a schema 39
+/// `mode` becomes the recipient `to` (`comment` → chat, `agent` and `ask` → your own agent), its
+/// `request_action` is dropped and every other member is kept. Rows already current, with an
+/// unknown mode or that are not JSON are left as they are, so the unreadable ones stay a typed
+/// read error. A schema 39 build refuses the upgraded store.
+#[test]
+fn schema_40_upgrade_stores_the_composer_recipient_in_place_of_the_mode() {
+    let scratch = Scratch::new("composer-recipient-upgrade");
+    populated_schema_31(&scratch);
+    let rows = [
+        (
+            "model",
+            r#"{"mode":"comment","model":{"model":{"provider":"claude","model_id":"claude-sonnet-5-5"},"reasoning_effort":"high"},"automatically_apply_edits":null}"#,
+            Some(
+                r#"{"model":{"model":{"provider":"claude","model_id":"claude-sonnet-5-5"},"reasoning_effort":"high"},"automatically_apply_edits":null,"to":{"kind":"chat"}}"#,
+            ),
+        ),
+        (
+            "ask",
+            r#"{"mode":"ask","model":null}"#,
+            Some(r#"{"model":null,"to":{"kind":"own_agent"}}"#),
+        ),
+        (
+            "agent",
+            r#"{"mode":"agent","model":null,"automatically_apply_edits":true}"#,
+            Some(r#"{"model":null,"automatically_apply_edits":true,"to":{"kind":"own_agent"}}"#),
+        ),
+        (
+            "request",
+            r#"{"mode":"comment","model":null,"request_action":"edit"}"#,
+            Some(r#"{"model":null,"to":{"kind":"chat"}}"#),
+        ),
+        ("unknown", r#"{"mode":"later","model":null}"#, None),
+        ("invalid", r#"{"mode":"comment""#, None),
+        (
+            "current",
+            r#"{"to":{"kind":"person_agent","person_id":"p2"},"model":null,"automatically_apply_edits":false}"#,
+            None,
+        ),
+    ];
+    {
+        let db = database(&scratch.0);
+        db.execute_batch("PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;")
+            .unwrap();
+        for version in 31..39 {
+            (UPGRADES[(version - BASELINE_VERSION) as usize].apply)(&db).unwrap();
+        }
+        for (id, preferences, _) in rows {
+            db.execute(
+                "INSERT INTO conversations(id,specification_id,title,scope,composer_preferences)
+                 VALUES(?1,'s1','t','global',?2)",
+                [format!("c-{id}"), preferences.to_owned()],
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO drafts(id,specification_id,revision,scope,composer_preferences)
+                 VALUES(?1,'s1',1,'global',?2)",
+                [format!("u-{id}"), preferences.to_owned()],
+            )
+            .unwrap();
+        }
+        // A reply draft inserted without its choices holds the column default.
+        db.execute(
+            "INSERT INTO drafts(id,specification_id,conversation_id,revision,scope)
+             VALUES('r-default','s1','c-current',1,'global')",
+            [],
+        )
+        .unwrap();
+        db.execute_batch("PRAGMA user_version=39; COMMIT; PRAGMA foreign_keys=ON;")
+            .unwrap();
+    }
+    let store = scratch.open().unwrap();
+    let db = &store.connection;
+    let stored = |table: &str, id: String| -> String {
+        db.query_row(
+            &format!("SELECT composer_preferences FROM {table} WHERE id=?1"),
+            [id],
+            |row| row.get(0),
+        )
+        .unwrap()
+    };
+    for (id, old, upgraded) in rows {
+        for (table, row) in [
+            ("conversations", format!("c-{id}")),
+            ("drafts", format!("u-{id}")),
+        ] {
+            assert_eq!(stored(table, row), upgraded.unwrap_or(old), "{table} {id}");
+        }
+    }
+    assert_eq!(
+        stored("drafts", "r-default".into()),
+        r#"{"model":null,"to":{"kind":"chat"}}"#
+    );
+    let unreadable = |table: &str| -> Vec<String> {
+        db.prepare(&format!(
+            "SELECT id,composer_preferences FROM {table} ORDER BY id"
+        ))
+        .unwrap()
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, crate::conversations::ComposerPreferences>(1)
+                    .is_ok(),
+            ))
+        })
+        .unwrap()
+        .filter_map(|row| {
+            let (id, readable) = row.unwrap();
+            (!readable).then_some(id)
+        })
+        .collect()
+    };
+    assert_eq!(unreadable("conversations"), ["c-invalid", "c-unknown"]);
+    assert_eq!(unreadable("drafts"), ["u-invalid", "u-unknown"]);
+    drop(store);
+    assert_eq!(inspect_for(&scratch.0, 39).unwrap(), StoreGeneration::Newer);
 }
