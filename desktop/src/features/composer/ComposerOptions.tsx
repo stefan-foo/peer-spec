@@ -11,7 +11,6 @@ import {
 } from "../settings/agentChoice";
 import { providerNames } from "../settings/providerState";
 import { useAgentModels } from "./AgentModels";
-import { ComposerApprovals } from "./ComposerApprovals";
 import type { ComposerSession } from "./composerSession";
 import { useComposerSnapshot } from "./ComposerSessions";
 import { selectedModel } from "./selectedModel";
@@ -26,20 +25,13 @@ import { selectedModel } from "./selectedModel";
  * there for models that offer it (a lone level is shown selected and quiet) and invisible copies of
  * every level set reserve the room of the largest (SPEC-021 D5). Choosing a model or level saves the
  * discussion's own selection and leaves the Settings defaults alone. The approval mode of the model's
- * provider is its own icon button left of the chip ({@link ComposerApprovals}), a provider setting
- * and not a choice of this message. The launch discovers the models (SPEC-014 D12); until a
+ * provider is its own chip in the composer row (`ComposerApprovals`), a provider setting and not a
+ * choice of this message. The launch discovers the models (SPEC-014 D12); until a
  * discovery settled with models the menu offers to load them. Discovery never happens because a
- * composer rendered. A composer without agent controls (a Comment) shows no model control. One model
- * at one level is plain text without a menu.
+ * composer rendered. The composer shows it only when the message goes to an agent. One model at one
+ * level is plain text without a menu.
  */
-export function ComposerOptions({
-  session,
-  agentControls,
-}: {
-  session: ComposerSession;
-  /** Shows the model chip for modes that use an agent. */
-  agentControls: boolean;
-}): ReactElement {
+export function ComposerOptions({ session }: { session: ComposerSession }): ReactElement {
   const snapshot = useComposerSnapshot(session);
   const models = useAgentModels();
   const [open, setOpen] = useState(false);
@@ -70,7 +62,6 @@ export function ComposerOptions({
   const effort =
     selection?.reasoning_effort ?? explicit?.reasoning_effort ?? models.configuration?.reasoning_effort ?? "";
   const available = models.pickable?.models ?? null;
-  if (!agentControls) return <></>;
 
   const fullName =
     selected?.display_name ??
@@ -192,12 +183,9 @@ export function ComposerOptions({
   const [first, ...rest] = actions;
   const menu: MenuAction[] = first === undefined ? [] : [{ ...first, separated: false }, ...rest];
 
-  // The approval mode belongs to the provider of the chosen model, whether or not the model is a choice.
-  const provider = current?.provider ?? null;
   if (onlyModel && onlyEffort && !models.discovering) {
     return (
       <span className="composer-options">
-        <ComposerApprovals provider={provider} />
         <span
           className="composer-chip"
           data-choice="none"
@@ -211,7 +199,6 @@ export function ComposerOptions({
 
   return (
     <span className="composer-options">
-      <ComposerApprovals provider={provider} />
       <button
         ref={button}
         type="button"

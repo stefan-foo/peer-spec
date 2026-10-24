@@ -11,7 +11,7 @@ export const name = "model-menu-frame";
 export const description =
   "the composer's model menu keeps one width and height across one-, three- and five-level models at 420 and 1400 px, names providers while both are shown, and loses the headings when Claude Code's models are hidden";
 
-const CHIP = "main.home .home-start-composer .composer-chip:not(.composer-to-chip)";
+const CHIP = "main.home .home-start-composer .composer-options .composer-chip";
 const MENU = '.ps-menu[aria-label="Model and reasoning"]';
 const LEVELS = `${MENU} .ps-menu-control [role=radio]`;
 
@@ -164,7 +164,7 @@ export async function run(app) {
   const plain = await measure(app.window);
   if (plain.headings.length > 0) throw new StepFailure(`Provider headings remain with only Codex models shown: ${JSON.stringify(plain.headings)}.`);
   const names = await app.window.evaluate(`[...document.querySelectorAll(${JSON.stringify(`${MENU} [role=menuitemradio]`)})].map((item) => item.textContent)`);
-  // The radio entries are the models only; the approval mode has its own button.
+  // The radio entries are the models only; the approval mode has its own chip.
   const expected = ["Trio", "Mono"];
   if (JSON.stringify(names) !== JSON.stringify(expected)) throw new StepFailure(`The plain list reads ${JSON.stringify(names)}; expected ${JSON.stringify(expected)}.`);
   await app.window.screenshot("one-provider");
