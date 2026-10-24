@@ -11,13 +11,13 @@ import {
 
 /** The glyph of each approval mode in the composer row; Full access reads as a caution. */
 const approvalIcons: Readonly<Record<ApprovalMode, IconName>> = {
-  ask: "question",
+  ask: "ask",
   auto_review: "selected",
   full_access: "warning",
 };
 
 /**
- * The approval mode of the chosen model's provider as an icon button in the composer row, and the
+ * The approval mode of the chosen model's provider as an icon button left of the model chip in the composer row, and the
  * menu behind it (Ask, Auto review and Full access, the current one checked, a mode the provider
  * does not offer disabled with the reason). It is the same setting as Settings > Providers, so a
  * choice here applies to every discussion of the provider. The icon follows the saved mode, so a
