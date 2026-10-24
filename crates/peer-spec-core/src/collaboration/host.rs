@@ -443,19 +443,6 @@ impl MembershipRefusal {
     }
 }
 
-/// Why a control message was not queued.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum QueueError {
-    /// The member is not a current member.
-    NotMember,
-    /// The member has no active connection group.
-    NotConnected,
-    /// The member's queue would exceed [`CONTROL_QUEUE_BYTES`].
-    Full,
-    /// The message does not fit the negotiated control limits.
-    Encode(super::protocol::EncodeError),
-}
-
 /// One shared session's listeners, threads and admission state.
 ///
 /// Dropping it stops the session like [`Self::stop`].
@@ -697,16 +684,7 @@ impl HostSession {
             return Err(AdmitError::Ended);
         }
         let mut state = self.shared.state();
-        let pending = state.open_pending(request)?;
-        let result = AdmissionResult::refused(AdmissionState::Declined);
-        pending.decision = Some(result);
-        let (op, pin, ticket) = (pending.op, pending.pin, pending.ticket);
-        if let Some(ticket) = ticket {
-            state.invitations.consume(ticket);
-        }
-        state.record_outcome(op, pin, result);
-        self.shared.changed.notify_all();
-        Ok(())
+        self.shared.decline_locked(&mut state, request).map(|_| ())
     }
 
     /// The current members.
@@ -824,33 +802,6 @@ impl HostSession {
         // `record` (with its queue) is dropped here: the unsent content is discarded.
         drop(record);
         true
-    }
-
-    /// Queues one control message for a connected member, sent in order by its control path.
-    pub fn queue_control<M: ControlMessage>(
-        &self,
-        member: WireUuid,
-        message: &M,
-    ) -> Result<(), QueueError> {
-        if self.shared.session_ended() {
-            return Err(QueueError::NotMember);
-        }
-        let mut state = self.shared.state();
-        let record = state
-            .members
-            .get_mut(&member)
-            .ok_or(QueueError::NotMember)?;
-        let group = record.group.as_ref().ok_or(QueueError::NotConnected)?;
-        let mut encoded = Vec::new();
-        message
-            .encode(&group.control_limits, &mut encoded)
-            .map_err(QueueError::Encode)?;
-        if record.queued_bytes + encoded.len() > CONTROL_QUEUE_BYTES {
-            return Err(QueueError::Full);
-        }
-        record.queued_bytes += encoded.len();
-        record.queue.push_back(encoded);
-        Ok(())
     }
 
     /// Wakes every attached member's control writer after the authority committed records; each
@@ -997,7 +948,8 @@ impl HostSession {
     }
 
     /// Open sockets of this session (handshaking, pairing and data).
-    pub fn open_connections(&self) -> usize {
+    #[cfg(test)]
+    pub(crate) fn open_connections(&self) -> usize {
         self.shared.state().connections.len()
     }
 
@@ -1352,6 +1304,25 @@ impl Shared {
         Ok(admission)
     }
 
+    /// Declines the open request `request`: its invitation is consumed, the outcome recorded and
+    /// nothing remembered. Returns the result the guest receives.
+    fn decline_locked(
+        &self,
+        state: &mut State,
+        request: RequestId,
+    ) -> Result<AdmissionResult, AdmitError> {
+        let pending = state.open_pending(request)?;
+        let result = AdmissionResult::refused(AdmissionState::Declined);
+        pending.decision = Some(result);
+        let (op, pin, ticket) = (pending.op, pending.pin, pending.ticket);
+        if let Some(ticket) = ticket {
+            state.invitations.consume(ticket);
+        }
+        state.record_outcome(op, pin, result);
+        self.changed.notify_all();
+        Ok(result)
+    }
+
     /// Decides how a verified request proceeds: refused, answered with an earlier result, or
     /// offered (and counted as pending until it ends).
     fn request(&self, request: &PairRequest, pin: KeyPin) -> Result<RequestDecision, DenyReason> {
@@ -1446,7 +1417,7 @@ impl Shared {
         let id = RequestId(state.next_request);
         state.next_request += 1;
         let (known_person, needs_code) = match &route {
-            AdmissionRoute::KnownPerson { label, role } => (Some((label.clone(), *role)), false),
+            AdmissionRoute::KnownPerson { label, .. } => (Some(label.clone()), false),
             AdmissionRoute::CompareCodeThenAdmit => (None, true),
             AdmissionRoute::Admit => (None, false),
         };
@@ -1477,13 +1448,18 @@ impl Shared {
         })
     }
 
-    /// Completes a request after its reveal: a known person is admitted at once (D9); any other
-    /// request becomes visible to the host person.
+    /// Completes `pin`'s request after its reveal: a known person is admitted at once with the
+    /// specification's current role (D9), or declined when that access ended since the request;
+    /// any other request becomes visible to the host person.
     fn revealed(
         &self,
         request: RequestId,
+        pin: KeyPin,
         code: Option<ComparisonCode>,
     ) -> Result<Option<AdmissionResult>, AdmitError> {
+        // Read again, like in `request()` before the state lock: the host may have removed the
+        // access while the guest was revealing.
+        let access = self.authority.role(&pin);
         let mut state = self.state();
         if state.ended || self.session_ended() {
             return Err(AdmitError::Ended);
@@ -1495,8 +1471,10 @@ impl Shared {
             .ok_or(AdmitError::NotPending)?;
         pending.ready = true;
         pending.code = code;
-        if let Some((label, role)) = pending.known.clone() {
-            let pin = pending.pin;
+        if let Some(label) = pending.known.clone() {
+            let Some(role) = access else {
+                return self.decline_locked(&mut state, request).map(Some);
+            };
             let admission = self.admit_locked(&mut state, request, role, &label)?;
             self.push_event(
                 &mut state,
@@ -1981,8 +1959,8 @@ struct Pending {
     label: String,
     arrival: Arrival,
     ticket: Option<InvitationTicket>,
-    /// The remembered label and role of a known person (D9).
-    known: Option<(String, MemberRole)>,
+    /// The remembered label of a known person (D9); the role is read again at the reveal.
+    known: Option<String>,
     needs_code: bool,
     code: Option<ComparisonCode>,
     /// The reveal was verified; the host person may decide.
@@ -2331,7 +2309,7 @@ impl Worker {
             }
             _ => None,
         };
-        match self.shared.revealed(request_id, code) {
+        match self.shared.revealed(request_id, guest, code) {
             Ok(Some(result)) => {
                 connection.send(&result, deadline())?;
                 return Ok(());
