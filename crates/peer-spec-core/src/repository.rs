@@ -15,6 +15,8 @@ pub use selection::ProjectSpecificationSelection;
 #[cfg(test)]
 mod hardening_tests;
 #[cfg(test)]
+mod sync_tests;
+#[cfg(test)]
 mod tests;
 
 use crate::spec_path::SpecPath;
@@ -39,11 +41,27 @@ pub struct RepositorySnapshot {
     pub branch: Option<String>,
     pub head: Option<String>,
     pub has_changes: bool,
+    /// The current branch's configured upstream as Git abbreviates it (`origin/feature/x`);
+    /// `None` when HEAD is detached or the branch has no upstream configured. It stays named
+    /// when its remote-tracking ref is gone (deleted on the remote and pruned).
+    pub upstream: Option<String>,
+    /// Commits on HEAD that are not on the upstream, as of the last fetch (`git rev-list
+    /// --left-right --count HEAD...upstream`). 0 without an upstream, on an unborn HEAD, or when
+    /// the upstream's remote-tracking ref is gone.
+    pub ahead: u32,
+    /// Commits on the upstream that are not on HEAD; 0 in the same cases as `ahead`.
+    pub behind: u32,
+    /// When this repository last fetched (unix seconds): the newest modification time of
+    /// `FETCH_HEAD` in the common directory and in each linked worktree's Git directory, since
+    /// Git writes it per worktree while remote-tracking refs are shared. `None` when no
+    /// worktree ever fetched.
+    pub last_fetch: Option<i64>,
     pub branches: Vec<RepositoryBranch>,
     pub worktrees: Vec<RepositoryWorktree>,
 }
 
 /// One exact local or remote ref. A checked-out local branch names the worktree already owning it.
+/// A ref whose tip peels to no commit cannot be checked out and is not listed.
 #[derive(Clone, Debug, serde::Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct RepositoryBranch {
@@ -51,6 +69,23 @@ pub struct RepositoryBranch {
     pub name: String,
     pub remote: bool,
     pub worktree_path: Option<String>,
+    /// A local branch's configured upstream as Git abbreviates it, also when its
+    /// remote-tracking ref is gone; always `None` for a remote-tracking ref.
+    pub upstream: Option<String>,
+    /// The committer time of the tip commit (unix seconds); an annotated tag tip is peeled.
+    pub committed_at: i64,
+}
+
+/// A branch recently checked out in the project's worktree, read from its HEAD reflog by
+/// [`Workbench::repository_recent_branches`].
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct RecentBranch {
+    /// The exact existing ref: `refs/heads/<name>`, or `refs/remotes/<name>` for a
+    /// remote-tracking branch that was checked out detached.
+    pub reference: String,
+    pub name: String,
+    pub remote: bool,
 }
 
 /// Git's registered worktree, including missing/prunable entries and detached HEADs.
@@ -136,6 +171,90 @@ impl Workbench {
         let identity = storage::project_identity(&*self.core.reads()?, project_id)?;
         files::open_root(Path::new(&row.path), Some(&identity))?;
         inspect(&self.git()?, Path::new(&row.path), cancellation)
+    }
+
+    /// At most `limit` branches recently checked out in the project's worktree, newest first,
+    /// from its HEAD reflog (`git reflog show --format=%gs -n 200 HEAD`), so a switch made
+    /// outside Peer Spec counts (D11). Each `checkout: moving from A to B` entry contributes B
+    /// and then A. A name counts once, when it is a valid branch name naming an existing local
+    /// branch (`refs/heads/<name>`) or, failing that, an existing remote-tracking branch
+    /// (`refs/remotes/<name>`, a detached checkout of it); the current branch, commit ids,
+    /// revision expressions and deleted branches are left out. An unborn HEAD or an empty
+    /// reflog gives an empty list. Reads only (no fetch, ref change or hook); `InvalidInput`
+    /// when `limit` is 0, `Unavailable` outside Git, as the other repository reads.
+    pub fn repository_recent_branches(
+        &self,
+        project_id: &str,
+        limit: usize,
+        cancellation: &Cancellation,
+    ) -> Result<Vec<RecentBranch>, WorkbenchError> {
+        if limit == 0 {
+            return Err(WorkbenchError::InvalidInput(
+                "Ask for at least one recent branch.".into(),
+            ));
+        }
+        let row = project(&self.core.catalog(), project_id)?;
+        let identity = storage::project_identity(&*self.core.reads()?, project_id)?;
+        files::open_root(Path::new(&row.path), Some(&identity))?;
+        let (project_path, _) = files::canonical_directory(Path::new(&row.path))?;
+        let root = enclosing_root(&project_path)?.ok_or_else(non_git)?;
+        let git = self.git()?;
+        let repository = git.at(&root, GitAccess::Inspection, cancellation)?;
+        if repository
+            .optional_text(&["rev-parse", "--verify", "--quiet", "HEAD"], cancellation)?
+            .is_none()
+        {
+            return Ok(Vec::new());
+        }
+        let current = repository.optional_text(
+            &["symbolic-ref", "--quiet", "--short", "HEAD"],
+            cancellation,
+        )?;
+        let reflog = repository.text(
+            &["reflog", "show", "--format=%gs", "-n", "200", "HEAD"],
+            cancellation,
+        )?;
+        let refs = repository.text(
+            &[
+                "for-each-ref",
+                "--format=%(refname)",
+                "refs/heads",
+                "refs/remotes",
+            ],
+            cancellation,
+        )?;
+        let existing: std::collections::HashSet<&str> =
+            refs.lines().filter(|line| !line.is_empty()).collect();
+        let mut recent: Vec<RecentBranch> = Vec::new();
+        for name in checked_out_names(&reflog) {
+            if recent.len() == limit {
+                break;
+            }
+            if current.as_deref() == Some(name)
+                || !branch_name(name)
+                || crate::collaboration::protocol::presence::is_commit(name)
+                || recent.iter().any(|branch| branch.name == name)
+            {
+                continue;
+            }
+            let local = format!("refs/heads/{name}");
+            let remote = format!("refs/remotes/{name}");
+            let found = if existing.contains(local.as_str()) {
+                Some((local, false))
+            } else if existing.contains(remote.as_str()) {
+                Some((remote, true))
+            } else {
+                None
+            };
+            if let Some((reference, remote)) = found {
+                recent.push(RecentBranch {
+                    reference,
+                    name: name.into(),
+                    remote,
+                });
+            }
+        }
+        Ok(recent)
     }
 
     /// Lists immediate specification directories under this project's configured roots at a
@@ -1230,20 +1349,42 @@ fn inspect(
     let refs = repository.text(
         &[
             "for-each-ref",
-            "--format=%(refname)%00%(symref)",
+            "--format=%(refname)%00%(symref)%00%(upstream)%00%(upstream:short)%00%(committerdate:unix)%00%(*committerdate:unix)",
             "refs/heads",
             "refs/remotes",
         ],
         cancellation,
     )?;
+    let invalid_record =
+        || WorkbenchError::InvalidEncoding("Git returned an invalid branch record.".into());
     let mut branches = Vec::new();
+    // The current branch's upstream ref, when it is configured and still exists.
+    let mut current_upstream = None;
     for line in refs.lines().filter(|s| !s.is_empty()) {
-        let (reference, symbolic) = line.split_once('\0').ok_or_else(|| {
-            WorkbenchError::InvalidEncoding("Git returned an invalid branch record.".into())
-        })?;
+        let fields: Vec<&str> = line.split('\0').collect();
+        let [
+            reference,
+            symbolic,
+            upstream_ref,
+            upstream,
+            committed,
+            peeled_committed,
+        ] = fields[..]
+        else {
+            return Err(invalid_record());
+        };
         if !symbolic.is_empty() {
             continue;
         }
+        let committed = if committed.is_empty() {
+            peeled_committed
+        } else {
+            committed
+        };
+        if committed.is_empty() {
+            continue;
+        }
+        let committed_at = committed.parse::<i64>().map_err(|_| invalid_record())?;
         let (name, remote) = if let Some(n) = reference.strip_prefix("refs/heads/") {
             (n, false)
         } else if let Some(n) = reference.strip_prefix("refs/remotes/") {
@@ -1253,7 +1394,12 @@ fn inspect(
                 "Git returned an unexpected branch ref.".into(),
             ));
         };
+        if !remote && branch.as_deref() == Some(name) && !upstream_ref.is_empty() {
+            current_upstream = Some(upstream_ref.to_owned());
+        }
         branches.push(RepositoryBranch {
+            upstream: (!remote && !upstream.is_empty()).then(|| upstream.to_owned()),
+            committed_at,
             reference: reference.into(),
             name: name.into(),
             remote,
@@ -1267,6 +1413,22 @@ fn inspect(
             },
         });
     }
+    let upstream = branch.as_deref().and_then(|name| {
+        branches
+            .iter()
+            .find(|candidate| !candidate.remote && candidate.name == name)
+            .and_then(|candidate| candidate.upstream.clone())
+    });
+    let upstream_present = current_upstream
+        .as_deref()
+        .is_some_and(|reference| branches.iter().any(|b| b.reference == reference));
+    let (ahead, behind) = match current_upstream {
+        Some(reference) if upstream_present && head.is_some() => {
+            commit_counts(&repository, &format!("HEAD...{reference}"), cancellation)?
+        }
+        _ => (0, 0),
+    };
+    let last_fetch = last_fetch(&common_path)?;
     let has_changes = !repository
         .run(
             &[
@@ -1305,9 +1467,75 @@ fn inspect(
         branch,
         head,
         has_changes,
+        upstream,
+        ahead,
+        behind,
+        last_fetch,
         branches,
         worktrees,
     }))
+}
+
+/// `git rev-list --left-right --count <range>` for a symmetric `left...right` range, as
+/// `(left only, right only)`.
+fn commit_counts(
+    repository: &RepositoryGit,
+    range: &str,
+    cancellation: &Cancellation,
+) -> Result<(u32, u32), WorkbenchError> {
+    let counts = repository.text(
+        &["rev-list", "--left-right", "--count", range],
+        cancellation,
+    )?;
+    let mut fields = counts.split_whitespace().map(str::parse::<u32>);
+    match (fields.next(), fields.next(), fields.next()) {
+        (Some(Ok(left)), Some(Ok(right)), None) => Ok((left, right)),
+        _ => Err(WorkbenchError::InvalidEncoding(
+            "Git returned an invalid commit count.".into(),
+        )),
+    }
+}
+
+/// The newest modification time (unix seconds) of `FETCH_HEAD` in the common directory and in
+/// each linked worktree's Git directory below it (`worktrees/<name>`), or `None` when there is
+/// none.
+fn last_fetch(common: &Path) -> Result<Option<i64>, WorkbenchError> {
+    let mut directories = vec![common.to_path_buf()];
+    match std::fs::read_dir(common.join("worktrees")) {
+        Ok(entries) => {
+            for entry in entries {
+                directories.push(entry?.path());
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+    let mut newest = None;
+    for directory in directories {
+        match std::fs::metadata(directory.join("FETCH_HEAD")) {
+            Ok(metadata) => {
+                let seconds = platform::modified_time(&metadata).seconds;
+                newest = Some(newest.map_or(seconds, |known: i64| known.max(seconds)));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(newest)
+}
+
+/// The branch names of the reflog subjects `reflog` (newest first) that record a checkout,
+/// `checkout: moving from <from> to <to>`, as `to` and then `from` per entry. Other subjects
+/// (commits, resets, rebases) are skipped.
+fn checked_out_names(reflog: &str) -> impl Iterator<Item = &str> {
+    reflog.lines().flat_map(|subject| {
+        subject
+            .strip_prefix("checkout: moving from ")
+            .and_then(|moved| moved.rsplit_once(" to "))
+            .map(|(from, to)| [to, from])
+            .into_iter()
+            .flatten()
+    })
 }
 
 /// The nearest ancestor of the canonical `directory` (itself included) holding a `.git` directory

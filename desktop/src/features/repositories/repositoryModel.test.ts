@@ -28,10 +28,35 @@ const snapshot: RepositorySnapshot = {
   branch: "main",
   head: "0123456789abcdef",
   has_changes: false,
+  upstream: "origin/main",
+  ahead: 0,
+  behind: 0,
+  last_fetch: 1792800000,
   branches: [
-    { reference: "refs/remotes/origin/main", name: "origin/main", remote: true, worktree_path: null },
-    { reference: "refs/heads/main", name: "main", remote: false, worktree_path: "C:/repo" },
-    { reference: "refs/heads/topic", name: "topic", remote: false, worktree_path: null },
+    {
+      reference: "refs/remotes/origin/main",
+      name: "origin/main",
+      remote: true,
+      worktree_path: null,
+      upstream: null,
+      committed_at: 1792800000,
+    },
+    {
+      reference: "refs/heads/main",
+      name: "main",
+      remote: false,
+      worktree_path: "C:/repo",
+      upstream: "origin/main",
+      committed_at: 1792800000,
+    },
+    {
+      reference: "refs/heads/topic",
+      name: "topic",
+      remote: false,
+      worktree_path: null,
+      upstream: null,
+      committed_at: 1792800000,
+    },
   ],
   worktrees: [{ path: "C:/repo", branch: "main", head: null, bare: false, locked: false, prunable: false }],
 };
@@ -179,8 +204,17 @@ describe("the worktree sheet", () => {
     name: "topic",
     remote: false,
     worktree_path: "C:/repo-topic",
+    upstream: null,
+    committed_at: 1792800000,
   };
-  const free = { reference: "refs/heads/free", name: "free", remote: false, worktree_path: null };
+  const free = {
+    reference: "refs/heads/free",
+    name: "free",
+    remote: false,
+    worktree_path: null,
+    upstream: null,
+    committed_at: 1792800000,
+  };
 
   it("opens the branch's own worktree unless a new branch or a detached copy is asked for", () => {
     expect(existingWorktreeFor(draft({}), inUse)).toBe("C:/repo-topic");
