@@ -13,9 +13,10 @@ export const description =
   "the composer's approvals button shows the mode and opens Ask, Auto review and Full access, with Auto review disabled for OpenCode and enabled for Codex; choosing Full access for OpenCode shows in Settings";
 
 const CHIP = `${PANEL_THREAD} .composer .composer-options .composer-chip`;
-const BUTTON = `${PANEL_THREAD} .composer .composer-options [data-approvals]`;
+const APPROVALS = `${PANEL_THREAD} .composer .composer-options [data-approvals]`;
+const BUTTON = `${APPROVALS} button`;
 const MODEL_MENU = '.ps-menu[aria-label="Model and reasoning"]';
-const MENU = '.ps-menu[aria-label="Approvals"]';
+const MENU = '.ps-menu[aria-label^="Approvals"]';
 const MODES = ["Ask", "Auto review", "Full access"];
 
 /** The entries of the open Approvals menu: label, checked, disabled, tooltip. */
@@ -75,7 +76,7 @@ export async function run(app) {
   await window.waitForSelector(CHIP, { timeout: 30_000 });
 
   // Codex: all three modes are available and Ask is the default, shown on the button.
-  await window.waitForSelector(`${BUTTON}[data-approvals=ask]`, { timeout: 30_000 });
+  await window.waitForSelector(`${APPROVALS}[data-approvals=ask]`, { timeout: 30_000 });
   await openMenu(window);
   const codex = await expectApprovals(window, "Ask");
   if (codex.entries.some((entry) => entry.disabled)) throw new StepFailure(`Codex has a disabled approval mode: ${JSON.stringify(codex.entries)}`);
@@ -96,7 +97,7 @@ export async function run(app) {
   }
   await menuShots(window, "02-opencode-menu");
   await window.clickByName("Full access", { role: "menuitemradio" });
-  await window.waitForSelector(`${BUTTON}[data-approvals=full_access]`, { timeout: 30_000 });
+  await window.waitForSelector(`${APPROVALS}[data-approvals=full_access]`, { timeout: 30_000 });
   await window.waitUntil("the menu to close", () => window.evaluate(`document.querySelector(${JSON.stringify(MENU)}) === null`));
 
   // Settings shows the provider's setting: OpenCode Full access, Codex still Ask.
