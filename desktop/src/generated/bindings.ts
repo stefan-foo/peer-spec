@@ -3573,6 +3573,20 @@ export type ReasoningVisibilityToggle = {
 };
 
 /**
+ *  A branch recently checked out in the project's worktree, read from its HEAD reflog by
+ *  [`Workbench::repository_recent_branches`].
+ */
+export type RecentBranch = {
+	/**
+	 *  The exact existing ref: `refs/heads/<name>`, or `refs/remotes/<name>` for a
+	 *  remote-tracking branch that was checked out detached.
+	 */
+	reference: string,
+	name: string,
+	remote: boolean,
+};
+
+/**
  *  Why another person's agent cannot take a message now (SPEC-020 REQ-128.5): the composer's
  *  To is refused or moved with it, and the To menu lists the agent disabled with it. Interfaces
  *  word each reason; the person is named where the reason is about them.
@@ -3777,12 +3791,22 @@ export type ReplicaStatus = {
 	linked_checkout: string | null,
 };
 
-/**  One exact local or remote ref. A checked-out local branch names the worktree already owning it. */
+/**
+ *  One exact local or remote ref. A checked-out local branch names the worktree already owning it.
+ *  A ref whose tip peels to no commit cannot be checked out and is not listed.
+ */
 export type RepositoryBranch = {
 	reference: string,
 	name: string,
 	remote: boolean,
 	worktree_path: string | null,
+	/**
+	 *  A local branch's configured upstream as Git abbreviates it, also when its
+	 *  remote-tracking ref is gone; always `None` for a remote-tracking ref.
+	 */
+	upstream: string | null,
+	/**  The committer time of the tip commit (unix seconds); an annotated tag tip is peeled. */
+	committed_at: number,
 };
 
 /**
@@ -3807,6 +3831,27 @@ export type RepositorySnapshot = {
 	branch: string | null,
 	head: string | null,
 	has_changes: boolean,
+	/**
+	 *  The current branch's configured upstream as Git abbreviates it (`origin/feature/x`);
+	 *  `None` when HEAD is detached or the branch has no upstream configured. It stays named
+	 *  when its remote-tracking ref is gone (deleted on the remote and pruned).
+	 */
+	upstream: string | null,
+	/**
+	 *  Commits on HEAD that are not on the upstream, as of the last fetch (`git rev-list
+	 *  --left-right --count HEAD...upstream`). 0 without an upstream, on an unborn HEAD, or when
+	 *  the upstream's remote-tracking ref is gone.
+	 */
+	ahead: number,
+	/**  Commits on the upstream that are not on HEAD; 0 in the same cases as `ahead`. */
+	behind: number,
+	/**
+	 *  When this repository last fetched (unix seconds): the newest modification time of
+	 *  `FETCH_HEAD` in the common directory and in each linked worktree's Git directory, since
+	 *  Git writes it per worktree while remote-tracking refs are shared. `None` when no
+	 *  worktree ever fetched.
+	 */
+	last_fetch: number | null,
 	branches: RepositoryBranch[],
 	worktrees: RepositoryWorktree[],
 };

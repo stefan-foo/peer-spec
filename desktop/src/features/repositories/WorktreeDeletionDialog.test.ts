@@ -14,6 +14,10 @@ const target: RepositorySnapshot = {
   branch: "topic",
   head: "0123456789abcdef",
   has_changes: false,
+  upstream: null,
+  ahead: 0,
+  behind: 0,
+  last_fetch: null,
   branches: [],
   worktrees: [],
 };
