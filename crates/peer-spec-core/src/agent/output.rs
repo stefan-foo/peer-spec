@@ -788,6 +788,8 @@ pub(super) fn commit_stopped(core: &CoreState, run: &AgentRun) -> Result<bool, W
                 entries: entries.clone(),
             },
         )?);
+        // As for a completed revision: its suggestion replaces the one its revised job waits on.
+        super::scheduling::settle_superseded(&transaction, &run.run_id)?;
     }
     super::workspace::record_derivation(&transaction, &plan, proposal_id.as_deref())?;
     // The run's result receipt names its suggestion, as a completed turn's does; its digest says
