@@ -59,6 +59,7 @@ import { useAddressablePeople } from "./addressablePeople";
 import { ComposerAttachments } from "./ComposerAttachments";
 import { draftOwner } from "./composerSession";
 import { chooseCompact, compactUnavailableText, isCompactCommand } from "./compactCommand";
+import { ComposerApprovals } from "./ComposerApprovals";
 import { ComposerOptions } from "./ComposerOptions";
 import { useComposerSession, useComposerSnapshot } from "./ComposerSessions";
 import { FollowUpList, useFollowUps } from "./FollowUps";
@@ -84,7 +85,8 @@ export type ComposerPresentation = "pane" | "inline" | "page" | "start";
 /**
  * The composer of one discussion or of a new one (`conversations-review.md` §6): the notices, the
  * text input, whose placeholder says what the next message does, and the control row (the To
- * chip, the model, its reasoning effort and Send; SPEC-020 D1). The other people's agents To
+ * chip at the start; the context meter, Attach, the approval mode, the model with its reasoning
+ * effort and Send at the end; SPEC-020 D1). The other people's agents To
  * offers, and why one cannot take a message, are the core's answer (`composer_state`). The
  * session behind it (`ComposerSession`) owns the text, the choices, the saving and the sending;
  * the core's `composer_state` decides whether Send is available. `onPosted` is called once the core
@@ -612,28 +614,6 @@ export function Composer({
           )}
         </div>
         <div className="composer-controls">
-          {/* Attach sits at the start of the row; the model and Send are at the end. */}
-          <input
-            ref={picker}
-            type="file"
-            multiple
-            hidden
-            tabIndex={-1}
-            aria-hidden="true"
-            data-attach-input="true"
-            onChange={addPicked}
-          />
-          <IconButton
-            size="small"
-            variant="borderless"
-            label={attachmentsBlock ?? "Attach files"}
-            icon={<Icon name="attach" size={14} />}
-            disabled={attachmentsBlock !== null || modeLocked}
-            data-attach="true"
-            onClick={() => {
-              picker.current?.click();
-            }}
-          />
           {leading}
           {/* A new discussion of a shared specification chooses who can read it (REQ-116.1). */}
           {snapshot.state?.offers_visibility_choice === true && (
@@ -702,7 +682,34 @@ export function Composer({
                 fallbackProvider={selectedProvider}
               />
             )}
-            <ComposerOptions session={session} agentControls={showsAgentControls} />
+            <input
+              ref={picker}
+              type="file"
+              multiple
+              hidden
+              tabIndex={-1}
+              aria-hidden="true"
+              data-attach-input="true"
+              onChange={addPicked}
+            />
+            <IconButton
+              size="small"
+              variant="borderless"
+              label={attachmentsBlock ?? "Attach files"}
+              icon={<Icon name="attach" size={14} />}
+              disabled={attachmentsBlock !== null || modeLocked}
+              data-attach="true"
+              onClick={() => {
+                picker.current?.click();
+              }}
+            />
+            {showsAgentControls && (
+              <span className="composer-agent-choices">
+                {/* The approval mode belongs to the chosen model's provider, whether or not the model is a choice. */}
+                <ComposerApprovals provider={chosen?.provider ?? null} />
+                <ComposerOptions session={session} />
+              </span>
+            )}
             {stopsTurn ? (
               // While the turn runs and nothing is written, the send button is Stop; once there is
               // something to send it is Send again, which queues a follow-up or steers the turn.
