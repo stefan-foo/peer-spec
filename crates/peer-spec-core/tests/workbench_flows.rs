@@ -1,4 +1,4 @@
-//! Behavioral checks exercise the same persisted commands exposed to the native application.
+//! Behavioral checks exercise the same persisted commands exposed to the interfaces.
 use peer_spec_core::{
     Workbench, WorkbenchError,
     anchors::{AnchorKind, AnchorResolution, AttachmentBasis, UnattachedReason, Utf16Range},

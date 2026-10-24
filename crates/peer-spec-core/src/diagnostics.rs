@@ -20,7 +20,7 @@
 //! one file; bundles are kept until the user removes them.
 //!
 //! Dependency direction: uses the settings accessors of [`Workbench`] and the log; used by the
-//! desktop host and the FFI crate.
+//! desktop host.
 use crate::diagnostics_log::{
     ApplicationLog, Redactor, read_bounded, utc_file_stamp, utc_timestamp,
 };

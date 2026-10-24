@@ -593,7 +593,7 @@ aside[role="note"], .diagram-error, .diagram-limit {
   outline-offset: 2px;
 }
 
-.discussion-marker, .discussion-start-control {
+.discussion-marker {
   position: absolute;
   z-index: 2;
   display: inline-flex;
@@ -614,7 +614,7 @@ aside[role="note"], .diagram-error, .diagram-limit {
   line-height: 1;
 }
 
-.discussion-marker svg, .discussion-start-control svg {
+.discussion-marker svg {
   width: 16px;
   height: 16px;
   fill: none;
@@ -638,33 +638,11 @@ aside[role="note"], .diagram-error, .diagram-limit {
   box-shadow: 0 0 0 2px Canvas;
 }
 
-.discussion-start-control {
-  z-index: 3;
-  opacity: 0;
-  pointer-events: none;
-}
+.discussion-marker[hidden] { display: none; }
 
-.discussion-marker[hidden], .discussion-start-control[hidden] { display: none; }
-
-.discussion-start-control.discussion-start-visible,
-.discussion-start-control:focus-visible {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-.discussion-start-control:focus-visible, .discussion-marker:focus-visible {
+.discussion-marker:focus-visible {
   outline: 2px solid LinkText;
   outline-offset: 2px;
-}
-
-.discussion-start-description {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  clip-path: inset(50%);
-  white-space: nowrap;
 }
 
 /*
@@ -719,7 +697,7 @@ html.pointer-mode.pointer-over-object #document { cursor: default; }
   pointer-events: none;
 }
 
-.discussion-marker:hover, .discussion-start-control:hover {
+.discussion-marker:hover {
   color: LinkText;
   background: color-mix(in srgb, LinkText 12%, Canvas);
 }

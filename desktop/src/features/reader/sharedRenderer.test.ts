@@ -38,7 +38,6 @@ type RendererWindow = Window & {
   peerSpecSetFocusedDiscussion: (markerID: string | null) => boolean;
   peerSpecSetDiscussionTether: (enabled: boolean) => boolean;
   peerSpecSetPointerMode: (mode: string | null) => boolean;
-  peerSpecSetDiscussionCreationEnabled: (enabled: boolean, generation: string) => boolean;
   peerSpecPostToHost: (name: string, payload: unknown) => void;
   peerSpecCopyFinished: (copyID: number, copied: boolean) => boolean;
 };
@@ -285,24 +284,6 @@ describe("Source blocks after a new render", () => {
     expect(documentRoot().querySelectorAll(".discussion-source-focused")).toHaveLength(1);
     expect(documentRoot().querySelector(".discussion-source-focused")?.id).toBe("moved");
     expect(documentRoot().querySelectorAll(".discussion-marker")).toHaveLength(1);
-  });
-
-  it("offers one start control per source block", async () => {
-    await rendererWindow.peerSpecRender(paragraphs([0, 1, 2, 3]), "controls", {});
-
-    rendererWindow.peerSpecSetDiscussionCreationEnabled(true, "controls");
-
-    const controls = Array.from(
-      documentRoot().querySelectorAll<HTMLButtonElement>("button.discussion-start-control"),
-    );
-    expect(controls.map((control) => control.dataset.peerSpecDiscussionCreationFirstSpan)).toEqual([
-      "0",
-      "1",
-      "2",
-      "3",
-    ]);
-    expect(controls.every((control) => !control.hidden)).toBe(true);
-    expect(documentRoot().querySelectorAll(".discussion-start-description")).toHaveLength(4);
   });
 });
 

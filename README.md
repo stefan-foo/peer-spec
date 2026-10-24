@@ -4,7 +4,7 @@ A desktop application for writing and reviewing implementation specifications to
 
 ## Status
 
-The primary application is the Tauri desktop app in [`desktop/`](desktop/README.md) on the shared Rust core in `crates/peer-spec-core`; it runs daily on Windows. Linux and macOS builds, signing and packaging are still open. The Swift macOS app (`macOS/`) and its UniFFI boundary (`crates/peer-spec-ffi`) are frozen and not updated for core changes.
+The primary application is the Tauri desktop app in [`desktop/`](desktop/README.md) on the shared Rust core in `crates/peer-spec-core`; it runs daily on Windows. Linux and macOS builds, signing and packaging are still open.
 
 Every specification, with what it delivers and its verified status, is listed in the **[specification index](.specs/README.md)**. Engineering rules and validation commands are in [AGENTS.md](AGENTS.md).
 
@@ -27,7 +27,7 @@ pwsh scripts/test-core.ps1 -p peer-spec-core <test-filter>   # focused core test
 node scripts/e2e/run.mjs [scenario...]                       # real-window scenarios, after -BuildOnly
 ```
 
-Scenarios are described in [scripts/e2e/README.md](scripts/e2e/README.md). The macOS build and its test scripts are listed in [AGENTS.md](AGENTS.md) and are not currently exercised.
+Scenarios are described in [scripts/e2e/README.md](scripts/e2e/README.md). The macOS build (`scripts/run-desktop.sh`) and its core test script are listed in [AGENTS.md](AGENTS.md) and are not currently exercised.
 
 ## Local data
 
