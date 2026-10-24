@@ -559,8 +559,8 @@ export function Composer({
             return true;
           }}
           onEscape={() => {
-            // Esc in the empty composer stops the discussion's own turn.
-            if (!running || hasText || stopping) return false;
+            // Esc in the empty composer (the one whose send button is Stop) stops the discussion's own turn.
+            if (!stopsTurn || stopping) return false;
             void session.stopRun();
             return true;
           }}

@@ -12,7 +12,7 @@ import { Searchable } from "./Searchable";
 const costSearchTerms = ["Reported cost", "Cost", "Spend"] as const;
 
 /**
- * * The Cost row of one turned-on provider's details: the sum of the costs its sessions
+ * The Cost row of one turned-on provider's details: the sum of the costs its sessions
  * reported, all of them ever, per currency, from the core's cost ledger. Shown only for a
  * provider that reports cost (the core's `ProviderCost.support`); never a balance or a bill.
  */
