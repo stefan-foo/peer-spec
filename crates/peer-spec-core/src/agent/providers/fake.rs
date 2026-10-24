@@ -165,9 +165,7 @@ fn ask(
     });
     run.status = AgentRunStatus::WaitingForAnswers;
     {
-        let guard = state
-            .writer()
-            .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+        let guard = state.writer()?;
         let transaction = guard.store.connection.unchecked_transaction()?;
         questions::record(&transaction, run)?;
         persistence::save(&transaction, run)?;
@@ -192,9 +190,7 @@ fn ask(
         if answered != request_id {
             continue;
         }
-        let guard = state
-            .writer()
-            .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+        let guard = state.writer()?;
         let Some(answers) = questions::admitted_answers(
             &guard.store.connection,
             &run.run_id,

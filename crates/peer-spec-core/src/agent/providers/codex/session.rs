@@ -11,7 +11,7 @@
 //! 6. waits up to 100 ms for the next frame.
 //!
 //! Steering is claimed when a `Command::Steering` wake-up arrives, after `turn/start` is
-//! acknowledged, and at a fallback re-check once per [`STEERING_RECHECK`] (a read-pool query, for
+//! acknowledged, and at the fallback re-check of [`steering::Pull`] (a read-pool query, for
 //! wake-ups lost to a full command channel); there is no database poll per iteration.
 use super::approvals::{self as codex_approvals, ApprovalMethod};
 use super::output_items::OutputStream;
@@ -29,8 +29,6 @@ use std::time::{Duration, Instant};
 /// Live run snapshots are persisted at most this often while only the preview changes; status
 /// and question transitions are persisted at once.
 const SNAPSHOT_INTERVAL: Duration = Duration::from_secs(1);
-/// Fallback re-check for queued steering whose wake-up was not delivered.
-const STEERING_RECHECK: Duration = Duration::from_secs(1);
 
 /// Routes turn events and independent request acknowledgements on one owned transport.
 ///
@@ -131,8 +129,7 @@ struct TurnSession {
     reconciliation_output: bool,
     live: LiveRun,
     /// Queued steering may exist; the next idle iteration claims it.
-    steering_wanted: bool,
-    next_steering_recheck: Instant,
+    steering_pull: steering::Pull,
 }
 
 /// The run worker's live-state bookkeeping (design §3.1 `LiveRun`): the worker alone owns the
@@ -202,8 +199,7 @@ impl TurnSession {
                 preview_stale: false,
                 dirty: false,
             },
-            steering_wanted: false,
-            next_steering_recheck: Instant::now() + STEERING_RECHECK,
+            steering_pull: steering::Pull::checked_now(),
         }
     }
 
@@ -329,25 +325,16 @@ impl TurnSession {
         self.live.last_persisted = Instant::now();
     }
 
-    /// The fallback for steering wake-ups: once per [`STEERING_RECHECK`], a read-pool query for
-    /// queued steering of this run.
+    /// The fallback for lost steering wake-ups once the turn is acknowledged.
     fn recheck_steering(
         &mut self,
         state: &Arc<CoreState>,
         run: &AgentRun,
     ) -> Result<(), WorkbenchError> {
-        if self.steering_wanted
-            || !self.is_acknowledged()
-            || Instant::now() < self.next_steering_recheck
-        {
+        if !self.is_acknowledged() {
             return Ok(());
         }
-        self.next_steering_recheck = Instant::now() + STEERING_RECHECK;
-        let reads = state
-            .reads()
-            .map_err(|_| unavailable("Workbench storage is unavailable."))?;
-        self.steering_wanted = steering::has_queued(&reads, &run.run_id)?;
-        Ok(())
+        self.steering_pull.recheck(state, &run.run_id)
     }
 
     fn turn_id(&self) -> Option<&str> {
@@ -419,15 +406,13 @@ impl TurnSession {
     ) -> Result<(), WorkbenchError> {
         while let Ok(command) = commands.try_recv() {
             match command {
-                Command::Steering => self.steering_wanted = true,
+                Command::Steering => self.steering_pull.wake(),
                 Command::Answers {
                     request_id,
                     admission_id,
                 } => {
                     let answers = {
-                        let state = state
-                            .writer()
-                            .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+                        let state = state.writer()?;
                         questions::admitted_answers(
                             &state.store.connection,
                             &run.run_id,
@@ -439,9 +424,7 @@ impl TurnSession {
                     let Some(answers) = answers else {
                         continue;
                     };
-                    let state_guard = state
-                        .writer()
-                        .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+                    let state_guard = state.writer()?;
                     if self.async_questions.remove(&request_id) {
                         if self.terminal_received {
                             questions::mark_answer_delivery(
@@ -503,9 +486,7 @@ impl TurnSession {
                     }
                     self.answered_requests.insert(request_id.clone());
                     {
-                        let guard = state
-                            .writer()
-                            .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+                        let guard = state.writer()?;
                         questions::resolve(&guard.store.connection, &run.run_id, &request_id)?;
                     }
                     run.question_request = None;
@@ -550,11 +531,8 @@ impl TurnSession {
             _ => None,
         };
         if let Some(request_id) = expired_steering {
-            let guard = state
-                .writer()
-                .map_err(|_| unavailable("Workbench storage is unavailable."))?;
             steering::settle(
-                &guard,
+                state,
                 &run.run_id,
                 &request_id,
                 AgentSteeringStatus::Uncertain,
@@ -572,9 +550,7 @@ impl TurnSession {
             .collect();
         for id in expired {
             if let Some((request, _)) = self.pending_async_answers.remove(&id) {
-                let guard = state
-                    .writer()
-                    .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+                let guard = state.writer()?;
                 questions::mark_answer_delivery(
                     &guard.store.connection,
                     &run.run_id,
@@ -602,11 +578,8 @@ impl TurnSession {
         };
         let request_id = preparation.request_id.clone();
         drop(preparation);
-        let guard = state
-            .writer()
-            .map_err(|_| unavailable("Workbench storage is unavailable."))?;
         steering::settle(
-            &guard,
+            state,
             &run.run_id,
             &request_id,
             AgentSteeringStatus::Rejected,
@@ -629,9 +602,7 @@ impl TurnSession {
         self.decode_preview(run);
         self.work_steps.flush(state, &run.run_id)?;
         self.context_usage.flush(state, &run.run_id)?;
-        let guard = state
-            .writer()
-            .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+        let guard = state.writer()?;
         questions::finish(&guard.store.connection, &run.run_id)?;
         run.question_request = None;
         run.status = AgentRunStatus::Running;
@@ -649,34 +620,21 @@ impl TurnSession {
         run: &AgentRun,
         capture: &Capture,
     ) -> Result<(), WorkbenchError> {
-        if !self.steering_wanted
-            || !self.is_acknowledged()
+        let StartState::Acknowledged { turn_id } = &self.start else {
+            return Ok(());
+        };
+        if !self.steering_pull.is_wanted()
             || self.terminal_received
             || run.status != AgentRunStatus::Running
             || !self.steering_is_idle()
         {
             return Ok(());
         }
-        let delivery = {
-            let guard = state
-                .writer()
-                .map_err(|_| unavailable("Workbench storage is unavailable."))?;
-            let delivery = steering::claim(&guard.store.connection, &run.run_id)?;
-            if delivery.is_some() {
-                persistence::publish_run(&guard, &run.run_id)?;
-            }
-            delivery
-        };
         // Further queued requests are claimed one at a time while this one is prepared and sent.
-        self.steering_wanted = delivery.is_some();
-        if let Some(delivery) = delivery {
-            if delivery.thread_id != self.thread_id
-                || Some(delivery.turn_id.as_str()) != self.turn_id()
-            {
-                return Err(unavailable(
-                    "Steering belongs to a different provider turn.",
-                ));
-            }
+        if let Some(delivery) =
+            self.steering_pull
+                .claim(state, &run.run_id, &self.thread_id, turn_id)?
+        {
             self.steering =
                 SteeringState::Preparing(skill_steering::Preparation::start(delivery, capture)?);
         }
@@ -716,11 +674,8 @@ impl TurnSession {
                 };
             }
             Err(error) => {
-                let guard = state
-                    .writer()
-                    .map_err(|_| unavailable("Workbench storage is unavailable."))?;
                 steering::settle(
-                    &guard,
+                    state,
                     &run.run_id,
                     &request_id,
                     AgentSteeringStatus::Rejected,
@@ -740,9 +695,7 @@ impl TurnSession {
         self.decode_preview(run);
         self.work_steps.flush(state, &run.run_id)?;
         self.context_usage.flush(state, &run.run_id)?;
-        let guard = state
-            .writer()
-            .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+        let guard = state.writer()?;
         steering::finish(&guard.store.connection, &run.run_id)?;
         questions::finish(&guard.store.connection, &run.run_id)?;
         run.question_request = None;
@@ -774,9 +727,7 @@ impl TurnSession {
             } else {
                 AgentAnswerDelivery::Uncertain
             };
-            let guard = state
-                .writer()
-                .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+            let guard = state.writer()?;
             let transaction = guard.store.connection.unchecked_transaction()?;
             if delivery == AgentAnswerDelivery::Delivered {
                 continuity::acknowledge_answer(&transaction, run, &request)?;
@@ -808,19 +759,14 @@ impl TurnSession {
                     ),
                 )
             };
-            let guard = state
-                .writer()
-                .map_err(|_| unavailable("Workbench storage is unavailable."))?;
-            steering::settle(&guard, &run.run_id, &request_id, status, detail)?;
+            steering::settle(state, &run.run_id, &request_id, status, detail)?;
             return Ok(true);
         }
         if frame.id != Some(json!(self.start_id)) {
             return Ok(false);
         }
         if let Some(error) = &frame.error {
-            let guard = state
-                .writer()
-                .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+            let guard = state.writer()?;
             continuity::clear_pending(&guard.store.connection, run)?;
             return Err(transport::rpc_rejection("turn/start", error));
         }
@@ -833,9 +779,7 @@ impl TurnSession {
             .ok_or_else(|| unavailable("Missing provider turn identity."))?
             .to_owned();
         {
-            let state = state
-                .writer()
-                .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+            let state = state.writer()?;
             let transaction = state.store.connection.unchecked_transaction()?;
             continuity::acknowledged(&transaction, run, capture)?;
             let listed = steering::record_session(
@@ -852,7 +796,7 @@ impl TurnSession {
         }
         self.acknowledge(acknowledged_turn_id);
         // Steering can be admitted from now on; look once instead of waiting for the fallback.
-        self.steering_wanted = true;
+        self.steering_pull.wake();
         Ok(true)
     }
 
@@ -899,9 +843,7 @@ impl TurnSession {
         }
         if method == "thread/name/updated" {
             if let Some(name) = params["threadName"].as_str() {
-                let guard = state
-                    .writer()
-                    .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+                let guard = state.writer()?;
                 if continuity::owns_discussion(&guard.store.connection, run)? {
                     crate::conversations::adopt_provider_title(
                         &guard.store.connection,
@@ -951,9 +893,7 @@ impl TurnSession {
         let awaiting_answer = self.pending_questions.remove(&request_id).is_some();
         let answered = self.answered_requests.remove(&request_id);
         if awaiting_answer || answered {
-            let guard = state
-                .writer()
-                .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+            let guard = state.writer()?;
             questions::resolve(&guard.store.connection, &run.run_id, &request_id)?;
             if answered {
                 questions::mark_answer_delivery(
@@ -1092,9 +1032,7 @@ impl TurnSession {
         run.question_request = Some(request);
         self.refresh_question_status(run);
         self.decode_preview(run);
-        let state = state
-            .writer()
-            .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+        let state = state.writer()?;
         let transaction = state.store.connection.unchecked_transaction()?;
         questions::record(&transaction, run)?;
         persistence::save(&transaction, run)?;
@@ -1188,9 +1126,7 @@ impl TurnSession {
         item: &Value,
     ) -> Result<(), WorkbenchError> {
         if item["type"] == "contextCompaction" {
-            let guard = state
-                .writer()
-                .map_err(|_| unavailable("Workbench storage unavailable."))?;
+            let guard = state.writer()?;
             continuity::compacted(&guard.store.connection, &run.context_id)?;
             if !continuity::owns_discussion(&guard.store.connection, run)? {
                 guard.store.connection.execute("INSERT INTO editing_context_events(specification_id,run_id,kind) VALUES(?1,?2,'Provider compacted context')",rusqlite::params![run.specification_id,run.run_id])?;
@@ -1236,9 +1172,7 @@ impl TurnSession {
             }
             run.question_request = Some(request);
             self.decode_preview(run);
-            let guard = state
-                .writer()
-                .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+            let guard = state.writer()?;
             let transaction = guard.store.connection.unchecked_transaction()?;
             questions::record(&transaction, run)?;
             persistence::save(&transaction, run)?;
