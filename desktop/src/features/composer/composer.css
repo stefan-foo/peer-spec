@@ -256,7 +256,41 @@
 .composer-options {
   display: inline-flex;
   flex: 0 1 auto;
+  gap: var(--space-1);
+  align-items: center;
   min-width: 7rem;
+}
+
+.composer-approvals-pending {
+  flex: none;
+  width: 24px;
+  height: 24px;
+}
+
+/* The approval mode is an icon button beside the chip; Full access is tinted as a caution. */
+.composer-options .ps-button[data-approvals="full_access"],
+.composer-options .ps-button[data-approvals="failed"] {
+  color: var(--color-warning);
+}
+
+/*
+ * Refine prompt: a quiet button over the bottom corner of the field, on the field's own fill so text
+ * under it stays legible. It appears only while the field has text and is hovered or holds the
+ * focus (a keyboard user reaches it with Tab, which shows it).
+ */
+.composer-refine {
+  position: absolute;
+  inset-block-end: var(--space-1);
+  inset-inline-end: var(--space-1);
+  background: var(--color-content);
+  border-radius: var(--radius-medium);
+  opacity: 0;
+  transition: opacity var(--dur-fade);
+}
+
+.composer-field:hover .composer-refine,
+.composer-field:focus-within .composer-refine {
+  opacity: 1;
 }
 
 .composer-chip {
