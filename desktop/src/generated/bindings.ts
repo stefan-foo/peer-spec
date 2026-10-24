@@ -1400,7 +1400,7 @@ export type CreationProposalSummary = {
  *  this record, decides ownership, so a record may be stale or absent while another process holds it.
  */
 export type DataDirectoryHolder = {
-	/**  The interface that opened the directory, for example "Peer Spec" for the native app. */
+	/**  The interface that opened the directory, for example "Peer Spec Desktop". */
 	interface: string,
 	process_id: number,
 	/**  UTC time the lock was acquired, formatted `yyyy-mm-ddThh:mm:ssZ`. */
@@ -1704,7 +1704,7 @@ export type DocumentEntry = {
 
 /**
  *  The documents of a specification and a warning naming each entry that was skipped.
- *  Additive: the desktop interface reads it (`document_inventory`); the FFI does not carry it yet.
+ *  The desktop interface reads it (`document_inventory`).
  */
 export type DocumentInventory = {
 	entries: DocumentEntry[],
@@ -3258,8 +3258,7 @@ export type ProposalPresentation = {
 /**
  *  One suggestion of a discussion's history with the two values the core derives from its stored
  *  row, so the interface shows and groups it without a presentation read: the message it follows
- *  and whether it can still be decided. The same values the FFI's `ProposalSummary` carries;
- *  both come from the core's presentation rules, never from the interface.
+ *  and whether it can still be decided. Both come from the core's presentation rules, never from the interface.
  */
 export type ProposalRow = {
 	/**
@@ -4760,8 +4759,8 @@ export type WebEngineInfo = {
 };
 
 /**
- *  A [`WorkbenchError`] as the desktop interface receives it: the same code, message and typed
- *  store refusal the native interface gets through the FFI. Interfaces select presentation by
+ *  A [`WorkbenchError`] as the desktop interface receives it: its code, message and typed store
+ *  refusal. Interfaces select presentation by
  *  `code`; `message` is for people.
  * 
  *  The whole value may hold local paths, the lock holder's process, and raw Git or SQLite output
