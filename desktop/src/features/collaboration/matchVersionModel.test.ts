@@ -225,12 +225,18 @@ const snapshot: RepositorySnapshot = {
   branch: "main",
   head: mine,
   has_changes: false,
+  upstream: "origin/main",
+  ahead: 0,
+  behind: 0,
+  last_fetch: 1792800000,
   branches: [
     {
       reference: "refs/remotes/origin/feature/x",
       name: "origin/feature/x",
       remote: true,
       worktree_path: null,
+      upstream: null,
+      committed_at: 1792800000,
     },
   ],
   worktrees: [],
@@ -263,7 +269,14 @@ describe("the flow's steps after the reads", () => {
       ...snapshot,
       branches: [
         ...snapshot.branches,
-        { reference: "refs/heads/feature/x", name: "feature/x", remote: false, worktree_path: null },
+        {
+          reference: "refs/heads/feature/x",
+          name: "feature/x",
+          remote: false,
+          worktree_path: null,
+          upstream: null,
+          committed_at: 1792800000,
+        },
       ],
     };
     expect(worktreeStep(atCommit, taken)).toMatchObject({ detached: true });
@@ -295,7 +308,14 @@ describe("the flow's steps after the reads", () => {
       ...snapshot,
       branches: [
         ...snapshot.branches,
-        { reference: "refs/heads/feature/x", name: "feature/x", remote: false, worktree_path: null },
+        {
+          reference: "refs/heads/feature/x",
+          name: "feature/x",
+          remote: false,
+          worktree_path: null,
+          upstream: null,
+          committed_at: 1792800000,
+        },
       ],
     };
     expect(switchStep(atCommit, yours, "feature/x")).toEqual({
@@ -305,7 +325,14 @@ describe("the flow's steps after the reads", () => {
     const elsewhere: RepositorySnapshot = {
       ...snapshot,
       branches: [
-        { reference: "refs/heads/feature/x", name: "feature/x", remote: false, worktree_path: "C:\\x" },
+        {
+          reference: "refs/heads/feature/x",
+          name: "feature/x",
+          remote: false,
+          worktree_path: "C:\\x",
+          upstream: null,
+          committed_at: 1792800000,
+        },
       ],
     };
     expect(switchStep(atCommit, elsewhere, "feature/x")).toEqual({
