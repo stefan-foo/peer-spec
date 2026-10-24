@@ -798,20 +798,29 @@ impl ReplicaSink for Sink {
                     | ErrorCategory::RoleDenied
                     | ErrorCategory::NotAdmitted
                     | ErrorCategory::HistoryMismatch
-            ) && let Err(error) = self.end()
-            {
-                crate::diagnostics_log::warning(
-                    "replica",
-                    format_args!("The ended share could not be recorded: {error}"),
-                );
+            ) {
+                match self.end() {
+                    Ok(()) => self.status.record_end(),
+                    // The entry stays: its link state is then the only record of the end.
+                    Err(error) => crate::diagnostics_log::warning(
+                        "replica",
+                        format_args!("The ended share could not be recorded: {error}"),
+                    ),
+                }
             }
             if let Some(join) = &self.join {
                 join.ended(*reason);
             }
         }
+        let ended = matches!(state, LinkState::Ended { .. });
         let presence = self.status.set_link(state);
         self.announce();
         self.announce_presence(presence);
+        if ended {
+            // The code watch releases the ended entry: this link thread cannot, since stopping
+            // the link joins it.
+            self.core.replicas().refresh_code(self.session());
+        }
     }
 
     /// Announces only a change of someone else's presence, as `PresenceChanged`: the host's echo
