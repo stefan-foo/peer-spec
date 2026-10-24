@@ -851,7 +851,10 @@ fn compact_now_compacts_the_session_on_the_server_and_posts_nothing() {
             .app
             .compact_agent_context(&server.fixture.conversation_id, &Cancellation::new())
     };
-    assert_eq!(compact().unwrap(), crate::agent::CompactionOutcome::Compacted);
+    assert_eq!(
+        compact().unwrap(),
+        crate::agent::CompactionOutcome::Compacted
+    );
     let requests = server.requests("POST", "/compact");
     assert_eq!(requests.len(), 1);
     assert!(
