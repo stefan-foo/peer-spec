@@ -2,7 +2,7 @@
 // without a model service: every turn completes with one fixed final answer.
 
 import { randomUUID } from "node:crypto";
-import { copyFileSync, existsSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { targetDirectory } from "../app.mjs";
@@ -273,6 +273,29 @@ export async function installFakeOpenCode(app, { prompt = [openCodeChunk("OpenCo
   await invoke(app.window, "save_provider_program", { provider: "opencode", program: { enabled, executable_path: executable } });
   if (asDefault) await invoke(app.window, "configure_agent", { defaults: { model: OPENCODE_CHOICE.model, reasoning_effort: OPENCODE_CHOICE.reasoning_effort } });
   return executable;
+}
+
+/** The choice of the fake OpenCode 2.x server's one model, for `ask`. */
+export const OPENCODE2_CHOICE = { model: { provider: "opencode", model_id: "opencode/free" }, reasoning_effort: "high", integrations: null };
+
+/**
+ * Copies the repository's `fake-opencode` (the scripted OpenCode 2.x server, `tools/fake-opencode`)
+ * into the run directory as `opencode.exe`, writes its script (`turns`, `steer_steps`, `steer`; see
+ * that binary) with a request log, saves it as the app's OpenCode and makes its model the default.
+ * Install it once per scenario, before the restart: its server keeps the executable open.
+ * Returns the log's reader: every request the server received, in order.
+ */
+export async function installFakeOpenCode2(app, script = {}) {
+  const fake = join(targetDirectory(), "debug", "fake-opencode.exe");
+  if (!existsSync(fake)) throw new StepFailure("Build the repository's fake-opencode binary first; this scenario never uses a real provider.");
+  const executable = join(app.runDirectory, "opencode.exe");
+  copyFileSync(fake, executable);
+  const log = join(app.runDirectory, "opencode-log.jsonl");
+  writeFileSync(log, "");
+  writeFileSync(join(app.runDirectory, "opencode.json"), JSON.stringify({ log, ...script }));
+  await invoke(app.window, "save_provider_program", { provider: "opencode", program: { enabled: true, executable_path: executable } });
+  await invoke(app.window, "configure_agent", { defaults: { model: OPENCODE2_CHOICE.model, reasoning_effort: OPENCODE2_CHOICE.reasoning_effort } });
+  return () => readFileSync(log, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)).filter((line) => line.method !== undefined);
 }
 
 /**

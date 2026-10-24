@@ -106,6 +106,7 @@ impl Drop for Workbench {
         self.scheduling.shut_down();
         self.agents.stop_and_join_workers();
         self.core.claude_processes().close();
+        self.core.opencode_servers().close();
     }
 }
 
