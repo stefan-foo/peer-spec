@@ -73,8 +73,8 @@ function checkAppearance() {
 }
 
 try {
-  for (const host of ["native", "tauri"]) {
-    const hostStyles = host === "tauri" ? read("renderer/hosts/tauri.html").match(/<style>([\s\S]*?)<\/style>/)[1] : "";
+  for (const host of ["tauri"]) {
+    const hostStyles = read("renderer/hosts/tauri.html").match(/<style>([\s\S]*?)<\/style>/)[1];
     const html = `<!doctype html><html><head><meta charset="utf-8"><style>${read("vendor/renderer/vendor/highlight.css")}\n${read("renderer/reader.css")}\n${hostStyles}</style></head>
       <body><main id="document"><h1>Reading a specification</h1><p>Prose with <code>inline code</code>.</p>
       <ul><li>A list item</li></ul><blockquote>A quoted passage</blockquote><table><tr><td>A table cell</td></tr></table>

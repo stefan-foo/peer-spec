@@ -25,7 +25,7 @@
       .some(line => line.trim() !== "" && !permittedFrontMatterLine.test(line));
   }
   // Mermaid is loaded on first use, only for a document that contains a diagram, from the same packaged
-  // directory as the other vendored scripts (index.html and hosts/tauri.html do not load it).
+  // directory as the other vendored scripts (hosts/tauri.html does not load it).
   const mermaidScriptPath = "vendor/mermaid.js";
   let mermaidLoading = null;
   const maximumDiagrams = limits.maximumDiagrams;

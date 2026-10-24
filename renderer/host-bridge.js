@@ -7,7 +7,7 @@
 //                            optionally viewport, when the host owns scrolling and sizes the frame to the
 //                            document: { offset() -> { x, y }, height(), scrollTo(x, y) } in document CSS
 //                            pixels (hosts/tauri.js). Without it the window scrolls the document.
-// See hosts/webkit.js for the native macOS WebKit host. Nothing here names a URL scheme or platform API.
+// See hosts/tauri.js for the host. Nothing here names a URL scheme or platform API.
 (function () {
   const protocol = window.peerSpecProtocol;
   if (!protocol || typeof protocol !== "object" || !protocol.limits || !protocol.messages

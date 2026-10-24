@@ -1,8 +1,8 @@
 <!doctype html>
 <!--
   The renderer document of the Tauri desktop app (SPEC-008 design §7.3), served from the app's renderer
-  protocol into a sandboxed, opaque-origin iframe. It loads index.html's stylesheets and scripts in the same
-  order (a host test checks this), after the app-generated host-definitions.js and the hosts/tauri.js shim.
+  protocol into a sandboxed, opaque-origin iframe. It loads the stylesheets, then the app-generated
+  host-definitions.js and the hosts/tauri.js shim, then the renderer's scripts (a host test checks the order).
   It has no CSP meta element: the protocol response carries the policy as a header naming explicit origins.
 -->
 <html lang="en">
