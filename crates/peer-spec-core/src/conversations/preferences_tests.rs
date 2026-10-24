@@ -62,3 +62,25 @@ fn another_persons_agent_must_name_another_person() {
         ));
     }
 }
+
+/// A reply draft's row stores its choices in the current encoding, not the column default: the
+/// discussion's choices win while it is open, but the row must read on its own.
+#[test]
+fn a_new_reply_draft_stores_readable_choices() {
+    let fixture = crate::review::test_support::ProposalFixture::new();
+    let app = fixture.app();
+    let draft = app
+        .start_reply_draft(&fixture.conversation_id, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    app.save_draft(&draft.id, draft.revision, &draft.title, "A reply")
+        .unwrap();
+    let stored: ComposerPreferences = fixture
+        .database()
+        .query_row(
+            "SELECT composer_preferences FROM drafts WHERE id=?1 AND conversation_id IS NOT NULL",
+            [&draft.id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(stored, draft.composer_preferences);
+}

@@ -120,14 +120,15 @@ fn publish_transient(
     };
     if require_overlay(transaction, transient)?.is_none() {
         transaction.execute(
-            "INSERT INTO drafts(id,specification_id,project_id,conversation_id,revision,scope) VALUES(?1,?2,?3,?4,?5,?6)",
+            "INSERT INTO drafts(id,specification_id,project_id,conversation_id,revision,scope,composer_preferences) VALUES(?1,?2,?3,?4,?5,?6,?7)",
             params![
                 draft.id,
                 draft.specification_id,
                 draft.project_id,
                 conversation_id,
                 revision,
-                draft.scope.as_str()
+                draft.scope.as_str(),
+                draft.composer_preferences.encoded()?
             ],
         )?;
     }
@@ -261,14 +262,15 @@ pub(crate) fn append_to_reply(
     let revision = super::next_version(expected_revision)?;
     if durable.is_none() {
         transaction.execute(
-            "INSERT INTO drafts(id,specification_id,project_id,conversation_id,revision,scope) VALUES(?1,?2,?3,?4,?5,?6)",
+            "INSERT INTO drafts(id,specification_id,project_id,conversation_id,revision,scope,composer_preferences) VALUES(?1,?2,?3,?4,?5,?6,?7)",
             params![
                 draft_id,
                 current.specification_id,
                 current.project_id,
                 conversation_id,
                 revision,
-                current.scope.as_str()
+                current.scope.as_str(),
+                current.composer_preferences.encoded()?
             ],
         )?;
     }

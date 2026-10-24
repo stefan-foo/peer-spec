@@ -1776,6 +1776,36 @@ pub(crate) fn upgrade_to_35(connection: &Connection) -> Result<(), WorkbenchErro
     Ok(())
 }
 
+/// Schema 39 → 40 (SPEC-020 D1): every stored composer choice of discussions and drafts written
+/// before the recipient replaced the composer mode names its recipient `to`, so it reads again.
+/// `comment` becomes Chat, `agent` your own agent, and `ask` your own agent too (Ask is now the
+/// per-message `/ask` of your agent). A `comment` row with a `request_action` (a request to
+/// another person's agent, which never stored the person) becomes Chat. `mode` and
+/// `request_action` are removed and every other member is kept unchanged; a rewritten discussion's
+/// change version advances. Rows already holding `to` are left as they are, and so are rows with
+/// an unknown mode or that are not valid JSON, which stay a typed read error. The columns' DEFAULT
+/// still names the old shape; every insert writes its choices.
+pub(crate) fn upgrade_to_40(connection: &Connection) -> Result<(), WorkbenchError> {
+    for table in ["conversations", "drafts"] {
+        connection.execute(
+            &format!(
+                "UPDATE {table} SET composer_preferences=json_set(
+                     json_remove(composer_preferences,'$.mode','$.request_action'),
+                     '$.to',json_object('kind',
+                         CASE json_extract(composer_preferences,'$.mode')
+                             WHEN 'comment' THEN 'chat' ELSE 'own_agent' END))
+                 WHERE CASE WHEN json_valid(composer_preferences)
+                     THEN json_type(composer_preferences,'$.to') IS NULL
+                          AND json_type(composer_preferences,'$.mode')='text'
+                          AND json_extract(composer_preferences,'$.mode') IN ('comment','agent','ask')
+                     ELSE 0 END"
+            ),
+            [],
+        )?;
+    }
+    Ok(())
+}
+
 /// The text of suggested reply `index` of the agent answer `message_id` in `conversation_id`,
 /// when that answer is still the discussion's latest message and was written by the local
 /// person's own agent (SPEC-026 D15). `None` when the reply is no longer offered.
