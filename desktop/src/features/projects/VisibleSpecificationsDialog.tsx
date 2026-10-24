@@ -1,11 +1,10 @@
 import { useEffect, useState } from "react";
 
-import { Button, InfoButton, InlineNotice, ModalDialog } from "../../components";
+import { Button, InfoButton, InlineNotice, ModalDialog, SearchField } from "../../components";
 import type { CatalogSort, ProjectRow } from "../../generated/bindings";
 import { catalogView } from "../../ipc/catalog";
 import { describeFailure } from "../../ipc/host";
 import { projectSpecificationSelections, saveProjectSpecificationSelection } from "../../ipc/projects";
-import { DialogSearchField } from "../repositories/DialogSearchField";
 import { filterSpecificationChoices } from "../repositories/repositoryModel";
 
 interface VisibleSpecificationsDialogProps {
@@ -144,7 +143,7 @@ export function VisibleSpecificationsDialog({
               <span>All specifications</span>
             </label>
             {draft.choices.length > 0 && (
-              <DialogSearchField label="Find specification" query={query} onQueryChange={setQuery} />
+              <SearchField label="Find specification" query={query} onQueryChange={setQuery} />
             )}
             <ul className="visibility-list" aria-label="Specifications">
               {shownChoices.map((choice) => (
