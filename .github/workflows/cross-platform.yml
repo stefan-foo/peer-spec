@@ -81,7 +81,7 @@ jobs:
       # Blocking: the real gcc build path, not only verification. Windows MSVC builds in the core
       # job, which stays non-blocking until T1.28.
       - name: Reviewed SQLite build (Linux)
-        run: cargo run --release --locked --manifest-path tools/sqlite-build/Cargo.toml -- build --out "$RUNNER_TEMP/sqlite"
+        run: cargo run --release --locked --manifest-path tools/sqlite-build/Cargo.toml -- build --repo . --out "$RUNNER_TEMP/sqlite"
 
       # REQ-059.3: lockfile-only install with install scripts disabled, then registry signatures.
       - name: npm dependency gate
@@ -157,7 +157,7 @@ jobs:
       # T1.3: compile the vendored, hash-verified SQLite; later steps inherit its environment.
       - name: Build the reviewed SQLite
         shell: bash
-        run: cargo run --release --locked --manifest-path tools/sqlite-build/Cargo.toml -- build --format github-env >> "$GITHUB_ENV"
+        run: cargo run --release --locked --manifest-path tools/sqlite-build/Cargo.toml -- build --repo . --format github-env >> "$GITHUB_ENV"
       - name: Core tests
         run: cargo test --locked -p peer-spec-core
       # Release mode runs the startup assertion against the linked library (REQ-060.3).

@@ -25,9 +25,9 @@ use toolchain::MsvcRuntime;
 
 const USAGE: &str = "\
 usage:
-  sqlite-build build  [--target <triple>] [--out <dir>] [--repo <dir>] [--crt-static] [--format <format>]
-  sqlite-build env    [--target <triple>] [--out <dir>] [--repo <dir>] [--format <format>]
-  sqlite-build verify [--repo <dir>]
+  sqlite-build build  --repo <dir> [--target <triple>] [--out <dir>] [--crt-static] [--format <format>]
+  sqlite-build env    --repo <dir> [--target <triple>] [--out <dir>] [--format <format>]
+  sqlite-build verify --repo <dir>
 
   build   verify the vendored sources, compile them with the reviewed options, print the env
   env     re-check the sources, options, archive digest and provenance of a build, print its env
@@ -36,7 +36,7 @@ usage:
   --target  x86_64-pc-windows-msvc, aarch64-pc-windows-msvc, x86_64-unknown-linux-gnu,
             aarch64-unknown-linux-gnu, x86_64-apple-darwin, aarch64-apple-darwin (default: host)
   --out     output prefix (default: <repo>/.build/sqlite/<target>)
-  --repo    repository root (default: the checkout this tool was built from)
+  --repo    repository root holding vendor/sqlite and tools/sqlite-build (required)
   --crt-static  MSVC only: link the static C runtime (/MT) for +crt-static Rust builds
   --format  shell | powershell | github-env (default: powershell on Windows, shell elsewhere)";
 
@@ -64,14 +64,11 @@ fn parse(arguments: Vec<String>) -> Result<Arguments, Failure> {
         Some(other) => return Err(Failure::Usage(format!("unknown command {other}"))),
         None => return Err(Failure::Usage("missing command".into())),
     };
-    let mut parsed = Arguments {
-        command,
-        target: Target::host()?,
-        repo: default_repo(),
-        out: None,
-        runtime: MsvcRuntime::Dynamic,
-        format: Format::host_default(),
-    };
+    let mut target = Target::host()?;
+    let mut repo = None;
+    let mut out = None;
+    let mut runtime = MsvcRuntime::Dynamic;
+    let mut format = Format::host_default();
     while let Some(flag) = arguments.next() {
         let mut value = || {
             arguments
@@ -79,25 +76,22 @@ fn parse(arguments: Vec<String>) -> Result<Arguments, Failure> {
                 .ok_or_else(|| Failure::Usage(format!("{flag} needs a value")))
         };
         match flag.as_str() {
-            "--target" => parsed.target = Target::parse(&value()?)?,
-            "--repo" => parsed.repo = absolute(Path::new(&value()?))?,
-            "--out" => parsed.out = Some(absolute(Path::new(&value()?))?),
-            "--crt-static" => parsed.runtime = MsvcRuntime::Static,
-            "--format" => parsed.format = Format::parse(&value()?)?,
+            "--target" => target = Target::parse(&value()?)?,
+            "--repo" => repo = Some(absolute(Path::new(&value()?))?),
+            "--out" => out = Some(absolute(Path::new(&value()?))?),
+            "--crt-static" => runtime = MsvcRuntime::Static,
+            "--format" => format = Format::parse(&value()?)?,
             other => return Err(Failure::Usage(format!("unknown argument {other}"))),
         }
     }
-    Ok(parsed)
-}
-
-/// The checkout this tool belongs to: `tools/sqlite-build` is two levels below the root.
-fn default_repo() -> PathBuf {
-    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    manifest_dir
-        .parent()
-        .and_then(Path::parent)
-        .unwrap_or(manifest_dir)
-        .to_path_buf()
+    Ok(Arguments {
+        command,
+        target,
+        repo: repo.ok_or_else(|| Failure::Usage("--repo is required".into()))?,
+        out,
+        runtime,
+        format,
+    })
 }
 
 fn absolute(path: &Path) -> Result<PathBuf, Failure> {
@@ -162,5 +156,30 @@ fn main() -> ExitCode {
             eprintln!("sqlite-build: {failure}");
             ExitCode::from(2)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn arguments(words: &[&str]) -> Vec<String> {
+        words.iter().map(|word| word.to_string()).collect()
+    }
+
+    #[test]
+    fn the_repository_root_is_required() {
+        for command in ["build", "env", "verify"] {
+            assert!(matches!(
+                parse(arguments(&[command])),
+                Err(Failure::Usage(message)) if message == "--repo is required"
+            ));
+        }
+    }
+
+    #[test]
+    fn the_repository_root_is_the_given_directory() {
+        let parsed = parse(arguments(&["verify", "--repo", "checkout"])).expect("parses");
+        assert_eq!(parsed.repo, absolute(Path::new("checkout")).unwrap());
     }
 }
