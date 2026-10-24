@@ -104,7 +104,9 @@ pub(super) fn run(
 /// `codex` reports `codex-cli 0.130.0`.
 pub(super) fn parse_version(output: &[u8]) -> Option<String> {
     let text = std::str::from_utf8(output).ok()?;
+    // OpenCode 2 reports `opencode v2.1.4`.
     text.split_whitespace()
+        .map(|word| word.strip_prefix('v').unwrap_or(word))
         .find(|word| version_parts(word).is_some())
         .map(str::to_owned)
 }
@@ -130,6 +132,10 @@ mod tests {
         assert_eq!(
             parse_version(b"codex-cli 0.130.0\n").as_deref(),
             Some("0.130.0")
+        );
+        assert_eq!(
+            parse_version(b"opencode v2.1.4\n").as_deref(),
+            Some("2.1.4")
         );
         assert_eq!(parse_version(b"Claude Code\n"), None);
     }

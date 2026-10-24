@@ -3890,6 +3890,7 @@ dependencies = [
  "specta",
  "unicode-casefold",
  "unicode-normalization",
+ "ureq",
  "uuid",
  "windows-sys 0.61.2",
  "zeroize",

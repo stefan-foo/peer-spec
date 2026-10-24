@@ -1,11 +1,16 @@
-//! OpenCode, driven over ACP ([`super::acp`]). This module owns only what is OpenCode's own:
-//! locating the native program, its version gate and model discovery, its isolated launch
-//! ([`invocation`]: configuration, permissions and the `peer-spec` agent mode) and its
-//! backend-specific reasoning-level preference. Authentication stays with the installed CLI.
-//! Configuration is isolated from project/user plugins and MCP servers. Commands run unconfined
-//! and follow the approval mode (asked, or allowed under full access); file permissions are
-//! checked against the turn's captured paths.
+//! OpenCode. The installed version chooses the transport: OpenCode 1.x (`opencode-ai`) is driven
+//! over ACP ([`super::acp`]) with its isolated launch ([`invocation`]: configuration, permissions
+//! and the `peer-spec` agent mode); OpenCode 2.x (`@opencode/cli`) is driven over its HTTP server
+//! and event stream ([`server`]), which also carries question forms and early steer
+//! acknowledgement. This module owns what is OpenCode's own: locating the native program, its
+//! version gate and model discovery, and its backend-specific reasoning-level preference.
+//! Authentication stays with the installed CLI. Configuration is isolated from project/user
+//! plugins and MCP servers. Commands run unconfined and follow the approval mode (asked, or
+//! allowed under full access); file permissions are checked against the turn's captured paths.
 mod invocation;
+mod server;
+
+pub(crate) use server::OpenCodeServers;
 
 use super::acp::{client::Client, turn as acp_turn};
 use super::check;
@@ -18,9 +23,28 @@ use crate::{Cancellation, CoreState, WorkbenchError, platform};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 
-/// The ACP contract verified against this installed OpenCode release. Version 2 uses a
-/// different configuration/runtime and is refused until its isolation contract is verified.
+/// The ACP contract verified against this installed OpenCode release; later 1.x releases keep it.
 const MINIMUM_VERSION: [u64; 3] = [1, 19, 3];
+/// The major version driven over the HTTP server ([`server`]), verified against 2.1.4.
+const SERVER_MAJOR: u64 = 2;
+
+/// How a ready OpenCode is driven, chosen by its reported major version.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Transport {
+    /// OpenCode 1.x: `opencode acp`.
+    Acp,
+    /// OpenCode 2.x: `opencode serve` and its event stream.
+    Server,
+}
+
+/// The transport of `version`, or `None` for a major version this build does not drive.
+fn transport(version: [u64; 3]) -> Option<Transport> {
+    match version[0] {
+        1 => Some(Transport::Acp),
+        SERVER_MAJOR => Some(Transport::Server),
+        _ => None,
+    }
+}
 
 /// Resolves the saved native program, then OpenCode's installer directory, PATH and package links.
 pub(in crate::agent) fn resolve(program: &ProviderProgram) -> Option<PathBuf> {
@@ -51,6 +75,11 @@ pub(in crate::agent) fn resolve(program: &ProviderProgram) -> Option<PathBuf> {
     // npm's global install puts only a script shim on PATH; its package holds the native program.
     if let Some(roaming) = folders.roaming_app_data {
         candidates.push(roaming.join("npm/node_modules/opencode-ai/bin").join(&name));
+        candidates.push(
+            roaming
+                .join("npm/node_modules/@opencode/cli/bin")
+                .join(&name),
+        );
     }
     candidates.into_iter().find(|p| launchable(p))
 }
@@ -61,9 +90,11 @@ fn launchable(path: &Path) -> bool {
         && matches!(platform::native_program_refusal(path), Ok(None))
 }
 
-/// Checks version and lists the installed program's connected models without a model request.
-/// A disabled provider starts nothing; failures stay visible and never substitute a model list.
+/// Checks version and lists the installed program's connected models without a model request:
+/// over ACP for 1.x, from the shared server (started on first use) for 2.x. A disabled provider
+/// starts nothing; failures stay visible and never substitute a model list.
 pub(in crate::agent) fn discover(
+    state: &CoreState,
     program: &ProviderProgram,
     directory: &Path,
     cancellation: &Cancellation,
@@ -100,14 +131,25 @@ pub(in crate::agent) fn discover(
             };
             return Ok(Vec::new());
         }
-        if parts[0] != 1 {
-            return Err(unavailable(
-                "This build supports OpenCode 1.19.3 and later 1.x releases. OpenCode 2 is not yet supported.",
-            ));
-        }
-        let mut client = start(&executable, directory, cancellation)?;
-        let session = client.new_session(directory, cancellation)?;
-        let models = client.models(&session, preferred_efforts, cancellation)?;
+        let models = match transport(parts) {
+            Some(Transport::Acp) => {
+                let mut client = start(&executable, directory, cancellation)?;
+                let session = client.new_session(directory, cancellation)?;
+                client.models(&session, preferred_efforts, cancellation)?
+            }
+            Some(Transport::Server) => {
+                let lease = checkout(state, &executable, cancellation)?;
+                server::catalog::models(&lease.server)?
+                    .into_iter()
+                    .map(|entry| entry.model)
+                    .collect()
+            }
+            None => {
+                return Err(unavailable(
+                    "This build supports OpenCode 1.19.3 and later 1.x releases, and OpenCode 2.",
+                ));
+            }
+        };
         status.state = if models.is_empty() {
             InstallState::NotSignedIn
         } else {
@@ -145,6 +187,19 @@ fn start(
     )
 }
 
+/// The shared 2.x server of `executable`, started on first use.
+fn checkout(
+    state: &CoreState,
+    executable: &Path,
+    cancellation: &Cancellation,
+) -> Result<server::Lease, WorkbenchError> {
+    state.opencode_servers().checkout(
+        executable,
+        &server::directory(state.directory())?,
+        cancellation,
+    )
+}
+
 /// ACP adds a no-override sentinel to every effort selector; the generic layer offers concrete
 /// levels. Anthropic and Google prefer High; OpenAI and OpenCode prefer Medium, then High. Other
 /// backends keep their reported concrete selection, else their first advertised level.
@@ -160,23 +215,29 @@ fn preferred_efforts(model: &str) -> &'static [&'static str] {
 }
 
 /// Refuses disabled, missing, incompatible or unauthenticated providers before sending a prompt.
-pub(in crate::agent) fn require_ready(
+fn require_ready(
+    state: &CoreState,
     program: &ProviderProgram,
     directory: &Path,
     cancellation: &Cancellation,
-) -> Result<(PathBuf, Vec<AgentModel>), WorkbenchError> {
-    let (status, models) = discover(program, directory, cancellation)?;
-    match (status.state, status.executable_path) {
-        (InstallState::Ready, Some(path)) => Ok((path.into(), models)),
-        (state, _) => Err(unavailable(&format!(
+) -> Result<(PathBuf, Transport, Vec<AgentModel>), WorkbenchError> {
+    let (status, models) = discover(state, program, directory, cancellation)?;
+    let transport = status
+        .version
+        .as_deref()
+        .and_then(check::version_parts)
+        .and_then(transport);
+    match (status.state, status.executable_path, transport) {
+        (InstallState::Ready, Some(path), Some(transport)) => Ok((path.into(), transport, models)),
+        (state, _, _) => Err(unavailable(&format!(
             "OpenCode is not ready ({state:?}). Check OpenCode in Settings → Providers. No agent turn was started."
         ))),
     }
 }
 
-/// Runs one admitted OpenCode turn through the ACP turn driver with OpenCode's isolated launch,
-/// its `peer-spec` agent mode and its Web access switch. Reconciliation is refused before the
-/// program starts.
+/// Runs one admitted OpenCode turn with its Web access switch: 1.x through the ACP turn driver
+/// with OpenCode's isolated launch and its `peer-spec` agent mode, 2.x on the shared server
+/// ([`server::turn`]). Reconciliation is refused before the program starts.
 pub(in crate::agent) fn turn(
     state: &Arc<CoreState>,
     run: &mut AgentRun,
@@ -192,8 +253,22 @@ pub(in crate::agent) fn turn(
         ));
     }
     let settings = persistence::settings_at(state.directory())?;
-    let (executable, models) =
-        require_ready(&settings.opencode, &capture.scratch, stop.cancellation())?;
+    let (executable, transport, models) = require_ready(
+        state,
+        &settings.opencode,
+        &capture.scratch,
+        stop.cancellation(),
+    )?;
+    if transport == Transport::Server {
+        let lease = checkout(state, &executable, stop.cancellation())?;
+        let models = server::catalog::models(&lease.server)?;
+        let agent = server::turn::Agent {
+            lease,
+            models,
+            web: settings.opencode_web,
+        };
+        return server::turn::turn(state, run, configuration, capture, stop, commands, agent);
+    }
     let agent = acp_turn::Agent {
         kind: ProviderKind::OpenCode,
         command: invocation::command(&executable, &capture.scratch)?,

@@ -56,6 +56,10 @@ tauri-plugin-single-instance = "=3.0.0-alpha.2"
 tauri-runtime-cef = "=3.0.0-alpha.5"
 tauri-runtime-wry = { version = "=3.0.0-alpha.4", default-features = false }
 unicode-casefold = "=0.2.0"
+# Blocking HTTP/1.1 client of the core's OpenCode 2.x driver (its server on 127.0.0.1 only): JSON
+# requests and the event stream. Default features (rustls, gzip) off: no TLS, no compression;
+# already locked through download-cef.
+ureq = { version = "=3.4.2", default-features = false, features = ["json"] }
 unicode-normalization = "=0.1.25"
 uniffi = { version = "=0.32.1" }
 uuid = { version = "=1.26.1", features = ["v4", "serde"] }

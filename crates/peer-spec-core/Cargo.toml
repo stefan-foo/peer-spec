@@ -22,6 +22,7 @@ sha2.workspace = true
 similar.workspace = true
 unicode-casefold.workspace = true
 unicode-normalization.workspace = true
+ureq.workspace = true
 uuid.workspace = true
 zeroize.workspace = true
 # TypeScript type derives on interface DTOs for the desktop host (SPEC-008 C4, D27). Off by
@@ -46,6 +47,11 @@ bench = false
 [[bin]]
 name = "fake-claude"
 path = "../../tools/fake-claude/main.rs"
+test = false
+doc = false
+[[bin]]
+name = "fake-opencode"
+path = "../../tools/fake-opencode/main.rs"
 test = false
 doc = false
 bench = false

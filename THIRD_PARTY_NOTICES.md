@@ -40,6 +40,7 @@ The application directly pins these crates in `Cargo.toml`:
 | `libc` | 0.2.189 | MIT OR Apache-2.0 | Narrow platform FFI where a concrete boundary requires it. |
 | `uniffi` | 0.32.1 | MPL-2.0 | Generated Swift bridge runtime. |
 | `rustls` | 0.23.45 | Apache-2.0 OR ISC OR MIT | LAN collaboration TLS 1.3 (SPEC-009); features `ring` and `std` only. Brings `rustls-webpki` 0.103.15 (ISC), `rustls-pki-types` 1.15.1, `subtle` 2.6.1 (BSD-3-Clause) and `untrusted` 0.9.0 (ISC). |
+| `ureq` | 3.4.2 | MIT OR Apache-2.0 | Blocking HTTP/1.1 client of the OpenCode 2.x driver, to its server on 127.0.0.1 only; default features off, `json` only (no TLS, no compression). Brings `ureq-proto` 0.6.4, `http` 1.5.0, `utf8-zero` 0.8.1, `base64` 0.23.1, `percent-encoding` 2.3.2 and `log` 0.4.34 (all MIT OR Apache-2.0, already locked). |
 | `ring` | 0.17.14 | Apache-2.0 AND ISC | Crypto provider for rustls; SHA-256, HMAC-SHA-256 and system randomness for LAN pairing. |
 | `rcgen` | 0.14.10 | MIT OR Apache-2.0 | Generates the LAN device key and self-signed certificate; features `crypto`, `ring`, `zeroize`. Brings `yasna` 0.6.0 (MIT OR Apache-2.0). |
 | `zeroize` | 1.9.0 | Apache-2.0 OR MIT | Wipes device-key bytes and pairing secrets after use. |

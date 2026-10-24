@@ -42,7 +42,20 @@ impl FileAuthority {
         })
     }
 
+    /// Whether a tool may enter `folder` (OpenCode 2.x's `external_directory` request): it is
+    /// readable and not inside a denied path. Unlike a read of the folder, a denied path inside
+    /// it does not refuse it, because each file used there is checked by its own request.
+    pub(in crate::agent) fn allows_folder(&self, folder: &Path) -> bool {
+        self.allows_resolved(folder, false, false)
+    }
+
     fn allows_path(&self, path: &Path, write: bool) -> bool {
+        self.allows_resolved(path, write, !write)
+    }
+
+    /// `contents`: the path's whole contents are read, so a folder holding a denied path is
+    /// refused too.
+    fn allows_resolved(&self, path: &Path, write: bool, contents: bool) -> bool {
         let Ok(path) = resolve_path(path) else {
             return false;
         };
@@ -51,7 +64,7 @@ impl FileAuthority {
                 return true;
             };
             within_denied(&path, &denied)
-                || (!write && path.is_dir() && within_denied(&denied, &path))
+                || (contents && path.is_dir() && within_denied(&denied, &path))
         }) {
             return false;
         }
