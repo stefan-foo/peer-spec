@@ -84,8 +84,7 @@ export interface CitedLine {
 
 /** A heading (`anchor`) or a cited line (`line`) to show in a document; `serial` tells a repeated request from a taken one. */
 export type DocumentReveal = { document: DocumentKey; serial: number } & (
-  | { anchor: string }
-  | { line: CitedLine }
+  { anchor: string } | { line: CitedLine }
 );
 
 const ReaderControlsContext = createContext<ReaderControls | null>(null);

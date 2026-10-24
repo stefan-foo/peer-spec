@@ -30,7 +30,9 @@ describe("limitRefusal", () => {
   const mb = 1024 * 1024;
   it("refuses what the core refuses, naming the limit", () => {
     expect(limitRefusal({ count: 0, bytes: 0 }, "image", 3.75 * mb)).toBeNull();
-    expect(limitRefusal({ count: 0, bytes: 0 }, "image", 3.75 * mb + 1)).toMatch(/image can be at most 3.75 MB/);
+    expect(limitRefusal({ count: 0, bytes: 0 }, "image", 3.75 * mb + 1)).toMatch(
+      /image can be at most 3.75 MB/,
+    );
     expect(limitRefusal({ count: 0, bytes: 0 }, "file", 20 * mb + 1)).toMatch(/file can be at most 20 MB/);
     expect(limitRefusal({ count: 10, bytes: 0 }, "file", 1)).toMatch(/at most 10 attachments/);
     expect(limitRefusal(holdingsOf([{ bytes: 20 * mb }]), "file", 13 * mb)).toMatch(/at most 32 MB together/);
