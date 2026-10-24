@@ -294,6 +294,50 @@ mod tests {
         );
     }
 
+    /// Entering a folder that holds a denied path grants nothing inside it: every read, search
+    /// and edit there is its own request and is checked again (deny by default).
+    #[test]
+    fn entering_a_folder_grants_no_file_inside_it() {
+        let folders = Folders::new();
+        let repository = folders.repository.to_string_lossy().replace('\\', "/");
+        assert_eq!(
+            folders.decide(
+                json!({"action":"external_directory","resources":[format!("{repository}/*")]})
+            ),
+            Decision::Allow
+        );
+        for (action, resource) in [
+            ("read", format!("{repository}/secret/key")),
+            ("read", format!("{repository}/secret")),
+            ("read", repository.clone()),
+            ("edit", format!("{repository}/docs/a.md")),
+        ] {
+            assert_eq!(
+                folders.decide(json!({"action":action,"resources":[resource]})),
+                Decision::Deny(OUTSIDE),
+                "{action} {resource}"
+            );
+        }
+        for (pattern, path) in [
+            ("**/*", repository.clone()),
+            ("*", format!("{repository}/secret")),
+        ] {
+            assert_eq!(
+                folders.decide(
+                    json!({"action":"glob","resources":[pattern],"metadata":{"path":path}})
+                ),
+                Decision::Deny(OUTSIDE),
+                "{pattern} in {path}"
+            );
+        }
+        // A file beside the denied folder is still readable, by its own request.
+        assert_eq!(
+            folders
+                .decide(json!({"action":"read","resources":[format!("{repository}/docs/a.md")]})),
+            Decision::Allow
+        );
+    }
+
     #[test]
     fn searches_check_their_folder_and_keep_patterns_inside_it() {
         let folders = Folders::new();
