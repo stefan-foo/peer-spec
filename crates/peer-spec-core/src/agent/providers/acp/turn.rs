@@ -245,7 +245,12 @@ fn prompt_blocks(
     Ok(blocks)
 }
 
-fn prompt(capture: &Capture, cancellation: &Cancellation) -> Result<String, WorkbenchError> {
+/// The turn prompt with the selected skills and the captured context appended, as every ACP and
+/// OpenCode 2.x turn sends it; records the effective input.
+pub(in crate::agent) fn prompt(
+    capture: &Capture,
+    cancellation: &Cancellation,
+) -> Result<String, WorkbenchError> {
     let mut prompt = capture.turn_prompt()?;
     if let Some(skills) = crate::agent::skills::selected_skills_prompt(capture, cancellation)? {
         prompt.push_str(&skills);
@@ -917,7 +922,13 @@ fn permission_call(
     Ok(combined)
 }
 
-fn matrix(provider: ProviderKind, policy: &ContainmentPolicy, web: bool) -> RunContainment {
+/// The containment record of a turn whose commands are unconfined and whose file tools Peer Spec
+/// checks itself, with integrations off and Web access as switched.
+pub(in crate::agent) fn matrix(
+    provider: ProviderKind,
+    policy: &ContainmentPolicy,
+    web: bool,
+) -> RunContainment {
     let mut properties = Vec::new();
     for property in policy.properties() {
         properties.push(PropertyRecord {
