@@ -342,15 +342,12 @@ impl Workbench {
             let reads = self.core.reads()?;
             // Discovery reads the project's skills (Codex starts in it), so an untrusted one
             // refuses it first (D39).
+            crate::projects::require_trusted_owner(&reads, owner)?;
             match owner {
                 DiscussionOwner::Specification { specification_id } => {
-                    crate::projects::require_trusted_specification(&reads, specification_id)?;
                     crate::specification(&catalog, specification_id)?.project_id
                 }
-                DiscussionOwner::Project { project_id } => {
-                    crate::projects::require_trusted_project(&reads, project_id)?;
-                    Some(project_id.clone())
-                }
+                DiscussionOwner::Project { project_id } => Some(project_id.clone()),
             }
         };
         let settings = persistence::settings_at(self.core.directory())?;

@@ -4,27 +4,26 @@
 //! session's model; `session.compaction.started` names the admitted input, the session's next
 //! `session.compaction.ended` is its outcome and `session.compaction.failed` its failure. The event stream is subscribed first, as a turn's is,
 //! because events are live only. A stop interrupts the session.
-use super::http::{Method, SILENCE_LIMIT, StreamItem};
-use super::turn::{message_id, segment};
+use super::http::{SILENCE_LIMIT, StreamItem};
+use super::turn::{
+    await_connected, boundary, interrupt_session, message_id, resume_session, segment,
+};
 use super::{Lease, launch};
-use crate::{CoreState, WorkbenchError};
 use crate::agent::{
     ProviderKind,
     capture::SessionPlace,
-    compaction::{CompactionOutcome, CompactionTarget},
+    compaction::{
+        COMPACTION_LIMIT, CompactionOutcome, CompactionTarget, mark_compacted, timed_out,
+    },
     continuity,
     policy::ContainmentPolicy,
     stop::StopCheckpoint,
     unavailable,
 };
+use crate::{CoreState, WorkbenchError};
 use serde_json::{Value, json};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
-
-/// Longest wait for the event stream's first event.
-const CONNECT_LIMIT: Duration = Duration::from_secs(10);
-/// How long the compaction may take before its outcome counts as uncertain.
-const COMPACTION_LIMIT: Duration = Duration::from_secs(120);
 
 /// Compacts the OpenCode context `target` at `place` on the server of `lease` (see the module
 /// documentation). What the context received is recorded as unknown before the request is sent,
@@ -41,38 +40,15 @@ pub(in crate::agent) fn compact(
     stop: &StopCheckpoint,
 ) -> Result<CompactionOutcome, WorkbenchError> {
     let policy = ContainmentPolicy::for_version(target.policy_version, state.directory())?;
-    // The boundary a turn records (`turn::turn`): the session keeps its paths and policy.
-    let boundary = json!({"provider":ProviderKind::OpenCode.id(),"contract":2,
-        "policy_version":policy.version(),"working_directory":place.working_directory(),
-        "repository_root":place.repository.root,"denied_reads":policy.denied_reads});
-    if boundary != target.boundary {
+    // The session keeps the paths and policy its turns bound.
+    if boundary(&policy, place) != target.boundary {
         return Err(continuity::refused());
     }
     let http = lease.server.http();
     let events = http.events()?;
-    let deadline = Instant::now() + CONNECT_LIMIT;
-    loop {
-        stop.check()?;
-        match events.receiver.recv_timeout(Duration::from_millis(50)) {
-            Ok(Ok(StreamItem::Connected)) => break,
-            Ok(Ok(_)) => {}
-            Ok(Err(_)) | Err(mpsc::RecvTimeoutError::Disconnected) => {
-                return Err(unavailable(
-                    "OpenCode's event stream ended before it connected.",
-                ));
-            }
-            Err(mpsc::RecvTimeoutError::Timeout) if Instant::now() >= deadline => {
-                return Err(unavailable("OpenCode's event stream did not connect."));
-            }
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
-        }
-    }
+    await_connected(&events, stop)?;
     let session = segment(&target.thread_id)?;
-    let read = http.request(Method::Get, &format!("/api/session/{session}"), &[], None)?;
-    if read.status == 404 {
-        return Err(continuity::refused());
-    }
-    read.into_success("the session read")?;
+    resume_session(&http, session)?;
     // The session keeps Peer Spec's agent, so a compaction runs under its rules.
     http.post(
         &format!("/api/session/{session}/agent"),
@@ -80,10 +56,7 @@ pub(in crate::agent) fn compact(
         "the session's setup",
     )?;
     stop.check()?;
-    {
-        let writer = state.writer()?;
-        continuity::compacted(&writer.store.connection, &target.context_id)?;
-    }
+    mark_compacted(state, target)?;
     let input = message_id();
     http.post(
         &format!("/api/session/{session}/compact"),
@@ -99,18 +72,11 @@ pub(in crate::agent) fn compact(
     };
     loop {
         if let Err(stopped) = stop.check() {
-            let _ = http.request(
-                Method::Post,
-                &format!("/api/session/{session}/interrupt"),
-                &[],
-                None,
-            );
+            interrupt_session(&http, session);
             return Err(stopped);
         }
         if Instant::now() >= deadline {
-            return Err(unavailable(
-                "OpenCode did not finish compacting within 120 seconds. The next turn states everything again.",
-            ));
+            return Err(timed_out(ProviderKind::OpenCode));
         }
         match events.receiver.recv_timeout(Duration::from_millis(50)) {
             Ok(Ok(StreamItem::Event(event))) => {
@@ -126,7 +92,9 @@ pub(in crate::agent) fn compact(
                 ));
             }
             Err(mpsc::RecvTimeoutError::Timeout) if last_item.elapsed() >= SILENCE_LIMIT => {
-                return Err(unavailable("OpenCode stopped sending events while compacting."));
+                return Err(unavailable(
+                    "OpenCode stopped sending events while compacting.",
+                ));
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
@@ -192,18 +160,36 @@ mod tests {
             input: "msg_1",
             started: false,
         };
-        let ended = event("session.compaction.ended", json!({"sessionID": "ses_1", "reason": "manual"}));
+        let ended = event(
+            "session.compaction.ended",
+            json!({"sessionID": "ses_1", "reason": "manual"}),
+        );
         assert_eq!(progress.observe(&ended).unwrap(), None);
         for ignored in [
-            event("session.compaction.started", json!({"sessionID": "ses_1", "reason": "auto"})),
-            event("session.compaction.started", json!({"sessionID": "ses_2", "inputID": "msg_1"})),
-            event("session.compaction.failed", json!({"sessionID": "ses_1", "inputID": "msg_2", "error": {"type": "x"}})),
+            event(
+                "session.compaction.started",
+                json!({"sessionID": "ses_1", "reason": "auto"}),
+            ),
+            event(
+                "session.compaction.started",
+                json!({"sessionID": "ses_2", "inputID": "msg_1"}),
+            ),
+            event(
+                "session.compaction.failed",
+                json!({"sessionID": "ses_1", "inputID": "msg_2", "error": {"type": "x"}}),
+            ),
         ] {
             assert_eq!(progress.observe(&ignored).unwrap(), None);
         }
-        let started = event("session.compaction.started", json!({"sessionID": "ses_1", "reason": "manual", "inputID": "msg_1"}));
+        let started = event(
+            "session.compaction.started",
+            json!({"sessionID": "ses_1", "reason": "manual", "inputID": "msg_1"}),
+        );
         assert_eq!(progress.observe(&started).unwrap(), None);
-        assert_eq!(progress.observe(&ended).unwrap(), Some(CompactionOutcome::Compacted));
+        assert_eq!(
+            progress.observe(&ended).unwrap(),
+            Some(CompactionOutcome::Compacted)
+        );
         let failed = progress
             .observe(&event(
                 "session.compaction.failed",

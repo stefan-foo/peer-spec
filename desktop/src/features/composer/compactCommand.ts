@@ -1,11 +1,12 @@
 /**
  * `/compact`: the message box's one action command. Sent on its own, it compacts your agent's
  * context for the discussion now (`compact_agent_context`) instead of posting a message; in One
- * session it sets "Compact before next request" of the shared session instead. Unlike `/ask`,
+ * session the core sets "Compact before next request" of the shared session instead. The core
+ * decides what it does and why it is unavailable; the composer only words it. Unlike `/ask`,
  * `/chat` and `/agent` it is not an addressing command: it never sets To and is handled when the
  * draft is sent. `/summarize`, the name other agents use, is accepted when typed.
  */
-import type { ContextUsage, EditingActivity } from "../../generated/bindings";
+import type { CompactCommand } from "../../generated/bindings";
 import { type Projection, replaceRange } from "./mentionProjection";
 
 /** The command as the `/` list shows it. */
@@ -27,39 +28,22 @@ export function chooseCompact(projection: Projection, start: number, end: number
 }
 
 /**
- * What the composer knows about the context `/compact` would compact: its compaction in progress,
- * the discussion's own turn, the specification's editing activity (One session compacts the
- * shared session's next request) and the discussion's context reading, `null` while not read.
+ * Why `/compact` cannot be sent now, as the core decided it (`ComposerState.compact_command`): the
+ * `/` list greys it out with this text. `null` when it can be sent, or while the core's answer is
+ * not read yet (the core then decides and its refusal is shown).
  */
-export interface CompactContext {
-  conversationId: string | null;
-  compacting: boolean;
-  turnRunning: boolean;
-  activity: EditingActivity | null;
-  usage: ContextUsage | null;
-}
-
-/** Whether `/compact` sets the One session's next context instead of compacting now. */
-export function compactsNextRequest(activity: EditingActivity | null): boolean {
-  return activity?.effective_mode === "SingleWorker";
-}
-
-/**
- * Why `/compact` cannot be sent now (the `/` list greys it out with this reason), or `null`. A
- * reading not yet held offers it: the core decides and its refusal is shown.
- */
-export function compactUnavailable(context: CompactContext): string | null {
-  const { activity, usage } = context;
-  if (compactsNextRequest(activity)) {
-    return activity?.compact_context === "Available"
-      ? null
-      : "The agent's provider can't compact its context";
+export function compactUnavailableText(command: CompactCommand | null): string | null {
+  if (command === null || typeof command === "string") return null;
+  const { reason } = command.Unavailable;
+  if (typeof reason !== "string") return "Your agent's provider can't compact its context";
+  switch (reason) {
+    case "NoContext":
+      return "Your agent has no context in this discussion yet";
+    case "TurnRunning":
+      return "Wait for the agent's turn to finish";
+    case "Compacting":
+      return "Your agent is compacting its context";
+    case "ContextCannotContinue":
+      return "Your agent's context can't continue; your next message starts a new one";
   }
-  if (context.compacting) return "Your agent is compacting its context";
-  if (context.turnRunning) return "Wait for the agent's turn to finish";
-  if (context.conversationId === null || usage?.state === "NoContext") {
-    return "Your agent has no context in this discussion yet";
-  }
-  const support = usage?.capabilities?.compact_now ?? "Available";
-  return support === "Available" ? null : "Your agent's provider can't compact its context";
 }

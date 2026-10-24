@@ -20,7 +20,6 @@ import { EditingReceipt } from "../editing/EditingReceipt";
 import { receiptJobOf } from "../editing/editingModel";
 import { RecoveryBlockerList } from "../recovery/RecoveryBlockerList";
 import { ContextMeter } from "../usage/ContextMeter";
-import { useContextUsage } from "../usage/useContextUsage";
 import { useAgentRun } from "../agent/useRunData";
 import { WorkerRunArea } from "../agent/WorkerRunArea";
 import { isActiveStatus } from "../agent/runPresentation";
@@ -59,8 +58,7 @@ import { type CompletionItem, addressingSource, commandSource } from "./completi
 import { useAddressablePeople } from "./addressablePeople";
 import { ComposerAttachments } from "./ComposerAttachments";
 import { draftOwner } from "./composerSession";
-import { emptyProjection } from "./mentionProjection";
-import { chooseCompact, compactUnavailable, compactsNextRequest, isCompactCommand } from "./compactCommand";
+import { chooseCompact, compactUnavailableText, isCompactCommand } from "./compactCommand";
 import { ComposerOptions } from "./ComposerOptions";
 import { useComposerSession, useComposerSnapshot } from "./ComposerSessions";
 import { FollowUpList, useFollowUps } from "./FollowUps";
@@ -216,7 +214,8 @@ export function Composer({
   // The discussion’s own turn is in progress, so the composer offers its Stop (the worker has its own).
   const running = snapshot.activeRunId !== null;
   // The send button is Stop while the turn runs (or `/compact` compacts) and nothing is written or attached.
-  const stoppable = running || snapshot.compacting;
+  const compacting = snapshot.compactionOperation !== null;
+  const stoppable = running || compacting;
   const stopsTurn = stoppable && !hasContent(snapshot);
   // Sending disables the Send button that had focus, so when the message is recorded (or refused)
   // the input takes focus again, ready for the next message. The same when Stop ends the turn and
@@ -271,16 +270,10 @@ export function Composer({
     snapshot.state?.selection?.model.provider ??
     models.configuration?.model.provider ??
     null;
-  // `/compact` compacts your agent's context now, or in One session the shared session's next request.
-  const compactingNext = compactsNextRequest(editing.activity);
-  const { usage } = useContextUsage(starting || compactingNext ? null : conversationId, meterRuns);
-  const compactReason = compactUnavailable({
-    conversationId,
-    compacting: snapshot.compacting,
-    turnRunning: running,
-    activity: editing.activity,
-    usage,
-  });
+  // What `/compact` does is the core's answer; this composer's own compaction holds it until it settles.
+  const compactReason = compactUnavailableText(
+    compacting ? { Unavailable: { reason: "Compacting" } } : (snapshot.state?.compact_command ?? null),
+  );
   // `@` and `/` set To (and `/compact` acts); the start composer always goes to the agent and has no To chip.
   const sources = useMemo(
     () => (starting ? [] : [addressingSource(people, agents, snapshot.to), commandSource(compactReason)]),
@@ -293,23 +286,13 @@ export function Composer({
   const steerUnavailable = stopping ? "The agent is stopping" : followUps.steerUnavailable;
   const steerable = canSteerNow(advice, snapshot, steerUnavailable);
 
-  const compact = () => {
-    if (conversationId === null) return;
-    if (compactingNext) {
-      void editing.actions?.chooseNextContext(true).then((chosen) => {
-        if (chosen) session.address((state) => ({ ...state, projection: emptyProjection }));
-      });
-      return;
-    }
-    void session.compactContext(conversationId);
-  };
   const stop = () => {
-    if (snapshot.compacting) session.cancelCompaction();
+    if (compacting) session.cancelCompaction();
     else void session.stopRun();
   };
   const send = () => {
     if (!starting && conversationId !== null && isCompactCommand(snapshot.projection.text)) {
-      compact();
+      void session.compactContext(conversationId);
       return;
     }
     if (!advice.canSend) return;

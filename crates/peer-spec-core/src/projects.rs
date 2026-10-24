@@ -544,6 +544,22 @@ pub(crate) fn require_trusted_checkout(
     require_trusted_project(connection, project_id)
 }
 
+/// Refuses agent work in a discussion of `owner` when its project is untrusted (D39): the
+/// specification's ([`require_trusted_specification`]) or the project's own.
+pub(crate) fn require_trusted_owner(
+    connection: &Connection,
+    owner: &crate::conversations::DiscussionOwner,
+) -> Result<(), WorkbenchError> {
+    match owner {
+        crate::conversations::DiscussionOwner::Specification { specification_id } => {
+            require_trusted_specification(connection, specification_id)
+        }
+        crate::conversations::DiscussionOwner::Project { project_id } => {
+            require_trusted_project(connection, project_id)
+        }
+    }
+}
+
 /// Refuses agent and network Git work for an untrusted project (D39); see
 /// [`require_trusted_specification`].
 pub(crate) fn require_trusted_project(

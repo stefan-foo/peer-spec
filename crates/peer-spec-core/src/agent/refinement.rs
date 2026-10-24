@@ -131,17 +131,7 @@ impl Workbench {
         cancellation.check()?;
         validate_text(draft, "Draft")?;
         // Refinement starts a provider in the project; an untrusted one refuses it first (D39).
-        {
-            let reads = self.core.reads()?;
-            match owner {
-                DiscussionOwner::Specification { specification_id } => {
-                    crate::projects::require_trusted_specification(&reads, specification_id)?;
-                }
-                DiscussionOwner::Project { project_id } => {
-                    crate::projects::require_trusted_project(&reads, project_id)?;
-                }
-            }
-        }
+        crate::projects::require_trusted_owner(&*self.core.reads()?, owner)?;
         // Capture settings together, then resolve the repository with no writer held.
         let (settings, configuration, repository, directory) = {
             let (settings, configuration) = self.prepare_refinement()?;

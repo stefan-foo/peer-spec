@@ -329,36 +329,35 @@ impl Workbench {
                 specification_id.as_str(),
             ),
         };
-        let newest = |extra: &str| -> Result<Option<(Option<String>, String)>, WorkbenchError> {
+        // With the context's provider boundary, which Compact now depends on
+        // ([`ProviderKind::compact_now`]).
+        let newest = |extra: &str| -> Result<
+            Option<(Option<String>, String, Option<String>)>,
+            WorkbenchError,
+        > {
             Ok(reads
                 .query_row(
                     &format!(
-                        "SELECT json_extract(r.snapshot,'$.context_usage'),json_extract(r.snapshot,'$.requested_model.provider') FROM agent_runs r WHERE {owner_filter} AND json_extract(r.snapshot,'$.context_id')=?2{extra} ORDER BY r.ordinal DESC LIMIT 1"
+                        "SELECT json_extract(r.snapshot,'$.context_usage'),json_extract(r.snapshot,'$.requested_model.provider'),
+                             (SELECT boundary FROM agent_continuity WHERE context_id=?2)
+                         FROM agent_runs r WHERE {owner_filter} AND json_extract(r.snapshot,'$.context_id')=?2{extra} ORDER BY r.ordinal DESC LIMIT 1"
                     ),
                     params![owner, context_id],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
                 )
                 .optional()?)
         };
-        let Some((_, provider)) = newest("")? else {
+        let Some((_, provider, boundary)) = newest("")? else {
             // A context id is bound but no run of it exists (for example a rotated worker).
             usage.state = ContextState::NotReportedYet;
             return Ok(usage);
         };
         let provider: ProviderKind = serde_json::from_value(serde_json::Value::String(provider))?;
-        // Compact now depends on how the context's session is driven (`compaction::support`).
-        let boundary: Option<String> = reads
-            .query_row(
-                "SELECT boundary FROM agent_continuity WHERE context_id=?1",
-                [&context_id],
-                |row| row.get(0),
-            )
-            .optional()?
-            .flatten();
-        let boundary: Option<serde_json::Value> =
-            boundary.map(|boundary| serde_json::from_str(&boundary)).transpose()?;
+        let boundary: Option<serde_json::Value> = boundary
+            .map(|boundary| serde_json::from_str(&boundary))
+            .transpose()?;
         let with_compact_now = |provider: ProviderKind| UsageCapabilities {
-            compact_now: super::compaction::support(provider, boundary.as_ref()),
+            compact_now: provider.compact_now(boundary.as_ref()),
             ..provider.usage()
         };
         let capabilities = with_compact_now(provider);
@@ -373,7 +372,7 @@ impl Workbench {
             )?);
         }
         let observed = newest(" AND json_type(r.snapshot,'$.context_usage') IS NOT NULL")?
-            .and_then(|(observation, _)| observation);
+            .and_then(|(observation, _, _)| observation);
         let Some(observation) = observed else {
             usage.state = ContextState::NotReportedYet;
             if capabilities.context_footprint == UsageSupport::NotReported {

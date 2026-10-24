@@ -57,9 +57,9 @@
 //! [`FinalOutput`] path.
 use super::executable;
 use super::invocation::{
-    ASK_USER_QUESTION, CONTRACT_VERSION, Grant, Invocation, PermissionMode, Session, turn_tools,
+    ASK_USER_QUESTION, CONTRACT_VERSION, Grant, PermissionMode, Session, turn_tools,
 };
-use super::live::{LaunchIdentity, LiveProcess};
+use super::live::{LiveProcess, SessionLaunch};
 use super::model_cache::Freshness;
 use super::stream::{Expected, Line, MessageProgress, Stream, ToolKind, tool_kind};
 use super::turn_folder;
@@ -67,7 +67,6 @@ use crate::agent::policy::{
     ContainmentPolicy, ContainmentProperty, Enforcement, Integration, IntegrationRecord,
     IntegrationState, PropertyRecord, RunContainment, ToolClass,
 };
-use crate::agent::providers::process::ProviderProcess;
 use crate::agent::runner::{Command, persist};
 use crate::agent::{
     AgentAnswer, AgentAnswerDelivery, AgentApprovalKind, AgentApprovalRequest, AgentConfiguration,
@@ -144,7 +143,11 @@ pub(in crate::agent) fn turn(
         let version = continuity::policy_version(&reads, &run.context_id)?;
         ContainmentPolicy::for_version(version, state.directory())?
     };
-    let requested = boundary(capture.working_directory(), &capture.repository.root, &policy);
+    let requested = boundary(
+        capture.working_directory(),
+        &capture.repository.root,
+        &policy,
+    );
     let continuation = continuity::load(
         &*state
             .reads()
@@ -165,19 +168,21 @@ pub(in crate::agent) fn turn(
         &policy.denied_reads,
     )?;
     let folder = turn_folder::prepare(state.directory(), &run.context_id, &capture.directory)?;
-    let grant = Grant::for_turn(
-        capture
-            .workspace
-            .as_deref()
-            .or(capture.new_specification.as_deref()),
-        &folder.scratch,
-        settings.claude_commands,
-        [&capture.repository.root, &folder.context],
-    );
     let session = match continuation.thread_id {
         Some(id) => Session::Resume(id),
         None => Session::New(uuid::Uuid::new_v4().to_string()),
     };
+    let launch = SessionLaunch::new(
+        state.claude_processes(),
+        &executable,
+        configuration,
+        &session,
+        &capture.place(),
+        &folder,
+        &policy,
+        &settings,
+    )?;
+    let grant = launch.invocation.grant;
     let message_id = uuid::Uuid::new_v4().to_string();
     let paths = TurnPaths {
         scratch: &folder.scratch,
@@ -185,38 +190,8 @@ pub(in crate::agent) fn turn(
         attachments: &folder.attachments,
     };
     let message = user_message(capture, grant, paths, &message_id, stop.cancellation())?;
-    let model = &configuration.model.model_id;
-    let invocation = Invocation {
-        executable: &executable,
-        model,
-        effort: &configuration.reasoning_effort,
-        session: &session,
-        repository: &capture.repository.root,
-        context: &folder.context,
-        scratch: &folder.scratch,
-        new_specification: capture.new_specification.as_deref(),
-        instructions: continuity::DEVELOPER_INSTRUCTIONS,
-        policy: &policy,
-        grant,
-        web,
-        permission_mode,
-    };
-    invocation.verify_protected()?;
-    let launch = LaunchIdentity {
-        program: state.claude_processes().program(&executable)?,
-        working_directory: capture.working_directory().to_owned(),
-        arguments: invocation.launch_arguments(),
-    };
     let mut lease = state.claude_processes().checkout(&run.context_id)?;
-    // A process started with anything else, or running another session, restarts: with
-    // `--resume` for the context's session, or with a new one.
-    if let Some(mut live) = lease.live.take() {
-        if live.launch == launch && session == Session::Resume(live.session_id.clone()) {
-            lease.live = Some(live);
-        } else {
-            live.process.terminate();
-        }
-    }
+    lease.reuse(&launch.identity, &session);
     if let Err(stopped) = stop.check() {
         // Nothing was written: an idle process stays for the next turn.
         lease.keep();
@@ -234,33 +209,8 @@ pub(in crate::agent) fn turn(
     // switched in place and confirmed by the turn's `system/init` (probe 6).
     let mut model_request = None;
     let delivered = (|| {
-        if lease.live.is_none() {
-            let mut process = ProviderProcess::<Value>::spawn(
-                invocation.command(),
-                capture.working_directory(),
-                &folder.scratch,
-                "Claude Code",
-            )?;
-            process.send(&hook_registration(), stop.cancellation())?;
-            lease.live = Some(LiveProcess {
-                process,
-                launch,
-                session_id: session.id().to_owned(),
-                model: model.clone(),
-                hook_registered: true,
-            });
-        }
+        model_request = lease.start(launch, stop)?;
         let live = lease.live.as_mut().expect("the process was started");
-        if &live.model != model {
-            let request_id = format!("peer-spec-model-{}", uuid::Uuid::new_v4());
-            live.process.send(
-                &json!({"type": "control_request", "request_id": request_id,
-                    "request": {"subtype": "set_model", "model": model}}),
-                stop.cancellation(),
-            )?;
-            live.model = model.clone();
-            model_request = Some(request_id);
-        }
         live.process.send(&message, stop.cancellation())
     })();
     if let Err(error) = delivered {
@@ -281,7 +231,8 @@ pub(in crate::agent) fn turn(
         live,
         stream: Stream::default(),
         work_steps,
-        session,
+        // The launch's grant borrows the session for the rest of the turn.
+        session: session.clone(),
         message_id,
         model_request,
         requested,
