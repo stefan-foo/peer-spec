@@ -133,6 +133,12 @@ impl Server {
         &self.launch_environment
     }
 
+    /// Ends the server process now (closes its stdin, then kills its tree within the teardown
+    /// bound), whoever still holds the server; later requests to it fail. Idempotent.
+    fn end(&self) {
+        recover_lock(&self.process).terminate();
+    }
+
     /// Whether the server process is still running.
     fn running(&self) -> bool {
         matches!(
@@ -144,7 +150,7 @@ impl Server {
 
 impl Drop for Server {
     fn drop(&mut self) {
-        recover_lock(&self.process).terminate();
+        self.end();
     }
 }
 
@@ -271,8 +277,9 @@ impl OpenCodeServers {
         Ok(())
     }
 
-    /// Ends the server and the reaper. Turns have ended before the workbench closes; a lease
-    /// still held keeps its server until it is dropped.
+    /// Ends the server and the reaper. Turns have ended before the workbench closes; the server
+    /// ends here even while a lease still holds it (a cancelled discovery that has not returned
+    /// yet), so no server outlives the close and the application's exit never waits for one.
     pub(crate) fn close(&self) {
         let server = {
             let mut registry = recover_lock(&self.shared.registry);
@@ -280,7 +287,9 @@ impl OpenCodeServers {
             registry.live.take()
         };
         self.shared.changed.notify_all();
-        drop(server);
+        if let Some(server) = server {
+            server.end();
+        }
         if let Some(reaper) = recover_lock(&self.reaper).take() {
             let _ = reaper.join();
         }

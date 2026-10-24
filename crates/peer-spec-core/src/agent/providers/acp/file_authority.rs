@@ -155,6 +155,14 @@ mod tests {
         assert!(!authority.allows(&call(&repository), false));
         assert!(!authority.allows(&json!({}), true));
         assert!(!authority.allows(&call(&workspace.join("../repository/f.md")), true));
+        // ACP 1.x checks a folder entry as a read of the folder: one holding a denied path is
+        // refused. Only OpenCode 2.x, whose every file use asks again, may enter it; the denied
+        // path itself and anything in it stay refused either way.
+        assert!(!authority.allows(&call(&repository), false));
+        assert!(authority.allows_folder(&repository));
+        assert!(!authority.allows_folder(&secret));
+        assert!(!authority.allows_folder(&root.parent().unwrap().join("elsewhere")));
+        assert!(!authority.allows(&call(&secret), false));
         std::fs::remove_dir_all(root).unwrap();
     }
 

@@ -212,7 +212,8 @@ impl ProviderKind {
     /// SPEC-016 DD-13a), judged per session from the `capabilities` its start reported: Codex
     /// sessions always do (`turn/steer`); a Claude Code session does when it reports message
     /// lifecycle events (`msg_lifecycle_v1`), its delivery evidence; OpenCode sessions always do
-    /// (another `session/prompt` joins the running agent loop; its response is the evidence).
+    /// (over ACP another `session/prompt` joins the running agent loop and its response is the
+    /// evidence; on the 2.x server a `steer` prompt is confirmed by `session.inbox.delivered`).
     /// The core never interrupts a turn to deliver a message.
     pub(super) fn steer_turn(self, capabilities: &[String]) -> Capability {
         match self {
@@ -227,7 +228,8 @@ impl ProviderKind {
     }
 
     /// Whether a turn of this provider takes a steered message while an approval card waits for
-    /// the person: OpenCode (over ACP) accepts another prompt on the session then. Codex and
+    /// the person: OpenCode accepts another prompt on the session then (over ACP, and on the 2.x
+    /// server, whose inbox delivers it at the loop's next step). Codex and
     /// Claude Code are not known to, so their turns keep refusing messages until the approval is
     /// answered.
     pub(super) fn steers_during_approval(self) -> bool {
