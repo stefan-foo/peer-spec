@@ -1226,4 +1226,89 @@ mod tests {
         assert!(!prune_joins(&mut joins, start, true));
         assert_eq!(joins.len(), MAX_JOINS);
     }
+
+    /// A link whose end the binding recorded releases its live entry: the follower and the link
+    /// leave the collaboration lifecycle without Leave, so no thread keeps running for it.
+    #[test]
+    fn an_ended_link_releases_its_live_replica() {
+        use crate::collaboration::host::{HostConfig, HostSession, HostTimings};
+        use crate::collaboration::test_fixture::{FakeAuthority, Installation};
+        use crate::collaboration::trust::{KnownPeople, MemberRole};
+
+        let host_installation = Installation::new();
+        let authority = Arc::new(FakeAuthority::new());
+        let host = HostSession::start(
+            &host_installation,
+            &DeviceIdentity::ephemeral(),
+            Arc::new(Mutex::new(KnownPeople::new())),
+            authority.clone(),
+            HostConfig {
+                session: authority.session,
+                epoch: authority.epoch,
+                mode: JoinMode::Open,
+                host_name: DisplayName::new("Alice").unwrap(),
+                interfaces: vec![std::net::IpAddr::from([127, 0, 0, 1])],
+                enrollment_port: 0,
+                data_port: 0,
+                timings: HostTimings::default(),
+            },
+        )
+        .unwrap();
+        authority.set_notifier(host.commit_notifier());
+        let app = Installation::new();
+        let identity = device_identity(&app, true).unwrap();
+        let name = DisplayName::new("Bob").unwrap();
+        let target = guest::JoinTarget::Discovered {
+            session: host.session(),
+            endpoints: host.enrollment_addresses().to_vec(),
+            mode_hint: None,
+        };
+        let joined = std::thread::scope(|scope| {
+            let joining = scope.spawn(|| {
+                guest::join(
+                    &app,
+                    JoinRequest {
+                        identity: &identity,
+                        name: &name,
+                        target: &target,
+                        timings: JoinTimings::default(),
+                    },
+                    &Mutex::new(KnownHosts::new()),
+                    &mut |_| {},
+                    &AtomicBool::new(false),
+                )
+            });
+            let request = wait_until(|| host.pending().pop());
+            host.admit(request.id, MemberRole::Viewer).unwrap();
+            joining.join().unwrap().unwrap()
+        });
+        let mut target = joined.link_target();
+        joined.group.stop();
+        drop(joined);
+        // Another authority epoch: the host refuses the attach with NotAdmitted, which ends the
+        // link at once.
+        target.epoch = WireUuid(uuid::Uuid::new_v4());
+        let session = target.session;
+        start_live(&app, &identity, target, None).unwrap();
+
+        wait_until(|| (!app.core.replicas().any_live()).then_some(()));
+        assert!(!app.core.replicas().is_running(session));
+        // The released entry stops after its removal; then no component of it is registered.
+        wait_until(|| {
+            (app.collaboration_state().unwrap().phase == CollaborationPhase::EnabledIdle)
+                .then_some(())
+        });
+        host.stop().unwrap();
+    }
+
+    fn wait_until<T>(mut probe: impl FnMut() -> Option<T>) -> T {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(value) = probe() {
+                return value;
+            }
+            assert!(Instant::now() < deadline, "condition not reached");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
 }

@@ -627,6 +627,11 @@ fn parse_person_pin(pin: &str) -> Result<super::identity::KeyPin, WorkbenchError
 /// announcing `ShareChanged` when a distance is newly counted or the checkouts changed. It reads
 /// nothing while the link does not run; a read that fails is reported as no code context and
 /// logged once per distinct failure; a count that fails is logged the same way.
+///
+/// Once the binding recorded the link's end, the watch removes the replica's live entry and
+/// stops it (follower, link and this watch, which never joins itself), so nothing keeps running
+/// for an ended replica until Leave. It does this off the link thread, which a stop of the link
+/// joins, and outside the collaboration components, so a concurrent disable never waits on it.
 pub(super) fn watch_linked_code(
     workbench: &Workbench,
     session: WireUuid,
@@ -639,6 +644,10 @@ pub(super) fn watch_linked_code(
         let Some(core) = core.upgrade() else {
             return;
         };
+        if let Some(ended) = core.replicas().remove_ended(session) {
+            ended.stop();
+            return;
+        }
         if !core.replicas().is_running(session) {
             return;
         }
