@@ -7,7 +7,7 @@ license-file.workspace = true
 publish.workspace = true
 rust-version.workspace = true
 
-# Standard library only: the probe ships with both apps and runs inside the provider's sandbox.
+# Standard library only: the probe ships with the app and runs inside the provider's sandbox.
 # The library is the probe's argument and report format, shared with the core.
 [lib]
 name = "peer_spec_probe"

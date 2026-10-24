@@ -36,7 +36,7 @@ jobs:
           path: |
             ~/.cargo/registry
             .build
-          key: macos14-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'tools/uniffi-cli/Cargo.lock', 'tools/sqlite-build/Cargo.lock', 'tools/sqlite-build/reviewed-options.txt', 'vendor/sqlite/SOURCE-MANIFEST.txt') }}
+          key: macos14-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'tools/sqlite-build/Cargo.lock', 'tools/sqlite-build/reviewed-options.txt', 'vendor/sqlite/SOURCE-MANIFEST.txt') }}
           restore-keys: |
             macos14-
 
@@ -45,7 +45,6 @@ jobs:
       - name: Fetch locked crates
         run: |
           cargo fetch --locked --manifest-path Cargo.toml
-          cargo fetch --locked --manifest-path tools/uniffi-cli/Cargo.toml
           cargo fetch --locked --manifest-path tools/sqlite-build/Cargo.toml
 
       - name: macOS build script regressions
@@ -58,5 +57,5 @@ jobs:
       - name: Reviewed SQLite tool self-tests
         run: cargo test --locked --offline --manifest-path tools/sqlite-build/Cargo.toml
 
-      - name: Core, FFI and probe tests
+      - name: Core and probe tests
         run: ./scripts/test-core.sh
