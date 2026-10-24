@@ -258,7 +258,8 @@
   flex: 0 1 auto;
   gap: var(--space-1);
   align-items: center;
-  min-width: 7rem;
+  /* The chip's room, plus the approvals button and its gap. */
+  min-width: calc(7rem + var(--space-1) + 24px);
 }
 
 .composer-approvals-pending {
