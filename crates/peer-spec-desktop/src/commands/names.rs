@@ -76,6 +76,7 @@ pub const COMMANDS: &[&str] = &[
     "export_diagnostics",
     "reveal_diagnostics_export",
     "repository_snapshot",
+    "repository_recent_branches",
     "repository_branch_preview",
     "repository_commit_source",
     "repository_switch_carry",

@@ -1,13 +1,6 @@
 import { type ReactElement, useCallback, useLayoutEffect, useRef, useState } from "react";
 
-import {
-  Icon,
-  InlineNotice,
-  type MenuAction,
-  type MenuItemAction,
-  MenuPopup,
-  SegmentedControl,
-} from "../../components";
+import { Icon, type MenuAction, type MenuItemAction, MenuPopup, SegmentedControl } from "../../components";
 import type { AgentModel } from "../../generated/bindings";
 import {
   agentModelKey,
@@ -17,47 +10,35 @@ import {
   reasoningLabel,
 } from "../settings/agentChoice";
 import { providerNames } from "../settings/providerState";
-import {
-  approvalModeLabels,
-  approvalModes,
-  approvalModeUnavailable,
-  useProviderApprovals,
-} from "../settings/useProviderApprovals";
 import { useAgentModels } from "./AgentModels";
+import { ComposerApprovals } from "./ComposerApprovals";
 import type { ComposerSession } from "./composerSession";
 import { useComposerSnapshot } from "./ComposerSessions";
 import { selectedModel } from "./selectedModel";
 
 /**
  * The model and reasoning effort of this message as a text chip, and the menu behind it
- * (`conversations-review.md` §6.2, SPEC-015 prototype `.mmenu`). The one menu lists, under a "Model"
+ * (`conversations-review.md` §6.2, SPEC-015 prototype `.mmenu`). The menu lists, under a "Model"
  * header, the models the provider advertises (hidden models and levels of Settings > Models
  * are not offered; the models of two or more providers sit under a heading each), then under
- * "Reasoning" the chosen model's levels as an inline segmented control, then "Approvals" (Ask, Auto
- * review and Full access of the chosen model's provider, the current one checked, a mode the provider
- * does not offer disabled with the reason; the same setting as Settings > Providers), then Refresh
- * models and Refine prompt; it carries no footnote. The menu keeps its width and height while the choice
- * changes: Reasoning is there for models that offer it (a lone level is shown selected and quiet) and
- * invisible copies of every level set reserve the room of the largest (SPEC-021 D5); the Approvals
- * section has the same three entries for every provider. Choosing a model or level saves the
- * discussion's own selection and leaves the Settings defaults alone; choosing an approval mode saves
- * the provider's setting, which every discussion of the provider follows. The launch discovers the
- * models (SPEC-014 D12); until a discovery settled with models the menu offers to load them.
- * Discovery never happens because a composer rendered. A composer without agent controls (a
- * Comment) shows no model control. One model at one level is plain text without a menu.
+ * "Reasoning" the chosen model's levels as an inline segmented control, then Refresh models; it
+ * carries no footnote. The menu keeps its width and height while the choice changes: Reasoning is
+ * there for models that offer it (a lone level is shown selected and quiet) and invisible copies of
+ * every level set reserve the room of the largest (SPEC-021 D5). Choosing a model or level saves the
+ * discussion's own selection and leaves the Settings defaults alone. The approval mode of the model's
+ * provider is its own icon button beside the chip ({@link ComposerApprovals}), a provider setting
+ * and not a choice of this message. The launch discovers the models (SPEC-014 D12); until a
+ * discovery settled with models the menu offers to load them. Discovery never happens because a
+ * composer rendered. A composer without agent controls (a Comment) shows no model control. One model
+ * at one level is plain text without a menu.
  */
 export function ComposerOptions({
   session,
   agentControls,
-  hasText,
-  busy: composerBusy,
 }: {
   session: ComposerSession;
   /** Shows the model chip for modes that use an agent. */
   agentControls: boolean;
-  hasText: boolean;
-  /** A message is being recorded: nothing about the draft changes meanwhile. */
-  busy: boolean;
 }): ReactElement {
   const snapshot = useComposerSnapshot(session);
   const models = useAgentModels();
@@ -86,8 +67,6 @@ export function ComposerOptions({
   // Models of every provider share the picker, so a model is its provider and identifier.
   const { chosen: current, advertised: selected } = selectedModel(snapshot, models);
   const modelValue = current === null ? "" : modelKey(current);
-  // Read only while the menu is open: a window can hold many composers.
-  const approvals = useProviderApprovals(open && agentControls && current !== null ? current.provider : null);
   const effort =
     selection?.reasoning_effort ?? explicit?.reasoning_effort ?? models.configuration?.reasoning_effort ?? "";
   const available = models.pickable?.models ?? null;
@@ -132,7 +111,6 @@ export function ComposerOptions({
     selected !== undefined &&
     selected.reasoning_efforts.length === 1 &&
     selected.reasoning_efforts[0] === effort;
-  const refining = snapshot.refinement.kind === "running";
   const actions: MenuAction[] = [];
   if (available === null) {
     actions.push({
@@ -201,34 +179,6 @@ export function ComposerOptions({
         },
       );
     }
-    if (current !== null) {
-      const provider = current.provider;
-      actions.push(
-        { id: "approvals-header", kind: "header", label: "Approvals", separated: true },
-        ...approvalModes.map((mode): MenuItemAction => ({
-          id: `approvals:${mode}`,
-          label: approvalModeLabels[mode],
-          checked: approvals.mode === mode,
-          keepOpen: true,
-          disabled: approvals.busy || !approvals.offered.includes(mode),
-          title:
-            approvals.mode !== null && !approvals.offered.includes(mode)
-              ? approvalModeUnavailable(provider, mode)
-              : undefined,
-          onSelect: () => {
-            approvals.choose(mode);
-          },
-        })),
-      );
-      if (approvals.status.kind === "failed") {
-        actions.push({
-          id: "approvals-failure",
-          kind: "control",
-          label: "Approvals failure",
-          content: <InlineNotice density="compact">{approvals.status.message}</InlineNotice>,
-        });
-      }
-    }
     actions.push({
       label: "Refresh models",
       separated: true,
@@ -238,19 +188,12 @@ export function ComposerOptions({
       },
     });
   }
-  actions.push({
-    label: "Refine prompt",
-    separated: actions.length > 0,
-    disabled: !hasText || composerBusy || refining,
-    onSelect: () => {
-      session.refine();
-    },
-  });
-
   // A separator only divides two groups, so the first entry never has one.
   const [first, ...rest] = actions;
   const menu: MenuAction[] = first === undefined ? [] : [{ ...first, separated: false }, ...rest];
 
+  // The approval mode belongs to the provider of the chosen model, whether or not the model is a choice.
+  const provider = current?.provider ?? null;
   if (onlyModel && onlyEffort && !models.discovering) {
     return (
       <span className="composer-options">
@@ -261,6 +204,7 @@ export function ComposerOptions({
         >
           {chipLabel}
         </span>
+        <ComposerApprovals provider={provider} />
       </span>
     );
   }
@@ -273,8 +217,8 @@ export function ComposerOptions({
         className="composer-chip"
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label={`Model and options: ${chipText}`}
-        title="Model, reasoning effort and prompt options"
+        aria-label={`Model: ${chipText}`}
+        title="Model and reasoning effort"
         onClick={() => {
           setOpen((shown) => !shown);
         }}
@@ -290,7 +234,7 @@ export function ComposerOptions({
       </button>
       {open && (
         <MenuPopup
-          label="Message options"
+          label="Model and reasoning"
           actions={menu}
           anchor={button}
           align="end"
@@ -301,6 +245,7 @@ export function ComposerOptions({
           }}
         />
       )}
+      <ComposerApprovals provider={provider} />
     </span>
   );
 }

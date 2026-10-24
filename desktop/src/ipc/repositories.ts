@@ -2,6 +2,7 @@ import type {
   AddProjectResult,
   CatalogSnapshot,
   CommitSource,
+  RecentBranch,
   RepositoryBranchPreview,
   RepositorySnapshot,
   SwitchCarry,
@@ -15,6 +16,14 @@ import { call } from "./host";
  */
 export function repositorySnapshot(projectId: string): Promise<RepositorySnapshot | null> {
   return call("repository_snapshot", { project_id: projectId });
+}
+
+/**
+ * `repository_recent_branches`: at most `limit` branches recently checked out in the project's
+ * worktree, newest first, from its HEAD reflog. Fails with `unavailable` outside Git.
+ */
+export function repositoryRecentBranches(projectId: string, limit: number): Promise<RecentBranch[]> {
+  return call("repository_recent_branches", { project_id: projectId, limit });
 }
 
 /** `repository_branch_preview`: the specifications committed at `reference`, read without a checkout. */

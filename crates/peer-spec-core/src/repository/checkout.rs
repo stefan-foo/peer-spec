@@ -256,18 +256,7 @@ impl RepositoryReader<'_> {
         {
             return Ok(None);
         }
-        let range = format!("{head}...{base}");
-        let counts = self.repository.text(
-            &["rev-list", "--left-right", "--count", &range],
-            cancellation,
-        )?;
-        let invalid =
-            || WorkbenchError::InvalidEncoding("Git returned an invalid commit count.".into());
-        let mut fields = counts.split_whitespace().map(str::parse::<u32>);
-        match (fields.next(), fields.next(), fields.next()) {
-            (Some(Ok(ahead)), Some(Ok(behind)), None) => Ok(Some((ahead, behind))),
-            _ => Err(invalid()),
-        }
+        super::commit_counts(&self.repository, &format!("{head}...{base}"), cancellation).map(Some)
     }
 
     /// What the repository knows about each of `heads` (a full commit name and the branch it was
