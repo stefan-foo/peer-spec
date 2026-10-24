@@ -76,6 +76,7 @@
     "allow-export-diagnostics",
     "allow-reveal-diagnostics-export",
     "allow-repository-snapshot",
+    "allow-repository-recent-branches",
     "allow-repository-branch-preview",
     "allow-repository-commit-source",
     "allow-repository-switch-carry",
