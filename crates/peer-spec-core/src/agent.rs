@@ -80,11 +80,11 @@ pub use policy::{
     ResidualRisk, RunContainment, SandboxState, ToolClass,
 };
 pub(crate) use providers::claude::live::ClaudeProcesses;
-pub(crate) use providers::opencode::OpenCodeServers;
 pub(crate) use providers::claude::model_cache::ClaudeModelCache;
 use providers::claude::model_cache::Freshness;
 pub(crate) use providers::codex::provider_cache::ProviderCache;
 pub(crate) use providers::legacy_model;
+pub(crate) use providers::opencode::OpenCodeServers;
 pub use providers::{
     Capability, ModelRef, ProviderKind, UsageActionSupport, UsageActionUnavailable,
     UsageCapabilities, UsageSupport,
