@@ -571,7 +571,22 @@ export function Composer({
           sources={sources}
           catalogs={catalogs}
           onChooseItem={chooseItem}
-        />
+        >
+          {/* Refine prompt shows over the field's bottom corner while it has text and is hovered or focused. */}
+          {showsAgentControls && hasText && (
+            <span className="composer-refine">
+              <IconButton
+                size="small"
+                label="Refine prompt"
+                icon={<Icon name="agent" size={14} />}
+                disabled={busy || refining}
+                onClick={() => {
+                  session.refine();
+                }}
+              />
+            </span>
+          )}
+        </SkillInput>
         <div className="composer-controls">
           {leading}
           {/* A new discussion of a shared specification chooses who can read it (REQ-116.1). */}
@@ -641,12 +656,7 @@ export function Composer({
                 fallbackProvider={selectedProvider}
               />
             )}
-            <ComposerOptions
-              session={session}
-              agentControls={showsAgentControls}
-              hasText={hasText}
-              busy={busy}
-            />
+            <ComposerOptions session={session} agentControls={showsAgentControls} />
             <input
               ref={picker}
               type="file"
