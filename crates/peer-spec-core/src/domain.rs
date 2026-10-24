@@ -75,7 +75,7 @@ pub struct DocumentEntry {
 }
 
 /// The documents of a specification and a warning naming each entry that was skipped.
-/// Additive: the desktop interface reads it (`document_inventory`); the FFI does not carry it yet.
+/// The desktop interface reads it (`document_inventory`).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct DocumentInventory {
@@ -168,7 +168,7 @@ pub struct AssetData {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct DataDirectoryHolder {
-    /// The interface that opened the directory, for example "Peer Spec" for the native app.
+    /// The interface that opened the directory, for example "Peer Spec Desktop".
     pub interface: String,
     pub process_id: u32,
     /// UTC time the lock was acquired, formatted `yyyy-mm-ddThh:mm:ssZ`.
@@ -482,8 +482,8 @@ impl From<serde_json::Error> for WorkbenchError {
     }
 }
 
-/// A [`WorkbenchError`] as the desktop interface receives it: the same code, message and typed
-/// store refusal the native interface gets through the FFI. Interfaces select presentation by
+/// A [`WorkbenchError`] as the desktop interface receives it: its code, message and typed store
+/// refusal. Interfaces select presentation by
 /// `code`; `message` is for people.
 ///
 /// The whole value may hold local paths, the lock holder's process, and raw Git or SQLite output

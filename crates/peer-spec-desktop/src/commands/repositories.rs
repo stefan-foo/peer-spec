@@ -4,7 +4,7 @@
 //! its minimum (`Unavailable`); it owns the identity and revision checks, the agent and recovery
 //! admission, progress (`OperationProgressed` notices) and the leftover-lock guidance in the
 //! error of a stopped command. The long commands run on the external lane under an
-//! interface-chosen operation identifier that `cancel_operation` can reach, as the FFI does.
+//! interface-chosen operation identifier that `cancel_operation` can reach.
 
 use peer_spec_core::repository::{
     CommitSource, RecentBranch, RepositoryBranchPreview, RepositorySnapshot, SwitchCarry,

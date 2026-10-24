@@ -5,7 +5,7 @@
 //! which actions a blocker offers (Complete, Revert and Abandon for a partly applied source change,
 //! including the Windows state between moving a target aside and installing its stage; Abandon
 //! alone for one it cannot observe; Discard for a failed creation), and it revalidates the files
-//! before acting. These commands only forward on the lane the native app's FFI uses: the read on
+//! before acting. These commands only forward on the matching execution lane: the read on
 //! the interactive lane, the actions on the mutation lane. Actions publish `RecoveryChanged` or
 //! `CatalogChanged`; nothing here polls.
 

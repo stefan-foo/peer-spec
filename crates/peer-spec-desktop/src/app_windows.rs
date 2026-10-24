@@ -12,7 +12,7 @@
 //! macOS the title bar is transparent over the interface and the traffic lights stay native
 //! (`window-chrome-macos.json`); Linux keeps the desktop environment's decorations. The interface
 //! mirrors this choice in `desktop/src/app/windowChrome.ts`. A detached discussion window keeps the
-//! system title bar on every OS, like the native app's discussion window: it shows the discussion's
+//! system title bar on every OS: it shows the discussion's
 //! title, has no toolbar to draw and needs no window command beyond closing itself and setting its
 //! title (`capabilities/window-discussion.json`).
 //!
@@ -39,10 +39,10 @@ const DISCUSSION_PREFIX: &str = "discussion-";
 /// The interface reads it at startup (`desktop/src/app/windowRoute.ts`); change both together.
 const DISCUSSION_QUERY: &str = "discussion";
 
-/// The size a detached discussion window opens at, as in the native app (680x700 points).
+/// The size a detached discussion window opens at (680x700 points).
 const DISCUSSION_SIZE: (f64, f64) = (680.0, 700.0);
 
-/// The smallest the main window can be, as in the native app (900x600 points). The reader (360)
+/// The smallest the main window can be (900x600 points). The reader (360)
 /// and the open Discussions pane (480) fit side by side; the interface hides the sidebar while
 /// they would not fit beside it (`desktop/src/app/discussionsRoom.ts`).
 const MAIN_MINIMUM_SIZE: (f64, f64) = (900.0, 600.0);
@@ -179,8 +179,8 @@ pub(crate) fn open_discussion<R: Runtime>(
 ///   (`desktop/src/app/QuitFlow.tsx` listens for it, so Tauri keeps the window open) and runs the
 ///   quit flow, which exits through `release_and_quit`. A window whose interface does not take it
 ///   (a refused launch, or an interface that has not started) closes, and its destruction exits.
-/// - macOS: closing the last window keeps the application running with its menu bar, as the
-///   native app does. The main window is hidden, not destroyed, so its drafts, selection and
+/// - macOS: closing the last window keeps the application running with its menu bar, as macOS
+///   applications do. The main window is hidden, not destroyed, so its drafts, selection and
 ///   reading positions stay; the Dock icon ([`reopen`]) and any menu command bring it back, and
 ///   Quit (Cmd+Q) runs the quit flow.
 ///

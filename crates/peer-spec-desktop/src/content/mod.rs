@@ -128,8 +128,7 @@ macro_rules! packaged {
 }
 
 /// The renderer's files at the paths `renderer/hosts/tauri.html` references; the document itself
-/// is served as `index.html`. Vendored libraries come from `vendor/renderer/vendor`, as the native
-/// app bundles them.
+/// is served as `index.html`. Vendored libraries come from `vendor/renderer/vendor`.
 const PACKAGED: &[PackagedFile] = &[
     packaged!(
         "index.html",
@@ -144,11 +143,6 @@ const PACKAGED: &[PackagedFile] = &[
         JAVASCRIPT
     ),
     packaged!("renderer.js", "renderer/renderer.js", JAVASCRIPT),
-    packaged!(
-        "discussion-find.js",
-        "renderer/discussion-find.js",
-        JAVASCRIPT
-    ),
     packaged!("reader.css", "renderer/reader.css", CSS),
     packaged!(
         "vendor/dompurify.js",
@@ -173,8 +167,7 @@ const PACKAGED: &[PackagedFile] = &[
 ];
 
 /// Served at this path: the protocol and the asset origin, generated from the core's protocol
-/// definition so they cannot drift from it. It plays the part of the script the native app injects
-/// to define `window.peerSpecProtocol`.
+/// definition so they cannot drift from it. It defines `window.peerSpecProtocol`.
 const HOST_DEFINITIONS: &str = "host-definitions.js";
 
 fn host_definitions() -> String {
@@ -409,10 +402,10 @@ fn attachment_response(
 mod tests {
     use super::*;
 
-    /// `renderer/hosts/tauri.html` loads exactly `renderer/index.html`'s stylesheets and scripts, in
-    /// the same order, after the host's own two scripts; and the protocol serves each of them.
+    /// `renderer/hosts/tauri.html` loads the stylesheets, then the host's own two scripts, then the
+    /// renderer's scripts in dependency order; and the protocol serves each of them.
     #[test]
-    fn the_tauri_document_loads_the_native_documents_resources() {
+    fn the_tauri_document_loads_served_resources_after_the_host_scripts() {
         fn references(html: &str) -> Vec<&str> {
             html.match_indices(" href=\"")
                 .chain(html.match_indices(" src=\""))
@@ -425,27 +418,32 @@ mod tests {
                 .into_values()
                 .collect()
         }
-        let native = references(include_str!("../../../../renderer/index.html"));
         let tauri = references(include_str!("../../../../renderer/hosts/tauri.html"));
-        assert_eq!(tauri[..2], native[..2], "stylesheets");
-        assert_eq!(tauri[2..4], [HOST_DEFINITIONS, "hosts/tauri.js"]);
-        assert_eq!(tauri[4..], native[2..], "scripts");
+        assert_eq!(
+            tauri,
+            [
+                "vendor/highlight.css",
+                "reader.css",
+                HOST_DEFINITIONS,
+                "hosts/tauri.js",
+                "vendor/dompurify.js",
+                "vendor/highlight.swift.bundle.js",
+                "host-bridge.js",
+                "diagram-viewport.js",
+                "renderer.js",
+            ]
+        );
         for path in tauri {
             assert_eq!(renderer_file(path).status(), StatusCode::OK, "{path}");
         }
     }
 
-    /// Neither document loads Mermaid: the renderer loads it on first use, for a document with a
-    /// diagram (SPEC-008 T2.5), so the protocol must still serve the path the renderer names.
+    /// The document does not load Mermaid: the renderer loads it on first use, for a document with
+    /// a diagram (SPEC-008 T2.5), so the protocol must still serve the path the renderer names.
     #[test]
     fn the_renderer_loads_mermaid_on_demand_from_a_served_path() {
         const MERMAID: &str = "vendor/mermaid.js";
-        for html in [
-            include_str!("../../../../renderer/index.html"),
-            include_str!("../../../../renderer/hosts/tauri.html"),
-        ] {
-            assert!(!html.contains(MERMAID));
-        }
+        assert!(!include_str!("../../../../renderer/hosts/tauri.html").contains(MERMAID));
         assert!(
             include_str!("../../../../renderer/renderer.js")
                 .contains(&format!("const mermaidScriptPath = \"{MERMAID}\";"))

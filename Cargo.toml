@@ -2,7 +2,6 @@
 members = [
     "crates/peer-spec-core",
     "crates/peer-spec-desktop",
-    "crates/peer-spec-ffi",
     "crates/peer-spec-probe",
 ]
 resolver = "2"
@@ -61,7 +60,6 @@ unicode-casefold = "=0.2.0"
 # already locked through download-cef.
 ureq = { version = "=3.4.2", default-features = false, features = ["json"] }
 unicode-normalization = "=0.1.25"
-uniffi = { version = "=0.32.1" }
 uuid = { version = "=1.26.1", features = ["v4", "serde"] }
 # Wipes device-key bytes after use (SPEC-009 ADR-002); already locked through rustls-pki-types.
 zeroize = { version = "=1.9.0", default-features = false, features = ["alloc"] }

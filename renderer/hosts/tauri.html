@@ -1,8 +1,8 @@
 <!doctype html>
 <!--
   The renderer document of the Tauri desktop app (SPEC-008 design §7.3), served from the app's renderer
-  protocol into a sandboxed, opaque-origin iframe. It loads index.html's stylesheets and scripts in the same
-  order (a host test checks this), after the app-generated host-definitions.js and the hosts/tauri.js shim.
+  protocol into a sandboxed, opaque-origin iframe. It loads the stylesheets, then the app-generated
+  host-definitions.js and the hosts/tauri.js shim, then the renderer's scripts (a host test checks the order).
   It has no CSP meta element: the protocol response carries the policy as a header naming explicit origins.
 -->
 <html lang="en">
@@ -34,7 +34,7 @@
     #document { min-height: 0; }
     /* The reading column (SPEC-015 prototype `.doc`): at most the chosen line width (--host-measure, default
        70ch; `full` is 100%, so the column fills the frame) plus the column's padding, 36 px above, 56 px at the right, 120 px below so the floating review bar
-       never covers the last line, and 40 px at the left, where the start control keeps an 8 px gutter. */
+       never covers the last line, and 40 px at the left. */
     #document:not(:has(> .discussion-transcript)):not(:has(> .native-message-body)) {
       width: min(100%, var(--host-document-width, calc(70ch + 96px)));
       padding: 36px 56px 120px 40px;
@@ -131,6 +131,5 @@
   <script src="host-bridge.js"></script>
   <script src="diagram-viewport.js"></script>
   <script src="renderer.js"></script>
-  <script src="discussion-find.js"></script>
 </body>
 </html>

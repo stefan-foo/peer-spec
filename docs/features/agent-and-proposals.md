@@ -156,7 +156,7 @@ request (Deny, or one Peer Spec refuses itself) lets the agent continue without 
 the launch sets OpenCode's `continue_loop_on_deny`, without which OpenCode ends the turn with no
 answer. Adversarial
 live-provider file containment has not been tested. The Windows/Linux CDP E2E harness does not
-run on the macOS WebKit build; native app verification must use its real window. Verified the
+run on the macOS WebKit build; macOS verification must use its real window. Verified the
 OpenCode-only Home → Send → command approval → Allow → completed reply flow in the rebuilt
 macOS app with disposable state. The original directory/tool kind mismatch did not occur.
 
