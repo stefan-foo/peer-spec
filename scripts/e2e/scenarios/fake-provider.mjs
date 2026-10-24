@@ -109,7 +109,10 @@ function providerScript(finalText, { models, workSteps = false, releaseFile = nu
           { properties: { type: { enum: ["localImage"] }, path: { type: "string" } } },
         ] } } : {}),
       },
-    } } },
+    },
+    // The compaction request Compact now verifies before it starts (`/compact`).
+    "ThreadCompactStartParams.json": { properties: { threadId: { type: "string" } } },
+    } },
     rules: [
       ...accountRules,
       { method: "model/list", steps: [{ respond: { data: models.map((model) => ({ model: model.id, displayName: model.displayName, description: "",
@@ -130,6 +133,16 @@ function providerScript(finalText, { models, workSteps = false, releaseFile = nu
       { method: "turn/steer", steps: [{ respond: { turnId: "fixture-turn" } }] },
       { method: "thread/start", steps: [...threadSteps, { respond: boundary("fixture-thread ${/id} ${/params/cwd}") }] },
       { method: "thread/resume", steps: [...threadSteps, { respond: boundary("${/params/threadId}") }] },
+      // Compact now (`/compact`): acknowledged, then its own turn with the compaction item, held
+      // briefly so the composer's "Compacting…" line can be seen.
+      { method: "thread/compact/start", steps: [
+        { respond: {} },
+        { sleep_ms: 1500 },
+        { emit: { method: "turn/started", params: { threadId: "${/params/threadId}", turn: { id: "compact-turn" } } } },
+        { emit: { method: "item/started", params: { threadId: "${/params/threadId}", turnId: "compact-turn", item: { id: "compaction", type: "contextCompaction" } } } },
+        { emit: { method: "item/completed", params: { threadId: "${/params/threadId}", turnId: "compact-turn", item: { id: "compaction", type: "contextCompaction" } } } },
+        { emit: { method: "turn/completed", params: { threadId: "${/params/threadId}", turn: { id: "compact-turn", status: "completed" } } } },
+      ] },
       // A turn whose prompt holds an answer's text answers it at once, never held.
       ...answers.map(({ contains, finalText: text }) => ({ method: "turn/start", when: [{ pointer: "/params/input/0/text", contains }], steps: [
         { respond: { turn: { id: "fixture-turn" } } }, ...finishSteps(text),

@@ -46,6 +46,7 @@ function offlineSession(): ComposerSession {
         agentAction: never,
         dismissRunFailure: never,
         resetAgentContext: never,
+        compactAgentContext: never,
         stopAgent: never,
         locateSkillMentions: never,
         locatePeerTokens: never,

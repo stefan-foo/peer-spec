@@ -2264,3 +2264,51 @@ fn images_are_base64_blocks_before_the_text_and_files_are_listed_in_the_readable
         "{escaped} not in {text}"
     );
 }
+
+/// Compact now (`/compact`) on a Claude Code context: the command goes as a user message into the
+/// process that serves the context's turns, a `compact_boundary` before its `result` is the
+/// compaction and clears what the context is on record as having received, and a `result`
+/// without one is nothing to compact. Nothing is posted to the discussion, and the process stays
+/// for the next turn.
+#[test]
+fn compact_now_sends_the_command_in_the_contexts_process_and_posts_nothing() {
+    let claude = Claude::new(json!({"turns": [{}, {"compact": true}, {}]}));
+    let conversation_id = &claude.fixture.conversation_id;
+    let first = claude.finished(AgentActionIntent::Answer);
+    assert_eq!(first.status, AgentRunStatus::Completed, "{:?}", first.error);
+    let messages = claude.app.list_messages(conversation_id, 0).unwrap().len();
+    let delivered = || -> Option<String> {
+        claude
+            .fixture
+            .database()
+            .query_row(
+                "SELECT delivered FROM agent_continuity WHERE context_id=?1",
+                [&first.context_id],
+                |row| row.get(0),
+            )
+            .unwrap()
+    };
+    assert!(delivered().is_some());
+
+    let compact = || {
+        claude
+            .app
+            .compact_agent_context(conversation_id, &Cancellation::new())
+            .unwrap()
+    };
+    assert_eq!(compact(), crate::agent::CompactionOutcome::Compacted);
+    assert_eq!(delivered(), None);
+    assert_eq!(compact(), crate::agent::CompactionOutcome::NothingToCompact);
+    assert_eq!(
+        claude.app.list_messages(conversation_id, 0).unwrap().len(),
+        messages
+    );
+    assert_eq!(claude.invocations().len(), 1, "one process served everything");
+    let commands = lines(&claude.requests)
+        .into_iter()
+        .filter(|line| {
+            line["type"] == "user" && line["message"]["content"][0]["text"] == "/compact"
+        })
+        .count();
+    assert_eq!(commands, 2);
+}

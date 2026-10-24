@@ -88,6 +88,7 @@ function snapshot(overrides: Partial<ComposerSnapshot>): ComposerSnapshot {
     saveFailure: null,
     refinement: { kind: "idle" },
     refinementFailure: null,
+    compacting: false,
     unsaved: false,
     pendingAttachments: [],
     attachmentPreviews: new Map(),

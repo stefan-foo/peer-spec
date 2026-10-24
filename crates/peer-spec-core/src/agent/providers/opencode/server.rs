@@ -22,6 +22,7 @@
 //! Dependency direction: `providers::opencode` → this module ([`launch`], [`http`], [`catalog`],
 //! [`turn`]) → the shared process owner, the ACP file authority and the neutral `agent` modules.
 pub(super) mod catalog;
+pub(super) mod compaction;
 mod http;
 mod launch;
 mod permissions;

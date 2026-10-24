@@ -104,8 +104,6 @@ pub enum UsageActionSupport {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum UsageActionUnavailable {
-    /// Peer Spec does not perform it yet (Compact now before SPEC-012 Increment 2, U7).
-    NotYetSupported,
     /// The provider offers no way to do it that Peer Spec may use (for example, Claude Code
     /// limits are read only from the user's own runs, SPEC-010 REQ-068.4).
     NotOfferedByProvider,
@@ -129,7 +127,9 @@ pub struct UsageCapabilities {
     pub cost: UsageSupport,
     /// Refresh limits: a model-free metadata read that starts the provider program.
     pub refresh_limits: UsageActionSupport,
-    /// Compact the context immediately, outside a turn.
+    /// Compact now: compact a discussion's context at once, outside a turn (the composer's
+    /// `/compact`, `Workbench::compact_agent_context`). For OpenCode it depends on how the
+    /// context's session is driven, which a context reading judges (`compaction::support`).
     pub compact_now: UsageActionSupport,
 }
 
@@ -197,7 +197,8 @@ impl ProviderKind {
     }
 
     /// Compact before next request (worker-context maintenance). Fresh context needs no provider
-    /// action and is always available.
+    /// action and is always available. Only Codex compacts a worker context within its job's turn;
+    /// Claude Code and OpenCode compact a discussion's context only at once ([`Self::usage`]).
     pub fn compact_context(self) -> Capability {
         match self {
             Self::Codex => Capability::Available,
@@ -249,14 +250,12 @@ impl ProviderKind {
     /// Codex reports its last request's footprint, sometimes its window, and its account limits
     /// through a metadata read; Claude Code reports an approximate footprint, sometimes its
     /// window, its session cost, and limits only in the user's own runs (REQ-068.4). OpenCode
-    /// reports its session cost when its model has a price. Compact now is not offered by
-    /// any provider before Increment 2 (U7).
+    /// reports its session cost when its model has a price. Codex (`thread/compact/start`) and
+    /// Claude Code (its `/compact` command) compact now; OpenCode only on its 2.x server, so its
+    /// row says no and a context reading of a server context says yes (`compaction::support`).
     pub fn usage(self) -> UsageCapabilities {
-        use UsageActionSupport::Unavailable;
-        use UsageActionUnavailable::{NotOfferedByProvider, NotYetSupported};
-        let compact_now = Unavailable {
-            reason: NotYetSupported,
-        };
+        use UsageActionSupport::{Available, Unavailable};
+        use UsageActionUnavailable::NotOfferedByProvider;
         match self {
             Self::Codex => UsageCapabilities {
                 provider: self,
@@ -265,7 +264,7 @@ impl ProviderKind {
                 account_limits: UsageSupport::Reported,
                 cost: UsageSupport::NotReported,
                 refresh_limits: UsageActionSupport::Available,
-                compact_now,
+                compact_now: Available,
             },
             Self::ClaudeCode => UsageCapabilities {
                 provider: self,
@@ -276,7 +275,7 @@ impl ProviderKind {
                 refresh_limits: Unavailable {
                     reason: NotOfferedByProvider,
                 },
-                compact_now,
+                compact_now: Available,
             },
             Self::OpenCode => UsageCapabilities {
                 provider: self,
@@ -491,14 +490,12 @@ mod tests {
         assert!(serde_json::from_value::<ProviderKind>(json!("Claude")).is_err());
     }
 
-    /// SPEC-012 D2: every provider answers; only Codex offers Refresh limits, no provider offers
-    /// Compact now in Increment 1, and Claude Code reports nothing fully.
+    /// SPEC-012 D2: every provider answers; only Codex offers Refresh limits, Codex and Claude
+    /// Code offer Compact now (OpenCode per context), and Claude Code reports nothing fully.
     #[test]
     fn usage_capabilities_follow_the_provider_table() {
         for kind in ProviderKind::all() {
-            let usage = kind.usage();
-            assert_eq!(usage.provider, *kind);
-            assert_ne!(usage.compact_now, UsageActionSupport::Available);
+            assert_eq!(kind.usage().provider, *kind);
         }
         let codex = ProviderKind::Codex.usage();
         assert_eq!(codex.refresh_limits, UsageActionSupport::Available);
@@ -509,11 +506,10 @@ mod tests {
             UsageSupport::Reported
         );
         assert_eq!(ProviderKind::OpenCode.usage().cost, UsageSupport::Partial);
+        assert_eq!(codex.compact_now, UsageActionSupport::Available);
         assert_eq!(
-            codex.compact_now,
-            UsageActionSupport::Unavailable {
-                reason: UsageActionUnavailable::NotYetSupported
-            }
+            serde_json::to_value(ProviderKind::OpenCode.usage().compact_now).unwrap(),
+            json!({"Unavailable": {"reason": "NotOfferedByProvider"}})
         );
         let claude = ProviderKind::ClaudeCode.usage();
         assert_eq!(
@@ -523,10 +519,7 @@ mod tests {
             }
         );
         assert_eq!(claude.context_footprint, UsageSupport::Partial);
-        assert_eq!(
-            serde_json::to_value(claude.compact_now).unwrap(),
-            json!({"Unavailable": {"reason": "NotYetSupported"}})
-        );
+        assert_eq!(claude.compact_now, UsageActionSupport::Available);
         assert_eq!(
             ProviderKind::Fake.usage().context_footprint,
             UsageSupport::NotReported

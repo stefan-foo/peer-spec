@@ -4,7 +4,7 @@
 use super::policy;
 use crate::WorkbenchError;
 use crate::agent::{
-    AgentConfiguration, capture::Capture, continuity::refused, policy::ContainmentPolicy,
+    AgentConfiguration, capture::SessionPlace, continuity::refused, policy::ContainmentPolicy,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -41,7 +41,7 @@ pub(in crate::agent) struct Boundary {
 /// them itself.
 pub(in crate::agent) fn requested(
     configuration: &AgentConfiguration,
-    capture: &Capture,
+    place: &SessionPlace<'_>,
     overrides: &[(String, String)],
     policy: &ContainmentPolicy,
 ) -> Result<Value, WorkbenchError> {
@@ -51,12 +51,9 @@ pub(in crate::agent) fn requested(
     let normalized = policy::run_overrides(
         Vec::new(),
         Path::new("/peer-capture"),
-        &capture.repository.root,
-        capture
-            .workspace
-            .as_ref()
-            .map(|_| Path::new("/peer-workspace")),
-        capture.new_specification.as_deref(),
+        &place.repository.root,
+        place.workspace.map(|_| Path::new("/peer-workspace")),
+        place.new_specification,
         Path::new("/peer-scratch"),
         configuration,
         policy,
@@ -75,8 +72,8 @@ pub(in crate::agent) fn requested(
         .ok_or_else(refused)?
         .remove("debug_diagnostics");
     Ok(
-        json!({"version":2,"configuration":configuration,"repository":capture.repository,
-        "cwd":capture.working_directory(),"overrides":stable}),
+        json!({"version":2,"configuration":configuration,"repository":place.repository,
+        "cwd":place.working_directory(),"overrides":stable}),
     )
 }
 
@@ -102,20 +99,12 @@ impl Boundary {
         requested: Value,
         response: &Value,
         configuration: &AgentConfiguration,
-        capture: &Capture,
+        place: &SessionPlace<'_>,
         approvals: policy::Approvals,
     ) -> Result<Self, WorkbenchError> {
-        let cwd = capture.working_directory();
+        let cwd = place.working_directory();
         policy::verify_thread(response, configuration, cwd, approvals)?;
-        let runtime_workspace_roots = policy::runtime_workspace_roots(
-            &capture.repository.root,
-            &capture.directory,
-            capture
-                .workspace
-                .as_deref()
-                .or(capture.new_specification.as_deref()),
-            configuration,
-        )?;
+        let runtime_workspace_roots = runtime_workspace_roots(place, configuration)?;
         let thread = &response["thread"];
         if thread["id"].as_str().is_none_or(str::is_empty)
             || thread["ephemeral"] != false
@@ -143,6 +132,20 @@ impl Boundary {
             instruction_sources: sources,
         })
     }
+}
+
+/// The `runtimeWorkspaceRoots` of a thread at `place`: the repository, the capture and the
+/// context's writable folder.
+pub(in crate::agent) fn runtime_workspace_roots(
+    place: &SessionPlace<'_>,
+    configuration: &AgentConfiguration,
+) -> Result<Vec<std::path::PathBuf>, WorkbenchError> {
+    policy::runtime_workspace_roots(
+        &place.repository.root,
+        place.capture,
+        place.workspace.or(place.new_specification),
+        configuration,
+    )
 }
 
 /// Old records retain full settings. Compare only the stable security boundary on resume.

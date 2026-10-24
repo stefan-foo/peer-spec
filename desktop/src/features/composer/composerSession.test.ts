@@ -124,6 +124,7 @@ function fakeApi() {
     agentAction: () =>
       Promise.resolve({ intent: "RequestEdit", trigger_message_id: "m0", trigger_message_version: 1 }),
     resetAgentContext: () => Promise.resolve(null),
+    compactAgentContext: () => Promise.resolve("Compacted"),
     dismissRunFailure: (runId) => {
       calls.dismissed.push(runId);
       return Promise.resolve(null);

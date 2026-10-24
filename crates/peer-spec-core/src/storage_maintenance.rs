@@ -14,7 +14,12 @@ use std::fs::{File, OpenOptions, TryLockError};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-const TEMPORARY_DIRECTORIES: [&str; 3] = ["agent-setup", "skill-discovery", "prompt-refinements"];
+const TEMPORARY_DIRECTORIES: [&str; 4] = [
+    "agent-setup",
+    "skill-discovery",
+    "prompt-refinements",
+    crate::agent::COMPACTIONS_DIRECTORY,
+];
 /// An unreferenced object is removed only after this long, so evidence installed just before
 /// its record commits is never swept (design §2.5).
 pub(crate) const OBJECT_GRACE: Duration = Duration::from_secs(24 * 60 * 60);
