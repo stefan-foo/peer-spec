@@ -69,6 +69,7 @@ fn facts(to: ComposerRecipient, effective: EditingMode) -> ComposerFacts {
         to_unavailable: None,
         unsandboxed_claude_commands: false,
         discovered: Vec::new(),
+        compact_command: CompactCommand::CompactsNow,
     }
 }
 

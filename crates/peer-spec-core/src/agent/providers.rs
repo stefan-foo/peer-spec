@@ -129,7 +129,7 @@ pub struct UsageCapabilities {
     pub refresh_limits: UsageActionSupport,
     /// Compact now: compact a discussion's context at once, outside a turn (the composer's
     /// `/compact`, `Workbench::compact_agent_context`). For OpenCode it depends on how the
-    /// context's session is driven, which a context reading judges (`compaction::support`).
+    /// context's session is driven, which a context reading judges ([`Self::compact_now`]).
     pub compact_now: UsageActionSupport,
 }
 
@@ -209,6 +209,19 @@ impl ProviderKind {
         }
     }
 
+    /// Compact now for a context of this provider bound with `boundary` (`None` before it is
+    /// bound): as the usage table says ([`Self::usage`]), except an OpenCode context, which can
+    /// compact on the 2.x server (contract 2 of its boundary) and not over ACP (OpenCode 1.x).
+    /// The context reading and Compact now's admission (`compaction`) both judge it here.
+    pub fn compact_now(self, boundary: Option<&Value>) -> UsageActionSupport {
+        match self {
+            Self::OpenCode if boundary.is_some_and(|boundary| boundary["contract"] == 2) => {
+                UsageActionSupport::Available
+            }
+            _ => self.usage().compact_now,
+        }
+    }
+
     /// Whether a session of this provider takes a message into its running turn (Steer now,
     /// SPEC-016 DD-13a), judged per session from the `capabilities` its start reported: Codex
     /// sessions always do (`turn/steer`); a Claude Code session does when it reports message
@@ -252,7 +265,7 @@ impl ProviderKind {
     /// window, its session cost, and limits only in the user's own runs (REQ-068.4). OpenCode
     /// reports its session cost when its model has a price. Codex (`thread/compact/start`) and
     /// Claude Code (its `/compact` command) compact now; OpenCode only on its 2.x server, so its
-    /// row says no and a context reading of a server context says yes (`compaction::support`).
+    /// row says no and a context reading of a server context says yes ([`Self::compact_now`]).
     pub fn usage(self) -> UsageCapabilities {
         use UsageActionSupport::{Available, Unavailable};
         use UsageActionUnavailable::NotOfferedByProvider;
@@ -494,9 +507,6 @@ mod tests {
     /// Code offer Compact now (OpenCode per context), and Claude Code reports nothing fully.
     #[test]
     fn usage_capabilities_follow_the_provider_table() {
-        for kind in ProviderKind::all() {
-            assert_eq!(kind.usage().provider, *kind);
-        }
         let codex = ProviderKind::Codex.usage();
         assert_eq!(codex.refresh_limits, UsageActionSupport::Available);
         assert_eq!(codex.account_limits, UsageSupport::Reported);

@@ -55,7 +55,7 @@ pub(crate) use asks::upgrade_to_39;
 pub(crate) use choice::offered_effort;
 pub use choice::{AgentChoice, AgentIntegrations};
 pub(crate) use compaction::DIRECTORY as COMPACTIONS_DIRECTORY;
-pub use compaction::CompactionOutcome;
+pub use compaction::{CompactCommand, CompactUnavailableReason, CompactionOutcome};
 pub use composer::{ComposerSelection, ComposerState, EditingAction, SendUnavailableReason};
 pub use cost::{ContextCost, CostTotal, ProviderCost};
 pub use follow_ups::{
@@ -79,9 +79,9 @@ pub(crate) use persistence::{load as load_run, recover};
 pub(crate) use persistence::{repair_default_model, saved_default_model};
 pub(crate) use policy::CONTAINMENT_POLICY_VERSION;
 pub use policy::{
-    ContainmentProperty, ContainmentStatus, Enforcement, Integration,
-    IntegrationRecord, IntegrationState, OperatingSystem, PropertyRecord, ProviderState,
-    ResidualRisk, RunContainment, SandboxState, ToolClass,
+    ContainmentProperty, ContainmentStatus, Enforcement, Integration, IntegrationRecord,
+    IntegrationState, OperatingSystem, PropertyRecord, ProviderState, ResidualRisk, RunContainment,
+    SandboxState, ToolClass,
 };
 pub(crate) use providers::claude::live::ClaudeProcesses;
 pub(crate) use providers::claude::model_cache::ClaudeModelCache;
@@ -1243,20 +1243,23 @@ impl Workbench {
             return Err(capacity_reached());
         }
         // The discussion's turn, the Single worker's run and an ask beside the turn each hold
-        // their own slot of the discussion.
-        let busy: bool = transaction.query_row(
-            "SELECT EXISTS(SELECT 1 FROM agent_reservations WHERE conversation_id=?1 AND editing_worker=?2 AND ask=?3)",
-            params![conversation_id,editing_worker,side_ask],
-            |row| row.get(0),
-        )?;
+        // their own slot of the discussion; Compact now also holds the turn's (`compaction`).
+        let busy = if !editing_worker && !side_ask {
+            match asks::discussion_busy(transaction, &self.agents.compactions, conversation_id)? {
+                Some(asks::DiscussionBusy::Compacting) => return Err(compaction::compacting()),
+                busy => busy.is_some(),
+            }
+        } else {
+            transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM agent_reservations WHERE conversation_id=?1 AND editing_worker=?2 AND ask=?3)",
+                params![conversation_id, editing_worker, side_ask],
+                |row| row.get(0),
+            )?
+        };
         if busy {
             return Err(WorkbenchError::Conflict(
                 "This discussion already has an active agent turn.".into(),
             ));
-        }
-        // Compact now holds the discussion's context outside a turn (`compaction`).
-        if !editing_worker && !side_ask && self.agents.compactions.contains(conversation_id) {
-            return Err(compaction::compacting());
         }
         {
             // Lock order: writer, then the lifecycle map. Admissions serialize on the writer, and
@@ -1981,12 +1984,7 @@ fn end_discussion_context(
     transaction: &Connection,
     conversation_id: &str,
 ) -> Result<Option<String>, WorkbenchError> {
-    let reserved: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM agent_reservations WHERE conversation_id=?1 AND editing_worker=0 AND ask=0)",
-        [conversation_id],
-        |row| row.get(0),
-    )?;
-    if reserved {
+    if asks::turn_reserved(transaction, conversation_id)? {
         return Err(WorkbenchError::Conflict(
             "Stop the active turn before starting a new agent context.".into(),
         ));
@@ -2023,7 +2021,7 @@ fn end_unusable_context(
     };
     let other_provider = continuity::last_used_model(transaction, conversation_id)?
         .is_some_and(|last| last.provider != model.provider);
-    if !other_provider && !continuity::unusable(transaction, &open, run_id)? {
+    if !other_provider && !continuity::unusable(transaction, &open, Some(run_id))? {
         return Ok(None);
     }
     end_discussion_context(transaction, conversation_id)

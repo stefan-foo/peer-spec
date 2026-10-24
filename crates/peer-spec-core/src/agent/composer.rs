@@ -31,6 +31,9 @@
 //! opening a discussion never points at an agent out of reach; a written message keeps To and is
 //! refused with the reason (`to_unavailable`).
 //!
+//! **`/compact`.** What the command does now comes from Compact now's own rules
+//! ([`compaction::command`]), so the composer and [`Workbench::compact_agent_context`] agree.
+//!
 //! **No process starts.** Provider readiness comes from the discovery caches (Claude Code's
 //! [`ClaudeModelCache::known`](super::ClaudeModelCache::known); for Codex
 //! [`ProviderCache::advertised_models`](super::provider_cache::ProviderCache::advertised_models)
@@ -47,8 +50,9 @@
 //! (`require_editing_admission`), so a stale state can enable a send that is then refused with
 //! the matching typed error, never the other way round.
 use super::{
-    AgentConfiguration, AgentModel, ClaudeCodeSettings, CodexSettings, InputSupport, ModelRef,
-    ProviderKind, choice, persistence,
+    AgentConfiguration, AgentModel, ClaudeCodeSettings, CodexSettings, CompactCommand,
+    CompactUnavailableReason, InputSupport, ModelRef, ProviderKind, choice, compaction,
+    persistence,
     providers::codex::executable,
     repository::RepositoryContext,
     requests::{PersonAgent, RecipientUnavailable, agent_unavailable},
@@ -170,6 +174,9 @@ pub struct ComposerState {
     /// `Unknown` while no provider is selected and until the selected provider's models are
     /// discovered, which the core cannot start from here.
     pub image_input: InputSupport,
+    /// What `/compact` does now ([`Workbench::compact_agent_context`]): it compacts your agent's
+    /// context, in One session it sets "Compact before next request", or why it cannot be sent.
+    pub compact_command: CompactCommand,
 }
 
 /// What the cached provider facts say about a configured provider.
@@ -227,6 +234,8 @@ pub(super) struct ComposerFacts {
     /// The latest settled provider discovery ([`Workbench::discovered_models`]). It is where the
     /// models of a provider the core keeps no discovery cache for (OpenCode) are known from.
     pub discovered: Vec<AgentModel>,
+    /// [`ComposerState::compact_command`].
+    pub compact_command: CompactCommand,
 }
 
 /// Applies the composer rules. A pure function of the gathered facts.
@@ -316,6 +325,7 @@ pub(super) fn compose(facts: &ComposerFacts) -> ComposerState {
         stop_requested: facts.stop_requested,
         ask: facts.ask.clone(),
         turn_answers_only: facts.turn_answers_only,
+        compact_command: facts.compact_command,
         unsandboxed_commands: agent
             && selection
                 .as_ref()
@@ -412,6 +422,7 @@ struct Rows {
     stop_requested: bool,
     ask: Option<super::AskInProgress>,
     turn_answers_only: bool,
+    compact_command: CompactCommand,
     agent_mode_unavailable: Option<AgentModeUnavailableReason>,
     attachments_unavailable: Option<crate::attachments::AttachmentsUnavailableReason>,
     offers_visibility_choice: bool,
@@ -429,6 +440,7 @@ struct DiscussionFacts {
     stop_requested: bool,
     ask: Option<super::AskInProgress>,
     turn_answers_only: bool,
+    compact_command: CompactCommand,
     offers_visibility_choice: bool,
     audience: DiscussionAudience,
 }
@@ -459,9 +471,17 @@ fn read_conversation_rows(
         Some(run_id) => super::asks::turn_answers_only(connection, run_id)?,
         None => false,
     };
+    let owner = conversation.owner()?;
+    let compact_command = compaction::command(
+        connection,
+        workbench.core.directory(),
+        &workbench.agents.compactions,
+        &owner,
+        conversation_id,
+    )?;
     read_rows(
         connection,
-        conversation.owner()?,
+        owner,
         DiscussionFacts {
             conversation_id: Some(conversation_id.to_owned()),
             draft_empty,
@@ -475,6 +495,7 @@ fn read_conversation_rows(
             stop_requested,
             ask: super::asks::in_progress_detail(connection, conversation_id)?,
             turn_answers_only,
+            compact_command,
             offers_visibility_choice: false,
             audience: workbench.audience(
                 connection,
@@ -503,6 +524,7 @@ fn read_rows(
         stop_requested,
         ask,
         turn_answers_only,
+        compact_command,
         offers_visibility_choice,
         audience,
     } = discussion;
@@ -522,6 +544,7 @@ fn read_rows(
                 stop_requested,
                 ask,
                 turn_answers_only,
+                compact_command,
                 agent_mode_unavailable: None,
                 attachments_unavailable: None,
                 offers_visibility_choice,
@@ -552,6 +575,7 @@ fn read_rows(
         stop_requested,
         ask,
         turn_answers_only,
+        compact_command,
         agent_mode_unavailable: crate::conversations::agent_mode_unavailable(
             connection,
             Some(specification_id),
@@ -639,6 +663,10 @@ impl Workbench {
                 stop_requested: false,
                 ask: None,
                 turn_answers_only: false,
+                // An unposted discussion has no agent context yet.
+                compact_command: CompactCommand::Unavailable {
+                    reason: CompactUnavailableReason::NoContext,
+                },
             };
             read_rows(&transaction, owner, facts)?
         };
@@ -674,6 +702,7 @@ impl Workbench {
             stop_requested: rows.stop_requested,
             ask: rows.ask,
             turn_answers_only: rows.turn_answers_only,
+            compact_command: rows.compact_command,
             provider,
             agent_mode_unavailable: rows.agent_mode_unavailable,
             attachments_unavailable: rows.attachments_unavailable,

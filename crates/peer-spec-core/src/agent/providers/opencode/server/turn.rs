@@ -27,7 +27,7 @@
 //! subagent with its parent), refuses the open requests and waits briefly for the interruption;
 //! the shared server keeps running.
 use super::catalog::CatalogModel;
-use super::http::{Method, SILENCE_LIMIT, StreamItem};
+use super::http::{EventStream, Http, Method, SILENCE_LIMIT, StreamItem};
 use super::permissions::{self, Decision};
 use super::{Lease, launch};
 use crate::agent::providers::acp::file_authority::FileAuthority;
@@ -36,7 +36,7 @@ use crate::agent::{
     AgentAnswer, AgentAnswerDelivery, AgentApprovalKind, AgentApprovalRequest, AgentConfiguration,
     AgentQuestion, AgentQuestionOption, AgentQuestionRequest, AgentRun, AgentRunStatus,
     AgentSteeringStatus, Capability, InputSupport, ProviderKind, approvals,
-    capture::Capture,
+    capture::{Capture, SessionPlace},
     choice, continuity, images_unreadable,
     output::{FINAL_LIMIT, FinalOutput, preview::without_trailer},
     persistence,
@@ -107,10 +107,7 @@ pub(in crate::agent) fn turn(
             state.directory(),
         )?
     };
-    // Contract 2 is the HTTP driver; a context bound over ACP (contract 1) is not resumed here.
-    let boundary = json!({"provider":PROVIDER.id(),"contract":2,"policy_version":policy.version(),
-        "working_directory":capture.working_directory(),"repository_root":capture.repository.root,
-        "denied_reads":policy.denied_reads});
+    let boundary = boundary(&policy, &capture.place());
     let continuation = continuity::load(&*state.reads()?, run)?;
     if continuation
         .boundary
@@ -122,40 +119,14 @@ pub(in crate::agent) fn turn(
     let server = lease.server.clone();
     let http = server.http();
     let events = http.events()?;
-    let deadline = Instant::now() + CONNECT_LIMIT;
-    loop {
-        stop.check()?;
-        match events.receiver.recv_timeout(Duration::from_millis(50)) {
-            Ok(Ok(StreamItem::Connected)) => break,
-            Ok(Ok(_)) => {}
-            Ok(Err(_)) | Err(mpsc::RecvTimeoutError::Disconnected) => {
-                return Err(unavailable(
-                    "OpenCode's event stream ended before it connected.",
-                ));
-            }
-            Err(mpsc::RecvTimeoutError::Timeout) if Instant::now() >= deadline => {
-                return Err(unavailable("OpenCode's event stream did not connect."));
-            }
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
-        }
-    }
+    await_connected(&events, stop)?;
     let model_ref = model_reference(&model, &configuration.reasoning_effort);
     let rules = launch::rules();
     let session = match &continuation.thread_id {
         Some(id) => {
-            let read = http.request(
-                Method::Get,
-                &format!("/api/session/{}", segment(id)?),
-                &[],
-                None,
-            )?;
-            // A session the server no longer knows (removed, or OpenCode's data reset) cannot
-            // continue: the refusal marks the run, and the next turn starts a new context like any
-            // other unusable context.
-            if read.status == 404 {
-                return Err(continuity::refused());
-            }
-            let session = read.into_success("the session read")?;
+            // A refusal marks the run, and the next turn starts a new context like any other
+            // unusable context.
+            let session = resume_session(&http, id)?;
             for (path, body) in [
                 ("agent", json!({"agent":launch::AGENT})),
                 ("model", json!({"model":model_ref})),
@@ -351,6 +322,69 @@ pub(super) fn message_id() -> String {
         .map(|byte| CHARACTERS[usize::from(*byte) % CHARACTERS.len()] as char)
         .collect();
     format!("msg_{value:012x}{suffix}")
+}
+
+/// The boundary an OpenCode context driven over the server keeps: contract 2 (the HTTP driver; a
+/// context bound over ACP, contract 1, is not resumed here), its paths and its containment
+/// policy. A turn binds it; Compact now (`super::compaction`) requires it.
+pub(super) fn boundary(policy: &ContainmentPolicy, place: &SessionPlace<'_>) -> Value {
+    json!({"provider":PROVIDER.id(),"contract":2,"policy_version":policy.version(),
+        "working_directory":place.working_directory(),"repository_root":place.repository.root,
+        "denied_reads":policy.denied_reads})
+}
+
+/// Waits, at most [`CONNECT_LIMIT`], for `events` to connect: the stream is live only, so nothing
+/// is sent before it is.
+///
+/// Errors: the stream ended or did not connect in time (`Unavailable`), a stop (`Cancelled`).
+pub(super) fn await_connected(
+    events: &EventStream,
+    stop: &StopCheckpoint,
+) -> Result<(), WorkbenchError> {
+    let deadline = Instant::now() + CONNECT_LIMIT;
+    loop {
+        stop.check()?;
+        match events.receiver.recv_timeout(Duration::from_millis(50)) {
+            Ok(Ok(StreamItem::Connected)) => return Ok(()),
+            Ok(Ok(_)) => {}
+            Ok(Err(_)) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(unavailable(
+                    "OpenCode's event stream ended before it connected.",
+                ));
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) if Instant::now() >= deadline => {
+                return Err(unavailable("OpenCode's event stream did not connect."));
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
+    }
+}
+
+/// Reads the context's session `id` to resume it. A session the server no longer knows
+/// (removed, or OpenCode's data reset) cannot continue ([`continuity::refused`]).
+pub(super) fn resume_session(http: &Http, id: &str) -> Result<Value, WorkbenchError> {
+    let read = http.request(
+        Method::Get,
+        &format!("/api/session/{}", segment(id)?),
+        &[],
+        None,
+    )?;
+    if read.status == 404 {
+        return Err(continuity::refused());
+    }
+    read.into_success("the session read")
+}
+
+/// Asks the server to interrupt session `id`. Best effort: a stop does not wait on its answer.
+pub(super) fn interrupt_session(http: &Http, id: &str) {
+    if let Ok(session) = segment(id) {
+        let _ = http.request(
+            Method::Post,
+            &format!("/api/session/{session}/interrupt"),
+            &[],
+            None,
+        );
+    }
 }
 
 fn session_id(session: &Value) -> Result<String, WorkbenchError> {
@@ -1272,14 +1306,7 @@ impl Live {
             .cloned()
             .collect();
         for session in children.iter().chain(std::iter::once(&self.session_id)) {
-            if let Ok(session) = segment(session) {
-                let _ = http.request(
-                    Method::Post,
-                    &format!("/api/session/{session}/interrupt"),
-                    &[],
-                    None,
-                );
-            }
+            interrupt_session(&http, session);
         }
         let deadline = Instant::now() + INTERRUPT_GRACE;
         while Instant::now() < deadline {

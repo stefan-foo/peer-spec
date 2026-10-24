@@ -288,7 +288,7 @@ pub(in crate::agent) fn turn(
 /// Compact now for an OpenCode context (`compaction`): on the 2.x server through its
 /// `session.compact` route ([`server::compaction`]). OpenCode 1.x over ACP offers no compaction
 /// Peer Spec uses, and such a context is refused before the program starts
-/// (`compaction::support`); a context whose OpenCode is now 1.x is refused here.
+/// (`ProviderKind::compact_now`); a context whose OpenCode is now 1.x is refused here.
 pub(in crate::agent) fn compact_context(
     state: &Arc<CoreState>,
     target: &CompactionTarget,
@@ -296,8 +296,12 @@ pub(in crate::agent) fn compact_context(
     stop: &StopCheckpoint,
 ) -> Result<CompactionOutcome, WorkbenchError> {
     let settings = persistence::settings_at(state.directory())?;
-    let (executable, transport, _) =
-        require_ready(state, &settings.opencode, place.scratch, stop.cancellation())?;
+    let (executable, transport, _) = require_ready(
+        state,
+        &settings.opencode,
+        place.scratch,
+        stop.cancellation(),
+    )?;
     if transport != Transport::Server {
         return Err(unavailable(
             "This OpenCode version cannot compact its context in Peer Spec.",

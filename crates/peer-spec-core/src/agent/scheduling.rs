@@ -9,7 +9,7 @@ use crate::{
     Cancellation, ChangeKind, SettingsArea, Workbench, WorkbenchError, WriterSection,
     storage::Store,
 };
-pub(super) use commands::{Enqueued, QueuedRequest};
+pub(super) use commands::{Enqueued, QueuedRequest, choose_next_context};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -35,6 +35,7 @@ use state::{activity, settlement, source_receipt};
 pub(super) use state::{
     automatically_apply_edits, claim_parallel_dispatch, generation, options, options_at,
     origin_job_receipts, require_available, require_dispatch, require_editing_admission,
+    worker_cannot_compact,
 };
 pub use types::*;
 fn encoded<T: Serialize>(value: &T) -> Result<String, WorkbenchError> {

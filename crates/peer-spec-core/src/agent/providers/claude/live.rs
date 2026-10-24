@@ -20,14 +20,24 @@
 //! - [`ClaudeProcesses::close`] (workbench close) ends every process within one teardown bound,
 //!   in parallel.
 //!
-//! Dependency direction: used by the Claude Code turn and the workbench lifecycle; depends on the
-//! shared process owner and the program identity.
+//! A context's turns and Compact now start or reuse its process the same way: [`SessionLaunch`]
+//! builds the invocation and the launch identity a reused process must match, and
+//! [`Lease::reuse`] and [`Lease::start`] keep or replace the process, start it and switch its
+//! model.
+//!
+//! Dependency direction: used by the Claude Code turn, Compact now and the workbench lifecycle;
+//! depends on the shared process owner, the program identity and the invocation.
+use super::invocation::{Grant, Invocation, PermissionMode, Session};
+use super::turn_folder::TurnFolder;
 use crate::WorkbenchError;
 use crate::agent::providers::process::ProviderProcess;
 use crate::agent::providers::program_identity::{ProgramDigests, ProgramIdentity};
-use crate::agent::unavailable;
+use crate::agent::{
+    AgentConfiguration, capture::SessionPlace, continuity, persistence::ProviderSettings,
+    policy::ContainmentPolicy, stop::StopCheckpoint, unavailable,
+};
 use crate::execution::recover_lock;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -49,6 +59,63 @@ pub(in crate::agent) struct LaunchIdentity {
     pub program: ProgramIdentity,
     pub working_directory: PathBuf,
     pub arguments: Vec<OsString>,
+}
+
+/// What a context's Claude Code session at a [`SessionPlace`] is started with: the invocation
+/// (the grant of the place's writable folder, the Settings' web access and approvals) and the
+/// identity a reused process must match. Built the same for a turn and for Compact now.
+pub(in crate::agent) struct SessionLaunch<'a> {
+    pub invocation: Invocation<'a>,
+    pub identity: LaunchIdentity,
+}
+
+impl<'a> SessionLaunch<'a> {
+    /// Builds the launch of `session` with `configuration` at `place`, in the context's `folder`,
+    /// under `policy`, and verifies that the invocation keeps Peer Spec's protected paths.
+    ///
+    /// Errors: a protected path the invocation would expose, the program's identity.
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::agent) fn new(
+        processes: &ClaudeProcesses,
+        executable: &'a Path,
+        configuration: &'a AgentConfiguration,
+        session: &'a Session,
+        place: &SessionPlace<'a>,
+        folder: &'a TurnFolder,
+        policy: &'a ContainmentPolicy,
+        settings: &ProviderSettings,
+    ) -> Result<Self, WorkbenchError> {
+        let invocation = Invocation {
+            executable,
+            model: &configuration.model.model_id,
+            effort: &configuration.reasoning_effort,
+            session,
+            repository: &place.repository.root,
+            context: &folder.context,
+            scratch: &folder.scratch,
+            new_specification: place.new_specification,
+            instructions: continuity::DEVELOPER_INSTRUCTIONS,
+            policy,
+            grant: Grant::for_turn(
+                place.workspace.or(place.new_specification),
+                &folder.scratch,
+                settings.claude_commands,
+                [&place.repository.root, &folder.context],
+            ),
+            web: settings.claude_web,
+            permission_mode: PermissionMode::for_turn(settings.claude_approvals),
+        };
+        invocation.verify_protected()?;
+        let identity = LaunchIdentity {
+            program: processes.program(executable)?,
+            working_directory: place.working_directory().to_owned(),
+            arguments: invocation.launch_arguments(),
+        };
+        Ok(Self {
+            invocation,
+            identity,
+        })
+    }
 }
 
 /// A started Claude Code process with what the turns that reuse it must know.
@@ -154,6 +221,66 @@ impl Lease<'_> {
     /// Returns the process to the registry when the lease ends: the turn ended on its `result`.
     pub(in crate::agent) fn keep(&mut self) {
         self.keep = true;
+    }
+
+    /// Keeps the idle process only when it was started as `identity` and runs `session`; one
+    /// started with anything else, or running another session, ends, so [`Self::start`] starts
+    /// it again (with `--resume` for the context's session, or with a new one).
+    pub(in crate::agent) fn reuse(&mut self, identity: &LaunchIdentity, session: &Session) {
+        if let Some(mut live) = self.live.take() {
+            if live.launch == *identity && *session == Session::Resume(live.session_id.clone()) {
+                self.live = Some(live);
+            } else {
+                live.process.terminate();
+            }
+        }
+    }
+
+    /// Starts the process of `launch` when the lease holds none, registering the question hook
+    /// once per process (probe 3), and switches a running process to the launch's model in
+    /// place (`set_model`, probe 6). Returns the `set_model` request to watch, when one was sent.
+    ///
+    /// Errors: the process cannot start or take a request, a stop.
+    pub(in crate::agent) fn start(
+        &mut self,
+        launch: SessionLaunch<'_>,
+        stop: &StopCheckpoint,
+    ) -> Result<Option<String>, WorkbenchError> {
+        let SessionLaunch {
+            invocation,
+            identity,
+        } = launch;
+        let model = invocation.model;
+        let live = match &mut self.live {
+            Some(live) => live,
+            None => {
+                let mut process = ProviderProcess::<Value>::spawn(
+                    invocation.command(),
+                    &identity.working_directory,
+                    invocation.scratch,
+                    "Claude Code",
+                )?;
+                process.send(&super::turn::hook_registration(), stop.cancellation())?;
+                self.live.insert(LiveProcess {
+                    process,
+                    launch: identity,
+                    session_id: invocation.session.id().to_owned(),
+                    model: model.to_owned(),
+                    hook_registered: true,
+                })
+            }
+        };
+        if live.model == model {
+            return Ok(None);
+        }
+        let request_id = format!("peer-spec-model-{}", uuid::Uuid::new_v4());
+        live.process.send(
+            &json!({"type": "control_request", "request_id": request_id,
+                "request": {"subtype": "set_model", "model": model}}),
+            stop.cancellation(),
+        )?;
+        live.model = model.to_owned();
+        Ok(Some(request_id))
     }
 }
 

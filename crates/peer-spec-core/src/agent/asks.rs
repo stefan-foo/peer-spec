@@ -161,6 +161,43 @@ pub(super) fn was_ask(connection: &Connection, run_id: &str) -> Result<bool, Wor
     Ok(is_ask(connection, run_id)? || turn_answers_only(connection, run_id)?)
 }
 
+/// Whether the discussion's own turn is reserved: admitted and not yet settled, also while it
+/// stops. The Single worker's run and an ask beside the turn hold slots of their own.
+pub(super) fn turn_reserved(
+    connection: &Connection,
+    conversation_id: &str,
+) -> Result<bool, WorkbenchError> {
+    Ok(connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM agent_reservations
+             WHERE conversation_id=?1 AND editing_worker=0 AND ask=0)",
+        [conversation_id],
+        |row| row.get(0),
+    )?)
+}
+
+/// What holds the discussion's own agent context now: its reserved turn, or Compact now
+/// (`compaction`, in memory only). Each keeps the other, and a new turn of the discussion, out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum DiscussionBusy {
+    Turn,
+    Compacting,
+}
+
+/// What holds the discussion's own agent context now ([`DiscussionBusy`]), or `None`. Read under
+/// the writer by admission and Compact now, so the two exclude each other.
+pub(super) fn discussion_busy(
+    connection: &Connection,
+    compactions: &super::compaction::Compactions,
+    conversation_id: &str,
+) -> Result<Option<DiscussionBusy>, WorkbenchError> {
+    if turn_reserved(connection, conversation_id)? {
+        return Ok(Some(DiscussionBusy::Turn));
+    }
+    Ok(compactions
+        .contains(conversation_id)
+        .then_some(DiscussionBusy::Compacting))
+}
+
 /// Whether a new ask of `conversation_id` runs beside the discussion's turn rather than as that
 /// turn: the discussion's own turn is in progress or reserved (also while it stops), it has
 /// editing work waiting or unsettled in an ordered queue, or its specification works in One
@@ -169,14 +206,14 @@ pub(super) fn runs_beside_turn(
     connection: &Connection,
     conversation_id: &str,
 ) -> Result<bool, WorkbenchError> {
-    if super::discussion_turn_id(connection, conversation_id)?.is_some() {
+    if super::discussion_turn_id(connection, conversation_id)?.is_some()
+        || turn_reserved(connection, conversation_id)?
+    {
         return Ok(true);
     }
     Ok(connection.query_row(
         &format!(
-            "SELECT EXISTS(SELECT 1 FROM agent_reservations
-                     WHERE conversation_id=?1 AND editing_worker=0 AND ask=0)
-                 OR EXISTS(SELECT 1 FROM editing_jobs WHERE conversation_id=?1
+            "SELECT EXISTS(SELECT 1 FROM editing_jobs WHERE conversation_id=?1
                      AND mode!='ParallelSessions'
                      AND (state IN{} OR session_stop_until IS NOT NULL))
                  OR EXISTS(SELECT 1 FROM conversations c JOIN editing_specs e

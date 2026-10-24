@@ -153,6 +153,7 @@ const composerState: ComposerState = {
   to_unavailable: null,
   attachments_unavailable: null,
   image_input: "Supported",
+  compact_command: "CompactsNow",
   agents: [],
 };
 
