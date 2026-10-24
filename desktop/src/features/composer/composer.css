@@ -268,8 +268,8 @@
 }
 
 /* The approval mode is an icon button beside the chip; Full access is tinted as a caution. */
-.composer-options .ps-button[data-approvals="full_access"],
-.composer-options .ps-button[data-approvals="failed"] {
+.composer-approvals[data-approvals="full_access"] .ps-button,
+.composer-approvals[data-approvals="failed"] .ps-button {
   color: var(--color-warning);
 }
 
@@ -278,6 +278,10 @@
  * under it stays legible. It appears only while the field has text and is hovered or holds the
  * focus (a keyboard user reaches it with Tab, which shows it).
  */
+.composer-input-host {
+  position: relative;
+}
+
 .composer-refine {
   position: absolute;
   inset-block-end: var(--space-1);
@@ -288,8 +292,8 @@
   transition: opacity var(--dur-fade);
 }
 
-.composer-field:hover .composer-refine,
-.composer-field:focus-within .composer-refine {
+.composer-input-host:hover .composer-refine,
+.composer-input-host:focus-within .composer-refine {
   opacity: 1;
 }
 
