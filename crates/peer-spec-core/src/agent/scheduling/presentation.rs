@@ -3,8 +3,8 @@
 //!
 //! The native app used to re-derive these from the job list (`EditingActivity.swift`:
 //! `orderedQueuedJobs`, the blocker set, `needsAttention`, `canRunNow`, `EditingQueueArrows.canMove`),
-//! next to the commands that enforce the same rules (`reorder_editing_queue`,
-//! `claim_parallel_dispatch`, `resume_editing_queue` and the dispatcher). Here the rules live once:
+//! next to the commands that enforce the same rules (`claim_parallel_dispatch`,
+//! `resume_editing_queue` and the dispatcher). Here the rules live once:
 //! the commands and the presentation call the same predicate or the same function, so a control
 //! is offered exactly when its command would be admitted by the rule it names. Commands still
 //! revalidate under the writer (job versions, queue revision, capacity, source fences); the
@@ -18,8 +18,9 @@ pub(super) const HOLDS_QUEUE_UNTIL_SKIPPED: &str =
 
 /// The SQL condition, for an `editing_jobs` row aliased `j` joined with its `editing_specs` row
 /// aliased `e`, that the job holds its paused ordered queue: the queue is paused in an ordered
-/// mode and the job is an ordered request in a state [`EditingJobState::holds_paused_queue`]
-/// names, which is every state [`blocker`] reports. The state list and the predicate change together.
+/// mode and the job is an ordered request in a state [`blocker`] reports (a state that holds the
+/// queue until skipped, needs recovery or needs resubmission). The state list and [`blocker`]
+/// change together.
 pub(crate) const HOLDS_PAUSED_QUEUE: &str = "e.paused=1 AND e.effective_mode!='ParallelSessions' AND j.mode!='ParallelSessions' AND j.state IN('Failed','Rejected','NeedsClarification','RecoveryRequired','NeedsResubmission')";
 
 /// SQL condition for an editing job `j` that is waiting for dispatch or executing a request.
@@ -63,14 +64,6 @@ impl EditingJobState {
             self,
             Self::Failed | Self::Rejected | Self::NeedsClarification
         )
-    }
-
-    /// The job holds a paused ordered queue until the person acts on it: it must be retried or
-    /// skipped, needs source recovery or needs resubmission. These are the states of every
-    /// [`QueueBlockerKind`]; the SQL form is [`HOLDS_PAUSED_QUEUE`].
-    pub fn holds_paused_queue(self) -> bool {
-        self.holds_queue_until_skipped()
-            || matches!(self, Self::RecoveryRequired | Self::NeedsResubmission)
     }
 
     /// The states `revise_queued_edit` supersedes: waiting, or ended or held without a result.
@@ -227,8 +220,7 @@ fn is_waiting(job: &EditingJob) -> bool {
 }
 
 /// Whether `order` places every job after its prerequisite. A job whose prerequisite is not in
-/// `order` (settled, or another queue) is unconstrained. `reorder_editing_queue` refuses an
-/// order for which this is false.
+/// `order` (settled, or another queue) is unconstrained.
 pub(super) fn respects_prerequisites(order: &[(&str, Option<&str>)]) -> bool {
     order.iter().enumerate().all(|(index, (_, requires))| {
         requires.is_none_or(|required| !order[index..].iter().any(|(id, _)| *id == required))
@@ -344,7 +336,7 @@ fn annotate_jobs(
         job.can_revise = can_revise;
         job.can_retry =
             in_queue && job.mode == effective_mode && !mode_change_pending && job.state.retryable();
-        // The eligibility `resume_editing_session` enforces, once settlement confirmed the stop.
+        // A stop inside its continuation window, once settlement confirmed it.
         job.can_resume = stop_windows.contains(&job.job_id)
             && job.state == EditingJobState::Cancelled
             && job.run.status == AgentRunStatus::Stopped;
