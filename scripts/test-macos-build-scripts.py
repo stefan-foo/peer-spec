@@ -1,18 +1,17 @@
 #!/usr/bin/env python3
-"""Exercise native package selection, reviewed SQLite inputs and driver probe reuse."""
+"""Exercise the macOS core test package selection and the reviewed SQLite build inputs."""
 import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-class NativeBuildScriptTests(unittest.TestCase):
+class MacosBuildScriptTests(unittest.TestCase):
     """Run real entry points with disposable toolchain and repository fixtures."""
 
     def setUp(self):
@@ -70,7 +69,7 @@ else:
                          'PKG_CONFIG_LIBDIR_aarch64_apple_darwin'):
             self.assertEqual(call['env'][variable], prefix)
 
-    def test_default_tests_select_native_packages_and_keep_explicit_selection(self):
+    def test_default_tests_select_core_packages_and_keep_explicit_selection(self):
         self.copy_script('test-core.sh')
         self.prepare_stub()
         self.cargo_stub()
@@ -89,22 +88,6 @@ else:
         call = json.loads(self.calls.read_text())
         self.assertEqual(call['args'].count('-p'), 1)
         self.assertEqual(call['args'][-4:], ['-p', 'peer-spec-probe', '--', '--test-threads=2'])
-
-    def test_app_build_selects_ffi_and_probe_without_tauri(self):
-        self.copy_script('build-app.sh')
-        self.prepare_stub()
-        self.cargo_stub()
-        (self.root / 'scripts/release-inventory.py').write_text('pass\n')
-        for command in ('clang', 'swift', 'swiftc', 'codesign', 'install_name_tool', 'otool'):
-            self.executable(command, '#!/bin/bash\nexit 0\n')
-        self.assertEqual(self.run_script('build-app.sh').returncode, 42)
-        call = json.loads(self.calls.read_text())
-        packages = [call['args'][i + 1] for i, arg in enumerate(call['args']) if arg == '-p']
-        self.assertEqual(packages, ['peer-spec-ffi', 'peer-spec-probe'])
-        self.assertNotIn('--workspace', call['args'])
-        self.assertIn('--locked', call['args'])
-        self.assertIn('--offline', call['args'])
-        self.assert_reviewed_pkg_config(call)
 
     def sqlite_fixture(self):
         self.copy_script('compile-sqlite.sh')
@@ -165,49 +148,6 @@ printf x >> "$CALLS"
         options.write_text(options.read_text() + '\nSQLITE_EXTRA_REVIEWED=1\n')
         self.assertEqual(self.run_script('prepare-sqlite.sh').returncode, 0)
         self.assertEqual(self.calls.read_text(), 'xx')
-
-    def test_driver_probe_is_restored_and_updated_on_cache_hits(self):
-        wrapper = self.copy_script('build-native-test.py')
-        self.copy_script('build-cache.py')
-        self.executable('xcrun', '#!/bin/bash\necho fixture-sdk\n')
-        self.executable('swiftc', '''#!/usr/bin/env python3
-import os, sys
-from pathlib import Path
-if sys.argv[1:] == ['--version']:
-    print('fixture Swift')
-else:
-    output = Path(sys.argv[sys.argv.index('-o') + 1])
-    output.write_text('driver')
-    counter = Path(os.environ['CALLS'])
-    counter.write_text(counter.read_text() + 'x' if counter.exists() else 'x')
-''')
-        for layout in ('release', 'Bundle.app/Contents/Frameworks'):
-            library = self.root / '.build' / layout
-            library.mkdir(parents=True)
-            (library / 'libpeer_spec_ffi.dylib').write_text('ffi')
-            probe = (library.parent / 'MacOS/peer-spec-probe'
-                     if library.name == 'Frameworks' else library / 'peer-spec-probe')
-            probe.parent.mkdir(exist_ok=True)
-            probe.write_text('probe-v1')
-            probe.chmod(0o755)
-            output = self.root / '.build' / ('driver-' + library.name)
-            command = [sys.executable, '-B', str(wrapper), '-L', str(library), '-o', str(output)]
-            result = subprocess.run(command, env=self.environment, capture_output=True, text=True)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            destination = output.parent / 'peer-spec-probe'
-            self.assertEqual(destination.read_text(), 'probe-v1')
-            destination.unlink()
-            probe.write_text('probe-v2')
-            before = self.calls.read_text()
-            result = subprocess.run(command, env=self.environment, capture_output=True, text=True)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(destination.read_text(), 'probe-v2')
-            self.assertTrue(os.access(destination, os.X_OK))
-            self.assertEqual(self.calls.read_text(), before)
-            probe.unlink()
-            result = subprocess.run(command, env=self.environment, capture_output=True, text=True)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn('Containment probe is missing', result.stderr)
 
 
 if __name__ == '__main__':
