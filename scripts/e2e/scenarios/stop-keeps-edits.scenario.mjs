@@ -4,12 +4,11 @@
 // partial answer muted below it, the change card lists the file, no Retry and no provisional bubble
 // show above the composer. Needs fake-codex.exe.
 
-import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 
 import { StepFailure } from "../window.mjs";
-import { postDigest } from "./agent-edit.mjs";
-import { TRANSCRIPT, fixtureSpecification, openDiscussionRow } from "./conversation-steps.mjs";
+import { beginEditRequest } from "./agent-edit.mjs";
+import { TRANSCRIPT, fixtureSpecification, openDiscussionRow, runStatus } from "./conversation-steps.mjs";
 import { installFakeProvider, invoke } from "./fake-provider.mjs";
 import { addFixtureProject, openFixtureDocument, PANEL_THREAD } from "./fixture-project.mjs";
 
@@ -35,13 +34,7 @@ export async function run(app) {
   });
 
   const body = "Write the notes, then keep going.";
-  const draft = await invoke(window, "start_chat_draft", { owner: { Specification: { specification_id: specification.id } }, draft_id: randomUUID() });
-  const saved = await invoke(window, "save_draft", { draft_id: draft.id, expected_revision: draft.revision, title: TITLE, body });
-  const receipt = await invoke(window, "submit_and_act", { request: { draft_id: saved.id, draft_revision: saved.revision,
-    submission_id: randomUUID(), content_digest: postDigest(body), to: { kind: "chat" }, answer_only: false, choice: null, refinement_id: null } });
-  const runId = randomUUID();
-  await invoke(window, "begin_agent_action", { conversation_id: receipt.conversation_id, run_id: runId,
-    expected_message_version: 1, trigger_message_id: receipt.message_id, intent: "RequestEdit", refinement_proposal_id: null });
+  const { runId } = await beginEditRequest(window, specification.id, body, TITLE);
   await window.waitUntil("the turn to stream its partial answer", async () =>
     (await invoke(window, "agent_run", { run_id: runId })).provisional_text.includes(PARTIAL), { timeout: 30_000 });
 
@@ -59,7 +52,7 @@ export async function run(app) {
 
   await window.click(STOP);
   await window.waitUntil("the run to be stopped", async () =>
-    (await invoke(window, "agent_run", { run_id: runId })).status === "Stopped", { timeout: 60_000 });
+    (await runStatus(window, runId)) === "Stopped", { timeout: 60_000 });
   await window.waitForSelector(`${PANEL_THREAD} .change-card`, { timeout: 30_000 });
   await window.waitUntil("the transcript to say Stopped with the partial answer", () =>
     window.evaluateInFrame(TRANSCRIPT, `(() => {

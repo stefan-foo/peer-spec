@@ -11,6 +11,9 @@ import { PANEL, PANEL_THREAD, pinDiscussionsPanel, recipient, sendButton, showDi
 export const TRANSCRIPT = `${PANEL_THREAD} iframe.content-surface-frame`;
 export const FIELD = `${PANEL_THREAD} .composer textarea`;
 
+/** The status of an agent run as the core reports it ("Running", "Stopped", "Completed"…). */
+export const runStatus = async (window, runId) => (await invoke(window, "agent_run", { run_id: runId })).status;
+
 /** The fixture project's only specification, as the catalog lists it. */
 export async function fixtureSpecification(window) {
   const catalog = await invoke(window, "catalog_view", { sort: { projects: "LastUpdate", specifications: "LastUpdate", manual_project_order: [] }, query: "", visibility: "Complete" });

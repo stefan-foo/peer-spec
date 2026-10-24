@@ -6,7 +6,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { StepFailure } from "../window.mjs";
-import { FIELD, fixtureSpecification, openDiscussionRow, transcriptShows } from "./conversation-steps.mjs";
+import { FIELD, fixtureSpecification, openDiscussionRow, runStatus, transcriptShows } from "./conversation-steps.mjs";
 import { ask, installFakeProvider, invoke } from "./fake-provider.mjs";
 import { addFixtureProject, openFixtureDocument, PANEL_THREAD, sendButton, setRecipient } from "./fixture-project.mjs";
 
@@ -19,7 +19,6 @@ const QUESTION = "Which file holds the overview?";
 const ANSWER = "The overview is in requirements.md.";
 const MODE = `${PANEL_THREAD} .composer-mode`;
 
-const runStatus = async (window, runId) => (await invoke(window, "agent_run", { run_id: runId })).status;
 
 export async function run(app) {
   const { window } = app;

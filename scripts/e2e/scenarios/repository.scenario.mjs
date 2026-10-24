@@ -73,7 +73,7 @@ export async function run(app) {
   await window.waitForSelector(".repository-dialog");
   // The dialog opens on its search field, so typing finds a branch or worktree at once.
   await window.waitUntil("the Git dialog's search field to be focused", () =>
-    window.evaluate(`document.activeElement?.classList.contains("repository-search") ?? false`),
+    window.evaluate(`document.activeElement?.classList.contains("ps-search-input") ?? false`),
   );
   // Like every modal sheet, the Git dialog dims the page behind it: it is shown modally and its backdrop is not transparent.
   const backdrop = await window.evaluate(`(() => {
@@ -126,9 +126,9 @@ async function retype(window, text) {
 
 /** The Branches and Worktrees search: focused when the dialog opens and filtering as the person types. */
 async function checkSearch(window) {
-  const icon = await window.evaluate(`document.querySelector(".repository-search-icon svg") !== null`);
+  const icon = await window.evaluate(`document.querySelector(".ps-search-icon svg") !== null`);
   if (!icon) throw new StepFailure("The Git dialog's search field has no magnifier.");
-  await window.click(".repository-search");
+  await window.click(".ps-search-input");
   await window.type("f07");
   await window.waitUntil("the worktree list to filter to one row", async () => (await listedRows(window)) === 1);
   await window.screenshot("03-worktrees-filtered");
@@ -137,7 +137,7 @@ async function checkSearch(window) {
 
   await window.clickByName("Branches", { role: "radio" });
   await window.waitUntil("the branch list to show every branch", async () => (await listedRows(window)) === LINKED + 1);
-  await window.click(".repository-search");
+  await window.click(".ps-search-input");
   await window.type("agent-a00ac8dc8a4850f05");
   await window.waitUntil("the branch list to filter to one row", async () => (await listedRows(window)) === 1);
   await retype(window, "");

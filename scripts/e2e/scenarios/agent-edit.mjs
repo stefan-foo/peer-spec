@@ -42,11 +42,10 @@ export async function fixtureSpecification(window) {
 }
 
 /**
- * Posts `body` in a new discussion of the specification and runs a Request edit turn on it. The
- * provider script has changed files in the turn's workspace by then; the core derives the proposal
- * from them. Resolves with the discussion and the completed run once the turn ended.
+ * Posts `body` in a new discussion of the specification and starts a Request edit turn on it,
+ * without waiting for the turn. Resolves with the discussion and the started run.
  */
-export async function requestEdit(
+export async function beginEditRequest(
   window,
   specificationId,
   body,
@@ -82,6 +81,21 @@ export async function requestEdit(
     intent: "RequestEdit",
     refinement_proposal_id: null,
   });
+  return { conversationId: receipt.conversation_id, runId };
+}
+
+/**
+ * Posts `body` in a new discussion of the specification and runs a Request edit turn on it. The
+ * provider script has changed files in the turn's workspace by then; the core derives the proposal
+ * from them. Resolves with the discussion and the completed run once the turn ended.
+ */
+export async function requestEdit(
+  window,
+  specificationId,
+  body,
+  title = "Edit request",
+) {
+  const { conversationId, runId } = await beginEditRequest(window, specificationId, body, title);
   await window.waitUntil(
     "the agent turn to complete",
     async () => {
@@ -92,7 +106,7 @@ export async function requestEdit(
     },
     { timeout: 30_000 },
   );
-  return { conversationId: receipt.conversation_id, runId };
+  return { conversationId, runId };
 }
 
 /**

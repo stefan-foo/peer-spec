@@ -7,7 +7,7 @@
 import { StepFailure } from "../window.mjs";
 import { ask, installFakeOpenCode2, invoke, OPENCODE2_CHOICE } from "./fake-provider.mjs";
 import { addFixtureProject, openFixtureDocument, PANEL_THREAD } from "./fixture-project.mjs";
-import { fixtureSpecification, openDiscussionRow, queueFollowUp, transcriptShows } from "./conversation-steps.mjs";
+import { fixtureSpecification, openDiscussionRow, queueFollowUp, runStatus, transcriptShows } from "./conversation-steps.mjs";
 
 export const name = "opencode2-steer";
 export const description =
@@ -31,7 +31,7 @@ export async function run(app) {
 
   const turn = await ask(window, specification.id, "Explain the reading fixture", OPENCODE2_CHOICE);
   await openDiscussionRow(window, "Explain the reading fixture");
-  await window.waitUntil("the OpenCode turn to run", async () => (await invoke(window, "agent_run", { run_id: turn.submission_id })).status === "Running", { timeout: 30_000 });
+  await window.waitUntil("the OpenCode turn to run", async () => (await runStatus(window, turn.submission_id)) === "Running", { timeout: 30_000 });
   const followUp = await queueFollowUp(window, turn.conversation_id, FOLLOW_UP, "Ask");
   await window.waitUntil("Steer now to be enabled", () =>
     window.evaluate(`(() => { const button = document.querySelector(${JSON.stringify(STEER)}); return button !== null && !button.disabled; })()`),
@@ -43,7 +43,7 @@ export async function run(app) {
     const page = await invoke(window, "message_page", { conversation_id: turn.conversation_id, after: 0 });
     return page.messages.some((message) => message.id === followUp && message.body === FOLLOW_UP);
   }, { timeout: 30_000 });
-  const running = (await invoke(window, "agent_run", { run_id: turn.submission_id })).status;
+  const running = await runStatus(window, turn.submission_id);
   if (running !== "Running") throw new StepFailure(`The steer was confirmed only after the turn ended (the run is ${running}).`);
   await window.screenshot("02-steered-while-running");
   const steer = requests().find((request) => request.path.endsWith("/prompt") && request.body.delivery === "steer");

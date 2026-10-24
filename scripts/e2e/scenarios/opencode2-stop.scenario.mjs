@@ -4,8 +4,8 @@
 // and no error notice. Needs fake-opencode.exe.
 
 import { StepFailure } from "../window.mjs";
-import { TRANSCRIPT, fixtureSpecification, openDiscussionRow, transcriptShows } from "./conversation-steps.mjs";
-import { ask, installFakeOpenCode2, invoke, OPENCODE2_CHOICE } from "./fake-provider.mjs";
+import { TRANSCRIPT, fixtureSpecification, openDiscussionRow, runStatus, transcriptShows } from "./conversation-steps.mjs";
+import { ask, installFakeOpenCode2, OPENCODE2_CHOICE } from "./fake-provider.mjs";
 import { addFixtureProject, openFixtureDocument, PANEL_THREAD } from "./fixture-project.mjs";
 
 export const name = "opencode2-stop";
@@ -30,7 +30,7 @@ export async function run(app) {
   const turn = await ask(window, specification.id, "Question to stop", OPENCODE2_CHOICE);
   await openDiscussionRow(window, "Question to stop");
   await window.waitUntil("the turn to be held", async () =>
-    (await invoke(window, "agent_run", { run_id: turn.submission_id })).status === "Running"
+    (await runStatus(window, turn.submission_id)) === "Running"
       && requests().some((request) => request.path.endsWith("/prompt")),
   { timeout: 30_000 });
   // Let the subagent's session be created before stopping.
@@ -38,7 +38,7 @@ export async function run(app) {
   await window.waitForSelector(STOP, { timeout: 30_000 });
   await window.click(STOP);
   await window.waitUntil("the run to be stopped", async () =>
-    (await invoke(window, "agent_run", { run_id: turn.submission_id })).status === "Stopped",
+    (await runStatus(window, turn.submission_id)) === "Stopped",
   { timeout: 60_000 });
   await window.waitUntil("the transcript to say Stopped", () =>
     window.evaluateInFrame(TRANSCRIPT, `document.querySelector(".discussion-work.is-stopped") !== null`).catch(() => false),
