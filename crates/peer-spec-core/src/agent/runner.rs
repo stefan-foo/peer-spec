@@ -66,9 +66,7 @@ pub(super) fn execute(
             persist(&state, &run)?;
         }
     }
-    let state = state
-        .writer()
-        .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+    let state = state.writer()?;
     // A project discussion's run belongs to no editing queue.
     if let Some(specification_id) = &run.specification_id {
         scheduling::settle_mode_transition(&state.store, specification_id)?;
@@ -115,9 +113,7 @@ fn record_failure(
 
 /// One short writer section per persisted run snapshot, published after its commit.
 pub(super) fn persist(state: &Arc<CoreState>, run: &AgentRun) -> Result<(), WorkbenchError> {
-    let state = state
-        .writer()
-        .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+    let state = state.writer()?;
     persistence::save_published(&state, run)
 }
 pub(super) fn finish(
@@ -362,5 +358,23 @@ mod tests {
             std::thread::sleep(Duration::from_millis(100));
         }
         assert!(requested.elapsed() <= Duration::from_secs(1));
+    }
+
+    /// A worker that writes after the workbench closed reports the writer's own `Closed` refusal,
+    /// not a generic unavailability or a recovery requirement.
+    #[test]
+    fn a_closed_workbench_reports_closed_to_a_worker_write() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let run = app.agent_run(&fixture.run_id).unwrap();
+        app.core.close();
+        assert!(matches!(
+            persist(&app.core, &run),
+            Err(WorkbenchError::Closed(_))
+        ));
+        assert!(matches!(
+            super::super::reconciliation::execute(&app.core, &run, &Cancellation::new()),
+            Err(WorkbenchError::Closed(_))
+        ));
     }
 }
