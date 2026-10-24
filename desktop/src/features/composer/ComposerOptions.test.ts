@@ -21,19 +21,6 @@ const state = vi.hoisted(() => ({
     refinement: { kind: "idle" },
   },
   models: { discovering: false, pickable: { models: [] as AgentModel[] }, configuration: null },
-  approvals: {
-    offered: ["ask", "auto_review", "full_access"],
-    mode: "ask",
-    status: { kind: "idle" },
-    busy: false,
-    readFailure: null,
-    choose: vi.fn(),
-    retry: vi.fn(),
-  },
-}));
-vi.mock("../settings/useProviderApprovals", async (original) => ({
-  ...(await original<typeof import("../settings/useProviderApprovals")>()),
-  useProviderApprovals: () => state.approvals,
 }));
 vi.mock("./AgentModels", () => ({ useAgentModels: () => state.models }));
 vi.mock("./ComposerSessions", () => ({ useComposerSnapshot: () => state.snapshot }));
@@ -63,50 +50,12 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-function render(agentControls = true) {
-  view = mount(h(ComposerOptions, { session, agentControls }));
+function render() {
+  view = mount(h(ComposerOptions, { session }));
   return view.container;
 }
 
 describe("composer model control", () => {
-  it("shows the approval mode as an icon button left of the chip, saves a choice and disables a mode the provider lacks", () => {
-    const model: AgentModel = {
-      ...astra,
-      provider: "opencode",
-      id: "anthropic/plain",
-      display_name: "Plain",
-    };
-    state.snapshot.model = { model: { provider: "opencode", model_id: model.id }, reasoning_effort: "low" };
-    state.models.pickable.models = [model];
-    state.approvals.offered = ["ask", "full_access"];
-    const container = render();
-    const button = query(container, "[data-approvals] button");
-    expect(query(container, "[data-approvals]").getAttribute("data-approvals")).toBe("ask");
-    expect(button.getAttribute("aria-label")).toBe("Approvals: Ask");
-    expect(button.textContent).toBe("");
-    // The button comes before the model chip.
-    expect(query(container, ".composer-options").firstElementChild).toBe(
-      query(container, "[data-approvals]"),
-    );
-    click(button);
-    const item = (label: string) =>
-      [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(
-        (entry) => entry.textContent === label,
-      );
-    expect(
-      [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].map((entry) => entry.textContent),
-    ).toEqual(["Ask", "Auto review", "Full access"]);
-    expect(item("Ask")?.getAttribute("aria-checked")).toBe("true");
-    expect(
-      item("Auto review")?.hasAttribute("disabled") || item("Auto review")?.getAttribute("aria-disabled"),
-    ).toBeTruthy();
-    expect(item("Auto review")?.title).toBe("OpenCode has no automatic reviewer");
-    click(item("Full access") as HTMLElement);
-    expect(state.approvals.choose).toHaveBeenCalledExactlyOnceWith("full_access");
-    expect(document.querySelector('[role="menu"]')).toBeNull();
-    state.approvals.offered = ["ask", "auto_review", "full_access"];
-  });
-
   it("keeps approvals and prompt actions out of the model menu", () => {
     const container = render();
     click(query(container, "button.composer-chip"));
@@ -114,21 +63,6 @@ describe("composer model control", () => {
     expect(menu).toContain("Refresh models");
     expect(menu).not.toContain("Approvals");
     expect(menu).not.toContain("Refine prompt");
-  });
-
-  it("reserves the room of the approvals button before the mode is read and the failure when it cannot be read", () => {
-    const saved = { mode: state.approvals.mode, status: state.approvals.status };
-    Object.assign(state.approvals, { mode: null });
-    const reading = render();
-    expect(reading.querySelector("[data-approvals]")).toBeNull();
-    expect(reading.querySelector(".composer-approvals-pending")).not.toBeNull();
-    view?.unmount();
-    Object.assign(state.approvals, { status: { kind: "failed", message: "The mode could not be read." } });
-    const container = render();
-    expect(query(container, "[data-approvals]").getAttribute("data-approvals")).toBe("failed");
-    click(query(container, "[data-approvals] button"));
-    expect(document.body.textContent).toContain("The mode could not be read.");
-    Object.assign(state.approvals, saved);
   });
 
   it("keeps full OpenCode names in the menu and shortens only the selected chip", () => {
@@ -244,7 +178,7 @@ describe("composer model control", () => {
     if (model === undefined) throw new Error("Borealis model is missing");
     click(model);
     expect(document.querySelector('[role="menu"]')).not.toBeNull();
-    view?.rerender(h(ComposerOptions, { session, agentControls: true }));
+    view?.rerender(h(ComposerOptions, { session }));
     expect(query(container, "button.composer-chip").textContent).toBe("Borealis · Low");
     const high = [...document.querySelectorAll<HTMLElement>('.ps-menu-control [role="radio"]')].find(
       (item) => item.textContent === "High",
@@ -284,10 +218,6 @@ describe("composer model control", () => {
     pressKey(query(document.body, '[role="menu"]'), "Escape");
     expect(document.querySelector('[role="menu"]')).toBeNull();
     expect(document.activeElement).toBe(chip);
-  });
-
-  it("shows no stray options button in Comment mode", () => {
-    expect(render(false).querySelector(".composer-options, button")).toBeNull();
   });
 
   it("does not add a hidden saved model back to the model menu", () => {
