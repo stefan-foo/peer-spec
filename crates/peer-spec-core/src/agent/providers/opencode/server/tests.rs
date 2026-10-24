@@ -100,10 +100,11 @@ impl FakeServer {
         self.wait(&run.run_id, |run| !run.status.is_active())
     }
 
-    /// Every logged line: server starts and requests, in order.
+    /// Every logged line: server starts and requests, in order. A line the fake server is still
+    /// writing (no newline yet) is left for the next read.
     fn log(&self) -> Vec<Value> {
-        std::fs::read_to_string(&self.log)
-            .unwrap()
+        let log = std::fs::read_to_string(&self.log).unwrap();
+        log[..log.rfind('\n').map_or(0, |end| end + 1)]
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())
             .collect()
