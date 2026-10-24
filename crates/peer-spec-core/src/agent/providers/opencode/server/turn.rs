@@ -56,8 +56,6 @@ use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 const PROVIDER: ProviderKind = ProviderKind::OpenCode;
-/// How often the turn looks for steering requests whose wake-up was lost (C-06).
-const STEERING_RECHECK: Duration = Duration::from_secs(1);
 /// Longest wait for the event stream's first event.
 const CONNECT_LIMIT: Duration = Duration::from_secs(10);
 /// Longest wait for the interruption after Stop.
@@ -511,8 +509,7 @@ impl Ask {
 #[derive(Default)]
 struct Steering {
     enabled: bool,
-    wanted: bool,
-    last_check: Option<Instant>,
+    pull: steering::Pull,
     /// The steer awaiting its delivery: its OpenCode message ID and steering request ID.
     sent: Option<(String, String)>,
 }
@@ -569,7 +566,7 @@ impl Live {
                         request_id,
                         admission_id,
                     } => self.answer(state, run, &request_id, &admission_id)?,
-                    Command::Steering => self.steering.wanted = true,
+                    Command::Steering => self.steering.pull.wake(),
                 }
             }
             self.deliver(state, run)?;
@@ -668,7 +665,13 @@ impl Live {
                     let id = id.clone();
                     self.steering.sent = None;
                     self.idle = false;
-                    settle(state, run, &id, AgentSteeringStatus::Delivered, None)?;
+                    steering::settle(
+                        state,
+                        &run.run_id,
+                        &id,
+                        AgentSteeringStatus::Delivered,
+                        None,
+                    )?;
                 }
             }
             "session.execution.started" if root => self.idle = false,
@@ -1206,51 +1209,26 @@ impl Live {
         {
             return Ok(());
         }
-        if !self.steering.wanted
-            && self
-                .steering
-                .last_check
-                .is_none_or(|checked| checked.elapsed() >= STEERING_RECHECK)
-        {
-            self.steering.last_check = Some(Instant::now());
-            let reads = state.reads()?;
-            self.steering.wanted = steering::has_queued(&reads, &run.run_id)?;
-        }
-        if !std::mem::take(&mut self.steering.wanted) {
-            return Ok(());
-        }
-        let delivery = {
-            let guard = state.writer()?;
-            let delivery = steering::claim(&guard.store.connection, &run.run_id)?;
-            if delivery.is_some() {
-                persistence::publish_run(&guard, &run.run_id)?;
+        let delivery = match self.steering.pull.next(
+            state,
+            &run.run_id,
+            PROVIDER,
+            &self.session_id,
+            &run.run_id,
+        )? {
+            None => return Ok(()),
+            Some(steering::Pulled::Refused { request_id, reason }) => {
+                return steering::settle(
+                    state,
+                    &run.run_id,
+                    &request_id,
+                    AgentSteeringStatus::Rejected,
+                    Some(&reason),
+                );
             }
-            delivery
+            Some(steering::Pulled::Send(delivery)) => delivery,
         };
-        let Some(delivery) = delivery else {
-            return Ok(());
-        };
-        self.steering.wanted = true;
-        if delivery.thread_id != self.session_id || delivery.turn_id != run.run_id {
-            return Err(unavailable(
-                "Steering belongs to a different provider turn.",
-            ));
-        }
         let id = delivery.receipt.request_id;
-        let refusal = match crate::skill_mentions::decode(&delivery.source_body) {
-            Ok(mentions) if mentions.is_empty() => None,
-            Ok(_) => Some("OpenCode can't take skill selections during a turn. The message will be sent after the turn.".to_owned()),
-            Err(error) => Some(error.to_string()),
-        };
-        if let Some(refusal) = refusal {
-            return settle(
-                state,
-                run,
-                &id,
-                AgentSteeringStatus::Rejected,
-                Some(&refusal),
-            );
-        }
         let message = message_id();
         let sent = self.lease.server.http().request(
             Method::Post,
@@ -1264,9 +1242,9 @@ impl Live {
                 Ok(())
             }
             // Refused before admission: the message never reached the session.
-            Ok(_) => settle(
+            Ok(_) => steering::settle(
                 state,
-                run,
+                &run.run_id,
                 &id,
                 AgentSteeringStatus::Rejected,
                 Some(steering::RETURNED),
@@ -1275,9 +1253,9 @@ impl Live {
                 let detail = format!(
                     "OpenCode may not have received this message ({error}). It will not be resent."
                 );
-                settle(
+                steering::settle(
                     state,
-                    run,
+                    &run.run_id,
                     &id,
                     AgentSteeringStatus::Uncertain,
                     Some(&detail),
@@ -1329,18 +1307,6 @@ impl Live {
             }
         }
     }
-}
-
-/// Records a steering outcome and publishes the run, its discussion and its follow-ups.
-fn settle(
-    state: &Arc<CoreState>,
-    run: &AgentRun,
-    id: &str,
-    status: AgentSteeringStatus,
-    detail: Option<&str>,
-) -> Result<(), WorkbenchError> {
-    let guard = state.writer()?;
-    steering::settle(&guard, &run.run_id, id, status, detail)
 }
 
 fn malformed() -> WorkbenchError {
