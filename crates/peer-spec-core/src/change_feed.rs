@@ -131,7 +131,7 @@ pub enum ChangeKind {
         version: u64,
     },
     /// A specification's editing mode, options, queue, job state or pause reason changed;
-    /// `revision` is the value `Workbench::editing_queue_revision` returns.
+    /// `revision` is the specification's `EditingActivity::revision`.
     EditingChanged {
         specification_id: String,
         revision: u64,
