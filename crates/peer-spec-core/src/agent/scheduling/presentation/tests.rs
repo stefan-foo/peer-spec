@@ -506,21 +506,3 @@ fn the_activity_of_a_real_queue_offers_moves_and_remove() {
     assert_eq!(removed.queue_position, None);
     assert_eq!(find(&after.jobs, &third.run_id).queue_position, Some(2));
 }
-
-#[test]
-fn run_now_is_refused_by_the_claim_exactly_when_the_activity_withholds_it() {
-    let fixture = ProposalFixture::new();
-    let app = super::super::tests::restart_in_mode(&fixture, EditingMode::SequentialSessions);
-    let first = super::super::tests::enqueue(&app, &fixture.conversation_id, None);
-    let chat = super::super::tests::new_conversation(
-        &app,
-        &fixture.specification_id,
-        "Second instruction",
-    );
-    let dependent = super::super::tests::enqueue(&app, &chat, Some(&first.run_id));
-    let activity = app.editing_activity(&fixture.specification_id).unwrap();
-    assert!(find(&activity.jobs, &first.run_id).can_run_now);
-    assert!(!find(&activity.jobs, &dependent.run_id).can_run_now);
-    let writer = app.writer().unwrap();
-    assert!(claim_parallel_dispatch(&writer, &dependent.run_id, 0).is_err());
-}

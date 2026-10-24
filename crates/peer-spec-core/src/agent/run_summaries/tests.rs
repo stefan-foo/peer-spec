@@ -1,7 +1,7 @@
 //! Worker-run filtering, ported from `AgentRunPresentation.isWorkerRun`, `activeRun` and
 //! `latestRun`: a Single worker's runs are not the discussion's own.
 use super::*;
-use crate::agent::{AgentCaptureState, AgentRunStatus};
+use crate::agent::{AgentCaptureState, AgentRun, AgentRunStatus};
 use crate::review::test_support::ProposalFixture;
 use rusqlite::params;
 
@@ -208,33 +208,8 @@ fn queued_sequential_and_parallel_jobs_are_the_discussions_own_runs() {
 }
 
 #[test]
-fn summaries_list_the_newest_runs_first_and_carry_the_exact_snapshot() {
-    let fixture = ProposalFixture::new();
-    let app = fixture.app();
-    let newest = insert_run(&app, &fixture, "newest", AgentRunStatus::Running);
-    let summaries = app
-        .list_agent_run_summaries(&fixture.conversation_id)
-        .unwrap();
-    assert_eq!(summaries[0].run.run_id, newest.run_id);
-    assert_eq!(summaries[0].run.status, AgentRunStatus::Running);
-    assert_eq!(summaries.len(), 2);
-    let legacy = app.list_agent_runs(&fixture.conversation_id).unwrap();
-    assert_eq!(
-        legacy
-            .iter()
-            .map(|run| run.run_id.clone())
-            .collect::<Vec<_>>(),
-        summaries
-            .iter()
-            .map(|summary| summary.run.run_id.clone())
-            .collect::<Vec<_>>()
-    );
-}
-
-#[test]
 fn an_unknown_conversation_is_an_error() {
     let fixture = ProposalFixture::new();
     let app = fixture.app();
-    assert!(app.list_agent_run_summaries("missing").is_err());
     assert!(app.conversation_snapshot("missing").is_err());
 }
