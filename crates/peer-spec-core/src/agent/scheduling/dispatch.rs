@@ -532,7 +532,6 @@ impl Workbench {
                 refinement_proposal_id: identity.selected_refinement_proposal_id.as_deref(),
                 action: (identity.action.intent, &identity.action.trigger_message_id),
                 queued: Some(frozen),
-                run_now_version: None,
             },
             None,
         ) {
