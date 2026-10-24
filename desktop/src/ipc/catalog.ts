@@ -7,7 +7,6 @@ import type {
   PresentationPreferences,
   ProjectRow,
   ReadingHistory,
-  SpecificationRow,
 } from "../generated/bindings";
 import { call } from "./host";
 
@@ -28,23 +27,6 @@ const anyOrder: CatalogSort = {
 };
 
 /**
- * Every registered specification, from one read of the complete catalog (whether or not its source
- * is available or the sidebar shows it), in no particular order. A closed project's specifications
- * are absent.
- */
-export async function completeCatalogRows(): Promise<SpecificationRow[]> {
-  return specificationRows(await catalogView(anyOrder, "", "Complete"));
-}
-
-function specificationRows(catalog: CatalogPresentation): SpecificationRow[] {
-  return [
-    ...catalog.projects.flatMap((project) => project.specifications),
-    ...catalog.standalone_specs,
-    ...catalog.archived,
-  ];
-}
-
-/**
  * Whether the complete catalog still holds the owner of a discussion: the specification, or the
  * opened project. Closing a project removes it and its specifications from the catalog, and its
  * discussions stay stored until the folder is added again.
@@ -52,7 +34,11 @@ function specificationRows(catalog: CatalogPresentation): SpecificationRow[] {
 export function catalogHoldsOwner(catalog: CatalogPresentation, owner: DiscussionOwner): boolean {
   if ("Specification" in owner) {
     const { specification_id: specificationId } = owner.Specification;
-    return specificationRows(catalog).some((row) => row.id === specificationId);
+    return [
+      ...catalog.projects.flatMap((project) => project.specifications),
+      ...catalog.standalone_specs,
+      ...catalog.archived,
+    ].some((row) => row.id === specificationId);
   }
   const { project_id: projectId } = owner.Project;
   return catalog.projects.some((project) => project.id === projectId);
@@ -67,12 +53,6 @@ export async function ownerRegistered(owner: DiscussionOwner): Promise<boolean> 
 export async function openedProject(projectId: string): Promise<ProjectRow | null> {
   const catalog = await catalogView(anyOrder, "", "Complete");
   return catalog.projects.find((project) => project.id === projectId) ?? null;
-}
-
-/** The titles of every registered specification ({@link completeCatalogRows}), by specification id. */
-export async function specificationTitles(): Promise<ReadonlyMap<string, string>> {
-  const rows = await completeCatalogRows();
-  return new Map(rows.map((row) => [row.id, row.title]));
 }
 
 /** `moved_manual_order`: the complete manual order after dragging a project to an insertion gap. */
