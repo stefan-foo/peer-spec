@@ -139,6 +139,16 @@ impl Claude {
         self.await_run(&run.run_id, |run| !run.status.is_active())
     }
 
+    /// Replaces the fake's script for the processes started from now on, keeping its log files.
+    fn rescript(&self, mut script: Value) {
+        script["log"] = json!(self.log);
+        script["requests"] = json!(self.requests);
+        let executable = self
+            .folder
+            .join(format!("claude{}", std::env::consts::EXE_SUFFIX));
+        fake_provider::write_script(&executable, &script);
+    }
+
     /// The turns the fake recorded: argv and the variables it saw.
     fn invocations(&self) -> Vec<Value> {
         lines(&self.log)
@@ -2035,7 +2045,8 @@ fn stop_keeps_the_process_and_the_next_turn_runs_in_it() {
 
 /// D10 (probe 6): the fence clears on the message's `started` lifecycle event, not at process
 /// start or `system/init`. A message only `queued` when the process dies leaves the fence set,
-/// so the context is not resumed.
+/// so the context is not resumed: the next turn ends it and starts a new Claude Code session in a
+/// new context with a neutral notice (SPEC-026 D14).
 #[test]
 fn the_fence_clears_only_when_the_message_started() {
     let claude = Claude::new(json!({"turns": [{"own_lifecycle": "queued", "die": true}]}));
@@ -2053,17 +2064,26 @@ fn the_fence_clears_only_when_the_message_started() {
         pending_run(&claude, &run).as_deref(),
         Some(run.run_id.as_str())
     );
-    let refused = claude.finished(AgentActionIntent::Answer);
-    assert_eq!(refused.status, AgentRunStatus::Failed);
-    assert!(
-        refused
-            .error
-            .as_deref()
-            .unwrap()
-            .contains("could not be resumed"),
-        "{:?}",
-        refused.error
+    claude.rescript(json!({}));
+    let next = claude.finished(AgentActionIntent::Answer);
+    assert_eq!(next.status, AgentRunStatus::Completed, "{:?}", next.error);
+    assert_ne!(next.context_id, run.context_id);
+    let invocations = claude.invocations();
+    assert_eq!(invocations.len(), 2);
+    let (died, started) = (argv(&invocations[0]), argv(&invocations[1]));
+    assert_eq!(after(&started, "--resume"), None);
+    assert!(after(&started, "--session-id").is_some());
+    assert_ne!(
+        after(&started, "--session-id"),
+        after(&died, "--session-id")
     );
+    let steps = claude.app.run_work_steps(&next.run_id).unwrap().unwrap();
+    let notices: Vec<&str> = steps
+        .iter()
+        .filter(|step| step.kind == RunWorkStepKind::Notice)
+        .map(|step| step.label.as_str())
+        .collect();
+    assert_eq!(notices, ["New Claude Code session"]);
 }
 
 /// D10: a process that dies after its message started fails the turn; the context holds the
