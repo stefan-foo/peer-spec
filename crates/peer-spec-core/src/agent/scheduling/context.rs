@@ -1,27 +1,18 @@
 //! Specification-owned provider continuity rotates from verified receipts without copying private chat history.
 use super::*;
 
-/// The worker context a Single worker job's turn runs in ([`worker_context`]).
-pub(crate) struct WorkerContext {
-    pub id: String,
-    /// The neutral notice of a turn that starts a new provider session on its own: the
-    /// configuration changed, or the previous context could not continue. `None` when the turn
-    /// continues the context, starts the first one or the person asked for a fresh one.
-    pub notice: Option<String>,
-}
-
 /// Returns a specification-owned context without changing an originating chat's Ask continuity.
 ///
-/// The worker context rotates when the person asked for a fresh one, when the configuration
-/// (provider, model, reasoning) changed, and when the current context cannot continue
-/// ([`continuity::unusable`]): a provider context is bound to one provider, and a
-/// context fenced by an ended turn or refused by its provider is replaced instead of refusing the
-/// job.
+/// The worker context rotates when the person asked for a fresh one, when the provider changed (a
+/// provider context is bound to one provider) and when the current context cannot continue
+/// ([`continuity::unusable`]): a context fenced by an ended turn or refused by its provider is
+/// replaced instead of refusing the job. Another model, reasoning effort or session switch of the
+/// same provider continues the context, as a discussion's does; the new configuration is saved.
 pub(crate) fn worker_context(
     state: &WriterSection<'_>,
     run_id: &str,
     configuration: &AgentConfiguration,
-) -> Result<Option<WorkerContext>, WorkbenchError> {
+) -> Result<Option<String>, WorkbenchError> {
     let row: Option<(String, String)> = state
         .store
         .connection
@@ -44,10 +35,13 @@ pub(crate) fn worker_context(
         Some(current) => continuity::unusable(&state.store.connection, current, run_id)?,
         None => false,
     };
-    let reconfigured = saved.as_ref() != Some(&desired);
-    let rotates = frozen.fresh_worker_context() || reconfigured || unusable;
-    let notice = (rotates && !frozen.fresh_worker_context() && context.is_some())
-        .then(|| continuity::new_session_notice(configuration.model.provider));
+    let saved_provider = saved
+        .as_deref()
+        .map(serde_json::from_str::<AgentConfiguration>)
+        .transpose()?
+        .map(|saved| saved.model.provider);
+    let other_provider = saved_provider != Some(configuration.model.provider);
+    let rotates = frozen.fresh_worker_context() || other_provider || unusable;
     let context = if rotates {
         uuid::Uuid::new_v4().to_string()
     } else {
@@ -61,17 +55,14 @@ pub(crate) fn worker_context(
                 run_id,
                 if frozen.fresh_worker_context() {
                     "Fresh context requested"
-                } else if unusable && !reconfigured {
+                } else if unusable && !other_provider {
                     "Fresh context after an ended turn"
                 } else {
-                    "Fresh context for configuration"
+                    "Fresh context for provider"
                 }
             ],
         )?;
     }
     state.store.connection.execute("UPDATE editing_specs SET worker_provider_thread_id=CASE WHEN worker_context_id=?2 THEN worker_provider_thread_id ELSE NULL END,worker_context_id=?2,worker_configuration=?3 WHERE specification_id=?1",params![id,context,desired])?;
-    Ok(Some(WorkerContext {
-        id: context,
-        notice,
-    }))
+    Ok(Some(context))
 }

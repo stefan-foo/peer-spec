@@ -46,7 +46,6 @@ const state: ComposerState = {
   ask: null,
   turn_answers_only: false,
   unsandboxed_commands: false,
-  context_change: null,
   to_notice: null,
   to_unavailable: null,
   agents: [],

@@ -53,10 +53,7 @@ pub use asks::AskInProgress;
 pub(crate) use asks::upgrade_to_39;
 pub(crate) use choice::offered_effort;
 pub use choice::{AgentChoice, AgentIntegrations};
-pub use composer::{
-    ComposerSelection, ComposerState, ContextChange, EditingAction, SendUnavailableReason,
-};
-pub(crate) use continuity::discussion_notice as containment_notice;
+pub use composer::{ComposerSelection, ComposerState, EditingAction, SendUnavailableReason};
 pub use cost::{ContextCost, CostTotal, ProviderCost};
 pub use follow_ups::{
     FollowUp, FollowUpAsked, FollowUpDelivery, FollowUpHoldReason, FollowUpList, FollowUpMode,
@@ -79,7 +76,7 @@ pub(crate) use persistence::{load as load_run, recover};
 pub(crate) use persistence::{repair_default_model, saved_default_model};
 pub(crate) use policy::CONTAINMENT_POLICY_VERSION;
 pub use policy::{
-    ContainmentPolicyNotice, ContainmentProperty, ContainmentStatus, Enforcement, Integration,
+    ContainmentProperty, ContainmentStatus, Enforcement, Integration,
     IntegrationRecord, IntegrationState, OperatingSystem, PropertyRecord, ProviderState,
     ResidualRisk, RunContainment, SandboxState, ToolClass,
 };
@@ -1273,13 +1270,13 @@ impl Workbench {
             }
         }
         let queued_dispatch = queued.is_some();
-        let mut ended = None;
+        let mut ended_context = None;
         let frozen = match (queued, preparation) {
             (Some(mut input), _) => {
                 scheduling::require_dispatch(state, run_id)?;
                 if !editing_worker {
                     input.refresh_queued_session(state)?;
-                    ended = end_unusable_context(
+                    ended_context = end_unusable_context(
                         transaction,
                         conversation_id,
                         run_id,
@@ -1298,7 +1295,7 @@ impl Workbench {
                 // Before the capture, which reads what the open context was already sent. An
                 // ask beside the turn leaves the discussion's context alone.
                 if !editing_worker && !side_ask {
-                    ended = end_unusable_context(
+                    ended_context = end_unusable_context(
                         transaction,
                         conversation_id,
                         run_id,
@@ -1330,15 +1327,12 @@ impl Workbench {
                 params![run_id, input, crate::files::digest(input.as_bytes())],
             )?;
         }
-        let mut notice = ended.as_ref().map(|ended| ended.notice.clone());
-        let ended_context = ended.and_then(|ended| ended.workspace);
         let context_id = if side_ask {
             // A short-lived context of its own, never resumed: the ask's new provider session
             // receives the whole discussion.
             uuid::Uuid::new_v4().to_string()
         } else if let Some(context) = scheduling::worker_context(state, run_id, &configuration)? {
-            notice = context.notice;
-            context.id
+            context
         } else {
             // A closed context (SPEC-016 D14) counts as absent: the turn starts a fresh one.
             transaction
@@ -1415,9 +1409,6 @@ impl Workbench {
             "INSERT INTO agent_runs(id,conversation_id,snapshot) VALUES(?1,?2,?3) ON CONFLICT(id) DO UPDATE SET snapshot=excluded.snapshot",
             params![run_id, conversation_id, serde_json::to_string(&run)?],
         )?;
-        if let Some(notice) = &notice {
-            work_steps::admission_notice(transaction, run_id, notice)?;
-        }
         // After the run row exists: the record names the run that holds it.
         if workspace_owner.is_some() {
             workspace::reserve(transaction, &run.context_id, run_id)?;
@@ -1998,26 +1989,18 @@ fn end_discussion_context(
     Ok(closed)
 }
 
-/// A discussion context that an admission ended on its own ([`end_unusable_context`]).
-struct EndedContext {
-    /// The ended context's workspace, whose folder goes after the commit
-    /// ([`end_discussion_context`]).
-    workspace: Option<String>,
-    /// The neutral notice the new turn records ([`continuity::new_session_notice`]).
-    notice: String,
-}
-
 /// Ends the discussion's open agent context when it cannot take the turn of `run_id`, so the
 /// turn opens a new one instead of being refused: its latest run used another provider than
 /// `model`'s (SPEC-026 D14; a context is bound to one provider), or it cannot continue
-/// ([`continuity::unusable`]: fenced by a turn that ended, or refused by its provider). The new
-/// turn records a neutral notice; nothing is a failure.
+/// ([`continuity::unusable`]: fenced by a turn that ended, or refused by its provider). Nothing
+/// is a failure. Returns the ended context's workspace, whose folder goes after the commit
+/// ([`end_discussion_context`]).
 fn end_unusable_context(
     transaction: &Connection,
     conversation_id: &str,
     run_id: &str,
     model: &ModelRef,
-) -> Result<Option<EndedContext>, WorkbenchError> {
+) -> Result<Option<String>, WorkbenchError> {
     let Some(open) = transaction
         .query_row(
             "SELECT context_id FROM agent_contexts WHERE conversation_id=?1 AND closed_reason IS NULL",
@@ -2033,10 +2016,7 @@ fn end_unusable_context(
     if !other_provider && !continuity::unusable(transaction, &open, run_id)? {
         return Ok(None);
     }
-    Ok(Some(EndedContext {
-        workspace: end_discussion_context(transaction, conversation_id)?,
-        notice: continuity::new_session_notice(model.provider),
-    }))
+    end_discussion_context(transaction, conversation_id)
 }
 
 /// The typed refusal when every provider turn is in use; queue dispatchers retry it by variant.

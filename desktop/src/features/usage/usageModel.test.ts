@@ -124,7 +124,7 @@ describe("the context reading", () => {
     expect(unknownWindow.fraction).toBeNull();
     expect(unknownWindow.percentText).toBe("Unavailable");
     expect(unknownWindow.tokensText).toBe("65k tokens, window unknown");
-    expect(unknownWindow.unavailableReason).toBe("The context window is not reported");
+    expect(unknownWindow.unavailableReason).toBeNull();
 
     for (const [state, gap] of [
       ["NoContext", "NoRunYet"],

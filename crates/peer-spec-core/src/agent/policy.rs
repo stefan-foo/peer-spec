@@ -627,27 +627,6 @@ pub struct ContainmentStatus {
     pub provider: ProviderState,
 }
 
-/// Shown on an existing agent context that runs under an older policy version than new contexts
-/// get (D20, SCN-258). Starting a new agent context applies the current version.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
-pub struct ContainmentPolicyNotice {
-    /// The version the context recorded and keeps resuming under.
-    pub context_version: i64,
-    /// The version a new context records.
-    pub current_version: i64,
-}
-
-impl ContainmentPolicyNotice {
-    /// The notice for a context that recorded `version`, when newer protection exists.
-    pub(in crate::agent) fn for_context(version: i64) -> Option<Self> {
-        (version < CONTAINMENT_POLICY_VERSION).then_some(Self {
-            context_version: version,
-            current_version: CONTAINMENT_POLICY_VERSION,
-        })
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -813,14 +792,6 @@ mod tests {
             ]
         );
         assert_eq!(WorkspaceOnlyWrites.name(), "writes only to its workspace");
-        assert_eq!(
-            ContainmentPolicyNotice::for_context(2),
-            Some(ContainmentPolicyNotice {
-                context_version: 2,
-                current_version: 3
-            })
-        );
-        assert_eq!(ContainmentPolicyNotice::for_context(3), None);
     }
 
     /// REQ-053.8: the run shows the weakest label of its matrix and its integrations.
