@@ -105,42 +105,6 @@
   white-space: nowrap;
 }
 
-/* The sidebar's search field: the magnifier at the start of a native search input. */
-.repository-search-field {
-  position: relative;
-  display: flex;
-  align-items: center;
-}
-
-.repository-search-icon {
-  position: absolute;
-  left: 7px;
-  display: inline-flex;
-  color: var(--color-text-secondary);
-  pointer-events: none;
-}
-
-.repository-search {
-  box-sizing: border-box;
-  width: 100%;
-  height: var(--size-control-height);
-  padding: 0 var(--space-2-5) 0 24px;
-  font: inherit;
-  color: inherit;
-  background: var(--color-field);
-  border: 0.5px solid var(--color-field-border);
-  border-radius: var(--radius-medium);
-}
-
-.repository-search::placeholder {
-  color: var(--color-text-secondary);
-}
-
-.repository-search:focus-visible {
-  outline: var(--size-focus-ring) solid var(--color-focus-ring);
-  outline-offset: 0;
-}
-
 .repository-list {
   display: flex;
   flex-direction: column;

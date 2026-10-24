@@ -7,7 +7,7 @@
 import { join } from "node:path";
 
 import { StepFailure } from "../window.mjs";
-import { TRANSCRIPT, FIELD, fixtureSpecification, openDiscussionRow } from "./conversation-steps.mjs";
+import { TRANSCRIPT, FIELD, fixtureSpecification, openDiscussionRow, runStatus } from "./conversation-steps.mjs";
 import { ask, installFakeProvider, invoke } from "./fake-provider.mjs";
 import { addFixtureProject, openFixtureDocument, PANEL_THREAD } from "./fixture-project.mjs";
 
@@ -73,7 +73,7 @@ export async function run(app) {
   await window.click(STOP);
   await window.waitUntil(
     "the run to be stopped",
-    async () => (await invoke(window, "agent_run", { run_id: turn.submission_id })).status === "Stopped",
+    async () => (await runStatus(window, turn.submission_id)) === "Stopped",
     { timeout: 60_000 },
   );
   await window.waitUntil("the transcript to say Stopped", () =>

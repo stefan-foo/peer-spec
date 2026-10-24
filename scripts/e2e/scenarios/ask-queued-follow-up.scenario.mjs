@@ -5,7 +5,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { StepFailure } from "../window.mjs";
-import { fixtureSpecification, openDiscussionRow, queueFollowUp, transcriptShows } from "./conversation-steps.mjs";
+import { fixtureSpecification, openDiscussionRow, queueFollowUp, runStatus, transcriptShows } from "./conversation-steps.mjs";
 import { ask, installFakeProvider, invoke } from "./fake-provider.mjs";
 import { addFixtureProject, openFixtureDocument } from "./fixture-project.mjs";
 
@@ -51,7 +51,7 @@ export async function run(app) {
   await window.waitUntil("the follow-up to leave the list", async () => (await rows(window)).every((row) => !row.includes(FOLLOW_UP)));
   const page = await invoke(window, "message_page", { conversation_id: turn.conversation_id, after: 0 });
   if (!page.messages.some((message) => message.body === FOLLOW_UP)) throw new StepFailure(`The follow-up ${followUp} was not posted.`);
-  const status = (await invoke(window, "agent_run", { run_id: turn.submission_id })).status;
+  const status = await runStatus(window, turn.submission_id);
   if (status !== "Running") throw new StepFailure(`The agent turn is ${status} after the ask was answered, not Running.`);
   await window.setAppearance("Light");
   await window.screenshot("02-asked-beside-cooking-turn");

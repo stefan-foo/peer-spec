@@ -7,6 +7,7 @@ import {
   InfoButton,
   InlineNotice,
   ModalDialog,
+  SearchField,
   SegmentedControl,
   SelectableList,
   useFocusAfterBusy,
@@ -26,7 +27,6 @@ import {
   repositoryBranchPreview,
   switchRepositoryBranch,
 } from "../../ipc/repositories";
-import { DialogSearchField } from "./DialogSearchField";
 import { OperationControls } from "./OperationControls";
 import {
   type RepositoryEntry,
@@ -305,7 +305,7 @@ export function RepositoryDialog({
                 { value: "worktrees", label: `Worktrees (${String(snapshot.worktrees.length)})` },
               ]}
             />
-            <DialogSearchField
+            <SearchField
               label={view === "branches" ? "Find branch" : "Find worktree"}
               query={query}
               onQueryChange={setQuery}

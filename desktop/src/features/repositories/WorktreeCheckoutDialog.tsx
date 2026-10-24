@@ -1,6 +1,13 @@
 import { useEffect, useState } from "react";
 
-import { Button, InfoButton, InlineNotice, ModalDialog, useFocusAfterBusy } from "../../components";
+import {
+  Button,
+  InfoButton,
+  InlineNotice,
+  ModalDialog,
+  SearchField,
+  useFocusAfterBusy,
+} from "../../components";
 import type {
   AddProjectResult,
   ProjectRow,
@@ -14,7 +21,6 @@ import {
   openRepositoryWorktree,
   repositoryBranchPreview,
 } from "../../ipc/repositories";
-import { DialogSearchField } from "./DialogSearchField";
 import { OperationControls } from "./OperationControls";
 import {
   type CheckoutDraft,
@@ -321,7 +327,7 @@ export function WorktreeCheckoutDialog({
               </p>
             ) : (
               <>
-                <DialogSearchField
+                <SearchField
                   label="Find specification"
                   query={specificationQuery}
                   onQueryChange={setSpecificationQuery}

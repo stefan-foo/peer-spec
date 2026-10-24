@@ -111,19 +111,23 @@ interface DecimalFormat {
   format(value: string): string;
 }
 
-/** "$1.27", or "<$0.01" for a positive cost below a cent, per currency, joined with " + ". The narrow
- * symbol, so English locales outside the US read "$" rather than "US$". */
+/** A currency format with at least cents. The narrow symbol, so English locales outside the US read "$" rather than "US$". */
+function currencyFormat(currency: string, maximumFractionDigits: number): Intl.NumberFormat & DecimalFormat {
+  return new Intl.NumberFormat(undefined, {
+    style: "currency",
+    currencyDisplay: "narrowSymbol",
+    currency,
+    minimumFractionDigits: 2,
+    maximumFractionDigits,
+  }) as unknown as Intl.NumberFormat & DecimalFormat;
+}
+
+/** "$1.27", or "<$0.01" for a positive cost below a cent, per currency, joined with " + ". */
 export function roundedCostText(totals: readonly CostTotal[]): string | null {
   if (totals.length === 0) return null;
   return totals
     .map(({ currency, amount }) => {
-      const format = new Intl.NumberFormat(undefined, {
-        style: "currency",
-        currencyDisplay: "narrowSymbol",
-        currency,
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2,
-      });
+      const format = currencyFormat(currency, 2);
       const value = Number(amount);
       return value > 0 && value < 0.005 ? `<${format.format(0.01)}` : format.format(value);
     })
@@ -133,19 +137,7 @@ export function roundedCostText(totals: readonly CostTotal[]): string | null {
 /** Every reported digit ("$0.0824451"), per currency, joined with " + "; "Not reported yet" when empty. */
 export function fullCostText(totals: readonly CostTotal[]): string {
   if (totals.length === 0) return costNotReportedText;
-  return totals
-    .map(({ currency, amount }) =>
-      (
-        new Intl.NumberFormat(undefined, {
-          style: "currency",
-          currencyDisplay: "narrowSymbol",
-          currency,
-          minimumFractionDigits: 2,
-          maximumFractionDigits: 20,
-        }) as unknown as DecimalFormat
-      ).format(amount),
-    )
-    .join(" + ");
+  return totals.map(({ currency, amount }) => currencyFormat(currency, 20).format(amount)).join(" + ");
 }
 
 /** The cost reading of `usage`; `null` when its provider does not report cost. */

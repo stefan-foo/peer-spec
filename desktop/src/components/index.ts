@@ -26,6 +26,7 @@ export {
 export { ModalDialog, useModalDialog } from "./ModalDialog";
 export { ListRow, SelectableList, type ListRowProps, type SelectableListProps } from "./SelectableList";
 export { PopUpButton, type PopUpButtonProps, type PopUpOption } from "./PopUpButton";
+export { SearchField } from "./SearchField";
 export { SegmentedControl, type Segment, type SegmentedControlProps } from "./SegmentedControl";
 export { useFocusAfterBusy } from "./useFocusAfterBusy";
 export { useAgeClock, useMinuteClock, useSecondClock } from "./useMinuteClock";

@@ -1,0 +1,35 @@
+/* The magnifier at the start of a native search input. */
+.ps-search-field {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.ps-search-icon {
+  position: absolute;
+  left: 7px;
+  display: inline-flex;
+  color: var(--color-text-secondary);
+  pointer-events: none;
+}
+
+.ps-search-input {
+  box-sizing: border-box;
+  width: 100%;
+  height: var(--size-control-height);
+  padding: 0 var(--space-2-5) 0 24px;
+  font: inherit;
+  color: inherit;
+  background: var(--color-field);
+  border: 0.5px solid var(--color-field-border);
+  border-radius: var(--radius-medium);
+}
+
+.ps-search-input::placeholder {
+  color: var(--color-text-secondary);
+}
+
+.ps-search-input:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 0;
+}

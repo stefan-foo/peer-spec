@@ -1,14 +1,14 @@
 import type { Ref } from "react";
 
-import { Icon } from "../../components";
+import { Icon } from "./icons/Icon";
 
-import "./repositories.css";
+import "./SearchField.css";
 
 /**
- * The search field of the Git and specification-selection sheets: a magnifier and a native search
- * input that filters as the person types. The owner holds the query and applies it to its list.
+ * A search field: a magnifier and a native search input that filters as the person types. The
+ * owner holds the query and applies it to its list.
  */
-export function DialogSearchField({
+export function SearchField({
   label,
   query,
   onQueryChange,
@@ -22,14 +22,14 @@ export function DialogSearchField({
   inputRef?: Ref<HTMLInputElement>;
 }) {
   return (
-    <div className="repository-search-field">
-      <span className="repository-search-icon" aria-hidden="true">
+    <div className="ps-search-field">
+      <span className="ps-search-icon" aria-hidden="true">
         <Icon name="search" size={12} />
       </span>
       <input
         ref={inputRef}
         type="search"
-        className="repository-search"
+        className="ps-search-input"
         placeholder={label}
         aria-label={label}
         autoComplete="off"
