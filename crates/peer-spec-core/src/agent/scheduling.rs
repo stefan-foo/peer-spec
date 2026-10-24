@@ -60,8 +60,8 @@ fn bump_revision(connection: &rusqlite::Connection, id: &str) -> Result<(), Work
 /// yet (SPEC-016 REQ-102.8). Such a job does not hold the queue: its revision runs at its place.
 const REVISION_PENDING: &str = "EXISTS(SELECT 1 FROM editing_jobs r WHERE r.supersedes_job_id=j.id AND r.state IN('Queued','Running','NeedsResubmission'))";
 
-/// After a revision job published its proposal, in the output commit transaction (SPEC-016
-/// DD-04): the job it revises, still waiting for review, becomes `Superseded`, and waiting jobs
+/// After a revision job published its proposal, in the output commit transaction of its completed
+/// or stopped turn (SPEC-016 DD-04): the job it revises, still waiting for review, becomes `Superseded`, and waiting jobs
 /// that require it now require the revision, as for a revised or retried request. A revision
 /// that publishes nothing never comes here, so its job keeps waiting (SCN-332). Any other run
 /// changes nothing.
