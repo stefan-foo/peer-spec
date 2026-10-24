@@ -115,12 +115,6 @@
   let inlineSlotsGeneration = "";
   let inlineSlotAnimationFrame = null;
   let inlineSlotSyncGeneration = 0;
-  let discussionCreationEnabled = false;
-  let discussionCreationGeneration = "";
-  let discussionCreationControlsByBlock = new Map();
-  const discussionCreationTrackedBlocks = new WeakSet();
-  const discussionCreationBlocksByControl = new WeakMap();
-  let visibleDiscussionStartControl = null;
   // Tracks only renderer-owned display markup. It lets native height measurements
   // update their reservation without rebuilding message DOM or Mermaid diagrams.
   const renderedInlineSlotMarkup = new Map();
@@ -1218,8 +1212,6 @@
         inlineSlotDefinitions = [];
         inlineSlotsGeneration = "";
       }
-      discussionCreationEnabled = false;
-      discussionCreationGeneration = "";
       discussionPins = [];
     }
     sourceGeneration = nextSourceGeneration;
@@ -1251,7 +1243,6 @@
     installDiscussionMarkers(renderedDiscussionMarkers);
     installDiscussionPins();
     const slots = synchronizeInlineSlots();
-    installDiscussionCreationControls();
     if (retainedView) restoreReadingState(retainedView);
     else if (retainedPosition) restoreRefreshPosition(retainedPosition);
     else if (savedPosition) scrollViewportTo(savedPosition.x, savedPosition.y);
@@ -1420,9 +1411,7 @@
       node.removeAttribute("data-peer-spec-inline-slot-owned");
       node.removeAttribute("data-discussion-marker-id");
       node.removeAttribute("data-peer-spec-discussion-marker-owned");
-      node.removeAttribute("data-peer-spec-discussion-creation-first-span");
-      node.removeAttribute("data-peer-spec-discussion-creation-owned");
-      node.classList.remove("peer-spec-inline-slot", "discussion-marker", "discussion-marker-focused", "discussion-source-focused", "discussion-start-control", "discussion-start-visible");
+      node.classList.remove("peer-spec-inline-slot", "discussion-marker", "discussion-marker-focused", "discussion-source-focused");
     });
   }
 
@@ -1437,7 +1426,6 @@
       renderedInlineSlotMarkup.clear();
       scheduleReaderGeometry(true);
       positionDiscussionMarkers();
-      positionDiscussionCreationControls();
       scheduleInlineSlotGeometry();
       window.peerSpecDiagramViewports.pruneDetached();
       return;
@@ -1499,7 +1487,6 @@
     if (syncGeneration !== inlineSlotSyncGeneration || inlineSlotsGeneration !== sourceGeneration) return;
     scheduleReaderGeometry(true);
     positionDiscussionMarkers();
-    positionDiscussionCreationControls();
     scheduleInlineSlotGeometry();
     window.peerSpecDiagramViewports.pruneDetached();
   }
@@ -1526,7 +1513,7 @@
     inlineSlotAnimationFrame = window.requestAnimationFrame(reportInlineSlotGeometry);
   }
 
-  /// Swift supplies opaque application-owned slot identities. Slot markup is display-only and deliberately
+  /// The host supplies opaque application-owned slot identities. Slot markup is display-only and deliberately
   /// cannot become a source span, discussion marker target, or native command surface.
   window.peerSpecSetInlineSlots = async function (slots, generationID) {
     if (String(generationID) !== sourceGeneration) return false;
@@ -1542,37 +1529,6 @@
     return true;
   };
 
-  /// Reveals an existing application-owned inline slot for an explicit native focus request.
-  /// The identifier is only a renderer placement key and is never a source-map authority.
-  window.peerSpecRevealInlineSlot = function (slotID, generationID) {
-    if (typeof slotID !== "string" || String(generationID) !== sourceGeneration) return false;
-    const slot = inlineSlotElement(slotID);
-    if (!slot || slot.dataset.peerSpecInlineSlotOwned !== "true") return false;
-    slot.scrollIntoView({ block: "nearest", inline: "nearest" });
-    return true;
-  };
-
-  // Block start controls ("+" in the gutter): the native macOS app's way to start a discussion until it adopts
-  // pointer mode (SPEC-015 REQ-090). A host turns them on with peerSpecSetDiscussionCreationEnabled; the Tauri
-  // host never does and uses pointer mode instead.
-  function sendStartDiscussion(selection, geometry) {
-    window.peerSpecPostToHost("startDiscussion", { generation: sourceGeneration, selection, geometry: geometry || null });
-  }
-
-  function discussionStartIcon() {
-    const namespace = "http://www.w3.org/2000/svg";
-    const icon = document.createElementNS(namespace, "svg");
-    icon.setAttribute("viewBox", "0 0 16 16");
-    icon.setAttribute("aria-hidden", "true");
-    icon.setAttribute("focusable", "false");
-    const horizontal = document.createElementNS(namespace, "path");
-    horizontal.setAttribute("d", "M3.5 8h9");
-    const vertical = document.createElementNS(namespace, "path");
-    vertical.setAttribute("d", "M8 3.5v9");
-    icon.append(horizontal, vertical);
-    return icon;
-  }
-
   function discussionCreationBlock(source) {
     if (!source || source.closest(".peer-spec-inline-slot[data-peer-spec-inline-slot-owned=\"true\"]")) return null;
     // Table cells cannot host a following flow slot safely, and list items are the useful discussion unit.
@@ -1582,19 +1538,6 @@
       || source.closest("li")
       || source.closest("p, h1, h2, h3, h4, h5, h6, blockquote")
       || source;
-  }
-
-  function discussionCreationSources(block) {
-    const sources = [];
-    if (block.matches?.("[data-ps-source]")) sources.push(block);
-    block.querySelectorAll("[data-ps-source]").forEach(source => {
-      if (source.closest(".peer-spec-inline-slot[data-peer-spec-inline-slot-owned=\"true\"]")) return;
-      if (discussionCreationBlock(source) === block) sources.push(source);
-    });
-    return sources.filter(source => {
-      const index = Number(source.getAttribute("data-ps-source"));
-      return Number.isInteger(index) && index >= 0 && index <= maximumSpanIndex;
-    });
   }
 
   function discussionCreationSelectionForSources(sources) {
@@ -1615,10 +1558,6 @@
     return { startSpan, startOffset: 0, endSpan, endOffset };
   }
 
-  function discussionCreationSelection(block) {
-    return discussionCreationSelectionForSources(discussionCreationSources(block));
-  }
-
   // Each block's first marker in document order, in one pass over the markers.
   function discussionMarkersByBlock() {
     const markers = new Map();
@@ -1633,193 +1572,6 @@
     return discussionMarkersByBlock().get(block) || null;
   }
 
-  function setDiscussionStartVisibility(control, visible) {
-    if (visible && visibleDiscussionStartControl && visibleDiscussionStartControl !== control) {
-      visibleDiscussionStartControl.classList.remove("discussion-start-visible");
-    }
-    control.classList.toggle("discussion-start-visible", visible);
-    if (visible) {
-      visibleDiscussionStartControl = control;
-    } else if (visibleDiscussionStartControl === control) {
-      visibleDiscussionStartControl = null;
-    }
-  }
-
-  function pointerIsTravelingToDiscussionStart(block, control, event) {
-    const blockRect = block.getBoundingClientRect();
-    const controlRect = control.getBoundingClientRect();
-    if (![blockRect.left, blockRect.top, blockRect.bottom, controlRect.left, controlRect.right, controlRect.top, controlRect.bottom].every(Number.isFinite)) {
-      return false;
-    }
-    return event.clientX >= Math.min(blockRect.left, controlRect.left) - 4
-      && event.clientX <= Math.max(blockRect.left, controlRect.right) + 4
-      && event.clientY >= Math.min(blockRect.top, controlRect.top) - 4
-      && event.clientY <= Math.max(blockRect.bottom, controlRect.bottom) + 4;
-  }
-
-  function discussionStartDescription(block, ordinal, parent) {
-    const text = block.matches(".mermaid-diagram") ? "Mermaid diagram"
-      : block.textContent.replace(/\s+/g, " ").trim().slice(0, 160);
-    const description = document.createElement("span");
-    description.className = "discussion-start-description";
-    description.dataset.peerSpecDiscussionCreationOwned = "true";
-    let identifier = `peer-spec-discussion-start-description-${renderGeneration}-${ordinal}`;
-    let suffix = 0;
-    while (document.getElementById(identifier)) {
-      suffix += 1;
-      identifier = `peer-spec-discussion-start-description-${renderGeneration}-${ordinal}-${suffix}`;
-    }
-    description.id = identifier;
-    description.textContent = text ? `Source block: ${text}` : "Source block";
-    parent.appendChild(description);
-    return identifier;
-  }
-
-  function installDiscussionCreationControls() {
-    documentRoot.querySelectorAll("button.discussion-start-control[data-peer-spec-discussion-creation-owned=\"true\"]").forEach(control => control.remove());
-    documentRoot.querySelectorAll(".discussion-start-description[data-peer-spec-discussion-creation-owned=\"true\"]").forEach(description => description.remove());
-    visibleDiscussionStartControl = null;
-    discussionCreationControlsByBlock = new Map();
-    if (!discussionCreationEnabled || discussionCreationGeneration !== sourceGeneration) return;
-    const sourcesByBlock = new Map();
-    documentRoot.querySelectorAll("[data-ps-source]").forEach(source => {
-      const block = discussionCreationBlock(source);
-      if (!block) return;
-      const sources = sourcesByBlock.get(block) || [];
-      sources.push(source);
-      sourcesByBlock.set(block, sources);
-    });
-    let blockOrdinal = 0;
-    // One insertion for every control and description: a document has a control per block.
-    const controls = document.createDocumentFragment();
-    sourcesByBlock.forEach((sources, block) => {
-      const selection = discussionCreationSelectionForSources(sources);
-      if (!selection) return;
-      blockOrdinal += 1;
-      const control = document.createElement("button");
-      control.type = "button";
-      control.className = "discussion-start-control";
-      control.dataset.peerSpecDiscussionCreationOwned = "true";
-      control.dataset.peerSpecDiscussionCreationFirstSpan = String(selection.startSpan);
-      control.setAttribute("aria-label", "Start discussion on block");
-      control.setAttribute("aria-describedby", discussionStartDescription(block, blockOrdinal, controls));
-      control.title = "Start discussion on block";
-      control.appendChild(discussionStartIcon());
-      control.addEventListener("click", event => {
-        event.preventDefault();
-        event.stopPropagation();
-        if (!discussionCreationEnabled || discussionCreationGeneration !== sourceGeneration) return;
-        const current = discussionCreationSelection(block);
-        if (current) sendStartDiscussion(current, normalizedGeometry(block.getBoundingClientRect()));
-      });
-      if (!discussionCreationTrackedBlocks.has(block)) {
-        discussionCreationTrackedBlocks.add(block);
-        block.addEventListener("pointerenter", () => {
-          const current = discussionCreationControlsByBlock.get(block);
-          if (current) setDiscussionStartVisibility(current, true);
-        });
-        block.addEventListener("pointerleave", event => {
-          const current = discussionCreationControlsByBlock.get(block);
-          if (current && event.relatedTarget !== current && !current.contains(event.relatedTarget)
-            && !pointerIsTravelingToDiscussionStart(block, current, event)) {
-            setDiscussionStartVisibility(current, false);
-          }
-        });
-        block.addEventListener("focusin", () => {
-          const current = discussionCreationControlsByBlock.get(block);
-          if (current) setDiscussionStartVisibility(current, true);
-        });
-        block.addEventListener("focusout", event => {
-          const current = discussionCreationControlsByBlock.get(block);
-          if (current && event.relatedTarget !== current && !current.contains(event.relatedTarget)) {
-            setDiscussionStartVisibility(current, false);
-          }
-        });
-      }
-      control.addEventListener("pointerenter", () => setDiscussionStartVisibility(control, true));
-      control.addEventListener("pointerleave", () => setDiscussionStartVisibility(control, false));
-      controls.appendChild(control);
-      discussionCreationControlsByBlock.set(block, control);
-      discussionCreationBlocksByControl.set(control, block);
-    });
-    documentRoot.appendChild(controls);
-    positionDiscussionCreationControls();
-  }
-
-  // Every rectangle is read before any control moves, and the moved controls are measured once, so a document
-  // with a control per block takes a few layouts here instead of one or two per block.
-  function positionDiscussionCreationControls() {
-    const controls = Array.from(documentRoot.querySelectorAll("button.discussion-start-control[data-peer-spec-discussion-creation-owned=\"true\"]"));
-    if (controls.length === 0) return;
-    const documentPadding = Number.parseFloat(getComputedStyle(documentRoot).paddingLeft);
-    const baseGutter = Number.isFinite(documentPadding) ? Math.max(0, documentPadding - 32) : 0;
-    const enabled = discussionCreationEnabled && discussionCreationGeneration === sourceGeneration;
-    const markers = enabled ? discussionMarkersByBlock() : new Map();
-    const rootRect = documentRoot.getBoundingClientRect();
-    const placements = controls.map(control => {
-      const firstSpan = Number(control.dataset.peerSpecDiscussionCreationFirstSpan);
-      const block = enabled ? discussionCreationBlock(sourceElementForSpan(firstSpan)) : null;
-      if (!block) return null;
-      const rect = block.getBoundingClientRect();
-      if (![rect.left, rect.top, rootRect.left, rootRect.top].every(Number.isFinite)) return null;
-      return { top: Math.max(0, rect.top - rootRect.top), markerRect: markers.get(block)?.getBoundingClientRect() };
-    });
-    let measured = null;
-    controls.forEach((control, index) => {
-      const placement = placements[index];
-      control.hidden = placement === null;
-      if (placement === null) return;
-      // Creation stays just left of the base content edge even when lists or quotes indent their content.
-      control.style.left = `${baseGutter}px`;
-      control.style.top = `${placement.top}px`;
-      measured ||= { control, placement };
-    });
-    if (measured === null) return;
-    // The controls share one class, so they have one size and one offset from their position: measuring one
-    // gives every control's rectangle.
-    const reference = measured.control.getBoundingClientRect();
-    const left = reference.left;
-    const offsetY = reference.top - measured.placement.top;
-    controls.forEach((control, index) => {
-      const markerRect = placements[index]?.markerRect;
-      if (!markerRect) return;
-      const top = placements[index].top + offsetY;
-      if (left < markerRect.right && markerRect.left < left + reference.width
-        && top < markerRect.bottom && markerRect.top < top + reference.height) {
-        control.style.top = `${Math.max(0, markerRect.bottom - rootRect.top + 4)}px`;
-      }
-    });
-  }
-
-  document.addEventListener("pointermove", event => {
-    const control = visibleDiscussionStartControl;
-    const block = control ? discussionCreationBlocksByControl.get(control) : null;
-    if (!control || !block || !documentRoot.contains(control) || !documentRoot.contains(block)) return;
-    if (control.contains(event.target) || block.contains(event.target)
-      || pointerIsTravelingToDiscussionStart(block, control, event)) return;
-    setDiscussionStartVisibility(control, false);
-  }, { passive: true });
-
-  /// Enables only app-requested document-block affordances for this exact renderer generation.
-  window.peerSpecSetDiscussionCreationEnabled = function (enabled, generationID) {
-    if (String(generationID) !== sourceGeneration || typeof enabled !== "boolean") return false;
-    discussionCreationEnabled = enabled;
-    discussionCreationGeneration = enabled ? sourceGeneration : "";
-    installDiscussionCreationControls();
-    return true;
-  };
-
-  // The native card's plus button uses the same source-mapped block control as the gutter plus.
-  window.peerSpecStartDiscussionOnFocusedBlock = function (markerID, generationID) {
-    if (String(generationID) !== sourceGeneration || markerID !== focusedDiscussionMarkerID
-        || !discussionCreationEnabled || discussionCreationGeneration !== sourceGeneration) return false;
-    const block = discussionHighlightElement(discussionSourceElement(markerID));
-    const control = block && discussionCreationControlsByBlock.get(block);
-    if (!control || !discussionCreationSelection(block)) return false;
-    control.click();
-    return true;
-  };
-
   // --- Pointer mode (SPEC-015 REQ-090, DD-05) ------------------------------------------------------------------
   // The host enters the Chat (`chat`) or your agent (`own_agent`) pointer mode (peerSpecSetPointerMode) and owns that
   // choice: C, A and Escape pressed here only ask it to (pointerModeRequest). In pointer mode one box follows the target under the
@@ -1830,11 +1582,11 @@
   const pointerModes = new Set(["chat", "own_agent"]);
   const pointerElementSelector = "li, p, h1, h2, h3, h4, h5, h6, td, th, blockquote, pre, .diagram-source";
   const pointerObjectSelector = "pre, .diagram-source";
-  const pointerExcludedSelector = `${ownedInlineSlotSelector}, .discussion-marker, .discussion-start-control, .diagram-repair-control, .copy-control, .pointer-target-box, .discussion-pin-layer, .discussion-pin-space, .discussion-chooser`;
+  const pointerExcludedSelector = `${ownedInlineSlotSelector}, .discussion-marker, .diagram-repair-control, .copy-control, .pointer-target-box, .discussion-pin-layer, .discussion-pin-space, .discussion-chooser`;
   const wordSegmenter = new Intl.Segmenter(undefined, { granularity: "word" });
   const pointerModeKeys = new Map([["c", "chat"], ["a", "own_agent"]]);
   const pointerSteppingKeys = new Set(["Escape", "Enter", "ArrowDown", "ArrowUp"]);
-  // A host that never sets a pointer mode (the native macOS app, for now) offers none: C and A stay inert.
+  // A host that never sets a pointer mode offers none: C and A stay inert.
   let pointerModeOffered = false;
   let pointerMode = null;
   // { kind: "word" | "selection" | "element" | "diagram", element, range: Range | null }
@@ -2767,26 +2519,6 @@
     return true;
   };
 
-  // Reveal the measured native card once on opening, without moving its source attachment.
-  window.peerSpecRevealDiscussionCard = function (markerID, generationID, height, viewportHeight) {
-    if (String(generationID) !== sourceGeneration || markerID !== focusedDiscussionMarkerID
-        || !Number.isFinite(height) || height <= 0 || !Number.isFinite(viewportHeight) || viewportHeight <= 0) return false;
-    const source = discussionHighlightElement(discussionSourceElement(markerID));
-    if (!source) return false;
-    const scale = window.innerHeight / viewportHeight;
-    const top = source.getBoundingClientRect().bottom + 8 * scale;
-    const bottom = top + height * scale;
-    const margin = 8 * scale;
-    // Prefer showing the composer at the bottom when a card exceeds the viewport.
-    if (bottom > window.innerHeight - margin) {
-      window.scrollBy(0, bottom - window.innerHeight + margin);
-    } else if (top < margin) {
-      window.scrollBy(0, top - margin);
-    }
-    scheduleFocusedDiscussionPlacement();
-    return true;
-  };
-
   function clearDiagramSelection() {
     documentRoot.querySelectorAll(".diagram-selected").forEach(node => node.classList.remove("diagram-selected"));
   }
@@ -3090,7 +2822,6 @@
     if (layoutChanged) {
       positionDiscussionMarkers();
       scheduleDiscussionPinLayout();
-      positionDiscussionCreationControls();
     }
     // A scroll reports the placement itself (`scrolled`), in the frame that scrolled, not one later.
     if (layoutChanged) scheduleFocusedDiscussionPlacement();

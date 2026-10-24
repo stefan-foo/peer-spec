@@ -34,7 +34,7 @@
     #document { min-height: 0; }
     /* The reading column (SPEC-015 prototype `.doc`): at most the chosen line width (--host-measure, default
        70ch; `full` is 100%, so the column fills the frame) plus the column's padding, 36 px above, 56 px at the right, 120 px below so the floating review bar
-       never covers the last line, and 40 px at the left, where the start control keeps an 8 px gutter. */
+       never covers the last line, and 40 px at the left. */
     #document:not(:has(> .discussion-transcript)):not(:has(> .native-message-body)) {
       width: min(100%, var(--host-document-width, calc(70ch + 96px)));
       padding: 36px 56px 120px 40px;
@@ -131,6 +131,5 @@
   <script src="host-bridge.js"></script>
   <script src="diagram-viewport.js"></script>
   <script src="renderer.js"></script>
-  <script src="discussion-find.js"></script>
 </body>
 </html>

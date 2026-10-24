@@ -143,11 +143,6 @@ const PACKAGED: &[PackagedFile] = &[
         JAVASCRIPT
     ),
     packaged!("renderer.js", "renderer/renderer.js", JAVASCRIPT),
-    packaged!(
-        "discussion-find.js",
-        "renderer/discussion-find.js",
-        JAVASCRIPT
-    ),
     packaged!("reader.css", "renderer/reader.css", CSS),
     packaged!(
         "vendor/dompurify.js",
@@ -436,7 +431,6 @@ mod tests {
                 "host-bridge.js",
                 "diagram-viewport.js",
                 "renderer.js",
-                "discussion-find.js",
             ]
         );
         for path in tauri {
