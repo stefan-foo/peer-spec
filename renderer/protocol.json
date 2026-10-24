@@ -81,11 +81,6 @@
     "versionKey": "peerSpecProtocol"
   },
   "hostMessages": {
-    "clearDiscussionFind": {
-      "arguments": [],
-      "function": "peerSpecClearDiscussionFind",
-      "purpose": "Removes the find highlight from a discussion transcript."
-    },
     "clearFind": {
       "arguments": [],
       "function": "peerSpecClearFind",
@@ -105,17 +100,6 @@
       ],
       "function": "peerSpecCopyFinished",
       "purpose": "Tells the renderer whether the text of a copyCode or copyMessage request reached the clipboard, so its Copy control says Copied, or that copying failed, for a moment."
-    },
-    "discussionTexts": {
-      "arguments": [
-        {
-          "items": "string",
-          "name": "markup",
-          "type": "array"
-        }
-      ],
-      "function": "peerSpecDiscussionTexts",
-      "purpose": "The searchable text of each discussion message's markup, in order."
     },
     "findInDocument": {
       "arguments": [
@@ -155,22 +139,6 @@
       ],
       "function": "peerSpecFocusDiscussion",
       "purpose": "Focuses a discussion marker (null clears it), optionally revealing its block."
-    },
-    "highlightDiscussionFind": {
-      "arguments": [
-        {
-          "limit": "maximumTextOffset",
-          "name": "start",
-          "type": "integer"
-        },
-        {
-          "limit": "maximumTextOffset",
-          "name": "length",
-          "type": "integer"
-        }
-      ],
-      "function": "peerSpecHighlightDiscussionFind",
-      "purpose": "Highlights a find match in a discussion transcript and returns its rectangle."
     },
     "render": {
       "arguments": [
@@ -240,46 +208,6 @@
       "function": "peerSpecRevealAnchor",
       "purpose": "Scrolls a heading anchor into view."
     },
-    "revealDiscussionCard": {
-      "arguments": [
-        {
-          "limit": "maximumIdentifierBytes",
-          "name": "markerID",
-          "type": "string"
-        },
-        {
-          "name": "generationID",
-          "type": "string"
-        },
-        {
-          "limit": "maximumGeometryMagnitude",
-          "name": "height",
-          "type": "number"
-        },
-        {
-          "limit": "maximumGeometryMagnitude",
-          "name": "viewportHeight",
-          "type": "number"
-        }
-      ],
-      "function": "peerSpecRevealDiscussionCard",
-      "purpose": "Scrolls so that an overlay discussion card of the given height fits below its block."
-    },
-    "revealInlineSlot": {
-      "arguments": [
-        {
-          "limit": "maximumIdentifierBytes",
-          "name": "slotID",
-          "type": "string"
-        },
-        {
-          "name": "generationID",
-          "type": "string"
-        }
-      ],
-      "function": "peerSpecRevealInlineSlot",
-      "purpose": "Scrolls a host-owned inline slot into view."
-    },
     "revealSpan": {
       "arguments": [
         {
@@ -313,20 +241,6 @@
       ],
       "function": "peerSpecScrollOverview",
       "purpose": "Scrolls to a fraction of the document for the overview scroller."
-    },
-    "setDiscussionCreationEnabled": {
-      "arguments": [
-        {
-          "name": "enabled",
-          "type": "boolean"
-        },
-        {
-          "name": "generationID",
-          "type": "string"
-        }
-      ],
-      "function": "peerSpecSetDiscussionCreationEnabled",
-      "purpose": "Shows or hides the block start controls (startDiscussion): the native macOS app's affordance until it adopts pointer mode. The Tauri host uses setPointerMode instead."
     },
     "setDiscussionMarkers": {
       "arguments": [
@@ -425,7 +339,7 @@
         }
       ],
       "function": "peerSpecSetMagnification",
-      "purpose": "Magnifies the document by a factor (1 is actual size). Defined by the Tauri host's shim only; the native app scales its web view."
+      "purpose": "Magnifies the document by a factor (1 is actual size). Defined by the Tauri host's shim only."
     },
     "setOverviewScrolling": {
       "arguments": [
@@ -493,7 +407,7 @@
         }
       ],
       "function": "peerSpecSetPresentation",
-      "purpose": "Sets the appearance (`light` or `dark`), the font stacks and the reading presentation of the host's theme: the text size in pixels (`minimumReaderSize` to `maximumReaderSize`), the line width (`narrow`, `medium`, `wide`, or `full` for no maximum) or an optional custom `widthPercent` (30 to 100, null selects the preset), and the line spacing (`compact` or `comfortable`), which apply to documents and discussion messages (REQ-094.3). `fontFamily` is the reading font's stack. Defined by the Tauri host's shim only; the native app's web view follows the system."
+      "purpose": "Sets the appearance (`light` or `dark`), the font stacks and the reading presentation of the host's theme: the text size in pixels (`minimumReaderSize` to `maximumReaderSize`), the line width (`narrow`, `medium`, `wide`, or `full` for no maximum) or an optional custom `widthPercent` (30 to 100, null selects the preset), and the line spacing (`compact` or `comfortable`), which apply to documents and discussion messages (REQ-094.3). `fontFamily` is the reading font's stack. Defined by the Tauri host's shim only."
     },
     "setReaderViewport": {
       "arguments": [
@@ -517,21 +431,6 @@
       ],
       "function": "peerSpecSetReaderViewport",
       "purpose": "Tells a frame whose host owns scrolling which part of the document is visible: the offset of its top and its height, in document CSS pixels, with the sequence of the last documentHeight scroll request the host applied (the frame keeps its own offset until the host applied its latest request). Sent when that changes. Defined by the Tauri host's shim only."
-    },
-    "startDiscussionOnFocusedBlock": {
-      "arguments": [
-        {
-          "limit": "maximumIdentifierBytes",
-          "name": "markerID",
-          "type": "string"
-        },
-        {
-          "name": "generationID",
-          "type": "string"
-        }
-      ],
-      "function": "peerSpecStartDiscussionOnFocusedBlock",
-      "purpose": "Starts a discussion on the focused marker's block, as its start control would (native macOS app only, with setDiscussionCreationEnabled)."
     },
     "zoomDiagram": {
       "arguments": [
@@ -1048,23 +947,6 @@
         }
       },
       "purpose": "The reader's source selection changed; null clears it."
-    },
-    "startDiscussion": {
-      "fields": {
-        "generation": {
-          "type": "string"
-        },
-        "geometry": {
-          "nullable": true,
-          "record": "viewportRectangle",
-          "type": "record"
-        },
-        "selection": {
-          "record": "selection",
-          "type": "record"
-        }
-      },
-      "purpose": "The user asked to start a discussion on a source selection from a block's start control. Sent only while setDiscussionCreationEnabled is on, which the native macOS app uses until it adopts pointer mode (SPEC-015 REQ-090)."
     }
   },
   "protocolVersion": 1,

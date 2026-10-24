@@ -2,7 +2,7 @@
 //! messages, anchors and reattachment, and the actions on a discussion (read state, rename,
 //! resolve, edit a message, copy, delete) and opening one in its own window. The core owns ordering, filters, unread state, paging,
 //! the editable message, attachment and every concurrency check; these commands only forward its
-//! calls on the lane the native app's FFI uses. Composing and sending are in `composer`.
+//! calls on the matching execution lane. Composing and sending are in `composer`.
 
 use peer_spec_core::anchors::{AnchorKind, Utf16Range};
 use peer_spec_core::conversations::{

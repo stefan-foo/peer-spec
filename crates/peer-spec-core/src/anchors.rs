@@ -51,7 +51,7 @@ impl Utf8Range {
     }
 }
 
-/// A UTF-16 half-open code-unit range as delivered by Swift/WebKit selection APIs.
+/// A UTF-16 half-open code-unit range as delivered by web selection APIs.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct Utf16Range {
     start: u64,
@@ -72,7 +72,7 @@ impl Utf16Range {
     }
 }
 
-/// Converts a Swift/WebKit UTF-16 range to exact UTF-8 byte offsets.
+/// Converts a UTF-16 selection range to exact UTF-8 byte offsets.
 ///
 /// The input must be the exact saved UTF-8 bytes. A range inside a non-BMP
 /// character's surrogate pair or outside the source is rejected instead of

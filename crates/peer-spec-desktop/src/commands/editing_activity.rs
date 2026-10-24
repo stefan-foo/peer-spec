@@ -1,8 +1,8 @@
 //! The editing activity of one specification: its mode, the durable request queue, per-specification
 //! options and the commands that act on them. The core owns every rule (which request may move,
 //! run now or be removed, what blocks a paused queue, whether Compact is available, the revision
-//! and version checks); these commands only forward its calls on the lane the native app's FFI
-//! uses. Each returns the activity snapshot the core computed after the change, or nothing where the
+//! and version checks); these commands only forward its calls on the matching execution
+//! lane. Each returns the activity snapshot the core computed after the change, or nothing where the
 //! core returns nothing. Reading starts no provider and wakes no dispatcher; queue changes arrive
 //! as `EditingChanged` notices and nothing here polls.
 

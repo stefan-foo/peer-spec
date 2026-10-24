@@ -1,7 +1,7 @@
 //! The app-wide defaults for agent edits: the approval default (`agent-edits.json`) and the
 //! `EditingOptions` the specifications use unless they override them (table `editing_defaults`).
 //! The core owns both formats and their validation; these commands only forward its calls on the
-//! lane the native app's FFI uses. A save replaces the whole value, so the interface reads the
+//! matching execution lane. A save replaces the whole value, so the interface reads the
 //! current value, changes one field and saves the result.
 
 use peer_spec_core::agent::scheduling::EditingOptions;
