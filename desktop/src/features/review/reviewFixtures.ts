@@ -1,5 +1,4 @@
 import type {
-  DiscussionPage,
   DocumentEntry,
   ProposalFile,
   ProposalPresentation,
@@ -200,34 +199,5 @@ export function reviewRow(presentation: ProposalPresentation): ProposalRow {
     ...presentation.detail.summary,
     placement_message_id: "message",
     is_outstanding: presentation.detail.summary.status === "Pending",
-  };
-}
-
-export function reviewDiscussionPage(ids = ["c1"]): DiscussionPage {
-  return {
-    has_more: false,
-    next_cursor: null,
-    items: ids.map((id, index) => ({
-      id,
-      specification_id: "spec",
-      project_id: null,
-      scope: "Global",
-      visibility: "Everyone",
-      may_delete: true,
-      title: id,
-      ordinal: index + 1,
-      message_version: 1,
-      resolution_version: 1,
-      read_message_version: 0,
-      resolved: false,
-      latest_message_ordinal: 1,
-      is_unread: true,
-      has_unread_agent_reply: false,
-      last_activity_at: null,
-      preview: null,
-      starter: null,
-      attention: "Review",
-      group: "ReadyForReview",
-    })),
   };
 }
