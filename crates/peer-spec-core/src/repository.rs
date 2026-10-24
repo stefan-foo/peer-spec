@@ -211,10 +211,11 @@ impl Workbench {
             cancellation,
         )?;
         // `%(HEAD)` marks the branch checked out in this worktree, so no separate symbolic-ref.
+        // Symbolic refs (`origin/HEAD`) are skipped, as the snapshot's branch list skips them.
         let refs = repository.text(
             &[
                 "for-each-ref",
-                "--format=%(HEAD)%(refname)",
+                "--format=%(HEAD)%(refname)%00%(symref)",
                 "refs/heads",
                 "refs/remotes",
             ],
@@ -223,9 +224,18 @@ impl Workbench {
         let mut current = None;
         let mut existing = std::collections::HashSet::new();
         for line in refs.lines().filter(|line| !line.is_empty()) {
-            let (marker, reference) = line.split_at_checked(1).ok_or_else(|| {
-                WorkbenchError::InvalidEncoding("Git returned an invalid branch record.".into())
-            })?;
+            let (marker, reference, symbolic) = line
+                .split_at_checked(1)
+                .and_then(|(marker, rest)| {
+                    rest.split_once('\0')
+                        .map(|(reference, symbolic)| (marker, reference, symbolic))
+                })
+                .ok_or_else(|| {
+                    WorkbenchError::InvalidEncoding("Git returned an invalid branch record.".into())
+                })?;
+            if !symbolic.is_empty() {
+                continue;
+            }
             if marker == "*" {
                 current = reference.strip_prefix("refs/heads/");
             }
@@ -1498,7 +1508,11 @@ fn last_fetch(common: &Path) -> Result<Option<i64>, WorkbenchError> {
     match std::fs::read_dir(common.join("worktrees")) {
         Ok(entries) => {
             for entry in entries {
-                directories.push(entry?.path());
+                let entry = entry?;
+                // Only directories are linked worktrees' Git directories; a stray file is not.
+                if entry.file_type()?.is_dir() {
+                    directories.push(entry.path());
+                }
             }
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
