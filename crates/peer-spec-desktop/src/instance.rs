@@ -1,6 +1,9 @@
 //! Single instance per data directory (D25, REQ-073.4). A second launch for a data directory that
 //! another Peer Spec process already uses hands over to that process, which focuses its window,
-//! and exits; a launch for a different data directory starts normally.
+//! and exits; a launch for a different data directory starts normally. Only a launch of the same
+//! build hands over: a different build (another executable, or the same one rebuilt) would
+//! otherwise quietly show the running build's window, so it starts on its own and the core's
+//! data-directory lock shows it the "in use" screen.
 //!
 //! `tauri-plugin-single-instance` keys its named mutex (Windows), D-Bus name (Linux) and socket
 //! (macOS) by the application identifier from `tauri.conf.json`. The host therefore replaces the
@@ -10,20 +13,36 @@
 
 use std::path::{Path, PathBuf};
 
-/// `base` extended with a fingerprint of `data_directory`, so every data directory has its own
-/// instance. The directory is canonicalized through its deepest existing ancestor
+/// `base` extended with a fingerprint of `data_directory` and `build` ([`build`]), so every data
+/// directory has its own instance per build. The directory is canonicalized through its deepest existing ancestor
 /// ([`stable_path`]), so spellings of one directory (trailing separators, `.` segments, links,
 /// drive-letter case) share an identifier, and the first launch, before the directory is created,
 /// gets the same identifier as later launches. The result uses only letters, digits, dots and
 /// hyphens, which every platform's instance mechanism accepts.
-pub(crate) fn identifier(base: &str, data_directory: &Path) -> String {
+pub(crate) fn identifier(base: &str, data_directory: &Path, build: u64) -> String {
     let mut text = stable_path(data_directory).to_string_lossy().into_owned();
     if cfg!(windows) {
         // Windows paths are case-insensitive; a directory that does not exist yet is not
         // normalized by the filesystem.
         text = text.to_lowercase();
     }
-    format!("{base}.{:016x}", fingerprint(text.as_bytes()))
+    format!("{base}.{:016x}.{build:016x}", fingerprint(text.as_bytes()))
+}
+
+/// A fingerprint of the running executable: its canonical path, size and modification time, so
+/// a rebuilt or different executable gets another one and copies of one launch agree. An
+/// executable that cannot be located or read gives the error.
+pub(crate) fn build() -> std::io::Result<u64> {
+    let executable = std::fs::canonicalize(std::env::current_exe()?)?;
+    let metadata = std::fs::metadata(&executable)?;
+    let modified = metadata
+        .modified()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_nanos());
+    let mut bytes = executable.to_string_lossy().into_owned().into_bytes();
+    bytes.extend_from_slice(&metadata.len().to_le_bytes());
+    bytes.extend_from_slice(&modified.to_le_bytes());
+    Ok(fingerprint(&bytes))
 }
 
 /// The canonical form of the deepest existing ancestor of `path` (made absolute) with the
@@ -72,13 +91,14 @@ mod tests {
         std::fs::create_dir_all(&second).expect("a temporary directory");
 
         let base = "local.peerspec.desktop";
-        let identifier_first = identifier(base, &first);
-        assert_eq!(identifier_first, identifier(base, &first.join(".")));
+        let identifier_first = identifier(base, &first, 1);
+        assert_eq!(identifier_first, identifier(base, &first.join("."), 1));
         assert_eq!(
             identifier_first,
-            identifier(base, &second.join("..").join("first"))
+            identifier(base, &second.join("..").join("first"), 1)
         );
-        assert_ne!(identifier_first, identifier(base, &second));
+        assert_ne!(identifier_first, identifier(base, &second, 1));
+        assert_ne!(identifier_first, identifier(base, &first, 2));
         assert!(identifier_first.starts_with("local.peerspec.desktop."));
         assert!(
             identifier_first
@@ -95,10 +115,16 @@ mod tests {
             std::env::temp_dir().join(format!("peerspec-instance-created-{}", std::process::id()));
         let data = root.join("nested").join("data");
         let base = "local.peerspec.desktop";
-        let before = identifier(base, &data);
+        let before = identifier(base, &data, 1);
         std::fs::create_dir_all(&data).expect("a temporary directory");
-        let after = identifier(base, &data);
+        let after = identifier(base, &data, 1);
         std::fs::remove_dir_all(&root).expect("the temporary directory is removed");
         assert_eq!(before, after);
+    }
+
+    #[test]
+    fn one_executable_has_one_build_fingerprint() {
+        let first = build().expect("the test executable is readable");
+        assert_eq!(first, build().expect("the test executable is readable"));
     }
 }

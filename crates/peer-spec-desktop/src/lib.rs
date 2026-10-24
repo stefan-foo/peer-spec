@@ -87,10 +87,17 @@ pub fn run() {
     let mut context = tauri::generate_context!();
     content::permit_isolation_frame(&mut context);
     let mut builder = tauri::Builder::default().runtime(runtime);
-    // One instance per data directory (D25): the identifier the plugin keys on carries the
-    // directory. A launch whose arguments are invalid has no directory and shows that error.
-    if let Ok(data_directory) = launched.resolved_data_directory() {
-        let identifier = instance::identifier(&context.config().identifier, &data_directory);
+    // One instance per data directory and build (D25): the identifier the plugin keys on carries
+    // both. A launch whose arguments are invalid has no directory and shows that error; one whose
+    // executable cannot be read skips the hand-over and meets the data-directory lock instead.
+    let build = instance::build().inspect_err(|error| {
+        log::warning(
+            "desktop.instance",
+            format_args!("could not fingerprint the executable: {error}"),
+        );
+    });
+    if let (Ok(data_directory), Ok(build)) = (launched.resolved_data_directory(), build) {
+        let identifier = instance::identifier(&context.config().identifier, &data_directory, build);
         context.config_mut().identifier = identifier;
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
             // The plugin calls this on the main thread, inside the second launch's blocking
