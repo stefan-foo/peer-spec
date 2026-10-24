@@ -502,7 +502,10 @@ mod tests {
         assert_eq!(codex.refresh_limits, UsageActionSupport::Available);
         assert_eq!(codex.account_limits, UsageSupport::Reported);
         assert_eq!(codex.cost, UsageSupport::NotReported);
-        assert_eq!(ProviderKind::ClaudeCode.usage().cost, UsageSupport::Reported);
+        assert_eq!(
+            ProviderKind::ClaudeCode.usage().cost,
+            UsageSupport::Reported
+        );
         assert_eq!(ProviderKind::OpenCode.usage().cost, UsageSupport::Partial);
         assert_eq!(
             codex.compact_now,

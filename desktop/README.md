@@ -25,14 +25,14 @@ The React and TypeScript interface of the Tauri desktop app (SPEC-008). The Taur
 
 ## Layout
 
-| Path                   | Contents                                                                                                                                                         |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/app/`             | Entry point and the window shell (title-bar toolbar, layout)                                                                                                     |
+| Path                   | Contents                                                                                                                                                                     |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/app/`             | Entry point and the window shell (title-bar toolbar, layout)                                                                                                                 |
 | `src/features/<area>/` | One folder per feature area (`projects`, `reader`, `discussions`, `composer`, `agent`, `editing`, `review`, `settings`, ...); components, hooks and their tests side by side |
-| `src/theme/`           | Design tokens (`tokens.css`), appearance and the per-OS theme layer                                                                                              |
-| `src/components/`      | Shared controls on native elements and the icon set (`icons/`, by meaning) (T2.6, DESIGN.md)                                                                     |
-| `src/ipc/`             | Typed calls to host commands and channels                                                                                                                        |
-| `src/generated/`       | Generated bindings (T2.2)                                                                                                                                        |
+| `src/theme/`           | Design tokens (`tokens.css`), appearance and the per-OS theme layer                                                                                                          |
+| `src/components/`      | Shared controls on native elements and the icon set (`icons/`, by meaning) (T2.6, DESIGN.md)                                                                                 |
+| `src/ipc/`             | Typed calls to host commands and channels                                                                                                                                    |
+| `src/generated/`       | Generated bindings (T2.2)                                                                                                                                                    |
 
 ## Build and run on Windows
 

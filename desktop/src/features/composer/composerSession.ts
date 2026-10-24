@@ -1359,7 +1359,12 @@ export class ComposerSession {
    */
   private admitAfterTurn(): void {
     const { pendingAction: pending, activeRunId, messageVersion } = this.current;
-    if (pending?.waitsForTurn !== true || pending.admitting || activeRunId !== null || messageVersion === null)
+    if (
+      pending?.waitsForTurn !== true ||
+      pending.admitting ||
+      activeRunId !== null ||
+      messageVersion === null
+    )
       return;
     this.enteredCoreAdmission = false;
     this.patchPending({ waitsForTurn: false, expectedMessageVersion: messageVersion });

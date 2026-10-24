@@ -678,7 +678,10 @@ mod tests {
         let mut run = app.agent_run(&fixture.run_id).unwrap();
         bind_context(&fixture, &run.context_id);
         record(&app, &run, report(10, Some(100)));
-        assert_eq!(app.context_usage(&fixture.conversation_id).unwrap().cost, None);
+        assert_eq!(
+            app.context_usage(&fixture.conversation_id).unwrap().cost,
+            None
+        );
         run.requested_model = ModelRef {
             provider: ProviderKind::ClaudeCode,
             model_id: "claude-haiku-4-5".into(),
