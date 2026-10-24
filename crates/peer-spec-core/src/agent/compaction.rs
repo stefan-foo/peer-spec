@@ -22,7 +22,8 @@
 //! The provider's compaction clears what the context is on record as having received
 //! ([`mark_compacted`]), so its next turn states everything again (SPEC-026 D7). The reservation
 //! is in memory only: a compaction never outlives the process, and an interrupted one has already
-//! cleared that record.
+//! cleared that record. Beginning and ending it announce the discussion (`ConversationChanged`),
+//! so its other composers learn what Send and `/compact` do now.
 //!
 //! Dependency direction: uses `asks`, `continuity`, `scheduling`, `workspace`,
 //! `new_specification`, the repository context and the provider modules; the interface calls it
@@ -39,7 +40,7 @@ use super::{
 };
 use crate::conversations::DiscussionOwner;
 use crate::execution::recover_lock;
-use crate::{Cancellation, CoreState, Workbench, WorkbenchError};
+use crate::{Cancellation, CoreState, Workbench, WorkbenchError, WriterSection};
 use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
 use serde_json::Value;
@@ -138,26 +139,19 @@ pub(super) struct CompactionTarget {
 }
 
 /// The discussions whose agent context is compacting now, each with its compaction's
-/// cancellation. Owned by the agent runtime; entries are removed by their guards.
+/// cancellation. Owned by the agent runtime; entries are added by
+/// [`Workbench::begin_compaction`] and removed by their guards.
 #[derive(Default)]
 pub(crate) struct Compactions(Mutex<HashMap<String, Cancellation>>);
 
-/// A discussion's entry in [`Compactions`]; removed on drop.
+/// A discussion's entry in [`Compactions`]. Its drop removes the entry and announces the change
+/// ([`announce`]); it must not be dropped while its thread holds the writer.
 struct CompactionGuard<'a> {
-    compactions: &'a Compactions,
+    workbench: &'a Workbench,
     conversation_id: String,
 }
 
 impl Compactions {
-    /// Reserves `conversation_id`. Call under the writer, after [`plan`] found it free.
-    fn begin(&self, conversation_id: &str, cancellation: &Cancellation) -> CompactionGuard<'_> {
-        recover_lock(&self.0).insert(conversation_id.to_owned(), cancellation.clone());
-        CompactionGuard {
-            compactions: self,
-            conversation_id: conversation_id.to_owned(),
-        }
-    }
-
     /// Whether the agent context of `conversation_id` is compacting
     /// ([`asks::discussion_busy`]).
     pub(super) fn contains(&self, conversation_id: &str) -> bool {
@@ -172,10 +166,58 @@ impl Compactions {
     }
 }
 
+impl Workbench {
+    /// Reserves `conversation_id` for a compaction under the writer `state`, after [`plan`] found
+    /// it free, and announces it. Errors: the announcement's write, which leaves it unreserved.
+    fn begin_compaction(
+        &self,
+        state: &WriterSection<'_>,
+        conversation_id: &str,
+        cancellation: &Cancellation,
+    ) -> Result<CompactionGuard<'_>, WorkbenchError> {
+        let compactions = &self.agents.compactions.0;
+        recover_lock(compactions).insert(conversation_id.to_owned(), cancellation.clone());
+        if let Err(error) = announce(state, conversation_id) {
+            // No guard exists yet: its drop would wait for the writer `state` holds.
+            recover_lock(compactions).remove(conversation_id);
+            return Err(error);
+        }
+        Ok(CompactionGuard {
+            workbench: self,
+            conversation_id: conversation_id.to_owned(),
+        })
+    }
+}
+
 impl Drop for CompactionGuard<'_> {
     fn drop(&mut self) {
-        recover_lock(&self.compactions.0).remove(&self.conversation_id);
+        recover_lock(&self.workbench.agents.compactions.0).remove(&self.conversation_id);
+        let announced = self
+            .workbench
+            .writer()
+            .and_then(|state| announce(&state, &self.conversation_id));
+        if let Err(error) = announced {
+            crate::diagnostics_log::warning(
+                "agent.compaction",
+                format_args!(
+                    "the end of a compaction was not announced ({})",
+                    error.code()
+                ),
+            );
+        }
     }
+}
+
+/// Announces that `conversation_id` began or ended compacting, which changes what Send and
+/// `/compact` do there: a new change version of the discussion makes its `ConversationChanged`
+/// newer, so every composer of the discussion re-reads its state. Call under the writer, outside
+/// a transaction.
+fn announce(state: &WriterSection<'_>, conversation_id: &str) -> Result<(), WorkbenchError> {
+    state.store.connection.execute(
+        "UPDATE conversations SET version=version+1 WHERE id=?1",
+        [conversation_id],
+    )?;
+    crate::conversations::publish_changed(state, conversation_id)
 }
 
 /// The refusal of the discussion's turn while its context compacts.
@@ -325,25 +367,29 @@ fn target(
     let Some((Some(thread_id), Some(provider), Some(boundary), policy_version)) = bound else {
         return Ok(Err(NoContext));
     };
-    let latest: Option<String> = connection
+    // Only the model (with its provider) and level of the latest turn, not its whole snapshot:
+    // the composer reads this on every refresh.
+    let latest = connection
         .query_row(
-            "SELECT snapshot FROM agent_runs WHERE conversation_id=?1
+            "SELECT json_extract(snapshot,'$.requested_model'),
+                    json_extract(snapshot,'$.requested_reasoning_effort')
+             FROM agent_runs WHERE conversation_id=?1
                  AND json_extract(snapshot,'$.context_id')=?2 ORDER BY ordinal DESC LIMIT 1",
             [conversation_id, &context_id],
-            |row| row.get(0),
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
         )
         .optional()?;
-    let Some(latest) = latest else {
+    let Some((model, reasoning_effort)) = latest else {
         return Ok(Err(NoContext));
     };
-    let latest: super::AgentRun = serde_json::from_str(&latest)?;
+    let model: ModelRef = serde_json::from_str(&model)?;
     // A context whose latest turn used another provider is ended by its next admission.
-    if ProviderKind::from_id(&provider) != Some(latest.requested_model.provider)
+    if ProviderKind::from_id(&provider) != Some(model.provider)
         || continuity::unusable(connection, &context_id, None)?
     {
         return Ok(Err(ContextCannotContinue));
     }
-    let provider = latest.requested_model.provider;
+    let provider = model.provider;
     let boundary: Value = serde_json::from_str(&boundary)?;
     if provider.compact_now(Some(&boundary)) != UsageActionSupport::Available {
         return Ok(Err(ProviderCannotCompact { provider }));
@@ -352,8 +398,8 @@ fn target(
         CompactionTarget {
             context_id,
             thread_id,
-            model: latest.requested_model,
-            reasoning_effort: latest.requested_reasoning_effort,
+            model,
+            reasoning_effort,
             boundary,
             policy_version,
         },
@@ -395,7 +441,8 @@ impl Workbench {
                 conversation_id,
             )? {
                 Plan::Now { target, provider } => {
-                    let reservation = self.agents.compactions.begin(conversation_id, cancellation);
+                    let reservation =
+                        self.begin_compaction(&state, conversation_id, cancellation)?;
                     (target, provider, owner, reservation)
                 }
                 Plan::BeforeNextRequest { specification_id } => {
@@ -459,10 +506,19 @@ impl Workbench {
                 Err(CompactUnavailableReason::ProviderCannotCompact { provider }.refusal())
             }
         };
-        let cleanup = std::fs::remove_dir_all(&directory);
-        let outcome = outcome?;
-        cleanup?;
-        Ok(outcome)
+        // The provider's outcome stands whether or not its temporary folder goes: a folder left
+        // behind is handed to storage cleanup, which clears `agent-compactions`
+        // (`storage_maintenance`), and the failure is logged by its kind only.
+        if let Err(error) = std::fs::remove_dir_all(&directory) {
+            crate::diagnostics_log::warning(
+                "agent.compaction",
+                format_args!(
+                    "a compaction's temporary folder was left for storage cleanup ({:?})",
+                    error.kind()
+                ),
+            );
+        }
+        outcome
     }
 }
 

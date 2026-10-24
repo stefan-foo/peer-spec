@@ -3,7 +3,8 @@
 //! session's inbox and returns at once. The compaction runs in the session's agent loop with the
 //! session's model; `session.compaction.started` names the admitted input, the session's next
 //! `session.compaction.ended` is its outcome and `session.compaction.failed` its failure. The event stream is subscribed first, as a turn's is,
-//! because events are live only. A stop interrupts the session.
+//! because events are live only. A stop, the deadline, silence or a closed stream interrupts the
+//! session.
 use super::http::{SILENCE_LIMIT, StreamItem};
 use super::turn::{
     await_connected, boundary, interrupt_session, message_id, resume_session, segment,
@@ -31,7 +32,8 @@ use std::time::{Duration, Instant};
 ///
 /// Errors: a context bound under other paths or policy, or a session the server no longer knows
 /// (`ContextRefused`); a refused request, a failed compaction, an ended stream or an outcome not
-/// known within [`COMPACTION_LIMIT`] (`Unavailable`); a stop (`Cancelled`).
+/// known within [`COMPACTION_LIMIT`] (`Unavailable`); a stop (`Cancelled`). A stop and an
+/// unknown outcome interrupt the session.
 pub(in crate::agent) fn compact(
     state: &CoreState,
     target: &CompactionTarget,
@@ -70,13 +72,14 @@ pub(in crate::agent) fn compact(
         input: &input,
         started: false,
     };
-    loop {
+    // A stop, the deadline, silence or a closed stream interrupts the session, so the server does
+    // not go on compacting a context Peer Spec no longer waits for.
+    let failure = loop {
         if let Err(stopped) = stop.check() {
-            interrupt_session(&http, session);
-            return Err(stopped);
+            break stopped;
         }
         if Instant::now() >= deadline {
-            return Err(timed_out(ProviderKind::OpenCode));
+            break timed_out(ProviderKind::OpenCode);
         }
         match events.receiver.recv_timeout(Duration::from_millis(50)) {
             Ok(Ok(StreamItem::Event(event))) => {
@@ -87,18 +90,18 @@ pub(in crate::agent) fn compact(
             }
             Ok(Ok(StreamItem::Heartbeat | StreamItem::Connected)) => last_item = Instant::now(),
             Ok(Err(_)) | Err(mpsc::RecvTimeoutError::Disconnected) => {
-                return Err(unavailable(
+                break unavailable(
                     "OpenCode closed its event stream before it finished compacting.",
-                ));
+                );
             }
             Err(mpsc::RecvTimeoutError::Timeout) if last_item.elapsed() >= SILENCE_LIMIT => {
-                return Err(unavailable(
-                    "OpenCode stopped sending events while compacting.",
-                ));
+                break unavailable("OpenCode stopped sending events while compacting.");
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
-    }
+    };
+    interrupt_session(&http, session);
+    Err(failure)
 }
 
 /// The progress of the admitted compaction `input` in `session`: `session.compaction.started`
