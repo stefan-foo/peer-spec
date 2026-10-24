@@ -80,8 +80,8 @@ describe("composer model control", () => {
     state.models.pickable.models = [model];
     state.approvals.offered = ["ask", "full_access"];
     const container = render();
-    const button = query(container, "[data-approvals]");
-    expect(button.getAttribute("data-approvals")).toBe("ask");
+    const button = query(container, "[data-approvals] button");
+    expect(query(container, "[data-approvals]").getAttribute("data-approvals")).toBe("ask");
     expect(button.getAttribute("aria-label")).toBe("Approvals: Ask");
     expect(button.textContent).toBe("");
     click(button);
@@ -122,7 +122,7 @@ describe("composer model control", () => {
     Object.assign(state.approvals, { status: { kind: "failed", message: "The mode could not be read." } });
     const container = render();
     expect(query(container, "[data-approvals]").getAttribute("data-approvals")).toBe("failed");
-    click(query(container, "[data-approvals]"));
+    click(query(container, "[data-approvals] button"));
     expect(document.body.textContent).toContain("The mode could not be read.");
     Object.assign(state.approvals, saved);
   });

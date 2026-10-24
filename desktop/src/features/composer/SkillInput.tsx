@@ -153,7 +153,6 @@ export function SkillInput({
   sources,
   catalogs,
   onChooseItem,
-  children,
 }: {
   editor: ProjectionEditor;
   projection: Projection;
@@ -197,8 +196,6 @@ export function SkillInput({
    * or `null` when the text did not change.
    */
   onChooseItem?: (item: CompletionItem, start: number, end: number) => number | null;
-  /** Controls drawn over the field's frame (a composer's hover actions); they belong to the composer, not the input. */
-  children?: ReactNode;
 }) {
   const field = useRef<HTMLTextAreaElement>(null);
   const layer = useRef<HTMLDivElement>(null);
@@ -528,7 +525,6 @@ export function SkillInput({
           completion.track("", 0, true);
         }}
       />
-      {children}
       {frame !== null && popupHost !== null && (
         <SkillPopup
           id={popupId}
