@@ -163,34 +163,6 @@ impl Workbench {
     }
 }
 
-/// Records `text` as the first notice of the admitted run `run_id`, inside the caller's admission
-/// transaction (a turn that starts a new provider session on its own). The turn's evidence
-/// capture ([`begin`]) keeps it.
-pub(super) fn admission_notice(
-    connection: &Connection,
-    run_id: &str,
-    text: &str,
-) -> Result<(), WorkbenchError> {
-    let steps = [RecordedStep {
-        id: String::new(),
-        step: RunWorkStep {
-            kind: RunWorkStepKind::Notice,
-            label: bounded(text, LABEL_LIMIT),
-            detail: None,
-            started_at: None,
-            ended_at: None,
-        },
-    }];
-    let changed = connection.execute(
-        "UPDATE agent_runs SET snapshot=json_set(snapshot,'$.work_steps',json(?2)) WHERE id=?1",
-        params![run_id, serde_json::to_string(&steps)?],
-    )?;
-    if changed != 1 {
-        return Err(unavailable("Agent run is unavailable."));
-    }
-    Ok(())
-}
-
 /// Starts evidence capture once the adapter starts a provider turn, without inventing a step.
 pub(super) fn begin(core: &CoreState, run_id: &str) -> Result<TurnWorkSteps, WorkbenchError> {
     let state = core

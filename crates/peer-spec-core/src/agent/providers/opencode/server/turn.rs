@@ -150,8 +150,8 @@ pub(in crate::agent) fn turn(
                 None,
             )?;
             // A session the server no longer knows (removed, or OpenCode's data reset) cannot
-            // continue: the refusal marks the run, and the next turn starts a new context with a
-            // "New OpenCode session" notice like any other unusable context.
+            // continue: the refusal marks the run, and the next turn starts a new context like any
+            // other unusable context.
             if read.status == 404 {
                 return Err(continuity::refused());
             }
