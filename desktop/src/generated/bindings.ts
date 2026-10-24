@@ -958,6 +958,38 @@ export type CommitSource = {
 	commit_present: boolean,
 };
 
+/**  What `/compact` does in a discussion now. */
+export type CompactCommand = 
+/**  It compacts the discussion's agent context at once. */
+"CompactsNow" | 
+/**
+ *  The specification works in One session: it sets "Compact before next request" of the
+ *  shared session.
+ */
+"CompactsBeforeNextRequest" | 
+/**  It cannot be sent now. */
+{ Unavailable: {
+	reason: CompactUnavailableReason,
+} };
+
+/**  Why `/compact` cannot be sent now. Interfaces map each reason to text. */
+export type CompactUnavailableReason = 
+/**
+ *  The discussion has no agent context bound to a provider session yet (also an unposted
+ *  discussion).
+ */
+"NoContext" | 
+/**  The discussion's own turn is reserved. */
+"TurnRunning" | 
+/**  The discussion's context is compacting already. */
+"Compacting" | 
+/**  The provider of the context (in One session: of the worker) cannot compact it. */
+{ ProviderCannotCompact: {
+	provider: ProviderKind,
+} } | 
+/**  The context cannot continue ([`continuity::unusable`]): its next turn starts a new one. */
+"ContextCannotContinue";
+
 /**  What Compact now did. */
 export type CompactionOutcome = 
 /**  The provider compacted the context; its next turn states everything again. */
@@ -966,7 +998,12 @@ export type CompactionOutcome =
  *  The provider found nothing to compact (Claude Code: not enough messages yet) and left the
  *  context as it was.
  */
-"NothingToCompact";
+"NothingToCompact" | 
+/**
+ *  The specification works in One session: its next request compacts the shared session
+ *  first ("Compact before next request").
+ */
+"ScheduledBeforeNextRequest";
 
 /**
  *  Durable discussion choices. An absent model uses the saved provider defaults until selected.
@@ -1103,6 +1140,11 @@ export type ComposerState = {
 	 *  discovered, which the core cannot start from here.
 	 */
 	image_input: InputSupport,
+	/**
+	 *  What `/compact` does now ([`Workbench::compact_agent_context`]): it compacts your agent's
+	 *  context, in One session it sets "Compact before next request", or why it cannot be sent.
+	 */
+	compact_command: CompactCommand,
 };
 
 /**  Additional captured authority, independent of edit approval and execution order. */
@@ -4630,7 +4672,7 @@ export type UsageCapabilities = {
 	/**
 	 *  Compact now: compact a discussion's context at once, outside a turn (the composer's
 	 *  `/compact`, `Workbench::compact_agent_context`). For OpenCode it depends on how the
-	 *  context's session is driven, which a context reading judges (`compaction::support`).
+	 *  context's session is driven, which a context reading judges ([`Self::compact_now`]).
 	 */
 	compact_now: UsageActionSupport,
 };

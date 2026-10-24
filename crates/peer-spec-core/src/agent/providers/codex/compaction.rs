@@ -12,9 +12,11 @@ use super::{
     transport::{Frame, LATE_FRAME_BOUND, Transport},
 };
 use crate::agent::{
-    AgentRun,
+    AgentRun, ProviderKind,
     capture::{Capture, SessionPlace},
-    compaction::{CompactionOutcome, CompactionTarget},
+    compaction::{
+        COMPACTION_LIMIT, CompactionOutcome, CompactionTarget, mark_compacted, timed_out,
+    },
     continuity, persistence,
     policy::ContainmentPolicy,
     runner::persist,
@@ -27,9 +29,6 @@ use rusqlite::params;
 use serde_json::{Value, json};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-
-/// How long a compaction may take before its outcome counts as uncertain.
-const COMPACTION_LIMIT: Duration = Duration::from_secs(120);
 
 pub(in crate::agent) fn maintain(
     state: &Arc<CoreState>,
@@ -72,18 +71,19 @@ pub(in crate::agent) fn maintain(
             persist(state, run)?;
             Ok(())
         }
-        Err(Ended::Rejected(error)) => {
-            // A rejected request changed nothing: the context is not fenced.
-            let guard = state
-                .writer()
-                .map_err(|_| unavailable("Workbench storage unavailable."))?;
-            continuity::clear_pending(&guard.store.connection, run)?;
-            Err(worker_refusal(error))
-        }
-        Err(Ended::Failed(error)) => Err(worker_refusal(error)),
         Err(Ended::Uncertain) => Err(unavailable(
             "Worker compaction outcome is uncertain. The job was not submitted; its context requires explicit recovery or fresh context.",
         )),
+        Err(ended) => {
+            if matches!(ended, Ended::Rejected(_)) {
+                // A rejected request changed nothing: the context is not fenced.
+                let guard = state
+                    .writer()
+                    .map_err(|_| unavailable("Workbench storage unavailable."))?;
+                continuity::clear_pending(&guard.store.connection, run)?;
+            }
+            Err(worker_refusal(ended.into_error()))
+        }
     }
 }
 
@@ -166,19 +166,9 @@ pub(in crate::agent) fn compact_context(
         return Err(continuity::refused());
     }
     stop.check()?;
-    {
-        let guard = state
-            .writer()
-            .map_err(|_| unavailable("Workbench storage is unavailable."))?;
-        continuity::compacted(&guard.store.connection, &target.context_id)?;
-    }
-    match compact(&mut transport, &target.thread_id, stop) {
-        Ok(()) => Ok(CompactionOutcome::Compacted),
-        Err(Ended::Rejected(error) | Ended::Failed(error)) => Err(error),
-        Err(Ended::Uncertain) => Err(unavailable(
-            "Codex did not finish compacting within 120 seconds. The next turn states everything again.",
-        )),
-    }
+    mark_compacted(state, target)?;
+    compact(&mut transport, &target.thread_id, stop).map_err(Ended::into_error)?;
+    Ok(CompactionOutcome::Compacted)
 }
 
 /// How a compaction that did not succeed ended.
@@ -190,6 +180,17 @@ enum Ended {
     Failed(WorkbenchError),
     /// Nothing decided it within [`COMPACTION_LIMIT`].
     Uncertain,
+}
+
+impl Ended {
+    /// The error of a compaction that ended so: Codex's refusal or failure, or the shared
+    /// timed-out refusal.
+    fn into_error(self) -> WorkbenchError {
+        match self {
+            Self::Rejected(error) | Self::Failed(error) => error,
+            Self::Uncertain => timed_out(ProviderKind::Codex),
+        }
+    }
 }
 
 /// Sends `thread/compact/start` for `thread_id` and waits, at most [`COMPACTION_LIMIT`], for its
@@ -259,9 +260,7 @@ impl CompactionProgress {
     fn observe(&mut self, frame: &Frame) -> Result<bool, WorkbenchError> {
         if frame.id == Some(json!(self.request)) && frame.method.is_none() {
             if frame.error.is_some() {
-                return Err(unavailable(
-                    "Codex rejected the compaction.",
-                ));
+                return Err(unavailable("Codex rejected the compaction."));
             }
             self.acknowledged = frame.result.as_ref().is_some_and(Value::is_object);
         } else if frame.params["threadId"].as_str() == Some(&self.thread_id) {
@@ -307,9 +306,7 @@ impl CompactionProgress {
                         && self.turn.as_deref() == frame.params["turn"]["id"].as_str() =>
                 {
                     if frame.params["turn"]["status"] != "completed" {
-                        return Err(unavailable(
-                            "Codex did not complete the compaction.",
-                        ));
+                        return Err(unavailable("Codex did not complete the compaction."));
                     }
                     self.turn_completed = true;
                 }

@@ -285,8 +285,8 @@ export interface ComposerSnapshot {
   saveFailure: string | null;
   refinement: RefinementState;
   refinementFailure: string | null;
-  /** `/compact` is compacting your agent's context; Stop cancels it. */
-  compacting: boolean;
+  /** The operation of `/compact` compacting your agent's context, `null` when none runs; Stop cancels it. */
+  compactionOperation: string | null;
   /** Text or choices that the core has not confirmed yet. */
   unsaved: boolean;
   /** Files being added, after the draft's stored attachments in the order they were chosen. */
@@ -357,7 +357,6 @@ export class ComposerSession {
   private humanRead: { conversationId: string; version: number; message: Message | null } | null = null;
   private enteredCoreAdmission = false;
   private refinementOperation: string | null = null;
-  private compactionOperation: string | null = null;
   /** Counts edits, so a refinement of older text is never applied over newer text. */
   private edits = 0;
   private posted: ((receipt: SubmitReceipt) => void) | null = null;
@@ -409,7 +408,7 @@ export class ComposerSession {
       saveFailure: null,
       refinement: { kind: "idle" },
       refinementFailure: null,
-      compacting: false,
+      compactionOperation: null,
       unsaved: false,
       pendingAttachments: [],
       attachmentPreviews: new Map(),
@@ -1537,18 +1536,18 @@ export class ComposerSession {
   // --- compact now -----------------------------------------------------------------------------
 
   /**
-   * `/compact` sent: compacts your agent's context for discussion `conversationId` now, outside a
-   * turn, as its own long operation. The command's text leaves the draft and nothing is posted;
-   * {@link ComposerSnapshot.compacting} holds until the core settles it, and success adds nothing
-   * else. A refusal or failure is the composer's failure; {@link cancelCompaction} stops it.
+   * `/compact` sent: does what the core decides for discussion `conversationId`, as its own long
+   * operation: compacts your agent's context now, outside a turn, or in One session sets "Compact
+   * before next request". The command's text leaves the draft and nothing is posted;
+   * {@link ComposerSnapshot.compactionOperation} holds until the core settles it, and success adds
+   * nothing else. A refusal or failure is the composer's failure; {@link cancelCompaction} stops it.
    */
   async compactContext(conversationId: string): Promise<void> {
-    const { posting, submissionPending } = this.current;
-    if (posting || submissionPending || this.compactionOperation !== null) return;
+    const { posting, submissionPending, compactionOperation } = this.current;
+    if (posting || submissionPending || compactionOperation !== null) return;
     const operation = this.deps.newId();
-    this.compactionOperation = operation;
     this.replaceProjection(emptyProjection);
-    this.patch({ compacting: true, failure: null, steerRefusal: null });
+    this.patch({ compactionOperation: operation, failure: null, steerRefusal: null });
     try {
       await this.deps.api.compactAgentContext(operation, conversationId);
     } catch (error: unknown) {
@@ -1556,14 +1555,15 @@ export class ComposerSession {
         this.patch({ failure: `Your agent's context was not compacted. ${failureWording(error)}` });
       }
     } finally {
-      this.compactionOperation = null;
-      this.patch({ compacting: false });
+      this.patch({ compactionOperation: null });
+      // What `/compact` does now changed with it.
+      this.requestState();
     }
   }
 
   /** Stop while compacting: cancels the compaction, which then settles as cancelled. */
   cancelCompaction(): void {
-    const operation = this.compactionOperation;
+    const operation = this.current.compactionOperation;
     if (operation === null) return;
     this.deps.api.cancelOperation(operation).catch((error: unknown) => {
       this.patch({ failure: `The compaction could not be stopped: ${describeFailure(error)}` });

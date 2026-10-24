@@ -47,6 +47,7 @@ const readyState: ComposerState = {
   agents: [],
   attachments_unavailable: null,
   image_input: "Supported",
+  compact_command: "CompactsNow",
 };
 
 /** The core's answer while the discussion's own turn `r1` runs. */
@@ -88,7 +89,7 @@ function snapshot(overrides: Partial<ComposerSnapshot>): ComposerSnapshot {
     saveFailure: null,
     refinement: { kind: "idle" },
     refinementFailure: null,
-    compacting: false,
+    compactionOperation: null,
     unsaved: false,
     pendingAttachments: [],
     attachmentPreviews: new Map(),
