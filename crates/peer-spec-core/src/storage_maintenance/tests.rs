@@ -223,7 +223,7 @@ fn cleanup_preserves_discussions_drafts_pending_proposals_and_history_after_rest
     assert!(row(&usage, StorageCategory::SavedHistory).bytes > 0);
     let result = app.clear_temporary_storage(&Cancellation::new()).unwrap();
     assert_eq!(result.removed_bytes, usage.reclaimable_bytes);
-    assert_eq!(result.removed_items, 1 + TEMPORARY_DIRECTORIES.len());
+    assert_eq!(result.removed_items, 1 + TEMPORARY_DIRECTORIES.len() as u64);
     assert_eq!(result.usage.reclaimable_bytes, 0);
     assert!(!scratch.exists());
     assert_eq!(
