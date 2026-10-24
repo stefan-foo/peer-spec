@@ -48,7 +48,10 @@ pub async fn provider_cost(
     provider: ProviderKind,
 ) -> Result<ProviderCost, WorkbenchFailure> {
     let workbench = workbench(&launched)?;
-    submit(Lane::Interactive, move |_| workbench.provider_cost(provider)).await
+    submit(Lane::Interactive, move |_| {
+        workbench.provider_cost(provider)
+    })
+    .await
 }
 
 /// Refreshes the provider's account limits. `Opened` (a usage view opened) reuses a read within

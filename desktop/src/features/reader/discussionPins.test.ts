@@ -98,6 +98,10 @@ describe("discussionPins", () => {
       personColor(ownPin),
       null,
     ]);
-    expect(discussionPins(pinned, null, ownPin).map((pin) => pin.color)).toEqual([personColor("a".repeat(64)), null, null]);
+    expect(discussionPins(pinned, null, ownPin).map((pin) => pin.color)).toEqual([
+      personColor("a".repeat(64)),
+      null,
+      null,
+    ]);
   });
 });

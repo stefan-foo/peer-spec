@@ -290,7 +290,11 @@ describe("A failed run", () => {
 
   it("waits for the discussion's turn when the core refuses while it runs, then admits on its own", async () => {
     const host = fakeApi();
-    let snapshot: { conversation: { message_version: number }; active_run_id: string | null; latest_run_id: string } = {
+    let snapshot: {
+      conversation: { message_version: number };
+      active_run_id: string | null;
+      latest_run_id: string;
+    } = {
       conversation: { message_version: 7 },
       active_run_id: "r1",
       latest_run_id: "r1",

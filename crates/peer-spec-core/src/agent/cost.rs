@@ -431,7 +431,9 @@ mod tests {
         ] {
             assert_eq!(decimal(text).to_string(), shown, "{text}");
         }
-        for invalid in ["", "-1", "+1", "1.", ".5", "1,5", "abc", "1e", "NaN", "1e-40"] {
+        for invalid in [
+            "", "-1", "+1", "1.", ".5", "1,5", "abc", "1e", "NaN", "1e-40",
+        ] {
             assert_eq!(Decimal::parse(invalid), None, "{invalid}");
         }
         // 0.1 + 0.2 is exact, unlike binary floats.

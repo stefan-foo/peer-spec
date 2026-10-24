@@ -132,7 +132,12 @@ describe("failed state", () => {
     expect(quick.interim).toBe("Half an answer");
     expect(quick.interimHtml).toBe("<p>Half an answer</p>");
     // The core's in-progress placeholder is not the agent's text.
-    const placeholder = workLineModel("Stopped", null, Date.parse(end), "Preparing response and suggested changes…");
+    const placeholder = workLineModel(
+      "Stopped",
+      null,
+      Date.parse(end),
+      "Preparing response and suggested changes…",
+    );
     expect(placeholder.interim).toBeNull();
     expect(workLineModel("Completed", null, Date.parse(end), "Answer").interim).toBeNull();
   });

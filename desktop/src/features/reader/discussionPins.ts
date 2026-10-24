@@ -46,7 +46,6 @@ function starterInitials(summary: DiscussionSummary | null, selfName: string | n
   return selfName === null ? null : initials(selfName);
 }
 
-
 /**
  * The pins of the shown document: one at the end of each anchored passage (`anchoredSpans`). A
  * resolved discussion has no pin. `selfName` is the person's own name while the specification is
