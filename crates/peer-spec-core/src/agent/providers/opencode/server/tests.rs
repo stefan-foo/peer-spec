@@ -585,3 +585,98 @@ fn a_crashed_server_is_replaced_and_an_idle_one_stops() {
     servers.set_idle_limit(Duration::from_millis(200));
     assert!(eventually(|| !servers.is_running()));
 }
+
+/// Deliberate check against an installed OpenCode 2.x with a free model (no cost): a Request edit
+/// turn that edits the fixture's README through a permission request and answers, so the edit
+/// becomes a proposal and the reported session cost is zero. `PEER_SPEC_REAL_OPENCODE2` names the
+/// native program (for example `<prefix>\node_modules\@opencode\cli\bin\opencode.exe`) and
+/// `PEER_SPEC_REAL_OPENCODE2_MODEL` the model (default `opencode/deepseek-v4.1-flash-free`).
+#[test]
+#[ignore = "runs the installed OpenCode 2.x with a free model; no paid model call"]
+fn real_opencode2_free_model_edit() {
+    let executable = std::env::var("PEER_SPEC_REAL_OPENCODE2")
+        .expect("PEER_SPEC_REAL_OPENCODE2 names the installed OpenCode 2.x program");
+    let model = std::env::var("PEER_SPEC_REAL_OPENCODE2_MODEL")
+        .unwrap_or_else(|_| "opencode/deepseek-v4.1-flash-free".into());
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let program = ProviderProgram {
+        enabled: true,
+        executable_path: Some(executable),
+    };
+    app.save_provider_program(ProviderKind::OpenCode, program.clone())
+        .unwrap();
+    let (status, offered) =
+        super::super::discover(&app.core, &program, &fixture.root, &Cancellation::new()).unwrap();
+    assert_eq!(status.state, InstallState::Ready, "{status:?}");
+    let chosen = offered
+        .iter()
+        .find(|offered| offered.id == model)
+        .unwrap_or_else(|| panic!("OpenCode offers {model}"));
+    app.save_default_model(&InlineChatDefaults {
+        model: crate::agent::ModelRef {
+            provider: ProviderKind::OpenCode,
+            model_id: model.clone(),
+        },
+        reasoning_effort: chosen.default_reasoning_effort.clone(),
+    })
+    .unwrap();
+    let draft = app
+        .start_reply_draft(&fixture.conversation_id, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    let draft = app
+        .save_draft(
+            &draft.id,
+            draft.revision,
+            &draft.title,
+            "Use your edit tool once to append the line `Edited by OpenCode 2.` to README.md in the current directory. Do not run commands. Then reply briefly.",
+        )
+        .unwrap();
+    app.submit_message(&draft.id, draft.revision, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    let conversation = app.read_conversation(&fixture.conversation_id).unwrap();
+    let trigger = app
+        .latest_human_message(&fixture.conversation_id)
+        .unwrap()
+        .unwrap();
+    let run = app
+        .begin_agent_action(
+            &fixture.conversation_id,
+            &uuid::Uuid::new_v4().to_string(),
+            conversation.message_version,
+            &trigger.id,
+            AgentActionIntent::RequestEdit,
+            None,
+        )
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(300);
+    let finished = loop {
+        let current = app.agent_run(&run.run_id).unwrap();
+        if !current.status.is_active() {
+            break current;
+        }
+        assert!(Instant::now() < deadline, "the real turn did not finish");
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    assert_eq!(
+        finished.status,
+        AgentRunStatus::Completed,
+        "{:?}",
+        finished.error
+    );
+    assert!(app.agent_run_proposal(&run.run_id).unwrap().is_some());
+    let usage = app.context_usage(&fixture.conversation_id).unwrap();
+    let ContextState::Reported(observation) = usage.state else {
+        panic!("usage not reported: {usage:?}");
+    };
+    let cost = observation
+        .session_cost
+        .expect("OpenCode reported its session cost");
+    assert_eq!((cost.amount.as_str(), cost.currency.as_str()), ("0", "USD"));
+    println!(
+        "Real OpenCode 2.x {model}: {} tokens, cost {} {}",
+        observation.footprint_tokens, cost.amount, cost.currency
+    );
+    app.stop_all_agents().unwrap();
+    app.core.opencode_servers().close();
+}
