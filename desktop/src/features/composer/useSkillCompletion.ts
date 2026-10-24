@@ -170,6 +170,8 @@ export function useCompletion(
     setDiscovered(forget);
     setLoading(forget);
     setDiagnostics(forget);
+    // Rows ranked from the previous provider's skills must not stay selectable while the new ones load.
+    setRanked([]);
     if (shown.current?.trigger === "$") discover("$");
   }, [sourceKey, discover]);
 
