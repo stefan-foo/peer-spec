@@ -14,19 +14,19 @@ It is a standalone, std-only Cargo workspace (no dependencies, own `Cargo.lock`)
 
 ```sh
 # Verify the sources, build for the host, print the env (default prefix: .build/sqlite/<target>)
-cargo run --release --locked --manifest-path tools/sqlite-build/Cargo.toml -- build
+cargo run --release --locked --manifest-path tools/sqlite-build/Cargo.toml -- build --repo .
 
 # CI: append the env for later steps
-cargo run --release --locked --manifest-path tools/sqlite-build/Cargo.toml -- build --format github-env >> "$GITHUB_ENV"
+cargo run --release --locked --manifest-path tools/sqlite-build/Cargo.toml -- build --repo . --format github-env >> "$GITHUB_ENV"
 
 # Re-print the env of an existing build (re-checks the sources, options and archive SHA-256)
-cargo run --release --locked --manifest-path tools/sqlite-build/Cargo.toml -- env --format shell
+cargo run --release --locked --manifest-path tools/sqlite-build/Cargo.toml -- env --repo . --format shell
 
 # Check the sources and the option list only
-cargo run --release --locked --manifest-path tools/sqlite-build/Cargo.toml -- verify
+cargo run --release --locked --manifest-path tools/sqlite-build/Cargo.toml -- verify --repo .
 ```
 
-PowerShell: `... -- build | Invoke-Expression`. Run `sqlite-build` without arguments for all options (`--target`, `--out`, `--repo`, `--crt-static`, `--format shell|powershell|github-env`). Every failure exits with status 2. Diagnostics go to stderr and the environment to stdout.
+PowerShell: `... -- build | Invoke-Expression`. Run `sqlite-build` without arguments for all options (`--repo` is required; `--target`, `--out`, `--crt-static`, `--format shell|powershell|github-env`). Every failure exits with status 2. Diagnostics go to stderr and the environment to stdout.
 
 Printed variables: `PEERSPEC_SQLITE_SOURCE_ID`, `SQLITE3_LIB_DIR`, `SQLITE3_INCLUDE_DIR`, `SQLITE3_STATIC=1`, `LIBSQLITE3_SYS_USE_PKG_CONFIG=1`.
 
