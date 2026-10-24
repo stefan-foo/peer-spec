@@ -1,6 +1,6 @@
 //! Agent runs of a discussion: a run's snapshot, Stop, the retained questions with their saved
 //! answers and delivery, steering delivery, an explicit action on a posted comment, the result a
-//! run published, what contained its provider session and Compact now. The core owns every rule (run states,
+//! run published, Compact now, and the containment view Settings shows. The core owns every rule (run states,
 //! the stop request, question drafts and their revision check, answer delivery, the steering
 //! receipt, admission and its identity, the containment record and its weakest label); these
 //! commands only forward its calls on the matching execution lane. Run and steering
@@ -177,21 +177,6 @@ pub async fn agent_run_proposal(
         workbench.agent_run_proposal(&run_id)
     })
     .await
-}
-
-/// What contained the run's provider session and the weakest label of its enforcement matrix;
-/// `null` until the session opened and for runs from before schema 12. Reading starts nothing.
-#[tauri::command(rename_all = "snake_case")]
-pub async fn agent_run_containment(
-    launched: State<'_, LaunchedWorkbench>,
-    run_id: String,
-) -> Result<Option<RunContainmentView>, WorkbenchFailure> {
-    let workbench = workbench(&launched)?;
-    submit(Lane::Interactive, move |_| {
-        workbench.agent_run_containment(&run_id)
-    })
-    .await
-    .map(|containment| containment.map(RunContainmentView::from))
 }
 
 /// What the run's agent received for its turn (SPEC-020 REQ-132.3): the stable instructions, the

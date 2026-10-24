@@ -733,7 +733,7 @@ export type ChangeKind =
 } }) & { AgentSetupChanged?: never; CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationProgressed?: never; OperationSettled?: never; PresenceChanged?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**
  *  A specification's editing mode, options, queue, job state or pause reason changed;
- *  `revision` is the value `Workbench::editing_queue_revision` returns.
+ *  `revision` is the specification's `EditingActivity::revision`.
  */
 ({ EditingChanged: {
 	specification_id: string,
@@ -1862,14 +1862,11 @@ export type EditingJob = {
 	can_run_now: boolean,
 	/**
 	 *  Swapping with the previous or next waiting job keeps every prerequisite before its
-	 *  dependent, which `reorder_editing_queue` enforces.
+	 *  dependent.
 	 */
 	can_move_earlier: boolean,
 	can_move_later: boolean,
-	/**
-	 *  `resume_editing_session` admits this job: a stopped ordered job whose run is confirmed
-	 *  `Stopped`, inside its continuation window.
-	 */
+	/**  A stopped ordered job whose run is confirmed `Stopped`, inside its continuation window. */
 	can_resume: boolean,
 };
 
@@ -4426,13 +4423,6 @@ export type SpecificationMarks = {
 	/**  Discussions where the agent is working that need nothing from the person and have nothing to review. */
 	working: number,
 };
-
-/**  Immutable first source history of a specification created from a project discussion. */
-export type SpecificationOrigin = {
-	creation_proposal_id: string,
-	conversation_id: string,
-	files: ([string, string])[],
-} & ProposalOrigin;
 
 /**  A catalog identity that survives temporary source unavailability. */
 export type SpecificationRow = {

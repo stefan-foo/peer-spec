@@ -24,19 +24,6 @@ pub async fn create_specification_from_proposal(
     .await
 }
 
-/// Retained first source history for a proposed specification, or explicit absence.
-#[tauri::command(rename_all = "snake_case")]
-pub async fn specification_origin(
-    launched: State<'_, LaunchedWorkbench>,
-    specification_id: String,
-) -> Result<Option<peer_spec_core::SpecificationOrigin>, WorkbenchFailure> {
-    let workbench = workbench(&launched)?;
-    submit(Lane::Interactive, move |_| {
-        workbench.specification_origin(&specification_id)
-    })
-    .await
-}
-
 /// Plans a new specification folder `folder` under the project's location `root`: the exact
 /// destination and the parent folders to create. Writes nothing; `create_specification` needs the
 /// returned plan.

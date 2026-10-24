@@ -126,7 +126,6 @@ fn types() -> Types {
         .register::<peer_spec_core::repository::SwitchCarry>()
         .register::<ReferenceTarget>()
         .register::<CreationPlan>()
-        .register::<peer_spec_core::SpecificationOrigin>()
         .register::<peer_spec_core::review::CreationProposalDetail>()
         .register::<peer_spec_core::review::CreationProposalSummary>()
         .register::<ProjectSpecificationSelection>()
