@@ -9,9 +9,13 @@ Subcommands:
   all              verify-renderer, then the three outputs above.
 
 The shipped package set of a target is computed, not listed by hand:
-- Rust: `cargo metadata --filter-platform <target>`; the packages reachable through normal
-  dependency edges from the target's shipped workspace crates (supply-chain/policy.toml,
-  `[[release-target]]`). Build scripts, download tools and generators are build-only and left out.
+- Rust: `cargo tree -e normal --target <target>` for the target's shipped workspace crates
+  (supply-chain/policy.toml, `[[release-target]]`): their normal (not build or dev) dependencies
+  with the features Cargo's resolver 2 enables for those crates on that target. `cargo metadata`
+  merges features across build and normal dependencies (a build tool's TLS stack would look
+  shipped), so it only supplies each package's licence fields. Build scripts, download tools and
+  generators are build-only and left out. Proc-macro crates stay listed, as before. Cargo
+  evaluates their own dependencies for the host, so run a target's inventory on that target's OS.
   Every package is read from its `.crate` archive in Cargo's registry cache and checked against the
   SHA-256 in Cargo.lock; no extracted source cache is needed (`cargo fetch --locked` fills it).
 - npm: the production (non-`dev`) packages of desktop/package-lock.json for the target's OS and
@@ -193,19 +197,64 @@ class ReleasePolicy:
 
 # Rust ------------------------------------------------------------------------------------------
 
-def cargo_metadata(cargo: str, manifest: Path, target: str) -> dict:
-    command = [cargo, "metadata", "--format-version", "1", "--locked", "--offline",
-               "--filter-platform", target, "--manifest-path", str(manifest)]
+def run_cargo(command: list[str], what: str) -> str:
     try:
         result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", check=False)
     except OSError as error:
         raise InventoryError(f"cargo could not start: {error}") from error
     if result.returncode != 0:
         raise InventoryError(
-            f"cargo metadata failed for {target}: {result.stderr.strip()}\n"
+            f"{what} failed: {result.stderr.strip()}\n"
             "Run `cargo fetch --locked` once so the offline registry index and crates are present."
         )
-    return json.loads(result.stdout)
+    return result.stdout
+
+
+def cargo_metadata(cargo: str, manifest: Path) -> dict:
+    """Package records (licence, source, description) of every locked package; its resolve is not used."""
+    return json.loads(run_cargo(
+        [cargo, "metadata", "--format-version", "1", "--locked", "--offline", "--manifest-path", str(manifest)],
+        "cargo metadata"))
+
+
+def cargo_tree(cargo: str, manifest: Path, target: str, shipped_crates: list[str]) -> str:
+    """Normal-dependency tree of the shipped crates for the target, one `<depth><name> v<version>` per line."""
+    command = [cargo, "tree", "--locked", "--offline", "--manifest-path", str(manifest), "--target", target,
+               "--edges", "normal", "--prefix", "depth", "--format", "{p}", "--color", "never"]
+    for name in shipped_crates:
+        command += ["--package", name]
+    return run_cargo(command, f"cargo tree for {target}")
+
+
+CARGO_TREE_LINE = re.compile(r"^(\d+)(\S+) v(\S+)(?: .*)?$")
+
+
+def parse_cargo_tree(text: str) -> tuple[list[tuple[str, str]], dict[tuple[str, str], set[tuple[str, str]]]]:
+    """(roots, normal dependency edges) by (name, version) from `cargo tree --prefix depth` output.
+
+    A package Cargo already printed is marked `(*)` and its dependencies are listed only at the
+    first occurrence, so the edges come from every line's parent, not from the repeated subtree.
+    """
+    roots: list[tuple[str, str]] = []
+    edges: dict[tuple[str, str], set[tuple[str, str]]] = {}
+    parents: list[tuple[str, str]] = []
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        match = CARGO_TREE_LINE.match(line.strip())
+        if match is None:
+            raise InventoryError(f"cannot read the cargo tree line {line!r}")
+        depth, node = int(match.group(1)), (match.group(2), match.group(3))
+        if depth > len(parents):
+            raise InventoryError(f"cargo tree line {line!r} skips a depth level")
+        del parents[depth:]
+        edges.setdefault(node, set())
+        if depth == 0:
+            roots.append(node)
+        else:
+            edges[parents[-1]].add(node)
+        parents.append(node)
+    return roots, edges
 
 
 def lock_checksums(lock_path: Path) -> dict[tuple[str, str], str]:
@@ -289,41 +338,44 @@ def read_crate(path: Path, name: str, version: str, expected_checksum: str) -> C
     return CrateContents(manifest, [(item, members[item]) for item in found], readme)
 
 
-def shipped_graph(metadata: dict, shipped_crates: list[str]) -> tuple[dict[str, dict], dict[str, set[str]], set[str]]:
+def shipped_graph(metadata: dict, tree: str, shipped_crates: list[str]) -> tuple[dict[str, dict], dict[str, set[str]], set[str]]:
     """Packages by id, shipped dependency edges and the shipped id set.
 
-    Only normal (kind null) edges count: build-dependencies and dev-dependencies are build-only.
-    `--filter-platform` already removed edges that do not apply to the target.
+    The shipped set and its edges are the normal dependencies in the `cargo tree` output for the
+    target: build-dependencies and dev-dependencies are build-only, and a package has the features
+    resolver 2 enables for the shipped crates, not the union `cargo metadata` resolves.
     """
     packages = {package["id"]: package for package in metadata["packages"]}
-    nodes = {node["id"]: node for node in metadata["resolve"]["nodes"]}
+    by_version: dict[tuple[str, str], list[str]] = {}
+    for package in packages.values():
+        by_version.setdefault((package["name"], package["version"]), []).append(package["id"])
     members = {packages[member]["name"]: member for member in metadata["workspace_members"]}
     missing = [name for name in shipped_crates if name not in members]
     if missing:
         raise InventoryError(f"shipped crate(s) {missing} are not workspace members; members are {sorted(members)}")
-    shipped = {members[name] for name in shipped_crates}
-    edges: dict[str, set[str]] = {}
-    pending = list(shipped)
-    while pending:
-        current = pending.pop()
-        edges[current] = set()
-        for dependency in nodes[current]["deps"]:
-            if any(kind["kind"] is None for kind in dependency["dep_kinds"]):
-                edges[current].add(dependency["pkg"])
-                if dependency["pkg"] not in shipped:
-                    shipped.add(dependency["pkg"])
-                    pending.append(dependency["pkg"])
-    return packages, edges, shipped
+    roots, tree_edges = parse_cargo_tree(tree)
+    if {name for name, _ in roots} != set(shipped_crates):
+        raise InventoryError(f"cargo tree roots {[name for name, _ in roots]} are not the shipped crates {shipped_crates}")
+
+    def package_id(node: tuple[str, str]) -> str:
+        ids = by_version.get(node, [])
+        if len(ids) != 1:
+            raise InventoryError(f"cargo tree lists {node[0]} {node[1]}, which cargo metadata "
+                                 + ("does not know" if not ids else "lists more than once"))
+        return ids[0]
+
+    edges = {package_id(node): {package_id(child) for child in children} for node, children in tree_edges.items()}
+    return packages, edges, set(edges)
 
 
 def cargo_purl(name: str, version: str) -> str:
     return f"pkg:cargo/{purl_quote(name)}@{purl_quote(version)}"
 
 
-def rust_components(metadata: dict, lock_path: Path, shipped_crates: list[str], cargo_home: Path,
+def rust_components(metadata: dict, tree: str, lock_path: Path, shipped_crates: list[str], cargo_home: Path,
                     policy: ReleasePolicy) -> tuple[list[Component], list[Component], list[str], list[str]]:
     """(first-party components, registry components, build-only crate names, violations)."""
-    packages, edges, shipped = shipped_graph(metadata, shipped_crates)
+    packages, edges, shipped = shipped_graph(metadata, tree, shipped_crates)
     checksums = lock_checksums(lock_path)
     registries = policy.gate.cargo_registries
     errors: list[str] = []
@@ -636,15 +688,18 @@ def system_runtimes(policy: ReleasePolicy, os_name: str) -> list[Component]:
 
 def build_model(policy: ReleasePolicy, target: str, cargo: str, cargo_home: Path, node_modules: Path,
                 cef_dir: Path | None, skip_cef_texts: bool, metadata: dict | None = None,
-                repo_root: Path = REPO_ROOT) -> Model:
+                tree: str | None = None, repo_root: Path = REPO_ROOT) -> Model:
     release = policy.release_target(target)
     errors = verify_renderer(policy, repo_root / "vendor" / "renderer")
     if errors:
         raise InventoryError("renderer verification failed:\n  " + "\n  ".join(errors))
     lock_path = repo_root / "Cargo.lock"
     if metadata is None:
-        metadata = cargo_metadata(cargo, repo_root / "Cargo.toml", target)
-    workspace, registry, build_only, rust_errors = rust_components(metadata, lock_path, release["shipped-crates"], cargo_home, policy)
+        metadata = cargo_metadata(cargo, repo_root / "Cargo.toml")
+    if tree is None:
+        tree = cargo_tree(cargo, repo_root / "Cargo.toml", target, release["shipped-crates"])
+    workspace, registry, build_only, rust_errors = rust_components(
+        metadata, tree, lock_path, release["shipped-crates"], cargo_home, policy)
     if rust_errors:
         raise InventoryError("Rust inventory failed:\n  " + "\n  ".join(rust_errors))
     packages = {package["name"]: package for package in metadata["packages"] if package["id"] in metadata["workspace_members"]}

@@ -41,15 +41,17 @@ def package(name, version, license_value='MIT', source='registry+https://github.
             'repository': f'https://example.test/{name}', 'description': f'{name} fixture'}
 
 
-def metadata_for(packages, edges, members):
-    """`cargo metadata` shape; `edges` maps an id to [(dependency id, kind)] with kind None, 'build' or 'dev'."""
-    return {
-        'packages': packages,
-        'workspace_members': [item['id'] for item in packages if item['id'] in members],
-        'resolve': {'nodes': [
-            {'id': item['id'], 'deps': [{'pkg': target, 'dep_kinds': [{'kind': kind}]} for target, kind in edges.get(item['id'], [])]}
-            for item in packages]},
-    }
+def metadata_for(packages, members):
+    """`cargo metadata` shape; only the package records matter, the shipped set comes from the cargo tree."""
+    return {'packages': packages, 'workspace_members': [item['id'] for item in packages if item['id'] in members]}
+
+
+def tree_for(*lines):
+    """`cargo tree -e normal --prefix depth -f "{p}"` output: one `<depth><name> v<version>` per line."""
+    return '\n'.join(lines) + '\n'
+
+
+APP_LINE = '0app v0.1.0 (C:\\workspace\\app)'
 
 
 class Fixture(unittest.TestCase):
@@ -73,15 +75,18 @@ class Fixture(unittest.TestCase):
         lock.write_text('version = 4\n\n' + '\n'.join(lines), encoding='utf-8')
         return self.root / 'cargo', lock
 
-    def rust(self, metadata, crates, shipped=('app',), checksums=None):
+    def rust(self, case, crates, shipped=('app',), checksums=None):
+        metadata, tree = case
         home, lock = self.install(crates, checksums)
-        return inventory.rust_components(metadata, lock, list(shipped), home, self.policy)
+        return inventory.rust_components(metadata, tree, lock, list(shipped), home, self.policy)
 
 
-def app_with_dependency(dependency_kind=None, license_value='MIT'):
+def app_with_dependency(in_normal_tree=True, license_value='MIT'):
+    """(metadata, cargo tree) of an app and a dep; a dep outside the normal tree is a build or dev dependency."""
     app = package('app', '0.1.0', source=None)
     dependency = package('dep', '1.0.0', license_value)
-    return metadata_for([app, dependency], {'app 0.1.0': [('dep 1.0.0', dependency_kind)]}, {'app 0.1.0'})
+    tree = tree_for(APP_LINE, *(['1dep v1.0.0'] if in_normal_tree else []))
+    return metadata_for([app, dependency], {'app 0.1.0'}), tree
 
 
 class RustInventoryTests(Fixture):
@@ -104,27 +109,26 @@ class RustInventoryTests(Fixture):
         crates = {('dep', '1.0.0'): crate_bytes('dep', '1.0.0', files={'LICENSE': MIT_TEXT})}
         home, lock = self.install(crates)
         next((home / 'registry' / 'cache' / INDEX).glob('*.crate')).unlink()
-        _, _, _, errors = inventory.rust_components(app_with_dependency(), lock, ['app'], home, self.policy)
+        metadata, tree = app_with_dependency()
+        _, _, _, errors = inventory.rust_components(metadata, tree, lock, ['app'], home, self.policy)
         self.assertTrue(any('cargo fetch --locked' in error for error in errors), errors)
 
     def test_build_only_crate_is_not_in_the_notices(self):
         crates = {('dep', '1.0.0'): crate_bytes('dep', '1.0.0', files={'LICENSE': MIT_TEXT})}
-        for kind in ('build', 'dev'):
-            with self.subTest(kind=kind):
-                _, registry, not_shipped, errors = self.rust(app_with_dependency(kind), crates)
-                self.assertEqual((errors, registry, not_shipped), ([], [], ['dep 1.0.0']))
+        _, registry, not_shipped, errors = self.rust(app_with_dependency(in_normal_tree=False), crates)
+        self.assertEqual((errors, registry, not_shipped), ([], [], ['dep 1.0.0']))
 
     def test_build_only_crate_with_a_build_only_licence_does_not_fail_the_inventory(self):
-        # bzip2-1.0.6 is allowed only for build-only crates; reached through a build edge it is left out.
+        # bzip2-1.0.6 is allowed only for build-only crates; outside the normal tree it is left out.
         crates = {('dep', '1.0.0'): crate_bytes('dep', '1.0.0', 'bzip2-1.0.6', {'LICENSE': MIT_TEXT})}
-        _, registry, _, errors = self.rust(app_with_dependency('build', 'bzip2-1.0.6'), crates)
+        _, registry, _, errors = self.rust(app_with_dependency(False, 'bzip2-1.0.6'), crates)
         self.assertEqual((errors, registry), ([], []))
-        _, _, _, errors = self.rust(app_with_dependency(None, 'bzip2-1.0.6'), crates)
+        _, _, _, errors = self.rust(app_with_dependency(True, 'bzip2-1.0.6'), crates)
         self.assertTrue(any('not allowed for a shipped component' in error for error in errors), errors)
 
     def test_shipped_crate_with_a_rejected_licence_fails(self):
         crates = {('dep', '1.0.0'): crate_bytes('dep', '1.0.0', 'GPL-3.0-only', {'LICENSE': MIT_TEXT})}
-        _, _, _, errors = self.rust(app_with_dependency(None, 'GPL-3.0-only'), crates)
+        _, _, _, errors = self.rust(app_with_dependency(True, 'GPL-3.0-only'), crates)
         self.assertTrue(any('GPL-3.0-only' in error for error in errors), errors)
 
     def test_archive_without_licence_file_needs_a_pinned_fallback(self):
@@ -145,13 +149,13 @@ class RustInventoryTests(Fixture):
     def test_fallback_that_does_not_satisfy_the_expression_fails(self):
         crates = {('dep', '1.0.0'): crate_bytes('dep', '1.0.0', 'MIT AND Apache-2.0')}
         self.policy.fallbacks['dep@1.0.0'] = ['MIT']
-        _, _, _, errors = self.rust(app_with_dependency(None, 'MIT AND Apache-2.0'), crates)
+        _, _, _, errors = self.rust(app_with_dependency(True, 'MIT AND Apache-2.0'), crates)
         self.assertTrue(any('do not satisfy' in error for error in errors), errors)
 
     def test_registry_outside_the_policy_fails(self):
-        metadata = app_with_dependency()
+        metadata, tree = app_with_dependency()
         metadata['packages'][1]['source'] = 'registry+https://example.test/index'
-        _, _, _, errors = self.rust(metadata, {})
+        _, _, _, errors = self.rust((metadata, tree), {})
         self.assertTrue(any('not an allowed registry' in error for error in errors), errors)
 
     def test_notices_print_a_text_once_and_leave_out_build_only_crates(self):
@@ -161,8 +165,8 @@ class RustInventoryTests(Fixture):
             ('gen', '3.0.0'): crate_bytes('gen', '3.0.0', files={'LICENSE': MIT_TEXT}),
         }
         packages = [package('app', '0.1.0', source=None), package('dep', '1.0.0'), package('twin', '2.0.0'), package('gen', '3.0.0')]
-        metadata = metadata_for(packages, {'app 0.1.0': [('dep 1.0.0', None), ('twin 2.0.0', None), ('gen 3.0.0', 'build')]}, {'app 0.1.0'})
-        workspace, registry, _, errors = self.rust(metadata, crates)
+        tree = tree_for(APP_LINE, '1dep v1.0.0', '1twin v2.0.0')  # gen is a build dependency
+        workspace, registry, _, errors = self.rust((metadata_for(packages, {'app 0.1.0'}), tree), crates)
         self.assertEqual(errors, [])
         model = inventory.Model('x86_64-pc-windows-msvc', 'Peer Spec', '0.1.0', 'lock', workspace=workspace, rust=registry)
         text = inventory.render_rust_notices(model)
@@ -170,6 +174,43 @@ class RustInventoryTests(Fixture):
         self.assertIn('BEGIN PACKAGE twin 2.0.0', text)
         self.assertNotIn('gen 3.0.0', text)
         self.assertEqual(text.count('----- BEGIN TEXT'), 1)
+
+
+class CargoTreeTests(Fixture):
+    def test_features_of_a_build_only_user_do_not_make_a_dependency_ship(self):
+        # ureq is shipped without TLS; a build tool's use of ureq with TLS adds webpki-roots to
+        # `cargo metadata`'s merged resolve but not to the normal tree of the shipped crate.
+        packages = [package('app', '0.1.0', source=None), package('ureq', '3.4.2'),
+                    package('webpki-roots', '1.0.9', 'CDLA-Permissive-2.0')]
+        metadata = metadata_for(packages, {'app 0.1.0'})
+        crates = {('ureq', '3.4.2'): crate_bytes('ureq', '3.4.2', files={'LICENSE': MIT_TEXT})}
+        _, registry, not_shipped, errors = self.rust((metadata, tree_for(APP_LINE, '1ureq v3.4.2')), crates)
+        self.assertEqual((errors, [item.name for item in registry], not_shipped), ([], ['ureq'], ['webpki-roots 1.0.9']))
+
+    def test_a_repeated_package_keeps_every_parent_edge(self):
+        roots, edges = inventory.parse_cargo_tree(tree_for(
+            APP_LINE, '1left v1.0.0', '2shared v1.0.0', '3leaf v1.0.0', '1right v1.0.0', '2shared v1.0.0 (*)',
+            '1macro v1.0.0 (proc-macro)'))
+        self.assertEqual(roots, [('app', '0.1.0')])
+        self.assertEqual(edges[('right', '1.0.0')], {('shared', '1.0.0')})
+        self.assertEqual(edges[('app', '0.1.0')], {('left', '1.0.0'), ('right', '1.0.0'), ('macro', '1.0.0')})
+        self.assertEqual(edges[('shared', '1.0.0')], {('leaf', '1.0.0')})
+
+    def test_each_shipped_crate_is_a_root_of_the_tree(self):
+        metadata, _ = app_with_dependency()
+        with self.assertRaises(inventory.InventoryError) as raised:
+            inventory.shipped_graph(metadata, tree_for('0dep v1.0.0'), ['app'])
+        self.assertIn('not the shipped crates', str(raised.exception))
+
+    def test_a_package_unknown_to_cargo_metadata_fails(self):
+        metadata, _ = app_with_dependency()
+        with self.assertRaises(inventory.InventoryError) as raised:
+            inventory.shipped_graph(metadata, tree_for(APP_LINE, '1other v9.9.9'), ['app'])
+        self.assertIn('other 9.9.9', str(raised.exception))
+
+    def test_unreadable_tree_output_fails(self):
+        with self.assertRaises(inventory.InventoryError):
+            inventory.parse_cargo_tree('app 0.1.0\n')
 
 
 class SbomTests(unittest.TestCase):
