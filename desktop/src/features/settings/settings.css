@@ -260,18 +260,6 @@
   font-size: var(--font-size-caption);
 }
 
-.settings-heading {
-  display: flex;
-  gap: var(--space-3);
-  align-items: center;
-}
-
-.settings-heading h3 {
-  margin: 0;
-  font-size: var(--font-size-body);
-  font-weight: var(--font-weight-semibold);
-}
-
 .settings-facts {
   display: grid;
   grid-template-columns: max-content 1fr;

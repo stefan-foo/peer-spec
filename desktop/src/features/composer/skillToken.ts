@@ -57,9 +57,3 @@ export function findCompletionToken(
   }
   return null;
 }
-
-/** The skill token at `caret` (a collapsed selection), or `null` when the caret is not in one. */
-export function findSkillToken(text: string, caret: number): SkillToken | null {
-  const token = findCompletionToken(text, caret, ["$"]);
-  return token === null ? null : { start: token.start, end: token.end, query: token.query };
-}
