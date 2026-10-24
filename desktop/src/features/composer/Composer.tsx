@@ -729,8 +729,8 @@ export function Composer({
               answerOnlyFixed
                 ? "This discussion supports answers only"
                 : askMode
-                  ? `Ask: answers only. Switch to Agent (${modeShortcut})`
-                  : `Agent: can make changes. Switch to Ask (${modeShortcut})`
+                  ? `Ask: answers only${modeLocked ? "" : `. Switch to Agent (${modeShortcut})`}`
+                  : `Agent: can make changes${modeLocked ? "" : `. Switch to Ask (${modeShortcut})`}`
             }
             disabled={!modeSwitchable}
             onClick={() => {

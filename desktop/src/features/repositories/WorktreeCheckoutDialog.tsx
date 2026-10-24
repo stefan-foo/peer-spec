@@ -131,10 +131,11 @@ export function WorktreeCheckoutDialog({
     setDraft((previous) => ({ ...previous, ...update }));
   };
 
-  // Another source branch has other specifications: the chosen ones do not carry over.
+  // Another source branch has other specifications: the chosen ones do not carry over, so the form
+  // starts again from all of them.
   const chooseBranch = (reference: string) => {
     setFailure(null);
-    change({ reference, selectedPaths: new Set() });
+    change({ reference, showAll: true, selectedPaths: new Set() });
   };
 
   const toggle = (path: string, selected: boolean) => {
