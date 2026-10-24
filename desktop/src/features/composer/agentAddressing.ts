@@ -125,7 +125,7 @@ export function chooseCommand(
 }
 
 /**
- * Shift+Tab and the mode indicator: a message to an agent switches between continuing with the
+ * Shift+Tab and the To menu's Answer only: a message to an agent switches between continuing with the
  * agent (it may change things) and asking it for an answer only. Chat has no mode.
  */
 export function toggleAnswerOnly(state: Addressed): Addressed {
