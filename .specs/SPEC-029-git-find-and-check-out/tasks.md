@@ -1,6 +1,6 @@
 # SPEC-029 tasks
 
-Status: **Draft (2026-10-24). Not authorized.** Each task is one reviewable vertical increment; the user authorizes
+Status: **In progress. T1 done (2026-10-24); T2–T10 not authorized.** Each task is one reviewable vertical increment; the user authorizes
 them in order. Windows is the validation host. Commands (AGENTS.md): core `pwsh scripts/test-core.ps1 -p
 peer-spec-core <filter>`; desktop from `desktop/`: `npm run typecheck`, `npx vitest run <paths>`; real window: `pwsh
 scripts/run-desktop.ps1 -BuildOnly`, then `node scripts/e2e/run.mjs <scenario>`. macOS: core written best-effort, not
@@ -8,7 +8,7 @@ run. Run the narrowest check once after the final edit of a task.
 
 | Task | Work | Requirements | Validation |
 |---|---|---|---|
-| T1 | **Core read facts.** `upstream`, `ahead`, `behind`, `last_fetch` on the snapshot; `upstream`, `committed_at` per branch; `repository_recent_branches` from the reflog. Host commands and bindings. | REQ-209.1, REQ-205.1, D11 | Core tests with `test_support/git.rs` and a local bare remote: ahead, behind, diverged, no upstream, never fetched, reflog parsing (switch from the command line, deleted branch, detached). |
+| T1 | **Core read facts.** `upstream`, `ahead`, `behind`, `last_fetch` on the snapshot; `upstream`, `committed_at` per branch; `repository_recent_branches` from the reflog. Host commands and bindings. | REQ-209.1, REQ-205.1, D11 | Core tests with `test_support/git.rs` and a local bare remote: ahead, behind, diverged, no upstream, never fetched, reflog parsing (switch from the command line, deleted branch, detached). **Done 2026-10-24, Windows:** `pwsh scripts/test-core.ps1 -p peer-spec-core repository` 73 passed (9 new in `repository::sync_tests`, incl. linked worktree and `origin/HEAD`); `peer-spec-desktop bindings` passed; `npm run typecheck`, `npx vitest run src/features/repositories src/features/collaboration` passed. Not run: macOS `./scripts/test-core.sh -p peer-spec-core repository`. No user-visible change, so no feature doc yet (T10). See `evidence/T1.md`. |
 | T2 | **Core change times.** `PreviewSpecification.changed_at` from Git; `specification_change_times` for opened projects with the uncommitted raise and the non-Git fallback. | REQ-212.3 | Core tests: newest commit per folder, folder never committed, files all carrying checkout time, uncommitted edit raises time, 10,000-entry and 2,000-commit bounds. |
 | T3 | **Core worktree deletion.** Plan with effects; stop agents, unlock, forced remove with bounded retry, typed `WorktreeInUse`, `prune_repository_worktree_record`, window-move notice for the current worktree. | REQ-211, ADR-001 | Core tests: clean, with changes, locked, with an agent running, the current worktree, a held file (a test process keeps a file open on Windows), missing folder, main refused, branch and discussions kept. |
 | T4 | **Split the dialog and add the branch list model.** `RepositoryDialog.tsx` into `BranchesTab`, `WorktreesTab`, `CurrentCheckout`; `branchListModel.ts` (matcher, order, groups, badges, menu items), `exactTime`, `RouteLine`. No visible change yet except the route and caption in the header. | REQ-205, REQ-209.2–3, REQ-214.1 | Vitest for the model (matching, once-only remote, create row, badges, menu items per state) and for time formatting; existing repository tests still pass. |
@@ -22,5 +22,5 @@ run. Run the narrowest check once after the final edit of a task.
 Order: T1, T2, T3 (core, any order, one lane at a time) then T4, T5, T6, T7, T8, T9, T10. T4 first among the
 interface tasks because it splits the large file. Version 2 tasks are written when version 1 lands.
 
-Not validated yet: everything (draft). When the work lands, record what ran, what did not and the exact commands
+Not validated yet: T2–T10. When the work lands, record what ran, what did not and the exact commands
 still to run, in this table's last column and in `evidence/`.

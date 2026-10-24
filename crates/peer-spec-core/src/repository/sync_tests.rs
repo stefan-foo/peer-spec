@@ -324,3 +324,40 @@ fn recent_branches_refuse_a_zero_limit_and_are_empty_without_history() {
         Err(WorkbenchError::Unavailable(_))
     ));
 }
+
+#[test]
+fn recent_branches_of_a_linked_worktree_follow_its_own_reflog_and_skip_symbolic_refs() {
+    let f = Fixture::new();
+    f.with_remote();
+    run(&f.repo, &["remote", "set-head", "origin", "main"]);
+    run(&f.repo, &["branch", "a"]);
+    run(&f.repo, &["branch", "b"]);
+    let linked = f.base.join("linked");
+    run(&f.repo, &["worktree", "add", linked.to_str().unwrap(), "a"]);
+    run(&linked, &["switch", "b"]);
+    run(&linked, &["checkout", "origin/HEAD"]);
+    run(&linked, &["switch", "a"]);
+    // A stray file beside the linked worktrees' Git directories is not one of them.
+    std::fs::write(
+        PathBuf::from(&f.snapshot().common_directory).join("worktrees/stray"),
+        "",
+    )
+    .unwrap();
+    let project = f
+        .app
+        .add_project(
+            linked.to_str().unwrap(),
+            "Linked",
+            crate::ProjectTrust::Trusted,
+        )
+        .unwrap()
+        .project_id;
+    assert_eq!(
+        f.app
+            .repository_recent_branches(&project, 5, &Cancellation::new())
+            .unwrap(),
+        vec![local("b")]
+    );
+    assert_eq!(f.recent(5).unwrap(), Vec::new());
+    assert_eq!(f.snapshot().last_fetch, None);
+}
