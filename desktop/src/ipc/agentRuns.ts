@@ -5,6 +5,7 @@ import type {
   AgentQuestionDraft,
   AgentRun,
   AgentRunInput,
+  CompactionOutcome,
   ConversationRunWorkSteps,
   Message,
   RunWorkStep,
@@ -50,6 +51,15 @@ export function dismissRunFailure(runId: string): Promise<null> {
  */
 export function resetAgentContext(conversationId: string): Promise<null> {
   return call("reset_agent_context", { conversation_id: conversationId });
+}
+
+/**
+ * `compact_agent_context`: compacts the discussion's own agent context now, outside a turn, as the
+ * long operation `operationId` (`cancel_operation` stops it). Posts no message; refused while the
+ * discussion's turn runs, when there is no context yet or when its provider cannot compact.
+ */
+export function compactAgentContext(operationId: string, conversationId: string): Promise<CompactionOutcome> {
+  return call("compact_agent_context", { operation_id: operationId, conversation_id: conversationId });
 }
 
 /** `agent_action`: the action a run was admitted for. */

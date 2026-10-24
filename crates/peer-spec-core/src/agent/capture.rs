@@ -1489,13 +1489,44 @@ pub(super) fn build(
     })
 }
 
+/// Where a provider session of an agent context runs: the repository, the folders the provider
+/// reads (`capture`) and writes (`scratch`, the context's workspace or `new-specification`
+/// folder). A turn takes it from its capture ([`Capture::place`]); Compact now derives it for the
+/// context without a run (`compaction`), with a capture and scratch of its own.
+#[derive(Clone, Copy)]
+pub(super) struct SessionPlace<'a> {
+    pub repository: &'a RepositoryContext,
+    pub capture: &'a Path,
+    pub scratch: &'a Path,
+    pub workspace: Option<&'a Path>,
+    pub new_specification: Option<&'a Path>,
+}
+
+impl<'a> SessionPlace<'a> {
+    /// The provider's working directory: the context's workspace when there is one, else the
+    /// repository context's working directory (a project discussion's repository root).
+    pub(super) fn working_directory(&self) -> &'a Path {
+        self.workspace
+            .unwrap_or(&self.repository.working_directory)
+    }
+}
+
 impl Capture {
+    /// Where this turn's provider session runs.
+    pub(super) fn place(&self) -> SessionPlace<'_> {
+        SessionPlace {
+            repository: &self.repository,
+            capture: &self.directory,
+            scratch: &self.scratch,
+            workspace: self.workspace.as_deref(),
+            new_specification: self.new_specification.as_deref(),
+        }
+    }
+
     /// The provider's working directory: the context's workspace when the run holds one, else the
     /// repository context's working directory (a project discussion's repository root).
     pub(super) fn working_directory(&self) -> &Path {
-        self.workspace
-            .as_deref()
-            .unwrap_or(&self.repository.working_directory)
+        self.place().working_directory()
     }
 
     pub(super) fn compact_requested(&self) -> Result<bool, WorkbenchError> {

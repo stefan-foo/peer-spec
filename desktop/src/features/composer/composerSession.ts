@@ -4,6 +4,7 @@ import type {
   AgentActionIntent,
   AgentChoice,
   AgentRun,
+  CompactionOutcome,
   ComposerPreferences,
   ComposerState,
   ConversationSnapshot,
@@ -38,6 +39,7 @@ import { attachmentsBlockedReason, canResumeConversation, resumeIntent, steersTu
 import { type ComposerRecipient, ownAgent, sameRecipient } from "./recipient";
 import {
   type Projection,
+  emptyProjection,
   joinProjections,
   locateProjection,
   mayHoldReference,
@@ -106,6 +108,8 @@ export interface ComposerApi extends SubmissionApi {
   dismissRunFailure: (runId: string) => Promise<unknown>;
   /** `reset_agent_context`: the discussion's next turn opens a new agent context. */
   resetAgentContext: (conversationId: string) => Promise<unknown>;
+  /** `compact_agent_context`: compacts the discussion's own agent context now, as a long operation. */
+  compactAgentContext: (operationId: string, conversationId: string) => Promise<CompactionOutcome>;
   stopAgent: (runId: string) => Promise<unknown>;
   locateSkillMentions: (body: string) => Promise<LocatedSkillMention[]>;
   locatePeerTokens: (body: string) => Promise<LocatedPeerToken[]>;
@@ -281,6 +285,8 @@ export interface ComposerSnapshot {
   saveFailure: string | null;
   refinement: RefinementState;
   refinementFailure: string | null;
+  /** `/compact` is compacting your agent's context; Stop cancels it. */
+  compacting: boolean;
   /** Text or choices that the core has not confirmed yet. */
   unsaved: boolean;
   /** Files being added, after the draft's stored attachments in the order they were chosen. */
@@ -351,6 +357,7 @@ export class ComposerSession {
   private humanRead: { conversationId: string; version: number; message: Message | null } | null = null;
   private enteredCoreAdmission = false;
   private refinementOperation: string | null = null;
+  private compactionOperation: string | null = null;
   /** Counts edits, so a refinement of older text is never applied over newer text. */
   private edits = 0;
   private posted: ((receipt: SubmitReceipt) => void) | null = null;
@@ -402,6 +409,7 @@ export class ComposerSession {
       saveFailure: null,
       refinement: { kind: "idle" },
       refinementFailure: null,
+      compacting: false,
       unsaved: false,
       pendingAttachments: [],
       attachmentPreviews: new Map(),
@@ -1524,6 +1532,42 @@ export class ComposerSession {
   /** Dismisses the failure of the last send. */
   dismissFailure(): void {
     this.patch({ failure: null, steerRefusal: null });
+  }
+
+  // --- compact now -----------------------------------------------------------------------------
+
+  /**
+   * `/compact` sent: compacts your agent's context for discussion `conversationId` now, outside a
+   * turn, as its own long operation. The command's text leaves the draft and nothing is posted;
+   * {@link ComposerSnapshot.compacting} holds until the core settles it, and success adds nothing
+   * else. A refusal or failure is the composer's failure; {@link cancelCompaction} stops it.
+   */
+  async compactContext(conversationId: string): Promise<void> {
+    const { posting, submissionPending } = this.current;
+    if (posting || submissionPending || this.compactionOperation !== null) return;
+    const operation = this.deps.newId();
+    this.compactionOperation = operation;
+    this.replaceProjection(emptyProjection);
+    this.patch({ compacting: true, failure: null, steerRefusal: null });
+    try {
+      await this.deps.api.compactAgentContext(operation, conversationId);
+    } catch (error: unknown) {
+      if (failureCode(error) !== "cancelled") {
+        this.patch({ failure: `Your agent's context was not compacted. ${failureWording(error)}` });
+      }
+    } finally {
+      this.compactionOperation = null;
+      this.patch({ compacting: false });
+    }
+  }
+
+  /** Stop while compacting: cancels the compaction, which then settles as cancelled. */
+  cancelCompaction(): void {
+    const operation = this.compactionOperation;
+    if (operation === null) return;
+    this.deps.api.cancelOperation(operation).catch((error: unknown) => {
+      this.patch({ failure: `The compaction could not be stopped: ${describeFailure(error)}` });
+    });
   }
 
   /** Dismisses the refinement's failure. */

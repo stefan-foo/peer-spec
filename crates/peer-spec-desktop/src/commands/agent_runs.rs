@@ -1,6 +1,6 @@
 //! Agent runs of a discussion: a run's snapshot, Stop, the retained questions with their saved
 //! answers and delivery, steering delivery, an explicit action on a posted comment, the result a
-//! run published and what contained its provider session. The core owns every rule (run states,
+//! run published, what contained its provider session and Compact now. The core owns every rule (run states,
 //! the stop request, question drafts and their revision check, answer delivery, the steering
 //! receipt, admission and its identity, the containment record and its weakest label); these
 //! commands only forward its calls on the lane the native app's FFI uses. Run and steering
@@ -9,7 +9,7 @@
 
 use peer_spec_core::agent::instructions::AgentRunInput;
 use peer_spec_core::agent::{
-    AgentAction, AgentActionIntent, AgentAnswer, AgentQuestionDraft, AgentRun,
+    AgentAction, AgentActionIntent, AgentAnswer, AgentQuestionDraft, AgentRun, CompactionOutcome,
     ConversationRunWorkSteps, Enforcement, RunContainment, RunWorkStep,
 };
 use peer_spec_core::conversations::Message;
@@ -18,7 +18,7 @@ use peer_spec_core::{Lane, WorkbenchFailure};
 use serde::Serialize;
 use tauri::State;
 
-use super::{submit, workbench};
+use super::{run_operation, submit, workbench};
 use crate::state::LaunchedWorkbench;
 
 /// What contained one run's provider session as the core recorded it, with the label the run's
@@ -131,6 +131,27 @@ pub async fn reset_agent_context(
     submit(Lane::Mutation, move |_| {
         workbench.reset_agent_context(&conversation_id)
     })
+    .await
+}
+
+/// Compacts the person's own agent context of the discussion now, outside a turn (`/compact`), and
+/// posts nothing. Refused with `Conflict` while the discussion's turn is active or when it has no
+/// agent context yet, and `Unavailable` when its provider cannot compact now. Runs the provider on
+/// the external lane, cancellable under `operation_id`.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn compact_agent_context(
+    launched: State<'_, LaunchedWorkbench>,
+    operation_id: String,
+    conversation_id: String,
+) -> Result<CompactionOutcome, WorkbenchFailure> {
+    run_operation(
+        workbench(&launched)?,
+        Lane::External,
+        operation_id,
+        move |workbench, cancellation| {
+            workbench.compact_agent_context(&conversation_id, &cancellation)
+        },
+    )
     .await
 }
 

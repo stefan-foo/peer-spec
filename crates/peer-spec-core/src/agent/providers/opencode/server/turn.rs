@@ -337,7 +337,7 @@ fn attachments(capture: &Capture, support: InputSupport) -> Result<Vec<Value>, W
 /// A message ID in OpenCode's ascending form (`msg_` + 12 hex digits of the time in
 /// milliseconds times 4096 + 14 random base62 characters), so a Peer Spec message sorts where
 /// OpenCode's own would. Message IDs are unique across OpenCode's whole database.
-fn message_id() -> String {
+pub(super) fn message_id() -> String {
     const CHARACTERS: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
     static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let millis = std::time::SystemTime::now()
@@ -362,7 +362,7 @@ fn session_id(session: &Value) -> Result<String, WorkbenchError> {
 }
 
 /// An identifier OpenCode chose, as one path segment: letters, digits, `_` and `-` only.
-fn segment(id: &str) -> Result<&str, WorkbenchError> {
+pub(super) fn segment(id: &str) -> Result<&str, WorkbenchError> {
     if !id.is_empty()
         && id.len() <= 128
         && id

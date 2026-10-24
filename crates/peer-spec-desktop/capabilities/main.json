@@ -210,6 +210,7 @@
     "allow-stop-agent",
     "allow-dismiss-run-failure",
     "allow-reset-agent-context",
+    "allow-compact-agent-context",
     "allow-agent-action",
     "allow-agent-run-proposal",
     "allow-agent-run-containment",

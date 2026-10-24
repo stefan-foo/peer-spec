@@ -86,7 +86,7 @@ use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 /// How long a started process may take to report `system/init`.
-const INIT_TIMEOUT: Duration = Duration::from_secs(120);
+pub(super) const INIT_TIMEOUT: Duration = Duration::from_secs(120);
 /// How long an interrupted turn gets to report its `result` before its tree ends.
 const INTERRUPT_GRACE: Duration = Duration::from_secs(5);
 /// Live run snapshots are persisted at most this often while only the preview changes.
@@ -96,7 +96,7 @@ const STEERING_RECHECK: Duration = Duration::from_secs(1);
 /// How long a finished turn waits for the outcome of cancelling messages that did not start.
 const CANCEL_GRACE: Duration = Duration::from_secs(5);
 /// The id of the control request that registers the question hook.
-const HOOK_REQUEST_ID: &str = "peer-spec-hooks";
+pub(super) const HOOK_REQUEST_ID: &str = "peer-spec-hooks";
 /// The callback id Claude Code names when the question tool is called.
 const ASK_HOOK: &str = "ask_hook";
 /// The run-details notice, and the denial reason, when Claude Code refuses the question hook.
@@ -144,7 +144,7 @@ pub(in crate::agent) fn turn(
         let version = continuity::policy_version(&reads, &run.context_id)?;
         ContainmentPolicy::for_version(version, state.directory())?
     };
-    let requested = boundary(capture, &policy);
+    let requested = boundary(capture.working_directory(), &capture.repository.root, &policy);
     let continuation = continuity::load(
         &*state
             .reads()
@@ -326,14 +326,18 @@ pub(in crate::agent) fn turn(
 /// working directory (the workspace), repository or deny list is refused (D20). The grant is not
 /// part of it: a session resumes with another tool set (proven), so the commands setting applies
 /// from the next turn (SPEC-016, changed 2026-10-14).
-fn boundary(capture: &Capture, policy: &ContainmentPolicy) -> Value {
+pub(super) fn boundary(
+    working_directory: &std::path::Path,
+    repository_root: &std::path::Path,
+    policy: &ContainmentPolicy,
+) -> Value {
     let read_rules = json!(super::invocation::read_rules(policy));
     json!({
         "provider": ProviderKind::ClaudeCode.id(),
         "contract": CONTRACT_VERSION,
         "policy_version": policy.version(),
-        "working_directory": capture.working_directory(),
-        "repository_root": capture.repository.root,
+        "working_directory": working_directory,
+        "repository_root": repository_root,
         "settings_digest": crate::files::digest(read_rules.to_string().as_bytes()),
     })
 }
@@ -460,7 +464,7 @@ fn integrations(web: bool) -> Vec<IntegrationRecord> {
 
 /// The control request that registers the PreToolUse hook for the question tool, sent before
 /// the user message (probe 3).
-fn hook_registration() -> Value {
+pub(super) fn hook_registration() -> Value {
     json!({"type": "control_request", "request_id": HOOK_REQUEST_ID, "request": {
         "subtype": "initialize",
         "hooks": {"PreToolUse": [{"matcher": ASK_USER_QUESTION,
@@ -651,7 +655,7 @@ fn approval_request(request: &Value) -> AgentApprovalRequest {
 
 /// The denial of the control request `request_id` of `subtype` with `reason`: a hook callback's
 /// `deny`, a permission request's `deny`, else an error response.
-fn denial(request_id: &str, subtype: Option<&str>, reason: &str) -> Value {
+pub(super) fn denial(request_id: &str, subtype: Option<&str>, reason: &str) -> Value {
     let response = match subtype {
         Some(HOOK_CALLBACK) => json!({"hookSpecificOutput": {"hookEventName": "PreToolUse",
             "permissionDecision": "deny", "permissionDecisionReason": reason}}),
@@ -884,7 +888,7 @@ impl Live<'_> {
                     let guard = state
                         .writer()
                         .map_err(|_| unavailable("Workbench storage is unavailable."))?;
-                    continuity::compacted(&guard.store.connection, run)?;
+                    continuity::compacted(&guard.store.connection, &run.context_id)?;
                 }
                 Line::Answering => self.close_steering(),
                 Line::Message { uuid, progress } if uuid == self.message_id => match progress {

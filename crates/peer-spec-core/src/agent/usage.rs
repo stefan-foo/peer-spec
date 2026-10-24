@@ -346,7 +346,22 @@ impl Workbench {
             return Ok(usage);
         };
         let provider: ProviderKind = serde_json::from_value(serde_json::Value::String(provider))?;
-        let capabilities = provider.usage();
+        // Compact now depends on how the context's session is driven (`compaction::support`).
+        let boundary: Option<String> = reads
+            .query_row(
+                "SELECT boundary FROM agent_continuity WHERE context_id=?1",
+                [&context_id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .flatten();
+        let boundary: Option<serde_json::Value> =
+            boundary.map(|boundary| serde_json::from_str(&boundary)).transpose()?;
+        let with_compact_now = |provider: ProviderKind| UsageCapabilities {
+            compact_now: super::compaction::support(provider, boundary.as_ref()),
+            ..provider.usage()
+        };
+        let capabilities = with_compact_now(provider);
         usage.provider = Some(provider);
         usage.capabilities = Some(capabilities);
         if capabilities.cost != UsageSupport::NotReported {
@@ -372,7 +387,7 @@ impl Workbench {
             return Ok(usage);
         };
         usage.provider = Some(observation.model.provider);
-        usage.capabilities = Some(observation.model.provider.usage());
+        usage.capabilities = Some(with_compact_now(observation.model.provider));
         usage.selected_model_differs = matches!(usage.scope, ContextScope::Personal)
             && preferences
                 .model

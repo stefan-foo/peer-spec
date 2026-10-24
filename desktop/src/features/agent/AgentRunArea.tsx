@@ -14,7 +14,8 @@ import { WorkspaceResult } from "./WorkspaceResult";
 const provisionalMaximumHeight = 150;
 
 /** Live status, retained partial text, questions and actionable failures above the composer.
- * Completed answers and their instructions belong to their transcript message.
+ * Completed answers and their instructions belong to their transcript message. `/compact` in
+ * progress has the same status line ("Compacting…"); it leaves nothing once it ends.
  */
 export function AgentRunArea({
   session,
@@ -35,11 +36,12 @@ export function AgentRunArea({
   const active = run !== null && isActiveStatus(run.status);
   const shown = run !== null && (!singleWorker || active || run.error !== null) ? run : null;
   const { sessions: questions, failure: questionFailure } = useQuestionSessions(shown);
-  const { pendingAction: pending, stopFailure, runFailureActionFailure } = snapshot;
+  const { pendingAction: pending, stopFailure, runFailureActionFailure, compacting } = snapshot;
   // Only a turn in progress has a status line; an ended turn says nothing here ("Stopped", "Interrupted").
   const showRunLine = shown !== null && active && shown.status !== "Running";
 
   const nothing =
+    !compacting &&
     shown === null &&
     readFailure === null &&
     pending === null &&
@@ -53,6 +55,14 @@ export function AgentRunArea({
         <InlineNotice density="compact" title="Couldn’t read the agent run">
           {readFailure}
         </InlineNotice>
+      )}
+      {compacting && (
+        <div className="agent-run-line" data-active>
+          <span className="composer-progress" aria-hidden="true" />
+          <span className="agent-run-status" role="status">
+            Compacting…
+          </span>
+        </div>
       )}
       {showRunLine && (
         <div className="agent-run-line" data-active>

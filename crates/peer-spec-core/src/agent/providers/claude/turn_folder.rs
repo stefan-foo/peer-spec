@@ -37,18 +37,18 @@ pub(in crate::agent) struct TurnFolder {
     /// The folder added for reading that holds [`Self::turn_context`].
     pub context: PathBuf,
     pub turn_context: PathBuf,
-    /// This turn's copy of the delivered attachments; may not exist (a turn without any).
+    /// This turn's copy of the delivered attachments; may not exist (a turn without any, or no
+    /// turn).
     pub attachments: PathBuf,
 }
 
-/// Makes the context's folder and copies `capture`'s `turn-context.json` into it. Runs on the
-/// run's thread before the provider gets the turn.
+/// The context's folder, made when it is missing: its scratch and the folder added for reading,
+/// without a turn's context (Compact now sends no turn).
 ///
-/// Errors: filesystem errors, and a capture without its turn context.
-pub(in crate::agent) fn prepare(
+/// Errors: filesystem errors.
+pub(in crate::agent) fn folder(
     data_directory: &Path,
     context_id: &str,
-    capture: &Path,
 ) -> Result<TurnFolder, WorkbenchError> {
     let root = crate::agent::workspace::context_directory(data_directory, context_id)?.join(FOLDER);
     let scratch = root.join("scratch");
@@ -57,23 +57,35 @@ pub(in crate::agent) fn prepare(
     std::fs::create_dir_all(&context)?;
     let scratch = platform::canonicalize(&scratch)?;
     let context = platform::canonicalize(&context)?;
-    let turn_context = context.join(TURN_CONTEXT);
-    std::fs::copy(capture.join(TURN_CONTEXT), &turn_context)?;
+    Ok(TurnFolder {
+        turn_context: context.join(TURN_CONTEXT),
+        attachments: context.join(ATTACHMENTS),
+        scratch,
+        context,
+    })
+}
+
+/// Makes the context's [`folder`] and copies `capture`'s `turn-context.json` into it. Runs on the
+/// run's thread before the provider gets the turn.
+///
+/// Errors: filesystem errors, and a capture without its turn context.
+pub(in crate::agent) fn prepare(
+    data_directory: &Path,
+    context_id: &str,
+    capture: &Path,
+) -> Result<TurnFolder, WorkbenchError> {
+    let mut folder = folder(data_directory, context_id)?;
+    std::fs::copy(capture.join(TURN_CONTEXT), &folder.turn_context)?;
     let run = capture
         .parent()
         .and_then(Path::file_name)
         .ok_or_else(|| WorkbenchError::RecoveryRequired("The capture has no run folder.".into()))?;
-    let attachments = context.join(ATTACHMENTS).join(run);
+    folder.attachments = folder.context.join(ATTACHMENTS).join(run);
     let delivered = capture.join(ATTACHMENTS);
     if delivered.is_dir() {
-        copy_tree(&delivered, &attachments)?;
+        copy_tree(&delivered, &folder.attachments)?;
     }
-    Ok(TurnFolder {
-        scratch,
-        context,
-        turn_context,
-        attachments,
-    })
+    Ok(folder)
 }
 
 /// Copies the files below `from` to `to`, keeping their layout. Existing copies (a turn that
