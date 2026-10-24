@@ -570,6 +570,18 @@ describe("markers of messages to an agent (SPEC-018 §4.4)", () => {
     expect(stoppedAfterSteps).not.toContain("is-failed");
   });
 
+  it("keeps a stopped turn's partial answer as escaped paragraphs and line breaks", () => {
+    const stopped = transcriptMarkup([message({})], new Map(), new Map(), false, {
+      working: {
+        runId: "run-1",
+        work: workLineModel("Stopped", null, 0, "First <one>\nsecond line\n\nSecond paragraph"),
+      },
+    });
+    expect(stopped).toContain(
+      '<div class="discussion-work-interim"><p>First &lt;one&gt;<br>second line</p><p>Second paragraph</p></div>',
+    );
+  });
+
   it("keeps the active answer's model on the right and moves only the settled disclosure there", () => {
     const steps = [
       {
