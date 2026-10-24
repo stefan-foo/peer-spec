@@ -356,7 +356,10 @@ impl Server {
             if !state.sessions.contains_key(session) {
                 return (404, json!({"_tag":"NotFound"}));
             }
-            let endings = self.script["compactions"].as_array().cloned().unwrap_or_default();
+            let endings = self.script["compactions"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
             let ending = endings
                 .get(state.compactions)
                 .or(endings.last())
