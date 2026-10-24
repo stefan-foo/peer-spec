@@ -34,6 +34,15 @@ function escapeText(text: string): string {
   return text.replace(/[&<>"]/g, (character) => escapes[character] ?? character);
 }
 
+/** Plain text as paragraphs (blank-line separated) with its single line breaks kept, escaped. */
+function plainTextMarkup(text: string): string {
+  return text
+    .split(/\r?\n\s*\r?\n/)
+    .filter((paragraph) => paragraph.trim() !== "")
+    .map((paragraph) => `<p>${escapeText(paragraph.trim()).replace(/\r?\n/g, "<br>")}</p>`)
+    .join("");
+}
+
 const messageFullTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "long" });
 
 /**
@@ -162,7 +171,7 @@ function workMarkup(runId: string, model: WorkLineModel, actions: readonly RunFa
     model.interimHtml !== null
       ? `<div class="discussion-work-interim">${model.interimHtml}</div>`
       : stopped && model.interim !== null
-        ? `<div class="discussion-work-interim"><p>${escapeText(model.interim)}</p></div>`
+        ? `<div class="discussion-work-interim">${plainTextMarkup(model.interim)}</div>`
         : "";
   const state = model.active ? " is-running" : failed ? " is-failed" : stopped ? " is-stopped" : "";
   const failure = model.failure === null ? "" : failureMarkup(model.failure, actions);
