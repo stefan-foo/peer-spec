@@ -1,7 +1,7 @@
 # Desktop design system
 
-The native macOS app (`macOS/PeerSpecApp`) is the visual reference for the desktop app on every OS
-(SPEC-008 D36, D10, REQ-057.1). This file records the reference and how `src/theme`,
+The retired native macOS (Swift) app is the visual reference for the desktop app on every OS
+(SPEC-008 D36, D10, REQ-057.1); its source is available in the Git history of `macOS/PeerSpecApp/`. This file records the reference and how `src/theme`,
 `src/components` and the shell (`src/app`) implement it.
 
 **Principle (user, 2026-10-05).** The app is a general, cross-platform desktop app, not a macOS
@@ -14,7 +14,7 @@ screenshot; the code-derived inventories beside it hold sizes, icon mappings and
 
 Sources of the values below:
 
-- **Swift source** (`macOS/PeerSpecApp/**`): layout constants, SwiftUI text styles, notice colors,
+- **Swift source** (`macOS/PeerSpecApp/**` in the native app’s Git history): layout constants, SwiftUI text styles, notice colors,
   corner radii, paddings, motion. Marked _(Swift)_.
 - **Screenshots** (`.specs/SPEC-001-local-macos-workbench/evidence/screenshots/**`, Retina captures,
   so pixel distances are halved): colors sampled from the pixels, control proportions. Marked _(shot)_.
