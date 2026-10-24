@@ -314,8 +314,6 @@ mod tests {
             .unwrap();
         drop(app);
         let app = fixture.app();
-        app.recover_source_review(&fixture.specification_id)
-            .unwrap();
         let recovered = app.preview_proposal(&proposal.summary.proposal_id).unwrap();
         assert_eq!(recovered.summary.status, ProposalStatus::Pending);
         assert_eq!(recovered.accepted_block_count, 1);

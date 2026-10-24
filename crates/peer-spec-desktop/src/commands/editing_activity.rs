@@ -6,9 +6,7 @@
 //! core returns nothing. Reading starts no provider and wakes no dispatcher; queue changes arrive
 //! as `EditingChanged` notices and nothing here polls.
 
-use peer_spec_core::agent::AgentRun;
 use peer_spec_core::agent::scheduling::{EditingActivity, EditingMode, EditingOptions};
-use peer_spec_core::review::ProposalDetail;
 use peer_spec_core::{Lane, WorkbenchFailure};
 use tauri::State;
 
@@ -120,22 +118,6 @@ pub async fn resume_editing_queue(
     .await
 }
 
-/// Puts the waiting requests in `job_ids` order; the core refuses an order that places a request
-/// before its required result.
-#[tauri::command(rename_all = "snake_case")]
-pub async fn reorder_editing_queue(
-    launched: State<'_, LaunchedWorkbench>,
-    specification_id: String,
-    revision: i64,
-    job_ids: Vec<String>,
-) -> Result<EditingActivity, WorkbenchFailure> {
-    let workbench = workbench(&launched)?;
-    submit(Lane::Mutation, move |_| {
-        workbench.reorder_editing_queue(&specification_id, revision, job_ids)
-    })
-    .await
-}
-
 /// Withdraws a waiting request (Remove); its posted comment stays in the discussion.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn cancel_queued_edit(
@@ -163,22 +145,6 @@ pub async fn retry_editing_job(
     let workbench = workbench(&launched)?;
     submit(Lane::Mutation, move |_| {
         workbench.retry_editing_job(&job_id, version, &new_id)
-    })
-    .await
-}
-
-/// Starts one eligible waiting Sequential request now, alongside other sessions, keeping its
-/// frozen input. The core checks the request's version, prerequisites, a pending mode change,
-/// capacity and source fences again.
-#[tauri::command(rename_all = "snake_case")]
-pub async fn run_queued_edit_now(
-    launched: State<'_, LaunchedWorkbench>,
-    job_id: String,
-    version: i64,
-) -> Result<AgentRun, WorkbenchFailure> {
-    let workbench = workbench(&launched)?;
-    submit(Lane::Mutation, move |_| {
-        workbench.run_queued_edit_now(&job_id, version)
     })
     .await
 }
@@ -221,19 +187,6 @@ pub async fn revise_queued_edit(
             &instruction,
             requires.as_deref(),
         )
-    })
-    .await
-}
-
-/// The changes a proposal retained, previewed against the current files; changes no source.
-#[tauri::command(rename_all = "snake_case")]
-pub async fn preview_proposal(
-    launched: State<'_, LaunchedWorkbench>,
-    proposal_id: String,
-) -> Result<ProposalDetail, WorkbenchFailure> {
-    let workbench = workbench(&launched)?;
-    submit(Lane::Interactive, move |_| {
-        workbench.preview_proposal(&proposal_id)
     })
     .await
 }
