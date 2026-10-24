@@ -1,9 +1,8 @@
-//! Catalog presentation rules and repository membership (REQ-047.1; design §6).
+//! Catalog presentation rules (REQ-047.1; design §6).
 //!
-//! These rules used to live in the native app (`CatalogOrdering.swift`, `SpecificationArchive.swift`,
-//! the sidebar selection in `RepositoryWorkspace.swift` and the `root + "/"` string checks of
-//! `WorkbenchViewModel.swift`). The core now owns them, so every interface shows the same order,
-//! the same archive and the same worktree subset:
+//! These rules used to live in the native app (`CatalogOrdering.swift`, `SpecificationArchive.swift`
+//! and the sidebar selection in `RepositoryWorkspace.swift`). The core now owns them, so every
+//! interface shows the same order, the same archive and the same worktree subset:
 //!
 //! - **Ordering.** Projects sort by last update time (newest available specification), last
 //!   activity or manual order; ties and unranked projects fall back to the saved manual order and
@@ -13,9 +12,6 @@
 //!   tree; they are returned separately, in catalog order, from the unfiltered catalog.
 //! - **Worktree subset.** A project with a saved specification selection shows only the selected
 //!   relative paths in the sidebar. The unselected sources stay registered and retained.
-//! - **Membership.** A checkout root affects exactly the opened projects and specifications whose
-//!   folder is the root or lies under it, compared component by component, so `/a/b` never
-//!   contains `/a/bc`.
 //!
 //! Everything is computed from the published catalog snapshot and the read pool. No writer
 //! section is entered, so these queries belong on the interactive lane and never wait for a scan.
@@ -27,7 +23,6 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
 
 /// How projects are ordered in the catalog.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -89,13 +84,6 @@ pub struct CatalogPresentation {
     pub archived: Vec<SpecificationRow>,
 }
 
-/// The opened projects and specifications that a checkout root contains.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RepositoryMembership {
-    pub project_ids: Vec<String>,
-    pub specification_ids: Vec<String>,
-}
-
 impl Workbench {
     /// Orders, filters and projects the published catalog (REQ-047.1).
     ///
@@ -152,23 +140,6 @@ impl Workbench {
         )
     }
 
-    /// The opened projects and registered specifications (available or not) whose folder is `root`
-    /// or lies under it. Folders compare by path components, never by string prefix.
-    ///
-    /// `root` must be an absolute path; a relative or empty root would match everything.
-    pub fn repository_membership(
-        &self,
-        root: &str,
-    ) -> Result<RepositoryMembership, WorkbenchError> {
-        let root = Path::new(root);
-        if !root.is_absolute() {
-            return Err(WorkbenchError::InvalidInput(
-                "Name the checkout root by its absolute path.".into(),
-            ));
-        }
-        Ok(membership(&self.core.catalog(), root))
-    }
-
     /// A copy of the published catalog and its generation, with each specification's last
     /// committed activity read through the read pool. The published snapshot itself is untouched
     /// (REQ-050.8).
@@ -185,26 +156,6 @@ impl Workbench {
             row.last_activity_at = activity.get(&row.id).cloned();
         }
         Ok((published.generation, catalog))
-    }
-}
-
-/// The opened projects and specifications whose folder is `root` or lies under it.
-fn membership(catalog: &CatalogSnapshot, root: &Path) -> RepositoryMembership {
-    RepositoryMembership {
-        project_ids: catalog
-            .projects
-            .iter()
-            .filter(|project| Path::new(&project.path).starts_with(root))
-            .map(|project| project.id.clone())
-            .collect(),
-        specification_ids: catalog
-            .projects
-            .iter()
-            .flat_map(|project| &project.specifications)
-            .chain(&catalog.standalone_specs)
-            .filter(|specification| Path::new(&specification.path).starts_with(root))
-            .map(|specification| specification.id.clone())
-            .collect(),
     }
 }
 

@@ -250,8 +250,6 @@ fn failed_prepare_commit_does_not_change_source_and_all_after_restart_finalizes_
             .status,
         ProposalStatus::Accepted
     );
-    app.recover_source_review(&fixture.specification_id)
-        .unwrap();
     assert_eq!(
         database
             .query_row("SELECT count(*) FROM source_operations", [], |r| r
