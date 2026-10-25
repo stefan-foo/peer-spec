@@ -63,6 +63,7 @@ const glyphs = {
   zoomIn: "MagnifyingGlassPlus", // plus.magnifyingglass
   pin: "PushPin", // pin, pin.fill
   send: "ArrowUp", // arrow.up
+  parentElement: "ArrowUp", // arrow.up, select the element that holds the selection
   sendForAnswer: "Question", // questionmark, Send while the message asks for an answer only
   approvalAsk: "Lock", // lock, the agent asks before it acts
   approvalAutoReview: "Eye", // eye, a reviewer checks what the agent does

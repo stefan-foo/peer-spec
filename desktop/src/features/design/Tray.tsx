@@ -1,14 +1,13 @@
-import { useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { Button, Icon, IconButton, InlineNotice, MenuButton, ModalDialog } from "../../components";
 import type { ComposerRecipient, DesignDraft, DesignPlace, SubmitReceipt } from "../../generated/bindings";
-import { submissionReceipt } from "../../ipc/composer";
-import { submitDesignRequest } from "../../ipc/design";
-import { failureCode } from "../../ipc/host";
-import { submissionDigest } from "../composer/submissionDigest";
-import { submitOnce } from "../composer/submitFlow";
-import { draftHasWords } from "./designSelection";
+import { describeFailure, failureCode } from "../../ipc/host";
+import { KeptPlacesSend } from "./KeptPlacesSend";
 import type { DesignDraftControls } from "./useDesignDraft";
+
+/** How long after the last keystroke the note is saved, in milliseconds. */
+const noteSaveDelayMilliseconds = 500;
 
 /** How the tray's Send names where the request goes. */
 function sendLabel(to: ComposerRecipient): string {
@@ -43,7 +42,7 @@ function chipTitle(place: DesignPlace): string {
  * The tray of kept places (SPEC-024 REQ-178.2, design §14): at the bottom of the design while the
  * request holds places. It lists them as numbered chips, each removable (a place the design no
  * longer has reads "Not found" and blocks Send until it is removed), takes a note for the whole
- * request, and sends the places together (Describe, or Polish when no place or note holds words).
+ * request, and sends the places together (Describe; the core posts an empty request as Polish, D32).
  * Clear, in its menu, discards the request after the person confirms. A send names a retry
  * identity that it keeps while its outcome is unknown, so a second click cannot post twice.
  */
@@ -67,8 +66,31 @@ export function Tray({
   const [failure, setFailure] = useState<string | null>(null);
   const [confirmingClear, setConfirmingClear] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
-  // The identity of a send whose outcome is not known; a retry replays it.
-  const identity = useRef<{ id: string; revision: number; digest: string } | null>(null);
+  // Keeps the identity of a send whose outcome is not known, so a retry replays it.
+  const [sender] = useState(() => new KeptPlacesSend());
+
+  // The note is saved a moment after the last keystroke, when the field loses the focus, on Enter
+  // and when the tray goes away, so words typed here are not lost.
+  const latest = useRef({ controls, note });
+  useLayoutEffect(() => {
+    latest.current = { controls, note };
+  });
+  useEffect(() => {
+    if (note === draft.body) return;
+    const timer = window.setTimeout(() => {
+      void latest.current.controls.setNote(latest.current.note);
+    }, noteSaveDelayMilliseconds);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [note, draft.body]);
+  useEffect(
+    () => () => {
+      // A change to another design is refused by the draft itself, so this reaches this draft only.
+      void latest.current.controls.setNote(latest.current.note);
+    },
+    [],
+  );
 
   const missing = draft.places.some((place) => place.not_found);
   const unavailable = missing ? "Remove the places that were not found first" : null;
@@ -79,58 +101,16 @@ export function Tray({
     try {
       await controls.setNote(note);
       const head = await controls.ensure({ preferences: draft.preferences, visibility: draft.visibility });
-      const action = draftHasWords(head) ? "Describe" : "Polish";
-      if (identity.current?.revision !== head.revision) {
-        identity.current = {
-          id: crypto.randomUUID(),
-          revision: head.revision,
-          digest: await submissionDigest(`design\u0000${head.id}\u0000${String(head.revision)}\u0000${action}`, head.preferences.to, false),
-        };
-      }
-      const { id, digest } = identity.current;
-      const outcome = await submitOnce(
-        {
-          submissionReceipt,
-          submitAndAct: (request) =>
-            submitDesignRequest({
-              draft_id: request.draft_id,
-              draft_revision: request.draft_revision,
-              discussion_draft: null,
-              current_place: null,
-              action,
-              action_detail: null,
-              view_ids: [viewId],
-              submission_id: request.submission_id,
-              content_digest: request.content_digest,
-              to: request.to,
-              answer_only: false,
-              choice: null,
-              refinement_id: null,
-            }),
-        },
-        {
-          draft_id: head.id,
-          draft_revision: head.revision,
-          submission_id: id,
-          content_digest: digest,
-          to: head.preferences.to,
-          answer_only: false,
-          choice: null,
-          refinement_id: null,
-        },
-      );
+      const outcome = await sender.send(head, viewId);
       if (outcome.kind === "committed") {
-        identity.current = null;
         onPosted(outcome.receipt);
       } else if (outcome.kind === "refused") {
-        // A refusal rolled everything back: the identity is retired.
-        identity.current = null;
         setFailure(outcome.code === "mixed_specifications" ? "Send these separately" : outcome.message);
       } else {
         setFailure(outcome.message);
       }
     } catch (error: unknown) {
-      setFailure(failureCode(error) === "mixed_specifications" ? "Send these separately" : String(error));
+      setFailure(failureCode(error) === "mixed_specifications" ? "Send these separately" : describeFailure(error));
     } finally {
       setSending(false);
     }

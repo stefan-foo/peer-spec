@@ -39,7 +39,8 @@ export interface DesignDraftControls {
   ) => Promise<boolean>;
   /**
    * The saved draft, made when there is none: a send names a draft even when no place was kept
-   * (the open selection is its last place).
+   * (the open selection is its last place). Rejects with {@link DesignScopeChanged} when another
+   * design was shown meanwhile.
    */
   ensure: (choices: { preferences: ComposerPreferences; visibility: DiscussionVisibility }) => Promise<DesignDraft>;
   /** Takes the place `number` out of the draft; resolves with it, or `null` when it was not there. */
@@ -50,6 +51,14 @@ export interface DesignDraftControls {
   clear: () => Promise<boolean>;
   /** The request was sent: the core deleted the draft. */
   sent: () => void;
+}
+
+/** The send's design was left before its draft was saved, so nothing is sent. */
+export class DesignScopeChanged extends Error {
+  constructor() {
+    super("The design changed before the request was saved. Nothing was sent.");
+    this.name = "DesignScopeChanged";
+  }
 }
 
 /** The draft of one design, as the hook holds it; `key` names the design it was read for. */
@@ -208,6 +217,7 @@ export function useDesignDraft(
 
   const ensure = useCallback<DesignDraftControls["ensure"]>(
     async (choices) => {
+      const owner = scope.current;
       const saved = await enqueue<DesignDraft | null>(async (current) => {
         if (current !== null) return undefined;
         const created = await saveDesignDraft(specificationId, path, null, {
@@ -220,6 +230,8 @@ export function useDesignDraft(
         });
         return { next: created, result: created };
       }, null);
+      // Another design was shown meanwhile: `head` is its draft, which this send must not name.
+      if (scope.current !== owner) throw new DesignScopeChanged();
       const ready = saved ?? head.current;
       if (ready === null) throw new Error("The unsent request could not be saved.");
       return ready;

@@ -399,6 +399,14 @@ button.design-badge {
   color: var(--color-text-tertiary);
 }
 
+/* The parent control ends the quote line. */
+.design-selection-parent {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  margin-inline-start: auto;
+}
+
 .design-tool-strip {
   display: flex;
   flex: 0 0 auto;
