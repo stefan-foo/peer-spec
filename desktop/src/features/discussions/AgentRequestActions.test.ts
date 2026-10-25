@@ -39,6 +39,7 @@ function message(ordinal: number, waiting: boolean): Message {
     replies_to: null,
     suggested_replies: [],
     attachments: [],
+    design_pictures: [],
     recorded_at: "2026-10-15T10:00:00Z",
   };
 }

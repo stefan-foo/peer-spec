@@ -82,7 +82,7 @@
     "allow-clear-design-draft",
     "allow-start-design-discussion-draft",
     "allow-design-composer-state",
-    "allow-submit-design-request",
+    "allow-send-design-request",
     "allow-design-request-places",
     "allow-reattach-discussion-to-element",
     "allow-version-history",

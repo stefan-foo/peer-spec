@@ -17,6 +17,7 @@ import { markDesignFrame } from "../reader/contentFrame";
 import { DesignBar } from "./DesignBar";
 import { DesignPopover } from "./DesignPopover";
 import { useDesignMode } from "./DesignMode";
+import { type PictureSending, pictureClip, withControlsHidden } from "./designPictures";
 import { drawnBox, elementOffset } from "./designSelection";
 import { type DesignLayout, type Room, layoutIn } from "./designSizes";
 import { placeMarks } from "./placeMarks";
@@ -415,6 +416,25 @@ export function DesignSurface({
 
   // Where the dialog and the text field go: the selected element's box in the stage's own pixels.
   const frameBox = useRef<HTMLDivElement>(null);
+  // A request's picture is of this screen as the window shows it when the request is sent (REQ-183).
+  const shown = useRef({ scale, occupied: 0 });
+  const pictures = useCallback<PictureSending>(
+    (send) => {
+      const stageNode = stage.current;
+      const box = frameBox.current;
+      if (stageNode === null) return send([]);
+      // No frame box (the design is not shown): an empty clip, so the message says the screen was not visible.
+      const clip = pictureClip(
+        path,
+        box?.getBoundingClientRect() ?? new DOMRect(),
+        stageNode.getBoundingClientRect(),
+        shown.current.occupied,
+        shown.current.scale,
+      );
+      return withControlsHidden(stageNode, () => send([clip]));
+    },
+    [path],
+  );
   const placement = useStagePlacement(frameBox, stage, [
     layout?.width,
     layout?.height,
@@ -444,6 +464,9 @@ export function DesignSurface({
     placement !== null && (historyOpen || propertiesShown) ? sidePanelLayout(placement.stage.width, placement.covered) : null;
   // A panel that overlays the design (too narrow to dock) leaves the design and its dialog their width.
   const occupied = side?.docked === true ? side.occupied : (placement?.covered ?? 0);
+  useLayoutEffect(() => {
+    shown.current = { scale, occupied };
+  });
 
   return (
     <div
@@ -593,6 +616,7 @@ export function DesignSurface({
               moveSelection("[");
             }}
             onPosted={selection.posted}
+            pictures={pictures}
           />
         )}
         {editing.textOpen && selected?.place.text != null && selectedArea !== null && layout !== null && (
@@ -616,6 +640,7 @@ export function DesignSurface({
             viewId={view.view_id}
             notShown={notShown}
             onPosted={selection.posted}
+            pictures={pictures}
           />
         )}
         {designMode && fullScreen && bar(true)}

@@ -2,12 +2,13 @@ import { type KeyboardEvent, useLayoutEffect, useMemo, useRef, useState } from "
 
 import { Icon, IconButton } from "../../components";
 import type { SubmitReceipt } from "../../generated/bindings";
-import { designComposerState, submitDesignRequest } from "../../ipc/design";
+import { designComposerState, sendDesignRequest } from "../../ipc/design";
 import { Composer } from "../composer/Composer";
 import { useComposerRegistry, useComposerSnapshot } from "../composer/ComposerSessions";
 import type { DesignSending } from "../composer/composerSession";
 import { cancelsOnEscape } from "../composer/escapeCancel";
 import { sendAdvice } from "../composer/composerAdvice";
+import type { PictureSending } from "./designPictures";
 import { type DialogPlacement, dialogMargin, dialogPosition, maximumPlaces, standInReason } from "./designSelection";
 import { Starters } from "./Starters";
 import { ToolStrip, type ToolStripActions } from "./ToolStrip";
@@ -45,6 +46,7 @@ export function SelectionDialog({
   onSelectParent,
   onPosted,
   edits,
+  pictures,
 }: {
   selection: DesignSelection;
   /** The design's name in the quote line. */
@@ -62,6 +64,8 @@ export function SelectionDialog({
   onPosted: (receipt: SubmitReceipt) => void;
   /** Style and Text of the tool strip (REQ-180.1, REQ-180.2). */
   edits: Pick<ToolStripActions, "style" | "text">;
+  /** Takes the request's pictures as it is sent (REQ-183). */
+  pictures: PictureSending;
 }) {
   const { place, draft } = selection;
   const registry = useComposerRegistry();
@@ -93,9 +97,9 @@ export function SelectionDialog({
   }, [anchor.left, anchor.top, anchor.right, anchor.bottom, stage.width, stage.height, reservedBottom, narrow]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // What the design sending reads is the latest at the time of the send, not at the render that made it.
-  const latest = useRef({ controls, place, viewId, session });
+  const latest = useRef({ controls, place, viewId, session, pictures });
   useLayoutEffect(() => {
-    latest.current = { controls, place, viewId, session };
+    latest.current = { controls, place, viewId, session, pictures };
   });
   const design = useMemo<DesignSending>(
     () => ({
@@ -107,10 +111,12 @@ export function SelectionDialog({
           selection_open: true,
         }),
       submit: async (request, discussionDraft) => {
-        const { controls: draftControls, place: sent, viewId: view, session: composer } = latest.current;
+        const { controls: draftControls, place: sent, viewId: view, session: composer, pictures: take } = latest.current;
         const choices = composerChoices(composer.getSnapshot());
         const saved = await draftControls.ensure(choices);
-        return submitDesignRequest({
+        return take((clips) =>
+          sendDesignRequest(
+            {
           draft_id: saved.id,
           draft_revision: saved.revision,
           discussion_draft: discussionDraft,
@@ -125,7 +131,10 @@ export function SelectionDialog({
           answer_only: request.answer_only,
           choice: request.choice,
           refinement_id: request.refinement_id,
-        });
+            },
+            clips,
+          ),
+        );
       },
       get digestContext() {
         return String(latest.current.controls.draft?.revision ?? 0);
