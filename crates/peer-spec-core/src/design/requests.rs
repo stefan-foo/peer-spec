@@ -532,6 +532,217 @@ pub struct DesignSubmitRequest {
     pub refinement_id: Option<String>,
 }
 
+/// Most screens one request has pictures of (REQ-183.1).
+pub const MAXIMUM_PICTURES: usize = 8;
+/// The longest edge of a design picture, in pixels (REQ-183.1); the byte limit is the attachment
+/// image limit, [`crate::attachments::MAX_IMAGE_BYTES`].
+pub const MAXIMUM_PICTURE_EDGE: u32 = 2576;
+/// Most characters of the reason a capture failed.
+const MAXIMUM_NO_PICTURE_REASON_CHARS: usize = 256;
+
+/// A picture the host took of one screen of a design request (REQ-183, D53). The host hands it to
+/// [`Workbench::submit_design_request`] in process, so the bytes never cross the interface's JSON
+/// channel; the core checks them as it checks any attachment and decides their media type.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CapturedPicture {
+    /// The screen, as the request's places name it (relative to their specification's folder).
+    pub screen_path: String,
+    /// The variant shown (1–3) for a Variations request; `None` for every other action.
+    pub variant: Option<u8>,
+    pub result: CaptureResult,
+}
+
+/// What capturing one screen gave.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CaptureResult {
+    /// A PNG or JPEG image of the screen with its numbered places.
+    Captured(Vec<u8>),
+    /// No picture; the reason is recorded and shown with the message (REQ-183.4).
+    Failed(String),
+}
+
+/// A captured picture checked for attaching, before the submission's transaction.
+struct PreparedPicture {
+    /// The screen as its place names it.
+    screen_path: String,
+    variant: Option<u8>,
+    content: PreparedContent,
+}
+
+enum PreparedContent {
+    /// A checked image and its bytes, which are installed before the transaction.
+    Captured {
+        candidate: crate::attachments::Candidate,
+        bytes: Vec<u8>,
+    },
+    Failed(String),
+}
+
+/// Checks the pictures of a request whose places are `places` (REQ-183): at most
+/// [`MAXIMUM_PICTURES`], each of a screen a place is on, once per screen and variant, a variant
+/// only for Variations, a failure with a reason, and each image through
+/// [`crate::attachments::inspect`] as a PNG or JPEG of at most [`MAXIMUM_PICTURE_EDGE`] pixels a
+/// side, named `screen-‹n›.png` (or `.jpg`) by its order. Errors: `Limit` for too many pictures,
+/// an oversized image or reason; `InvalidInput` for anything else.
+fn prepare_pictures(
+    pictures: Vec<CapturedPicture>,
+    places: &[StoredPlace],
+    action: DesignAction,
+) -> Result<Vec<PreparedPicture>, WorkbenchError> {
+    if pictures.len() > MAXIMUM_PICTURES {
+        return Err(WorkbenchError::Limit(format!(
+            "A request has pictures of at most {MAXIMUM_PICTURES} screens."
+        )));
+    }
+    let mut prepared: Vec<PreparedPicture> = Vec::with_capacity(pictures.len());
+    for (index, picture) in pictures.into_iter().enumerate() {
+        let requested = SpecPath::parse(&picture.screen_path).map_err(|_| {
+            WorkbenchError::InvalidInput("A picture names a screen of the request.".into())
+        })?;
+        let screen_path = places
+            .iter()
+            .find(|place| SpecPath::parse(&place.screen_path).is_ok_and(|path| path == requested))
+            .map(|place| place.screen_path.clone())
+            .ok_or_else(|| {
+                WorkbenchError::InvalidInput(
+                    "A picture is of a screen none of the request's places is on.".into(),
+                )
+            })?;
+        match picture.variant {
+            None => {}
+            Some(_) if action != DesignAction::Variations => {
+                return Err(WorkbenchError::InvalidInput(
+                    "Only a Variations request has pictures of variants.".into(),
+                ));
+            }
+            Some(1..=3) => {}
+            Some(_) => {
+                return Err(WorkbenchError::InvalidInput(
+                    "A picture shows variant 1, 2 or 3.".into(),
+                ));
+            }
+        }
+        if prepared
+            .iter()
+            .any(|earlier| earlier.screen_path == screen_path && earlier.variant == picture.variant)
+        {
+            return Err(WorkbenchError::InvalidInput(format!(
+                "{screen_path} has more than one picture."
+            )));
+        }
+        let content = match picture.result {
+            CaptureResult::Captured(bytes) => PreparedContent::Captured {
+                candidate: inspect_picture(index + 1, &screen_path, &bytes)?,
+                bytes,
+            },
+            CaptureResult::Failed(reason) => {
+                let reason = reason.trim();
+                if reason.is_empty() {
+                    return Err(WorkbenchError::InvalidInput(
+                        "A failed picture says why.".into(),
+                    ));
+                }
+                if reason.chars().count() > MAXIMUM_NO_PICTURE_REASON_CHARS {
+                    return Err(WorkbenchError::Limit(format!(
+                        "Why a picture failed is at most {MAXIMUM_NO_PICTURE_REASON_CHARS} characters."
+                    )));
+                }
+                PreparedContent::Failed(reason.to_owned())
+            }
+        };
+        prepared.push(PreparedPicture {
+            screen_path,
+            variant: picture.variant,
+            content,
+        });
+    }
+    Ok(prepared)
+}
+
+/// Checks picture `number` of `screen_path` as an attachment that must be a PNG or JPEG image
+/// within [`MAXIMUM_PICTURE_EDGE`].
+fn inspect_picture(
+    number: usize,
+    screen_path: &str,
+    bytes: &[u8],
+) -> Result<crate::attachments::Candidate, WorkbenchError> {
+    let mut candidate = crate::attachments::inspect(&format!("screen-{number}.png"), bytes)?;
+    match candidate.media_type {
+        "image/png" => {}
+        "image/jpeg" => candidate.name = format!("screen-{number}.jpg"),
+        _ => {
+            return Err(WorkbenchError::InvalidInput(format!(
+                "The picture of {screen_path} is not a PNG or JPEG image."
+            )));
+        }
+    }
+    if let Some((width, height)) = candidate.size
+        && width.max(height) > MAXIMUM_PICTURE_EDGE
+    {
+        return Err(WorkbenchError::Limit(format!(
+            "The picture of {screen_path} is {width} × {height} pixels; a picture's longest side is at most {MAXIMUM_PICTURE_EDGE} pixels."
+        )));
+    }
+    Ok(candidate)
+}
+
+/// Attaches the `pictures` of the posted message `message_id` after its own attachments and
+/// records each picture's screen, role and order in `design_pictures`, failed captures with their
+/// reason (D53), inside the submission's transaction. Errors: `Limit` when the message's
+/// attachments would exceed [`crate::attachments::MAX_ATTACHMENTS`] or
+/// [`crate::attachments::MAX_TOTAL_BYTES`]; `Unavailable` for pictures in a discussion whose
+/// attachments cannot be sent ([`crate::attachments::unavailable`]). The objects are installed.
+fn attach_pictures(
+    transaction: &Connection,
+    posted: &Submission,
+    pictures: &[PreparedPicture],
+) -> Result<(), WorkbenchError> {
+    if pictures.is_empty() {
+        return Ok(());
+    }
+    let holder = crate::attachments::Holder::Message(&posted.message_id);
+    let captured = pictures
+        .iter()
+        .any(|picture| matches!(picture.content, PreparedContent::Captured { .. }));
+    if captured {
+        let conversation =
+            crate::conversations::required_conversation(transaction, &posted.conversation_id)?;
+        if let Some(reason) = crate::attachments::unavailable(
+            transaction,
+            conversation.specification_id.as_deref(),
+            conversation.visibility,
+        )? {
+            return Err(crate::attachments::attachments_refusal(reason));
+        }
+    }
+    let mut next_ordinal = crate::attachments::list(transaction, holder)?.len() as i64;
+    let mut attachments = Vec::new();
+    for (ordinal, picture) in (1_i64..).zip(pictures) {
+        let (attachment_ordinal, reason) = match &picture.content {
+            PreparedContent::Captured { candidate, .. } => {
+                attachments.push(crate::attachments::record(transaction, candidate)?);
+                next_ordinal += 1;
+                (Some(next_ordinal - 1), None)
+            }
+            PreparedContent::Failed(reason) => (None, Some(reason.as_str())),
+        };
+        transaction.execute(
+            "INSERT INTO design_pictures(message_id,ordinal,role,screen_path,variant,
+                 attachment_ordinal,no_picture_reason)
+             VALUES(?1,?2,'Request',?3,?4,?5,?6)",
+            params![
+                posted.message_id,
+                ordinal,
+                picture.screen_path,
+                picture.variant,
+                attachment_ordinal,
+                reason
+            ],
+        )?;
+    }
+    crate::attachments::append(transaction, holder, &attachments)
+}
+
 /// What a discussion list row says of a design request's discussion (REQ-181.6): it is listed at
 /// place 1's element with "‹n› places", or as "Whole design" when place 1 has no element.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -1159,17 +1370,27 @@ impl Workbench {
     /// `view_ids` (views of `window`), the design draft deleted and the turn admitted. The same
     /// identity and digest return the stored receipt, also after the draft is gone.
     ///
+    /// `pictures` are the host's captures of the request's screens (REQ-183, D53): each image is
+    /// checked as an attachment (PNG or JPEG, [`MAXIMUM_PICTURE_EDGE`]), attached to the message
+    /// after the dialog's own attachments and recorded in `design_pictures` with its screen;
+    /// a failed capture is recorded with its reason and the request is still sent. A replayed
+    /// identity returns its receipt and drops `pictures`.
+    ///
     /// Errors: `MixedSpecifications` for places of two specifications, `Conflict` for a stale
     /// design or inline draft, a "Not found" place or a design changed since the open selection
-    /// was picked, `InvalidInput` for Polish with words written or for a view whose design is
-    /// none of the places' screens, `Unavailable` for an action not built yet, `NotFound` for an
-    /// ended view; and every refusal of [`Self::submit_and_act`]. No row changes on any refusal;
-    /// the open selection's design revision may already be installed in the object store, which
-    /// is content-addressed and swept of objects nothing references.
+    /// was picked, `InvalidInput` for Polish with words written, for a view whose design is
+    /// none of the places' screens or for a picture that is not a PNG or JPEG of one of them,
+    /// `Limit` for an oversized picture or when the pictures and the dialog's attachments exceed
+    /// the message's attachment limits, `Unavailable` for an action not built yet or pictures in
+    /// a discussion that takes no attachments, `NotFound` for an ended view; and every refusal of
+    /// [`Self::submit_and_act`]. No row changes on any refusal; the open selection's design
+    /// revision and the pictures may already be installed in the object store, which is
+    /// content-addressed and swept of objects nothing references.
     pub fn submit_design_request(
         &self,
         window: &str,
         request: DesignSubmitRequest,
+        pictures: Vec<CapturedPicture>,
     ) -> Result<SubmitReceipt, WorkbenchError> {
         let action = crate::agent::submission::SubmissionAction {
             submission_id: &request.submission_id,
@@ -1262,6 +1483,12 @@ impl Workbench {
             })
             .collect::<Result<Vec<_>, _>>()?;
         let (blocked, loaded_paths) = merged_accounting(&accounting);
+        let pictures = prepare_pictures(pictures, &places, request.action)?;
+        for picture in &pictures {
+            if let PreparedContent::Captured { candidate, bytes } = &picture.content {
+                self.core.objects().install(&candidate.digest, bytes)?;
+            }
+        }
         let owner = DiscussionOwner::specification(&specification_id);
         let mut built = DesignRequestDraft {
             request: &request,
@@ -1271,6 +1498,7 @@ impl Workbench {
             specification_id,
             blocked,
             loaded_paths,
+            pictures,
         };
         self.submit_built(action, &owner, &mut built)
     }
@@ -1519,6 +1747,8 @@ struct DesignRequestDraft<'a> {
     specification_id: String,
     blocked: Vec<StoredBlocked>,
     loaded_paths: Vec<String>,
+    /// The checked pictures, attached to the message after the dialog's attachments.
+    pictures: Vec<PreparedPicture>,
 }
 
 impl crate::agent::submission::BuiltDraft for DesignRequestDraft<'_> {
@@ -1728,6 +1958,7 @@ impl crate::agent::submission::BuiltDraft for DesignRequestDraft<'_> {
         for place in &self.places {
             place.insert(transaction, Owner::Message(&posted.message_id))?;
         }
+        attach_pictures(transaction, posted, &self.pictures)?;
         delete_draft(transaction, &self.row.id)
     }
 }

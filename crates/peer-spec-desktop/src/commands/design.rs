@@ -200,7 +200,7 @@ pub async fn submit_design_request(
     let workbench = workbench(&launched)?;
     let window = window.label().to_owned();
     submit(Lane::Mutation, move |_| {
-        workbench.submit_design_request(&window, request)
+        workbench.submit_design_request(&window, request, Vec::new())
     })
     .await
 }
