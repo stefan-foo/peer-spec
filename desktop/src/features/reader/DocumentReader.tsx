@@ -56,6 +56,7 @@ import { imageMarkup } from "./imageMarkup";
 import { readingRecords } from "./readingRecords";
 import { useReaderControls } from "./ReaderControls";
 import { LazySourceView } from "./LazySourceView";
+import { PluginViewerFrame } from "./PluginViewerFrame";
 import { useDocumentDiscussions } from "./useDocumentDiscussions";
 
 /** The window’s recorded readings as the content surface restores and updates them. */
@@ -112,6 +113,7 @@ export function DocumentReader({
     setPointerMode,
     documentReveal,
     takeDocumentReveal,
+    canFind,
   } = controls;
   // The outcome for `path`; one for another path is stale and not shown.
   const [opened, setOpened] = useState<{ path: string; result: Opened } | null>(null);
@@ -132,7 +134,8 @@ export function DocumentReader({
   const [sourceTarget, setSourceTarget] = useState<FindTarget | null>(null);
   const { cache } = useWorkbenchData();
   // The document is read again when it may have changed: a `DocumentChanged` notice for it, a scan
-  // after a change on disk (`CatalogChanged`), missed notices (`Resync`) or a manual refresh.
+  // after a change on disk (`CatalogChanged`), missed notices (`Resync`), an extension turned on or
+  // off (`SettingsChanged` for Plugins) or a manual refresh.
   const [reloads, setReloads] = useState(0);
   useEffect(() => {
     const reload = () => {
@@ -140,9 +143,12 @@ export function DocumentReader({
     };
     const unsubscribeCatalog = cache.subscribe(entityKeys.catalog, reload);
     const unsubscribeDocument = cache.subscribe(entityKeys.document(specification.id, path), reload);
+    // Turning an extension on or off changes how this document is drawn, not its revision.
+    const unsubscribePlugins = cache.subscribe(entityKeys.settings("Plugins"), reload);
     return () => {
       unsubscribeCatalog();
       unsubscribeDocument();
+      unsubscribePlugins();
     };
   }, [cache, specification.id, path]);
 
@@ -851,8 +857,12 @@ export function DocumentReader({
     );
   }
   const showsSurface = document.kind === "Markdown" || document.kind === "Image";
+  // An enabled extension that claims the file's suffix draws it in Read; Source is the file's text.
+  // The inventory entry offers Read; the frame follows the snapshot just read, so an entry not yet
+  // refreshed after the extension was turned off never draws a frame the core now refuses.
+  const viewerSnapshot =
+    result?.kind === "text" && result.snapshot.viewer !== null && mode === "read" ? result.snapshot : null;
   const showsSource = mode === "source" && result?.kind === "text";
-  const canFind = document.kind === "Markdown" || document.kind === "SourceText";
   const findShown = find.open && canFind;
 
   return (
@@ -1000,6 +1010,14 @@ export function DocumentReader({
             suggestions={review.suggestions}
             {...(document.kind === "Markdown" ? { discussions: surfaceDiscussions } : {})}
             reading={persistedReading}
+          />
+        )}
+        {viewerSnapshot?.viewer != null && (
+          <PluginViewerFrame
+            key={`${viewerSnapshot.viewer.plugin_id}/${viewerSnapshot.viewer.entry}`}
+            viewer={viewerSnapshot.viewer}
+            title={document.title}
+            document={{ path, source: viewerSnapshot.source, revision: viewerSnapshot.revision }}
           />
         )}
         {showsSource && (

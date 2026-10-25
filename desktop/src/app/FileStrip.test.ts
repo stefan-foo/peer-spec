@@ -9,7 +9,7 @@ import { FileStrip } from "./FileStrip";
 vi.mock("../ipc/appCommands", () => ({ listenAppCommands: () => Promise.resolve(() => undefined) }));
 
 function entry(relativePath: string, kind: DocumentKind = "Markdown"): DocumentEntry {
-  return { relative_path: relativePath, title: relativePath, kind, size: 1 };
+  return { relative_path: relativePath, title: relativePath, kind, size: 1, viewer: null };
 }
 
 const conventional = [

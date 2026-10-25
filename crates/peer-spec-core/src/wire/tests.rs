@@ -779,3 +779,81 @@ fn attachments_have_a_pinned_shape_with_explicit_null_sizes() {
             "width": null, "height": null, "digest": digest}),
     );
 }
+
+#[test]
+fn extension_types_have_a_pinned_shape() {
+    pinned(
+        ChangeKind::SettingsChanged {
+            area: crate::SettingsArea::Plugins,
+        },
+        json!({"SettingsChanged": {"area": "Plugins"}}),
+    );
+    pinned(
+        crate::PluginPackagePreview {
+            id: "hello-viewer".into(),
+            name: "Hello viewer".into(),
+            version: "1.0.0".into(),
+            publisher: "Peer Spec examples".into(),
+            description: None,
+            viewers: vec![".hello.json".into()],
+            checksum: "c".into(),
+            installed_version: None,
+        },
+        json!({"id": "hello-viewer", "name": "Hello viewer", "version": "1.0.0",
+            "publisher": "Peer Spec examples", "description": null, "viewers": [".hello.json"],
+            "checksum": "c", "installed_version": null}),
+    );
+    pinned(
+        crate::InstalledPlugin {
+            id: "hello-viewer".into(),
+            name: "Hello viewer".into(),
+            version: "1.0.0".into(),
+            publisher: "Peer Spec examples".into(),
+            description: Some("Cards".into()),
+            viewers: vec![".hello.json".into()],
+            checksum: "c".into(),
+            enabled: false,
+            problem: Some("Other already opens .hello.json files.".into()),
+        },
+        json!({"id": "hello-viewer", "name": "Hello viewer", "version": "1.0.0",
+            "publisher": "Peer Spec examples", "description": "Cards", "viewers": [".hello.json"],
+            "checksum": "c", "enabled": false,
+            "problem": "Other already opens .hello.json files."}),
+    );
+    pinned(
+        crate::PluginViewer {
+            plugin_id: "hello-viewer".into(),
+            plugin_name: "Hello viewer".into(),
+            entry: "viewer.html".into(),
+        },
+        json!({"plugin_id": "hello-viewer", "plugin_name": "Hello viewer", "entry": "viewer.html"}),
+    );
+    pinned(
+        crate::DocumentEntry {
+            relative_path: "cards/card.hello.json".into(),
+            title: "card.hello.json".into(),
+            kind: crate::DocumentKind::SourceText,
+            size: 10,
+            viewer: Some(crate::PluginViewer {
+                plugin_id: "hello-viewer".into(),
+                plugin_name: "Hello viewer".into(),
+                entry: "viewer.html".into(),
+            }),
+        },
+        json!({"relative_path": "cards/card.hello.json", "title": "card.hello.json",
+            "kind": "SourceText", "size": 10,
+            "viewer": {"plugin_id": "hello-viewer", "plugin_name": "Hello viewer",
+                "entry": "viewer.html"}}),
+    );
+    pinned(
+        crate::DocumentEntry {
+            relative_path: "README.md".into(),
+            title: "README.md".into(),
+            kind: crate::DocumentKind::Markdown,
+            size: 1,
+            viewer: None,
+        },
+        json!({"relative_path": "README.md", "title": "README.md", "kind": "Markdown",
+            "size": 1, "viewer": null}),
+    );
+}

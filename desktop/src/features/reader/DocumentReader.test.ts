@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { act, createElement as h } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { EntityCache } from "../../app/entityCache";
 import { OpenDocumentsProvider } from "../../app/OpenDocuments";
@@ -35,6 +35,8 @@ const mocks = vi.hoisted(() => ({
   takeDocumentReveal: vi.fn(),
   findOpen: false,
   closeFind: vi.fn(),
+  readerMode: "read",
+  canFind: true,
 }));
 vi.mock("../../ipc/agentSettings", () => ({ effectiveDiagramRepairDefaults: mocks.defaults }));
 vi.mock("../../ipc/composer", async (importOriginal) => ({
@@ -75,7 +77,8 @@ vi.mock("../review/useReaderReview", () => ({
 }));
 vi.mock("./ReaderControls", () => ({
   useReaderControls: () => ({
-    mode: "read",
+    mode: mocks.readerMode,
+    canFind: mocks.canFind,
     zoom: 1,
     positions,
     find: { open: mocks.findOpen, focusRequest: 0, step: null },
@@ -85,6 +88,13 @@ vi.mock("./ReaderControls", () => ({
     documentReveal: mocks.documentReveal,
     takeDocumentReveal: mocks.takeDocumentReveal,
   }),
+}));
+vi.mock("../../ipc/plugins", () => ({
+  // happy-dom cannot load the app's own scheme, so the frame is a blank page.
+  pluginViewerUrl: () => "about:blank",
+}));
+vi.mock("./LazySourceView", () => ({
+  LazySourceView: (props: { text: string }) => h("pre", { className: "source-view" }, props.text),
 }));
 vi.mock("./useDocumentDiscussions", () => ({
   useDocumentDiscussions: () => ({
@@ -120,6 +130,7 @@ const snapshot = (revision: string): DocumentSnapshot => ({
   html: `<p>${revision}</p>`,
   outline: [],
   source_spans: [],
+  viewer: null,
 });
 
 describe("reader change feed", () => {
@@ -133,7 +144,13 @@ describe("reader change feed", () => {
         null,
         h(DocumentReader, {
           specification,
-          document: { relative_path: "tasks.md", title: "tasks.md", kind: "Markdown", size: 10 },
+          document: {
+            relative_path: "tasks.md",
+            title: "tasks.md",
+            kind: "Markdown",
+            size: 10,
+            viewer: null,
+          },
           onOpenDocument: vi.fn(),
         }),
       ),
@@ -175,7 +192,7 @@ describe("reader heading requests", () => {
         null,
         h(DocumentReader, {
           specification,
-          document: { relative_path: path, title: path, kind: "Markdown", size: 10 },
+          document: { relative_path: path, title: path, kind: "Markdown", size: 10, viewer: null },
           onOpenDocument: vi.fn(),
         }),
       );
@@ -219,7 +236,13 @@ describe("reader file citations", () => {
         null,
         h(DocumentReader, {
           specification,
-          document: { relative_path: "tasks.md", title: "tasks.md", kind: "Markdown", size: 10 },
+          document: {
+            relative_path: "tasks.md",
+            title: "tasks.md",
+            kind: "Markdown",
+            size: 10,
+            viewer: null,
+          },
           onOpenDocument,
         }),
       ),
@@ -298,7 +321,13 @@ describe("reader cited lines", () => {
         null,
         h(DocumentReader, {
           specification,
-          document: { relative_path: "tasks.md", title: "tasks.md", kind: "Markdown", size: 10 },
+          document: {
+            relative_path: "tasks.md",
+            title: "tasks.md",
+            kind: "Markdown",
+            size: 10,
+            viewer: null,
+          },
           onOpenDocument: vi.fn(),
         }),
       ),
@@ -331,9 +360,9 @@ describe("reader document links", () => {
   it("opens a Markdown document in the reader at its heading and any other file in an external application", async () => {
     mocks.read.mockResolvedValue(snapshot("r1"));
     mocks.list.mockResolvedValue([
-      { relative_path: "tasks.md", title: "tasks.md", kind: "Markdown", size: 10 },
-      { relative_path: "adrs/ADR-001.md", title: "ADR-001.md", kind: "Markdown", size: 10 },
-      { relative_path: "diagrams/flow.png", title: "flow.png", kind: "Image", size: 10 },
+      { relative_path: "tasks.md", title: "tasks.md", kind: "Markdown", size: 10, viewer: null },
+      { relative_path: "adrs/ADR-001.md", title: "ADR-001.md", kind: "Markdown", size: 10, viewer: null },
+      { relative_path: "diagrams/flow.png", title: "flow.png", kind: "Image", size: 10, viewer: null },
     ]);
     mocks.openDocumentExternally.mockResolvedValue({
       OpenInEditor: { path: "C:/spec/diagrams/flow.png", line: 1 },
@@ -345,7 +374,13 @@ describe("reader document links", () => {
         null,
         h(DocumentReader, {
           specification,
-          document: { relative_path: "tasks.md", title: "tasks.md", kind: "Markdown", size: 10 },
+          document: {
+            relative_path: "tasks.md",
+            title: "tasks.md",
+            kind: "Markdown",
+            size: 10,
+            viewer: null,
+          },
           onOpenDocument,
         }),
       ),
@@ -391,7 +426,13 @@ describe("reader links opened outside the reader", () => {
         null,
         h(DocumentReader, {
           specification,
-          document: { relative_path: "tasks.md", title: "tasks.md", kind: "Markdown", size: 10 },
+          document: {
+            relative_path: "tasks.md",
+            title: "tasks.md",
+            kind: "Markdown",
+            size: 10,
+            viewer: null,
+          },
           onOpenDocument: vi.fn(),
         }),
       ),
@@ -482,7 +523,7 @@ function repairView() {
       null,
       h(DocumentReader, {
         specification,
-        document: { relative_path: "tasks.md", title: "tasks.md", kind: "Markdown", size: 10 },
+        document: { relative_path: "tasks.md", title: "tasks.md", kind: "Markdown", size: 10, viewer: null },
         onOpenDocument: vi.fn(),
       }),
     ),
@@ -734,7 +775,13 @@ describe("reader find bar and Escape", () => {
           null,
           h(DocumentReader, {
             specification,
-            document: { relative_path: "tasks.md", title: "tasks.md", kind: "Markdown", size: 10 },
+            document: {
+              relative_path: "tasks.md",
+              title: "tasks.md",
+              kind: "Markdown",
+              size: 10,
+              viewer: null,
+            },
             onOpenDocument: vi.fn(),
           }),
         ),
@@ -755,4 +802,54 @@ describe("reader find bar and Escape", () => {
       view.unmount();
     },
   );
+});
+
+describe("reader extension viewer", () => {
+  const viewerSnapshot: DocumentSnapshot = {
+    ...snapshot("v1"),
+    relative_path: "card.hello.json",
+    source: '{"hello":"world"}',
+    html: "",
+    viewer: { plugin_id: "hello-viewer", plugin_name: "Hello viewer", entry: "viewer.html" },
+  };
+  const element = () =>
+    h(
+      OpenDocumentsProvider,
+      null,
+      h(DocumentReader, {
+        specification,
+        document: {
+          relative_path: "card.hello.json",
+          title: "card.hello.json",
+          kind: "SourceText",
+          size: 10,
+          viewer: viewerSnapshot.viewer,
+        },
+        onOpenDocument: vi.fn(),
+      }),
+    );
+
+  afterEach(() => {
+    mocks.readerMode = "read";
+  });
+
+  it("draws the inventory entry's viewer in Read and shows the source in Source", async () => {
+    mocks.read.mockResolvedValue(viewerSnapshot);
+    const view = mount(element());
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(view.container.querySelector("iframe.plugin-viewer-frame")).not.toBeNull();
+    expect(view.container.querySelector(".source-view")).toBeNull();
+    view.unmount();
+
+    mocks.readerMode = "source";
+    const source = mount(element());
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(source.container.querySelector("iframe")).toBeNull();
+    expect(source.container.querySelector(".source-view")?.textContent).toBe('{"hello":"world"}');
+    source.unmount();
+  });
 });
