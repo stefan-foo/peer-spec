@@ -1,0 +1,150 @@
+{
+  "frame": {
+    "toHost": {
+      "message": {
+        "fields": {
+          "name": {
+            "limit": "maximumNameBytes",
+            "type": "string"
+          },
+          "payload": {
+            "type": "record"
+          }
+        },
+        "purpose": "A design-frame message (`messages`) and its payload."
+      }
+    },
+    "versionKey": "peerSpecProtocol"
+  },
+  "keys": {
+    "tool": [
+      "v",
+      "r",
+      "d",
+      "h",
+      "p",
+      "[",
+      "]",
+      "Enter"
+    ]
+  },
+  "limits": {
+    "maximumBlockedEntries": 50,
+    "maximumDirectiveBytes": 64,
+    "maximumGeometryMagnitude": 1000000,
+    "maximumKeyBytes": 32,
+    "maximumNameBytes": 64,
+    "maximumUrlBytes": 2048,
+    "viewIDLength": 32
+  },
+  "messages": {
+    "blocked": {
+      "fields": {
+        "entries": {
+          "items": "blockedRequest",
+          "limit": "maximumBlockedEntries",
+          "type": "array"
+        }
+      },
+      "purpose": "Loads the frame's content security policy refused (securitypolicyviolation), in the order they happened. The host adds them to the view's blocked list."
+    },
+    "key": {
+      "fields": {
+        "alt": {
+          "type": "boolean"
+        },
+        "code": {
+          "limit": "maximumKeyBytes",
+          "type": "string"
+        },
+        "control": {
+          "type": "boolean"
+        },
+        "key": {
+          "limit": "maximumKeyBytes",
+          "type": "string"
+        },
+        "meta": {
+          "type": "boolean"
+        },
+        "shift": {
+          "type": "boolean"
+        }
+      },
+      "purpose": "A key the frame does not keep: Esc, F6, F11, a Ctrl or Cmd shortcut, or a tool key while a tool is active. Keys that write are dropped by the host (D50)."
+    },
+    "link": {
+      "fields": {
+        "kind": {
+          "limit": "maximumNameBytes",
+          "type": "string",
+          "values": [
+            "fragment",
+            "design",
+            "other"
+          ]
+        },
+        "url": {
+          "limit": "maximumUrlBytes",
+          "type": "string"
+        }
+      },
+      "purpose": "A link the probe kept from navigating the frame: a design path on the design origin (with its fragment), or any other URL. The host decides what it opens."
+    },
+    "ready": {
+      "fields": {
+        "fontsReady": {
+          "type": "boolean"
+        },
+        "height": {
+          "limit": "maximumGeometryMagnitude",
+          "minimum": 0,
+          "type": "number"
+        },
+        "viewID": {
+          "limit": "viewIDLength",
+          "type": "string"
+        },
+        "width": {
+          "limit": "maximumGeometryMagnitude",
+          "minimum": 0,
+          "type": "number"
+        }
+      },
+      "purpose": "The design loaded in its view: the view id the probe was served for, the document's size in CSS pixels, and whether its fonts finished loading. Sent again when the fonts finish."
+    }
+  },
+  "probe": {
+    "offsetAttribute": "data-ps-at",
+    "path": "__peerspec/probe.js"
+  },
+  "protocolVersion": 1,
+  "records": {
+    "blockedRequest": {
+      "directive": {
+        "limit": "maximumDirectiveBytes",
+        "type": "string"
+      },
+      "kind": {
+        "limit": "maximumDirectiveBytes",
+        "type": "string",
+        "values": [
+          "script",
+          "style",
+          "font",
+          "image",
+          "media",
+          "connection",
+          "frame",
+          "form",
+          "worker",
+          "other"
+        ]
+      },
+      "url": {
+        "limit": "maximumUrlBytes",
+        "type": "string"
+      }
+    }
+  }
+}

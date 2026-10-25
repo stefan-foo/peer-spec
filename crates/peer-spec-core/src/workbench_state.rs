@@ -27,6 +27,8 @@
 //!   invocation (a leaf lock, never held across provider work).
 //! - the [`ProviderLimitsStore`] keeps each provider's account limits in memory (SPEC-012 D4; a
 //!   leaf lock, never held across provider work or while publishing).
+//! - the [`DesignViews`] registry holds the registered design views (SPEC-024 design §4; a leaf
+//!   lock, never held across file-system work).
 //!
 //! Closing (`Workbench::close`, T4.6): [`CoreState::close`] takes the writer state out of its
 //! mutex, closes the read pool, checkpoints the log and drops the store, which releases the
@@ -56,6 +58,7 @@ use crate::agent::{
     ClaudeModelCache, ClaudeProcesses, OpenCodeServers, ProviderCache, ProviderLimitsStore,
 };
 use crate::change_feed::{ChangeFeed, ChangeKind, SettingsArea};
+use crate::design::views::DesignViews;
 use crate::diagnostics_log::Attachment;
 use crate::instrumentation::{Histogram, HistogramSnapshot};
 use crate::operations::OperationRegistry;
@@ -104,6 +107,7 @@ pub(crate) struct CoreState {
     /// The shared OpenCode 2.x server, ended on close.
     opencode_servers: OpenCodeServers,
     provider_limits: ProviderLimitsStore,
+    design_views: DesignViews,
     writer_hold: Histogram,
     directory: PathBuf,
     /// Writer sections and read connections handed out, for tests that prove a path reads
@@ -239,6 +243,7 @@ impl CoreState {
             claude_processes: ClaudeProcesses::default(),
             opencode_servers: OpenCodeServers::default(),
             provider_limits: ProviderLimitsStore::default(),
+            design_views: DesignViews::default(),
             writer_hold: Histogram::new(),
             directory,
             #[cfg(test)]
@@ -339,6 +344,11 @@ impl CoreState {
     /// Account limits held in memory for every provider.
     pub(crate) fn provider_limits(&self) -> &ProviderLimitsStore {
         &self.provider_limits
+    }
+
+    /// The registered design views.
+    pub(crate) fn design_views(&self) -> &DesignViews {
+        &self.design_views
     }
 
     /// Releases storage deterministically (see the module documentation): waits for the current

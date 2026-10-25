@@ -1440,6 +1440,138 @@ export type DefaultModels = {
 	diagram_repair: ModelDefault,
 };
 
+/**  Where a clicked link in a design points (REQ-173.6). */
+export type DesignLink = 
+/**  A fragment of the design itself, without its `#`. */
+({ Fragment: {
+	fragment: string,
+} }) & { Design?: never; External?: never; NotOpenable?: never } | 
+/**
+ *  Another design of the same specification, by its specification-relative path, with the
+ *  fragment (state) it names. The interface opens it in the reader.
+ */
+({ Design: {
+	relative_path: string,
+	fragment: string | null,
+} }) & { External?: never; Fragment?: never; NotOpenable?: never } | 
+/**
+ *  A web page (`http` or `https`) that the external-link check accepted: shown with Open in
+ *  browser.
+ */
+({ External: {
+	url: string,
+} }) & { Design?: never; Fragment?: never; NotOpenable?: never } | 
+/**
+ *  Anything else (another file of the project, another scheme): its target is shown, nothing
+ *  opens.
+ */
+({ NotOpenable: {
+	url: string,
+} }) & { Design?: never; External?: never; Fragment?: never };
+
+/**
+ *  What the host makes of one envelope a design frame posted (REQ-189.1).
+ * 
+ *  Produced by [`crate::Workbench::check_design_message`]. Every variant is view state only: no
+ *  message starts a capture, a request, a navigation of the app, a file access or a write.
+ *  [`DesignMessage::Dropped`] and [`DesignMessage::Rejected`] name their reason, which the
+ *  interface may report on the console but never acts on.
+ */
+export type DesignMessage = 
+/**  The design loaded; its document size in CSS pixels. */
+({ Ready: {
+	width: number | null,
+	height: number | null,
+	fonts_ready: boolean,
+} }) & { Blocked?: never; Dropped?: never; Key?: never; Link?: never; Rejected?: never } | 
+/**
+ *  Policy refusals were added to the view's blocked list: how many the list now holds (at
+ *  most 50) and how many were counted in all.
+ */
+({ Blocked: {
+	listed: number,
+	count: number,
+} }) & { Dropped?: never; Key?: never; Link?: never; Ready?: never; Rejected?: never } | 
+/**  A forwarded key the interface may treat as pressed in the app; never a key that writes. */
+({ Key: {
+	key: string,
+	code: string,
+	shift: boolean,
+	alt: boolean,
+	control: boolean,
+	meta: boolean,
+} }) & { Blocked?: never; Dropped?: never; Link?: never; Ready?: never; Rejected?: never } | 
+/**  A link click, resolved against the view. */
+({ Link: {
+	link: DesignLink,
+} }) & { Blocked?: never; Dropped?: never; Key?: never; Ready?: never; Rejected?: never } | 
+/**  A well-formed message the host never acts on: a key that writes (D50). */
+({ Dropped: {
+	name: string,
+	reason: string,
+} }) & { Blocked?: never; Key?: never; Link?: never; Ready?: never; Rejected?: never } | 
+/**  The envelope breaks the protocol; `name` is the message name when known. */
+({ Rejected: {
+	name: string | null,
+	reason: string,
+} }) & { Blocked?: never; Dropped?: never; Key?: never; Link?: never; Ready?: never };
+
+/**  A registered view: the frame loads `url`. */
+export type DesignView = {
+	view_id: string,
+	/**
+	 *  The design's URL on the design origin: `<origin>/<view id>/<virtual folders>/<path below
+	 *  the root>`; the interface may append a fragment (a canvas screen's state).
+	 */
+	url: string,
+	/**  The served design's revision (its content digest). */
+	revision: string,
+	/**
+	 *  False in a project not marked trusted (D24): no script runs and the frame's sandbox must
+	 *  not include `allow-scripts`.
+	 */
+	scripts: boolean,
+};
+
+/**
+ *  What `register_design_view` shows: a design of a specification, by its specification-relative
+ *  path, from one source.
+ */
+export type DesignViewRequest = {
+	specification_id: string,
+	relative_path: string,
+	source: DesignViewSource,
+	replaces: ReplacedView | null,
+};
+
+/**
+ *  Which bytes a view renders (design §4). Only [`DesignViewSource::Live`] is served so far; the
+ *  others are refused as not available yet until their tasks wire them (SPEC-024 T5.1, T5.3,
+ *  T5.7, T3.4).
+ */
+export type DesignViewSource = 
+/**  The file on disk at `expected_revision`; a reload registers a new view. */
+({ Live: {
+	expected_revision: string,
+} }) & { AgentCopy?: never; HistoryVersion?: never; ProposalAfter?: never; ProposalBefore?: never } | ({ ProposalBefore: {
+	proposal_id: string,
+} }) & { AgentCopy?: never; HistoryVersion?: never; Live?: never; ProposalAfter?: never } | 
+/**  `variant` (1–3) serves a variation result with only that alternative. */
+({ ProposalAfter: {
+	proposal_id: string,
+	variant: number | null,
+} }) & { AgentCopy?: never; HistoryVersion?: never; Live?: never; ProposalBefore?: never } | 
+/**  The agent's private copy of a run's context (look-again pass only). */
+({ AgentCopy: {
+	run_id: string,
+	variant: number | null,
+} }) & { HistoryVersion?: never; Live?: never; ProposalAfter?: never; ProposalBefore?: never } | 
+/**  A version kept in local history. */
+({ HistoryVersion: {
+	entry_id: number,
+	side: HistorySide,
+} }) & { AgentCopy?: never; Live?: never; ProposalAfter?: never; ProposalBefore?: never };
+
 /**  A bundle that was written. */
 export type DiagnosticsExport = {
 	/**  The absolute path of the bundle, as the data directory was resolved. */
@@ -1712,7 +1844,9 @@ export type DocumentInventory = {
 };
 
 /**  Supported presentation kinds; unsupported files remain explicit inventory entries. */
-export type DocumentKind = "Markdown" | "Image" | "Unsupported" | "SourceText" | "Design";
+export type DocumentKind = "Markdown" | "Image" | "Unsupported" | "SourceText" | 
+/**  An HTML design (`.html`, `.htm`): UTF-8 text edited by agents and shown as a design. */
+"Design";
 
 /**
  *  Where the person last read one document: the Read view's scroll position as a share of the
@@ -2156,6 +2290,9 @@ export type HeldReason =
  *  comparison is too large to tell.
  */
 "LargeChange";
+
+/**  Which side of a local history entry a [`DesignViewSource::HistoryVersion`] shows. */
+export type HistorySide = "Before" | "After";
 
 /**
  *  A specification image shown as a document of its own: the digest of its bytes, which names the
@@ -3743,6 +3880,16 @@ export type RenderedSelection = {
 	start_offset: number,
 	end_span: number,
 	end_offset: number,
+};
+
+/**
+ *  The view a new registration replaces after the interface reloaded its frame: its blocked
+ *  list carries over, and `navigation_blocked` adds "Navigation blocked" when the reload undid a
+ *  navigation the interface noticed through the iframe's `load` event (REQ-173.4).
+ */
+export type ReplacedView = {
+	view_id: string,
+	navigation_blocked: boolean,
 };
 
 /**  The replica link's connection as interfaces show it. */

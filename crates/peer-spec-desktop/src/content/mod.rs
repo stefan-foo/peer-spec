@@ -17,9 +17,13 @@
 //! envelopes of `renderer/protocol.json`; the interface checks their source window and passes each
 //! to `check_frame_message` (`commands::content`), which validates it in the core.
 //!
-//! Both protocols answer application windows only ([`crate::app_windows::is_application_window`]).
+//! Designs (SPEC-024) have a third protocol of their own, [`design`], with its own origin, policy
+//! and messages, so the renderer's packaged-scripts-only frame is unaffected (ADR-005).
+//!
+//! All protocols answer application windows only ([`crate::app_windows::is_application_window`]).
 
 mod asset_url;
+mod design;
 
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -34,6 +38,7 @@ use tauri::{Manager as _, Runtime, UriSchemeContext, UriSchemeResponder, Url};
 use crate::app_windows::is_application_window;
 use crate::state::LaunchedWorkbench;
 use asset_url::{AssetRequest, AssetRoute, AttachmentRequest};
+pub(crate) use design::{DESIGN_SCHEME, serve_design};
 
 /// Scheme of the renderer protocol.
 pub(crate) const RENDERER_SCHEME: &str = "peerspec-renderer";
@@ -42,7 +47,8 @@ pub(crate) const ASSET_SCHEME: &str = "peerspec-asset";
 
 /// The origins the runtime gives the two schemes (Tauri's custom-scheme URL format): CEF serves a
 /// custom scheme as `http://<scheme>.localhost` (D29, recorded by P5), the system WebKit on macOS as
-/// `<scheme>://localhost`. `tauri.conf.json` names both renderer origins for the window's frames.
+/// `<scheme>://localhost`. `tauri.conf.json` names both renderer origins and both design origins
+/// for the window's frames.
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 mod origins {
     pub(crate) const RENDERER: &str = "http://peerspec-renderer.localhost";
@@ -64,8 +70,13 @@ mod origins {
     }
 }
 
-/// Completes the application windows' `frame-src` (D24): `tauri.conf.json` names the renderer
-/// origins, and this adds the Isolation pattern's frame, whose scheme Tauri generates per build.
+/// The origin this engine gives the custom scheme `scheme`.
+pub(crate) fn origin_of(scheme: &str) -> String {
+    origins::of_scheme(scheme)
+}
+
+/// Completes the application windows' `frame-src` (D24): `tauri.conf.json` names the renderer and
+/// design origins, and this adds the Isolation pattern's frame, whose scheme Tauri generates per build.
 /// Tauri adds that origin to `default-src` only, which an explicit `frame-src` overrides for
 /// frames, so without this the isolation frame, and with it every IPC message, is refused.
 ///
@@ -544,9 +555,9 @@ mod tests {
     }
 
     /// The main window's policies keep every other source at `'self'` and allow frames only from
-    /// the renderer origins and, once completed at startup, the isolation frame.
+    /// the renderer and design origins and, once completed at startup, the isolation frame.
     #[test]
-    fn the_window_policy_allows_frames_only_from_the_renderer_and_the_isolation_frame() {
+    fn the_window_policy_allows_frames_only_from_the_renderer_designs_and_the_isolation_frame() {
         use tauri::utils::config::Csp;
 
         let config: serde_json::Value =
@@ -557,7 +568,7 @@ mod tests {
             assert_eq!(policy["default-src"], "'self'", "{name}");
             assert_eq!(
                 policy["frame-src"],
-                "http://peerspec-renderer.localhost peerspec-renderer://localhost",
+                "http://peerspec-renderer.localhost peerspec-renderer://localhost http://peerspec-design.localhost peerspec-design://localhost",
                 "{name}"
             );
             assert_eq!(policy["object-src"], "'none'", "{name}");
@@ -572,6 +583,8 @@ mod tests {
                 [
                     "http://peerspec-renderer.localhost",
                     "peerspec-renderer://localhost",
+                    "http://peerspec-design.localhost",
+                    "peerspec-design://localhost",
                     isolation.as_str()
                 ],
                 "{name}"
