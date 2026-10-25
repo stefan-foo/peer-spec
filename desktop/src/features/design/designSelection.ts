@@ -14,9 +14,10 @@ import type {
   PlaceReason,
   StandIn,
 } from "../../generated/bindings";
+import designProtocol from "../../../../renderer/design/protocol.json";
 
-/** The most places one request carries (REQ-179.1). */
-export const maximumPlaces = 24;
+/** The most places one request carries (REQ-179.1); the core's limit, read from the design protocol. */
+export const maximumPlaces: number = designProtocol.limits.maximumPlaces;
 
 /** What kind of element a selection is, which chooses its starters. */
 export type SelectionKind = "button" | "text" | "container";
