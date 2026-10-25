@@ -1,0 +1,414 @@
+use super::*;
+
+const PROBE_SRC: &str = "/0123456789abcdef0123456789abcdef/__peerspec/probe.js";
+
+fn probe() -> ProbeScript {
+    ProbeScript::new(PROBE_SRC).expect("valid probe source")
+}
+
+/// One line per element: `tag ns start-tag | full range | end | parent`.
+fn outline(map: &SourceMap<'_>) -> Vec<String> {
+    let source = map.source();
+    map.elements()
+        .iter()
+        .map(|element| {
+            let end = match element.end() {
+                ElementEnd::Void => "void".to_owned(),
+                ElementEnd::SelfClosing => "self-closing".to_owned(),
+                ElementEnd::EndTag(range) => format!("end {}", &source[range.clone()]),
+                ElementEnd::Unclosed => "unclosed".to_owned(),
+            };
+            let parent = element
+                .parent()
+                .and_then(|parent| map.element(parent))
+                .map_or("-".to_owned(), |parent| parent.tag().to_owned());
+            let namespace = match element.namespace() {
+                Namespace::Html => "",
+                Namespace::Svg => " svg",
+                Namespace::MathMl => " math",
+            };
+            format!(
+                "{}{namespace} {} | {} | {end} | {parent}",
+                element.tag(),
+                &source[element.start_tag()],
+                &source[element.full_range()],
+            )
+        })
+        .collect()
+}
+
+/// Removes what the served copy inserts: the probe markup once and every ` data-ps-at="<n>"`.
+/// Independent of the implementation, so the round trip proves the insertions are all there is.
+fn strip_served(served: &str) -> String {
+    let without_probe = served.replacen(probe().markup(), "", 1);
+    let marker = " data-ps-at=\"";
+    let mut original = String::new();
+    let mut rest = without_probe.as_str();
+    while let Some(found) = rest.find(marker) {
+        original.push_str(&rest[..found]);
+        let after = &rest[found + marker.len()..];
+        let digits = after.bytes().take_while(u8::is_ascii_digit).count();
+        assert!(digits > 0 && after.as_bytes().get(digits) == Some(&b'"'));
+        rest = &after[digits + 1..];
+    }
+    original.push_str(rest);
+    original
+}
+
+#[test]
+fn edge_inputs_give_the_expected_elements() {
+    let cases: &[(&str, &str, &[&str])] = &[
+        (
+            "unclosed p ends where its parent ends",
+            "<div><p>one<p>two</div>",
+            &[
+                "div <div> | <div><p>one<p>two</div> | end </div> | -",
+                "p <p> | <p> | unclosed | div",
+                "p <p> | <p> | unclosed | div",
+            ],
+        ),
+        (
+            "script text with </div> inside",
+            "<div><script>if (a</div>) {}</script><span>x</span></div>",
+            &[
+                "div <div> | <div><script>if (a</div>) {}</script><span>x</span></div> | end </div> | -",
+                "script <script> | <script>if (a</div>) {}</script> | end </script> | div",
+                "span <span> | <span>x</span> | end </span> | div",
+            ],
+        ),
+        (
+            "> inside quoted attribute values",
+            "<a title=\"a > b\" data-x='c>d'>link</a>",
+            &[
+                "a <a title=\"a > b\" data-x='c>d'> | <a title=\"a > b\" data-x='c>d'>link</a> | end </a> | -",
+            ],
+        ),
+        (
+            "SVG CDATA hides markup; an HTML CDATA is a bogus comment",
+            "<svg><![CDATA[ a > <g> ]]><g/></svg><div><![CDATA[ a > <b>x</b> ]]></div>",
+            &[
+                "svg svg <svg> | <svg><![CDATA[ a > <g> ]]><g/></svg> | end </svg> | -",
+                "g svg <g/> | <g/> | self-closing | svg",
+                "div <div> | <div><![CDATA[ a > <b>x</b> ]]></div> | end </div> | -",
+                "b <b> | <b>x</b> | end </b> | div",
+            ],
+        ),
+        (
+            "byte-order mark",
+            "\u{FEFF}<p>x</p>",
+            &["p <p> | <p>x</p> | end </p> | -"],
+        ),
+        (
+            "CRLF inside tags",
+            "<div\r\nclass=a\r\n>\r\n<br\r\n/>\r\n</div\r\n>",
+            &[
+                "div <div\r\nclass=a\r\n> | <div\r\nclass=a\r\n>\r\n<br\r\n/>\r\n</div\r\n> | end </div\r\n> | -",
+                "br <br\r\n/> | <br\r\n/> | void | div",
+            ],
+        ),
+        (
+            "no head; title is escapable raw text",
+            "<!doctype html><title>a <b> c</title><p>y",
+            &[
+                "title <title> | <title>a <b> c</title> | end </title> | -",
+                "p <p> | <p> | unclosed | -",
+            ],
+        ),
+        (
+            "comments, including abrupt and --!> endings",
+            "<!-- <div> --><p>a</p><!--> <i>b</i><!---> <u>c</u><!-- x --!><s>d</s><!-- <q> --->",
+            &[
+                "p <p> | <p>a</p> | end </p> | -",
+                "i <i> | <i>b</i> | end </i> | -",
+                "u <u> | <u>c</u> | end </u> | -",
+                "s <s> | <s>d</s> | end </s> | -",
+            ],
+        ),
+        (
+            "doctype and processing instruction end at the first >",
+            "<!DOCTYPE html PUBLIC \"a>b\"><?xml x?><p>z</p>",
+            &["p <p> | <p>z</p> | end </p> | -"],
+        ),
+        (
+            "void elements and a stray end tag",
+            "<p>a<br>b<img src=x><input/></br></p>",
+            &[
+                "p <p> | <p>a<br>b<img src=x><input/></br></p> | end </p> | -",
+                "br <br> | <br> | void | p",
+                "img <img src=x> | <img src=x> | void | p",
+                "input <input/> | <input/> | void | p",
+            ],
+        ),
+        (
+            "uppercase tags",
+            "<DIV CLASS=\"x\"><P>y</p></Div>",
+            &[
+                "div <DIV CLASS=\"x\"> | <DIV CLASS=\"x\"><P>y</p></Div> | end </Div> | -",
+                "p <P> | <P>y</p> | end </p> | div",
+            ],
+        ),
+        (
+            "unquoted attribute values keep a trailing slash",
+            "<a href=/x/ class=b>t</a>",
+            &["a <a href=/x/ class=b> | <a href=/x/ class=b>t</a> | end </a> | -"],
+        ),
+        (
+            "escaped script text with a nested script",
+            "<script><!-- document.write(\"<script></script>\") --></script><p>z</p>",
+            &[
+                "script <script> | <script><!-- document.write(\"<script></script>\") --></script> | end </script> | -",
+                "p <p> | <p>z</p> | end </p> | -",
+            ],
+        ),
+        (
+            "raw text elements",
+            "<style>p > a { content: \"</p>\" }</style><textarea><b>x</b></textarea><noscript><i></noscript>",
+            &[
+                "style <style> | <style>p > a { content: \"</p>\" }</style> | end </style> | -",
+                "textarea <textarea> | <textarea><b>x</b></textarea> | end </textarea> | -",
+                "noscript <noscript> | <noscript><i></noscript> | end </noscript> | -",
+            ],
+        ),
+        (
+            "the source ends inside a tag",
+            "<div><p class=\"x",
+            &["div <div> | <div> | unclosed | -"],
+        ),
+        (
+            "foreign self-closing and an HTML breakout with a script",
+            "<svg><circle/><div><script><b></script></div><title><i>t</i></title></svg>",
+            &[
+                "svg svg <svg> | <svg><circle/><div><script><b></script></div><title><i>t</i></title></svg> | end </svg> | -",
+                "circle svg <circle/> | <circle/> | self-closing | svg",
+                "div <div> | <div><script><b></script></div> | end </div> | svg",
+                "script <script> | <script><b></script> | end </script> | div",
+                "title svg <title> | <title><i>t</i></title> | end </title> | svg",
+                "i <i> | <i>t</i> | end </i> | title",
+            ],
+        ),
+        (
+            "HTML ignores /> on non-void elements",
+            "<div/><p>x</p>",
+            &[
+                "div <div/> | <div/> | unclosed | -",
+                "p <p> | <p>x</p> | end </p> | -",
+            ],
+        ),
+        (
+            "plaintext swallows the rest",
+            "<plaintext><b>x</b></plaintext>",
+            &["plaintext <plaintext> | <plaintext> | unclosed | -"],
+        ),
+        (
+            "MathML text integration point holds HTML raw text",
+            "<math><mi><style>a<b</style></mi></math>",
+            &[
+                "math math <math> | <math><mi><style>a<b</style></mi></math> | end </math> | -",
+                "mi math <mi> | <mi><style>a<b</style></mi> | end </mi> | math",
+                "style <style> | <style>a<b</style> | end </style> | mi",
+            ],
+        ),
+        (
+            "text-only less-than signs and empty end tags",
+            "a < b <3 </> </ 1><p>x</p></",
+            &["p <p> | <p>x</p> | end </p> | -"],
+        ),
+    ];
+    for (name, source, expected) in cases {
+        let map = SourceMap::parse(source).expect("parse");
+        assert_eq!(outline(&map), *expected, "{name}");
+        let served = map.served_copy(Some(&probe()));
+        assert_eq!(strip_served(&served), *source, "{name}: round trip");
+        for element in map.elements() {
+            assert!(
+                served.contains(&format!(
+                    "{SERVED_OFFSET_ATTRIBUTE}=\"{}\"",
+                    element.offset()
+                )),
+                "{name}: {} carries its offset",
+                element.tag()
+            );
+            let children = element.children();
+            assert!(
+                children.windows(2).all(|pair| pair[0] < pair[1]),
+                "{name}: order"
+            );
+            for child in children.iter().filter_map(|child| map.element(*child)) {
+                let (outer, inner) = (element.full_range(), child.full_range());
+                assert!(
+                    outer.start <= inner.start && inner.end <= outer.end,
+                    "{name}: nesting"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn element_at_accepts_only_start_tag_offsets() {
+    let source = "<div id=\"a\"><!-- <p> --><span>x</span></div>";
+    let map = SourceMap::parse(source).expect("parse");
+    let span = source.find("<span>").expect("span");
+    assert_eq!(map.element_at(0).map(SourceElement::tag), Some("div"));
+    assert_eq!(map.element_at(span).map(SourceElement::tag), Some("span"));
+    let comment_tag = source.find("<p>").expect("p in comment");
+    for refused in [
+        1,
+        5,
+        comment_tag,
+        span + 1,
+        source.find("x<").expect("x"),
+        source.len(),
+    ] {
+        assert!(map.element_at(refused).is_none(), "offset {refused}");
+    }
+}
+
+#[test]
+fn attributes_keep_source_values_and_the_first_duplicate() {
+    let source = "<input ID=one class='a b' disabled data-x=\"1\" id=two value=>";
+    let map = SourceMap::parse(source).expect("parse");
+    let input = map.element_at(0).expect("input");
+    assert_eq!(map.attribute_value(input, "id"), Some("one"));
+    assert_eq!(map.attribute_value(input, "class"), Some("a b"));
+    assert_eq!(map.attribute_value(input, "disabled"), Some(""));
+    assert_eq!(map.attribute_value(input, "value"), Some(""));
+    assert_eq!(map.attribute_value(input, "missing"), None);
+    let names: Vec<_> = input
+        .attributes()
+        .iter()
+        .map(SourceAttribute::name)
+        .collect();
+    assert_eq!(names, ["id", "class", "disabled", "data-x", "id", "value"]);
+    let class = input.attribute("class").expect("class");
+    assert_eq!(&source[class.name_range()], "class");
+    let value = class.value().expect("value");
+    assert_eq!(
+        (&source[value.range()], value.quote()),
+        ("a b", AttributeQuote::Single)
+    );
+    assert_eq!(
+        input
+            .attribute("data-x")
+            .and_then(SourceAttribute::value)
+            .map(AttributeValue::quote),
+        Some(AttributeQuote::Double)
+    );
+    assert_eq!(
+        input
+            .attribute("id")
+            .and_then(SourceAttribute::value)
+            .map(AttributeValue::quote),
+        Some(AttributeQuote::Unquoted)
+    );
+    assert!(
+        input
+            .attribute("disabled")
+            .and_then(SourceAttribute::value)
+            .is_none()
+    );
+}
+
+#[test]
+fn siblings_and_lines_follow_the_source() {
+    let source = "<ul>\n  <li>a</li>\n  <li>\n    b\n  </li>\n</ul>\n<p>z</p>";
+    let map = SourceMap::parse(source).expect("parse");
+    let ul = map.element_at(0).expect("ul");
+    let [first, second] = ul.children() else {
+        panic!("two items: {:?}", ul.children());
+    };
+    let first = map.element(*first).expect("first");
+    let second = map.element(*second).expect("second");
+    assert_eq!(
+        map.next_sibling(first).map(SourceElement::id),
+        Some(second.id())
+    );
+    assert_eq!(
+        map.previous_sibling(second).map(SourceElement::id),
+        Some(first.id())
+    );
+    assert!(map.previous_sibling(first).is_none() && map.next_sibling(second).is_none());
+    let p = map.next_sibling(ul).expect("root sibling");
+    assert_eq!((p.tag(), map.roots().len()), ("p", 2));
+    assert_eq!((map.lines(ul).first, map.lines(ul).last), (1, 6));
+    assert_eq!((map.lines(second).first, map.lines(second).last), (3, 5));
+    assert_eq!(first.id().index() + 1, second.id().index());
+}
+
+#[test]
+fn served_copy_marks_every_start_tag_and_puts_the_probe_first_in_head() {
+    let source = "<!doctype html>\n<html lang=en><head><meta charset=utf-8></head><body><p data-ps-at=\"9\">x</p></body></html>";
+    let map = SourceMap::parse(source).expect("parse");
+    let at = |tag: &str| source.find(tag).expect("tag");
+    let expected = format!(
+        "<!doctype html>\n<html data-ps-at=\"{}\" lang=en><head data-ps-at=\"{}\">{}<meta data-ps-at=\"{}\" charset=utf-8></head><body data-ps-at=\"{}\"><p data-ps-at=\"{}\" data-ps-at=\"9\">x</p></body></html>",
+        at("<html"),
+        at("<head"),
+        probe().markup(),
+        at("<meta"),
+        at("<body"),
+        at("<p "),
+    );
+    assert_eq!(map.served_copy(Some(&probe())), expected);
+    assert_eq!(map.probe_offset(), source.find("<meta").expect("meta"));
+    // Without scripts (an untrusted project) no probe is inserted.
+    assert!(!map.served_copy(None).contains("<script"));
+}
+
+#[test]
+fn probe_goes_before_the_first_element_or_at_the_end() {
+    let cases = [
+        (
+            "\u{FEFF}<!doctype html><p>x</p>",
+            "\u{FEFF}<!doctype html>".len(),
+        ),
+        ("<html><body><head></head></body></html>", 0),
+        ("<p>a</p><head></head>", 0),
+        ("<html>\n<head>", "<html>\n<head>".len()),
+        ("<!-- only text -->", "<!-- only text -->".len()),
+        ("", 0),
+    ];
+    for (source, offset) in cases {
+        let map = SourceMap::parse(source).expect("parse");
+        assert_eq!(map.probe_offset(), offset, "{source:?}");
+        let served = map.served_copy(Some(&probe()));
+        assert_eq!(strip_served(&served), source);
+        let at = served.find(probe().markup()).expect("probe inserted");
+        assert_eq!(strip_served(&served[..at]), source[..offset], "{source:?}");
+    }
+}
+
+#[test]
+fn probe_sources_must_be_plain_paths() {
+    assert_eq!(
+        probe().markup(),
+        format!("<script src=\"{PROBE_SRC}\"></script>")
+    );
+    for invalid in [
+        "",
+        "probe.js",
+        "/a\"b",
+        "/a b",
+        "/a<b>",
+        "//x?y=1",
+        &format!("/{}", "a".repeat(512)),
+    ] {
+        assert_eq!(
+            ProbeScript::new(invalid),
+            Err(SourceMapError::InvalidProbeSource),
+            "{invalid:?}"
+        );
+    }
+}
+
+#[test]
+fn designs_over_the_text_limit_are_refused() {
+    let large = "a".repeat(TEXT_LIMIT as usize + 1);
+    assert_eq!(
+        SourceMap::parse(&large).map(|map| map.elements().len()),
+        Err(SourceMapError::TooLarge {
+            bytes: large.len(),
+            limit: TEXT_LIMIT
+        })
+    );
+}
