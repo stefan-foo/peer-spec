@@ -74,6 +74,7 @@
     "allow-register-design-view",
     "allow-end-design-view",
     "allow-check-design-message",
+    "allow-design-view-accounting",
     "allow-storage-usage",
     "allow-clear-temporary-storage",
     "allow-export-diagnostics",

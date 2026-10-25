@@ -1,0 +1,37 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Checkout</title>
+  <!-- Allowed: a stylesheet beside the design and one at the project level. -->
+  <link rel="stylesheet" href="checkout.css">
+  <link rel="stylesheet" href="../../../brand/tokens.css">
+  <!-- Blocked and listed: above the project, and a skipped folder. -->
+  <link rel="stylesheet" href="../../../../outside.css">
+  <link rel="stylesheet" href="../../../.git/config">
+  <!-- Allowed when online: a font stylesheet and a script from a CDN. -->
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter&display=swap">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/lodash.js/4.17.21/lodash.min.js"></script>
+</head>
+<body>
+  <h1 id="title">Checkout</h1>
+  <div class="card">
+    <p id="status">Waiting for the script</p>
+    <p id="cdn">no cdn</p>
+    <button id="navigate" type="button">Leave by script</button>
+    <a class="button" id="other" href="other.html">Receipt</a>
+    <a class="button" id="fragment" href="#end">Jump to the end</a>
+    <a class="button" id="external" href="https://example.com/help">Help</a>
+  </div>
+  <div style="height: 1400px"></div>
+  <p id="end">The end of the design.</p>
+  <script>
+    document.getElementById("status").textContent = "script ran";
+    document.getElementById("cdn").textContent = typeof _ === "function" ? "cdn loaded" : "cdn missing";
+    fetch("https://api.example.com/").catch(function () {});
+    document.getElementById("navigate").addEventListener("click", function () {
+      location.href = "other.html";
+    });
+  </script>
+</body>
+</html>

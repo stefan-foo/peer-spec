@@ -4,7 +4,7 @@
 //! the calling window; no command takes a window identity from the interface.
 
 use peer_spec_core::design_protocol::DesignMessage;
-use peer_spec_core::{DesignView, DesignViewRequest, Lane, WorkbenchFailure};
+use peer_spec_core::{DesignView, DesignViewAccounting, DesignViewRequest, Lane, WorkbenchFailure};
 use tauri::State;
 
 use super::{submit, workbench};
@@ -38,6 +38,19 @@ pub fn end_design_view(
 ) -> Result<(), WorkbenchFailure> {
     workbench(&launched)?.end_design_view(window.label(), &view_id);
     Ok(())
+}
+
+/// What the calling window's view `view_id` blocked and loaded so far, for the design bar's
+/// blocked-requests control (REQ-173.5). Reads the view's in-memory lists only.
+#[tauri::command(rename_all = "snake_case")]
+pub fn design_view_accounting(
+    launched: State<'_, LaunchedWorkbench>,
+    window: tauri::Window,
+    view_id: String,
+) -> Result<DesignViewAccounting, WorkbenchFailure> {
+    workbench(&launched)?
+        .design_view_accounting(window.label(), &view_id)
+        .map_err(super::failure)
 }
 
 /// The core's verdict on an envelope the frame of view `view_id` posted. `tool_active` is the

@@ -573,6 +573,48 @@ export type BellPage = {
 	attention_count: number,
 };
 
+/**  What a blocked request was for. */
+export type BlockedKind = 
+/**  A navigation of the frame away from its design. */
+"Navigation" | 
+/**  A file the design protocol refused. */
+"File" | "Script" | "Style" | "Font" | "Image" | "Media" | 
+/**  `fetch`, XHR, WebSocket, EventSource or a beacon. */
+"Connection" | "Frame" | "Form" | "Worker" | "Other";
+
+/**  Why a request was blocked. */
+export type BlockedReason = 
+/**  Above the project folder (or the specification folder of a standalone specification). */
+"OutsideProject" | 
+/**  Outside the shared specification folder, on a guest (D29). */
+"NotShared" | 
+/**  A name the inventory skips (`.git`, `node_modules`, …). */
+"Skipped" | 
+/**  No such file. */
+"Missing" | 
+/**  Larger than the 20 MiB asset limit. */
+"TooLarge" | 
+/**  Not an ordinary file, a link, or not readable. */
+"Unreadable" | 
+/**  The design changed after the view was registered. */
+"Changed" | 
+/**  Not a plain project-relative path. */
+"InvalidPath" | 
+/**  The frame tried to leave its design. */
+"NavigationBlocked" | 
+/**  The frame's policy refused it; the violated directive. */
+{ Policy: {
+	directive: string,
+} };
+
+/**  One entry of a view's blocked list (REQ-173.5). */
+export type BlockedRequest = {
+	kind: BlockedKind,
+	/**  The URL, or for a file the path relative to the view's root (`../x` above it). */
+	url: string,
+	reason: BlockedReason,
+};
+
 /**  Whether a provider can perform one worker-context maintenance action (REQ-062.3). */
 export type Capability = 
 /**
@@ -1531,6 +1573,16 @@ export type DesignView = {
 	 *  not include `allow-scripts`.
 	 */
 	scripts: boolean,
+};
+
+/**  What a view blocked and loaded so far. */
+export type DesignViewAccounting = {
+	/**  At most 50 distinct entries, in the order they happened. */
+	blocked: BlockedRequest[],
+	/**  Every blocked request counted, listed or not. */
+	blocked_count: number,
+	/**  Paths relative to the view's root that were served, at most 256. */
+	loaded_paths: string[],
 };
 
 /**

@@ -117,6 +117,7 @@ fn types() -> Types {
         .register::<peer_spec_core::DesignViewRequest>()
         .register::<peer_spec_core::DesignView>()
         .register::<peer_spec_core::design_protocol::DesignMessage>()
+        .register::<peer_spec_core::DesignViewAccounting>()
         .register::<StorageUsage>()
         .register::<StorageUsageRow>()
         .register::<StorageCategory>()
