@@ -13,6 +13,7 @@ pub mod collaboration;
 pub mod conversations;
 mod creation;
 mod design;
+pub mod design_protocol;
 mod diagnostics;
 mod diagnostics_log;
 mod digest;
@@ -60,6 +61,11 @@ pub use change_feed::{
 };
 pub use collaboration::hosting::{
     GeneralAccess, ShareOptions, SharePerson, ShareRequest, ShareState, ShareStatus,
+};
+pub use design::views::{
+    BlockedKind, BlockedReason, BlockedRequest, DesignBody, DesignRefusal, DesignRefusalStatus,
+    DesignServed, DesignView, DesignViewAccounting, DesignViewRequest, DesignViewSource,
+    HistorySide, ReplacedView, design_content_security_policy,
 };
 pub use diagnostics::{DiagnosticsExport, HostDiagnosticFacts};
 pub use diagnostics_log::{LogLevel, record_application_event};

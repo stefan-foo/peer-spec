@@ -152,7 +152,8 @@ const DISABLED_BACKGROUND_FEATURES: &[&str] = &[
 /// directory (the core refused the workbench), CEF keeps its own default profile location, so no
 /// profile lands in a directory the core refused.
 ///
-/// Debug builds alone also honour [`E2E_CDP_PORT_VARIABLE`] (see [`end_to_end_remote_debugging`]).
+/// Debug builds alone also honour [`E2E_CDP_PORT_VARIABLE`] (see [`end_to_end_remote_debugging`])
+/// and, with it, [`E2E_PRODUCTION_PAINTING_VARIABLE`].
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 pub(crate) fn runtime(data_directory: Option<&Path>) -> tauri_runtime_cef::Cef {
     let cef = tauri_runtime_cef::Cef::default()
@@ -167,6 +168,15 @@ pub(crate) fn runtime(data_directory: Option<&Path>) -> tauri_runtime_cef::Cef {
         .disable_features(DISABLED_BACKGROUND_FEATURES.iter().copied());
     #[cfg(debug_assertions)]
     let cef = match end_to_end_remote_debugging() {
+        Some(remote_debugging) if end_to_end_production_painting() => {
+            crate::log::warning(
+                "desktop.web_engine",
+                format_args!(
+                    "{E2E_PRODUCTION_PAINTING_VARIABLE} kept production painting: a hidden or covered window may stop painting"
+                ),
+            );
+            cef.remote_debugging(remote_debugging)
+        }
         Some(remote_debugging) => cef
             .remote_debugging(remote_debugging)
             .command_line_args(
@@ -240,6 +250,37 @@ const E2E_ALWAYS_VISIBLE_SWITCHES: &[&str] = &[
 #[cfg(all(debug_assertions, any(target_os = "windows", target_os = "linux")))]
 const E2E_ALWAYS_VISIBLE_FEATURES: &[&str] = &["CalculateNativeWinOcclusion"];
 
+/// The environment variable that keeps production painting in a harness-driven debug build:
+/// `PEER_SPEC_E2E_PRODUCTION_PAINTING=1` keeps the DevTools port of [`E2E_CDP_PORT_VARIABLE`] but
+/// drops [`E2E_ALWAYS_VISIBLE_SWITCHES`] and [`E2E_ALWAYS_VISIBLE_FEATURES`], so a check can see
+/// what a covered or minimised window paints in production (SPEC-024 design §11: the capture
+/// probe and the look-again checks). The switches are process-wide, so this holds for the whole
+/// run.
+#[cfg(all(debug_assertions, any(target_os = "windows", target_os = "linux")))]
+const E2E_PRODUCTION_PAINTING_VARIABLE: &str = "PEER_SPEC_E2E_PRODUCTION_PAINTING";
+
+/// Whether [`E2E_PRODUCTION_PAINTING_VARIABLE`] asks for production painting.
+///
+/// # Panics
+///
+/// Panics when the variable is set to anything but `1`: a scenario that asked for production
+/// painting must not run with the always-visible switches by mistake.
+#[cfg(all(debug_assertions, any(target_os = "windows", target_os = "linux")))]
+fn end_to_end_production_painting() -> bool {
+    std::env::var_os(E2E_PRODUCTION_PAINTING_VARIABLE).is_some_and(|value| {
+        parse_production_painting(&value.to_string_lossy())
+            .unwrap_or_else(|reason| panic!("{E2E_PRODUCTION_PAINTING_VARIABLE}: {reason}"))
+    })
+}
+
+#[cfg(all(debug_assertions, any(target_os = "windows", target_os = "linux")))]
+fn parse_production_painting(value: &str) -> Result<bool, String> {
+    match value.trim() {
+        "1" => Ok(true),
+        _ => Err(format!("expected 1, found {value:?}")),
+    }
+}
+
 /// A port Chromium accepts for `--remote-debugging-port` (it ignores ports below 1024).
 #[cfg(all(debug_assertions, any(target_os = "windows", target_os = "linux")))]
 fn parse_end_to_end_port(value: &str) -> Result<u16, String> {
@@ -303,6 +344,15 @@ mod tests {
         assert_eq!(parse_end_to_end_port("65535"), Ok(65535));
         for refused in ["", "0", "1023", "65536", "port", "-1"] {
             assert!(parse_end_to_end_port(refused).is_err(), "{refused:?}");
+        }
+    }
+
+    #[cfg(all(debug_assertions, any(target_os = "windows", target_os = "linux")))]
+    #[test]
+    fn production_painting_is_asked_for_with_1_only() {
+        assert_eq!(parse_production_painting("1"), Ok(true));
+        for refused in ["", "0", "true", "yes"] {
+            assert!(parse_production_painting(refused).is_err(), "{refused:?}");
         }
     }
 

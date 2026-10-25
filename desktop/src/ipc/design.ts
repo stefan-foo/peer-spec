@@ -1,0 +1,26 @@
+import type { DesignMessage, DesignView, DesignViewRequest } from "../generated/bindings";
+import { call } from "./host";
+
+/**
+ * `register_design_view`: registers a view of a design for this window's frames. Load `url` into an
+ * iframe with `sandbox="allow-scripts"` when `scripts` is true and an empty `sandbox` otherwise
+ * (an untrusted project runs no scripts). A reload, or a navigation the iframe's `load` event
+ * revealed, registers a new view that names the one it replaces.
+ */
+export function registerDesignView(request: DesignViewRequest): Promise<DesignView> {
+  return call("register_design_view", { request });
+}
+
+/** `end_design_view`: ends this window's view when its frame closes; ending it again does nothing. */
+export function endDesignView(viewId: string): Promise<void> {
+  return call("end_design_view", { view_id: viewId });
+}
+
+/**
+ * `check_design_message`: the core's verdict on an envelope the frame of `viewId` posted. Call it
+ * only for messages whose `event.source` is that frame's window; `toolActive` is this interface's
+ * own tool state. Act only on the view state it returns.
+ */
+export function checkDesignMessage(viewId: string, message: unknown, toolActive: boolean): Promise<DesignMessage> {
+  return call("check_design_message", { view_id: viewId, message, tool_active: toolActive });
+}

@@ -21,14 +21,18 @@ async function loadScenarios() {
   return scenarios;
 }
 
-/** Runs one scenario in its own app launch; returns the failure messages (empty when it passed). */
+/**
+ * Runs one scenario in its own app launch; returns the failure messages (empty when it passed). A
+ * scenario that exports `productionPainting = true` runs with the window painting as in production
+ * (`launchApp`).
+ */
 async function runScenario(scenario) {
   const output = join(OUTPUT_DIRECTORY, scenario.name);
   rmSync(output, { recursive: true, force: true });
   const failures = [];
   let app = null;
   try {
-    app = await launchApp(scenario.name, output);
+    app = await launchApp(scenario.name, output, { productionPainting: scenario.productionPainting === true });
     await scenario.run(app);
   } catch (error) {
     failures.push(error.stack ?? String(error));
