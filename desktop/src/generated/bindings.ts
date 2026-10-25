@@ -1470,6 +1470,23 @@ export type CreationProposalSummary = {
 	decided_at: string | null,
 } & ProposalOrigin;
 
+/**  One token of a design, as Tweaks and the properties panel list it. */
+export type CustomProperty = {
+	/**  With its leading `--`, as written. */
+	name: string,
+	/**  The declared value as written, without surrounding whitespace and `!important`. */
+	value: string,
+	kind: CustomPropertyKind,
+	source: TokenSource,
+};
+
+/**  What a token's value is, which picks its editor and its group in the properties panel. */
+export type CustomPropertyKind = 
+/**  A hex colour, a colour function or a named colour. */
+"Colour" | 
+/**  A number with a length or percentage unit, or `0`. */
+"Length" | "Other";
+
 /**
  *  The process recorded beside a data directory's lock. It is informational only: the lock, not
  *  this record, decides ownership, so a record may be stale or absent while another process holds it.
@@ -1580,6 +1597,47 @@ export type DesignDraftInput = {
 	look_again: boolean,
 	/**  The kept places in order, at most 24; numbered from 1. */
 	places: DesignPlaceInput[],
+};
+
+/**  One direct edit of a design (design §25). `Size` and `Move` are cut (D58). */
+export type DesignEdit = 
+/**
+ *  New text for an element that holds only text; written with `&`, `<` and `>` escaped and
+ *  U+00A0 as `&nbsp;`.
+ */
+({ Text: {
+	element: DesignEditElement,
+	text: string,
+} }) & { Duplicate?: never; Remove?: never; Style?: never; Token?: never } | 
+/**
+ *  One property for every selected element (at most 24): a value of at most 200
+ *  characters, or `var(--token)` of a token the design declares.
+ */
+({ Style: {
+	elements: DesignEditElement[],
+	property: StyleProperty,
+	value: string,
+} }) & { Duplicate?: never; Remove?: never; Text?: never; Token?: never } | ({ Remove: {
+	element: DesignEditElement,
+} }) & { Duplicate?: never; Style?: never; Text?: never; Token?: never } | 
+/**  A copy of the element's whole source range right after it. */
+({ Duplicate: {
+	element: DesignEditElement,
+} }) & { Remove?: never; Style?: never; Text?: never; Token?: never } | 
+/**  A new value for the token `name` (with its `--`) where it is declared. */
+({ Token: {
+	name: string,
+	value: string,
+} }) & { Duplicate?: never; Remove?: never; Style?: never; Text?: never };
+
+/**
+ *  An element a direct edit names: its start tag's offset in the revision on screen (its
+ *  `data-ps-at`) and, when the selected element has no place of its own, why (REQ-179.4).
+ */
+export type DesignEditElement = {
+	offset: number,
+	/**  Set for a stand-in, which is refused (`StandIn`). */
+	stand_in: StandInReason | null,
 };
 
 /**  Where a clicked link in a design points (REQ-173.6). */
@@ -1699,6 +1757,11 @@ export type DesignPick = {
 	path: PathStep[],
 	/**  The clicked element's text, whitespace collapsed, at most 200 characters. */
 	text: string,
+	/**
+	 *  The clicked element's whole text as the frame decoded it, when it has no child elements
+	 *  and at most 10 000 characters; the text field over the element starts from it.
+	 */
+	content: string | null,
 	/**  The place's box. */
 	bounds: DesignBounds,
 	styles: ComputedStyles,
@@ -1707,6 +1770,8 @@ export type DesignPick = {
 	/**  The accessible name computed from markup, at most 200 characters. */
 	name: string,
 	shift: boolean,
+	/**  The click is the second of a double-click: the text field opens (REQ-180.1). */
+	double: boolean,
 };
 
 /**  One numbered place of a design draft or request. */
@@ -5203,6 +5268,9 @@ export type StoreRefusal =
 	difference: string,
 } }) & { CreatedByNewerVersion?: never; InUse?: never; NeedsFreshStart?: never; NetworkFilesystem?: never; NotADataDirectory?: never; NotWritable?: never };
 
+/**  A CSS property of the properties panel (D45, without width and height, D58). */
+export type StyleProperty = "FontFamily" | "FontSize" | "FontWeight" | "LineHeight" | "Color" | "BackgroundColor" | "Padding" | "Margin" | "Gap" | "BorderRadius";
+
 /**
  *  What a committed submission (or a follow-up sent now) did besides posting. Run, job and
  *  steering identities equal the submission identity, except `Steered::run_id`, which is the
@@ -5316,6 +5384,27 @@ export type TokenCounts = {
 	reasoning_output: number | null,
 	total: number | null,
 };
+
+/**  Where the declaration that decides a token's value is. */
+export type TokenSource = 
+/**  An inline `<style>` element of the design. */
+"Design" | 
+/**  A stylesheet inside the design's specification. */
+({ Specification: {
+	relative_path: string,
+} }) & { DesignSystem?: never; Outside?: never } | 
+/**  The design system's `tokens.css`; a change is an own change of that specification. */
+({ DesignSystem: {
+	specification_id: string,
+	relative_path: string,
+} }) & { Outside?: never; Specification?: never } | 
+/**
+ *  A stylesheet elsewhere in the project: listed read only, "Defined outside this
+ *  specification" ([`crate::OwnChangeRefusal::TokenOutside`]).
+ */
+({ Outside: {
+	project_path: string,
+} }) & { DesignSystem?: never; Specification?: never };
 
 /**
  *  A class of provider tools whose enforcement can differ (T0.9, design §5.2): the matrix has

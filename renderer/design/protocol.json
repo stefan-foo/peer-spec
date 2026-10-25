@@ -17,13 +17,43 @@
     "versionKey": "peerSpecProtocol"
   },
   "hostMessages": {
+    "applyTweaks": {
+      "fields": {
+        "tweaks": {
+          "items": "tweak",
+          "limit": "maximumTweaks",
+          "type": "array"
+        }
+      },
+      "purpose": "While a token of Tweaks is being changed, show the values on the root element, replacing the previous tweak preview; nothing is written."
+    },
     "measure": {
       "fields": {},
       "purpose": "Report ready and boxes now."
     },
+    "preview": {
+      "fields": {
+        "previews": {
+          "items": "stylePreview",
+          "limit": "maximumPlaces",
+          "type": "array"
+        }
+      },
+      "purpose": "While a value of the properties panel is being changed, show it on the elements at the offsets as an inline style, replacing the previous preview; nothing is written."
+    },
     "revertPreviews": {
       "fields": {},
-      "purpose": "Remove every previewed style (previews arrive with direct edits)."
+      "purpose": "Remove every previewed style and tweak, restoring the inline styles the design had."
+    },
+    "select": {
+      "fields": {
+        "offset": {
+          "limit": "maximumOffset",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "purpose": "After an own change reloaded the design, the selection is restored on the element at offset: the probe answers with a pick of the one element that carries it (shift and double false), which the host checks like any pick, or with nothing."
     },
     "selectRelative": {
       "fields": {
@@ -88,6 +118,7 @@
   "limits": {
     "maximumBlockedEntries": 50,
     "maximumClassesBytes": 512,
+    "maximumContentCharacters": 10000,
     "maximumDirectiveBytes": 64,
     "maximumExcerptCharacters": 200,
     "maximumGeometryMagnitude": 1000000,
@@ -100,6 +131,8 @@
     "maximumRoleBytes": 32,
     "maximumStyleValueBytes": 200,
     "maximumTagBytes": 64,
+    "maximumTokenNameBytes": 128,
+    "maximumTweaks": 64,
     "maximumUrlBytes": 2048,
     "viewIDLength": 32
   },
@@ -197,6 +230,15 @@
           "record": "bounds",
           "type": "record"
         },
+        "content": {
+          "limit": "maximumContentCharacters",
+          "limitIn": "characters",
+          "nullable": true,
+          "type": "string"
+        },
+        "double": {
+          "type": "boolean"
+        },
         "name": {
           "limit": "maximumExcerptCharacters",
           "limitIn": "characters",
@@ -238,7 +280,7 @@
           "type": "string"
         }
       },
-      "purpose": "With Select, a click on an element: the offset of its place and why it is placed there, the clicked element's own path from the root (the last step is the element) and text excerpt, the place's box, the clicked element's computed styles, accessible role and name (computed from markup), and whether Shift was held."
+      "purpose": "With Select, a click on an element: the offset of its place and why it is placed there, the clicked element's own path from the root (the last step is the element) and text excerpt, its whole text when it has no child elements (null otherwise, or when longer than the limit), the place's box, the clicked element's computed styles, accessible role and name (computed from markup), whether Shift was held, and whether the click is the second of a double-click (which opens the text field)."
     },
     "ready": {
       "fields": {
@@ -396,6 +438,43 @@
       },
       "visible": {
         "type": "boolean"
+      }
+    },
+    "stylePreview": {
+      "offset": {
+        "limit": "maximumOffset",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "property": {
+        "limit": "maximumNameBytes",
+        "type": "string",
+        "values": [
+          "font-family",
+          "font-size",
+          "font-weight",
+          "line-height",
+          "color",
+          "background-color",
+          "padding",
+          "margin",
+          "gap",
+          "border-radius"
+        ]
+      },
+      "value": {
+        "limit": "maximumStyleValueBytes",
+        "type": "string"
+      }
+    },
+    "tweak": {
+      "name": {
+        "limit": "maximumTokenNameBytes",
+        "type": "string"
+      },
+      "value": {
+        "limit": "maximumStyleValueBytes",
+        "type": "string"
       }
     }
   }

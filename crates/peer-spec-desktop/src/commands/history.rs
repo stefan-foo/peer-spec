@@ -67,3 +67,26 @@ pub async fn local_history_size(
     let workbench = workbench(&launched)?;
     submit(Lane::Interactive, move |_| workbench.local_history_size()).await
 }
+
+/// Undoes the person's own change `entry_id` (the interface's undo stack, REQ-239.2): writes its
+/// before side as a new own change. Refused when the file changed since or the entry is no longer
+/// in history, and on a guest's replica.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn undo_own_change(
+    launched: State<'_, LaunchedWorkbench>,
+    entry_id: i64,
+) -> Result<OwnChangeReceipt, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| workbench.undo_own_change(entry_id)).await
+}
+
+/// Redoes the undone own change `entry_id`: writes its after side again as a new own change, with
+/// the refusals of [`undo_own_change`].
+#[tauri::command(rename_all = "snake_case")]
+pub async fn redo_own_change(
+    launched: State<'_, LaunchedWorkbench>,
+    entry_id: i64,
+) -> Result<OwnChangeReceipt, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| workbench.redo_own_change(entry_id)).await
+}

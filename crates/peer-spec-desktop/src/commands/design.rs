@@ -5,14 +5,17 @@
 //!
 //! Design drafts and requests (design §8): the tray's durable draft, the selection dialog's
 //! composer, the send and the places a posted request shows. The core owns every rule.
+//!
+//! Direct edits (design §25): a design's tokens, and one edit written as the person's own change.
 
 use peer_spec_core::agent::{ComposerState, DesignComposerRequest, SubmitReceipt};
 use peer_spec_core::conversations::Draft;
 use peer_spec_core::design_protocol::DesignMessage;
 use peer_spec_core::discussions::{DiscussionAnchor, ElementReattachmentRequest};
 use peer_spec_core::{
-    DesignDraft, DesignDraftInput, DesignPlaceTarget, DesignSubmitRequest, DesignView,
-    DesignViewAccounting, DesignViewRequest, Lane, ShownDesignRequest, WorkbenchFailure,
+    CustomProperty, DesignDraft, DesignDraftInput, DesignEdit, DesignPlaceTarget,
+    DesignSubmitRequest, DesignView, DesignViewAccounting, DesignViewRequest, Lane,
+    OwnChangeReceipt, ShownDesignRequest, WorkbenchFailure,
 };
 use tauri::State;
 
@@ -242,6 +245,41 @@ pub async fn reattach_discussion_to_element(
                 target,
             },
         )
+    })
+    .await
+}
+
+/// Applies a direct edit to the design `relative_path` at `expected_revision` and writes it at
+/// once as the person's own change (SPEC-024 REQ-180, D44). The core refuses a stale revision, a
+/// stand-in, Text on an element holding markup, a token declared outside the specification and a
+/// guest, with nothing written; a Token edit may write a stylesheet instead of the design.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn apply_design_edit(
+    launched: State<'_, LaunchedWorkbench>,
+    specification_id: String,
+    relative_path: String,
+    expected_revision: String,
+    edit: DesignEdit,
+) -> Result<OwnChangeReceipt, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.apply_design_edit(&specification_id, &relative_path, &expected_revision, &edit)
+    })
+    .await
+}
+
+/// The tokens of the design `relative_path` at `expected_revision` for Tweaks and the properties
+/// panel (REQ-180.2, REQ-180.5), with where each is declared. Reads files only.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn design_custom_properties(
+    launched: State<'_, LaunchedWorkbench>,
+    specification_id: String,
+    relative_path: String,
+    expected_revision: String,
+) -> Result<Vec<CustomProperty>, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| {
+        workbench.design_custom_properties(&specification_id, &relative_path, &expected_revision)
     })
     .await
 }

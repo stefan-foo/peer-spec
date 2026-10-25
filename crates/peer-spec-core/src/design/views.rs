@@ -38,7 +38,7 @@
 //! (guest scope), [`super::source_map`] (the served copy) and `design_protocol` (messages); the
 //! host calls it for every byte the design protocol serves.
 
-use super::source_map::{ElementEnd, ProbeScript, SourceElement, SourceMap};
+use super::source_map::{ProbeScript, SourceMap};
 use crate::collaboration::replica::{self, Authority};
 use crate::design_protocol::{
     self, DesignLink, DesignMessage, FrameMessage, MAXIMUM_BLOCKED_ENTRIES, MAXIMUM_URL_BYTES,
@@ -364,7 +364,7 @@ impl ViewPlaces {
                     // The source is at most the text limit, so every offset fits.
                     offset: u32::try_from(element.offset()).unwrap_or(u32::MAX),
                     tag: element.tag().into(),
-                    text_only: holds_only_text(element),
+                    text_only: element.holds_only_text(),
                 })
                 .collect(),
         )
@@ -377,27 +377,6 @@ impl ViewPlaces {
             .ok()
             .map(|index| &self.0[index])
     }
-}
-
-/// Whether `element` holds only text in the source: it has an end tag and no child elements,
-/// and it is not raw text (`script`, `style`, ...) or escapable raw text (`title`, `textarea`),
-/// whose content is not markup (design §5, §25).
-fn holds_only_text(element: &SourceElement) -> bool {
-    const NOT_TEXT: &[&str] = &[
-        "script",
-        "style",
-        "xmp",
-        "iframe",
-        "noembed",
-        "noframes",
-        "noscript",
-        "textarea",
-        "title",
-        "plaintext",
-    ];
-    matches!(element.end(), ElementEnd::EndTag(_))
-        && element.children().is_empty()
-        && !NOT_TEXT.contains(&element.tag())
 }
 
 /// The refusal of a frame message naming `offset`, which is not a start tag of the view's

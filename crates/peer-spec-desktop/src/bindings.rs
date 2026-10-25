@@ -127,6 +127,8 @@ fn types() -> Types {
         .register::<peer_spec_core::VersionHistory>()
         .register::<peer_spec_core::HistoryScope>()
         .register::<peer_spec_core::OwnChangeReceipt>()
+        .register::<peer_spec_core::DesignEdit>()
+        .register::<peer_spec_core::CustomProperty>()
         .register::<StorageUsage>()
         .register::<StorageUsageRow>()
         .register::<StorageCategory>()

@@ -11,7 +11,10 @@
   // navigating the frame) and, with Select, `hover`, `pick` and `clear`; `boxes` follow the places
   // the host set. The design's own scripts can post the same messages, so the host validates every
   // one in the core (`check_design_message`) and never acts on anything but view state. It takes
-  // `setTool`, `setPlaces`, `selectRelative`, `measure` and `revertPreviews` from its parent window only.
+  // `setTool`, `setPlaces`, `selectRelative`, `select`, `measure`, `preview`, `applyTweaks` and
+  // `revertPreviews` from its parent window only, checked against the protocol's limits. Previews
+  // are inline styles shown while a value is being changed; the core writes the file, and the
+  // reload that follows replaces them.
   "use strict";
 
   const host = window.parent;
@@ -29,6 +32,10 @@
   const selectAll = Document.prototype.querySelectorAll;
   const selectWithin = Element.prototype.querySelectorAll;
   const Observer = window.MutationObserver;
+  const setStyle = CSSStyleDeclaration.prototype.setProperty;
+  const readStyle = CSSStyleDeclaration.prototype.getPropertyValue;
+  const readPriority = CSSStyleDeclaration.prototype.getPropertyPriority;
+  const removeStyle = CSSStyleDeclaration.prototype.removeProperty;
   const encoder = new TextEncoder();
 
   const versionKey = protocol.frame.versionKey;
@@ -40,6 +47,7 @@
   const styleProperties = Object.keys(protocol.records.computedStyles);
   const tools = new Set(protocol.hostMessages.setTool.fields.tool.values);
   const directions = new Set(protocol.hostMessages.selectRelative.fields.direction.values);
+  const previewProperties = new Set(protocol.records.stylePreview.property.values);
   const viewID = window.location.pathname.split("/")[1] || "";
   const here = new URL(window.location.href);
 
@@ -307,17 +315,25 @@
       if (!type.startsWith("touch")) event.preventDefault();
     }, { capture: true, passive: false });
   }
-  function reportPick(target, place, shift) {
+  /** The whole text of an element without child elements, for the text field; null otherwise. */
+  function contentOf(element) {
+    if (element.firstElementChild !== null) return null;
+    const text = String(element.textContent || "");
+    return Array.from(text).length > limits.maximumContentCharacters ? null : text;
+  }
+  function reportPick(target, place, shift, double) {
     send("pick", {
       offset: place.offset,
       reason: place.reason,
       path: pathOf(target),
       text: excerpt(target.textContent || "", limits.maximumExcerptCharacters),
+      content: contentOf(target),
       bounds: boundsOf(place.element),
       styles: stylesOf(target),
       role: roleOf(target),
       name: nameOf(target),
       shift,
+      double,
     });
   }
   // `[` and `]`: the element with its own place nearest above, or first below, the selected one.
@@ -349,7 +365,7 @@
       send("clear", { shift: event.shiftKey });
       return;
     }
-    reportPick(target, place, event.shiftKey);
+    reportPick(target, place, event.shiftKey, event.detail === 2);
   }, true);
 
   // Keys: Esc, F6 and F11, Ctrl or Cmd shortcuts except the editing keys the frame keeps (select
@@ -422,6 +438,45 @@
     }
   });
 
+  // Previews (design §25): inline values shown while a value is being changed. Each list keeps the
+  // inline value an element had for every property it previewed, so a revert puts it back.
+  const stylePreviews = new Map();
+  const tweakPreviews = new Map();
+  function withinBytes(text, limit) {
+    return typeof text === "string" && encoder.encode(text).length <= limit;
+  }
+  function validPreview(entry) {
+    return entry !== null && typeof entry === "object" && Number.isSafeInteger(entry.offset) && entry.offset >= 0
+      && previewProperties.has(entry.property) && withinBytes(entry.value, limits.maximumStyleValueBytes);
+  }
+  function validTweak(entry) {
+    return entry !== null && typeof entry === "object" && typeof entry.name === "string"
+      && entry.name.startsWith("--") && withinBytes(entry.name, limits.maximumTokenNameBytes)
+      && withinBytes(entry.value, limits.maximumStyleValueBytes);
+  }
+  function show(previews, element, property, value) {
+    const style = element.style;
+    if (style === undefined) return;
+    let kept = previews.get(element);
+    if (kept === undefined) {
+      kept = new Map();
+      previews.set(element, kept);
+    }
+    if (!kept.has(property)) {
+      kept.set(property, { value: readStyle.call(style, property), priority: readPriority.call(style, property) });
+    }
+    setStyle.call(style, property, value);
+  }
+  function restore(previews) {
+    for (const [element, kept] of previews) {
+      for (const [property, { value, priority }] of kept) {
+        if (value === "") removeStyle.call(element.style, property);
+        else setStyle.call(element.style, property, value, priority);
+      }
+    }
+    previews.clear();
+  }
+
   // The host's messages: only from the parent window, in the protocol's envelope.
   listen.call(window, "message", event => {
     const data = event.data;
@@ -447,15 +502,40 @@
           || !directions.has(payload.direction)) return;
         const matches = selectAll.call(document, `[${offsetAttribute}="${payload.offset}"]`);
         const place = matches.length === 1 ? relativeOf(matches[0], payload.direction) : null;
-        if (place !== null) reportPick(place.element, place, false);
+        if (place !== null) reportPick(place.element, place, false, false);
+        break;
+      }
+      case "select": {
+        if (tool !== "select" || !Number.isSafeInteger(payload.offset) || payload.offset < 0) return;
+        const matches = selectAll.call(document, `[${offsetAttribute}="${payload.offset}"]`);
+        const place = matches.length === 1 ? placeOf(matches[0]) : null;
+        if (place !== null && place.element === matches[0]) reportPick(place.element, place, false, false);
         break;
       }
       case "measure":
         reportReady();
         reportBoxes();
         break;
+      case "preview":
+        if (!Array.isArray(payload.previews) || payload.previews.length > limits.maximumPlaces
+          || !payload.previews.every(validPreview)) return;
+        restore(stylePreviews);
+        for (const { offset, property, value } of payload.previews) {
+          for (const element of selectAll.call(document, `[${offsetAttribute}="${offset}"]`)) {
+            show(stylePreviews, element, property, value);
+          }
+        }
+        break;
+      case "applyTweaks":
+        if (!Array.isArray(payload.tweaks) || payload.tweaks.length > limits.maximumTweaks
+          || !payload.tweaks.every(validTweak)) return;
+        restore(tweakPreviews);
+        if (document.documentElement === null) return;
+        for (const { name, value } of payload.tweaks) show(tweakPreviews, document.documentElement, name, value);
+        break;
       case "revertPreviews":
-        // Previews arrive with direct edits (SPEC-024 T3.3); there is nothing to revert yet.
+        restore(stylePreviews);
+        restore(tweakPreviews);
         break;
     }
   }, true);
