@@ -1,0 +1,1989 @@
+<title>Peer Spec app canvas</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&family=Manrope:wght@500;600;700;800&display=swap">
+<style>
+/* Layout: a reading column for the proposal around one wide, interactive Peer Spec window mock.
+   Chrome uses Peer Spec's own Margin tokens; the sample app "Tandem" inside the canvas keeps its own fixed look, as a real design would. */
+:root {
+  --paper: #ffffff;
+  --chrome: #f5f6f8;
+  --raised: #ffffff;
+  --field: #ffffff;
+  --hover: rgba(20, 30, 50, 0.05);
+  --selected: rgba(20, 30, 50, 0.12);
+  --line: #e2e4e9;
+  --text: #1c1e22;
+  --text-2: #565b64;
+  --text-3: #656a74;
+  --accent: #0b62d6;
+  --accent-soft: rgba(11, 98, 214, 0.10);
+  --accent-on: #ffffff;
+  --tether: rgb(214, 140, 0);
+  --tether-soft: rgba(245, 166, 0, 0.16);
+  --add: #17663a;
+  --add-bg: rgba(23, 102, 58, 0.10);
+  --stage: #e9ebef;
+  --dots: rgba(20, 30, 50, 0.13);
+  --section: rgba(255, 255, 255, 0.55);
+  --section-line: rgba(20, 30, 50, 0.14);
+  --page: #fafafb;
+  --play-bg: #101114;
+  --play-text: #e7e8eb;
+  --shadow: 0 1px 2px rgba(20, 30, 50, 0.08), 0 8px 24px rgba(20, 30, 50, 0.10);
+  --frame-shadow: 0 1px 3px rgba(20, 30, 50, 0.12), 0 12px 40px rgba(20, 30, 50, 0.10);
+  --font-doc: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-ui: system-ui, "Segoe UI Variable Text", "Segoe UI", -apple-system, sans-serif;
+  --font-mono: "IBM Plex Mono", "Cascadia Mono", ui-monospace, Consolas, monospace;
+
+  /* Tandem, the sample app being designed: one fixed light look in both themes */
+  --t-bg: #f6f7f4;
+  --t-card: #ffffff;
+  --t-ink: #14201a;
+  --t-ink-2: #5b6660;
+  --t-line: #dfe3df;
+  --t-green: #1f8a4c;
+  --t-green-soft: #e3f3e8;
+  --t-amber: #b86e00;
+  --t-red: #c4352b;
+  --t-red-soft: #fbe9e7;
+  --t-map: #e7ebe2;
+  --t-road: #ffffff;
+  --t-park: #d3e6cc;
+  --t-water: #cfe2ec;
+  --t-dark: #14201a;
+  --t-on-dark: #ffffff;
+  --t-scrim: rgba(20, 32, 26, 0.45);
+  --t-radius: 16px;
+  --font-app: "Manrope", "Segoe UI", system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --paper: #1b1c1f; --chrome: #222327; --raised: #2b2d32; --field: rgba(255,255,255,0.06);
+    --hover: rgba(255,255,255,0.06); --selected: rgba(255,255,255,0.09);
+    --line: #33353b; --text: #e7e8eb; --text-2: #a9adb5; --text-3: #979ca5;
+    --accent: #4a9bff; --accent-soft: rgba(74,155,255,0.16); --accent-on: #08162b;
+    --tether: rgb(240,180,60); --tether-soft: rgba(255,190,40,0.12);
+    --add: #86dca8; --add-bg: rgba(134,220,168,0.12);
+    --stage: #131417; --dots: rgba(255,255,255,0.09);
+    --section: rgba(255,255,255,0.025); --section-line: rgba(255,255,255,0.12);
+    --page: #17181b;
+    --shadow: 0 1px 2px rgba(0,0,0,0.4), 0 8px 24px rgba(0,0,0,0.45);
+    --frame-shadow: 0 1px 3px rgba(0,0,0,0.5), 0 12px 40px rgba(0,0,0,0.5);
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --paper: #1b1c1f; --chrome: #222327; --raised: #2b2d32; --field: rgba(255,255,255,0.06);
+  --hover: rgba(255,255,255,0.06); --selected: rgba(255,255,255,0.09);
+  --line: #33353b; --text: #e7e8eb; --text-2: #a9adb5; --text-3: #979ca5;
+  --accent: #4a9bff; --accent-soft: rgba(74,155,255,0.16); --accent-on: #08162b;
+  --tether: rgb(240,180,60); --tether-soft: rgba(255,190,40,0.12);
+  --add: #86dca8; --add-bg: rgba(134,220,168,0.12);
+  --stage: #131417; --dots: rgba(255,255,255,0.09);
+  --section: rgba(255,255,255,0.025); --section-line: rgba(255,255,255,0.12);
+  --page: #17181b;
+  --shadow: 0 1px 2px rgba(0,0,0,0.4), 0 8px 24px rgba(0,0,0,0.45);
+  --frame-shadow: 0 1px 3px rgba(0,0,0,0.5), 0 12px 40px rgba(0,0,0,0.5);
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  background: var(--page); color: var(--text);
+  font-family: var(--font-doc); font-size: 15px; line-height: 1.6;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+.col { max-width: 760px; margin: 0 auto; }
+h1, h2, h3 { text-wrap: balance; line-height: 1.25; font-weight: 600; }
+h1 { font-size: 34px; margin: 6px 0 12px; letter-spacing: -0.01em; }
+h2 { font-size: 22px; margin: 56px 0 12px; }
+h3 { font-size: 16px; margin: 24px 0 6px; }
+p { margin: 0 0 12px; }
+.eyebrow { font-family: var(--font-mono); font-size: 12px; color: var(--text-3); letter-spacing: 0.04em; }
+.lede { font-size: 17px; color: var(--text-2); }
+code, .mono { font-family: var(--font-mono); font-size: 0.9em; }
+a { color: var(--accent); }
+ul { padding-left: 20px; margin: 0 0 12px; }
+li { margin: 4px 0; }
+kbd { font-family: var(--font-ui); font-size: 11px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; background: var(--raised); color: var(--text-2); }
+
+/* ---------- scenario switch above the mock ---------- */
+.mock-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin: 28px auto 10px; max-width: 1280px; }
+.seg { display: inline-flex; background: var(--selected); border-radius: 8px; padding: 2px; gap: 2px; font-family: var(--font-ui); font-size: 13px; flex-wrap: wrap; }
+.seg button { border: 0; background: transparent; color: var(--text); padding: 5px 12px; border-radius: 6px; cursor: default; font: inherit; }
+.seg button[aria-pressed="true"] { background: var(--raised); box-shadow: 0 1px 2px rgba(0,0,0,0.12); }
+.seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.hint { font-family: var(--font-ui); font-size: 12px; color: var(--text-3); }
+
+/* ---------- window mock ---------- */
+.mock-scroll { overflow-x: auto; max-width: 1280px; margin: 0 auto; border-radius: 10px; }
+.win {
+  min-width: 1120px; height: 720px; display: flex; flex-direction: column;
+  border: 1px solid var(--line); border-radius: 10px; overflow: hidden;
+  background: var(--chrome); box-shadow: var(--shadow);
+  font-family: var(--font-ui); font-size: 13px; color: var(--text); line-height: 1.35;
+  user-select: none;
+}
+.bar { display: flex; align-items: center; gap: 6px; padding: 0 8px; border-bottom: 1px solid var(--line); background: var(--chrome); flex: none; }
+.titlebar { height: 40px; gap: 12px; padding-right: 0; }
+.docbar { height: 36px; }
+.toolbar2 { height: 38px; background: var(--paper); }
+.ib { height: 26px; min-width: 26px; padding: 0 7px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; border: 0; background: transparent; color: var(--text-2); border-radius: 6px; font: inherit; cursor: default; white-space: nowrap; }
+.ib:hover { background: var(--hover); }
+.ib[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
+.ib:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
+.ib svg { width: 16px; height: 16px; flex: none; }
+.ib .k { font-size: 11px; color: var(--text-3); }
+.ib[aria-pressed="true"] .k { color: inherit; opacity: .8; }
+.sep { width: 1px; height: 18px; background: var(--line); flex: none; margin: 0 2px; }
+.grow { flex: 1; }
+.crumb { color: var(--text-2); font-size: 12px; display: flex; gap: 6px; align-items: center; }
+.crumb b { color: var(--text); font-weight: 600; }
+.search { height: 26px; width: 300px; border-radius: 6px; background: var(--hover); color: var(--text-3); display: flex; align-items: center; padding: 0 10px; justify-content: space-between; font-size: 12px; }
+.status { font-size: 12px; color: var(--text-2); display: flex; align-items: center; gap: 6px; }
+.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); display: inline-block; }
+.caps { display: flex; height: 40px; }
+.caps span { width: 46px; display: flex; align-items: center; justify-content: center; color: var(--text-2); font-size: 11px; }
+.tabs { display: flex; gap: 2px; align-items: center; }
+.tab { height: 26px; padding: 0 10px; border-radius: 6px; display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); }
+.tab.on { background: var(--paper); color: var(--text); box-shadow: 0 0 0 1px var(--line); }
+.tab svg { width: 14px; height: 14px; }
+.split { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; background: var(--raised); height: 26px; overflow: hidden; }
+.split button { border: 0; background: transparent; font: inherit; color: var(--text); padding: 0 10px; cursor: default; }
+.split button + button { border-left: 1px solid var(--line); padding: 0 6px; color: var(--text-2); }
+.split.primary { background: var(--accent); border-color: var(--accent); }
+.split.primary button { color: var(--accent-on); }
+.split.primary button + button { border-left-color: rgba(255,255,255,.35); color: var(--accent-on); }
+.mseg { display: inline-flex; background: var(--selected); border-radius: 6px; padding: 2px; height: 26px; }
+.mseg span { padding: 0 9px; display: flex; align-items: center; border-radius: 4px; color: var(--text-2); font-size: 12px; }
+.mseg span.on { background: var(--raised); color: var(--text); box-shadow: 0 1px 1px rgba(0,0,0,.1); }
+.chip-crumb { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-2); padding: 0 8px; height: 24px; border-radius: 6px; background: var(--hover); white-space: nowrap; }
+.chip-crumb b { color: var(--text); font-weight: 600; }
+
+.main { flex: 1; display: flex; min-height: 0; }
+.doc { flex: 1; display: flex; flex-direction: column; min-width: 0; border-right: 1px solid var(--line); }
+
+/* ---------- stage (canvas) ---------- */
+.stage {
+  position: relative; flex: 1; overflow: hidden; background-color: var(--stage);
+  background-image: radial-gradient(var(--dots) 1px, transparent 1.2px);
+  background-size: 22px 22px; cursor: default; touch-action: none;
+}
+.stage.t-hand, .stage.panning { cursor: grab; }
+.stage.t-area, .stage.t-sketch { cursor: crosshair; }
+.stage:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.world { position: absolute; left: 0; top: 0; transform-origin: 0 0; --inv: 1; }
+.section { position: absolute; border: calc(1px * var(--inv)) solid var(--section-line); background: var(--section); border-radius: calc(14px * var(--inv)); }
+.section-label {
+  position: absolute; left: 0; bottom: 100%; transform-origin: 0 100%; transform: scale(var(--inv));
+  padding: 0 0 8px 2px; white-space: nowrap; font-size: 13px; font-weight: 600; color: var(--text);
+  display: flex; gap: 8px; align-items: center;
+}
+.section-label span { font-weight: 400; color: var(--text-3); font-size: 12px; }
+.frame { position: absolute; background: var(--t-bg); box-shadow: var(--frame-shadow); transition: opacity .2s; }
+.frame.light { background: var(--t-card); }
+.frame.sel { outline: calc(2px * var(--inv)) solid var(--accent); }
+.frame.changed { outline: calc(2px * var(--inv)) solid var(--accent); }
+.frame.added { outline: calc(2px * var(--inv)) dashed var(--add); }
+.flabel {
+  position: absolute; left: 0; bottom: 100%; transform-origin: 0 100%; transform: scale(var(--inv));
+  padding-bottom: 6px; white-space: nowrap; font-size: 12px; color: var(--text-2); display: flex; gap: 6px; align-items: baseline;
+}
+.flabel b { color: var(--text); font-weight: 600; }
+.flabel .start { background: var(--accent); color: var(--accent-on); font-size: 10px; font-weight: 600; padding: 1px 6px; border-radius: 4px; }
+.flabel .badge { font-size: 10px; font-weight: 600; padding: 1px 6px; border-radius: 4px; background: var(--accent-soft); color: var(--accent); }
+.flabel .badge.new { background: var(--add-bg); color: var(--add); }
+.flabel .size { color: var(--text-3); font-size: 11px; }
+.world.focusing .frame:not(.focused), .world.focusing .section, .world.focusing .edges, .world.focusing .edgebit { opacity: .07; pointer-events: none; }
+.edges { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+.edges path { fill: none; stroke: var(--accent); stroke-width: calc(1.6px * var(--inv)); }
+.edges path.review { stroke: var(--add); stroke-dasharray: calc(6px * var(--inv)) calc(4px * var(--inv)); }
+.edges path.temp { stroke-dasharray: calc(5px * var(--inv)) calc(4px * var(--inv)); }
+.ink { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; z-index: 5; }
+.ink path { fill: none; stroke: var(--tether); stroke-width: calc(3px * var(--inv)); stroke-linecap: round; stroke-linejoin: round; }
+.knot { position: absolute; width: 0; height: 0; pointer-events: none; }
+.knot.head::before { content: ""; position: absolute; right: -1px; top: -5px; border-left: 10px solid var(--accent); border-top: 5px solid transparent; border-bottom: 5px solid transparent; }
+.knot.tail::before { content: ""; position: absolute; left: -5px; top: -5px; width: 10px; height: 10px; border-radius: 50%; background: var(--paper); border: 2px solid var(--accent); box-sizing: border-box; }
+.knot.review.head::before { border-left-color: var(--add); }
+.knot.review.tail::before { border-color: var(--add); }
+.elabel {
+  position: absolute; transform: translate(-50%, -50%) scale(var(--inv)); white-space: nowrap; pointer-events: none;
+  background: var(--paper); color: var(--accent); border: 1px solid var(--accent); font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 10px;
+}
+.elabel.review { color: var(--add); border-color: var(--add); }
+
+/* selection on the design */
+.stage.t-select .screen *:hover:not(.cooking):not(.result) { outline: calc(1px * var(--inv)) solid var(--accent); outline-offset: calc(1px * var(--inv)); }
+.stage.picking .screen *:hover { outline: calc(2px * var(--inv)) dashed var(--tether) !important; }
+.selbox { position: absolute; border: calc(1.5px * var(--inv)) solid var(--accent); pointer-events: none; z-index: 4; }
+.selbox .h { position: absolute; width: 8px; height: 8px; background: var(--paper); border: 1.5px solid var(--accent); transform: translate(-50%, -50%) scale(var(--inv)); }
+.selbox .h.e, .selbox .h.s, .selbox .h.se { pointer-events: auto; }
+.selbox .h.e { left: 100%; top: 50%; cursor: ew-resize; }
+.selbox .h.s { left: 50%; top: 100%; cursor: ns-resize; }
+.selbox .h.se { left: 100%; top: 100%; cursor: nwse-resize; }
+.selbox .h.nw { left: 0; top: 0; } .selbox .h.ne { left: 100%; top: 0; } .selbox .h.sw { left: 0; top: 100%; }
+.selbox .lnk { position: absolute; left: 100%; top: 50%; width: 0; height: 0; transform: scale(var(--inv)); pointer-events: auto; cursor: crosshair; }
+.selbox .lnk::before { content: ""; position: absolute; left: 12px; top: -7px; width: 14px; height: 14px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px var(--paper); }
+.areabox { position: absolute; border: calc(1.5px * var(--inv)) dashed var(--accent); background: var(--accent-soft); z-index: 4; pointer-events: none; }
+.areabox.sketch { border-color: var(--tether); background: transparent; }
+.cooking { outline: calc(2px * var(--inv)) dashed var(--tether) !important; outline-offset: calc(2px * var(--inv)); animation: cook 1s ease-in-out infinite; }
+.areabox.cooking { outline: none !important; border-color: var(--tether); }
+@keyframes cook { 50% { outline-color: transparent; border-color: transparent; } }
+.result { outline: calc(2px * var(--inv)) solid var(--add) !important; outline-offset: calc(2px * var(--inv)); }
+.removed-preview { opacity: .22; }
+.gone { display: none !important; }
+.dock { right: 8px; top: 8px; bottom: 8px; width: 264px; background: var(--raised); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); display: flex; flex-direction: column; z-index: 25; font-size: 12px; }
+.dock .dh { display: flex; align-items: center; gap: 6px; padding: 7px 8px 7px 12px; border-bottom: 1px solid var(--line); font-weight: 600; }
+.dock .dh .grow { flex: 1; }
+.dock .db { padding: 10px 12px; overflow: auto; display: flex; flex-direction: column; gap: 8px; flex: 1; min-height: 0; }
+.dock .mh { font-size: 11px; font-weight: 600; color: var(--text-3); }
+.dock .row { display: flex; gap: 4px; flex-wrap: wrap; }
+.dock select { height: 26px; border: 1px solid var(--line); border-radius: 6px; background: var(--field); color: var(--text); font: inherit; padding: 0 6px; }
+.dock .df { border-top: 1px solid var(--line); padding: 8px 12px; color: var(--text-3); font-size: 11px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.hgrp { font-size: 11px; color: var(--text-3); font-weight: 600; padding: 6px 4px 2px; }
+.hrow { display: grid; grid-template-columns: 1fr auto; gap: 1px 8px; padding: 6px 8px; border-radius: 6px; border: 0; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: default; width: 100%; }
+.hrow:hover { background: var(--hover); }
+.hrow.on { background: var(--accent-soft); }
+.hrow b { font-weight: 600; }
+.hrow small { color: var(--text-3); }
+.hrow .w { color: var(--text-2); grid-column: 1 / -1; }
+.hrow.now { cursor: default; }
+.linkish { border: 0; background: transparent; color: var(--accent); font: inherit; padding: 0; cursor: default; }
+.v2box { border-radius: 999px !important; background: var(--t-green-soft) !important; color: var(--t-green) !important; box-shadow: none !important; }
+.v3box { background: transparent !important; box-shadow: inset 0 0 0 2px var(--t-ink) !important; color: var(--t-ink) !important; }
+.v2txt { text-transform: uppercase; letter-spacing: .08em; font-size: .78em !important; }
+.v3txt { font-weight: 800 !important; font-size: 1.2em !important; color: var(--t-green) !important; }
+
+/* floating pieces inside the stage */
+.float { position: absolute; z-index: 20; }
+.abar {
+  display: flex; align-items: stretch; padding: 0; font-size: 12px; white-space: normal;
+  background: var(--raised); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow);
+}
+.noted { outline: calc(2px * var(--inv)) solid var(--tether) !important; outline-offset: calc(2px * var(--inv)); }
+.cc { width: 380px; padding: 10px; display: grid; gap: 8px; min-width: 0; }
+.ccq { display: flex; gap: 6px; align-items: center; margin: 0; padding-left: 8px; border-left: 2px solid var(--accent); font-size: 12px; color: var(--text-2); white-space: nowrap; min-width: 0; }
+.cct { font-weight: 600; color: var(--text); flex: none; }
+.ccx { overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1; }
+.ccbox { border: 1px solid var(--line); border-radius: 7px; background: var(--field); }
+.ccbox:focus-within { border-color: var(--accent); }
+.ccbox textarea { display: block; width: 100%; min-height: 44px; border: 0; background: transparent; resize: none; font: inherit; font-size: 13px; line-height: 1.4; color: var(--text); padding: 8px 10px 2px; outline: none; }
+.ccbox textarea::placeholder { color: var(--text-3); }
+.ccrow { display: flex; align-items: center; gap: 4px; padding: 2px 6px 6px; }
+.ccic { width: 24px; height: 24px; border: 0; background: transparent; color: var(--text-2); border-radius: 5px; display: inline-flex; align-items: center; justify-content: center; cursor: default; }
+.ccic svg { width: 14px; height: 14px; }
+.tochip { height: 22px; border: 1px solid var(--line); border-radius: 11px; background: var(--raised); color: var(--text); font: inherit; padding: 0 8px; cursor: default; }
+.ccsend { width: 26px; height: 26px; border-radius: 50%; border: 0; background: var(--accent); color: var(--accent-on); display: inline-flex; align-items: center; justify-content: center; cursor: default; }
+.ccsend svg { width: 14px; height: 14px; }
+.ccic:focus-visible, .tochip:focus-visible, .ccsend:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.strip { display: flex; flex-direction: column; gap: 1px; padding: 6px; border-left: 1px solid var(--line); min-width: 136px; }
+.strip .ab { justify-content: flex-start; height: 26px; width: 100%; }
+.sgap { flex: 1; min-height: 4px; }
+.ab { height: 28px; padding: 0 8px; display: inline-flex; align-items: center; gap: 5px; border: 0; background: transparent; color: var(--text); border-radius: 6px; font: inherit; cursor: default; white-space: nowrap; }
+.ab:hover { background: var(--hover); }
+.ab:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
+.ab svg { width: 15px; height: 15px; flex: none; color: var(--text-2); }
+.ab.pri { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.ab.pri svg { color: var(--accent); }
+.ab.up { height: 20px; padding: 0 6px; color: var(--text-3); flex: none; }
+.rbar {
+  display: flex; align-items: center; gap: 2px; padding: 3px 3px 3px 9px; white-space: nowrap; font-size: 12px;
+  background: var(--raised); border: 1px solid var(--add); border-radius: 9px; box-shadow: var(--shadow);
+}
+.rbar .ok { color: var(--add); font-weight: 600; margin-right: 4px; }
+.rbar .ab { height: 24px; }
+.rbar .ab.keep { background: var(--add); color: var(--paper); font-weight: 600; }
+.rbar .cnt { min-width: 34px; text-align: center; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.tray {
+  left: 50%; bottom: 14px; transform: translateX(-50%); width: min(760px, calc(100% - 28px));
+  background: var(--raised); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow);
+  display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 10px;
+}
+.tray .cnt { font-weight: 600; white-space: nowrap; }
+.mchips { display: flex; gap: 4px; flex-wrap: nowrap; overflow: hidden; flex: 1; min-width: 0; }
+.mchip { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 2px 0 8px; border-radius: 12px; background: var(--accent-soft); font-size: 12px; white-space: nowrap; color: var(--text); }
+.mchip button { border: 0; background: transparent; color: var(--text-3); font: inherit; padding: 0 5px; cursor: default; }
+.tray input { width: 170px; flex: none; border: 1px solid var(--line); border-radius: 6px; background: var(--field); color: var(--text); font: inherit; height: 28px; padding: 0 8px; outline: none; }
+.tray input::placeholder { color: var(--text-3); }
+.send { height: 28px; border: 0; border-radius: 6px; background: var(--accent); color: var(--accent-on); font: inherit; font-weight: 600; padding: 0 12px; cursor: default; white-space: nowrap; }
+.zoomhud { left: 12px; top: 12px; font-size: 11px; color: var(--text-3); background: var(--raised); border: 1px solid var(--line); border-radius: 6px; padding: 2px 6px; }
+.toast { left: 50%; bottom: 64px; transform: translateX(-50%); background: var(--text); color: var(--paper); border-radius: 8px; padding: 7px 12px; font-size: 12px; max-width: 80%; text-align: center; box-shadow: var(--shadow); z-index: 40; }
+.menu { background: var(--raised); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); padding: 4px; min-width: 220px; z-index: 30; }
+.menu button { display: flex; width: 100%; justify-content: space-between; gap: 16px; border: 0; background: transparent; color: var(--text); font: inherit; padding: 6px 10px; border-radius: 5px; text-align: left; cursor: default; }
+.menu button:hover, .menu button:focus-visible { background: var(--accent); color: var(--accent-on); outline: none; }
+.menu button span { color: var(--text-3); }
+.menu button:hover span, .menu button:focus-visible span { color: inherit; opacity: .8; }
+.menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 6px; }
+.menu .mh { font-size: 11px; font-weight: 600; color: var(--text-3); padding: 6px 10px 2px; }
+.pop { background: var(--raised); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); padding: 10px 12px; z-index: 30; width: 250px; display: flex; flex-direction: column; gap: 8px; font-size: 12px; }
+.pop .mh { font-size: 11px; font-weight: 600; color: var(--text-3); }
+.pop .row { display: flex; gap: 4px; flex-wrap: wrap; }
+.sw { width: 26px; height: 26px; border-radius: 6px; border: 2px solid var(--raised); box-shadow: 0 0 0 1px var(--line); cursor: default; padding: 0; }
+.sw:focus-visible, .chipbtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.chipbtn { height: 24px; padding: 0 8px; border: 1px solid var(--line); background: var(--raised); color: var(--text); border-radius: 6px; font: inherit; cursor: default; }
+.chipbtn:hover { background: var(--hover); }
+.pop input[type=range] { width: 100%; accent-color: var(--accent); }
+.reviewbar {
+  left: 50%; top: 12px; transform: translateX(-50%); background: var(--raised); border: 1px solid var(--line); border-radius: 10px;
+  box-shadow: var(--shadow); display: flex; align-items: center; gap: 10px; padding: 5px 6px 5px 12px; white-space: nowrap;
+}
+.btn { height: 26px; border: 1px solid var(--line); background: var(--raised); color: var(--text); border-radius: 6px; font: inherit; padding: 0 10px; cursor: default; }
+.btn.pri { background: var(--accent); border-color: var(--accent); color: var(--accent-on); font-weight: 600; }
+.btn:focus-visible, .send:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* play overlay */
+.overlay { position: absolute; inset: 0; z-index: 25; display: flex; align-items: center; justify-content: center; }
+.play-ov { background: var(--play-bg); color: var(--play-text); flex-direction: column; gap: 12px; }
+.play-top { display: flex; gap: 14px; align-items: center; font-size: 12px; }
+.steps { display: flex; gap: 4px; align-items: center; color: rgba(231,232,235,.55); }
+.steps b { color: var(--play-text); font-weight: 600; }
+.play-ov .btn { background: transparent; color: var(--play-text); border-color: rgba(231,232,235,.25); }
+.play-dev { position: relative; flex: none; border-radius: 6px; overflow: hidden; box-shadow: 0 0 0 1px rgba(255,255,255,.08); }
+.play-dev > .screen { transform-origin: 0 0; }
+.flash [data-go] { outline: 3px solid rgba(74,155,255,.9); outline-offset: 2px; }
+
+/* ---------- Discussions panel ---------- */
+.panel { width: 292px; flex: none; background: var(--paper); display: flex; flex-direction: column; min-height: 0; }
+.ph { height: 40px; display: flex; align-items: center; justify-content: space-between; padding: 0 12px; border-bottom: 1px solid var(--line); font-weight: 600; flex: none; }
+.pbody { flex: 1; overflow: auto; padding: 10px; display: flex; flex-direction: column; gap: 10px; }
+.newd { border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; color: var(--text-3); }
+.grp { font-size: 11px; font-weight: 600; color: var(--text-3); letter-spacing: .04em; text-transform: uppercase; margin: 4px 2px -2px; }
+.card { border: 1px solid var(--line); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.card h4 { margin: 0; font-size: 13px; font-weight: 600; }
+.meta { font-size: 12px; color: var(--text-3); }
+.drow { display: grid; grid-template-columns: 24px 1fr; gap: 8px; font-size: 12px; padding: 6px 4px; border-radius: 6px; }
+.drow:hover { background: var(--hover); }
+.av { width: 24px; height: 24px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 600; color: #fff; }
+.drow p { margin: 0; color: var(--text-2); }
+.drow b { font-weight: 600; color: var(--text); }
+.st { display: inline-block; font-size: 11px; font-weight: 600; padding: 0 6px; border-radius: 4px; margin-top: 3px; }
+.st.cooking { background: var(--tether-soft); color: var(--tether); outline: none !important; animation: none; }
+.st.ready { background: var(--add-bg); color: var(--add); }
+.st.kept, .st.undone { background: var(--selected); color: var(--text-2); }
+.thumbs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.thumb { aspect-ratio: 393 / 300; border-radius: 4px; border: 1px solid var(--line); background: var(--t-bg); overflow: hidden; position: relative; }
+.thumb small { position: absolute; left: 4px; top: 3px; font-size: 10px; color: var(--t-ink-2); font-family: var(--font-ui); }
+.thumb .tp { position: absolute; left: 10%; right: 10%; top: 40%; font: 700 15px var(--font-app); color: var(--t-ink); }
+.thumb .tp em { font-style: normal; font-weight: 500; font-size: 11px; color: var(--t-ink-2); display: block; }
+.thumb.after { box-shadow: inset 0 0 0 2px var(--accent); }
+.crow { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; padding: 4px 0; border-top: 1px solid var(--line); }
+.crow span:last-child { color: var(--text-3); white-space: nowrap; }
+.crow .n { color: var(--add); }
+
+/* ---------- Tandem screens (real size 393 x 852, scaled by the canvas) ---------- */
+.screen { position: absolute; inset: 0; overflow: hidden; font-family: var(--font-app); color: var(--t-ink); background: var(--t-bg); font-size: 16px; line-height: 1.35; }
+.frame.light .screen { background: var(--t-card); }
+.screen [contenteditable="true"] { outline: calc(2px * var(--inv)) solid var(--accent) !important; cursor: text; user-select: text; }
+.t-status { height: 48px; display: flex; justify-content: space-between; align-items: center; padding: 0 28px; font-weight: 700; font-size: 15px; position: relative; z-index: 2; }
+.t-status i { width: 64px; height: 12px; background: linear-gradient(90deg, var(--t-ink) 0 18px, transparent 18px 24px, var(--t-ink) 24px 40px, transparent 40px 46px, var(--t-ink) 46px 64px); border-radius: 3px; opacity: .85; }
+.t-top { display: grid; grid-template-columns: 40px 1fr 40px; align-items: center; padding: 4px 16px 12px; font-weight: 700; font-size: 17px; text-align: center; }
+.t-back { width: 36px; height: 36px; border-radius: 50%; background: var(--t-card); display: flex; align-items: center; justify-content: center; font-size: 22px; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+.t-pad { padding: 0 24px; }
+.t-h1 { font-size: 28px; font-weight: 800; letter-spacing: -0.02em; }
+.t-h2 { font-size: 20px; font-weight: 800; letter-spacing: -0.01em; }
+.t-sub { color: var(--t-ink-2); font-size: 15px; font-weight: 500; }
+.t-bottom { position: absolute; left: 0; right: 0; bottom: 0; padding: 16px 24px 40px; display: flex; flex-direction: column; gap: 10px; }
+.t-btn { height: 56px; border-radius: var(--t-radius); border: 0; background: var(--t-green); color: #fff; font: 700 17px var(--font-app); display: flex; align-items: center; justify-content: center; width: 100%; }
+.t-btn.dark { background: var(--t-dark); color: var(--t-on-dark); }
+.t-btn.ghost { background: transparent; color: var(--t-ink); box-shadow: inset 0 0 0 2px var(--t-line); }
+.t-btn.off { background: var(--t-line); color: var(--t-ink-2); }
+.t-btn.danger { background: var(--t-red-soft); color: var(--t-red); }
+.t-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 20px 0; }
+.t-stats div { background: var(--t-card); border-radius: calc(var(--t-radius) - 2px); padding: 14px 12px; display: flex; flex-direction: column; gap: 2px; box-shadow: 0 1px 2px rgba(0,0,0,.05); }
+.t-stats b { font-size: 20px; font-weight: 800; letter-spacing: -0.01em; }
+.t-stats span { color: var(--t-ink-2); font-size: 13px; font-weight: 600; }
+.t-note { background: var(--t-green-soft); color: var(--t-green); border-radius: calc(var(--t-radius) - 4px); padding: 12px 14px; font-weight: 700; font-size: 14px; }
+.t-map { position: absolute; left: 0; right: 0; top: 0; height: 560px; background-color: var(--t-map);
+  background-image:
+    linear-gradient(90deg, transparent 118px, var(--t-road) 118px 132px, transparent 132px),
+    linear-gradient(0deg, transparent 300px, var(--t-road) 300px 316px, transparent 316px),
+    linear-gradient(28deg, transparent 54%, var(--t-road) 54% 56.5%, transparent 56.5%),
+    linear-gradient(90deg, transparent 280px, var(--t-road) 280px 290px, transparent 290px),
+    linear-gradient(0deg, transparent 150px, var(--t-road) 150px 158px, transparent 158px);
+}
+.t-park { position: absolute; left: 150px; top: 70px; width: 120px; height: 150px; background: var(--t-park); border-radius: 30px 60px 40px 50px; }
+.t-river { position: absolute; left: -40px; top: 430px; width: 520px; height: 46px; background: var(--t-water); transform: rotate(-8deg); border-radius: 30px; }
+.t-search { position: absolute; left: 20px; right: 20px; top: 58px; height: 52px; border-radius: 26px; background: var(--t-card); box-shadow: 0 2px 10px rgba(0,0,0,.12); display: flex; align-items: center; padding: 0 22px; color: var(--t-ink-2); font-weight: 600; z-index: 2; }
+.t-pin { position: absolute; min-width: 40px; height: 40px; padding: 0 10px; border-radius: 20px; background: var(--t-card); color: var(--t-green); font-weight: 800; font-size: 15px; display: flex; align-items: center; justify-content: center; box-shadow: 0 2px 8px rgba(0,0,0,.18); gap: 4px; }
+.t-pin.hot { background: var(--t-green); color: #fff; }
+.t-me { position: absolute; width: 22px; height: 22px; border-radius: 50%; background: #2f6fe0; border: 4px solid #fff; box-shadow: 0 0 0 10px rgba(47,111,224,.18); }
+.t-sheet { position: absolute; left: 0; right: 0; bottom: 84px; height: 330px; background: var(--t-bg); border-radius: 26px 26px 0 0; box-shadow: 0 -4px 20px rgba(0,0,0,.08); padding: 10px 20px 0; display: flex; flex-direction: column; gap: 12px; }
+.t-grab { width: 40px; height: 5px; border-radius: 3px; background: var(--t-line); margin: 0 auto 4px; }
+.t-bike { background: var(--t-card); border-radius: var(--t-radius); padding: 12px 14px; display: grid; grid-template-columns: 64px 1fr auto; gap: 12px; align-items: center; box-shadow: 0 1px 2px rgba(0,0,0,.05); }
+.t-bike svg { width: 64px; height: 40px; }
+.t-bike b { display: block; font-weight: 800; font-size: 16px; }
+.t-bike span { color: var(--t-ink-2); font-size: 13px; font-weight: 600; }
+.t-bike .p { font-weight: 800; font-size: 15px; text-align: right; }
+.t-bike .low { color: var(--t-amber); }
+.t-tabbar { position: absolute; left: 0; right: 0; bottom: 0; height: 84px; background: var(--t-card); border-top: 1px solid var(--t-line); display: grid; grid-template-columns: repeat(4, 1fr); padding: 10px 6px 24px; font-size: 12px; font-weight: 700; color: var(--t-ink-2); text-align: center; }
+.t-tabbar div { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.t-tabbar div::before { content: ""; width: 22px; height: 22px; border-radius: 7px; background: currentColor; opacity: .35; }
+.t-tabbar .on { color: var(--t-green); }
+.t-tabbar .on::before { opacity: 1; }
+.t-hero { margin: 4px 24px 22px; height: 230px; border-radius: 22px; background: linear-gradient(160deg, #e4efe6, #f3f5f0); display: flex; align-items: center; justify-content: center; }
+.t-hero svg { width: 250px; height: 160px; }
+.t-scan { margin: 20px auto 26px; width: 260px; height: 260px; border-radius: 28px; background: #1d2a23; position: relative; }
+.t-scan::before, .t-scan::after { content: ""; position: absolute; inset: 34px; border: 4px solid #fff; border-radius: 16px; clip-path: polygon(0 0, 30% 0, 30% 6%, 6% 6%, 6% 30%, 0 30%, 0 70%, 6% 70%, 6% 94%, 30% 94%, 30% 100%, 0 100%); }
+.t-scan::after { transform: scaleX(-1); }
+.t-scan i { position: absolute; left: 40px; right: 40px; top: 50%; height: 3px; background: #6be39a; box-shadow: 0 0 14px #6be39a; }
+.t-center { text-align: center; padding: 0 40px; font-weight: 700; font-size: 17px; }
+.t-or { text-align: center; color: var(--t-ink-2); font-size: 14px; font-weight: 600; margin: 22px 0 10px; }
+.t-code { margin: 0 auto; width: 210px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.t-code span { height: 54px; border-radius: 12px; background: var(--t-card); box-shadow: inset 0 0 0 2px var(--t-line); display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 22px; }
+.t-scrim { position: absolute; inset: 0; background: var(--t-scrim); z-index: 3; }
+.t-err { position: absolute; left: 0; right: 0; bottom: 0; z-index: 4; background: var(--t-bg); border-radius: 26px 26px 0 0; padding: 26px 24px 40px; display: flex; flex-direction: column; gap: 12px; }
+.t-err .ic { width: 52px; height: 52px; border-radius: 50%; background: var(--t-red-soft); color: var(--t-red); display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 26px; }
+.t-err p { margin: 0 0 8px; color: var(--t-ink-2); font-weight: 500; font-size: 15px; line-height: 1.45; }
+.t-live { display: inline-flex; align-items: center; gap: 8px; color: var(--t-green); font-weight: 800; }
+.t-live::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--t-green); box-shadow: 0 0 0 5px var(--t-green-soft); }
+.t-timer { font-size: 84px; font-weight: 800; letter-spacing: -0.04em; text-align: center; margin: 26px 0 4px; font-variant-numeric: tabular-nums; }
+.t-strip { margin: 10px 24px; height: 190px; border-radius: 20px; background: var(--t-map); position: relative; overflow: hidden; }
+.t-strip svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.t-check { width: 84px; height: 84px; margin: 34px auto 18px; border-radius: 50%; background: var(--t-green); color: #fff; display: flex; align-items: center; justify-content: center; font-size: 44px; font-weight: 800; }
+.t-total { text-align: center; font-size: 56px; font-weight: 800; letter-spacing: -0.03em; margin: 12px 0 0; }
+.t-rows { margin: 22px 24px; background: var(--t-card); border-radius: calc(var(--t-radius) + 2px); padding: 4px 18px; }
+.t-rows div { display: flex; justify-content: space-between; padding: 13px 0; border-bottom: 1px solid var(--t-line); font-weight: 600; font-size: 15px; }
+.t-rows div:last-child { border-bottom: 0; }
+.t-rows div span:first-child { color: var(--t-ink-2); }
+.t-stars { text-align: center; color: var(--t-amber); font-size: 30px; letter-spacing: 6px; }
+.t-gal { padding: 30px; display: flex; flex-direction: column; gap: 16px; }
+.t-gal h5 { margin: 0; font: 700 13px var(--font-app); color: var(--t-ink-2); text-transform: uppercase; letter-spacing: .06em; }
+.t-gal .row { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.t-sw { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+.t-sw div { height: 78px; border-radius: 12px; display: flex; align-items: flex-end; padding: 8px; font: 700 11px var(--font-mono); }
+.t-type div { display: flex; align-items: baseline; justify-content: space-between; border-bottom: 1px solid var(--t-line); padding: 6px 0; }
+.t-type span { font: 500 11px var(--font-mono); color: var(--t-ink-2); }
+
+/* ---------- prose blocks ---------- */
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 16px 0; }
+.kind { border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; background: var(--paper); min-width: 0; }
+.kind h3 { margin-top: 0; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.kind h3 code { font-weight: 400; color: var(--text-3); }
+.kind.new { border-color: var(--accent); }
+.kind p, .kind li { font-size: 14px; }
+.tag { font-family: var(--font-ui); font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 4px; background: var(--accent-soft); color: var(--accent); }
+.tag.same { background: var(--selected); color: var(--text-2); }
+.flow3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 16px 0; counter-reset: f; }
+.flow3 div { border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; background: var(--paper); min-width: 0; counter-increment: f; }
+.flow3 div::before { content: counter(f); display: inline-flex; width: 22px; height: 22px; border-radius: 50%; background: var(--accent); color: var(--accent-on); font: 600 12px/22px var(--font-ui); justify-content: center; margin-bottom: 6px; }
+.flow3 b { display: block; font-weight: 600; margin-bottom: 4px; }
+.flow3 p { font-size: 14px; color: var(--text-2); margin: 0; }
+pre { background: var(--paper); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; overflow-x: auto; font-family: var(--font-mono); font-size: 12.5px; line-height: 1.55; margin: 12px 0 16px; }
+.cm { color: var(--text-3); }
+.hl { color: var(--accent); }
+.tblwrap { overflow-x: auto; margin: 12px 0 16px; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; min-width: 600px; }
+th, td { text-align: left; vertical-align: top; padding: 9px 10px; border-bottom: 1px solid var(--line); }
+th { font-family: var(--font-ui); font-size: 12px; color: var(--text-3); font-weight: 600; }
+td:first-child { font-weight: 500; }
+tr.us td { background: var(--accent-soft); }
+.q { border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; margin: 10px 0; background: var(--paper); display: grid; grid-template-columns: 34px 1fr; gap: 4px 10px; }
+.q .id { font-family: var(--font-mono); font-size: 12px; color: var(--text-3); padding-top: 2px; }
+.q h3 { margin: 0; font-size: 15px; }
+.q p { grid-column: 2; margin: 0; font-size: 14px; color: var(--text-2); }
+.q p b { color: var(--text); font-weight: 600; }
+.steps-list { counter-reset: s; list-style: none; padding: 0; }
+.steps-list li { counter-increment: s; display: grid; grid-template-columns: 34px 1fr; gap: 10px; margin: 10px 0; }
+.steps-list li::before { content: counter(s); width: 26px; height: 26px; border-radius: 50%; background: var(--selected); display: flex; align-items: center; justify-content: center; font-family: var(--font-ui); font-size: 12px; font-weight: 600; }
+.foot { font-size: 13px; color: var(--text-3); margin-top: 48px; border-top: 1px solid var(--line); padding-top: 16px; }
+@media (max-width: 720px) {
+  .two, .flow3 { grid-template-columns: 1fr; }
+  h1 { font-size: 28px; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+
+<header class="col">
+  <div class="eyebrow">SPEC-024 design canvas · revision proposal, round 2 · 24 Oct 2026 · not authorized</div>
+  <h1>App canvas</h1>
+  <p class="lede">Design a whole application on one board, and change it by pointing. Click any part of any screen and say what should change, right there: the same comment box you use in documents opens there, ready to type, with design tools at its side. Each screen stays a plain HTML file you can also open alone.</p>
+</header>
+
+<div class="mock-head">
+  <div class="seg" role="group" aria-label="Show">
+    <button type="button" data-scn="canvas" aria-pressed="true">Point and change</button>
+    <button type="button" data-scn="focus" aria-pressed="false">One screen</button>
+    <button type="button" data-scn="play" aria-pressed="false">Play the flow</button>
+    <button type="button" data-scn="review" aria-pressed="false">Review a proposal</button>
+  </div>
+  <div class="hint">Click an element and type · Another place collects more · drag to move · <kbd>Ctrl</kbd> + scroll to zoom</div>
+</div>
+
+<div class="mock-scroll">
+<div class="win" id="win">
+  <div class="bar titlebar">
+    <button class="ib" type="button" aria-label="Show navigator"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M6 2.5v11"/></svg></button>
+    <div class="crumb">tandem <span>›</span> <b>SPEC-031 Bike rental app</b> <span>⌄</span></div>
+    <div class="grow"></div>
+    <div class="search"><span>Search or run a command</span><span>Ctrl K</span></div>
+    <div class="grow"></div>
+    <div class="status"><span class="dot"></span> <span id="cookCount">1 cooking</span></div>
+    <button class="ib" type="button" aria-label="Discussions"><svg viewBox="0 0 16 16" fill="currentColor"><path d="M3 2.5h10A1.5 1.5 0 0 1 14.5 4v6A1.5 1.5 0 0 1 13 11.5H7l-3 2.5v-2.5H3A1.5 1.5 0 0 1 1.5 10V4A1.5 1.5 0 0 1 3 2.5z"/></svg></button>
+    <div class="caps"><span>—</span><span>☐</span><span>✕</span></div>
+  </div>
+
+  <div class="main">
+    <div class="doc">
+      <div class="bar docbar">
+        <div class="tabs">
+          <span class="tab">requirements.md</span>
+          <span class="tab">design.md</span>
+          <span class="tab on"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="1.5" y="2" width="5" height="8" rx="1"/><rect x="9.5" y="6" width="5" height="8" rx="1"/><path d="M6.5 5h2a1 1 0 0 1 1 1v1"/></svg>app.canvas</span>
+          <span class="tab">Documents ⌄</span>
+        </div>
+        <div class="grow"></div>
+        <div class="split primary"><button type="button" id="doneBtn">Done</button><button type="button" aria-label="More">⌄</button></div>
+        <div class="mseg"><span class="on">Read</span><span>Source</span></div>
+        <button class="ib" type="button" aria-label="View menu">···</button>
+      </div>
+
+      <!-- one bar for the board and for a single screen -->
+      <div class="bar toolbar2" id="toolBar">
+        <span id="focusLead" hidden style="display:contents">
+          <button class="ib" type="button" id="backBtn"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M10 3L5 8l5 5"/></svg>Canvas</button>
+          <span class="chip-crumb"><b id="focusName">Unlock</b> <span class="mono" id="focusFile">screens/unlock.html</span></span>
+          <span class="sep"></span>
+        </span>
+        <button class="ib tool" type="button" data-tool="select" aria-pressed="true" title="Select (V): click any element, Shift-click for more"><svg viewBox="0 0 16 16" fill="currentColor"><path d="M3 1.8l9.6 6.3-4.3.8 2.4 4.6-1.6.8-2.4-4.6L3.6 12z"/></svg>Select <span class="k">V</span></button>
+        <button class="ib tool" type="button" data-tool="area" aria-pressed="false" title="Area (R): drag over any region, even across screens"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-dasharray="2.2 1.6"><rect x="2" y="3" width="12" height="10" rx="1.5"/></svg>Area <span class="k">R</span></button>
+        <button class="ib tool" type="button" data-tool="sketch" aria-pressed="false" title="Sketch (D): draw what you mean"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M2 12c2-1 3-5 5-5s1 4 3 4 2-5 4-6"/></svg>Sketch <span class="k">D</span></button>
+        <button class="ib tool" type="button" data-tool="hand" aria-pressed="false" title="Hand (H)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><path d="M5 8V3.5a1 1 0 0 1 2 0V7m0-4.5a1 1 0 0 1 2 0V7m0-3.5a1 1 0 0 1 2 0V8m0-2a1 1 0 0 1 2 0v3.5A5 5 0 0 1 8 14.5 4.5 4.5 0 0 1 4 12L2.6 9a1 1 0 0 1 1.7-1L5 9"/></svg>Hand <span class="k">H</span></button>
+        <span class="sep"></span>
+        <button class="ib" type="button" id="addBtn" aria-haspopup="menu"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M8 3v10M3 8h10"/></svg>Add ⌄</button>
+        <button class="ib" type="button" id="tweaksBtn" aria-haspopup="dialog"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2 4h7M12 4h2M2 12h3M8 12h6"/><circle cx="10.5" cy="4" r="1.5"/><circle cx="6.5" cy="12" r="1.5"/></svg>Tweaks</button>
+        <span class="sep"></span>
+        <button class="ib" type="button" id="undoBtn" aria-label="Undo" title="Undo your last change (Ctrl+Z)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 4L2.5 7l3 3"/><path d="M2.5 7H10a3.5 3.5 0 0 1 0 7H8"/></svg></button>
+        <button class="ib" type="button" id="redoBtn" aria-label="Redo" title="Redo (Ctrl+Shift+Z)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10.5 4l3 3-3 3"/><path d="M13.5 7H6a3.5 3.5 0 0 0 0 7h2"/></svg></button>
+        <button class="ib" type="button" id="histBtn" title="Version history (Ctrl+Shift+H)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M2.6 8a5.4 5.4 0 1 0 1.6-3.8"/><path d="M2.5 2.5v2.4h2.4"/><path d="M8 5v3.2l2.2 1.3"/></svg>Versions</button>
+        <div class="grow"></div>
+        <span id="boardRight" style="display:contents">
+          <button class="ib" type="button" id="jumpRent">Rent a bike</button>
+          <button class="ib" type="button" id="jumpComp">Components</button>
+          <span class="sep"></span>
+        </span>
+        <span id="focusRight" hidden style="display:contents">
+          <button class="ib" type="button">State: <b id="stateName" style="font-weight:600;color:var(--text)">default</b> ⌄</button>
+          <button class="ib" type="button">iPhone 16 · 393 × 852 ⌄</button>
+          <span class="sep"></span>
+        </span>
+        <button class="ib" type="button" id="zoomOut" aria-label="Zoom out">−</button>
+        <span id="zoomPct" style="width:38px;text-align:center;color:var(--text-2);font-size:12px">47%</span>
+        <button class="ib" type="button" id="zoomIn" aria-label="Zoom in">+</button>
+        <button class="ib" type="button" id="fitAll">Fit</button>
+        <button class="ib" type="button" id="playBtn" title="Play the flow (P)"><svg viewBox="0 0 16 16" fill="currentColor"><path d="M4.5 2.8v10.4L13 8z"/></svg>Play</button>
+      </div>
+
+      <div class="stage t-select" id="stage" tabindex="0" aria-label="App canvas">
+        <div class="world" id="world">
+          <div class="section" data-x="0" data-y="0" data-w="2925" data-h="2144" id="sec-rent"><div class="section-label">Rent a bike <span>flow · 5 screens · 1 state</span></div></div>
+          <div class="section" data-x="3125" data-y="0" data-w="1360" data-h="1000" id="sec-comp"><div class="section-label">Components <span>from the project's design system</span></div></div>
+          <svg class="edges" id="edges" width="4600" height="2300"></svg>
+
+          <div class="frame" data-frame="map" data-name="Find a bike" data-file="screens/map.html" data-x="80" data-y="140" data-w="393" data-h="852" data-start="1">
+            <div class="screen">
+              <div class="t-map"><div class="t-park"></div><div class="t-river"></div>
+                <div class="t-pin" style="left:62px;top:236px">2</div>
+                <div class="t-pin hot" data-go="details" style="left:206px;top:330px">€1.20</div>
+                <div class="t-pin" style="left:300px;top:182px">1</div>
+                <div class="t-me" style="left:172px;top:404px"></div>
+              </div>
+              <div class="t-status"><span>9:41</span><i></i></div>
+              <div class="t-search">Where to?</div>
+              <div class="t-sheet">
+                <div class="t-grab"></div>
+                <div class="t-h2">3 bikes nearby</div>
+                <div class="t-bike" data-id="bike-4127" data-go="details" data-label="Bike card"><svg viewBox="0 0 64 40" fill="none" stroke="var(--t-green)" stroke-width="3"><circle cx="13" cy="27" r="10"/><circle cx="51" cy="27" r="10"/><path d="M13 27l12-16h16l10 16M25 11l8 16 8-16M22 6h8"/></svg><div><b>City bike #4127</b><span>82% · 120 m</span></div><div class="p">€1.20</div></div>
+                <div class="t-bike" data-label="Bike card"><svg viewBox="0 0 64 40" fill="none" stroke="var(--t-ink-2)" stroke-width="3"><circle cx="13" cy="27" r="10"/><circle cx="51" cy="27" r="10"/><path d="M13 27l12-16h16l10 16M25 11l8 16 8-16M22 6h8"/></svg><div><b>City bike #3380</b><span class="low">18% · 240 m</span></div><div class="p">€1.20</div></div>
+              </div>
+              <div class="t-tabbar" data-label="Tab bar"><div class="on">Ride</div><div>Trips</div><div>Wallet</div><div>Me</div></div>
+            </div>
+          </div>
+
+          <div class="frame" data-frame="details" data-name="Bike details" data-file="screens/details.html" data-x="673" data-y="140" data-w="393" data-h="852">
+            <div class="screen">
+              <div class="t-status"><span>9:41</span><i></i></div>
+              <div class="t-top"><span class="t-back" data-go="map">‹</span><span>Bike details</span><span></span></div>
+              <div class="t-hero" data-label="Bike photo"><svg viewBox="0 0 64 40" fill="none" stroke="var(--t-green)" stroke-width="2.2"><circle cx="13" cy="27" r="10"/><circle cx="51" cy="27" r="10"/><path d="M13 27l12-16h16l10 16M25 11l8 16 8-16M22 6h8"/></svg></div>
+              <div class="t-pad">
+                <div class="t-h1">City bike #4127</div>
+                <div class="t-sub">Ilica 42 · 120 m away</div>
+                <div class="t-stats" data-label="Stats row"><div data-label="Battery stat"><b>82%</b><span>Battery</span></div><div data-label="Range stat"><b>34 km</b><span>Range</span></div><div id="d-pricecard" data-label="Price stat"><b id="d-price">€1.20</b><span id="d-unit" data-before="price" data-after="per 30 min">price</span></div></div>
+                <div class="t-note">Free reservation for 10 minutes</div>
+              </div>
+              <div class="t-bottom"><button class="t-btn" type="button" tabindex="-1" data-id="reserve" data-go="unlock">Reserve</button></div>
+            </div>
+          </div>
+
+          <div class="frame" data-frame="unlock" data-name="Unlock" data-file="screens/unlock.html" data-x="1266" data-y="140" data-w="393" data-h="852">
+            <div class="screen">
+              <div class="t-status"><span>9:41</span><i></i></div>
+              <div class="t-top"><span class="t-back" data-go="details">‹</span><span>Unlock</span><span></span></div>
+              <div class="t-scan" data-label="Scanner"><i></i></div>
+              <div class="t-center">Point the camera at the code on the handlebar</div>
+              <div class="t-or">or enter the bike number</div>
+              <div class="t-code" data-label="Code field"><span>4</span><span>1</span><span>2</span><span>7</span></div>
+              <div class="t-bottom"><button class="t-btn" id="u-btn" type="button" tabindex="-1" data-id="unlock" data-go="riding">Unlock</button></div>
+            </div>
+          </div>
+
+          <div class="frame" data-frame="failed" data-name="Unlock" data-state="payment-failed" data-file="screens/unlock.html#payment-failed" data-x="1266" data-y="1192" data-w="393" data-h="852">
+            <div class="screen">
+              <div class="t-status"><span>9:41</span><i></i></div>
+              <div class="t-top"><span class="t-back">‹</span><span>Unlock</span><span></span></div>
+              <div class="t-scan"><i></i></div>
+              <div class="t-center">Point the camera at the code on the handlebar</div>
+              <div class="t-scrim"></div>
+              <div class="t-err" data-label="Error sheet">
+                <div class="ic">!</div>
+                <div class="t-h2">Card declined</div>
+                <p>Your bank declined the €1.20 reservation. Update your card in Wallet, then try again.</p>
+                <button class="t-btn" type="button" tabindex="-1">Update card</button>
+                <button class="t-btn ghost" type="button" tabindex="-1" data-id="try-again" data-go="unlock">Try again</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="frame" data-frame="riding" data-name="Riding" data-file="screens/riding.html" data-x="1859" data-y="140" data-w="393" data-h="852">
+            <div class="screen">
+              <div class="t-status"><span>9:41</span><i></i></div>
+              <div class="t-pad" style="display:flex;justify-content:space-between;padding-top:8px"><span class="t-live">Riding</span><span class="t-sub">#4127</span></div>
+              <div class="t-timer">12:48</div>
+              <div class="t-pad"><div class="t-stats" data-label="Stats row"><div><b>3.2 km</b><span>Distance</span></div><div><b>74%</b><span>Battery</span></div><div><b>€1.20</b><span>So far</span></div></div></div>
+              <div class="t-strip" data-label="Route map"><svg viewBox="0 0 345 190" fill="none"><path d="M20 160 C 80 150, 90 90, 150 96 S 240 40, 320 30" stroke="var(--t-green)" stroke-width="6" stroke-linecap="round"/><circle cx="320" cy="30" r="9" fill="var(--t-green)"/></svg></div>
+              <div class="t-bottom"><button class="t-btn ghost" type="button" tabindex="-1" data-id="pause">Pause</button><button class="t-btn dark" type="button" tabindex="-1" data-id="end-ride" data-go="receipt">End ride</button></div>
+            </div>
+          </div>
+
+          <div class="frame" data-frame="paused" data-name="Ride paused" data-file="screens/paused.html" data-x="1859" data-y="1192" data-w="393" data-h="852" hidden>
+            <div class="screen">
+              <div class="t-status"><span>9:41</span><i></i></div>
+              <div class="t-pad" style="display:flex;justify-content:space-between;padding-top:8px"><span class="t-live" style="color:var(--t-amber)">Paused</span><span class="t-sub">#4127</span></div>
+              <div class="t-timer" style="color:var(--t-ink-2)">12:48</div>
+              <div class="t-pad"><div class="t-note" style="background:#fbf0de;color:var(--t-amber)">The bike is locked. Paused time costs €0.10 per min.</div></div>
+              <div class="t-bottom"><button class="t-btn" type="button" tabindex="-1" data-go="riding">Resume</button><button class="t-btn dark" type="button" tabindex="-1" data-go="receipt">End ride</button></div>
+            </div>
+          </div>
+
+          <div class="frame" data-frame="receipt" data-name="Ride complete" data-file="screens/receipt.html" data-x="2452" data-y="140" data-w="393" data-h="852">
+            <div class="screen">
+              <div class="t-status"><span>9:41</span><i></i></div>
+              <div class="t-check">✓</div>
+              <div class="t-h1" style="text-align:center">Ride complete</div>
+              <div class="t-sub" style="text-align:center">Ilica → Trg bana Jelačića</div>
+              <div class="t-total">€2.40</div>
+              <div class="t-rows" data-label="Receipt rows">
+                <div><span>Time</span><span>38 min</span></div>
+                <div><span>Rate</span><span id="r-rate" data-before="2 × €1.20" data-after="€1.20 per 30 min × 2">2 × €1.20</span></div>
+                <div><span>Distance</span><span>6.1 km</span></div>
+                <div><span>Card</span><span>Visa ···· 4242</span></div>
+              </div>
+              <div class="t-stars" data-label="Rating">★★★★☆</div>
+              <div class="t-bottom"><button class="t-btn" type="button" tabindex="-1" data-go="map">Done</button></div>
+            </div>
+          </div>
+
+          <div class="frame light" data-frame="c-buttons" data-name="Button" data-file="design-system/gallery.html#button" data-x="3205" data-y="140" data-w="560" data-h="330">
+            <div class="screen"><div class="t-gal"><h5>t-button · used on 5 screens</h5>
+              <div class="row"><button class="t-btn" type="button" tabindex="-1">Reserve</button><button class="t-btn ghost" type="button" tabindex="-1">Try again</button></div>
+              <div class="row"><button class="t-btn dark" type="button" tabindex="-1">End ride</button><button class="t-btn off" type="button" tabindex="-1">Unlock</button></div>
+              <div class="row"><button class="t-btn danger" type="button" tabindex="-1">Cancel reservation</button><span></span></div>
+            </div></div>
+          </div>
+          <div class="frame light" data-frame="c-bike" data-name="Bike card" data-file="design-system/gallery.html#bike-card" data-x="3205" data-y="580" data-w="560" data-h="300">
+            <div class="screen" style="background:var(--t-bg)"><div class="t-gal"><h5>t-bike-card · used on 1 screen</h5>
+              <div class="t-bike" data-label="Bike card"><svg viewBox="0 0 64 40" fill="none" stroke="var(--t-green)" stroke-width="3"><circle cx="13" cy="27" r="10"/><circle cx="51" cy="27" r="10"/><path d="M13 27l12-16h16l10 16M25 11l8 16 8-16M22 6h8"/></svg><div><b>City bike #4127</b><span>82% · 120 m</span></div><div class="p">€1.20</div></div>
+              <div class="t-bike" data-label="Bike card"><svg viewBox="0 0 64 40" fill="none" stroke="var(--t-ink-2)" stroke-width="3"><circle cx="13" cy="27" r="10"/><circle cx="51" cy="27" r="10"/><path d="M13 27l12-16h16l10 16M25 11l8 16 8-16M22 6h8"/></svg><div><b>City bike #3380</b><span class="low">18% · low battery</span></div><div class="p">€1.20</div></div>
+            </div></div>
+          </div>
+          <div class="frame light" data-frame="c-tabs" data-name="Tab bar" data-file="design-system/gallery.html#tab-bar" data-x="3845" data-y="140" data-w="560" data-h="170">
+            <div class="screen"><div class="t-gal" style="padding-bottom:0"><h5>t-tab-bar · used on 1 screen</h5></div><div class="t-tabbar" data-label="Tab bar" style="position:absolute;bottom:0"><div class="on">Ride</div><div>Trips</div><div>Wallet</div><div>Me</div></div></div>
+          </div>
+          <div class="frame light" data-frame="c-tokens" data-name="Tokens" data-file="design-system/tokens.css" data-x="3845" data-y="420" data-w="560" data-h="460">
+            <div class="screen"><div class="t-gal"><h5>Colour</h5>
+              <div class="t-sw">
+                <div style="background:var(--t-green);color:#fff">--green</div>
+                <div style="background:var(--t-dark);color:#fff">--ink</div>
+                <div style="background:var(--t-amber);color:#fff">--amber</div>
+                <div style="background:var(--t-red);color:#fff">--red</div>
+              </div>
+              <h5>Type · Manrope</h5>
+              <div class="t-type">
+                <div><b style="font-size:28px;font-weight:800">Title</b><span>28 / 800</span></div>
+                <div><b style="font-size:20px;font-weight:800">Heading</b><span>20 / 800</span></div>
+                <div><span style="font:600 16px var(--font-app);color:var(--t-ink)">Body text</span><span>16 / 600</span></div>
+              </div>
+            </div></div>
+          </div>
+          <svg class="ink" id="ink" width="4600" height="2300"></svg>
+        </div>
+
+        <div class="float zoomhud" id="hud">Rent a bike</div>
+        <div class="float abar" id="abar" hidden></div>
+        <div id="rbars"></div>
+
+        <div class="float tray" id="tray" hidden>
+          <span class="cnt" id="trayCnt">1 item</span>
+          <div class="mchips" id="trayChips"></div>
+          <input id="trayNote" type="text" placeholder="Note for the whole request (optional)" aria-label="Note for the whole request">
+          <button class="send" type="button" id="applyBtn">Send to agent</button>
+        </div>
+
+        <div class="float reviewbar" id="reviewbar" hidden>
+          <span><b style="font-weight:600">Agent proposal</b> · 2 screens changed · 1 screen added</span>
+          <div class="mseg" id="baSeg"><span data-ba="before">Before</span><span data-ba="after" class="on">After</span></div>
+          <button class="btn" type="button" id="discardBtn">Discard</button>
+          <button class="btn pri" type="button" id="acceptBtn">Accept</button>
+        </div>
+
+        <div class="float menu" id="addMenu" role="menu" hidden>
+          <button type="button" role="menuitem" data-say="Your agent writes a new screen next to the selected one, using the design system, and adds it to the board.">New screen… <span>N</span></button>
+          <button type="button" role="menuitem" data-say="Your agent adds a state (empty, loading, error…) to the selected screen; it appears as its own frame below.">State of selected screen… <span></span></button>
+          <button type="button" role="menuitem" data-say="Your agent makes 3 versions of the selected screen side by side; keep one.">Variations of selected screen <span></span></button>
+          <hr>
+          <button type="button" role="menuitem" data-say="Your agent adds a component to the project's design system; it shows up in the Components section.">Component… <span></span></button>
+          <button type="button" role="menuitem" data-say="Draws an empty section. Arranging the board is your own edit.">Section <span>⇧S</span></button>
+          <button type="button" role="menuitem" data-say="Places an existing HTML file of this specification on the board.">Existing HTML file… <span></span></button>
+        </div>
+
+        <div class="float menu" id="suggestMenu" role="listbox" aria-label="Starters" hidden></div>
+
+        <div class="float menu" id="compMenu" role="menu" hidden></div>
+
+        <div class="float menu" id="moreMenu" role="menu" hidden>
+          <button type="button" role="menuitem" data-more="states">Add states: empty, loading, error <span></span></button>
+          <button type="button" role="menuitem" data-more="content">Fill with realistic content <span></span></button>
+          <button type="button" role="menuitem" data-more="sizes">Check at other sizes <span></span></button>
+          <button type="button" role="menuitem" data-more="link">Link to screen… <span>L</span></button>
+          <hr>
+          <button type="button" role="menuitem" data-more="chat">Ask in chat instead… <span></span></button>
+          <button type="button" role="menuitem" data-more="remove">Remove <span>Del</span></button>
+        </div>
+
+        <div class="float dock" id="stylePop" role="dialog" aria-label="Properties" hidden>
+          <div class="dh">Properties <span class="grow"></span><button class="ib" type="button" data-close="stylePop" aria-label="Close">×</button></div>
+          <div class="db">
+          <div class="mh">Font</div>
+          <div class="row"><select id="fontSel" aria-label="Font family"><option value="var(--t-font)">--font (Manrope)</option><option value="'IBM Plex Sans'">IBM Plex Sans</option><option value="system-ui">system-ui</option><option value="Georgia, serif">serif</option></select></div>
+          <div class="mh">Colour · from tokens.css</div>
+          <div class="row" id="styleColours"></div>
+          <div class="mh">Text size</div>
+          <div class="row"><button class="chipbtn" type="button" data-sty="fontSize" data-v="28px" data-l="Title">Title</button><button class="chipbtn" type="button" data-sty="fontSize" data-v="20px" data-l="Heading">Heading</button><button class="chipbtn" type="button" data-sty="fontSize" data-v="16px" data-l="Body">Body</button><button class="chipbtn" type="button" data-sty="fontSize" data-v="13px" data-l="Small">Small</button></div>
+          <div class="mh">Weight</div>
+          <div class="row"><button class="chipbtn" type="button" data-sty="fontWeight" data-v="500" data-l="Regular">Regular</button><button class="chipbtn" type="button" data-sty="fontWeight" data-v="700" data-l="Bold">Bold</button><button class="chipbtn" type="button" data-sty="fontWeight" data-v="800" data-l="Heavy">Heavy</button></div>
+          <div class="mh">Corners</div>
+          <div class="row"><button class="chipbtn" type="button" data-sty="borderRadius" data-v="0px" data-l="Square">Square</button><button class="chipbtn" type="button" data-sty="borderRadius" data-v="8px" data-l="Small">Small</button><button class="chipbtn" type="button" data-sty="borderRadius" data-v="16px" data-l="Medium">Medium</button><button class="chipbtn" type="button" data-sty="borderRadius" data-v="999px" data-l="Pill">Pill</button></div>
+          <div class="mh">Inner space</div>
+          <div class="row"><button class="chipbtn" type="button" data-sty="padding" data-v="8px" data-l="Tight">Tight</button><button class="chipbtn" type="button" data-sty="padding" data-v="14px" data-l="Normal">Normal</button><button class="chipbtn" type="button" data-sty="padding" data-v="22px" data-l="Roomy">Roomy</button></div>
+          <div class="mh">Element</div>
+          <div class="row"><button class="chipbtn" type="button" data-el="dup">Duplicate <span style="color:var(--text-3)">Ctrl+D</span></button><button class="chipbtn" type="button" data-el="up">Move up</button><button class="chipbtn" type="button" data-el="down">Move down</button><button class="chipbtn" type="button" data-el="remove">Remove</button></div>
+          </div>
+          <div class="df">Applies to the file at once · Ctrl+Z undoes</div>
+        </div>
+
+        <div class="float dock" id="histPanel" role="dialog" aria-label="Version history" hidden>
+          <div class="dh">Version history <span class="grow"></span><button class="ib" type="button" id="clearHist">Clear…</button><button class="ib" type="button" data-close="histPanel" aria-label="Close">×</button></div>
+          <div class="db" id="histList" style="gap:0"></div>
+          <div class="df" id="histFoot">This device only · keeps the last 5 days with changes, up to 100 versions</div>
+        </div>
+
+        <div class="float reviewbar" id="viewbar" hidden>
+          <span>Viewing <b style="font-weight:600" id="viewWhen">Yesterday 16:42</b> · read only</span>
+          <button class="btn" type="button" id="backCur">Back to current</button>
+          <button class="btn pri" type="button" id="restoreBtn">Restore this version</button>
+        </div>
+
+        <div class="float pop" id="tweaksPop" role="dialog" aria-label="Tweaks" hidden>
+          <div class="mh">Accent colour · every screen</div>
+          <div class="row" id="tweakAccents"></div>
+          <div class="mh">Corner radius <span id="radVal" style="font-weight:400">16 px</span></div>
+          <input type="range" id="radRange" min="0" max="28" value="16" aria-label="Corner radius">
+          <div class="meta">Previews on every screen while you drag; saved to tokens.css when you let go. Ctrl+Z undoes.</div>
+        </div>
+
+        <div class="float toast" id="toast" hidden></div>
+
+        <div class="overlay play-ov" id="playOv" hidden>
+          <div class="play-top"><b style="font-weight:600">Rent a bike</b><div class="steps" id="steps"></div><button class="btn" type="button" id="restartBtn">Restart</button><button class="btn" type="button" id="closePlay">Close</button></div>
+          <div class="play-dev" id="playDev"></div>
+          <div style="font-size:11px;color:rgba(231,232,235,.5)">Click what a person would tap. Clicking anywhere else shows the tappable parts.</div>
+        </div>
+      </div>
+    </div>
+
+    <aside class="panel">
+      <div class="ph"><span>Discussions</span><span style="color:var(--text-3);font-weight:400">···</span></div>
+      <div class="pbody" id="panelCanvas">
+        <div class="newd">New discussion…</div>
+        <div class="grp">Requests</div>
+        <div id="reqList" style="display:flex;flex-direction:column;gap:2px"></div>
+        <div class="grp">Open</div>
+        <div class="drow"><div class="av" style="background:#7a5af5">MK</div><div><b>Unlock · Card declined</b><p>Should Try again keep the 10-minute reservation, or start a new one?</p><div class="meta">Mira · 2 replies</div></div></div>
+      </div>
+      <div class="pbody" id="panelReview" hidden>
+        <div class="card">
+          <h4>Use one price format on every screen</h4>
+          <div class="meta">Proposal from your agent · 4 files</div>
+          <div class="thumbs">
+            <div class="thumb"><small>Before</small><div class="tp">€1.20<em>price</em></div></div>
+            <div class="thumb after"><small>After</small><div class="tp">€1.20<em>per 30 min</em></div></div>
+          </div>
+          <div>
+            <div class="crow"><span>Bike details <span class="mono" style="color:var(--text-3)">details.html</span></span><span>1 line</span></div>
+            <div class="crow"><span>Ride complete <span class="mono" style="color:var(--text-3)">receipt.html</span></span><span>1 line</span></div>
+            <div class="crow"><span>Ride paused <span class="mono" style="color:var(--text-3)">paused.html</span></span><span class="n">new screen</span></div>
+            <div class="crow"><span>Board <span class="mono" style="color:var(--text-3)">app.canvas</span></span><span>1 screen, 1 step</span></div>
+          </div>
+          <div style="display:flex;gap:6px;justify-content:flex-end"><button class="btn" type="button">Open full review</button></div>
+        </div>
+        <div class="drow"><div class="av" style="background:#1f8a4c">A</div><div><b>Agent</b><p>Same unit everywhere: “€1.20 per 30 min”. I also added the paused screen the Pause button had no target for. Looked at all three screens again at 393 × 852.</p></div></div>
+      </div>
+    </aside>
+  </div>
+</div>
+</div>
+
+<main class="col">
+  <h2>Point at it instead of describing it</h2>
+  <p>Every change starts from a selection on the design. You still say what you want, but next to the thing you mean, so you never have to describe where it is. The same works on a single <code>.html</code> design and on the board.</p>
+  <div class="flow3">
+    <div><b>Select</b><p>Click any element on any screen. Shift-click adds more, even on other screens. ↑ picks the parent. Area covers a region; Sketch draws what you mean.</p></div>
+    <div><b>Say what you want</b><p>The comment box you already know opens under the selection, ready to type, with a few starters while it is empty. Design tools sit at its side. Enter sends; Another place keeps your words while you point at the next place.</p></div>
+    <div><b>Keep or undo, in place</b><p>The result shows on the design, outlined. Keep or Undo right there; flip through variations. The change card still holds the full diff.</p></div>
+  </div>
+
+  <h3>The selection dialog</h3>
+  <div class="tblwrap"><table>
+    <thead><tr><th>Action</th><th>What you do</th><th>What your agent gets</th></tr></thead>
+    <tbody>
+      <tr><td>Describe</td><td>Type in the comment box under the selection; Enter sends</td><td>The selected elements, a picture of each screen, the size you are viewing, and your words</td></tr>
+      <tr><td>Starters</td><td>While the field is empty, three that fit the element (“Make it the main action”, “Shorter, clearer wording”); picking one fills the field for you to finish</td><td>Your finished words</td></tr>
+      <tr><td>Several places, one request</td><td>Another place, then select the next place; the tray sends them together</td><td>Each place with its own words, numbered</td></tr>
+      <tr><td>Nothing typed</td><td>Send with an empty field</td><td>“Polish this: keep content and behaviour, use the design's tokens”</td></tr>
+      <tr><td>Variations</td><td>One click; uses your words if you typed any</td><td>“Make 3 alternatives of this.” You flip ‹ 1 / 3 › on the design and keep one</td></tr>
+      <tr><td>Match</td><td>Click Match, then the element to copy from</td><td>Both elements, their styles and your words</td></tr>
+      <tr><td>Style</td><td>Pick from the design's own colours, text sizes, weights, corners, inner space</td><td>Nothing: the properties panel (font, colour, size, spacing, corners) writes the file at once; Ctrl+Z undoes</td></tr>
+      <tr><td>Text, resize</td><td>Double-click text and type; drag a handle of the selection</td><td>Nothing: applied at once, listed in Version history</td></tr>
+      <tr><td>Component</td><td>Edit the shared one, use an existing one here, or turn this into one</td><td>The component file and every screen that uses it</td></tr>
+      <tr><td>More</td><td>Add states, realistic content, other sizes, link to screen, ask in chat, remove</td><td>The same context as Describe</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>The tool bar is now short</h3>
+  <ul>
+    <li><b>Select</b>, <b>Area</b>, <b>Sketch</b>, <b>Hand</b>. The earlier Mark and Connect tools are gone: marking is just selecting, and connecting is the round handle on a selected button, dragged to a screen.</li>
+    <li><b>Add</b>: new screen, state, variations of a screen, component, section.</li>
+    <li><b>Tweaks</b>: board-wide accent colour and corner radius, previewed on every screen while you drag and written to <code>tokens.css</code> when you let go.</li>
+    <li><b>Undo</b>, <b>Redo</b> and <b>Version history</b>: your own changes undo step by step; Version history lists the kept versions (yours, guests', the agent's), shows any of them and restores it as a new change. It lives on this device only, keeps the last 5 days with changes and up to 100 versions per document, and can be cleared. Guests have no Version history.</li>
+    <li>The same bar serves one screen: “‹ Canvas” and the screen's name appear at the start, state and size at the end.</li>
+  </ul>
+
+  <h2>Do other tools have a components section?</h2>
+  <p>Yes, in two shapes. In <b>Figma</b> a component is a reusable piece with variants, shown in the Assets panel and shared through libraries; teams usually keep them on their own page or in a separate library file. <b>Claude Design</b> builds a <a href="https://support.claude.com/en/articles/14604397-set-up-your-design-system-in-claude-design">design system</a> from your codebase or brand files (components, colours, type, patterns) once, and every project inherits it. On the code side, Storybook plays the same part.</p>
+  <p>So the Components section stays, but as a window onto the <b>project's design system</b>, not something each board owns:</p>
+<pre><span class="cm">tandem/</span>
+  design-system/          <span class="cm">one per project, shared by every spec and board</span>
+    tokens.css
+    components.js         <span class="cm">&lt;t-button&gt;, &lt;t-bike-card&gt;, &lt;t-tab-bar&gt;</span>
+    gallery.html          <span class="cm">one state per component, shown in the Components section</span>
+  .specs/SPEC-031-bike-rental-app/
+    <span class="hl">app.canvas</span>
+    design/screens/*.html</pre>
+  <ul>
+    <li>Select a button on any screen and Component offers “Edit t-button (5 screens)”. The change card then shows all five screens before and after.</li>
+    <li>“Turn into component” moves a repeated piece into the design system.</li>
+    <li>A first design system can be started by the agent from the project's existing frontend code, as Claude Design does.</li>
+  </ul>
+
+  <h2>How the tools compare</h2>
+  <div class="tblwrap"><table>
+    <thead><tr><th>Tool</th><th>Point at an element</th><th>Direct edits</th><th>Shared parts</th></tr></thead>
+    <tbody>
+      <tr><td>Figma Make</td><td>Point and edit: click an element, adjust it in a toolbar, prompt about it if you want</td><td>Properties depend on the element (for an image: replace, radius, delete)</td><td>Figma components and libraries</td></tr>
+      <tr><td>Claude Design</td><td>Inline comments on a spot, in place of describing where</td><td>Edit text in place; Tweaks sliders Claude makes per project</td><td>Design system from code or brand files</td></tr>
+      <tr><td>v0</td><td>Design mode: hover, click, a panel opens</td><td>Typography, colours, margin and padding, border, radius; applied back to code</td><td>—</td></tr>
+      <tr><td>Lovable</td><td>Visual edits: select a component</td><td>Text, colours, fonts; carried out by its agent</td><td>—</td></tr>
+      <tr class="us"><td>Peer Spec (proposed)</td><td>The app's comment box opens at the selection, design tools at its side; works across screens</td><td>Text, fonts, colours, spacing, size; applied at once, with undo and Version history</td><td>Project design system, shown as a section</td></tr>
+    </tbody>
+  </table></div>
+
+  <h2>What this changes in SPEC-024</h2>
+  <ul>
+    <li><b>The note moves to the selection.</b> SPEC-024's marks with notes stay the core idea, but the comment box of “comment anywhere” opens at the element, ready to type, with the design tools at its side; its To chip chooses Chat or your agent (D6, D11).</li>
+    <li><b>Enter sends one place; Another place collects several.</b> Collected places wait in a tray and go as one request, so one request is still one discussion (D17).</li>
+    <li><b>Direct edits apply at once</b>, as in Claude Design: text, font, colour, size, spacing, corners, resize, duplicate, move up or down and remove are written into the HTML by the app, not the agent. Moving freely and adding elements stay with the agent.</li>
+    <li><b>Undo and Version history</b>, like a limited local history in an editor: on this device, clearable, the last 5 days with changes and up to 100 versions per document.</li>
+    <li><b>Results are reviewed in place.</b> Keep accepts the whole proposal, Undo discards it; change cards stay for the full diff (new).</li>
+    <li><b>Variations are a new kind of result</b>: one request, three candidates, one kept (new).</li>
+    <li><b>Sketch replaces Draw</b> and ships with Area in the first release; both send a picture plus the region (D6 deferred Draw).</li>
+  </ul>
+
+  <h2>The file</h2>
+  <p>The board is a <a href="https://jsoncanvas.org/spec/1.0/">JSON Canvas 1.0</a> file: <em>group</em> nodes are sections, <em>file</em> nodes are screens (width and height are the device size, <code>subpath</code> names the state), <em>edges</em> are steps. A <code>peerspec</code> key adds which element a step starts from and where Play starts.</p>
+<pre>{
+  "nodes": [
+    { "id": "rent", "type": "group", "label": "Rent a bike",
+      "x": 0, "y": 0, "width": 2925, "height": 2144 },
+    { "id": "unlock-failed", "type": "file", "file": "design/screens/unlock.html",
+      "subpath": "#payment-failed",
+      "x": 1266, "y": 1192, "width": 393, "height": 852 }
+  ],
+  "edges": [
+    { "id": "unlock-declined", "fromNode": "unlock", "fromSide": "bottom",
+      "toNode": "unlock-failed", "toSide": "top", "label": "Card declined",
+      <span class="hl">"peerspec": { "from": "[data-id=unlock]" }</span> }
+  ],
+  <span class="hl">"peerspec": { "version": 1, "start": "map" }</span>
+}</pre>
+
+  <h2>Decisions for you</h2>
+  <div class="q"><span class="id">C1</span><h3>Typing first</h3>
+    <p><b>Proposed:</b> the field takes the keyboard on every click, so you click and type in one go. Single-key shortcuts (V, R, Delete) work after Esc or with nothing selected. Starters are a fixed set per kind of element at first, not generated by a model.</p>
+    <p>Alternative: the field opens only when you click into it, and shortcuts stay live.</p></div>
+  <div class="q"><span class="id">C2</span><h3>Simple edits without the agent</h3>
+    <p><b>Decided (revised):</b> yes. Direct edits write the file at once, as in Claude Design and v0, and every change can be undone or restored from Version history.</p></div>
+  <div class="q"><span class="id">C3</span><h3>Keep in place counts as accepting</h3>
+    <p><b>Proposed:</b> yes. Keep accepts the whole proposal behind that result; if it also touched other screens, the bar says “and 2 more files” and opens the change card first.</p></div>
+  <div class="q"><span class="id">C4</span><h3>How variations are made</h3>
+    <p><b>Proposed:</b> one agent turn writes three marked alternatives in its private copy; when you keep one, Peer Spec drops the other two without another turn.</p>
+    <p>Alternative: three separate turns, simpler but three times the cost and wait.</p></div>
+  <div class="q"><span class="id">C5</span><h3>Where components live</h3>
+    <p><b>Proposed:</b> one <code>design-system/</code> folder per project, outside the specs, shared by every board. Its files change through reviewed proposals like spec files.</p>
+    <p>Alternative: each spec keeps its own components (simpler, but they drift apart).</p></div>
+  <div class="q"><span class="id">C6</span><h3>Still open from round 1</h3>
+    <p><b>Proposed:</b> JSON Canvas as the format; arranging the board (dragging screens, sections, links) saved directly as your own edit; screens out of view shown as pictures; several boards per spec allowed.</p></div>
+
+  <h3>Possible order of work</h3>
+  <ol class="steps-list">
+    <li><div><b>Selection dialog on single designs.</b> Select, describe, send; several places in one request; results in place. Replaces SPEC-024's request bar before it is built.</div></li>
+    <li><div><b>Direct edits and Version history.</b> The properties panel, Resize, Remove, Duplicate, Move; Undo, Redo and the Version history panel.</div></li>
+    <li><div><b>The board.</b> Sections, screens, steps, move, zoom, open a screen; the same bar across screens.</div></li>
+    <li><div><b>Play.</b></div></li>
+    <li><div><b>Design system.</b> Components section, Edit component, Turn into component.</div></li>
+    <li><div><b>Area, Sketch, Match, Add.</b></div></li>
+    <li><div><b>Board review and arranging.</b></div></li>
+  </ol>
+
+  <p class="foot">The sample app “Tandem” and SPEC-031 are invented. In the mock, agent results are simulated after a short wait and change nothing on disk. Sources: <a href="https://support.claude.com/en/articles/14604416-get-started-with-claude-design">Claude Design, get started</a> and <a href="https://support.claude.com/en/articles/14604397-set-up-your-design-system-in-claude-design">design system setup</a>; <a href="https://help.figma.com/hc/en-us/articles/31304485164695">Figma Make point and edit</a>; <a href="https://v0.app/docs/design-mode">v0 design mode</a>; <a href="https://docs.lovable.dev/features/design">Lovable visual edits</a>; <a href="https://jsoncanvas.org/spec/1.0/">JSON Canvas 1.0</a>. Reports of drag and resize in Claude Design and v0 come from third-party posts and are left out of the table.</p>
+</main>
+
+<script>
+(function () {
+  const stage = document.getElementById('stage');
+  const world = document.getElementById('world');
+  const svg = document.getElementById('edges');
+  const ink = document.getElementById('ink');
+  const hud = document.getElementById('hud');
+  const abar = document.getElementById('abar');
+  const rbarsEl = document.getElementById('rbars');
+  const toastEl = document.getElementById('toast');
+  const $ = id => document.getElementById(id);
+  const frames = () => [...world.querySelectorAll('.frame')];
+  const frameById = id => world.querySelector('.frame[data-frame="' + id + '"]');
+  const S = { x: 0, y: 0, z: 0.47, tool: 'select', scn: 'canvas', sel: null, ba: 'before', active: false, focus: null, pick: null, mode: 'agent' };
+  const changes = [];   // direct edits waiting in the tray
+  const results = [];   // agent results shown in place
+  let reqSeq = 0;
+
+  const EDGES = [
+    { from: 'map', on: '[data-id=bike-4127]', fs: 'right', to: 'details', ts: 'left', label: 'Tap bike' },
+    { from: 'details', on: '[data-id=reserve]', fs: 'right', to: 'unlock', ts: 'left', label: 'Reserve' },
+    { from: 'unlock', on: '[data-id=unlock]', fs: 'right', to: 'riding', ts: 'left', label: 'Unlock' },
+    { from: 'unlock', on: '[data-id=unlock]', fs: 'bottom', to: 'failed', ts: 'top', label: 'Card declined' },
+    { from: 'failed', on: '[data-id=try-again]', fs: 'left', to: 'unlock', ts: 'left', at: 0.62, label: 'Try again' },
+    { from: 'riding', on: '[data-id=end-ride]', fs: 'right', to: 'receipt', ts: 'left', label: 'End ride' },
+    { from: 'riding', on: '[data-id=pause]', fs: 'bottom', to: 'paused', ts: 'top', label: 'Pause', review: true }
+  ];
+  const FLOW = ['map', 'details', 'unlock', 'riding', 'receipt'];
+  const TOKENS = [['green', '--t-green'], ['ink', '--t-ink'], ['ink-2', '--t-ink-2'], ['amber', '--t-amber'], ['red', '--t-red'], ['green-soft', '--t-green-soft'], ['card', '--t-card']];
+  const ICON = {
+    refine: '<svg viewBox="0 0 16 16" fill="currentColor"><path d="M8 1l1.6 4.4L14 7l-4.4 1.6L8 13l-1.6-4.4L2 7l4.4-1.6z"/></svg>',
+    vars: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="1.5" y="4" width="4" height="8" rx="1"/><rect x="6" y="4" width="4" height="8" rx="1"/><rect x="10.5" y="4" width="4" height="8" rx="1"/></svg>',
+    match: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="1.5" y="2" width="5" height="5" rx="1"/><rect x="9.5" y="9" width="5" height="5" rx="1"/><path d="M4 9v2.5h3.5M12 7V4.5H8.5"/></svg>',
+    style: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="8" cy="8" r="6"/><circle cx="5.5" cy="6.5" r="1" fill="currentColor"/><circle cx="8.5" cy="5" r="1" fill="currentColor"/><circle cx="10.8" cy="7.5" r="1" fill="currentColor"/></svg>',
+    text: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3 4V3h10v1M8 3v10M6 13h4"/></svg>',
+    comp: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M8 1.5l2.5 2.5L8 6.5 5.5 4zM12 5.5l2.5 2.5-2.5 2.5L9.5 8zM4 5.5L6.5 8 4 10.5 1.5 8zM8 9.5l2.5 2.5L8 14.5 5.5 12z"/></svg>',
+    more: '<svg viewBox="0 0 16 16" fill="currentColor"><circle cx="3.5" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.5" cy="8" r="1.3"/></svg>',
+    open: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M6 3H3v10h10v-3M9 2h5v5M14 2L7 9"/></svg>',
+    play: '<svg viewBox="0 0 16 16" fill="currentColor"><path d="M4.5 2.8v10.4L13 8z"/></svg>',
+    sketch: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M2 12c2-1 3-5 5-5s1 4 3 4 2-5 4-6"/></svg>',
+    send: '<svg viewBox="0 0 16 16" fill="currentColor"><path d="M2 2.5l12 5.5-12 5.5 2-5.5z"/></svg>',
+    up: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V3M3.5 7.5L8 3l4.5 4.5"/></svg>',
+    attach: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M13 7.5l-5 5a3 3 0 0 1-4.3-4.3l5.6-5.6a2 2 0 0 1 2.8 2.8L6.6 11a1 1 0 0 1-1.4-1.4L10 4.8"/></svg>',
+    plus: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M8 3v10M3 8h10"/></svg>'
+  };
+
+  /* ---------- layout ---------- */
+  function place(el) {
+    const d = el.dataset;
+    el.style.left = d.x + 'px'; el.style.top = d.y + 'px';
+    el.style.width = d.w + 'px'; el.style.height = d.h + 'px';
+  }
+  world.querySelectorAll('.section').forEach(place);
+  frames().forEach(f => {
+    place(f);
+    const l = document.createElement('div');
+    l.className = 'flabel';
+    const state = f.dataset.state ? ' · ' + f.dataset.state.replace('-', ' ') : '';
+    l.innerHTML = (f.dataset.start ? '<span class="start">Start</span>' : '') +
+      '<b>' + f.dataset.name + state + '</b><span class="size">' + f.dataset.w + ' × ' + f.dataset.h + '</span><span class="badge" hidden>Changed</span>';
+    f.prepend(l);
+  });
+
+  function apply() {
+    world.style.transform = 'translate(' + S.x + 'px,' + S.y + 'px) scale(' + S.z + ')';
+    world.style.setProperty('--inv', String(1 / S.z));
+    $('zoomPct').textContent = Math.round(S.z * 100) + '%';
+    positionFloats();
+  }
+  function zoomAt(f, cx, cy) {
+    const nz = Math.min(2, Math.max(0.06, S.z * f));
+    const k = nz / S.z;
+    S.x = cx - (cx - S.x) * k; S.y = cy - (cy - S.y) * k; S.z = nz; apply();
+  }
+  function fitTo(x, y, w, h, label) {
+    const r = stage.getBoundingClientRect();
+    const padT = 56, padB = 90, pad = 30;
+    S.z = Math.max(0.06, Math.min(2, Math.min((r.width - pad * 2) / w, (r.height - padT - padB) / h)));
+    S.x = (r.width - w * S.z) / 2 - x * S.z;
+    S.y = padT + (r.height - padT - padB - h * S.z) / 2 - y * S.z;
+    apply();
+    if (label) hud.textContent = label;
+  }
+  const fitSec = (id, label) => { const d = $(id).dataset; fitTo(+d.x, +d.y - 40, +d.w, +d.h + 40, label); };
+  const fitFrame = f => fitTo(+f.dataset.x, +f.dataset.y - 30, +f.dataset.w, +f.dataset.h + 30, f.dataset.name);
+  const toWorld = (cx, cy) => { const r = stage.getBoundingClientRect(); return { x: (cx - r.left - S.x) / S.z, y: (cy - r.top - S.y) / S.z }; };
+
+  /* ---------- edges ---------- */
+  function offsetIn(el, frame) {
+    const fr = frame.getBoundingClientRect(), er = el.getBoundingClientRect();
+    const k = (+frame.dataset.w) / fr.width;
+    return { x: (er.left - fr.left) * k, y: (er.top - fr.top) * k, w: er.width * k, h: er.height * k };
+  }
+  function anchorPt(f, side, el, at) {
+    const x = +f.dataset.x, y = +f.dataset.y, w = +f.dataset.w, h = +f.dataset.h;
+    let cx = x + w / 2, cy = y + (at ? h * at : 150);
+    if (el) { const o = offsetIn(el, f); cx = x + o.x + o.w / 2; cy = y + o.y + o.h / 2; }
+    if (side === 'right') return { x: x + w, y: cy, dx: 1, dy: 0 };
+    if (side === 'left') return { x: x, y: cy, dx: -1, dy: 0 };
+    if (side === 'top') return { x: cx, y: y, dx: 0, dy: -1 };
+    return { x: cx, y: y + h, dx: 0, dy: 1 };
+  }
+  function knot(cls, x, y, angle) {
+    const k = document.createElement('div');
+    k.className = 'knot edgebit ' + cls;
+    k.style.left = x + 'px'; k.style.top = y + 'px';
+    k.style.transform = 'rotate(' + angle + 'rad) scale(var(--inv))';
+    world.appendChild(k);
+  }
+  function curve(p1, p2) {
+    const kk = Math.max(110, Math.hypot(p2.x - p1.x, p2.y - p1.y) * 0.35);
+    const c1 = { x: p1.x + p1.dx * kk, y: p1.y + p1.dy * kk }, c2 = { x: p2.x + p2.dx * kk, y: p2.y + p2.dy * kk };
+    return { c1, c2, d: 'M' + p1.x + ' ' + p1.y + ' C' + c1.x + ' ' + c1.y + ' ' + c2.x + ' ' + c2.y + ' ' + p2.x + ' ' + p2.y };
+  }
+  function renderEdges() {
+    svg.querySelectorAll('path:not(.temp)').forEach(n => n.remove());
+    world.querySelectorAll('.edgebit').forEach(n => n.remove());
+    const showReview = S.scn === 'review' && S.ba === 'after';
+    EDGES.forEach(e => {
+      if (e.review && !showReview) return;
+      const a = frameById(e.from), b = frameById(e.to);
+      if (!a || !b || a.hidden || b.hidden) return;
+      const p1 = anchorPt(a, e.fs, e.el || a.querySelector(e.on)), p2 = anchorPt(b, e.ts, null, e.at);
+      const c = curve(p1, p2);
+      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      path.setAttribute('d', c.d);
+      if (e.review) path.setAttribute('class', 'review');
+      svg.appendChild(path);
+      const rc = e.review ? ' review' : '';
+      knot('tail' + rc, p1.x, p1.y, 0);
+      knot('head' + rc, p2.x, p2.y, Math.atan2(p2.y - c.c2.y, p2.x - c.c2.x));
+      const l = document.createElement('div');
+      l.className = 'elabel edgebit' + rc; l.textContent = e.label;
+      l.style.left = (p1.x + 3 * c.c1.x + 3 * c.c2.x + p2.x) / 8 + 'px';
+      l.style.top = (p1.y + 3 * c.c1.y + 3 * c.c2.y + p2.y) / 8 + 'px';
+      world.appendChild(l);
+    });
+  }
+
+  /* ---------- naming what you selected ---------- */
+  function labelOf(el) {
+    if (el.dataset.label) return el.dataset.label;
+    const t = (el.textContent || '').trim().replace(/\s+/g, ' ');
+    if (el.tagName === 'BUTTON') return 'Button “' + t.slice(0, 18) + '”';
+    if (!el.children.length && t) return '“' + t.slice(0, 20) + (t.length > 20 ? '…' : '') + '”';
+    const c = [...el.classList].find(c => c.startsWith('t-'));
+    if (c) return c.slice(2).replace(/-/g, ' ');
+    return el.tagName.toLowerCase();
+  }
+  const isText = el => !el.children.length && (el.textContent || '').trim().length > 0;
+  const isBox = el => !isText(el) || el.tagName === 'BUTTON';
+  const frameOf = el => el.closest('.frame');
+  function selTitle() {
+    const s = S.sel; if (!s) return '';
+    if (s.kind === 'els') {
+      if (s.els.length > 1) {
+        const n = new Set(s.els.map(frameOf)).size;
+        return '<b>' + s.els.length + ' elements</b><span>&nbsp;on ' + n + (n > 1 ? ' screens' : ' screen') + '</span>';
+      }
+      return '<span>' + frameOf(s.els[0]).dataset.name + ' ›&nbsp;</span><b>' + labelOf(s.els[0]) + '</b>';
+    }
+    if (s.kind === 'frame') return '<b>' + s.frame.dataset.name + '</b><span>&nbsp;' + s.frame.dataset.file + '</span>';
+    if (s.kind === 'area') return '<b>Area</b><span>&nbsp;on ' + (s.frames.map(f => f.dataset.name).join(', ') || 'the board') + '</span>';
+    if (s.kind === 'sketch') return '<b>Sketch</b><span>&nbsp;on ' + (s.frames.map(f => f.dataset.name).join(', ') || 'the board') + '</span>';
+    return '';
+  }
+  function selLabelPlain() { const d = document.createElement('div'); d.innerHTML = selTitle(); return d.textContent.replace(/ /g, ' '); }
+
+  /* ---------- selection ---------- */
+  function setSel(sel, focusField) {
+    if (S.sel && (S.sel.kind === 'area' || S.sel.kind === 'sketch') && S.sel.box && !S.sel.box.classList.contains('keep')) S.sel.box.remove();
+    if (S.sel && S.sel.kind === 'sketch' && S.sel.path && (!sel || sel.path !== S.sel.path) && !S.sel.box.classList.contains('keep')) S.sel.path.remove();
+    S.sel = sel; closeMenus(); renderSel();
+    const f = $('sayMore');
+    if (focusField && f) f.focus({ preventScroll: true });
+  }
+  function renderSel() {
+    world.querySelectorAll('.selbox').forEach(n => n.remove());
+    frames().forEach(f => f.classList.remove('sel'));
+    const s = S.sel;
+    if (s && s.kind === 'els') {
+      s.els.forEach((el, i) => {
+        const f = frameOf(el), o = offsetIn(el, f);
+        const b = document.createElement('div');
+        b.className = 'selbox';
+        Object.assign(b.style, { left: o.x + 'px', top: o.y + 'px', width: o.w + 'px', height: o.h + 'px' });
+        if (s.els.length === 1) {
+          b.innerHTML = '<i class="h nw"></i><i class="h ne"></i><i class="h sw"></i><i class="h e" data-h="e"></i><i class="h s" data-h="s"></i><i class="h se" data-h="se"></i>' +
+            (el.tagName === 'BUTTON' || el.dataset.go ? '<i class="lnk" title="Drag to a screen to add a step"></i>' : '');
+        }
+        b._el = el;
+        f.appendChild(b);
+      });
+    }
+    if (s && s.kind === 'frame') s.frame.classList.add('sel');
+    buildBar();
+    positionFloats();
+    if (s) hud.textContent = selLabelPlain();
+  }
+
+  /* ---------- the selection bar ---------- */
+  function btn(icon, label, act, cls) {
+    return '<button type="button" class="ab ' + (cls || '') + '" data-act="' + act + '">' + (icon ? ICON[icon] : '') + label + '</button>';
+  }
+  const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  function quoteOf(s) {
+    if (s.kind === 'els') {
+      if (s.els.length > 1) { const n = new Set(s.els.map(frameOf)).size; return ['elements', s.els.length + ' on ' + n + (n > 1 ? ' screens' : ' screen')]; }
+      return ['element', frameOf(s.els[0]).dataset.name + ' › ' + labelOf(s.els[0])];
+    }
+    if (s.kind === 'frame') return ['screen', s.frame.dataset.name + ' · ' + s.frame.dataset.file];
+    return [s.kind, s.frames.map(f => f.dataset.name).join(', ') || 'the board'];
+  }
+  function buildBar() {
+    const s = S.sel;
+    if (!s || S.scn === 'play' || S.scn === 'review') { abar.hidden = true; return; }
+    const [k, q] = quoteOf(s);
+    const up = s.kind === 'els' && s.els.length === 1 && !s.els[0].parentElement.classList.contains('screen');
+    const ph = s.kind === 'sketch' ? 'What does the drawing mean?' : 'Comment, or ask the agent about this ' + (k === 'elements' ? 'selection' : k) + '…';
+    const sb = (icon, label, act) => btn(icon, label, act, 'sb');
+    let tools = '';
+    if (s.kind === 'els') tools = sb('vars', 'Variations', 'vars') + sb('match', 'Match', 'match') + sb('style', 'Style', 'style') +
+      (s.els.length === 1 && isText(s.els[0]) ? sb('text', 'Text', 'text') : '') + sb('comp', 'Component', 'comp');
+    else if (s.kind === 'frame') tools = sb('open', 'Open', 'open') + sb('vars', 'Variations', 'vars') + sb('play', 'Play from here', 'playfrom');
+    else if (s.kind === 'area') tools = sb('vars', 'Variations', 'vars');
+    else tools = sb('', 'Clear drawing', 'clear');
+    tools += '<span class="sgap"></span>' + sb('plus', 'Another place', 'add') + (s.kind === 'sketch' ? '' : sb('more', 'More', 'more'));
+    abar.innerHTML = '<div class="cc" role="dialog" aria-label="New discussion">' +
+      '<p class="ccq"><span class="cct">' + k + '</span><span aria-hidden="true">·</span><span class="ccx">' + esc(q) + '</span>' +
+      (up ? btn('', '↑ parent', 'parent', 'up') : '') + '</p>' +
+      '<div class="ccbox"><textarea id="sayMore" rows="2" placeholder="' + esc(ph) + '" aria-label="Describe the change"></textarea>' +
+      '<div class="ccrow"><button type="button" class="ccic" aria-label="Attach files">' + ICON.attach + '</button>' +
+      '<button type="button" class="tochip" data-act="to">' + (S.mode === 'agent' ? 'Your agent' : 'Chat only') + ' ⌄</button>' +
+      '<span class="grow"></span><button type="button" class="ccsend" data-act="say" aria-label="Send" title="Enter sends. Empty asks the agent to polish it.">' + ICON.up + '</button></div></div></div>' +
+      '<div class="strip" role="toolbar" aria-orientation="vertical" aria-label="Design tools">' + tools + '</div>';
+    abar.hidden = false;
+  }
+  function suggestionsFor(s) {
+    if (s.kind === 'frame') return ['Make this screen calmer', 'Add an empty state', 'Put the main action first'];
+    if (s.kind === 'sketch') return ['Move it where I drew', 'Add what I drew here'];
+    if (s.kind === 'area') return ['Clean up this part', 'Make this part easier to scan', 'Use the design system here'];
+    const el = s.els[0];
+    if (s.els.length > 1) return ['Make these consistent', 'Align these', 'Give these the same spacing'];
+    if (el.tagName === 'BUTTON') return ['Make it the main action', 'Make it less prominent', 'Clearer label'];
+    if (isText(el)) return ['Shorter, clearer wording', 'Make it stand out more', 'Make it quieter'];
+    return ['Tighter spacing', 'Clearer hierarchy', 'Match the rest of the screen'];
+  }
+  function showSuggest() {
+    const f = $('sayMore'), m = $('suggestMenu');
+    if (!f || f.value.trim() || !S.sel) { m.hidden = true; return; }
+    m.innerHTML = '<div class="mh">Start with</div>';
+    suggestionsFor(S.sel).forEach(t => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.setAttribute('role', 'option'); b.textContent = t;
+      b.addEventListener('pointerdown', e => e.preventDefault());
+      b.addEventListener('click', () => { f.value = t + ' '; m.hidden = true; f.focus({ preventScroll: true }); });
+      m.appendChild(b);
+    });
+    m.hidden = false;
+    const st = stage.getBoundingClientRect(), r = f.getBoundingClientRect();
+    m.style.left = Math.max(8, Math.min(st.width - m.offsetWidth - 8, r.left - st.left)) + 'px';
+    let top = r.bottom - st.top + 4;
+    if (top + m.offsetHeight > st.height - 8) top = r.top - st.top - m.offsetHeight - 4;
+    m.style.top = Math.max(4, top) + 'px';
+  }
+  function selAnchorRect() {
+    const s = S.sel; if (!s) return null;
+    let rs = [];
+    if (s.kind === 'els') rs = s.els.map(e => e.getBoundingClientRect());
+    else if (s.kind === 'frame') rs = [s.frame.getBoundingClientRect()];
+    else if (s.box) rs = [s.box.getBoundingClientRect()];
+    if (!rs.length) return null;
+    return { left: Math.min(...rs.map(r => r.left)), top: Math.min(...rs.map(r => r.top)), right: Math.max(...rs.map(r => r.right)), bottom: Math.max(...rs.map(r => r.bottom)) };
+  }
+  function placeNear(el, r, preferAbove) {
+    const st = stage.getBoundingClientRect();
+    const w = el.offsetWidth, h = el.offsetHeight;
+    let top = preferAbove ? r.top - st.top - h - 10 : r.bottom - st.top + 10;
+    if (!preferAbove && top + h > st.height - 66) top = r.top - st.top - h - 10;
+    if (preferAbove && top < 6) top = r.bottom - st.top + 10;
+    top = Math.max(6, Math.min(st.height - h - 6, top));
+    let left = (r.left + r.right) / 2 - st.left - w / 2;
+    left = Math.max(8, Math.min(st.width - w - 8, left));
+    el.style.left = left + 'px'; el.style.top = top + 'px';
+  }
+  function positionFloats() {
+    if (!abar.hidden) { const r = selAnchorRect(); if (r) placeNear(abar, r, false); if (!$('suggestMenu').hidden) showSuggest(); }
+    results.forEach(res => { if (res.bar && res.anchor.isConnected) placeNear(res.bar, res.anchor.getBoundingClientRect(), true); });
+  }
+
+  /* ---------- menus and popovers ---------- */
+  const MENUS = ['addMenu', 'suggestMenu', 'compMenu', 'moreMenu', 'tweaksPop'];
+  function closeMenus() { MENUS.forEach(id => { $(id).hidden = true; }); }
+  function openUnder(id, anchor) {
+    const m = $(id), wasOpen = !m.hidden;
+    closeMenus(); if (wasOpen) return;
+    m.hidden = false;
+    const st = stage.getBoundingClientRect(), r = anchor.getBoundingClientRect();
+    let left = Math.max(8, Math.min(st.width - m.offsetWidth - 8, r.left - st.left));
+    let top = r.bottom - st.top + 4;
+    if (top + m.offsetHeight > st.height - 8) top = r.top - st.top - m.offsetHeight - 4;
+    m.style.left = left + 'px'; m.style.top = Math.max(4, top) + 'px';
+    const first = m.querySelector('button'); if (first) first.focus();
+  }
+  document.addEventListener('pointerdown', e => {
+    if (!e.target.closest('.menu, .pop, [data-act], #addBtn, #tweaksBtn')) closeMenus();
+    S.active = stage.contains(e.target);
+  });
+  let toastT;
+  function toast(msg) {
+    toastEl.textContent = msg; toastEl.hidden = false;
+    clearTimeout(toastT); toastT = setTimeout(() => { toastEl.hidden = true; }, 4200);
+  }
+
+  /* ---------- requests and results ---------- */
+  function addReqRow(title, where, status) {
+    const row = document.createElement('div');
+    row.className = 'drow';
+    row.innerHTML = '<div class="av" style="background:#1f8a4c">A</div><div><b></b><p></p><span class="st"></span></div>';
+    row.querySelector('b').textContent = title;
+    row.querySelector('p').textContent = where;
+    setRow(row, status);
+    $('reqList').prepend(row);
+    return row;
+  }
+  function setRow(row, status) {
+    const st = row.querySelector('.st');
+    st.className = 'st ' + status;
+    st.textContent = { cooking: 'cooking', ready: 'ready on the design', kept: 'kept', undone: 'undone' }[status];
+    const n = $('reqList').querySelectorAll('.st.cooking').length + (status === 'cooking' && !row.isConnected ? 1 : 0);
+    $('cookCount').textContent = n ? n + ' cooking' : 'Nothing cooking';
+  }
+  function targetsOf(s) {
+    if (s.kind === 'els') return s.els;
+    if (s.kind === 'frame') return [s.frame.querySelector('.screen')];
+    return [s.box];
+  }
+  function startRequest(kind, title, opts) {
+    const s = S.sel; if (!s) return;
+    const els = targetsOf(s);
+    if (s.box) s.box.classList.add('keep');
+    const row = addReqRow(title, selLabelPlain(), 'cooking');
+    setRow(row, 'cooking');
+    els.forEach(e => e.classList.add('cooking'));
+    const sel = s;
+    setSel(null);
+    setTimeout(() => {
+      els.forEach(e => e.classList.remove('cooking'));
+      const res = { kind, title, els, anchor: els[0], row, variant: 1, undo: [], sel };
+      if (kind === 'variations') res.variant = 2;
+      if (kind === 'match' && opts && opts.from) {
+        const cs = getComputedStyle(opts.from);
+        ['backgroundColor', 'color', 'borderRadius', 'fontWeight', 'fontSize', 'boxShadow'].forEach(p => {
+          els.forEach(el => { const old = el.style[p]; res.undo.push(() => { el.style[p] = old; }); el.style[p] = cs[p]; });
+        });
+      }
+      if (kind === 'apply') res.count = opts.count;
+      els.forEach(e => e.classList.add('result'));
+      results.push(res);
+      setRow(row, 'ready');
+      setVariant(res);
+      renderResultBar(res);
+    }, 1700);
+  }
+  function variantClass(el, n) { return n === 1 ? '' : (isBox(el) ? 'v' + n + 'box' : 'v' + n + 'txt'); }
+  function setVariant(res) {
+    if (res.kind !== 'variations') return;
+    res.els.forEach(el => { el.classList.remove('v2box', 'v3box', 'v2txt', 'v3txt'); const c = variantClass(el, res.variant); if (c) el.classList.add(c); });
+    if (res.bar) res.bar.querySelector('.cnt').textContent = res.variant + ' / 3';
+  }
+  function renderResultBar(res) {
+    const b = document.createElement('div');
+    b.className = 'float rbar';
+    let h = '';
+    if (res.kind === 'variations') h = '<button type="button" class="ab" data-r="prev" aria-label="Previous variation">‹</button><span class="cnt"></span><button type="button" class="ab" data-r="next" aria-label="Next variation">›</button><button type="button" class="ab keep" data-r="keep">Keep this</button><button type="button" class="ab" data-r="undo">Undo</button>';
+    else h = '<span class="ok">✓ ' + (res.kind === 'apply' ? res.count + ' items ready' : 'Ready') + '</span><button type="button" class="ab keep" data-r="keep">Keep</button><button type="button" class="ab" data-r="undo">Undo</button><button type="button" class="ab" data-r="diff">Changes</button>';
+    b.innerHTML = h;
+    res.bar = b;
+    rbarsEl.appendChild(b);
+    setVariant(res);
+    b.addEventListener('click', e => {
+      const a = e.target.closest('[data-r]'); if (!a) return;
+      const r = a.dataset.r;
+      if (r === 'prev' || r === 'next') { res.variant = ((res.variant - 1 + (r === 'next' ? 1 : 2)) % 3) + 1; setVariant(res); positionFloats(); return; }
+      if (r === 'diff') { toast('Opens the change card: the HTML diff and the screen before and after.'); return; }
+      finishResult(res, r === 'keep');
+    });
+    positionFloats();
+  }
+  function finishResult(res, keep) {
+    res.els.forEach(e => e.classList.remove('result'));
+    if (!keep) {
+      res.undo.forEach(f => f());
+      if (res.kind === 'variations') { res.variant = 1; setVariant(res); }
+      if (res.kind === 'apply') res.changes.forEach(c => c.revert());
+    }
+    if (res.anchor.classList.contains('areabox')) res.anchor.remove();
+    if (res.sel && res.sel.path) res.sel.path.remove();
+    res.bar.remove();
+    results.splice(results.indexOf(res), 1);
+    setRow(res.row, keep ? 'kept' : 'undone');
+    toast(keep ? 'Kept: the proposal is accepted and the file is saved.' : 'Undone: the file is unchanged.');
+  }
+
+  /* ---------- direct edits (the tray) ---------- */
+  function addChange(el, key, label, revert) {
+    const ex = changes.find(c => c.el === el && c.key === key);
+    if (ex) { ex.label = label; renderTray(); return; }
+    changes.push({ el, key, label, revert });
+    renderTray();
+  }
+  function renderTray() {
+    const t = $('tray');
+    t.hidden = !changes.length || S.scn === 'play' || S.scn === 'review';
+    $('trayCnt').textContent = changes.length + (changes.length === 1 ? ' item' : ' items');
+    const chips = $('trayChips');
+    chips.innerHTML = '';
+    changes.forEach((c, i) => {
+      const s = document.createElement('span');
+      s.className = 'mchip';
+      s.textContent = c.label;
+      const x = document.createElement('button');
+      x.type = 'button'; x.textContent = '×'; x.setAttribute('aria-label', 'Remove change');
+      x.addEventListener('click', () => { c.revert(); changes.splice(i, 1); renderTray(); renderSel(); });
+      s.appendChild(x);
+      chips.appendChild(s);
+    });
+  }
+  /* ---------- own changes, undo and history (this device only) ---------- */
+  const HIST = [
+    { day: 'Today', who: 'Your agent', what: 'Use one price format on every screen', when: '11:20', kind: 'agent' },
+    { day: 'Today', who: 'Mira (guest)', what: 'Text “Reserve” → “Hold for 10 min”', when: '10:05', kind: 'other' },
+    { day: 'Yesterday', who: 'You', what: 'Unlock · corners → small', when: '16:42', kind: 'other' },
+    { day: 'Yesterday', who: 'You', what: 'tokens.css · accent → green', when: '16:40', kind: 'other' },
+    { day: 'Tuesday', who: '', what: 'Oldest kept version', when: '14:03', kind: 'oldest' }
+  ];
+  const redoStack = [];
+  function own(what, undo, redo, quiet) {
+    HIST.unshift({ day: 'Today', who: 'You', what, when: 'just now', kind: 'own', undo, redo });
+    redoStack.length = 0;
+    renderHist(); updUndo();
+    if (!quiet) toast('Saved to the file · Ctrl+Z undoes');
+  }
+  function lastOwn() { return HIST.find(h => h.kind === 'own' && !h.undone); }
+  function undoOwn() {
+    const e = lastOwn(); if (!e) { toast('Nothing to undo'); return; }
+    e.undo(); e.undone = true; redoStack.push(e);
+    HIST.unshift({ day: 'Today', who: 'You', what: 'Undo ' + e.what, when: 'just now', kind: 'step' });
+    updUndo(); renderHist(); tidySel();
+  }
+  function redoOwn() {
+    const e = redoStack.pop(); if (!e) return;
+    e.redo(); e.undone = false;
+    HIST.unshift({ day: 'Today', who: 'You', what: 'Redo ' + e.what, when: 'just now', kind: 'step' });
+    updUndo(); renderHist(); tidySel();
+  }
+  function tidySel() {
+    const s = S.sel;
+    if (s && s.els && s.els.some(x => !x.isConnected || x.classList.contains('gone'))) setSel(null); else renderSel();
+  }
+  function updUndo() { $('undoBtn').disabled = !lastOwn(); $('redoBtn').disabled = !redoStack.length; }
+  function renderHist() {
+    const list = $('histList'); list.innerHTML = '';
+    if (!HIST.length) { list.innerHTML = '<p style="color:var(--text-3);margin:8px 4px">No versions kept. New changes start the history again.</p>'; return; }
+    let day = null;
+    HIST.forEach((h, i) => {
+      if (h.day !== day) { day = h.day; const g = document.createElement('div'); g.className = 'hgrp'; g.textContent = day; list.appendChild(g); }
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'hrow' + (i === 0 ? ' now' : '');
+      b.innerHTML = '<b>' + (h.who || '—') + '</b><small>' + (i === 0 ? 'current' : h.when) + '</small><span class="w">' + h.what +
+        (h.kind === 'agent' ? ' · <span style="color:var(--accent)">discussion</span>' : '') + (h.undone ? ' (undone)' : '') + '</span>';
+      if (i > 0) b.addEventListener('click', () => {
+        list.querySelectorAll('.hrow').forEach(x => x.classList.toggle('on', x === b));
+        $('viewWhen').textContent = h.day + ' ' + h.when; $('viewbar').hidden = false; S.viewing = h;
+        setSel(null); toast('The board as it was then. Restore brings it back as a new change.');
+      });
+      list.appendChild(b);
+    });
+  }
+  function leaveView() { S.viewing = null; $('viewbar').hidden = true; $('histList').querySelectorAll('.hrow').forEach(x => x.classList.remove('on')); }
+  $('backCur').addEventListener('click', leaveView);
+  $('restoreBtn').addEventListener('click', () => {
+    const h = S.viewing; if (!h) return;
+    leaveView();
+    own('Restored ' + h.day.toLowerCase() + ' ' + h.when, () => {}, () => {}, true);
+    toast('Restored as a new change; the newer versions are still in Version history.');
+  });
+  $('clearHist').addEventListener('click', () => {
+    const f = $('histFoot');
+    f.innerHTML = 'Clear every kept version of app.canvas? Files and discussions stay. <button class="linkish" type="button" id="clearYes">Clear</button> <button class="linkish" type="button" id="clearNo">Cancel</button>';
+    $('clearYes').addEventListener('click', () => { HIST.length = 0; redoStack.length = 0; renderHist(); updUndo(); resetFoot(); toast('Version history cleared on this device.'); });
+    $('clearNo').addEventListener('click', resetFoot);
+  });
+  function resetFoot() { $('histFoot').textContent = 'This device only · keeps the last 5 days with changes, up to 100 versions'; }
+  function openDock(id) { ['stylePop', 'histPanel'].forEach(d => { $(d).hidden = d !== id; }); if (id === 'histPanel') renderHist(); }
+  $('histBtn').addEventListener('click', () => { if ($('histPanel').hidden) openDock('histPanel'); else { $('histPanel').hidden = true; leaveView(); } });
+  $('undoBtn').addEventListener('click', undoOwn);
+  $('redoBtn').addEventListener('click', redoOwn);
+  document.querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', () => { $(b.dataset.close).hidden = true; if (b.dataset.close === 'histPanel') leaveView(); }));
+  function elementAction(a) {
+    const s = S.sel; if (!s || s.kind !== 'els') return;
+    const el = s.els[0];
+    if (a === 'remove') { removeSel(); return; }
+    if (a === 'dup') {
+      const c = el.cloneNode(true); c.removeAttribute('id'); c.querySelectorAll('[id]').forEach(x => x.removeAttribute('id'));
+      el.after(c); own('Duplicated ' + labelOf(el), () => c.remove(), () => el.after(c)); setSel({ kind: 'els', els: [c] }); return;
+    }
+    const sib = a === 'up' ? el.previousElementSibling : el.nextElementSibling;
+    if (!sib) { toast(a === 'up' ? 'Already first' : 'Already last'); return; }
+    const move = dir => { if (dir === 'up') sib.before(el); else sib.after(el); };
+    move(a); own('Moved ' + labelOf(el) + (a === 'up' ? ' up' : ' down'), () => move(a === 'up' ? 'down' : 'up'), () => move(a));
+    renderSel();
+  }
+  $('stylePop').addEventListener('click', e => { const b = e.target.closest('[data-el]'); if (b) elementAction(b.dataset.el); });
+  $('fontSel').addEventListener('change', e => applyStyle('fontFamily', e.target.value, e.target.selectedOptions[0].textContent));
+
+  function nameFor(el) { return el.classList.contains('screen') ? frameOf(el).dataset.name : labelOf(el); }
+  function editText(el) {
+    const before = el.textContent;
+    el.contentEditable = 'true'; el.focus();
+    const range = document.createRange(); range.selectNodeContents(el);
+    const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range);
+    abar.hidden = true;
+    const done = () => {
+      el.removeEventListener('blur', done);
+      el.contentEditable = 'false';
+      const after = el.textContent;
+      if (after !== before) own('Text “' + before.slice(0, 14) + '” → “' + after.slice(0, 18) + '”', () => { el.textContent = before; }, () => { el.textContent = after; });
+      renderSel();
+    };
+    el.addEventListener('blur', done);
+    el.addEventListener('keydown', function k(e) { if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); el.removeEventListener('keydown', k); el.blur(); } });
+  }
+  function applyStyle(prop, val, label) {
+    const s = S.sel; if (!s || s.kind !== 'els') return;
+    const done = [];
+    s.els.forEach(el => {
+      let p = prop;
+      if (prop === 'color' && isBox(el) && el.tagName !== 'BUTTON' && !isText(el)) p = 'backgroundColor';
+      if (prop === 'color' && el.tagName === 'BUTTON') p = 'backgroundColor';
+      done.push({ el, p, old: el.style[p] });
+      el.style[p] = val;
+    });
+    const names = { color: 'text colour', backgroundColor: 'fill', fontSize: 'size', fontWeight: 'weight', borderRadius: 'corners', padding: 'inner space', fontFamily: 'font' };
+    own((done.length > 1 ? done.length + ' elements' : labelOf(done[0].el)) + ' · ' + names[done[0].p] + ' → ' + label,
+      () => done.forEach(d => { d.el.style[d.p] = d.old; }), () => done.forEach(d => { d.el.style[d.p] = val; }));
+    renderSel();
+  }
+  function startResize(e, dir) {
+    const box = e.target.closest('.selbox'), el = box._el;
+    const r0 = offsetIn(el, frameOf(el));
+    const old = { w: el.style.width, h: el.style.height, fl: el.style.flex };
+    const sx = e.clientX, sy = e.clientY;
+    stage.setPointerCapture(e.pointerId);
+    drag = { kind: 'resize', move(ev) {
+      const dw = (ev.clientX - sx) / S.z, dh = (ev.clientY - sy) / S.z;
+      if (dir !== 's') el.style.width = Math.max(20, Math.round(r0.w + dw)) + 'px';
+      if (dir !== 'e') el.style.height = Math.max(12, Math.round(r0.h + dh)) + 'px';
+      el.style.flex = 'none';
+      renderSel();
+    }, up() {
+      const r1 = offsetIn(el, frameOf(el));
+      const now = { w: el.style.width, h: el.style.height, fl: el.style.flex };
+      own(labelOf(el) + ' · ' + Math.round(r0.w) + '×' + Math.round(r0.h) + ' → ' + Math.round(r1.w) + '×' + Math.round(r1.h),
+        () => { el.style.width = old.w; el.style.height = old.h; el.style.flex = old.fl; },
+        () => { el.style.width = now.w; el.style.height = now.h; el.style.flex = now.fl; });
+      renderSel();
+    } };
+  }
+  function startLink(e) {
+    const el = e.target.closest('.selbox')._el, from = frameOf(el);
+    const temp = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    temp.setAttribute('class', 'temp'); svg.appendChild(temp);
+    stage.setPointerCapture(e.pointerId);
+    drag = { kind: 'link', move(ev) {
+      const p1 = anchorPt(from, 'right', el), w = toWorld(ev.clientX, ev.clientY);
+      temp.setAttribute('d', curve(p1, { x: w.x, y: w.y, dx: -1, dy: 0 }).d);
+    }, up(ev) {
+      temp.remove();
+      const hit = document.elementFromPoint(ev.clientX, ev.clientY), to = hit && hit.closest('.frame');
+      if (to && to !== from) {
+        EDGES.push({ from: from.dataset.frame, el, fs: 'right', to: to.dataset.frame, ts: 'left', label: (el.textContent || 'Go').trim().slice(0, 16) });
+        el.dataset.go = to.dataset.frame;
+        renderEdges();
+        toast('Step added: ' + labelOf(el) + ' → ' + to.dataset.name + '. Saved to app.canvas as your edit.');
+      }
+    } };
+  }
+
+  /* ---------- bar actions ---------- */
+  let noteSeq = 0;
+  function typed() { const f = $('sayMore'); return f ? f.value.trim() : ''; }
+  function sendSay(add) {
+    const s = S.sel; if (!s) return;
+    const v = typed();
+    if (add) {
+      const targets = targetsOf(s), path = s.path;
+      if (s.box) s.box.classList.add('keep');
+      targets.forEach(t => t.classList.add('noted'));
+      const n = changes.filter(c => c.key.startsWith('note')).length + 1;
+      addChange(targets[0], 'note' + (++noteSeq), n + ' ' + selLabelPlain() + (v ? ': ' + v : ''), () => {
+        targets.forEach(t => t.classList.remove('noted'));
+        if (s.box) s.box.remove();
+        if (path) path.remove();
+      });
+      S.sel = null; setSel(null);
+      toast('Kept. Select the next place, or send the request from the tray.');
+      return;
+    }
+    const title = v ? '“' + v + '”' : (s.kind === 'sketch' ? 'Do what I drew' : 'Polish this');
+    if (S.mode === 'chat') {
+      const row = addReqRow(title, selLabelPlain(), 'kept');
+      row.querySelector('.st').textContent = 'chat discussion';
+      setSel(null);
+      toast('Posted as a chat discussion on the selection. Nothing changes until you ask your agent.');
+      return;
+    }
+    startRequest('note', title);
+  }
+  abar.addEventListener('click', e => {
+    const b = e.target.closest('[data-act]'); if (!b) return;
+    const s = S.sel; if (!s) return;
+    const a = b.dataset.act, v = typed();
+    if (a === 'to') { S.mode = S.mode === 'agent' ? 'chat' : 'agent'; b.textContent = (S.mode === 'agent' ? 'Your agent' : 'Chat only') + ' ⌄'; return; }
+    if (a === 'parent') { setSel({ kind: 'els', els: [s.els[0].parentElement] }, true); return; }
+    if (a === 'vars') { startRequest('variations', '3 variations' + (v ? ': “' + v + '”' : '')); return; }
+    if (a === 'match') { S.pick = { sel: s, note: v }; stage.classList.add('picking'); abar.hidden = true; closeMenus(); toast('Click the element to copy the look from. Esc cancels.'); return; }
+    if (a === 'style') { openDock('stylePop'); return; }
+    if (a === 'text') { editText(s.els[0]); return; }
+    if (a === 'comp') { buildCompMenu(); openUnder('compMenu', b); return; }
+    if (a === 'more') { openUnder('moreMenu', b); return; }
+    if (a === 'open') { enterFocus(s.frame); return; }
+    if (a === 'playfrom') { setScn('play'); playGo(s.frame.dataset.frame); return; }
+    if (a === 'clear') { setSel(null); return; }
+    if (a === 'add') { sendSay(true); return; }
+    if (a === 'say') sendSay(false);
+  });
+  abar.addEventListener('focusin', e => { if (e.target.id === 'sayMore') showSuggest(); });
+  abar.addEventListener('input', e => { if (e.target.id === 'sayMore') showSuggest(); });
+  abar.addEventListener('keydown', e => {
+    if (e.target.id === 'sayMore' && e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendSay(false); return; }
+    if (e.key === 'Escape') { e.stopPropagation(); if (!$('suggestMenu').hidden) { $('suggestMenu').hidden = true; return; } setSel(null); stage.focus(); }
+  });
+  function buildCompMenu() {
+    const el = S.sel.kind === 'els' ? S.sel.els[0] : null;
+    const isBtn = el && el.classList.contains('t-btn'), isCard = el && el.classList.contains('t-bike');
+    let h = '';
+    if (isBtn) h += '<button type="button" data-comp="edit-btn">Edit t-button <span>5 screens</span></button>';
+    if (isCard) h += '<button type="button" data-comp="edit-card">Edit t-bike-card <span>1 screen</span></button>';
+    if (!isBtn) h += '<button type="button" data-comp="use">Use t-button here <span></span></button>';
+    h += '<button type="button" data-comp="make">Turn into component… <span></span></button><hr><button type="button" data-comp="show">Show in Components <span></span></button>';
+    $('compMenu').innerHTML = h;
+  }
+  $('compMenu').addEventListener('click', e => {
+    const b = e.target.closest('[data-comp]'); if (!b) return;
+    closeMenus();
+    const c = b.dataset.comp;
+    if (c === 'edit-btn' || c === 'edit-card' || c === 'show') {
+      const target = c === 'edit-card' ? world.querySelector('[data-frame="c-bike"] .t-bike') : world.querySelector('[data-frame="c-buttons"] .t-btn');
+      fitSec('sec-comp', 'Components');
+      setSel({ kind: 'els', els: [target] });
+      toast(c === 'show' ? 'The shared component in the design system.' : 'Editing the shared component: every screen that uses it shows the result.');
+      return;
+    }
+    startRequest('component', c === 'make' ? 'Turn into component' : 'Use t-button here');
+  });
+  $('moreMenu').addEventListener('click', e => {
+    const b = e.target.closest('[data-more]'); if (!b) return;
+    closeMenus();
+    const m = b.dataset.more;
+    if (m === 'link') { toast('Drag the round handle at the right of a selected button to the screen it opens.'); return; }
+    if (m === 'chat') { toast('Opens a chat discussion about the selection instead of an agent edit.'); return; }
+    if (m === 'remove') { removeSel(); return; }
+    startRequest('more', { states: 'Add states', content: 'Fill with realistic content', sizes: 'Check at other sizes' }[m]);
+  });
+  function removeSel() {
+    const s = S.sel; if (!s || s.kind !== 'els') return;
+    const els = s.els.slice();
+    els.forEach(el => el.classList.add('gone'));
+    own('Removed ' + (els.length > 1 ? els.length + ' elements' : labelOf(els[0])), () => els.forEach(el => el.classList.remove('gone')), () => els.forEach(el => el.classList.add('gone')));
+    setSel(null);
+  }
+  TOKENS.forEach(([name, v]) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'sw'; b.title = '--' + name; b.setAttribute('aria-label', name);
+    b.style.background = 'var(' + v + ')';
+    b.addEventListener('click', () => applyStyle('color', 'var(' + v + ')', name));
+    $('styleColours').appendChild(b);
+  });
+  $('stylePop').addEventListener('click', e => {
+    const b = e.target.closest('[data-sty]'); if (!b) return;
+    applyStyle(b.dataset.sty, b.dataset.v, b.dataset.l.toLowerCase());
+  });
+  [['green', '#1f8a4c'], ['blue', '#2563c9'], ['violet', '#6d4bd8'], ['orange', '#cf5f17']].forEach(([n, v]) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'sw'; b.title = n; b.setAttribute('aria-label', n); b.style.background = v;
+    b.addEventListener('click', () => {
+      const old = [world.style.getPropertyValue('--t-green'), world.style.getPropertyValue('--t-green-soft')];
+      const set = (a, c) => { if (a) world.style.setProperty('--t-green', a); else world.style.removeProperty('--t-green'); if (c) world.style.setProperty('--t-green-soft', c); else world.style.removeProperty('--t-green-soft'); };
+      const soft = 'color-mix(in srgb, ' + v + ' 13%, white)';
+      set(v, soft);
+      own('tokens.css · accent → ' + n, () => set(old[0], old[1]), () => set(v, soft));
+    });
+    $('tweakAccents').appendChild(b);
+  });
+  let radFrom = null;
+  const setRad = v => { world.style.setProperty('--t-radius', v + 'px'); $('radRange').value = v; $('radVal').textContent = v + ' px'; };
+  $('radRange').addEventListener('input', e => {
+    if (radFrom === null) radFrom = Number($('radVal').textContent.replace(/\D/g, '')) || 16;
+    setRad(e.target.value); renderSel();
+  });
+  $('radRange').addEventListener('change', e => {
+    const from = radFrom, to = e.target.value; radFrom = null;
+    if (String(from) !== to) own('tokens.css · radius → ' + to + ' px', () => { setRad(from); renderSel(); }, () => { setRad(to); renderSel(); });
+  });
+  $('addBtn').addEventListener('click', e => openUnder('addMenu', e.currentTarget));
+  $('tweaksBtn').addEventListener('click', e => openUnder('tweaksPop', e.currentTarget));
+  $('addMenu').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; closeMenus(); toast(b.dataset.say); });
+  $('applyBtn').addEventListener('click', () => {
+    if (!changes.length) return;
+    const list = changes.splice(0);
+    const els = list.map(c => c.el === world ? null : c.el).filter(Boolean);
+    const anchor = els[0] || world.querySelector('[data-frame="details"] .screen');
+    const row = addReqRow('Request with ' + list.length + (list.length === 1 ? ' item' : ' items'), ($('trayNote').value || list.map(c => c.label).join(' · ')).slice(0, 90), 'cooking');
+    setRow(row, 'cooking');
+    const targets = els.length ? els : [anchor];
+    targets.forEach(e => { e.classList.remove('noted'); e.classList.add('cooking'); });
+    $('trayNote').value = '';
+    renderTray();
+    setTimeout(() => {
+      targets.forEach(e => { e.classList.remove('cooking'); e.classList.add('result'); });
+      const res = { kind: 'apply', els: targets, anchor: targets[0], row, undo: [], changes: list, count: list.length };
+      results.push(res); setRow(row, 'ready'); renderResultBar(res);
+    }, 1700);
+  });
+
+  /* ---------- tools ---------- */
+  function setTool(t) {
+    S.tool = t;
+    document.querySelectorAll('.tool').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.tool === t)));
+    ['select', 'area', 'sketch', 'hand'].forEach(x => stage.classList.toggle('t-' + x, x === t));
+    if (t === 'area') toast('Drag over any region, even across screens.');
+    if (t === 'sketch') toast('Draw an arrow, a circle, a rough box: whatever shows what you mean.');
+  }
+  document.querySelectorAll('.tool').forEach(b => b.addEventListener('click', () => setTool(b.dataset.tool)));
+
+  /* ---------- pointer ---------- */
+  let drag = null;
+  function framesIn(r) {
+    return frames().filter(f => !f.hidden && +f.dataset.x < r.x + r.w && +f.dataset.x + +f.dataset.w > r.x && +f.dataset.y < r.y + r.h && +f.dataset.y + +f.dataset.h > r.y);
+  }
+  stage.addEventListener('pointerdown', e => {
+    if (S.scn === 'play') return;
+    if (e.target.closest('.float') || e.target.isContentEditable) return;
+    const h = e.target.closest('[data-h]');
+    if (h) { e.preventDefault(); startResize(e, h.dataset.h); return; }
+    if (e.target.closest('.lnk')) { e.preventDefault(); startLink(e); return; }
+    const f = e.target.closest('.frame');
+    const onScreen = f && e.target.closest('.screen');
+    if (S.pick && onScreen) {
+      e.preventDefault();
+      const from = e.target, back = S.pick.sel, note = S.pick.note;
+      S.pick = null; stage.classList.remove('picking');
+      S.sel = back;
+      startRequest('match', 'Make ' + labelOf(back.els[0]) + ' look like ' + labelOf(from) + (note ? ': “' + note + '”' : ''), { from });
+      return;
+    }
+    if (S.tool === 'area' || S.tool === 'sketch') {
+      e.preventDefault();
+      const p0 = toWorld(e.clientX, e.clientY);
+      stage.setPointerCapture(e.pointerId);
+      if (S.tool === 'area') {
+        setSel(null);
+        const box = document.createElement('div'); box.className = 'areabox'; world.appendChild(box);
+        drag = { kind: 'area', move(ev) {
+          const p = toWorld(ev.clientX, ev.clientY);
+          Object.assign(box.style, { left: Math.min(p0.x, p.x) + 'px', top: Math.min(p0.y, p.y) + 'px', width: Math.abs(p.x - p0.x) + 'px', height: Math.abs(p.y - p0.y) + 'px' });
+        }, up(ev) {
+          const p = toWorld(ev.clientX, ev.clientY);
+          const r = { x: Math.min(p0.x, p.x), y: Math.min(p0.y, p.y), w: Math.abs(p.x - p0.x), h: Math.abs(p.y - p0.y) };
+          if (r.w * S.z < 8 || r.h * S.z < 8) { box.remove(); return; }
+          S.sel = null;
+          setSel({ kind: 'area', box, frames: framesIn(r) }, true);
+        } };
+      } else {
+        setSel(null);
+        const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        ink.appendChild(path);
+        const pts = [p0];
+        drag = { kind: 'sketch', move(ev) {
+          pts.push(toWorld(ev.clientX, ev.clientY));
+          path.setAttribute('d', 'M' + pts.map(q => q.x.toFixed(1) + ' ' + q.y.toFixed(1)).join(' L'));
+        }, up() {
+          if (pts.length < 3) { path.remove(); return; }
+          const xs = pts.map(q => q.x), ys = pts.map(q => q.y);
+          const r = { x: Math.min(...xs) - 10, y: Math.min(...ys) - 10, w: Math.max(...xs) - Math.min(...xs) + 20, h: Math.max(...ys) - Math.min(...ys) + 20 };
+          const box = document.createElement('div'); box.className = 'areabox sketch';
+          Object.assign(box.style, { left: r.x + 'px', top: r.y + 'px', width: r.w + 'px', height: r.h + 'px' });
+          world.appendChild(box);
+          S.sel = null;
+          setSel({ kind: 'sketch', box, path, frames: framesIn(r) }, true);
+        } };
+      }
+      return;
+    }
+    const pan = { kind: 'pan', sx: e.clientX, sy: e.clientY, ox: S.x, oy: S.y, moved: false };
+    if (S.tool === 'select' && f && e.target.closest('.flabel') && !S.focus) {
+      drag = { kind: 'frame', f, sx: e.clientX, sy: e.clientY, ox: +f.dataset.x, oy: +f.dataset.y, moved: false };
+    } else if (S.tool === 'select' && onScreen && e.target !== onScreen) {
+      drag = Object.assign(pan, { clickEl: e.target, shift: e.shiftKey });
+    } else if (S.tool === 'select' && onScreen) {
+      drag = Object.assign(pan, { clickFrame: f });
+    } else {
+      drag = Object.assign(pan, { clickBg: true });
+    }
+    stage.setPointerCapture(e.pointerId);
+  });
+  stage.addEventListener('pointermove', e => {
+    if (!drag) return;
+    if (drag.move) { drag.move(e); return; }
+    const dx = e.clientX - drag.sx, dy = e.clientY - drag.sy;
+    if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+    drag.moved = true;
+    if (drag.kind === 'pan') { stage.classList.add('panning'); S.x = drag.ox + dx; S.y = drag.oy + dy; apply(); return; }
+    drag.f.dataset.x = Math.round(drag.ox + dx / S.z);
+    drag.f.dataset.y = Math.round(drag.oy + dy / S.z);
+    place(drag.f); renderEdges(); positionFloats();
+  });
+  stage.addEventListener('pointerup', e => {
+    const d = drag; drag = null; stage.classList.remove('panning');
+    if (!d) return;
+    if (d.up) { d.up(e); return; }
+    if (d.moved) { if (d.kind === 'frame') toast('Moved “' + d.f.dataset.name + '”. Saved to app.canvas as your edit.'); return; }
+    if (d.kind === 'frame' || d.clickFrame) { setSel({ kind: 'frame', frame: d.f || d.clickFrame }, true); return; }
+    if (d.clickEl) {
+      if (d.shift && S.sel && S.sel.kind === 'els') {
+        const els = S.sel.els.includes(d.clickEl) ? S.sel.els.filter(x => x !== d.clickEl) : S.sel.els.concat(d.clickEl);
+        setSel(els.length ? { kind: 'els', els } : null, true);
+      } else setSel({ kind: 'els', els: [d.clickEl] }, true);
+      return;
+    }
+    if (d.clickBg) setSel(null);
+  });
+  stage.addEventListener('dblclick', e => {
+    if (S.scn !== 'canvas' || S.tool !== 'select') return;
+    const hit = document.elementFromPoint(e.clientX, e.clientY);
+    if (!hit || hit.closest('.float')) return;
+    const f = hit.closest('.frame'); if (!f) return;
+    if (hit.closest('.screen') && isText(hit)) { setSel({ kind: 'els', els: [hit] }); editText(hit); return; }
+    if (!S.focus) enterFocus(f);
+  });
+  stage.addEventListener('wheel', e => {
+    if (S.scn === 'play') return;
+    const r = stage.getBoundingClientRect();
+    if (e.ctrlKey || e.metaKey) { e.preventDefault(); zoomAt(Math.exp(-e.deltaY * 0.0022), e.clientX - r.left, e.clientY - r.top); }
+    else if (S.active) { e.preventDefault(); S.x -= e.deltaX; S.y -= e.deltaY; apply(); }
+  }, { passive: false });
+
+  /* ---------- one screen: same bar, the board fades ---------- */
+  function enterFocus(f) {
+    S.focus = f;
+    world.classList.add('focusing'); f.classList.add('focused');
+    $('focusLead').hidden = false; $('focusRight').hidden = false; $('boardRight').hidden = true;
+    $('focusName').textContent = f.dataset.name;
+    $('focusFile').textContent = f.dataset.file;
+    $('stateName').textContent = f.dataset.state || 'default';
+    setSel(null);
+    fitFrame(f);
+  }
+  function exitFocus() {
+    if (!S.focus) return;
+    S.focus.classList.remove('focused'); world.classList.remove('focusing'); S.focus = null;
+    $('focusLead').hidden = true; $('focusRight').hidden = true; $('boardRight').hidden = false;
+    setSel(null);
+    fitTo(640, 100, 1060, 900, 'Rent a bike');
+  }
+  $('backBtn').addEventListener('click', () => { exitFocus(); if (S.scn === 'focus') markScn('canvas'); });
+
+  /* ---------- play ---------- */
+  function playGo(id) {
+    const f = frameById(id); if (!f) return;
+    const dev = $('playDev'), r = stage.getBoundingClientRect();
+    const s = Math.min((r.height - 110) / 852, 1);
+    dev.style.width = 393 * s + 'px'; dev.style.height = 852 * s + 'px';
+    dev.innerHTML = '';
+    const sc = f.querySelector('.screen').cloneNode(true);
+    sc.querySelectorAll('.result, .cooking').forEach(n => n.classList.remove('result', 'cooking'));
+    Object.assign(sc.style, { width: '393px', height: '852px', right: 'auto', bottom: 'auto', transform: 'scale(' + s + ')' });
+    dev.appendChild(sc);
+    $('steps').innerHTML = FLOW.map(x => { const n = frameById(x).dataset.name; return x === id ? '<b>' + n + '</b>' : '<span>' + n + '</span>'; }).join('<span>›</span>');
+  }
+  $('playDev').addEventListener('click', e => {
+    const g = e.target.closest('[data-go]');
+    if (g) { playGo(g.dataset.go); return; }
+    const dev = $('playDev'); dev.classList.add('flash'); setTimeout(() => dev.classList.remove('flash'), 650);
+  });
+  $('restartBtn').addEventListener('click', () => playGo('map'));
+  $('closePlay').addEventListener('click', () => setScn('canvas'));
+  $('playBtn').addEventListener('click', () => setScn('play'));
+
+  /* ---------- review of a whole proposal on the board ---------- */
+  function applyBA() {
+    const after = S.ba === 'after';
+    world.querySelectorAll('[data-before]').forEach(el => { el.textContent = after ? el.dataset.after : el.dataset.before; });
+    frameById('paused').hidden = !after;
+    document.querySelectorAll('#baSeg span').forEach(s => s.classList.toggle('on', s.dataset.ba === S.ba));
+    renderEdges();
+  }
+  document.querySelectorAll('#baSeg span').forEach(s => s.addEventListener('click', () => { S.ba = s.dataset.ba; applyBA(); }));
+  $('acceptBtn').addEventListener('click', () => toast('Accepted: 4 files change. The discussion is resolved.'));
+  $('discardBtn').addEventListener('click', () => toast('Discarded: no file changes.'));
+
+  /* ---------- scenarios ---------- */
+  function clearTransient() {
+    results.slice().forEach(r => finishResult(r, false));
+    changes.splice(0).forEach(c => c.revert());
+    renderTray(); setSel(null);
+    ink.innerHTML = ''; world.querySelectorAll('.areabox').forEach(n => n.remove());
+    $('reqList').innerHTML = '';
+    toastEl.hidden = true;
+  }
+  function markScn(scn) { S.scn = scn; document.querySelectorAll('[data-scn]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.scn === scn))); }
+  function setScn(scn) {
+    const prev = S.scn;
+    if (S.focus) exitFocus();
+    markScn(scn);
+    const isPlay = scn === 'play', isReview = scn === 'review';
+    $('playOv').hidden = !isPlay;
+    $('reviewbar').hidden = !isReview;
+    $('panelCanvas').hidden = isReview;
+    $('panelReview').hidden = !isReview;
+    $('toolBar').style.opacity = isReview ? '.5' : '';
+    hud.hidden = isPlay;
+    closeMenus();
+    if (isReview) clearTransient();
+    ['details', 'receipt'].forEach(id => {
+      const f = frameById(id);
+      f.classList.toggle('changed', isReview);
+      f.querySelector('.flabel .badge').hidden = !isReview;
+    });
+    const p = frameById('paused'), pb = p.querySelector('.flabel .badge');
+    p.classList.toggle('added', isReview); pb.hidden = !isReview; pb.textContent = 'New'; pb.classList.add('new');
+    S.ba = isReview ? 'after' : 'before';
+    applyBA();
+    renderTray(); buildBar();
+    rbarsEl.hidden = isPlay || isReview;
+    if (isPlay) playGo('map');
+    if (isReview) fitSec('sec-rent', 'Rent a bike');
+    if (scn === 'focus') { markScn('focus'); enterFocus(frameById('unlock')); }
+    if (scn === 'canvas' && prev === 'review') seed();
+  }
+  document.querySelectorAll('[data-scn]').forEach(b => b.addEventListener('click', () => setScn(b.dataset.scn)));
+  $('doneBtn').addEventListener('click', () => toast('Done leaves design mode: the board stays, with move, zoom and Play.'));
+  $('jumpRent').addEventListener('click', () => fitSec('sec-rent', 'Rent a bike'));
+  $('jumpComp').addEventListener('click', () => fitSec('sec-comp', 'Components'));
+  $('fitAll').addEventListener('click', () => { if (S.focus) fitFrame(S.focus); else fitTo(0, -40, 4485, 2184, 'Whole board'); });
+  const centre = () => { const r = stage.getBoundingClientRect(); return [r.width / 2, r.height / 2]; };
+  $('zoomIn').addEventListener('click', () => zoomAt(1.25, ...centre()));
+  $('zoomOut').addEventListener('click', () => zoomAt(0.8, ...centre()));
+
+  stage.addEventListener('keydown', e => {
+    if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable) return;
+    const k = e.key.toLowerCase();
+    if (k === 'escape') {
+      if (S.pick) { S.pick = null; stage.classList.remove('picking'); renderSel(); return; }
+      if (!MENUS.every(id => $(id).hidden)) { closeMenus(); return; }
+      if (S.sel) { setSel(null); return; }
+      if (S.scn === 'play' || S.scn === 'review') { setScn('canvas'); return; }
+      if (S.focus) { exitFocus(); markScn('canvas'); }
+      return;
+    }
+    if (S.scn === 'play' || S.scn === 'review') return;
+    const mod = e.ctrlKey || e.metaKey;
+    if (mod && k === 'z') { e.preventDefault(); if (e.shiftKey) redoOwn(); else undoOwn(); return; }
+    if (mod && e.shiftKey && k === 'h') { e.preventDefault(); openDock('histPanel'); return; }
+    if (mod && k === '\\') { e.preventDefault(); openDock('stylePop'); return; }
+    if (mod && k === 'd') { e.preventDefault(); elementAction('dup'); return; }
+    if (e.altKey && (k === 'arrowup' || k === 'arrowdown')) { e.preventDefault(); elementAction(k === 'arrowup' ? 'up' : 'down'); return; }
+    if (mod) return;
+    if (k === 'v') setTool('select');
+    else if (k === 'r') setTool('area');
+    else if (k === 'd') setTool('sketch');
+    else if (k === 'h') setTool('hand');
+    else if (k === 'p') setScn('play');
+    else if (k === 'enter' && S.sel) {
+      if (S.sel.kind === 'frame') enterFocus(S.sel.frame);
+      else if (S.sel.kind === 'els' && S.sel.els.length === 1 && isText(S.sel.els[0])) editText(S.sel.els[0]);
+    }
+    else if ((k === 'delete' || k === 'backspace') && S.sel && S.sel.kind === 'els') removeSel();
+    else if (k === '+' || k === '=') zoomAt(1.25, ...centre());
+    else if (k === '-') zoomAt(0.8, ...centre());
+  });
+
+  /* ---------- opening state: a selection, a variation result, one waiting edit ---------- */
+  function seed() {
+    fitTo(640, 100, 1060, 900, 'Rent a bike');
+    if (!$('reqList').children.length) {
+      const old = addReqRow('Refine spacing', 'Find a bike › Bike card', 'kept'); setRow(old, 'kept');
+    }
+    const ub = $('u-btn');
+    const row = addReqRow('3 variations', 'Unlock › Button “Unlock”', 'ready');
+    ub.classList.add('result');
+    const res = { kind: 'variations', els: [ub], anchor: ub, row, variant: 2, undo: [] };
+    results.push(res); setRow(row, 'ready'); renderResultBar(res);
+    if (!S.seeded) {
+      S.seeded = true;
+      const unit = $('d-unit'), before = unit.textContent;
+      unit.textContent = 'per 30 min';
+      own('Text “' + before + '” → “per 30 min”', () => { unit.textContent = before; }, () => { unit.textContent = 'per 30 min'; }, true);
+    }
+    setSel({ kind: 'els', els: [$('d-pricecard')] });
+    $('sayMore').value = 'Show the unit like on the receipt, and make the price the first thing you read';
+  }
+  function start() { apply(); renderEdges(); seed(); }
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(start); else start();
+})();
+</script>
