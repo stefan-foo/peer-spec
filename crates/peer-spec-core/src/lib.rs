@@ -24,7 +24,9 @@ mod files;
 pub mod heading_anchor;
 mod instrumentation;
 mod journal;
+mod local_history;
 mod operations;
+mod own_changes;
 pub mod peer_tokens;
 pub mod people;
 mod platform;
@@ -78,7 +80,9 @@ pub use diagnostics_log::{LogLevel, record_application_event};
 pub use domain::*;
 pub use execution::{Executor, ExecutorConfig, Lane, LaneLimits};
 pub use instrumentation::HistogramSnapshot;
+pub use local_history::{HistoryKind, HistoryScope, OldestVersion, VersionEntry, VersionHistory};
 pub use operations::OperationId;
+pub use own_changes::{OwnChangeKind, OwnChangeReceipt};
 pub use recovery::{RecoveryAction, RecoveryBlocker, RecoveryBlockerKind, RecoveryScope};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -234,7 +238,7 @@ impl Workbench {
         agent::hold_follow_ups_after_restart(&store.connection)?;
         // Shared-specification replicas reconnect only when the person asks.
         collaboration::replica::pause_after_restart(&store.connection)?;
-        let operations = review::recover(&store)?
+        let mut operations: Vec<_> = review::recover(&store)?
             .into_iter()
             .map(|unrecorded| {
                 (
@@ -244,6 +248,25 @@ impl Workbench {
                 )
             })
             .collect();
+        // Own changes share the source reservation and its blockers (SPEC-024 §22).
+        operations.extend(own_changes::recover(&store)?.into_iter().map(|unrecorded| {
+            (
+                unrecorded.specification_id,
+                unrecorded.operation_id,
+                unrecorded.diagnostic,
+            )
+        }));
+        // Local history's retention and store cap, as after each append (SPEC-024 §26). A failure
+        // keeps more history than the limits allow until the next append; it never blocks opening.
+        if let Err(error) = local_history::enforce_limits(&store.connection, &store.directory) {
+            diagnostics_log::warning(
+                "local_history",
+                format_args!(
+                    "the limits could not be applied at start-up ({}).",
+                    error.code()
+                ),
+            );
+        }
         let activations = agent::scheduling::activate(&store)?;
         let mut session = recovery::RegistryState {
             operations,

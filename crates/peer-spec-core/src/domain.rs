@@ -308,6 +308,62 @@ pub enum WorkbenchError {
     /// A design request holds places of more than one specification (SPEC-024 D52): send them
     /// separately. Nothing was written.
     MixedSpecifications(String),
+    /// A person's own change (SPEC-024 ADR-008: a direct edit, tweak, arrangement, undo, redo or
+    /// restore) was refused for the typed reason; the file and local history are unchanged.
+    /// `detail` is for people.
+    OwnChangeRefused {
+        refusal: OwnChangeRefusal,
+        detail: String,
+    },
+}
+
+/// Why an own change was refused (SPEC-024 design §22, §26). Each reason has its own code
+/// ([`OwnChangeRefusal::code`]) so the interface can disable a control with the reason.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum OwnChangeRefusal {
+    /// The file is not at the revision the change was made from.
+    DocumentChanged,
+    /// An agent's result for the file is shown on this device (D51): keep or discard it first.
+    ResultShown,
+    /// The path is not a text file inside the specification's folder.
+    OutsideSpecification,
+    /// Undo or redo: the file is no longer at the revision the change left it at.
+    ChangedSince,
+    /// Undo, redo or restore: the entry was dropped from local history or cleared.
+    NoLongerInHistory,
+    /// Restore: the version's bytes are no longer stored.
+    VersionMissing,
+    /// The specification is shared to this device as a guest, who makes no own changes (D60).
+    NotForGuests,
+}
+
+impl OwnChangeRefusal {
+    /// The stable code of a refusal of this kind; see [`WorkbenchError::code`].
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::DocumentChanged => "document_changed",
+            Self::ResultShown => "result_shown",
+            Self::OutsideSpecification => "outside_specification",
+            Self::ChangedSince => "changed_since",
+            Self::NoLongerInHistory => "no_longer_in_history",
+            Self::VersionMissing => "version_missing",
+            Self::NotForGuests => "not_for_guests",
+        }
+    }
+
+    /// What a person reads; the interface shows it as the reason a control is disabled.
+    fn title(self) -> &'static str {
+        match self {
+            Self::DocumentChanged => "The file changed since it was shown",
+            Self::ResultShown => "Keep or discard the result first",
+            Self::OutsideSpecification => "Not a file of this specification",
+            Self::ChangedSince => "Changed since; use Version history",
+            Self::NoLongerInHistory => "No longer in history",
+            Self::VersionMissing => "This version is no longer stored",
+            Self::NotForGuests => "Not available for guests",
+        }
+    }
 }
 
 /// How a Git command failed. `Other` is the explicit unclassified case, used when Git's
@@ -367,6 +423,7 @@ impl WorkbenchError {
     /// | `shared_discussion_required` | [`Self::SharedDiscussionRequired`] |
     /// | `context_refused` | [`Self::ContextRefused`] |
     /// | `mixed_specifications` | [`Self::MixedSpecifications`] |
+    /// | `document_changed`, `result_shown`, `outside_specification`, `changed_since`, `no_longer_in_history`, `version_missing`, `not_for_guests` | [`Self::OwnChangeRefused`] by [`OwnChangeRefusal`] |
     pub fn code(&self) -> &'static str {
         match self {
             Self::InvalidInput(_) => "invalid_input",
@@ -391,6 +448,7 @@ impl WorkbenchError {
             Self::SharedDiscussionRequired(_) => "shared_discussion_required",
             Self::ContextRefused(_) => "context_refused",
             Self::MixedSpecifications(_) => "mixed_specifications",
+            Self::OwnChangeRefused { refusal, .. } => refusal.code(),
         }
     }
 }
@@ -428,6 +486,10 @@ impl WorkbenchError {
             Self::SharedDiscussionRequired(s) => Self::SharedDiscussionRequired(append(s)),
             Self::ContextRefused(s) => Self::ContextRefused(append(s)),
             Self::MixedSpecifications(s) => Self::MixedSpecifications(append(s)),
+            Self::OwnChangeRefused { refusal, detail } => Self::OwnChangeRefused {
+                refusal,
+                detail: append(detail),
+            },
         }
     }
 }
@@ -468,6 +530,7 @@ impl std::fmt::Display for WorkbenchError {
             Self::SharedDiscussionRequired(s) => ("Shared discussion required", s),
             Self::ContextRefused(s) => ("Agent context cannot continue", s),
             Self::MixedSpecifications(s) => ("Send these separately", s),
+            Self::OwnChangeRefused { refusal, detail } => (refusal.title(), detail),
         };
         write!(f, "{kind}: {detail}")
     }

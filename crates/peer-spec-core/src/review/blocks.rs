@@ -13,7 +13,7 @@ use crate::{
 /// Pairs each `Deleted` entry with an `Added` entry whose after bytes are its before bytes: a
 /// rename. Pairs are one to one, in entry order (each `Added` entry takes the first unpaired
 /// `Deleted` match); returns the `Deleted` and the `Added` entry's indices.
-pub(super) fn rename_pairs(entries: &[Entry]) -> Vec<(usize, usize)> {
+pub(crate) fn rename_pairs(entries: &[Entry]) -> Vec<(usize, usize)> {
     let mut deleted: Vec<usize> = (0..entries.len())
         .filter(|&index| entries[index].kind == EntryKind::Deleted)
         .collect();

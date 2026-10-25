@@ -419,7 +419,7 @@ pub(super) fn set_status_on(
 }
 
 /// Reads and verifies one retained object of the data directory `directory`.
-pub(super) fn object(directory: &Path, digest: &str) -> Result<Vec<u8>, WorkbenchError> {
+pub(crate) fn object(directory: &Path, digest: &str) -> Result<Vec<u8>, WorkbenchError> {
     if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(WorkbenchError::RecoveryRequired(
             "Invalid source object reference.".into(),
