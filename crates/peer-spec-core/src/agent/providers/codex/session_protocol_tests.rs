@@ -60,6 +60,7 @@ fn streamed_answer_case(stop: bool) {
             false,
             true,
             &[],
+            crate::agent::InputSupport::Supported,
         )
         .unwrap();
     let events_sent = fixture.root.join("pre-ack-events-sent");
@@ -242,6 +243,7 @@ fn steering_terminal_case(acknowledge: bool, async_terminal: bool) {
             false,
             true,
             &[],
+            crate::agent::InputSupport::Supported,
         )
         .unwrap();
     let requests = fixture.root.join("protocol-requests");
@@ -636,6 +638,7 @@ fn a_reported_compaction_clears_what_the_context_received() {
             false,
             true,
             &[],
+            crate::agent::InputSupport::Supported,
         )
         .unwrap();
     let (thread, turn) = ("fixture-thread", "fixture-turn");
@@ -702,4 +705,131 @@ fn a_reported_compaction_clears_what_the_context_received() {
         )
         .unwrap();
     assert_eq!(delivered, None, "the acknowledged record is cleared");
+}
+
+/// SPEC-024 REQ-184: fake-codex receives a design request's picture as a `localImage` item when
+/// the selected model's `model/list` entry lists `image`, and only its path, in the request's
+/// context entry, when the model lists text alone. Discovery, the selection `opening::open` makes
+/// and the turn's input are the production ones; the session setup around them is not repeated.
+#[test]
+fn a_design_picture_reaches_codex_as_a_local_image_only_for_a_model_listing_image() {
+    use crate::agent::capture::attachments::tests::{png, post_design_request};
+    for (modalities, as_image) in [(json!(["text", "image"]), true), (json!(["text"]), false)] {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        post_design_request(&app, &fixture, &[], &png(393, 852));
+        let run = app.agent_run(&fixture.run_id).unwrap();
+        let version = app
+            .read_conversation(&run.conversation_id)
+            .unwrap()
+            .message_version;
+        let requests = fixture.root.join("design-requests");
+        let executable = crate::test_support::fake_provider::install(
+            &fixture.root,
+            "design-provider",
+            &json!({"requests": requests, "rules": [
+                {"method": "model/list", "steps": [{"respond": {
+                    "data": [{"model": "fixture", "displayName": "Fixture", "description": "",
+                        "supportedReasoningEfforts": [{"reasoningEffort": "high"}],
+                        "defaultReasoningEffort": "high", "hidden": false,
+                        "inputModalities": modalities}],
+                    "nextCursor": null}}]},
+                {"method": "turn/start", "steps": [{"respond": {"turn": {"id": "fixture-turn"}}}]}
+            ], "default": [{"respond": {"config": {"windows": {"sandbox": "elevated"}}}}]}),
+        );
+        let config = AgentConfiguration {
+            executable_path: executable.to_string_lossy().into_owned(),
+            model: ModelRef::codex("fixture"),
+            reasoning_effort: "high".into(),
+            mcp_servers_enabled: true,
+            plugins_enabled: true,
+            skills_enabled: false,
+            debug_diagnostics: false,
+        };
+        let capture = {
+            let guard = app.writer().unwrap();
+            capture::prepare(&guard, &run.conversation_id, version, &run.run_id, &config).unwrap()
+        };
+        assert!(!capture.images_pending && capture.design_pictures_pending);
+        let cancellation = Cancellation::new();
+        let stop = StopCheckpoint::from(&cancellation);
+        let models = policy::discover(
+            &executable,
+            &fixture.root,
+            &capture.scratch,
+            &crate::agent::SessionSwitches::default(),
+            &stop,
+        )
+        .unwrap()
+        .models;
+        let image_input = opening::selected_image_input(&models, &config.model);
+        capture
+            .write_turn_context(
+                &crate::agent::continuity::Continuation::new_context(),
+                false,
+                true,
+                &[],
+                image_input,
+            )
+            .unwrap();
+        let mut transport = Transport::spawn(
+            &executable,
+            &fixture.root,
+            &capture.scratch,
+            &[],
+            &stop,
+            false,
+        )
+        .unwrap();
+        let input = turn_input(
+            &capture.turn_prompt().unwrap(),
+            &capture.image_inputs().unwrap(),
+            &[],
+        );
+        let context = capture
+            .additional_context(
+                crate::agent::providers::EditingMeans::ConfinedCommands,
+                None,
+            )
+            .unwrap();
+        transport
+            .request(
+                "turn/start",
+                json!({"threadId": "fixture-thread", "input": input, "additionalContext": context}),
+            )
+            .unwrap();
+        let sent = std::fs::read_to_string(&requests)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .find(|frame| frame["method"] == "turn/start")
+            .unwrap();
+        let images: Vec<&Value> = sent["params"]["input"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| item["type"] == "localImage")
+            .collect();
+        let entry: Value = serde_json::from_str(
+            sent["params"]["additionalContext"]["peerspec_design_request"]["value"]
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap();
+        let picture = &entry["images"][0];
+        assert_eq!(picture["given_as_image"], as_image, "{modalities}");
+        assert!(
+            picture["path"]
+                .as_str()
+                .unwrap()
+                .ends_with("1-screen-1.png"),
+            "{picture}"
+        );
+        if as_image {
+            assert_eq!(images.len(), 1, "{sent}");
+            assert_eq!(images[0]["path"], picture["path"]);
+        } else {
+            assert!(images.is_empty(), "{sent}");
+        }
+    }
 }

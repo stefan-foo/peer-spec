@@ -1614,6 +1614,7 @@ fn scheduling_session_dispatch_includes_later_ask_answers_and_comments_under_fro
                 true,
                 true,
                 &[],
+                crate::agent::InputSupport::Supported,
             )
             .unwrap();
         assert!(

@@ -1095,3 +1095,84 @@ fn an_agent_without_image_prompts_refuses_a_turn_with_an_image() {
     );
     assert!(prompts(&provider).is_empty());
 }
+
+/// SPEC-024 REQ-184, SCN-478: an agent that takes images receives a design request's picture as
+/// an image block, and the request's entry says so; the next turn gives it again neither as a
+/// block nor in an entry (REQ-184.3).
+#[test]
+fn a_design_picture_is_an_image_block_for_an_agent_that_takes_images() {
+    use crate::agent::capture::attachments::tests::{design_entry, png, post, post_design_request};
+    let provider = FakeAgent::new(with_image_prompts(script(completed("Seen.")), true));
+    let picture = png(393, 852);
+    post_design_request(&provider.app, &provider.fixture, &[], &picture);
+    let run = provider.ask(AgentActionIntent::Answer);
+    let run = provider.wait(&run.run_id, |run| !run.status.is_active());
+    assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
+    let prompt = prompts(&provider).remove(0)["params"]["prompt"].clone();
+    let blocks = prompt.as_array().unwrap();
+    assert_eq!(blocks.len(), 2, "{prompt}");
+    assert_eq!(
+        blocks[1],
+        json!({"type":"image","mimeType":"image/png",
+            "data":crate::agent::providers::base64::encode(&picture)})
+    );
+    let entry = design_entry(blocks[0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(entry["images"][0]["given_as_image"], true);
+
+    post(&provider.app, &provider.fixture, "Now smaller", &[]);
+    let next = provider.ask(AgentActionIntent::Answer);
+    let next = provider.wait(&next.run_id, |run| !run.status.is_active());
+    assert_eq!(next.status, AgentRunStatus::Completed, "{:?}", next.error);
+    let prompt = prompts(&provider).remove(1)["params"]["prompt"].clone();
+    let blocks = prompt.as_array().unwrap();
+    assert_eq!(blocks.len(), 1, "{prompt}");
+    assert!(design_entry(blocks[0]["text"].as_str().unwrap()).is_none());
+}
+
+/// SPEC-024 REQ-184.2, SCN-478: an agent without the image capability still runs a design
+/// request: the picture is named by path in the request's entry, with the screens whose picture
+/// is missing, and no image block is sent. The person's own image still refuses the turn.
+#[test]
+fn a_design_picture_is_named_by_path_for_an_agent_without_images() {
+    use crate::agent::capture::attachments::tests::{
+        NO_PICTURE, PICTURED_SCREEN, design_entry, png, post_design_request,
+    };
+    let provider = FakeAgent::new(with_image_prompts(script(completed("Read.")), false));
+    post_design_request(&provider.app, &provider.fixture, &[], &png(393, 852));
+    let run = provider.ask(AgentActionIntent::Answer);
+    let run = provider.wait(&run.run_id, |run| !run.status.is_active());
+    assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
+    let prompt = prompts(&provider).remove(0)["params"]["prompt"].clone();
+    let blocks = prompt.as_array().unwrap();
+    assert_eq!(blocks.len(), 1, "{prompt}");
+    let entry = design_entry(blocks[0]["text"].as_str().unwrap()).unwrap();
+    let image = &entry["images"][0];
+    assert_eq!(image["given_as_image"], false);
+    assert_eq!(image["screen"], PICTURED_SCREEN);
+    let path = PathBuf::from(image["path"].as_str().unwrap());
+    assert!(path.ends_with("1-screen-1.png"), "{path:?}");
+    assert_eq!(entry["missing_pictures"], json!([NO_PICTURE]));
+
+    let mixed = FakeAgent::new(with_image_prompts(
+        script(completed("Must not be sent.")),
+        false,
+    ));
+    post_design_request(
+        &mixed.app,
+        &mixed.fixture,
+        &[("own.png", &png(64, 64))],
+        &png(393, 852),
+    );
+    let run = mixed.ask(AgentActionIntent::Answer);
+    let run = mixed.wait(&run.run_id, |run| !run.status.is_active());
+    assert_eq!(run.status, AgentRunStatus::Failed);
+    assert!(
+        run.error
+            .as_deref()
+            .unwrap_or_default()
+            .contains("can't read images"),
+        "{:?}",
+        run.error
+    );
+    assert!(prompts(&mixed).is_empty());
+}
