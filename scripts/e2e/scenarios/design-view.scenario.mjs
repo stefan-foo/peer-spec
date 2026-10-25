@@ -204,6 +204,43 @@ async function resizeSweep(window, label) {
   await window.emulateViewport(null);
 }
 
+/**
+ * With the Discussions panel floated and open in design mode, its top lies below the document bar
+ * and the design bar: Done and the size control are visible and the topmost element at their centres
+ * (REQ-178.6). Checked at three window widths, with a screenshot of each.
+ */
+async function assertPanelBelowBars(window) {
+  for (const width of [1500, 1200, 900]) {
+    await window.emulateViewport(width, 800);
+    const found = await window.evaluate(`(() => {
+      const hit = (selector) => {
+        const element = document.querySelector(selector);
+        if (element === null) return { found: false };
+        const r = element.getBoundingClientRect();
+        const top = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+        return { found: true, visible: r.width > 0 && r.height > 0, reachable: top !== null && element.contains(top) };
+      };
+      const panel = document.querySelector("#shell-panel").getBoundingClientRect();
+      const bar = document.querySelector(".design-bar").getBoundingClientRect();
+      return {
+        state: document.querySelector("#shell-panel").dataset.state,
+        panelTop: panel.top,
+        barBottom: bar.bottom,
+        done: hit(${JSON.stringify(`${DESIGN_BUTTON} > .ps-button`)}),
+        size: hit(${JSON.stringify(`${DESIGN_BAR} .design-bar-text-button[aria-haspopup="menu"]`)}),
+      };
+    })()`);
+    const where = `Floated panel at ${String(width)} px`;
+    check(found.state === "overlay", `${where}: the panel is ${JSON.stringify(found.state)}; expected it floated and open.`);
+    check(found.panelTop >= found.barBottom, `${where}: the panel starts at ${String(found.panelTop)}, above the design bar's bottom ${String(found.barBottom)}.`);
+    for (const name of ["done", "size"]) {
+      check(found[name].found && found[name].visible && found[name].reachable, `${where}: ${name} is not visible and clickable ${JSON.stringify(found[name])}.`);
+    }
+    await window.screenshot(`03-panel-below-bars-${String(width)}`);
+  }
+  await window.emulateViewport(null);
+}
+
 export async function run(app) {
   const { window } = app;
   const online = await networkReachable();
@@ -285,7 +322,7 @@ export async function run(app) {
   await window.screenshot("03-design-mode");
   // SCN-587: design mode floats the pinned Discussions panel and Done pins it again.
   check((await panelState(window)) === "overlay", `In design mode the pinned panel is ${JSON.stringify(await panelState(window))}; expected it to float.`);
-  // The floating panel lies over the right of the document bar, so Done is pressed with Escape here.
+  await assertPanelBelowBars(window);
   await window.press("Escape");
   await window.waitUntil("the panel to be pinned again after Done", async () => (await panelState(window)) === "column");
   await window.waitForSelector(`${DESIGN_BUTTON}:not([data-active])`);
@@ -293,7 +330,7 @@ export async function run(app) {
   await window.click(`${DESIGN_BUTTON} > .ps-button`);
   await window.waitForSelector(DESIGN_BAR);
   await window.waitUntil("the panel to float again", async () => (await panelState(window)) === "overlay");
-  // The rest of the scenario works under the bar's end, which the open floating panel covers: hide the panel.
+  // The rest of the scenario works without the floating panel over the stage: hide it.
   await window.press("d", { ctrl: true, shift: true });
   await window.waitUntil("the Discussions panel to hide", async () => (await panelState(window)) === "hidden");
   await assertBarOrder(window, "Design mode");
