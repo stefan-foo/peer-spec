@@ -12,16 +12,16 @@ interface StripAction {
 
 /**
  * The tool strip at the side of the selection dialog (SPEC-024 REQ-179.8): a vertical toolbar of
- * the actions the selection has. Today those are the request itself, which is Polish while the
- * field is empty and Describe once it holds words, and Another place; the other actions appear
+ * the actions the selection has. Today those are the request itself (Describe; the core sends an
+ * empty request as Polish, D32) and Another place; the other actions appear
  * with their increments. Arrow keys move between the actions.
  */
 export function ToolStrip({
   request,
   anotherPlace,
 }: {
-  /** Sends the request as Polish (empty field) or Describe (words). */
-  request: StripAction & { action: "Polish" | "Describe" };
+  /** Sends the request. */
+  request: StripAction;
   anotherPlace: StripAction;
 }) {
   const strip = useRef<HTMLDivElement>(null);
@@ -52,7 +52,7 @@ export function ToolStrip({
         onClick={request.onClick}
       >
         <Icon name="agent" size={14} />
-        {request.action}
+        Describe
       </Button>
       <Button
         variant="borderless"

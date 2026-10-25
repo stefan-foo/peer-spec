@@ -311,8 +311,9 @@ function DiscussionsStateProvider({
     stores.anchors.set(anchors);
   }, [stores, anchors]);
 
-  // The specification a Design a screen request waits to start in, until the window shows it.
-  const pendingScreen = useRef<string | null>(null);
+  // The specification a Design a screen request waits to start in, until the window shows it (or
+  // shows another one, which ends the wait), and the specification that was shown when it began.
+  const pendingScreen = useRef<{ target: string; from: string | null } | null>(null);
   const { add: addDraft, remove: removeDraft, posted, replyDraft } = drafts;
   const { reload: reloadAnchors } = anchors;
   const actions = useMemo<DiscussionActions>(() => {
@@ -468,7 +469,7 @@ function DiscussionsStateProvider({
           startDiscussion(true);
         } else if (openSpecification !== undefined) {
           // The composer is made once the window shows that specification (the effect below).
-          pendingScreen.current = target;
+          pendingScreen.current = { target, from: specificationId };
           openSpecification(target);
         }
       },
@@ -543,10 +544,14 @@ function DiscussionsStateProvider({
 
   const { designScreen } = actions;
   useEffect(() => {
-    if (pendingScreen.current !== null && pendingScreen.current === specificationId) {
-      const target = pendingScreen.current;
+    const pending = pendingScreen.current;
+    if (pending === null) return;
+    if (pending.target === specificationId) {
       pendingScreen.current = null;
-      designScreen(target);
+      designScreen(pending.target);
+    } else if (pending.from !== specificationId) {
+      // The window went somewhere else (or the target did not open): the request is not wanted any more.
+      pendingScreen.current = null;
     }
   }, [specificationId, designScreen]);
   const value = useMemo<DiscussionsContextValue>(() => ({ stores, actions }), [stores, actions]);
