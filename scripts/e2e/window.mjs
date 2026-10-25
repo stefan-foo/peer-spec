@@ -214,9 +214,9 @@ export class AppWindow {
     await this.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
   }
 
-  /** Clicks a point of the window with the real mouse (a point inside a frame reaches the frame). */
-  async clickAt(x, y) {
-    const mouse = { x, y, button: "left", clickCount: 1 };
+  /** Clicks a point of the window with the real mouse (a point inside a frame reaches the frame); `shift` holds Shift. */
+  async clickAt(x, y, { shift = false } = {}) {
+    const mouse = { x, y, button: "left", clickCount: 1, modifiers: shift ? 8 : 0 };
     await this.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
     await this.send("Input.dispatchMouseEvent", { type: "mousePressed", ...mouse });
     await this.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...mouse });

@@ -35,6 +35,7 @@ export type AppCommand =
   | "zoom_out"
   | "zoom_actual"
   | "toggle_design_full_screen"
+  | "toggle_design_tray"
   | "open_settings"
   | "open_palette"
   | "quit";
@@ -70,6 +71,7 @@ export const appCommandShortcuts: Readonly<Record<AppCommand, Shortcut>> = {
   // F11 on Windows and Linux, Ctrl+Cmd+F on macOS (REQ-175.3), as `menu.rs` lists it.
   toggle_design_full_screen:
     currentPlatform === "macos" ? { key: "f", control: true, command: true } : { key: "f11", bare: true },
+  toggle_design_tray: { key: "j" },
   open_settings: { key: "," },
   open_palette: { key: "k" },
   quit: { key: "q" },
@@ -102,6 +104,7 @@ export const appCommandLabels: Readonly<Record<AppCommand, string>> = {
   zoom_out: "Zoom out",
   zoom_actual: "Actual size",
   toggle_design_full_screen: "Design full screen",
+  toggle_design_tray: "Design tray",
   open_settings: "Settings",
   open_palette: "Command palette",
   quit: "Quit Peer Spec",

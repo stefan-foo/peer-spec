@@ -47,6 +47,7 @@ const ZOOM_IN: &str = "zoom_in";
 const ZOOM_OUT: &str = "zoom_out";
 const ZOOM_ACTUAL: &str = "zoom_actual";
 const TOGGLE_DESIGN_FULL_SCREEN: &str = "toggle_design_full_screen";
+const TOGGLE_DESIGN_TRAY: &str = "toggle_design_tray";
 const OPEN_SETTINGS: &str = "open_settings";
 const QUIT: &str = "quit";
 
@@ -209,6 +210,9 @@ pub(crate) fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         true,
         Some(design_full_screen_accelerator),
     )?;
+    // The tray of kept places (SPEC-024 REQ-178.2).
+    let design_tray =
+        MenuItem::with_id(app, TOGGLE_DESIGN_TRAY, "Design tray", true, Some("CmdOrCtrl+J"))?;
     let quit = MenuItem::with_id(app, QUIT, "Quit Peer Spec", true, Some("CmdOrCtrl+Q"))?;
 
     #[cfg(target_os = "macos")]
@@ -296,6 +300,7 @@ pub(crate) fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             &zoom_actual,
             &PredefinedMenuItem::separator(app)?,
             &design_full_screen,
+            &design_tray,
         ],
     )?;
 

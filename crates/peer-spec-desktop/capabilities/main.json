@@ -84,6 +84,7 @@
     "allow-design-composer-state",
     "allow-submit-design-request",
     "allow-design-request-places",
+    "allow-reattach-discussion-to-element",
     "allow-storage-usage",
     "allow-clear-temporary-storage",
     "allow-export-diagnostics",

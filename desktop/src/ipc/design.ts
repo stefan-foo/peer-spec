@@ -9,6 +9,7 @@ import type {
   DesignView,
   DesignViewAccounting,
   DesignViewRequest,
+  DiscussionAnchor,
   Draft,
   ShownDesignRequest,
   SubmitReceipt,
@@ -185,4 +186,28 @@ export function submitDesignRequest(request: DesignSubmitRequest): Promise<Submi
 /** `design_request_places`: the places of the request that started a discussion, or `null`. */
 export function designRequestPlaces(conversationId: string): Promise<ShownDesignRequest | null> {
   return call("design_request_places", { conversation_id: conversationId });
+}
+
+/**
+ * `reattach_discussion_to_element`: attaches an unattached design discussion to the picked
+ * element `target` (an `Element` place) of the design at `expectedRevision`, keeping the original
+ * evidence. Replaying `requestId` with the same input returns the same attachment; a stale
+ * `expectedAnchorVersion` is a `conflict`.
+ */
+export function reattachDiscussionToElement(
+  conversationId: string,
+  requestId: string,
+  expectedAnchorVersion: number,
+  relativePath: string,
+  expectedRevision: string,
+  target: DesignPlaceTarget,
+): Promise<DiscussionAnchor> {
+  return call("reattach_discussion_to_element", {
+    conversation_id: conversationId,
+    request_id: requestId,
+    expected_anchor_version: expectedAnchorVersion,
+    relative_path: relativePath,
+    expected_revision: expectedRevision,
+    target,
+  });
 }

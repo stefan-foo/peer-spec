@@ -338,7 +338,8 @@ const resumeHelp = "Continue conversation: your agent responds to what was writt
 export function sendAdvice({ snapshot, discoveringModels, modelName }: AdviceContext): SendAdvice {
   const { to, state, stateFailure, activeRunId, posting, submissionPending, loaded, draft, pendingAction } =
     snapshot;
-  const hasText = hasContent(snapshot);
+  // A design's selection may send an empty field (Polish, D32): the core says so.
+  const hasText = hasContent(snapshot) || state?.send_without_text === true;
   const unposted = draft.conversation_id === null;
   const none = (help: string): SendAdvice => ({ canSend: false, notice: null, help, resume: false });
   if (!loaded || posting) return none(helpFor(snapshot, null));
