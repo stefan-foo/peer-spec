@@ -355,12 +355,14 @@ export async function run(app) {
   // SCN-465: a script navigation leaves the design shown and lists the attempt.
   let held204;
   const sourceBefore =await window.evaluate(`document.querySelector(${JSON.stringify(DESIGN_FRAME)}).src`);
+  const blockedBeforeNavigation = await blockedControlText(window);
   const navigate = await designElementPoint(window, "#navigate");
   await window.clickAt(navigate.x, navigate.y);
   await window.waitUntil("the design to be shown after the navigation", async () =>
     (await inDesign(window, `document.getElementById("title")?.textContent`).catch(() => null)) === "Checkout",
   );
-  await window.waitUntil("the navigation to settle", () => new Promise((resolve) => setTimeout(() => resolve(true), 1_500)));
+  // The shield refreshes on a 2 s timer in design mode; wait for the count to move instead of a fixed pause.
+  await window.waitUntil("the shield to count the navigation", async () => (await blockedControlText(window)) !== blockedBeforeNavigation, { timeout: 8_000 });
   const afterNavigation = await blockedList(window);
   const sourceAfter = await window.evaluate(`document.querySelector(${JSON.stringify(DESIGN_FRAME)}).src`);
   check(afterNavigation.some((entry) => entry.kind === "Navigation"), `The script navigation is not listed: ${JSON.stringify(afterNavigation)}.`);
