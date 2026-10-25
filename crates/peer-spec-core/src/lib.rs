@@ -68,9 +68,9 @@ pub use collaboration::hosting::{
 pub use design::custom_properties::{CustomProperty, CustomPropertyKind, TokenSource};
 pub use design::edit::{DesignEdit, DesignEditElement, StyleProperty};
 pub use design::requests::{
-    DesignAction, DesignDraft, DesignDraftInput, DesignPlace, DesignPlaceBox, DesignPlaceDetails,
-    DesignPlaceInput, DesignPlaceTarget, DesignRequestListing, DesignSubmitRequest, DesignViewport,
-    DraftRevision, ShownDesignPlace, ShownDesignRequest,
+    CaptureResult, CapturedPicture, DesignAction, DesignDraft, DesignDraftInput, DesignPlace,
+    DesignPlaceBox, DesignPlaceDetails, DesignPlaceInput, DesignPlaceTarget, DesignRequestListing,
+    DesignSubmitRequest, DesignViewport, DraftRevision, ShownDesignPlace, ShownDesignRequest,
 };
 pub use design::views::{
     BlockedKind, BlockedReason, BlockedRequest, DesignBody, DesignRefusal, DesignRefusalStatus,

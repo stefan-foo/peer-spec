@@ -1,6 +1,7 @@
-//! Design drafts and requests (SPEC-024 T2.3): durable drafts, relocation, the one-transaction
-//! send through the shared submission path, the request's text, the composer's empty Send, the
-//! Discussions listing, the shown places and the agent context entry.
+//! Design drafts and requests (SPEC-024 T2.3, T4.2): durable drafts, relocation, the
+//! one-transaction send through the shared submission path, the request's text, the composer's
+//! empty Send, the Discussions listing, the shown places, the agent context entry and the
+//! request's pictures as message attachments.
 use super::*;
 use crate::agent::{DesignComposerRequest, SubmitAction, SubmitRequest};
 use crate::anchors::{AnchorResolution, Utf16Range};
@@ -187,7 +188,66 @@ impl Fixture {
     }
 
     fn send(&self, request: DesignSubmitRequest) -> Result<SubmitReceipt, WorkbenchError> {
-        self.app.submit_design_request(WINDOW, request)
+        self.send_with(request, Vec::new())
+    }
+
+    fn send_with(
+        &self,
+        request: DesignSubmitRequest,
+        pictures: Vec<CapturedPicture>,
+    ) -> Result<SubmitReceipt, WorkbenchError> {
+        self.app.submit_design_request(WINDOW, request, pictures)
+    }
+
+    /// The attachments of message `message_id`, in order.
+    fn message_attachments(&self, message_id: &str) -> Vec<crate::attachments::Attachment> {
+        crate::attachments::list(
+            &self.app.writer().unwrap().store.connection,
+            crate::attachments::Holder::Message(message_id),
+        )
+        .unwrap()
+    }
+
+    /// The `design_pictures` rows of `message_id`: ordinal, screen, attachment ordinal, reason.
+    fn pictures(&self, message_id: &str) -> Vec<(i64, String, Option<i64>, Option<String>)> {
+        let state = self.app.writer().unwrap();
+        let mut query = state
+            .store
+            .connection
+            .prepare(
+                "SELECT ordinal,screen_path,attachment_ordinal,no_picture_reason FROM design_pictures
+                 WHERE message_id=?1 AND role='Request' ORDER BY ordinal",
+            )
+            .unwrap();
+        query
+            .query_map([message_id], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            })
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    }
+
+    /// The selection dialog on `place` with `text` and the files `attached` added to it.
+    fn dialog_with_files(
+        &self,
+        place: &DesignPlaceInput,
+        text: &str,
+        attached: &[Vec<u8>],
+    ) -> crate::conversations::Draft {
+        let mut draft = self.dialog(place, text);
+        for (index, bytes) in attached.iter().enumerate() {
+            draft = self
+                .app
+                .add_draft_attachment(
+                    &draft.id,
+                    draft.revision,
+                    &format!("notes-{index}.txt"),
+                    bytes,
+                )
+                .unwrap();
+        }
+        draft
     }
 
     fn count(&self, sql: &str, parameter: &str) -> i64 {
@@ -1004,4 +1064,304 @@ fn a_screen_request_is_recorded_with_its_message_and_names_no_place() {
             .unwrap()
             .is_none()
     );
+}
+
+/// A PNG header of `width` × `height` pixels followed by `padding` bytes: what the core reads of
+/// an image is its signature and header.
+fn png(width: u32, height: u32, padding: usize) -> Vec<u8> {
+    let mut bytes = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+    bytes.extend(width.to_be_bytes());
+    bytes.extend(height.to_be_bytes());
+    bytes.extend([8, 6, 0, 0, 0, 0x12, 0x34, 0x56, 0x78]);
+    bytes.resize(bytes.len() + padding, 0);
+    bytes
+}
+
+fn captured(bytes: Vec<u8>) -> CapturedPicture {
+    CapturedPicture {
+        screen_path: DESIGN.into(),
+        variant: None,
+        result: CaptureResult::Captured(bytes),
+    }
+}
+
+/// SPEC-024 T4.2 (REQ-183.2, D53): a picture follows the dialog's own attachments on the posted
+/// message and its screen and order are recorded beside it.
+#[test]
+fn a_picture_is_attached_after_the_dialogs_attachments_with_its_screen() {
+    let fixture = Fixture::new();
+    let current = fixture.element("<button", "");
+    let dialog = fixture.dialog_with_files(&current, "Make it blue", &[b"spacing notes".to_vec()]);
+    let saved = fixture.save(Vec::new(), "");
+    let picture = png(786, 1704, 64);
+    let receipt = fixture
+        .send_with(
+            fixture.request(&saved, Some(&dialog), Some(current), DesignAction::Describe),
+            vec![captured(picture.clone())],
+        )
+        .unwrap();
+    let attachments = fixture.message_attachments(&receipt.message_id);
+    let names: Vec<_> = attachments.iter().map(|item| item.name.as_str()).collect();
+    assert_eq!(names, ["notes-0.txt", "screen-1.png"]);
+    let shot = &attachments[1];
+    assert_eq!(
+        (
+            shot.media_type.as_str(),
+            shot.width,
+            shot.height,
+            shot.bytes
+        ),
+        ("image/png", Some(786), Some(1704), picture.len() as u64)
+    );
+    assert!(
+        crate::storage::object_path(fixture.app.core.directory(), &shot.digest)
+            .unwrap()
+            .is_file()
+    );
+    assert_eq!(
+        fixture.pictures(&receipt.message_id),
+        [(1, DESIGN.to_owned(), Some(1), None)]
+    );
+}
+
+/// SPEC-024 T4.2: a picture is a PNG or JPEG of one of the request's screens; anything else
+/// refuses the send with nothing written.
+#[test]
+fn a_picture_with_a_wrong_signature_or_screen_is_refused_with_nothing_written() {
+    let fixture = Fixture::new();
+    let saved = fixture.save(vec![fixture.element("<p", "hero")], "");
+    let request = fixture.request(&saved, None, None, DesignAction::Describe);
+    let written = fixture.written();
+    let mut gif = b"GIF89a".to_vec();
+    gif.extend([16, 0, 16, 0, 0, 0, 0, b';']);
+    for (pictures, expected) in [
+        (
+            vec![captured(b"not a picture".to_vec())],
+            "not a PNG or JPEG",
+        ),
+        (vec![captured(gif)], "not a PNG or JPEG"),
+        (
+            vec![captured(b"\x89PNG\r\n\x1a\nbroken".to_vec())],
+            "header",
+        ),
+        (
+            vec![CapturedPicture {
+                screen_path: "designs/other.html".into(),
+                ..captured(png(10, 10, 0))
+            }],
+            "none of the request's places",
+        ),
+        (
+            vec![captured(png(10, 10, 0)), captured(png(20, 20, 0))],
+            "more than one picture",
+        ),
+        (
+            vec![CapturedPicture {
+                variant: Some(1),
+                ..captured(png(10, 10, 0))
+            }],
+            "variants",
+        ),
+    ] {
+        let error = fixture.send_with(request.clone(), pictures).unwrap_err();
+        assert!(
+            matches!(&error, WorkbenchError::InvalidInput(message) if message.contains(expected)),
+            "{error}"
+        );
+        assert_eq!(fixture.written(), written);
+    }
+    assert!(fixture.stored().is_some(), "the design draft is kept");
+}
+
+/// SPEC-024 T4.2 (REQ-183.1): a picture over 3.75 MiB or over 2576 pixels a side is refused.
+#[test]
+fn an_oversized_picture_is_refused_with_nothing_written() {
+    let fixture = Fixture::new();
+    let saved = fixture.save(vec![fixture.element("<p", "hero")], "");
+    let request = fixture.request(&saved, None, None, DesignAction::Describe);
+    let written = fixture.written();
+    for picture in [
+        png(800, 600, crate::attachments::MAX_IMAGE_BYTES as usize),
+        png(MAXIMUM_PICTURE_EDGE + 1, 100, 0),
+    ] {
+        let error = fixture
+            .send_with(request.clone(), vec![captured(picture)])
+            .unwrap_err();
+        assert!(matches!(error, WorkbenchError::Limit(_)), "{error}");
+        assert_eq!(fixture.written(), written);
+    }
+    fixture
+        .send_with(request, vec![captured(png(MAXIMUM_PICTURE_EDGE, 100, 0))])
+        .unwrap();
+}
+
+/// SPEC-024 T4.2 (REQ-183.2): pictures count toward the message's attachment limits with the
+/// dialog's attachments; over 10 attachments or 32 MiB the send is refused with that limit's
+/// reason and nothing is posted.
+#[test]
+fn pictures_over_the_messages_attachment_limits_refuse_the_send_with_nothing_posted() {
+    let fixture = Fixture::new();
+    let current = fixture.element("<button", "");
+    let small: Vec<Vec<u8>> = (0..crate::attachments::MAX_ATTACHMENTS)
+        .map(|index| format!("note {index}").into_bytes())
+        .collect();
+    let large = vec![b'a'; 15 * 1024 * 1024];
+    for (attached, reason) in [
+        (small, "at most 10 attachments"),
+        (vec![large.clone(), large], "32 MB together"),
+    ] {
+        let dialog = fixture.dialog_with_files(&current, "Make it blue", &attached);
+        let saved = fixture.save(Vec::new(), "");
+        let written = fixture.written();
+        let error = fixture
+            .send_with(
+                fixture.request(
+                    &saved,
+                    Some(&dialog),
+                    Some(current.clone()),
+                    DesignAction::Describe,
+                ),
+                vec![captured(png(800, 600, 3 * 1024 * 1024))],
+            )
+            .unwrap_err();
+        assert!(
+            matches!(&error, WorkbenchError::Limit(message) if message.contains(reason)),
+            "{error}"
+        );
+        assert_eq!(fixture.written(), written, "nothing is posted");
+        assert_eq!(
+            fixture.count("SELECT COUNT(*) FROM design_pictures WHERE ?1=?1", ""),
+            0
+        );
+        assert!(fixture.stored().is_some(), "the design draft is kept");
+        let kept = fixture.app.read_draft(&dialog.id).unwrap();
+        assert_eq!(
+            (kept.conversation_id, kept.revision),
+            (None, dialog.revision)
+        );
+        fixture
+            .app
+            .clear_design_draft(&saved.id, saved.revision)
+            .unwrap();
+    }
+}
+
+/// SPEC-024 T4.2 (REQ-183.4): a failed capture is recorded with its reason and the request is
+/// still sent.
+#[test]
+fn a_failed_capture_is_recorded_with_its_reason() {
+    let fixture = Fixture::new();
+    let saved = fixture.save(vec![fixture.element("<p", "hero")], "");
+    let receipt = fixture
+        .send_with(
+            fixture.request(&saved, None, None, DesignAction::Describe),
+            vec![CapturedPicture {
+                screen_path: DESIGN.into(),
+                variant: None,
+                result: CaptureResult::Failed("  The window was minimised.  ".into()),
+            }],
+        )
+        .unwrap();
+    assert!(fixture.message_attachments(&receipt.message_id).is_empty());
+    assert_eq!(
+        fixture.pictures(&receipt.message_id),
+        [(
+            1,
+            DESIGN.to_owned(),
+            None,
+            Some("The window was minimised.".to_owned())
+        )]
+    );
+    let saved = fixture.save(vec![fixture.element("<p", "hero")], "");
+    let error = fixture
+        .send_with(
+            fixture.request(&saved, None, None, DesignAction::Describe),
+            vec![CapturedPicture {
+                screen_path: DESIGN.into(),
+                variant: None,
+                result: CaptureResult::Failed(" ".into()),
+            }],
+        )
+        .unwrap_err();
+    assert!(matches!(error, WorkbenchError::InvalidInput(_)), "{error}");
+}
+
+/// SPEC-024 T4.2 (D53): a retry with the same identity returns the stored receipt and drops its
+/// pictures.
+#[test]
+fn a_retry_returns_the_receipt_and_drops_its_pictures() {
+    let fixture = Fixture::new();
+    let saved = fixture.save(vec![fixture.element("<p", "hero")], "");
+    let request = fixture.request(&saved, None, None, DesignAction::Describe);
+    let receipt = fixture
+        .send_with(request.clone(), vec![captured(png(800, 600, 0))])
+        .unwrap();
+    let written = fixture.written();
+    let retried = png(400, 300, 0);
+    assert_eq!(
+        fixture
+            .send_with(request.clone(), vec![captured(retried.clone())])
+            .unwrap(),
+        receipt
+    );
+    assert_eq!(
+        fixture
+            .send_with(request, vec![captured(b"not a picture".to_vec())])
+            .unwrap(),
+        receipt,
+        "a retry does not look at its pictures"
+    );
+    assert_eq!(fixture.written(), written);
+    assert_eq!(fixture.message_attachments(&receipt.message_id).len(), 1);
+    assert_eq!(fixture.pictures(&receipt.message_id).len(), 1);
+    assert!(
+        !crate::storage::object_path(fixture.app.core.directory(), &files::digest(&retried))
+            .unwrap()
+            .exists(),
+        "the retry's picture is not installed"
+    );
+}
+
+/// SPEC-024 T4.2: a picture goes with its discussion; once nothing references it, the storage
+/// sweep removes its object.
+#[test]
+fn a_picture_is_swept_once_its_discussion_is_deleted() {
+    let fixture = Fixture::new();
+    let saved = fixture.save(vec![fixture.element("<p", "hero")], "");
+    let receipt = fixture
+        .send_with(
+            fixture.request(&saved, None, None, DesignAction::Describe),
+            vec![captured(png(800, 600, 16))],
+        )
+        .unwrap();
+    let digest = fixture.message_attachments(&receipt.message_id)[0]
+        .digest
+        .clone();
+    let object = crate::storage::object_path(fixture.app.core.directory(), &digest).unwrap();
+    let sweep = || {
+        fixture
+            .app
+            .clear_storage(&Cancellation::new(), std::time::Duration::ZERO)
+            .unwrap()
+    };
+    sweep();
+    assert!(object.is_file(), "the message keeps its picture");
+    let preview = fixture
+        .app
+        .preview_discussion_deletion(&receipt.conversation_id)
+        .unwrap();
+    fixture
+        .app
+        .delete_discussion(&receipt.conversation_id, &preview.revision_token)
+        .unwrap();
+    assert_eq!(
+        fixture.count("SELECT COUNT(*) FROM design_pictures WHERE ?1=?1", ""),
+        0
+    );
+    assert_eq!(
+        fixture.count("SELECT COUNT(*) FROM attachments WHERE ?1=?1", ""),
+        0
+    );
+    sweep();
+    assert!(!object.exists(), "the unreferenced picture is swept");
 }
