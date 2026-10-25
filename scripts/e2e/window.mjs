@@ -88,6 +88,7 @@ const KEYS = {
   "=": { key: "=", code: "Equal", keyCode: 187 },
   "[": { key: "[", code: "BracketLeft", keyCode: 219 },
   "]": { key: "]", code: "BracketRight", keyCode: 221 },
+  "\\": { key: "\\", code: "Backslash", keyCode: 220 },
 };
 
 function keyDefinition(key) {
