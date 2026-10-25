@@ -154,6 +154,7 @@ check; D13 after SPEC-021.
 | D64 | **The mode button is "Design mode"** (and "Done" while on), so it does not repeat the "Design" document tab. |
 | D65 | **First use and discovery:** "Design a screen…" (REQ-187) moves from increment 8 to increment 2 (T2.7); the Documents ▾ menu lists designs and canvases in their own "Designs" group; a specification with no design shows "Design a screen…" in its menu, and an empty canvas shows "Add a screen" at its centre; Add on a canvas holds New screen…, Section and Existing HTML file… only (State of selected screen and Variations of selected screen are cut: the strip's Variations and Add states cover them). |
 | D66 | **Design surface fit:** entering design mode lets a pinned Discussions panel float (as the existing width-priority rule does) and restores it on Done; the design bar puts the tools at the start (Select, Area, Tweaks, Undo, Redo) and size and full screen at the end; blocked requests show as a quiet shield icon with a count at the end of the bar, with details in its popover; the default size is the design's `<meta name="viewport">` width or the canvas node's size when present, else the size last used in that specification, else Fit width; while a request cooks, a small "cooking" marker shows at place 1 on the design; the frame gets a 1 px edge and the served copy uses thin overlay scrollbars (served copy only, never the file). |
+| D67 | **Nothing about design where there is no design.** Most specifications are backend or text-only, so a specification (and a project) without any design or canvas shows no design controls, groups, starters, settings or tools: no Designs group, no Design mode button, no design-system entry, no Version history entry. The one way in is **Design a screen…** as the last item of the specification's ⋯ menu in the navigator. Design controls appear once the specification holds a design or canvas, and only on those documents; "Use as design system" appears only in the menu of a specification that holds designs. |
 
 ## Terms
 
@@ -481,8 +482,9 @@ takes it up. Open in browser (REQ-176) covers showing a design outside the app.
    the design system's tokens stylesheet, custom properties on `:root` for colours and spacing, states read from the
    address's fragment, no API calls (fixtures instead), only the D4 hosts for remote files, the variation markup
    (REQ-230.2), and the canvas format (D39) when a canvas is involved.
-3. The Documents ▾ menu SHALL list a specification's designs and canvases in their own **Designs** group; when the
-   specification has none, the group SHALL show **Design a screen…** as its only item (D65).
+3. The Documents ▾ menu SHALL list a specification's designs and canvases in their own **Designs** group, shown
+   only when the specification has at least one (D65, D67). A specification without designs SHALL show no design
+   control anywhere except **Design a screen…** as the last item of its ⋯ menu in the navigator (D67).
 4. A canvas without screens SHALL show **Add a screen** at its centre; it does what Add ▸ New screen… does (REQ-237)
    (D65).
 
