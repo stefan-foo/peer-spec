@@ -2,7 +2,7 @@
 use super::{CurrentAnchorSource, DiscussionAnchor, attach_discussion, retained_source};
 use crate::{
     Cancellation, Workbench, WorkbenchError,
-    anchors::{AnchorKind, SourceAnchor, Utf16Range},
+    anchors::{AnchorKind, ElementPlace, SourceAnchor, StandIn, Utf16Range},
     conversations::{
         DiscussionCursor, DiscussionFilter, DiscussionScope, DiscussionSort, DiscussionSummary,
         required_conversation, valid_id,
@@ -82,6 +82,82 @@ pub struct ReattachmentRequest<'a> {
     pub expected_revision: &'a str,
     pub selection: Utf16Range,
     pub kind: AnchorKind,
+}
+
+/// Immutable element evidence supplied when a design discussion is reattached by clicking an
+/// element (REQ-182.3).
+pub struct ElementReattachmentRequest<'a> {
+    pub expected_anchor_version: i64,
+    pub relative_path: &'a str,
+    pub expected_revision: &'a str,
+    /// The clicked element's start-tag offset (`data-ps-at`), or its nearest source element's.
+    pub offset: u64,
+    /// The clicked element when it has no place of its own.
+    pub stand_in: Option<StandIn>,
+}
+
+/// What a reattachment selects: source in a Markdown document or an element of a design.
+enum ReattachmentTarget {
+    Source {
+        selection: Utf16Range,
+        kind: AnchorKind,
+    },
+    Element {
+        offset: u64,
+        stand_in: Option<StandIn>,
+    },
+}
+
+/// One reattachment request, whatever it selects.
+struct Reattachment<'a> {
+    expected_anchor_version: i64,
+    relative_path: &'a str,
+    expected_revision: &'a str,
+    target: ReattachmentTarget,
+}
+
+impl ReattachmentTarget {
+    /// Whether a recorded reattachment `anchor` was captured from this selection in `source`, its
+    /// retained revision.
+    fn selected(&self, anchor: &SourceAnchor, source: &[u8]) -> Result<bool, WorkbenchError> {
+        Ok(match self {
+            Self::Source { selection, kind } => {
+                let range = crate::anchors::utf16_range_to_utf8(source, *selection)
+                    .map_err(crate::anchor_error)?;
+                anchor.range() == range && anchor.kind() == *kind
+            }
+            Self::Element { offset, stand_in } => {
+                anchor.range().start() == *offset
+                    && anchor.element().is_some_and(|landmarks| {
+                        landmarks.scope == crate::anchors::ElementScope::Element
+                            && landmarks.stand_in == *stand_in
+                    })
+            }
+        })
+    }
+
+    fn is_element(&self) -> bool {
+        matches!(self, Self::Element { .. })
+    }
+
+    fn capture(
+        &self,
+        snapshot: &crate::anchors::SourceSnapshot,
+    ) -> Result<SourceAnchor, WorkbenchError> {
+        match self {
+            Self::Source { selection, kind } => {
+                SourceAnchor::capture_utf16(snapshot, *selection, *kind)
+            }
+            Self::Element { offset, stand_in } => SourceAnchor::capture_element(
+                snapshot,
+                ElementPlace::Element {
+                    offset: *offset,
+                    stand_in: stand_in.clone(),
+                },
+            ),
+        }
+        .map_err(crate::anchor_error)
+    }
 }
 
 impl Workbench {
@@ -183,6 +259,51 @@ impl Workbench {
         request_id: &str,
         request: ReattachmentRequest<'_>,
     ) -> Result<DiscussionAnchor, WorkbenchError> {
+        self.reattach(
+            conversation_id,
+            request_id,
+            Reattachment {
+                expected_anchor_version: request.expected_anchor_version,
+                relative_path: request.relative_path,
+                expected_revision: request.expected_revision,
+                target: ReattachmentTarget::Source {
+                    selection: request.selection,
+                    kind: request.kind,
+                },
+            },
+        )
+    }
+
+    /// Reattaches a design discussion to the clicked element (REQ-182.3), appending evidence as
+    /// [`Self::reattach_discussion`] does; a discussion on Markdown source cannot take an
+    /// element, nor a design discussion a source range.
+    pub fn reattach_discussion_to_element(
+        &self,
+        conversation_id: &str,
+        request_id: &str,
+        request: ElementReattachmentRequest<'_>,
+    ) -> Result<DiscussionAnchor, WorkbenchError> {
+        self.reattach(
+            conversation_id,
+            request_id,
+            Reattachment {
+                expected_anchor_version: request.expected_anchor_version,
+                relative_path: request.relative_path,
+                expected_revision: request.expected_revision,
+                target: ReattachmentTarget::Element {
+                    offset: request.offset,
+                    stand_in: request.stand_in,
+                },
+            },
+        )
+    }
+
+    fn reattach(
+        &self,
+        conversation_id: &str,
+        request_id: &str,
+        request: Reattachment<'_>,
+    ) -> Result<DiscussionAnchor, WorkbenchError> {
         valid_id(request_id)?;
         let specification_id = {
             let state = self.writer()?;
@@ -195,14 +316,11 @@ impl Workbench {
             if let Some(event) = read_event(&state.store, "WHERE request_id=?1", request_id)? {
                 let bytes =
                     retained_source(&state.store.directory, event.anchor.original_revision())?;
-                let range = crate::anchors::utf16_range_to_utf8(&bytes, request.selection)
-                    .map_err(crate::anchor_error)?;
                 if event.conversation_id != conversation_id
                     || event.version.checked_sub(1) != Some(request.expected_anchor_version)
                     || event.anchor.relative_path() != request.relative_path
                     || event.anchor.original_revision() != request.expected_revision
-                    || event.anchor.range() != range
-                    || event.anchor.kind() != request.kind
+                    || !request.target.selected(&event.anchor, &bytes)?
                 {
                     return Err(WorkbenchError::Conflict(
                         "This reattachment request has different captured input.".into(),
@@ -215,6 +333,17 @@ impl Workbench {
                         WorkbenchError::RecoveryRequired("Inline anchor is missing.".into())
                     });
             }
+            let original = original_anchor(
+                &state.store.connection,
+                &state.store.directory,
+                conversation_id,
+            )?;
+            if (original.kind() == AnchorKind::Element) != request.target.is_element() {
+                return Err(WorkbenchError::Conflict(
+                    "A design discussion is reattached to an element, a document discussion to a passage."
+                        .into(),
+                ));
+            }
             conversation.require_specification()?.to_owned()
         };
         let snapshot = self.source_snapshot_with_cancellation(
@@ -225,8 +354,7 @@ impl Workbench {
         snapshot
             .require_revision(request.expected_revision)
             .map_err(crate::anchor_error)?;
-        let anchor = SourceAnchor::capture_utf16(&snapshot, request.selection, request.kind)
-            .map_err(crate::anchor_error)?;
+        let anchor = request.target.capture(&snapshot)?;
         // Retain the evidence object before the writer; an unused object expires in maintenance.
         self.core
             .objects()

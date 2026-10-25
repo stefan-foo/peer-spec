@@ -779,3 +779,42 @@ fn attachments_have_a_pinned_shape_with_explicit_null_sizes() {
             "width": null, "height": null, "digest": digest}),
     );
 }
+
+#[test]
+fn element_anchor_landmarks_have_a_pinned_shape() {
+    use crate::anchors::{
+        AnchorKind, ElementLandmarks, ElementScope, Region, StandIn, StandInReason,
+    };
+    pinned(AnchorKind::Element, json!("Element"));
+    pinned(
+        ElementLandmarks {
+            scope: ElementScope::WholeDesign,
+            tag: "html".into(),
+            id: None,
+            classes: vec!["dark".into()],
+            path: vec![],
+            text_excerpt: "Pay".into(),
+            stand_in: None,
+            region: Some(Region {
+                x: 1.5,
+                y: 0.0,
+                width: 20.0,
+                height: 10.0,
+                viewport_width: 393,
+                viewport_height: 852,
+            }),
+        },
+        json!({"scope": "WholeDesign", "tag": "html", "id": null, "classes": ["dark"],
+            "path": [], "text_excerpt": "Pay", "stand_in": null,
+            "region": {"x": 1.5, "y": 0.0, "width": 20.0, "height": 10.0,
+                "viewport_width": 393, "viewport_height": 852}}),
+    );
+    pinned(
+        StandIn {
+            reason: StandInReason::BrowserAdded,
+            path: vec!["html".into(), "tbody".into()],
+            text_excerpt: String::new(),
+        },
+        json!({"reason": "BrowserAdded", "path": ["html", "tbody"], "text_excerpt": ""}),
+    );
+}
