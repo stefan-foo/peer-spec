@@ -155,7 +155,7 @@
           "type": "array"
         }
       },
-      "purpose": "The boxes of the places the host set (setPlaces), by their offsets, after a resize, scroll or change of the document, or when measured. bounds is null when no element carries the offset; visible is false when it is not drawn (hidden or empty)."
+      "purpose": "The boxes of the places the host set (setPlaces), by their offsets, after a resize, scroll or change of the document, or when measured. bounds is null when no element carries the offset; visible is false when it is not drawn (hidden or empty); styles are the element's computed styles now (null without an element), which the properties panel shows."
     },
     "clear": {
       "fields": {
@@ -435,6 +435,11 @@
         "limit": "maximumOffset",
         "minimum": 0,
         "type": "integer"
+      },
+      "styles": {
+        "nullable": true,
+        "record": "computedStyles",
+        "type": "record"
       },
       "visible": {
         "type": "boolean"

@@ -336,6 +336,7 @@ const RECORDS: &[Record] = &[
             Field::offset("offset"),
             Field::new("bounds", Kind::Record("bounds")).nullable(),
             Field::new("visible", Kind::Boolean),
+            Field::new("styles", Kind::Record("computedStyles")).nullable(),
         ],
     },
     Record {
@@ -437,7 +438,7 @@ const MESSAGES: &[Message] = &[
     },
     Message {
         name: "boxes",
-        purpose: "The boxes of the places the host set (setPlaces), by their offsets, after a resize, scroll or change of the document, or when measured. bounds is null when no element carries the offset; visible is false when it is not drawn (hidden or empty).",
+        purpose: "The boxes of the places the host set (setPlaces), by their offsets, after a resize, scroll or change of the document, or when measured. bounds is null when no element carries the offset; visible is false when it is not drawn (hidden or empty); styles are the element's computed styles now (null without an element), which the properties panel shows.",
         fields: &[Field::new("places", Kind::Records("placeBounds")).limited("maximumPlaces")],
     },
 ];
@@ -723,7 +724,7 @@ pub struct DesignPick {
 }
 
 /// The box of one place the host set (`setPlaces`), by its offset.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 #[cfg_attr(test, derive(serde::Deserialize))]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct PlaceBounds {
@@ -732,6 +733,9 @@ pub struct PlaceBounds {
     pub bounds: Option<DesignBounds>,
     /// False when the element is not drawn at this size (hidden or empty), REQ-179.3.
     pub visible: bool,
+    /// The element's computed styles now, which the properties panel shows (REQ-180.2); `None`
+    /// when no element carries the offset. Reported by the frame, never used to decide a write.
+    pub styles: Option<ComputedStyles>,
 }
 
 /// A pick as the frame reported it, before the view checks its offset.
@@ -982,6 +986,9 @@ pub(crate) fn parse_frame_message(envelope: &Value, tool_active: bool) -> FrameM
                     offset: offset_of(whole_number(&entry["offset"]).unwrap_or_default()),
                     bounds: bounds_of(&entry["bounds"]),
                     visible: entry["visible"].as_bool().unwrap_or_default(),
+                    styles: entry["styles"]
+                        .is_object()
+                        .then(|| styles_of(&entry["styles"])),
                 })
                 .collect(),
         ),

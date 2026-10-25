@@ -1057,7 +1057,9 @@ fn places_named_by_the_frame_must_be_start_tags_of_the_revision() {
         check("clear", json!({ "shift": false })),
         DesignMessage::Clear { shift: false }
     );
-    let place = |offset: u32| json!({ "offset": offset, "bounds": null, "visible": false });
+    let place = |offset: u32| {
+        json!({ "offset": offset, "bounds": null, "visible": false, "styles": null })
+    };
     assert_eq!(
         check(
             "boxes",
@@ -1069,11 +1071,13 @@ fn places_named_by_the_frame_must_be_start_tags_of_the_revision() {
                     offset: paragraph,
                     bounds: None,
                     visible: false,
+                    styles: None,
                 },
                 PlaceBounds {
                     offset: body,
                     bounds: None,
                     visible: false,
+                    styles: None,
                 },
             ],
         }
