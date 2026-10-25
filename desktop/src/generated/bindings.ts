@@ -3575,6 +3575,11 @@ export type PlaceBounds = {
 	bounds: DesignBounds | null,
 	/**  False when the element is not drawn at this size (hidden or empty), REQ-179.3. */
 	visible: boolean,
+	/**
+	 *  The element's computed styles now, which the properties panel shows (REQ-180.2); `None`
+	 *  when no element carries the offset. Reported by the frame, never used to decide a write.
+	 */
+	styles: ComputedStyles | null,
 };
 
 /**  Why a picked element's place is where it is (REQ-179.4, D22). */

@@ -611,39 +611,42 @@ fn hover_clear_and_boxes_are_bounded() {
         parse_frame_message(&envelope("clear", json!({ "shift": true })), false),
         FrameMessage::Clear { shift: true }
     );
-    let place = |offset: u64| json!({ "offset": offset, "bounds": bounds(), "visible": true });
-    assert_eq!(
-        parse_frame_message(
-            &envelope(
-                "boxes",
-                json!({ "places": [place(7), { "offset": 9, "bounds": null, "visible": false }] })
-            ),
-            false
+    let place = |offset: u64| {
+        json!({ "offset": offset, "bounds": bounds(), "visible": true, "styles": styles() })
+    };
+    let FrameMessage::Boxes(places) = parse_frame_message(
+        &envelope(
+            "boxes",
+            json!({ "places": [place(7), { "offset": 9, "bounds": null, "visible": false, "styles": null }] }),
         ),
-        FrameMessage::Boxes(vec![
-            PlaceBounds {
-                offset: 7,
-                bounds: Some(box_of),
-                visible: true,
-            },
-            PlaceBounds {
-                offset: 9,
-                bounds: None,
-                visible: false,
-            },
-        ])
+        false,
+    ) else {
+        panic!("well-formed boxes parse");
+    };
+    assert_eq!(
+        places
+            .iter()
+            .map(|place| (place.offset, place.bounds, place.visible))
+            .collect::<Vec<_>>(),
+        vec![(7, Some(box_of), true), (9, None, false)]
     );
+    // The styles follow the element, so the properties panel shows its values after a change.
+    assert_eq!(
+        places[0].styles.as_ref().map(|styles| styles.padding.as_str()),
+        Some("8px 16px")
+    );
+    assert_eq!(places[1].styles, None);
     for (payload, expected) in [
         (
             json!({ "places": vec![place(7); 25] }),
             "places has 25 items, more than 24",
         ),
         (
-            json!({ "places": [{ "place": 0, "offset": 7, "bounds": null, "visible": true }] }),
+            json!({ "places": [{ "place": 0, "offset": 7, "bounds": null, "visible": true, "styles": null }] }),
             "places: it has the unknown field \"place\"",
         ),
         (
-            json!({ "places": [{ "offset": 7, "bounds": bounds() }] }),
+            json!({ "places": [{ "offset": 7, "bounds": bounds(), "styles": null }] }),
             "places: visible is missing",
         ),
     ] {
