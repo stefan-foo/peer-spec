@@ -71,6 +71,10 @@
   border-radius: var(--radius-medium);
 }
 
+.design-blocked-count {
+  font-variant-numeric: tabular-nums;
+}
+
 .design-bar-text-button:hover,
 .design-bar-text-button[aria-expanded="true"] {
   color: var(--color-text);

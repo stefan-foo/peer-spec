@@ -9,19 +9,19 @@ import "./design.css";
 
 /**
  * The split button in the pointer control's slot of the document bar while a design is open
- * (SPEC-024 REQ-174.1): its main action is Design, which enters design mode, and Done while in it,
- * which leaves it. Its menu holds Open in browser and Save as standalone HTML…, both disabled until
- * their features exist, and Show source, which switches to the source view.
+ * (SPEC-024 REQ-174.1, D64): its main action is Design mode, which enters it, and Done while in it,
+ * which leaves it. Its menu lists only what works now: Open in browser, and Show source, which
+ * switches to the source view. It shows for designs only (D67).
  */
 export function DesignButton() {
-  const { designMode, enter, done } = useDesignMode();
+  const { designMode, enter, done, openInBrowser } = useDesignMode();
   const { setMode } = useReaderControls();
   const [menuOpen, setMenuOpen] = useState(false);
   const variant = designMode ? "prominent" : "borderless";
   return (
     <span className="design-button" data-active={designMode || undefined}>
       <Button size="small" variant={variant} onClick={designMode ? done : enter}>
-        {designMode ? "Done" : "Design"}
+        {designMode ? "Done" : "Design mode"}
       </Button>
       <MenuButton
         label="More design actions"
@@ -31,18 +31,7 @@ export function DesignButton() {
         open={menuOpen}
         onOpenChange={setMenuOpen}
         actions={[
-          {
-            label: "Open in browser",
-            disabled: true,
-            title: "Opening a design in the browser isn’t available yet",
-            onSelect: () => undefined,
-          },
-          {
-            label: "Save as standalone HTML…",
-            disabled: true,
-            title: "Saving a design as one file isn’t available yet",
-            onSelect: () => undefined,
-          },
+          { label: "Open in browser", onSelect: openInBrowser },
           {
             label: "Show source",
             separated: true,

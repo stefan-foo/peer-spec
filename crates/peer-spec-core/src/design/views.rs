@@ -175,6 +175,9 @@ pub struct DesignView {
     /// False in a project not marked trusted (D24): no script runs and the frame's sandbox must
     /// not include `allow-scripts`.
     pub scripts: bool,
+    /// The width the design declares with `<meta name="viewport">` (design §5), which the
+    /// interface shows it at unless the person chose another size (REQ-175.2).
+    pub declared_viewport_width: Option<u32>,
 }
 
 /// What a blocked request was for.
@@ -799,12 +802,16 @@ impl Workbench {
                 "The design is outside this specification inventory.".into(),
             ));
         }
-        let (_, revision) = read_design_text(&specification_root, &in_specification, cancellation)?;
+        let (text, revision) =
+            read_design_text(&specification_root, &in_specification, cancellation)?;
         if &revision != expected_revision {
             return Err(WorkbenchError::Conflict(
                 "The design changed after it was read. Reload it.".into(),
             ));
         }
+        let declared_viewport_width = SourceMap::parse(&text)
+            .map_err(|error| WorkbenchError::InvalidInput(error.to_string()))?
+            .declared_viewport_width();
         let design = match &placement.specification_folder {
             Some(folder) => folder.join_path(&in_specification),
             None => in_specification,
@@ -833,6 +840,7 @@ impl Workbench {
             url,
             revision,
             scripts: placement.scripts,
+            declared_viewport_width,
         })
     }
 

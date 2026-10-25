@@ -48,7 +48,7 @@ type LinkPopover = { kind: "external"; url: string } | { kind: "other"; url: str
  * message goes through the core first (`check_design_message`) and only view state is acted on.
  * A navigation the frame made despite the protocol's 204 answers shows as an extra `load` event,
  * which re-registers the view and lists "Navigation blocked" (design §4). In design mode the
- * design bar above the frame holds the size control, full screen and the blocked-requests control.
+ * design bar above the frame holds, at its end, the size control, full screen and the blocked-requests shield (D66).
  */
 export function DesignSurface({
   specification,
@@ -68,7 +68,12 @@ export function DesignSurface({
   /** An Escape the frame forwarded; the reader decides what it ends. */
   onEscape: () => void;
 }) {
-  const { designMode, fullScreen, setFullScreen, size, setSize } = useDesignMode();
+  const { designMode, fullScreen, setFullScreen, size,
+    setSize,
+    declareViewportWidth,
+    openInBrowserFailure,
+    dismissOpenInBrowserFailure,
+  } = useDesignMode();
   const [view, setView] = useState<DesignView | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [accounting, setAccounting] = useState<DesignViewAccounting | null>(null);
@@ -129,6 +134,7 @@ export function DesignSurface({
             return;
           }
           current.current = { view: registered, path };
+          declareViewportWidth(specification.id, path, registered.declared_viewport_width);
           loads.current = 0;
           setFailure(null);
           setLinkPopover(null);
@@ -139,7 +145,7 @@ export function DesignSurface({
         },
       );
     },
-    [specification.id, path, revision],
+    [specification.id, path, revision, declareViewportWidth],
   );
 
   // A new revision, another design or a change of trust registers a new view; a view of the same
@@ -360,7 +366,6 @@ export function DesignSurface({
     </>
   ) : (
     <>
-      <BlockedRequests accounting={accounting} />
       <SizeControl size={size} scale={scale} onChange={setSize} />
       <IconButton
         size="small"
@@ -369,6 +374,7 @@ export function DesignSurface({
         icon={<Icon name={fullScreen ? "collapse" : "expand"} size={14} />}
         onClick={toggleFullScreen}
       />
+      <BlockedRequests accounting={accounting} />
     </>
   );
   const scriptsOff = view !== null && !view.scripts;
@@ -408,6 +414,11 @@ export function DesignSurface({
           }}
         >
           {linkFailure}
+        </InlineNotice>
+      )}
+      {openInBrowserFailure !== null && (
+        <InlineNotice title="Couldn’t open the design in the browser" onDismiss={dismissOpenInBrowserFailure}>
+          {openInBrowserFailure}
         </InlineNotice>
       )}
       {failure !== null && <InlineNotice title="Couldn’t show the design">{failure}</InlineNotice>}

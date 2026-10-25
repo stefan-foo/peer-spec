@@ -40,7 +40,9 @@ fn outline(map: &SourceMap<'_>) -> Vec<String> {
 /// Removes what the served copy inserts: the probe markup once and every ` data-ps-at="<n>"`.
 /// Independent of the implementation, so the round trip proves the insertions are all there is.
 fn strip_served(served: &str) -> String {
-    let without_probe = served.replacen(probe().markup(), "", 1);
+    let without_probe = served
+        .replacen(probe().markup(), "", 1)
+        .replacen(FRAME_STYLE, "", 1);
     let marker = " data-ps-at=\"";
     let mut original = String::new();
     let mut rest = without_probe.as_str();
@@ -344,15 +346,91 @@ fn served_copy_marks_every_start_tag_and_puts_the_probe_first_in_head() {
         "<!doctype html>\n<html data-ps-at=\"{}\" lang=en><head data-ps-at=\"{}\">{}<meta data-ps-at=\"{}\" charset=utf-8></head><body data-ps-at=\"{}\"><p data-ps-at=\"{}\" data-ps-at=\"9\">x</p></body></html>",
         at("<html"),
         at("<head"),
-        probe().markup(),
+        format!("{}{FRAME_STYLE}", probe().markup()),
         at("<meta"),
         at("<body"),
         at("<p "),
     );
     assert_eq!(map.served_copy(Some(&probe())), expected);
     assert_eq!(map.probe_offset(), source.find("<meta").expect("meta"));
-    // Without scripts (an untrusted project) no probe is inserted.
-    assert!(!map.served_copy(None).contains("<script"));
+    // Without scripts (an untrusted project) no probe is inserted; the frame style still is, and
+    // it is in the served copy only.
+    let without_scripts = map.served_copy(None);
+    assert!(!without_scripts.contains("<script"));
+    assert!(without_scripts.contains(FRAME_STYLE));
+    assert!(!source.contains("scrollbar"));
+}
+
+#[test]
+fn declared_viewport_width_reads_a_plain_pixel_width() {
+    let cases: &[(&str, &str, Option<u32>)] = &[
+        (
+            "pixels",
+            r#"<meta name="viewport" content="width=393">"#,
+            Some(393),
+        ),
+        (
+            "with scale",
+            r#"<meta name=viewport content="width=393, initial-scale=1">"#,
+            Some(393),
+        ),
+        (
+            "device width",
+            r#"<meta name="viewport" content="width=device-width, initial-scale=1">"#,
+            None,
+        ),
+        ("none", "<p>x</p>", None),
+        (
+            "other meta",
+            r#"<meta name="description" content="width=393">"#,
+            None,
+        ),
+        ("no content", r#"<meta name="viewport">"#, None),
+        (
+            "spaces and case",
+            r#"<META NAME="Viewport" CONTENT=" Width = 600 ; initial-scale=1">"#,
+            Some(600),
+        ),
+        (
+            "malformed",
+            r#"<meta name="viewport" content="width=39x3">"#,
+            None,
+        ),
+        (
+            "empty value",
+            r#"<meta name="viewport" content="width=">"#,
+            None,
+        ),
+        (
+            "decimal",
+            r#"<meta name="viewport" content="width=393.5">"#,
+            None,
+        ),
+        (
+            "too large",
+            r#"<meta name="viewport" content="width=99999999999">"#,
+            None,
+        ),
+        (
+            "last meta wins",
+            r#"<meta name="viewport" content="width=393"><meta name="viewport" content="width=600">"#,
+            Some(600),
+        ),
+        (
+            "last meta may be device width",
+            r#"<meta name="viewport" content="width=393"><meta name="viewport" content="width=device-width">"#,
+            None,
+        ),
+        (
+            "last width wins",
+            r#"<meta name="viewport" content="width=393, width=420">"#,
+            Some(420),
+        ),
+    ];
+    for (name, source, expected) in cases {
+        let map = SourceMap::parse(source).expect("parse");
+        assert_eq!(map.declared_viewport_width(), *expected, "{name}");
+    }
 }
 
 #[test]

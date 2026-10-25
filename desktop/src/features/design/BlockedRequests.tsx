@@ -1,6 +1,6 @@
 import { type RefObject, useRef, useState } from "react";
 
-import { pluralize } from "../../components";
+import { Icon, pluralize } from "../../components";
 import type { BlockedKind, BlockedReason, DesignViewAccounting } from "../../generated/bindings";
 import { DesignPopover } from "./DesignPopover";
 
@@ -45,8 +45,9 @@ function reasonLabel(reason: BlockedReason): string {
 }
 
 /**
- * The quiet "‹n› requests blocked" control of the design bar (SPEC-024 REQ-173.5): drawn only when
- * the view blocked something, it lists each refused request with its kind, address and reason.
+ * The quiet shield icon with the count of blocked requests at the end of the design bar (SPEC-024
+ * REQ-173.5, D66): drawn only when the view blocked something, its popover lists each refused
+ * request with its kind, address and reason.
  */
 export function BlockedRequests({ accounting }: { accounting: DesignViewAccounting | null }) {
   const [open, setOpen] = useState(false);
@@ -58,13 +59,16 @@ export function BlockedRequests({ accounting }: { accounting: DesignViewAccounti
         ref={button}
         type="button"
         className="design-bar-text-button"
+        aria-label={blockedLabel(accounting)}
+        title={blockedLabel(accounting)}
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => {
           setOpen((current) => !current);
         }}
       >
-        {blockedLabel(accounting)}
+        <Icon name="shield" size={14} />
+        <span className="design-blocked-count">{accounting.blocked_count}</span>
       </button>
       {open && (
         <BlockedPopover
