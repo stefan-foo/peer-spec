@@ -46,4 +46,7 @@ cef-dll-sys.workspace = true
 tauri-runtime-cef.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
+# Launch Services' default web browser for Open in browser (SPEC-024 design §14).
+objc2-app-kit.workspace = true
+objc2-foundation.workspace = true
 tauri-runtime-wry.workspace = true
