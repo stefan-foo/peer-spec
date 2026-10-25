@@ -70,6 +70,12 @@ describe("macOS app shortcuts", () => {
         expect(menu).toContain('let close_accelerator = "CmdOrCtrl+Shift+Backspace"');
         continue;
       }
+      if (command === "toggle_design_full_screen") {
+        // F11, or Ctrl+Cmd+F on macOS; the host selects it at compile time.
+        expect(menu).toContain('let design_full_screen_accelerator = "Ctrl+Cmd+F"');
+        expect(menu).toContain('let design_full_screen_accelerator = "F11"');
+        continue;
+      }
       const key =
         shortcut.key.length === 1 ? shortcut.key.toUpperCase() : shortcut.key === "enter" ? "Enter" : "Tab";
       expect(accelerators.get(command), command).toBe(

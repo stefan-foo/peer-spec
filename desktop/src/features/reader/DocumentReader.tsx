@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { entityKeys } from "../../app/entityCache";
+import { DesignSurface } from "../design/DesignSurface";
+import { useDesignMode } from "../design/DesignMode";
 import { useOpenDocument } from "../../app/OpenDocuments";
 import { useWorkbenchData } from "../../app/workbenchData";
 import { InlineNotice, LoadingStatus } from "../../components";
@@ -113,6 +115,18 @@ export function DocumentReader({
     documentReveal,
     takeDocumentReveal,
   } = controls;
+  const design = useDesignMode();
+  const {
+    fullScreen: designFullScreen,
+    designMode,
+    setFullScreen: setDesignFullScreen,
+    done: leaveDesignMode,
+  } = design;
+  // An Escape the design's frame forwarded: full screen ends first, then design mode (REQ-174.2).
+  const escapeFromDesignFrame = useCallback(() => {
+    if (designFullScreen) setDesignFullScreen(false);
+    else if (designMode) leaveDesignMode();
+  }, [designFullScreen, designMode, setDesignFullScreen, leaveDesignMode]);
   // The outcome for `path`; one for another path is stale and not shown.
   const [opened, setOpened] = useState<{ path: string; result: Opened } | null>(null);
   const [linkFailure, setLinkFailure] = useState<string | null>(null);
@@ -852,8 +866,13 @@ export function DocumentReader({
   }
   const showsSurface = document.kind === "Markdown" || document.kind === "Image";
   const showsSource = mode === "source" && result?.kind === "text";
-  const canFind = document.kind === "Markdown" || document.kind === "SourceText" || document.kind === "Design";
+  // A rendered design is searched by the browser, not by the find bar: only its source is.
+  const canFind =
+    document.kind === "Markdown" ||
+    document.kind === "SourceText" ||
+    (document.kind === "Design" && mode === "source");
   const findShown = find.open && canFind;
+  const showsDesign = document.kind === "Design" && mode === "read" && result?.kind === "text";
 
   return (
     <section
@@ -901,13 +920,20 @@ export function DocumentReader({
           event.preventDefault();
           setPointerMode(pointerMode === requested ? null : requested);
         } else if (event.key === "Escape") {
-          // Pointing ends first; then the find bar, which belongs to the document the focus is in.
-          if (pointerMode !== null) {
+          // Full screen ends first, then pointing; then the find bar, which belongs to the document
+          // the focus is in; then design mode (REQ-174.2).
+          if (design.fullScreen) {
+            event.preventDefault();
+            design.setFullScreen(false);
+          } else if (pointerMode !== null) {
             event.preventDefault();
             setPointerMode(null);
           } else if (findShown) {
             event.preventDefault();
             closeFind();
+          } else if (design.designMode) {
+            event.preventDefault();
+            design.done();
           }
         }
       }}
@@ -1000,6 +1026,16 @@ export function DocumentReader({
             suggestions={review.suggestions}
             {...(document.kind === "Markdown" ? { discussions: surfaceDiscussions } : {})}
             reading={persistedReading}
+          />
+        )}
+        {showsDesign && (
+          <DesignSurface
+            specification={specification}
+            path={path}
+            revision={result.snapshot.revision}
+            title={document.title}
+            onOpenDocument={onOpenDocument}
+            onEscape={escapeFromDesignFrame}
           />
         )}
         {showsSource && (

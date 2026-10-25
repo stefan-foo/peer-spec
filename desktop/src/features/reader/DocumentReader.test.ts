@@ -73,6 +73,9 @@ vi.mock("./ContentSurface", () => ({
 vi.mock("../review/useReaderReview", () => ({
   useReaderReview: () => ({ toolbar: null, suggestions: undefined, step: vi.fn(), busy: false }),
 }));
+vi.mock("../design/DesignMode", () => ({
+  useDesignMode: () => ({ fullScreen: false, designMode: false, setFullScreen: vi.fn(), done: vi.fn() }),
+}));
 vi.mock("./ReaderControls", () => ({
   useReaderControls: () => ({
     mode: "read",

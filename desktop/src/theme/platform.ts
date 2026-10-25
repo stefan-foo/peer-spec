@@ -41,6 +41,10 @@ export interface Shortcut {
   shift?: boolean;
   alt?: boolean;
   control?: boolean;
+  /** With `control`: the primary modifier too, so Control and Command together (Ctrl+Cmd+F). */
+  command?: boolean;
+  /** A key pressed on its own, with no modifier (a function key such as F11). */
+  bare?: boolean;
 }
 
 /** The name of a key on its own, as this platform's keyboard prints it: Return on a Mac, Enter elsewhere. */
@@ -71,8 +75,11 @@ export function shiftedKeyLabel(key: string, platform: Platform | undefined): st
  */
 export function shortcutLabel(shortcut: Shortcut, platform: Platform | undefined): string {
   const key = keyLabel(shortcut.key, platform);
+  if (shortcut.bare === true) {
+    return key;
+  }
   if (platform === "macos") {
-    return `${shortcut.control === true ? "⌃" : ""}${shortcut.alt === true ? "⌥" : ""}${shortcut.shift === true ? "⇧" : ""}${shortcut.control === true ? "" : "⌘"}${key}`;
+    return `${shortcut.control === true ? "⌃" : ""}${shortcut.alt === true ? "⌥" : ""}${shortcut.shift === true ? "⇧" : ""}${shortcut.control === true && shortcut.command !== true ? "" : "⌘"}${key}`;
   }
   return ["Ctrl", shortcut.alt === true ? "Alt" : "", shortcut.shift === true ? "Shift" : "", key]
     .filter((part) => part !== "")

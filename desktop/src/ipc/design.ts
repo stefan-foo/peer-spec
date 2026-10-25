@@ -1,4 +1,9 @@
-import type { DesignMessage, DesignView, DesignViewRequest } from "../generated/bindings";
+import type {
+  DesignMessage,
+  DesignView,
+  DesignViewAccounting,
+  DesignViewRequest,
+} from "../generated/bindings";
 import { call } from "./host";
 
 /**
@@ -17,10 +22,22 @@ export function endDesignView(viewId: string): Promise<void> {
 }
 
 /**
+ * `design_view_accounting`: what the view blocked (at most 50 listed entries, all counted) for the
+ * design bar's blocked-requests control. Reads the view's in-memory lists only.
+ */
+export function designViewAccounting(viewId: string): Promise<DesignViewAccounting> {
+  return call("design_view_accounting", { view_id: viewId });
+}
+
+/**
  * `check_design_message`: the core's verdict on an envelope the frame of `viewId` posted. Call it
  * only for messages whose `event.source` is that frame's window; `toolActive` is this interface's
  * own tool state. Act only on the view state it returns.
  */
-export function checkDesignMessage(viewId: string, message: unknown, toolActive: boolean): Promise<DesignMessage> {
+export function checkDesignMessage(
+  viewId: string,
+  message: unknown,
+  toolActive: boolean,
+): Promise<DesignMessage> {
   return call("check_design_message", { view_id: viewId, message, tool_active: toolActive });
 }

@@ -77,6 +77,7 @@ macro_rules! application_commands {
             design::register_design_view,
             design::end_design_view,
             design::check_design_message,
+            design::design_view_accounting,
             storage::storage_usage,
             storage::clear_temporary_storage,
             diagnostics::export_diagnostics,
