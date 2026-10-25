@@ -26,6 +26,7 @@ mod operations;
 pub mod peer_tokens;
 pub mod people;
 mod platform;
+pub mod plugins;
 pub mod preferences;
 mod projects;
 mod reader;
@@ -66,6 +67,7 @@ pub use domain::*;
 pub use execution::{Executor, ExecutorConfig, Lane, LaneLimits};
 pub use instrumentation::HistogramSnapshot;
 pub use operations::OperationId;
+pub use plugins::{InstalledPlugin, PluginAsset, PluginPackagePreview, PluginViewer};
 pub use recovery::{RecoveryAction, RecoveryBlocker, RecoveryBlockerKind, RecoveryScope};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -491,14 +493,16 @@ impl Workbench {
         cancellation.check()?;
         let root = self.specification_root(specification_id)?;
         let inventory = files::inventory_with_cancellation(&root, cancellation)?;
+        let claims = self.core.plugin_claims()?;
         Ok(DocumentInventory {
             entries: inventory
                 .files
                 .into_iter()
                 .map(|file| DocumentEntry {
                     title: file.relative.file_name().into(),
-                    kind: files::kind(file.relative.as_str()),
+                    kind: claims.kind(file.relative.as_str()),
                     size: file.metadata.len(),
+                    viewer: claims.viewer(file.relative.as_str()).cloned(),
                     relative_path: file.relative.into_string(),
                 })
                 .collect(),
@@ -514,6 +518,8 @@ impl Workbench {
     }
     /// Renders a saved document without any lock and without storing anything: images are
     /// referenced by specification, path and content digest and served by [`Self::read_asset`].
+    /// A file whose suffix an enabled extension claims is read as source text and names that
+    /// extension's viewer.
     pub fn read_document_with_cancellation(
         &self,
         specification_id: &str,
@@ -522,7 +528,16 @@ impl Workbench {
     ) -> Result<DocumentSnapshot, WorkbenchError> {
         cancellation.check()?;
         let root = self.specification_root(specification_id)?;
-        reader::render_with_cancellation(&root, specification_id, relative_path, cancellation)
+        let claims = self.core.plugin_claims()?;
+        let mut snapshot = reader::render_with_cancellation(
+            &root,
+            specification_id,
+            relative_path,
+            claims.kind(relative_path),
+            cancellation,
+        )?;
+        snapshot.viewer = claims.viewer(relative_path).cloned();
+        Ok(snapshot)
     }
     /// Reports the revision [`Self::read_document`] would report for the saved bytes, from one
     /// bounded verified read and digest (REQ-050.7, SCN-202). It does not render, read images,
@@ -701,7 +716,8 @@ impl CoreState {
     ) -> Result<String, WorkbenchError> {
         cancellation.check()?;
         let root = self.specification_root(specification_id)?;
-        reader::revision_with_cancellation(&root, relative_path, cancellation)
+        let kind = self.plugin_claims()?.kind(relative_path);
+        reader::revision_with_cancellation(&root, relative_path, kind, cancellation)
     }
 }
 fn project(catalog: &CatalogSnapshot, id: &str) -> Result<ProjectRow, WorkbenchError> {

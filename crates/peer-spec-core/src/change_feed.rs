@@ -202,6 +202,8 @@ pub enum SettingsArea {
     Collaboration,
     /// "Let others talk to my agent" and its per-person overrides (SPEC-018 REQ-115.4).
     AgentTalk,
+    /// The installed extensions and whether each is on (`plugins.json`, SPEC-022).
+    Plugins,
 }
 
 /// How a registered operation settled.

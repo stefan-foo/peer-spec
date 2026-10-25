@@ -39,6 +39,7 @@ pub(crate) mod editing_activity;
 pub(crate) mod folders;
 pub(crate) mod locations;
 pub(crate) mod operations;
+pub(crate) mod plugins;
 pub(crate) mod preferences;
 pub(crate) mod projects;
 pub(crate) mod prompts;

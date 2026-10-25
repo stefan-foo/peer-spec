@@ -112,6 +112,7 @@ describe("documentToOpen", () => {
     title: relative_path,
     kind: "Markdown",
     size: 1,
+    viewer: null,
   });
   const loaded = (specificationId: string, ...paths: string[]) => ({
     specificationId,

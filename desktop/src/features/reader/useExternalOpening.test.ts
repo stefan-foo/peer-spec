@@ -53,7 +53,13 @@ describe("shown document external actions", () => {
           kind: "specification",
           specification,
           project: null,
-          document: { relative_path: "build.py", title: "build.py", kind: "SourceText", size: 10 },
+          document: {
+            relative_path: "build.py",
+            title: "build.py",
+            kind: "SourceText",
+            size: 10,
+            viewer: null,
+          },
         },
       }),
     );

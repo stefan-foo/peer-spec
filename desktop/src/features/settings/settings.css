@@ -1115,3 +1115,30 @@
     forced-color-adjust: none;
   }
 }
+
+/* The Extensions page: plain rows like an extension list; the wrapper only carries the extension's id. */
+.extension-row {
+  display: contents;
+}
+
+.extension-line {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.extension-problem {
+  color: var(--color-warning);
+}
+
+.extension-empty {
+  margin: var(--space-3) 0 0;
+}
+
+.extension-install-facts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  overflow-wrap: anywhere;
+}

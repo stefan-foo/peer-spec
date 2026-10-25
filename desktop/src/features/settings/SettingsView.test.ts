@@ -18,6 +18,10 @@ vi.mock("./ProvidersPage", async (importOriginal) => ({
   ProvidersPage: () => null,
 }));
 vi.mock("./PromptsSettings", () => ({ PromptsSettings: () => h(DraftPage) }));
+vi.mock("./ExtensionsSettings", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./ExtensionsSettings")>()),
+  ExtensionsSettings: () => null,
+}));
 vi.mock("./StorageSettings", () => ({ StorageSettings: () => null }));
 vi.mock("./AboutSettings", () => ({ AboutSettings: () => null }));
 vi.mock("../../app/TitleBar", () => ({ dragRegion: () => ({}) }));
@@ -88,7 +92,7 @@ const sectionTitles = (): (string | null)[] =>
   [...document.querySelectorAll('[role="option"]')].map((entry) => entry.textContent);
 
 describe("full-window Settings", () => {
-  it("lists General, Providers, Models, Agent with Prompts under it, Storage and diagnostics, About", () => {
+  it("lists General, Providers, Models, Agent with Prompts under it, Extensions, Storage and diagnostics, About", () => {
     const view = mount(h(Harness));
     click(query(view.container, "button"));
     expect(sectionTitles()).toEqual([
@@ -97,6 +101,7 @@ describe("full-window Settings", () => {
       "Models",
       "Agent",
       "Prompts",
+      "Extensions",
       "Storage and diagnostics",
       "About",
     ]);

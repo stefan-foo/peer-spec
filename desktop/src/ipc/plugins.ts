@@ -1,0 +1,50 @@
+import { convertFileSrc } from "@tauri-apps/api/core";
+
+import type { InstalledPlugin, PluginPackagePreview, PluginViewer } from "../generated/bindings";
+import { call } from "./host";
+
+/**
+ * `choose_plugin_package`: the system file dialog for an extension package; `null` when the person
+ * cancels.
+ */
+export function choosePluginPackage(title: string): Promise<string | null> {
+  return call("choose_plugin_package", { title });
+}
+
+/** `inspect_plugin_package`: what installing the package at `path` would do, read without installing. */
+export function inspectPluginPackage(path: string): Promise<PluginPackagePreview> {
+  return call("inspect_plugin_package", { path });
+}
+
+/**
+ * `install_plugin`: installs the package at `path`; the core refuses it when its checksum is no
+ * longer the one the person confirmed (`checksum` from the preview), or when a suffix it claims
+ * belongs to another enabled extension.
+ */
+export function installPlugin(path: string, checksum: string): Promise<InstalledPlugin> {
+  return call("install_plugin", { path, checksum });
+}
+
+/** `list_plugins`: the installed extensions. */
+export function listPlugins(): Promise<InstalledPlugin[]> {
+  return call("list_plugins", {});
+}
+
+/** `set_plugin_enabled`: turns an extension on or off. */
+export function setPluginEnabled(pluginId: string, enabled: boolean): Promise<InstalledPlugin> {
+  return call("set_plugin_enabled", { plugin_id: pluginId, enabled });
+}
+
+/** `uninstall_plugin`: removes an extension and its files. */
+export function uninstallPlugin(pluginId: string): Promise<null> {
+  return call("uninstall_plugin", { plugin_id: pluginId });
+}
+
+/**
+ * The page of an extension's viewer, on the host's `peerspec-plugin` protocol. The runtime decides
+ * the URL form, so it is not written here; each path segment is encoded.
+ */
+export function pluginViewerUrl(viewer: PluginViewer): string {
+  const entry = viewer.entry.split("/").map(encodeURIComponent).join("/");
+  return `${convertFileSrc("", "peerspec-plugin")}${encodeURIComponent(viewer.plugin_id)}/${entry}`;
+}
