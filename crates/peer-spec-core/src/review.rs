@@ -2,6 +2,7 @@
 //! this module owns the review decision, retained evidence, and durable source reservation.
 mod blocks;
 pub(crate) mod creation;
+mod file_replacement;
 mod held;
 mod persistence;
 pub mod presentation;
@@ -40,7 +41,10 @@ pub use types::{
     SourceOperationStatus, SourceRecoveryAction, SourceRecoveryKind,
 };
 pub(crate) const SCHEMA: &str = persistence::SCHEMA;
-pub(crate) use persistence::{upgrade_to_23, upgrade_to_28};
+pub(crate) use file_replacement::{FileReplacement, Outcome as ReplacementOutcome, ReplacementState};
+pub(crate) use persistence::{object as read_object, upgrade_to_23, upgrade_to_28};
+pub(crate) use blocks::rename_pairs;
+pub(crate) use source_changes::publish_recovery;
 
 /// The captured manifest's relevant fields are decoded without assigning authority to provider text.
 #[derive(Deserialize)]
@@ -1508,7 +1512,8 @@ pub(crate) use source_changes::UnrecordedOperation;
 impl Workbench {
     /// Resolves a source operation that needs recovery with a user-confirmed action (REQ-049.2):
     /// Complete installs the remaining files, Revert swaps installed files back, Abandon releases
-    /// the specification and keeps every file as found. Each action journals its steps before
+    /// the specification and keeps every file as found. An interrupted own change (SPEC-024 §22)
+    /// is resolved the same way; only its Complete appends its local history entry. Each action journals its steps before
     /// acting. Publishes `RecoveryChanged` and `DocumentChanged` notices after its commits.
     ///
     /// Errors: `Conflict` when the operation no longer needs a decision or a file changed in a way
@@ -1523,6 +1528,11 @@ impl Workbench {
             WorkbenchError::InvalidInput("Invalid source operation identity.".into())
         })?;
         let interrupted = self.core.recovery().unrecorded_operation(operation_id);
+        if crate::own_changes::is_operation(&*self.core.reads()?, operation_id)? {
+            crate::own_changes::resolve(&self.core, operation_id, action, interrupted)?;
+            self.core.recovery().operation_resolved(operation_id);
+            return Ok(());
+        }
         let specification_id =
             source_changes::resolve(&self.core, operation_id, action, interrupted)?;
         self.core.recovery().operation_resolved(operation_id);
@@ -1541,16 +1551,17 @@ pub(crate) struct SourceBlocker {
     pub diagnostic: String,
 }
 
-/// Every reserved operation that needs a decision: blocked operations, unreadable records and
-/// operations listed in `unrecorded` (startup could not record their blocker). Operations in
-/// flight are not listed.
+/// Every reserved proposal application that needs a decision: blocked operations, unreadable
+/// records and operations listed in `unrecorded` (startup could not record their blocker).
+/// Operations in flight are not listed; own changes are listed by `own_changes::blockers`.
 pub(crate) fn source_blockers(
     connection: &rusqlite::Connection,
     unrecorded: &[(String, String, String)],
 ) -> Result<Vec<SourceBlocker>, WorkbenchError> {
     let mut query = connection.prepare(
         "SELECT r.specification_id,r.operation_id,o.proposal_id,o.journal FROM source_reservations r
-         LEFT JOIN source_operations o ON o.id=r.operation_id ORDER BY r.rowid",
+         LEFT JOIN source_operations o ON o.id=r.operation_id
+         WHERE r.operation_id IS NOT NULL ORDER BY r.rowid",
     )?;
     let rows = query
         .query_map([], |row| {
