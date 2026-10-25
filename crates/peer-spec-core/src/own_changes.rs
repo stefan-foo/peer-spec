@@ -187,6 +187,8 @@ pub(crate) fn write_own_change(
             "The change leaves the file as it is.".into(),
         ));
     }
+    #[cfg(debug_assertions)]
+    simulated_disk_error(relative_path)?;
     core.objects().install(&before_digest, &current.bytes)?;
     core.objects().install(&after_digest, after_bytes)?;
     let operation_id = uuid::Uuid::new_v4().to_string();
@@ -225,6 +227,19 @@ pub(crate) fn write_own_change(
         entry_id,
         revision: after_digest,
     })
+}
+
+/// Debug builds only: the specification-relative path that
+/// `PEER_SPEC_DEBUG_OWN_CHANGE_DISK_ERROR` names fails its own changes as a disk error would,
+/// before anything is stored or written (the real-window check of SCN-583's failure message).
+#[cfg(debug_assertions)]
+fn simulated_disk_error(relative_path: &str) -> Result<(), WorkbenchError> {
+    match std::env::var("PEER_SPEC_DEBUG_OWN_CHANGE_DISK_ERROR") {
+        Ok(failing) if failing == relative_path => {
+            Err(std::io::Error::other("The disk refused the write (simulated).").into())
+        }
+        _ => Ok(()),
+    }
 }
 
 fn refused(refusal: OwnChangeRefusal, relative_path: &str) -> WorkbenchError {
