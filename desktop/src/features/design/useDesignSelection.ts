@@ -85,12 +85,15 @@ export function useDesignSelection(context: DesignSelectionContext) {
     setSelection(null);
   }, [leave, setSelection]);
 
-  // Another design, or another revision of this one, has other elements.
+  // Another design, or another revision of this one, has other elements. A pick that is still
+  // being settled when that happens belongs to the old scope and must not land in the new one.
+  const scopeGeneration = useRef(0);
   const forgetting = useRef(forgetEmptyDraft);
   useLayoutEffect(() => {
     forgetting.current = forgetEmptyDraft;
   });
   useEffect(() => {
+    scopeGeneration.current += 1;
     const open = selectionNow.current;
     if (open !== null) {
       forgetting.current(open.draft.id);
@@ -114,7 +117,7 @@ export function useDesignSelection(context: DesignSelectionContext) {
 
   /** Keeps the open selection with the words typed so far as the next place, and closes the dialog. */
   const keepSelection = useCallback(
-    async (kept: DesignSelection): Promise<boolean> => {
+    async (kept: DesignSelection, stale: () => boolean): Promise<boolean> => {
       const session = registry.session(kept.draft);
       const snapshot = session.getSnapshot();
       const saved = await latest.current.controls.keepPlace(
@@ -124,10 +127,11 @@ export function useDesignSelection(context: DesignSelectionContext) {
           visibility: snapshot.draft.visibility,
         },
       );
-      if (!saved) return false;
+      if (!saved || stale()) return false;
       // The words moved to the place: the field is cleared, which forgets the unposted discussion.
       session.setProjection(emptyProjection);
       await session.save();
+      if (stale()) return false;
       forgetEmptyDraft(kept.draft.id);
       draftIds.current.delete(keyOf(kept.place.offset));
       setSelection(null);
@@ -137,12 +141,13 @@ export function useDesignSelection(context: DesignSelectionContext) {
   );
 
   const open = useCallback(
-    async (place: PickedPlace, words: string) => {
+    async (place: PickedPlace, words: string, stale: () => boolean) => {
       const key = keyOf(place.offset);
       const draftId = draftIds.current.get(key) ?? crypto.randomUUID();
       draftIds.current.set(key, draftId);
       const draft = await startDesignDiscussionDraft(specificationId, draftId, path, revision, place.input.target);
       const anchor = await readDraftAnchor(draft.id);
+      if (stale()) return;
       beginInlineDraft(draft, anchor);
       if (words !== "") registry.session(draft).setProjection({ text: words, mentions: [] });
       setFailure(null);
@@ -160,7 +165,10 @@ export function useDesignSelection(context: DesignSelectionContext) {
   /** A click on an element in the design (`shift`: Shift-click). */
   const pick = useCallback(
     (picked: DesignPick) => {
+      const generation = scopeGeneration.current;
+      const stale = () => scopeGeneration.current !== generation;
       settle(async () => {
+        if (stale()) return;
         const now = latest.current;
         const place = pickedPlace(picked, specificationId, path, revision, now.viewport);
         onPicked();
@@ -173,6 +181,7 @@ export function useDesignSelection(context: DesignSelectionContext) {
             revision,
             place.input.target,
           );
+          if (stale()) return;
           cancelReattach();
           reloadAnchors();
           return;
@@ -190,15 +199,15 @@ export function useDesignSelection(context: DesignSelectionContext) {
             cancel();
             return;
           }
-          if (current !== null && !(await keepSelection(current))) return;
-          await open(place, "");
+          if (current !== null && !(await keepSelection(current, stale))) return;
+          await open(place, "", stale);
           return;
         }
         if (current !== null && current.place.offset === place.offset) return;
         leave(current);
         // A kept place comes back into the dialog with its words.
         const taken = kept === null ? null : await now.controls.takePlace(kept);
-        await open(place, taken?.words ?? "");
+        await open(place, taken?.words ?? "", stale);
       });
     },
     [settle, specificationId, path, revision, onPicked, cancelReattach, reloadAnchors, keptNumber, cancel, keepSelection, open, leave],
@@ -214,9 +223,11 @@ export function useDesignSelection(context: DesignSelectionContext) {
 
   /** Another place (the tool strip): the open selection becomes a kept place and the dialog closes. */
   const anotherPlace = useCallback(() => {
+    const generation = scopeGeneration.current;
+    const stale = () => scopeGeneration.current !== generation;
     settle(async () => {
       const current = selectionNow.current;
-      if (current !== null) await keepSelection(current);
+      if (current !== null && !stale()) await keepSelection(current, stale);
     });
   }, [settle, keepSelection]);
 
@@ -249,3 +260,6 @@ export function useDesignSelection(context: DesignSelectionContext) {
     reattachWaiting: reattach?.specificationId === specificationId,
   };
 }
+
+/** What the selection hook gives the surface. */
+export type DesignSelectionControls = ReturnType<typeof useDesignSelection>;

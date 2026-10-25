@@ -1,5 +1,6 @@
 import { type KeyboardEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 
+import { Icon, IconButton } from "../../components";
 import type { SubmitReceipt } from "../../generated/bindings";
 import { designComposerState, submitDesignRequest } from "../../ipc/design";
 import { Composer } from "../composer/Composer";
@@ -7,7 +8,7 @@ import { useComposerRegistry, useComposerSnapshot } from "../composer/ComposerSe
 import type { DesignSending } from "../composer/composerSession";
 import { cancelsOnEscape } from "../composer/escapeCancel";
 import { sendAdvice } from "../composer/composerAdvice";
-import { type DialogPlacement, dialogMargin, dialogPosition, draftHasWords, standInReason } from "./designSelection";
+import { type DialogPlacement, dialogMargin, dialogPosition, maximumPlaces, standInReason } from "./designSelection";
 import { Starters } from "./Starters";
 import { ToolStrip } from "./ToolStrip";
 import type { DesignDraftControls } from "./useDesignDraft";
@@ -41,6 +42,7 @@ export function SelectionDialog({
   placement,
   onCancel,
   onAnotherPlace,
+  onSelectParent,
   onPosted,
 }: {
   selection: DesignSelection;
@@ -54,6 +56,8 @@ export function SelectionDialog({
   placement: DialogPlacement;
   onCancel: () => void;
   onAnotherPlace: () => void;
+  /** The ↑ control and `[`: selects the parent of the selected element (REQ-179.1). */
+  onSelectParent: () => void;
   onPosted: (receipt: SubmitReceipt) => void;
 }) {
   const { place, draft } = selection;
@@ -108,7 +112,8 @@ export function SelectionDialog({
           draft_revision: saved.revision,
           discussion_draft: discussionDraft,
           current_place: sent.input,
-          action: discussionDraft === null && !draftHasWords(saved) ? "Polish" : "Describe",
+          // The core sends an empty Describe as Polish (D32).
+          action: "Describe",
           action_detail: null,
           view_ids: [view],
           submission_id: request.submission_id,
@@ -134,8 +139,6 @@ export function SelectionDialog({
 
   const empty = snapshot.projection.text.trim() === "" && snapshot.draft.attachments.length === 0;
   const advice = sendAdvice({ snapshot, discoveringModels: false, modelName: "The selected model" });
-  const otherWords = controls.draft !== null && draftHasWords(controls.draft);
-  const action = empty && !otherWords ? "Polish" : "Describe";
   const places = controls.draft?.places.length ?? 0;
   // The field takes the focus once the composer is loaded (a disabled field cannot), and again after a starter.
   const [starterTicks, setStarterTicks] = useState(0);
@@ -151,7 +154,6 @@ export function SelectionDialog({
   const stripped = (
     <ToolStrip
       request={{
-        action,
         disabled: !advice.canSend,
         unavailable: advice.canSend ? null : advice.help,
         onClick: () => {
@@ -159,8 +161,8 @@ export function SelectionDialog({
         },
       }}
       anotherPlace={{
-        disabled: places >= 24,
-        unavailable: places >= 24 ? "A request holds at most 24 places" : null,
+        disabled: places >= maximumPlaces,
+        unavailable: places >= maximumPlaces ? `A request holds at most ${String(maximumPlaces)} places` : null,
         onClick: onAnotherPlace,
       }}
     />
@@ -189,6 +191,15 @@ export function SelectionDialog({
           <span aria-hidden="true">·</span>
           <span className="comment-composer-text">{screenLabel}</span>
           {reason !== null && <span className="design-selection-reason">{reason}</span>}
+          <span className="design-selection-parent">
+            <IconButton
+              size="mini"
+              label="Select parent"
+              shortcut="["
+              icon={<Icon name="parentElement" size={10} />}
+              onClick={onSelectParent}
+            />
+          </span>
         </p>
         <Composer
           draft={draft}

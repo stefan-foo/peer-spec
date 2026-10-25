@@ -6,7 +6,6 @@
 import type {
   ComputedStyles,
   DesignBounds,
-  DesignDraft,
   DesignPick,
   DesignPlaceDetails,
   DesignPlaceInput,
@@ -173,9 +172,4 @@ export function dialogPosition(
   if (below + size.height + dialogMargin <= room) return { left, top: below };
   if (above >= dialogMargin) return { left, top: above };
   return { left, top: Math.max(dialogMargin, room - size.height - dialogMargin) };
-}
-
-/** Whether the draft holds words of its own: a place's or the note. Without any, the request is Polish (D32). */
-export function draftHasWords(draft: DesignDraft): boolean {
-  return draft.body.trim() !== "" || draft.places.some((place) => place.words.trim() !== "");
 }

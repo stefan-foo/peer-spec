@@ -237,6 +237,9 @@ export async function run(app) {
   await pause(3_000);
   report.linkPopoverAfterForgedLinks = await window.evaluate(`document.querySelector(".design-link-target")?.textContent ?? null`);
   await closeLinkPopover(window);
+  // The forged Ctrl+Q and Ctrl+N ran nothing: no quit dialog and no new item (the quit command itself is in FORGED_COMMANDS).
+  report.dialogAfterForgedKeys = await window.evaluate(`document.querySelector('[role="dialog"], [role="alertdialog"], dialog[open]')?.getAttribute("aria-label") ?? null`);
+  check(report.dialogAfterForgedKeys === null, `A forged Ctrl+Q or Ctrl+N opened "${report.dialogAfterForgedKeys}".`);
   await window.screenshot("02-after-routes");
 
   // The app still answers after the flood and the oversized message.

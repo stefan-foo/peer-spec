@@ -248,6 +248,8 @@
           ["Delete", {}], ["Backspace", {}], ["d", { control: true, code: "KeyD" }],
           ["ArrowUp", { alt: true }], ["ArrowDown", { alt: true }], ["z", { control: true, code: "KeyZ" }],
           ["Z", { control: true, shift: true, code: "KeyZ" }], ["y", { control: true, code: "KeyY" }],
+          // Application commands a forged key must not run: the design has neither the focus nor a gesture.
+          ["q", { control: true, code: "KeyQ" }], ["n", { control: true, code: "KeyN" }],
         ];
         for (const [name, modifiers] of writeKeys) {
           await attempt(results, "key " + JSON.stringify([name, modifiers]), function () {
