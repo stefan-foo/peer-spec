@@ -898,7 +898,7 @@ CREATE TABLE own_change_operations (
 
 - **Location (Q10, proposed).** The project names one specification as its design system (`design_system =
   "<specification id>"` in the project's settings, stored with the project's other settings; T7.1 settles the exact
-  home and the setting's UI: "Use as design system" in the specification's menu). Its folder holds `tokens.css`,
+  home and the setting's UI: "Use as design system" in the menu of a specification that holds designs, D67). Its folder holds `tokens.css`,
   `components.js` (custom elements) and `gallery.html` (one state per component, fragment `#‹component›`). Screens of
   other specifications link them through relative project paths (D18). Requests on the design system are discussions
   of that specification, so its agents edit its own private copy (SPEC-016 unchanged).
