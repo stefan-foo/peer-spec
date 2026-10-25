@@ -150,3 +150,83 @@ export async function clickDesignElementUntil(window, selector, description, don
     }
   }
 }
+
+/** The selection fixture's design (`fixtures/design-select`): a button, text, script-made elements and a side panel hidden on phones. */
+export const SELECT = "designs/select.html";
+const SELECT_FIXTURE = join(fileURLToPath(new URL(".", import.meta.url)), "..", "fixtures", "design-select");
+
+/** Copies the selection fixture's design into the run's fixture specification, before the project is added. */
+export function installSelectFixture(projectDirectory) {
+  cpSync(join(SELECT_FIXTURE, "designs"), join(projectDirectory, ".specs", FIXTURE_SPECIFICATION, "designs"), { recursive: true });
+}
+
+/** The selection dialog, its parts and the tray (SPEC-024 T2.5). */
+export const DIALOG = ".design-selection-dialog";
+export const DIALOG_FIELD = `${DIALOG} .composer textarea`;
+export const TRAY = ".design-tray";
+export const SELECT_TOOL = `${DESIGN_BAR} button[aria-label="Select"]`;
+
+/** Enters design mode with the Design mode button and waits for the Select tool to be on. */
+export async function enterDesignMode(window) {
+  await window.click(`${DESIGN_BUTTON} .ps-button`);
+  await window.waitUntil("design mode with Select on", () =>
+    window.evaluate(`document.querySelector(${JSON.stringify(SELECT_TOOL)})?.getAttribute("aria-pressed") === "true"`),
+  );
+  // The probe has the tool once the frame answered with ready.
+  await window.waitUntil("the frame to hold the Select tool", () => inDesign(window, `document.readyState === "complete"`));
+}
+
+/** Clicks the design element `selector` with the real mouse (Shift held for `shift`) and waits for `done`. */
+export async function pickElement(window, selector, description, done, { shift = false } = {}) {
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    const point = await designElementPoint(window, selector);
+    await window.hoverAt(point.x, point.y);
+    await window.clickAt(point.x, point.y, { shift });
+    try {
+      await window.waitUntil(description, done, { timeout: 4_000 });
+      return;
+    } catch (error) {
+      if (attempt === 3) throw error;
+    }
+  }
+}
+
+/** The chips of the tray: number, label and title. */
+export const trayChips = (window) =>
+  window.evaluate(`[...document.querySelectorAll(${JSON.stringify(`${TRAY} .design-chip`)})].map((chip) => ({
+    number: chip.querySelector(".design-chip-number").textContent,
+    label: chip.querySelector(".design-chip-label").textContent,
+    title: chip.title,
+  }))`);
+
+/** The dialog's quote line text and its starters. */
+export const dialogState = (window) =>
+  window.evaluate(`(() => {
+    const dialog = document.querySelector(${JSON.stringify(DIALOG)});
+    if (dialog === null) return null;
+    const field = dialog.querySelector("textarea");
+    return {
+      quote: dialog.querySelector(".comment-composer-quote").textContent,
+      reason: dialog.querySelector(".design-selection-reason")?.textContent ?? null,
+      starters: [...dialog.querySelectorAll(".design-starters button")].map((button) => button.textContent),
+      value: field?.value ?? null,
+      focused: document.activeElement === field,
+    };
+  })()`);
+
+/** Whether the dialog and the tray lie inside the window and the dialog does not cover the tray. */
+export const layoutProblems = (window) =>
+  window.evaluate(`(() => {
+    const problems = [];
+    const inside = (name, rect) => {
+      if (rect.left < -0.5 || rect.top < -0.5 || rect.right > innerWidth + 0.5 || rect.bottom > innerHeight + 0.5) problems.push(name + " leaves the window " + JSON.stringify(rect));
+    };
+    const dialog = document.querySelector(${JSON.stringify(DIALOG)})?.getBoundingClientRect();
+    const tray = document.querySelector(${JSON.stringify(TRAY)})?.getBoundingClientRect();
+    if (dialog) inside("dialog", dialog);
+    if (tray) inside("tray", tray);
+    if (dialog && tray && dialog.left < tray.right && dialog.right > tray.left && dialog.top < tray.bottom && dialog.bottom > tray.top) problems.push("dialog overlaps the tray");
+    const stage = document.querySelector(".design-stage")?.getBoundingClientRect();
+    if (dialog && stage && (dialog.left < stage.left - 0.5 || dialog.right > stage.right + 0.5 || dialog.top < stage.top - 0.5 || dialog.bottom > stage.bottom + 0.5)) problems.push("dialog leaves the stage");
+    return problems;
+  })()`);

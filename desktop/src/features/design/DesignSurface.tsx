@@ -1,32 +1,53 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type CSSProperties, type KeyboardEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
-import { commandShortcutLabel, runForwardedShortcut } from "../../app/appCommands";
+import { commandShortcutLabel, runForwardedShortcut, useAppCommand } from "../../app/appCommands";
+import { focusNextRegion } from "../../app/regionCycle";
 import { entityKeys } from "../../app/entityCache";
 import { useWorkbenchData } from "../../app/workbenchData";
 import { Button, Icon, IconButton, InlineNotice, MenuButton } from "../../components";
 import type {
+  AnchorAttachment,
   DesignLink,
   DesignView,
   DesignViewAccounting,
+  DiscussionAnchor,
+  PlaceBounds,
   ProjectRow,
   ReplacedView,
+  ShownDesignRequest,
   SpecificationRow,
 } from "../../generated/bindings";
 import { openedProject } from "../../ipc/catalog";
 import {
+  type DesignTool,
   checkDesignMessage,
+  designRequestPlaces,
   designViewAccounting,
   endDesignView,
+  postToDesignFrame,
   registerDesignView,
 } from "../../ipc/design";
 import { describeFailure } from "../../ipc/host";
 import { setProjectTrust } from "../../ipc/projects";
 import { openExternalLink } from "../../ipc/references";
+import {
+  useDiscussionActions,
+  useDiscussionAnchors,
+  useDiscussionScope,
+  useOpenDiscussionId,
+} from "../discussions/DiscussionsContext";
+import { markDesignFrame } from "../reader/contentFrame";
 import { BlockedPopover, BlockedRequests, blockedLabel } from "./BlockedRequests";
 import { DesignPopover } from "./DesignPopover";
 import { useDesignMode } from "./DesignMode";
+import { type DrawnBox, drawnBox, elementOffset, maximumPlaces } from "./designSelection";
 import { type DesignLayout, type Room, layoutIn } from "./designSizes";
+import { type PlaceMark, PlaceOverlay, type PlaceReports } from "./PlaceOverlay";
+import { SelectionDialog } from "./SelectionDialog";
 import { SizeControl } from "./SizeControl";
+import { Tray } from "./Tray";
+import { useDesignDraft } from "./useDesignDraft";
+import { useDesignSelection } from "./useDesignSelection";
 
 import "./design.css";
 
@@ -35,6 +56,23 @@ const accountingIntervalMilliseconds = 2_000;
 
 /** The design bar folds its controls into a menu below this width, in CSS pixels. */
 const compactBarBelow = 470;
+
+/** The room the tray takes at the bottom of the stage, which the dialog keeps clear of, in CSS pixels. */
+const trayReserve = 96;
+
+/** The keys of the tools that arrive with later increments (Area, Play, and moving to the parent or child). */
+const futureToolKeys: ReadonlySet<string> = new Set(["r", "p", "[", "]", "Enter"]);
+
+/** Where a discussion's anchor is in the current saved design, or `null` when it is not attached. */
+function attachedAt(anchor: DiscussionAnchor): AnchorAttachment | null {
+  const { current } = anchor;
+  return "Located" in current && "Attached" in current.Located ? current.Located.Attached : null;
+}
+
+/** What the frame reported about its places, by the offset of each. */
+function reportsOf(places: readonly PlaceBounds[]): PlaceReports {
+  return new Map(places.map((place) => [place.offset, { bounds: place.bounds, visible: place.visible }]));
+}
 
 /** What a clicked link in the frame asks for, when it is not a fragment (the frame scrolls those itself). */
 type LinkPopover = { kind: "external"; url: string } | { kind: "other"; url: string };
@@ -219,22 +257,245 @@ export function DesignSurface({
     [specification.id, onOpenDocument],
   );
 
+  // The room the design is shown in.
+  useLayoutEffect(() => {
+    const element = stage.current;
+    if (element === null) return;
+    const measure = () => {
+      const { width, height } = element.getBoundingClientRect();
+      const style = getComputedStyle(element);
+      const horizontal = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
+      const vertical = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+      setRoom({ width: Math.max(0, width - horizontal), height: Math.max(0, height - vertical) });
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+    };
+  }, [size.kind, designMode, fullScreen]);
+
+  const layout: DesignLayout | null = room === null ? null : layoutIn(size, room);
+  const scale = layout?.scale ?? 1;
+
+  // --- selection, places and the tray (SPEC-024 REQ-178 to REQ-181) ---------------------------------
+  const { canComment } = useDiscussionScope();
+  const { cancelReattach, openDiscussion } = useDiscussionActions();
+  const discussionAnchors = useDiscussionAnchors();
+  const openId = useOpenDiscussionId();
+  const viewport = useMemo(
+    () => ({
+      width: Math.round(layout?.width ?? 0),
+      height: Math.round(layout?.height ?? 0),
+      name: size.kind === "fixed" ? size.name : null,
+    }),
+    [layout?.width, layout?.height, size],
+  );
+  const draftControls = useDesignDraft(specification.id, path, revision, viewport);
+  // Select is on when design mode starts, so a click selects at once.
+  const [selectTool, setSelectTool] = useState({ designMode, on: true });
+  if (selectTool.designMode !== designMode) setSelectTool({ designMode, on: true });
+  const selecting = selectTool.on;
+  const focusApp = useCallback(() => {
+    surface.current?.focus({ preventScroll: true });
+  }, []);
+  const selection = useDesignSelection({
+    specificationId: specification.id,
+    path,
+    revision,
+    viewport,
+    controls: draftControls,
+    onPicked: focusApp,
+  });
+  // A reattachment waiting for its element takes the pointer too, in view only as well.
+  const tool: DesignTool = selection.reattachWaiting || (designMode && selecting && canComment) ? "select" : "none";
+  const [hover, setHover] = useState<DrawnBox | null>(null);
+  const [reports, setReports] = useState<PlaceReports>(new Map());
+  const [trayHidden, setTrayHidden] = useState(false);
+  const toggleSelect = useCallback(() => {
+    setSelectTool((current) => ({ ...current, on: !current.on }));
+  }, []);
+
+  // The places of the open discussion, when it is a design request: its numbers are drawn on the design.
+  const openIsDesignRequest =
+    openId !== null && (discussionAnchors.summaries.get(openId)?.design_request ?? null) !== null;
+  const [openRequest, setOpenRequest] = useState<{ id: string; shown: ShownDesignRequest } | null>(null);
+  useEffect(() => {
+    if (openId === null || !openIsDesignRequest) return;
+    let active = true;
+    designRequestPlaces(openId).then(
+      (shown) => {
+        if (active) setOpenRequest(shown === null ? null : { id: openId, shown });
+      },
+      () => {
+        if (active) setOpenRequest(null);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [openId, openIsDesignRequest, discussionAnchors.anchors, revision]);
+
+  const keptHere = useMemo(
+    () =>
+      draftControls.draft?.places.filter(
+        (place) => place.specification_id === specification.id && place.screen_path === path,
+      ) ?? [],
+    [draftControls.draft, specification.id, path],
+  );
+  const keptCount = draftControls.draft?.places.length ?? 0;
+  const selected = selection.selection;
+  const openShown = openIsDesignRequest && openRequest?.id === openId ? openRequest : null;
+  const { marks, offsets } = useMemo(() => {
+    const listed: PlaceMark[] = [];
+    if (selected !== null) {
+      listed.push({
+        key: "selection",
+        offset: selected.place.offset,
+        kind: "selection",
+        ...(keptCount > 0 ? { number: keptCount + 1 } : {}),
+        label: "Selected element",
+      });
+    }
+    for (const place of keptHere) {
+      const offset = elementOffset(place);
+      if (offset === null || place.not_found || place.source_revision !== revision) continue;
+      listed.push({
+        key: `kept-${String(place.number)}`,
+        offset,
+        kind: "kept",
+        number: place.number,
+        label: `Place ${String(place.number)}`,
+      });
+    }
+    if (openShown !== null) {
+      for (const place of openShown.shown.places) {
+        const located = attachedAt(place.anchor);
+        if (place.specification_id !== specification.id || place.screen_path !== path || located === null) continue;
+        if (located.revision !== revision) continue;
+        listed.push({
+          key: `discussion-${String(place.number)}`,
+          offset: located.range.start,
+          kind: "discussion",
+          number: place.number,
+          label: `Open discussion, place ${String(place.number)}`,
+          onOpen: () => {
+            openDiscussion(openShown.id);
+          },
+        });
+      }
+    }
+    for (const [id, anchor] of discussionAnchors.anchors) {
+      const summary = discussionAnchors.summaries.get(id);
+      const located = attachedAt(anchor);
+      if (
+        id === openShown?.id ||
+        summary?.resolved === true ||
+        anchor.original.relative_path !== path ||
+        anchor.original.element?.scope !== "Element" ||
+        located === null ||
+        located.relative_path !== path ||
+        located.revision !== revision
+      ) {
+        continue;
+      }
+      listed.push({
+        key: `marker-${id}`,
+        offset: located.range.start,
+        kind: "marker",
+        label: `Open discussion ${summary?.title ?? ""}`.trim(),
+        onOpen: () => {
+          openDiscussion(id);
+        },
+      });
+    }
+    const wanted = new Set<number>();
+    for (const mark of listed) {
+      if (wanted.size < maximumPlaces) wanted.add(mark.offset);
+    }
+    return { marks: listed, offsets: [...wanted] };
+  }, [selected, keptCount, keptHere, openShown, discussionAnchors, revision, specification.id, path, openDiscussion]);
+  const offsetsKey = offsets.join(",");
+  const notShown = keptHere.filter((place) => {
+    const offset = elementOffset(place);
+    return offset !== null && reports.get(offset)?.visible === false;
+  }).length;
+
+  // The frame holds the tool and the places the interface set; a reloaded frame knows neither, and says so with `Ready`.
+  const syncFrame = useCallback(() => {
+    const target = frame.current?.contentWindow;
+    if (target === null || target === undefined) return;
+    postToDesignFrame(target, { name: "setTool", payload: { tool } });
+    postToDesignFrame(target, {
+      name: "setPlaces",
+      payload: { offsets: offsetsKey === "" ? [] : offsetsKey.split(",").map(Number) },
+    });
+  }, [tool, offsetsKey]);
+  useEffect(() => {
+    syncFrame();
+  }, [syncFrame, view]);
+  const cancelSelection = selection.cancel;
+  useEffect(() => {
+    if (tool === "none") cancelSelection();
+  }, [tool, cancelSelection]);
+
+  // The tray of kept places: Ctrl+J shows or hides it; keeping another place shows it again.
+  const trayShown = designMode && draftControls.draft !== null && keptCount > 0 && !trayHidden;
+  const toggleTray = useCallback(() => {
+    setTrayHidden((hidden) => !hidden);
+  }, []);
+  useAppCommand("toggle_design_tray", toggleTray, designMode && keptCount > 0);
+  const keptBefore = useRef(keptCount);
+  useEffect(() => {
+    if (keptCount > keptBefore.current) setTrayHidden(false);
+    keptBefore.current = keptCount;
+  }, [keptCount]);
+
+  // What the message handler needs is the latest at the time of the message.
+  const latest = useRef({ tool, selection, syncFrame, onEscape, toggleSelect, cancelReattach, designMode, canComment });
+  useLayoutEffect(() => {
+    latest.current = { tool, selection, syncFrame, onEscape, toggleSelect, cancelReattach, designMode, canComment };
+  });
+
   // Messages from the frame: only from its window, and only view state comes out of the core.
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       const shown = current.current?.view;
       if (shown === undefined || event.source === null || event.source !== frame.current?.contentWindow) return;
-      checkDesignMessage(shown.view_id, event.data, false).then(
+      checkDesignMessage(shown.view_id, event.data, latest.current.tool !== "none").then(
         (message) => {
           if (current.current?.view.view_id !== shown.view_id) return;
-          if ("Ready" in message || "Blocked" in message) {
+          const now = latest.current;
+          if ("Ready" in message) {
+            refreshAccounting();
+            now.syncFrame();
+          } else if ("Blocked" in message) {
             refreshAccounting();
           } else if ("Link" in message) {
             openLink(message.Link.link);
+          } else if ("Hover" in message) {
+            setHover(now.tool === "select" ? drawnBox(message.Hover.bounds) : null);
+          } else if ("Pick" in message) {
+            now.selection.pick(message.Pick.pick);
+          } else if ("Clear" in message) {
+            now.selection.clear(message.Clear.shift);
+          } else if ("Boxes" in message) {
+            setReports(reportsOf(message.Boxes.places));
           } else if ("Key" in message) {
             const key = message.Key;
+            const plain = !key.control && !key.meta && !key.alt && !key.shift;
             if (key.key === "Escape") {
-              onEscape();
+              if (now.selection.selection !== null) now.selection.cancel();
+              else if (now.selection.reattachWaiting) now.cancelReattach();
+              else now.onEscape();
+            } else if (key.key === "F6") {
+              const shell = surface.current?.closest<HTMLElement>(".shell");
+              if (shell !== null && shell !== undefined) focusNextRegion(shell, key.shift ? -1 : 1);
+            } else if (plain && key.key.toLowerCase() === "v") {
+              if (now.designMode && now.canComment) now.toggleSelect();
+            } else if (plain && futureToolKeys.has(key.key)) {
+              // The tools these keys choose arrive with their increments.
             } else {
               runForwardedShortcut({
                 key: key.key,
@@ -255,35 +516,39 @@ export function DesignSurface({
     return () => {
       window.removeEventListener("message", onMessage);
     };
-  }, [openLink, onEscape, refreshAccounting]);
+  }, [openLink, refreshAccounting]);
 
-  // The room the design is shown in.
-  useLayoutEffect(() => {
-    const element = stage.current;
-    if (element === null) return;
-    const measure = () => {
-      const { width, height } = element.getBoundingClientRect();
-      const style = getComputedStyle(element);
-      const horizontal = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
-      const vertical = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
-      setRoom({ width: Math.max(0, width - horizontal), height: Math.max(0, height - vertical) });
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => {
-      observer.disconnect();
-    };
-  }, [size.kind, designMode, fullScreen]);
+  // Keys pressed with the focus in the application: V chooses Select, Escape ends a selection.
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.nativeEvent.isComposing) {
+      return;
+    }
+    const target = event.target;
+    if (
+      target instanceof Element &&
+      target.closest("input, textarea, select, [contenteditable]:not([contenteditable='false']), [role='textbox']")
+    ) {
+      return;
+    }
+    if (event.key === "Escape") {
+      if (selection.selection !== null) {
+        event.preventDefault();
+        selection.cancel();
+      } else if (selection.reattachWaiting) {
+        event.preventDefault();
+        cancelReattach();
+      }
+    } else if (event.key.toLowerCase() === "v" && !event.shiftKey && designMode && canComment) {
+      event.preventDefault();
+      toggleSelect();
+    }
+  };
 
   // Entering or leaving full screen replaces the control that had the focus: keep it in the reader,
   // so Escape and the keys still reach it.
   useEffect(() => {
     if (designMode) surface.current?.focus({ preventScroll: true });
   }, [fullScreen, designMode]);
-
-  const layout: DesignLayout | null = room === null ? null : layoutIn(size, room);
-  const scale = layout?.scale ?? 1;
 
   const trustProject = useCallback(() => {
     if (projectId === null) return;
@@ -378,12 +643,77 @@ export function DesignSurface({
     </>
   );
   const scriptsOff = view !== null && !view.scripts;
+  // The tools at the start of the bar; only who may start discussions has them (REQ-178.5).
+  const tools = canComment ? (
+    <IconButton
+      size="small"
+      label="Select"
+      shortcut="V"
+      icon={<Icon name="select" size={14} />}
+      aria-pressed={selecting}
+      onClick={toggleSelect}
+    />
+  ) : null;
+
+  // Where the dialog goes: the selected element's box in the stage's own pixels.
+  const frameBox = useRef<HTMLDivElement>(null);
+  const [placement, setPlacement] = useState<{
+    origin: { left: number; top: number };
+    stage: { width: number; height: number };
+    /** The width at the stage's right edge that the floating Discussions panel covers. */
+    covered: number;
+  } | null>(null);
+  useLayoutEffect(() => {
+    const measure = () => {
+      const box = frameBox.current?.getBoundingClientRect();
+      const area = stage.current?.getBoundingClientRect();
+      if (box === undefined || area === undefined) return;
+      // The Discussions panel floats over the design in design mode: the dialog and the tray stay clear of it.
+      const panel = document.getElementById("shell-panel");
+      const panelBox = panel === null || panel.dataset.state !== "overlay" ? null : panel.getBoundingClientRect();
+      const covered = panelBox === null ? 0 : Math.max(0, Math.min(area.width, area.right - panelBox.left));
+      const next = {
+        origin: { left: box.left - area.left, top: box.top - area.top },
+        stage: { width: area.width, height: area.height },
+        covered,
+      };
+      setPlacement((previous) =>
+        previous !== null &&
+        previous.origin.left === next.origin.left &&
+        previous.origin.top === next.origin.top &&
+        previous.stage.width === next.stage.width &&
+        previous.stage.height === next.stage.height &&
+        previous.covered === next.covered
+          ? previous
+          : next,
+      );
+    };
+    measure();
+    const panel = document.getElementById("shell-panel");
+    if (panel === null) return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(panel);
+    return () => {
+      observer.disconnect();
+    };
+  }, [layout?.width, layout?.height, layout?.scale, room?.width, room?.height, view, designMode, fullScreen]);
+  const selectedBox =
+    selected === null
+      ? null
+      : (drawnBox(reports.get(selected.place.offset)?.bounds ?? null) ?? drawnBox(selected.place.input.details.bounds));
 
   return (
-    <div ref={surface} className="design-surface" tabIndex={-1} data-full-screen={fullScreen || undefined}>
+    <div
+      ref={surface}
+      className="design-surface"
+      tabIndex={-1}
+      data-full-screen={fullScreen || undefined}
+      onKeyDown={onKeyDown}
+    >
       {barShown && (
         <div ref={bar} className="design-bar">
-          {controls}
+          {tools}
+          <div className="design-bar-end">{controls}</div>
         </div>
       )}
       {scriptsOff && (
@@ -422,16 +752,35 @@ export function DesignSurface({
         </InlineNotice>
       )}
       {failure !== null && <InlineNotice title="Couldn’t show the design">{failure}</InlineNotice>}
-      <div ref={stage} className="design-stage" data-fit={size.kind === "fit" || undefined}>
+      {draftControls.failure !== null && (
+        <InlineNotice title="Couldn’t keep the request" onDismiss={draftControls.dismissFailure}>
+          {draftControls.failure}
+        </InlineNotice>
+      )}
+      {selection.failure !== null && (
+        <InlineNotice title="Couldn’t select the element" onDismiss={selection.dismissFailure}>
+          {selection.failure}
+        </InlineNotice>
+      )}
+      <div
+        ref={stage}
+        className="design-stage"
+        data-fit={size.kind === "fit" || undefined}
+        style={{ "--design-covered": `${String(placement?.covered ?? 0)}px` } as CSSProperties}
+      >
         <span ref={linkAnchor} className="design-link-anchor" tabIndex={-1} aria-hidden="true" />
         {view !== null && layout !== null && (
           <div
+            ref={frameBox}
             className="design-frame-box"
             style={{ width: layout.width * layout.scale, height: layout.height * layout.scale }}
           >
             <iframe
               key={view.view_id}
-              ref={frame}
+              ref={(node) => {
+                frame.current = node;
+                if (node?.contentWindow) markDesignFrame(node.contentWindow);
+              }}
               className="design-frame"
               title={title}
               src={view.url}
@@ -444,9 +793,56 @@ export function DesignSurface({
               }}
               onLoad={frameLoaded}
             />
+            <PlaceOverlay marks={marks} reports={reports} hover={tool === "select" ? hover : null} scale={layout.scale} />
           </div>
         )}
-        {designMode && fullScreen && <div className="design-floating-bar">{controls}</div>}
+        {selected !== null && view !== null && placement !== null && selectedBox !== null && layout !== null && (
+          <SelectionDialog
+            key={selected.draft.id}
+            selection={selected}
+            screenLabel={title}
+            specificationId={specification.id}
+            path={path}
+            viewId={view.view_id}
+            controls={draftControls}
+            placement={{
+              anchor: {
+                left: placement.origin.left + selectedBox.x * layout.scale,
+                top: placement.origin.top + selectedBox.y * layout.scale,
+                right: placement.origin.left + (selectedBox.x + selectedBox.width) * layout.scale,
+                bottom: placement.origin.top + (selectedBox.y + selectedBox.height) * layout.scale,
+              },
+              stage: { width: placement.stage.width - placement.covered, height: placement.stage.height },
+              reservedBottom: trayShown ? trayReserve : 0,
+            }}
+            onCancel={() => {
+              // The field that had the focus is gone: the keys stay in the application.
+              selection.cancel();
+              focusApp();
+            }}
+            onAnotherPlace={() => {
+              selection.anotherPlace();
+              focusApp();
+            }}
+            onPosted={selection.posted}
+          />
+        )}
+        {trayShown && draftControls.draft !== null && view !== null && (
+          <Tray
+            key={draftControls.draft.id}
+            draft={draftControls.draft}
+            controls={draftControls}
+            viewId={view.view_id}
+            notShown={notShown}
+            onPosted={selection.posted}
+          />
+        )}
+        {designMode && fullScreen && (
+          <div className="design-floating-bar">
+            {tools}
+            {controls}
+          </div>
+        )}
       </div>
       {linkPopover !== null && (
         <DesignPopover

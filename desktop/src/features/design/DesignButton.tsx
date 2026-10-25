@@ -2,6 +2,7 @@ import { useState } from "react";
 
 import { commandShortcutLabel } from "../../app/appCommands";
 import { Button, Icon, MenuButton } from "../../components";
+import { useDiscussionScope } from "../discussions/DiscussionsContext";
 import { useReaderControls } from "../reader/ReaderControls";
 import { useDesignMode } from "./DesignMode";
 
@@ -17,7 +18,10 @@ export function DesignButton() {
   const { designMode, enter, done, openInBrowser } = useDesignMode();
   const { setMode } = useReaderControls();
   const [menuOpen, setMenuOpen] = useState(false);
+  // Design mode is for who may start discussions on the specification (REQ-178.5).
+  const { canComment } = useDiscussionScope();
   const variant = designMode ? "prominent" : "borderless";
+  if (!canComment && !designMode) return null;
   return (
     <span className="design-button" data-active={designMode || undefined}>
       <Button size="small" variant={variant} onClick={designMode ? done : enter}>

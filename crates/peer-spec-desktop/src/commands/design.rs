@@ -9,13 +9,15 @@
 use peer_spec_core::agent::{ComposerState, DesignComposerRequest, SubmitReceipt};
 use peer_spec_core::conversations::Draft;
 use peer_spec_core::design_protocol::DesignMessage;
+use peer_spec_core::discussions::{DiscussionAnchor, ElementReattachmentRequest};
 use peer_spec_core::{
     DesignDraft, DesignDraftInput, DesignPlaceTarget, DesignSubmitRequest, DesignView,
-    DesignViewAccounting, DesignViewRequest, Lane, ShownDesignRequest, WorkbenchFailure,
+    DesignViewAccounting, DesignViewRequest, Lane, ShownDesignRequest, WorkbenchError,
+    WorkbenchFailure,
 };
 use tauri::State;
 
-use super::{submit, workbench};
+use super::{failure, submit, workbench};
 use crate::content::DESIGN_SCHEME;
 use crate::state::LaunchedWorkbench;
 
@@ -211,6 +213,42 @@ pub async fn design_request_places(
     let workbench = workbench(&launched)?;
     submit(Lane::Interactive, move |_| {
         workbench.design_request_places(&conversation_id)
+    })
+    .await
+}
+
+/// Attaches an unattached design discussion to the clicked element `target` of `relative_path` at the
+/// displayed `expected_revision` (REQ-182.3), appending evidence without rewriting the original.
+/// A repeat of the same `request_id` with the same input returns the same attachment; a stale
+/// `expected_anchor_version` conflicts.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn reattach_discussion_to_element(
+    launched: State<'_, LaunchedWorkbench>,
+    conversation_id: String,
+    request_id: String,
+    expected_anchor_version: i64,
+    relative_path: String,
+    expected_revision: String,
+    target: DesignPlaceTarget,
+) -> Result<DiscussionAnchor, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    let DesignPlaceTarget::Element { offset, stand_in } = target else {
+        return Err(failure(WorkbenchError::InvalidInput(
+            "A discussion is reattached to an element.".into(),
+        )));
+    };
+    submit(Lane::Mutation, move |_| {
+        workbench.reattach_discussion_to_element(
+            &conversation_id,
+            &request_id,
+            ElementReattachmentRequest {
+                expected_anchor_version,
+                relative_path: &relative_path,
+                expected_revision: &expected_revision,
+                offset,
+                stand_in,
+            },
+        )
     })
     .await
 }

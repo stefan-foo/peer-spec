@@ -87,6 +87,7 @@ macro_rules! application_commands {
             design::design_composer_state,
             design::submit_design_request,
             design::design_request_places,
+            design::reattach_discussion_to_element,
             storage::storage_usage,
             storage::clear_temporary_storage,
             diagnostics::export_diagnostics,
