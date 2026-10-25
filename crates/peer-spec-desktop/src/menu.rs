@@ -48,6 +48,7 @@ const ZOOM_OUT: &str = "zoom_out";
 const ZOOM_ACTUAL: &str = "zoom_actual";
 const TOGGLE_DESIGN_FULL_SCREEN: &str = "toggle_design_full_screen";
 const TOGGLE_DESIGN_TRAY: &str = "toggle_design_tray";
+const VERSION_HISTORY: &str = "version_history";
 const OPEN_SETTINGS: &str = "open_settings";
 const QUIT: &str = "quit";
 
@@ -213,6 +214,14 @@ pub(crate) fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     // The tray of kept places (SPEC-024 REQ-178.2).
     let design_tray =
         MenuItem::with_id(app, TOGGLE_DESIGN_TRAY, "Design tray", true, Some("CmdOrCtrl+J"))?;
+    // The shown design's Version history panel (SPEC-024 REQ-240.1, D62).
+    let version_history = MenuItem::with_id(
+        app,
+        VERSION_HISTORY,
+        "Version history…",
+        true,
+        Some("CmdOrCtrl+Shift+H"),
+    )?;
     let quit = MenuItem::with_id(app, QUIT, "Quit Peer Spec", true, Some("CmdOrCtrl+Q"))?;
 
     #[cfg(target_os = "macos")]
@@ -301,6 +310,7 @@ pub(crate) fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             &PredefinedMenuItem::separator(app)?,
             &design_full_screen,
             &design_tray,
+            &version_history,
         ],
     )?;
 

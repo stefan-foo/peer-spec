@@ -58,6 +58,16 @@ The request becomes one discussion, listed in the Discussions panel with "‹n�
 
 Focused checks: `node scripts/e2e/run.mjs design-select design-request design-forged-mark design-send-separately`; core rules with `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- design_protocol design::views`.
 
+## Version history
+
+**Version history…** in the design's menu (or Ctrl+Shift+H, Cmd+Shift+H on macOS) opens a panel at the right of the design, left of the Discussions panel when that floats; the same command closes it. It lists the versions of this design kept on this device, newest first and sectioned by day: your own changes, accepted agent changes (with a **Discussion** link) and restores, each with who, when and a short summary. Consecutive changes of yours within 10 minutes fold into one row that expands. The last row is the **Oldest kept version**. The design bar has no history button, and a document that is not a design, or a specification shared with you as a guest, offers none.
+
+Choosing a version shows the design as it was, read only, with its other files as they are now. A bar under the design bar reads "Viewing ‹time›" with **Back to current** and **Restore this version**; the selection tools are off meanwhile. Restore writes that version as a new change, so the newer versions stay in the list. A version whose stored copy is gone is disabled.
+
+The panel's ⋯ menu holds **Clear history…**, which asks first and then removes this design's versions on this device; the file, its discussions and change cards stay. Settings → Storage and diagnostics → **Local history** shows what local history takes and has **Clear history…** for every document. History is never shared, and keeps per document the last 5 days with changes and at most 100 versions, and 256 MiB in all (older versions go first).
+
+Focused checks: `node scripts/e2e/run.mjs design-history`; `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- design::views own_changes local_history`; `npx vitest run src/features/design/versionHistoryModel.test.ts` from `desktop/`.
+
 ## Design a screen
 
 A specification with no design shows no design control. The one way in is **Design a screen…**, the last item of the specification's ⋯ menu in the navigator. It selects the specification and opens a new discussion in the Discussions panel, titled "Design a screen", whose field reads "Describe the screen". Send it to your agent like any request: the turn carries the built-in design guide (self-contained screens, colours and spacing as custom properties, states from the address's fragment, no API calls, the allowed hosts), and no design request, because nothing is selected yet.

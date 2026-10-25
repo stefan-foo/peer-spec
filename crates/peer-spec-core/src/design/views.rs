@@ -50,7 +50,7 @@ use crate::{Cancellation, DocumentKind, Workbench, WorkbenchError, files, projec
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// Most views registered at once over all windows (a canvas shows at most 12 live screens).
 const MAXIMUM_VIEWS: usize = 256;
@@ -74,7 +74,7 @@ const NAVIGATION_DESTINATIONS: &[&str] = &[
     "object",
     "fencedframe",
 ];
-const NOT_AVAILABLE_YET: &str = "Designs can only be shown from the file on disk in this version; this view is not available yet.";
+const NOT_AVAILABLE_YET: &str = "Designs can only be shown from the file on disk or from local history in this version; this view is not available yet.";
 
 /// The policy a design protocol response carries (design §4, REQ-173.2), naming `design_origin`,
 /// the engine's design protocol origin, because `'self'` differs between engines for opaque
@@ -95,9 +95,9 @@ pub fn design_content_security_policy(design_origin: &str, scripts: bool) -> Str
     )
 }
 
-/// Which bytes a view renders (design §4). Only [`DesignViewSource::Live`] is served so far; the
-/// others are refused as not available yet until their tasks wire them (SPEC-024 T5.1, T5.3,
-/// T5.7, T3.4).
+/// Which bytes a view renders (design §4). [`DesignViewSource::Live`] and
+/// [`DesignViewSource::HistoryVersion`] are served so far; the others are refused as not available
+/// yet until their tasks wire them (SPEC-024 T5.1, T5.3, T5.7).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -329,6 +329,9 @@ struct RegisteredView {
     specification_folder: Option<SpecPath>,
     design: SpecPath,
     revision: String,
+    /// The text of a [`DesignViewSource::HistoryVersion`] view's design, read once at registration
+    /// so the version stays whole if local history drops it meanwhile; `None` for a live view.
+    history_text: Option<Arc<str>>,
     /// The start tags of `revision`, which frame messages name places by (REQ-189.2).
     places: ViewPlaces,
     scripts: bool,
@@ -515,6 +518,8 @@ struct ViewTarget {
     outside: BlockedReason,
     design: SpecPath,
     revision: String,
+    /// The design's text for a history view, which no file on disk has any more.
+    history_text: Option<Arc<str>>,
     scripts: bool,
 }
 
@@ -594,6 +599,7 @@ impl DesignViews {
             outside: view.outside.clone(),
             design: view.design.clone(),
             revision: view.revision.clone(),
+            history_text: view.history_text.clone(),
             scripts: view.scripts,
         })
         .map_err(|_| {
@@ -803,13 +809,18 @@ fn read_design_text(
         files::TEXT_LIMIT,
         cancellation,
     )?;
-    if verified.bytes.contains(&0) {
+    design_text(verified.bytes)
+}
+
+/// A design's text and revision from its bytes, which must be UTF-8 text without null bytes.
+fn design_text(bytes: Vec<u8>) -> Result<(String, String), WorkbenchError> {
+    if bytes.contains(&0) {
         return Err(WorkbenchError::InvalidEncoding(
             "Binary null bytes cannot be shown as a design.".into(),
         ));
     }
-    let revision = files::digest(&verified.bytes);
-    let text = String::from_utf8(verified.bytes)
+    let revision = files::digest(&bytes);
+    let text = String::from_utf8(bytes)
         .map_err(|_| WorkbenchError::InvalidEncoding("The design is not UTF-8 text.".into()))?;
     Ok((text, revision))
 }
@@ -860,10 +871,13 @@ impl Workbench {
     /// Registers a view of a design for the frames of `window` (design §4). `design_origin` is the
     /// engine's design protocol origin, which the returned URL starts with.
     ///
-    /// Only [`DesignViewSource::Live`] is available: the design must be a `.html`/`.htm` file of
-    /// the specification's inventory whose saved bytes still have `expected_revision`
-    /// ([`WorkbenchError::Conflict`] otherwise). Scripts run unless the project is not trusted
-    /// (D24). Reads the design once and writes nothing.
+    /// [`DesignViewSource::Live`] and [`DesignViewSource::HistoryVersion`] are available: the
+    /// design must be a `.html`/`.htm` file of the specification's inventory. A live view needs
+    /// the saved bytes to still have `expected_revision` ([`WorkbenchError::Conflict`]
+    /// otherwise); a history view shows one side of a kept entry of this design and is refused
+    /// as `NoLongerInHistory` or `VersionMissing` when the entry or its bytes are gone, and its
+    /// other files are the live ones. Scripts run unless the project is not trusted (D24). Reads
+    /// the design once and writes nothing.
     pub fn register_design_view(
         &self,
         window: &str,
@@ -871,9 +885,12 @@ impl Workbench {
         request: DesignViewRequest,
         cancellation: &Cancellation,
     ) -> Result<DesignView, WorkbenchError> {
-        let DesignViewSource::Live { expected_revision } = &request.source else {
+        if !matches!(
+            request.source,
+            DesignViewSource::Live { .. } | DesignViewSource::HistoryVersion { .. }
+        ) {
             return Err(WorkbenchError::Unavailable(NOT_AVAILABLE_YET.into()));
-        };
+        }
         let in_specification = SpecPath::parse(&request.relative_path)?;
         if !matches!(files::kind(in_specification.as_str()), DocumentKind::Design) {
             return Err(WorkbenchError::InvalidInput(
@@ -887,13 +904,30 @@ impl Workbench {
                 "The design is outside this specification inventory.".into(),
             ));
         }
-        let (text, revision) =
-            read_design_text(&specification_root, &in_specification, cancellation)?;
-        if &revision != expected_revision {
-            return Err(WorkbenchError::Conflict(
-                "The design changed after it was read. Reload it.".into(),
-            ));
-        }
+        let (text, revision, history_text) = match &request.source {
+            DesignViewSource::HistoryVersion { entry_id, side } => {
+                let (_, bytes) = self.history_version(
+                    &request.specification_id,
+                    in_specification.as_str(),
+                    *entry_id,
+                    *side,
+                )?;
+                let (text, revision) = design_text(bytes)?;
+                let history_text = Arc::<str>::from(text.as_str());
+                (text, revision, Some(history_text))
+            }
+            DesignViewSource::Live { expected_revision } => {
+                let (text, revision) =
+                    read_design_text(&specification_root, &in_specification, cancellation)?;
+                if &revision != expected_revision {
+                    return Err(WorkbenchError::Conflict(
+                        "The design changed after it was read. Reload it.".into(),
+                    ));
+                }
+                (text, revision, None)
+            }
+            _ => return Err(WorkbenchError::Unavailable(NOT_AVAILABLE_YET.into())),
+        };
         let source_map = SourceMap::parse(&text)
             .map_err(|error| WorkbenchError::InvalidInput(error.to_string()))?;
         let declared_viewport_width = source_map.declared_viewport_width();
@@ -914,6 +948,7 @@ impl Workbench {
                 specification_folder: placement.specification_folder,
                 design,
                 revision: revision.clone(),
+                history_text,
                 places,
                 scripts: placement.scripts,
                 blocked: Vec::new(),
@@ -1166,7 +1201,11 @@ impl Workbench {
         let case = files::name_case(&root).map_err(unavailable)?;
         let served = |body| DesignServed { scripts, body };
         if path.same_entry(&view.design, case) {
-            return match read_design_text(&root, &path, cancellation) {
+            let read = match &view.history_text {
+                Some(text) => Ok((text.to_string(), view.revision.clone())),
+                None => read_design_text(&root, &path, cancellation),
+            };
+            return match read {
                 Ok((text, revision)) if revision == view.revision => {
                     let source_map = SourceMap::parse(&text).map_err(|error| {
                         DesignRefusal::new(DesignRefusalStatus::TooLarge, error.to_string())

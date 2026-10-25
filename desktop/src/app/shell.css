@@ -170,6 +170,15 @@ body {
   inset-block-start: calc(2 * var(--size-document-bar-height) + var(--space-2));
 }
 
+/* A shown version's bar (SPEC-024 REQ-240.2) is one more bar the floated panel starts below. */
+.shell[data-design-mode]:has(.version-bar) .shell-panel[data-state="overlay"] {
+  inset-block-start: calc(3 * var(--size-document-bar-height) + var(--space-2));
+}
+
+.shell:not([data-design-mode]):has(.version-bar) .shell-panel[data-state="overlay"] {
+  inset-block-start: calc(2 * var(--size-document-bar-height) + var(--space-2));
+}
+
 .shell-panel[data-state="hidden"] {
   visibility: hidden;
   transform: translateX(calc(100% + var(--space-5)));
