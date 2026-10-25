@@ -898,22 +898,20 @@ fn places_named_by_the_frame_must_be_start_tags_of_the_revision() {
         check("clear", json!({ "shift": false })),
         DesignMessage::Clear { shift: false }
     );
-    let place = |index: u32, offset: u32| json!({ "place": index, "offset": offset, "bounds": null, "visible": false });
+    let place = |offset: u32| json!({ "offset": offset, "bounds": null, "visible": false });
     assert_eq!(
         check(
             "boxes",
-            json!({ "places": [place(0, paragraph), place(1, body)] })
+            json!({ "places": [place(paragraph), place(body)] })
         ),
         DesignMessage::Boxes {
             places: vec![
                 PlaceBounds {
-                    place: 0,
                     offset: paragraph,
                     bounds: None,
                     visible: false,
                 },
                 PlaceBounds {
-                    place: 1,
                     offset: body,
                     bounds: None,
                     visible: false,
@@ -924,7 +922,7 @@ fn places_named_by_the_frame_must_be_start_tags_of_the_revision() {
     assert_eq!(
         rejected(check(
             "boxes",
-            json!({ "places": [place(0, paragraph), place(1, paragraph + 1)] })
+            json!({ "places": [place(paragraph), place(paragraph + 1)] })
         )),
         format!(
             "{} is not a start tag of the design on screen",

@@ -14,8 +14,9 @@
 //! `PEER_SPEC_UPDATE_DESIGN_PROTOCOL=1 pwsh scripts/test-core.ps1 -p peer-spec-core -- design_protocol`
 //! (macOS: `PEER_SPEC_UPDATE_DESIGN_PROTOCOL=1 ./scripts/test-core.sh -p peer-spec-core design_protocol`).
 //!
-//! Keys (D50): the frame forwards Esc, F6, F11 and primary-modifier shortcuts, and tool keys only
-//! while a tool is active. Keys that write (Delete, Backspace, Ctrl/Cmd+D, Alt+Up/Down,
+//! Keys (D50): the frame forwards Esc, F6, F11 and the single-character primary-modifier
+//! shortcuts it does not keep, and tool keys only while a tool is active; the host accepts only
+//! those (an allow-list). Keys that write (Delete, Backspace, Ctrl/Cmd+D, Alt+Up/Down,
 //! Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z, Ctrl+Y) are dropped here whatever the frame claims, so a design
 //! can never make the app write by sending keys.
 //!
@@ -87,7 +88,6 @@ const LIMITS: &[(&str, u64)] = &[
     // A design is at most the text limit, so no start tag lies beyond it.
     ("maximumOffset", TEXT_LIMIT),
     ("maximumPathSteps", MAXIMUM_PATH_STEPS),
-    ("maximumPlaceIndex", MAXIMUM_PLACES - 1),
     ("maximumPlaces", MAXIMUM_PLACES),
     ("maximumRoleBytes", MAXIMUM_ROLE_BYTES),
     ("maximumStyleValueBytes", MAXIMUM_STYLE_VALUE_BYTES),
@@ -115,6 +115,9 @@ pub(crate) const LINK_KINDS: &[&str] = &["fragment", "design", "other"];
 /// Keys forwarded only while a tool is active and no text is being edited in the design
 /// (design §6; `d` and `h` went with Sketch and Hand, D58).
 pub(crate) const TOOL_KEYS: &[&str] = &["v", "r", "p", "[", "]", "Enter"];
+/// The Ctrl or Cmd shortcuts the frame keeps for its own text (select all, copy, paste, cut,
+/// undo, redo); the probe does not forward them without Shift or Alt.
+const FRAME_EDITING_KEYS: &[&str] = &["a", "c", "v", "x", "y", "z"];
 /// Why a picked element is placed where it is (REQ-179.4): its own start tag, or the nearest
 /// ancestor with one because script made it (or cloned it) or the browser implied it.
 const PLACE_REASONS: &[&str] = &["own", "scriptMade", "browserAdded"];
@@ -303,9 +306,6 @@ const RECORDS: &[Record] = &[
     Record {
         name: "placeBounds",
         fields: &[
-            Field::new("place", Kind::Integer)
-                .limited("maximumPlaceIndex")
-                .non_negative(),
             Field::offset("offset"),
             Field::new("bounds", Kind::Record("bounds")).nullable(),
             Field::new("visible", Kind::Boolean),
@@ -389,7 +389,7 @@ const MESSAGES: &[Message] = &[
     },
     Message {
         name: "boxes",
-        purpose: "The boxes of the places the host set (setPlaces), by their index in that list, after a resize, scroll or change of the document, or when measured. bounds is null when no element carries the offset; visible is false when it is not drawn (hidden or empty).",
+        purpose: "The boxes of the places the host set (setPlaces), by their offsets, after a resize, scroll or change of the document, or when measured. bounds is null when no element carries the offset; visible is false when it is not drawn (hidden or empty).",
         fields: &[Field::new("places", Kind::Records("placeBounds")).limited("maximumPlaces")],
     },
 ];
@@ -654,12 +654,11 @@ pub struct DesignPick {
     pub shift: bool,
 }
 
-/// The box of one place the host set, by its index in the `setPlaces` list.
+/// The box of one place the host set (`setPlaces`), by its offset.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[cfg_attr(test, derive(serde::Deserialize))]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct PlaceBounds {
-    pub place: u8,
     pub offset: u32,
     /// `None` when no element in the document carries the offset.
     pub bounds: Option<DesignBounds>,
@@ -806,7 +805,7 @@ pub(crate) fn parse_frame_message(envelope: &Value, tool_active: bool) -> FrameM
         .keys()
         .find(|key| ![FRAME_VERSION_KEY, "kind", "name", "payload"].contains(&key.as_str()))
     {
-        return rejected(None, format!("it has the unknown field {unknown:?}"));
+        return rejected(None, unknown_field_reason(unknown));
     }
     let Some(name) = object.get("name").and_then(Value::as_str) else {
         return rejected(None, "it has no name");
@@ -906,8 +905,6 @@ pub(crate) fn parse_frame_message(envelope: &Value, tool_active: bool) -> FrameM
         "boxes" => FrameMessage::Boxes(
             records(payload, "places")
                 .map(|entry| PlaceBounds {
-                    place: u8::try_from(whole_number(&entry["place"]).unwrap_or_default())
-                        .unwrap_or(u8::MAX),
                     offset: offset_of(whole_number(&entry["offset"]).unwrap_or_default()),
                     bounds: bounds_of(&entry["bounds"]),
                     visible: entry["visible"].as_bool().unwrap_or_default(),
@@ -990,7 +987,10 @@ fn styles_of(styles: &Value) -> ComputedStyles {
 }
 
 /// Whether `key` may reach the app (design §6, D50). A key that writes is dropped whatever its
-/// other modifiers; a key the frame should have kept is rejected.
+/// other modifiers. Otherwise only what the probe forwards passes (an allow-list): Esc and F11
+/// without modifiers, F6 without Ctrl, Cmd or Alt, a single-character Ctrl or Cmd shortcut other
+/// than the editing keys the frame keeps (select all, copy, paste, cut, undo, redo; with Shift or
+/// Alt they pass), and the unmodified tool keys while a tool is active. Anything else is rejected.
 fn classify_key(key: KeyPress, tool_active: bool) -> FrameMessage {
     let primary = key.control || key.meta;
     let letter = key.key.to_ascii_lowercase();
@@ -1007,11 +1007,16 @@ fn classify_key(key: KeyPress, tool_active: bool) -> FrameMessage {
         };
     }
     let unmodified = !key.shift && !key.alt && !primary;
+    // `KeyboardEvent.key.length` counts UTF-16 units, as the probe checks it.
+    let single_character = key.key.encode_utf16().count() == 1;
     let forwarded = match key.key.as_str() {
         "Escape" | "F11" => unmodified,
         "F6" => !key.alt && !primary,
-        _ if primary => true,
-        tool if TOOL_KEYS.contains(&tool) && !key.alt && !primary => {
+        _ if primary => {
+            single_character
+                && (key.shift || key.alt || !FRAME_EDITING_KEYS.contains(&letter.as_str()))
+        }
+        tool if TOOL_KEYS.contains(&tool) && unmodified => {
             if !tool_active {
                 return rejected(
                     Some("key"),
@@ -1054,7 +1059,7 @@ fn check_fields(object: &Map<String, Value>, fields: &[Field]) -> Result<(), Str
         .keys()
         .find(|key| !fields.iter().any(|field| field.name == *key))
     {
-        return Err(format!("it has the unknown field {unknown:?}"));
+        return Err(unknown_field_reason(unknown));
     }
     for field in fields {
         let value = object
@@ -1063,6 +1068,17 @@ fn check_fields(object: &Map<String, Value>, fields: &[Field]) -> Result<(), Str
         check_value(field, value)?;
     }
     Ok(())
+}
+
+/// The reason for an unknown field, its name cut to the longest message name: a design's script
+/// chooses the name, and the reason travels to the interface and its console.
+fn unknown_field_reason(name: &str) -> String {
+    let mut end = name.len().min(MAXIMUM_NAME_BYTES as usize);
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    let cut = if end < name.len() { "…" } else { "" };
+    format!("it has the unknown field {:?}{cut}", &name[..end])
 }
 
 fn record_fields(record: &str) -> &'static [Field] {

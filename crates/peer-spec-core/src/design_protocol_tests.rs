@@ -105,6 +105,14 @@ fn envelopes_that_break_the_protocol_are_rejected_with_a_reason() {
     ] {
         assert_eq!(reason(parse_frame_message(&envelope, false)), expected);
     }
+    // A design chooses unknown names; the reason carries at most 64 bytes of one.
+    let long = "é".repeat(1_000);
+    let mut envelope = envelope("clear", json!({ "shift": true }));
+    envelope["payload"][long.as_str()] = json!(1);
+    assert_eq!(
+        reason(parse_frame_message(&envelope, false)),
+        format!("it has the unknown field \"{}\"…", "é".repeat(32))
+    );
 }
 
 #[test]
@@ -256,6 +264,8 @@ fn escape_f6_f11_and_shortcuts_are_forwarded_and_tool_keys_only_with_a_tool() {
         ("H", true, true, false),
         ("j", false, true, false),
         ("p", false, false, true),
+        ("C", true, true, false),
+        ("v", true, false, true),
     ] {
         assert!(
             matches!(
@@ -292,6 +302,41 @@ fn escape_f6_f11_and_shortcuts_are_forwarded_and_tool_keys_only_with_a_tool() {
                 FrameMessage::Rejected { .. }
             ),
             "{pressed}"
+        );
+    }
+}
+
+#[test]
+fn primary_shortcuts_pass_only_as_the_probe_forwards_them() {
+    for (pressed, shift, control, meta) in [
+        // The editing keys the frame keeps.
+        ("a", false, true, false),
+        ("c", false, true, false),
+        ("v", false, false, true),
+        ("x", false, true, false),
+        // Not single characters.
+        ("ArrowLeft", false, true, false),
+        ("Enter", false, true, false),
+        ("F5", false, false, true),
+        ("Tab", true, true, false),
+        ("Unidentified", false, true, false),
+    ] {
+        assert!(
+            matches!(
+                parse_frame_message(&key(pressed, shift, false, control, meta), true),
+                FrameMessage::Rejected { .. }
+            ),
+            "{pressed} shift={shift} control={control} meta={meta}"
+        );
+    }
+    // Tool keys pass only without modifiers.
+    for (pressed, shift, alt) in [("v", true, false), ("Enter", true, false), ("r", false, true)] {
+        assert!(
+            matches!(
+                parse_frame_message(&key(pressed, shift, alt, false, false), true),
+                FrameMessage::Rejected { .. }
+            ),
+            "{pressed} shift={shift} alt={alt}"
         );
     }
 }
@@ -560,24 +605,22 @@ fn hover_clear_and_boxes_are_bounded() {
         FrameMessage::Clear { shift: true }
     );
     let place =
-        |index: u64| json!({ "place": index, "offset": 7, "bounds": bounds(), "visible": true });
+        |offset: u64| json!({ "offset": offset, "bounds": bounds(), "visible": true });
     assert_eq!(
         parse_frame_message(
             &envelope(
                 "boxes",
-                json!({ "places": [place(0), { "place": 1, "offset": 9, "bounds": null, "visible": false }] })
+                json!({ "places": [place(7), { "offset": 9, "bounds": null, "visible": false }] })
             ),
             false
         ),
         FrameMessage::Boxes(vec![
             PlaceBounds {
-                place: 0,
                 offset: 7,
                 bounds: Some(box_of),
                 visible: true,
             },
             PlaceBounds {
-                place: 1,
                 offset: 9,
                 bounds: None,
                 visible: false,
@@ -586,15 +629,15 @@ fn hover_clear_and_boxes_are_bounded() {
     );
     for (payload, expected) in [
         (
-            json!({ "places": vec![place(0); 25] }),
+            json!({ "places": vec![place(7); 25] }),
             "places has 25 items, more than 24",
         ),
         (
-            json!({ "places": [place(24)] }),
-            "places: place is 24, beyond 23",
+            json!({ "places": [{ "place": 0, "offset": 7, "bounds": null, "visible": true }] }),
+            "places: it has the unknown field \"place\"",
         ),
         (
-            json!({ "places": [{ "place": 0, "offset": 7, "bounds": bounds() }] }),
+            json!({ "places": [{ "offset": 7, "bounds": bounds() }] }),
             "places: visible is missing",
         ),
     ] {
