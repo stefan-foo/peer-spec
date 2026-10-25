@@ -6,7 +6,7 @@ Status: **Proposed (2026-10-24).** Follows D39, D41 and D42.
 
 The user wants Claude Design-like boards: many screens of an application side by side, grouped by flow, in states and
 at device sizes, with the flows between them, while single HTML designs keep working. Screens must stay ordinary HTML
-files so agents, Open in browser and standalone export work on them. The board needs a file format that agents can
+files so agents and Open in browser work on them (standalone export, deferred in D59, would too). The board needs a file format that agents can
 write and other tools can open.
 
 ## Decision
