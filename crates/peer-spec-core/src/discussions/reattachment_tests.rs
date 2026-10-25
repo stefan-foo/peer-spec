@@ -151,9 +151,23 @@ fn a_design_discussion_is_reattached_to_a_clicked_element_append_only() {
         expected_anchor_version: 1,
         relative_path: "design.html",
         expected_revision: &revision,
-        offset: offset as u64,
-        stand_in: None,
+        target: crate::DesignPlaceTarget::Element {
+            offset: offset as u64,
+            stand_in: None,
+        },
     };
+    // Only an element, not the whole screen.
+    assert!(matches!(
+        app.reattach_discussion_to_element(
+            &conversation_id,
+            &id(),
+            ElementReattachmentRequest {
+                target: crate::DesignPlaceTarget::Screen,
+                ..element(0)
+            }
+        ),
+        Err(WorkbenchError::InvalidInput(_))
+    ));
     // A design discussion takes an element, not a source range.
     assert!(matches!(
         app.reattach_discussion(

@@ -17,7 +17,9 @@
 //!   view and is listed as outside the project (or "not shared" on a guest) instead of being lost.
 //! - **Trust (D24).** In a project not marked trusted the view runs no scripts: its policy has
 //!   `script-src 'none'`, the probe is not inserted and the probe path is refused. A trusted
-//!   project's designs run their scripts (the hostile-design proof, T1.4, D25).
+//!   project's designs run their scripts (the hostile-design proof, T1.4, D25). Trust is read
+//!   again for every request, so a view of a project that stops being trusted serves no script
+//!   from then on.
 //! - **Navigation (REQ-173.4).** A request for an HTML file other than the design, or any request
 //!   whose fetch destination is a document or frame, is answered with 204 No Content, which the
 //!   engines do not commit as a navigation, and listed. The interface's iframe `load` backstop
@@ -531,7 +533,7 @@ impl DesignViews {
     }
 
     /// Adds `view` as `view_id`; a view it replaces (of the same window and design) ends, and its
-    /// blocked list carries over.
+    /// blocked list carries over. A refusal for too many views leaves the replaced view in place.
     fn insert(
         &self,
         view_id: String,
@@ -539,31 +541,31 @@ impl DesignViews {
         replaces: Option<&ReplacedView>,
     ) -> Result<(), WorkbenchError> {
         let mut views = self.lock();
-        if let Some(replaced) = replaces {
-            let same_design = views.get(&replaced.view_id).is_some_and(|old| {
-                old.window == view.window
-                    && old.specification_id == view.specification_id
-                    && old.design == view.design
+        let replaced = replaces
+            .map(|replaced| &replaced.view_id)
+            .filter(|replaced| {
+                views.get(*replaced).is_some_and(|old| {
+                    old.window == view.window
+                        && old.specification_id == view.specification_id
+                        && old.design == view.design
+                })
             });
-            if let Some(old) = same_design
-                .then(|| views.remove(&replaced.view_id))
-                .flatten()
-            {
-                view.blocked = old.blocked;
-                view.blocked_count = old.blocked_count;
-            }
-            if replaced.navigation_blocked {
-                view.record_blocked(BlockedRequest {
-                    kind: BlockedKind::Navigation,
-                    url: String::new(),
-                    reason: BlockedReason::NavigationBlocked,
-                });
-            }
-        }
-        if views.len() >= MAXIMUM_VIEWS {
+        let freed = usize::from(replaced.is_some());
+        if views.len() - freed >= MAXIMUM_VIEWS {
             return Err(WorkbenchError::Limit(format!(
                 "At most {MAXIMUM_VIEWS} designs can be shown at once. Close some first."
             )));
+        }
+        if let Some(old) = replaced.and_then(|replaced| views.remove(replaced)) {
+            view.blocked = old.blocked;
+            view.blocked_count = old.blocked_count;
+        }
+        if replaces.is_some_and(|replaced| replaced.navigation_blocked) {
+            view.record_blocked(BlockedRequest {
+                kind: BlockedKind::Navigation,
+                url: String::new(),
+                reason: BlockedReason::NavigationBlocked,
+            });
         }
         views.insert(view_id, view);
         Ok(())
@@ -639,6 +641,10 @@ struct RefusedPath {
 
 /// Classifies `rest`, the percent-encoded request path after `/<view id>/`. `outside` is what a
 /// path above the root is for this view.
+///
+/// A name like `NODE_M~1` (`~` and a digit) is refused as an invalid path: on Windows it may be
+/// the 8.3 short name of a skipped folder (`node_modules`), which the skipped-name check would
+/// not recognise.
 fn resolve_target(rest: &str, outside: &BlockedReason) -> Result<Target, RefusedPath> {
     if rest == PROBE_PATH {
         return Ok(Target::Probe);
@@ -658,7 +664,8 @@ fn resolve_target(rest: &str, outside: &BlockedReason) -> Result<Target, Refused
             && name != ".."
             && !name
                 .chars()
-                .any(|c| matches!(c, '/' | '\\' | ':') || c.is_control());
+                .any(|c| matches!(c, '/' | '\\' | ':') || c.is_control())
+            && !may_be_short_name(&name);
         if !plain {
             return Err(refused(BlockedReason::InvalidPath, raw_display()));
         }
@@ -694,6 +701,13 @@ fn resolve_target(rest: &str, outside: &BlockedReason) -> Result<Target, Refused
     SpecPath::parse(&below_root.join("/"))
         .map(Target::File)
         .map_err(|_| refused(BlockedReason::InvalidPath, display))
+}
+
+/// Whether `name` has the shape of a Windows 8.3 short name's tail: `~` followed by a digit.
+fn may_be_short_name(name: &str) -> bool {
+    name.as_bytes()
+        .windows(2)
+        .any(|pair| pair[0] == b'~' && pair[1].is_ascii_digit())
 }
 
 /// At most `limit` bytes of `text`, cut at a character boundary.
@@ -1041,6 +1055,31 @@ impl Workbench {
             .with_view(window, view_id, |view| view.accounting())
     }
 
+    /// The specification view `view_id` of `window` belongs to, the specification-relative path
+    /// of its design and what it blocked and loaded, so a design request can tie each view to one
+    /// of its places' screens.
+    pub(crate) fn design_view_screen(
+        &self,
+        window: &str,
+        view_id: &str,
+    ) -> Result<(String, SpecPath, DesignViewAccounting), WorkbenchError> {
+        let (specification_id, screen, accounting) =
+            self.core
+                .design_views()
+                .with_view(window, view_id, |view| {
+                    let screen = match &view.specification_folder {
+                        Some(folder) => below(&view.design, folder),
+                        None => Some(view.design.clone()),
+                    };
+                    (view.specification_id.clone(), screen, view.accounting())
+                })?;
+        // Registration puts every design inside its specification folder.
+        let screen = screen.ok_or_else(|| {
+            WorkbenchError::RecoveryRequired("A design view lies outside its specification.".into())
+        })?;
+        Ok((specification_id, screen, accounting))
+    }
+
     /// Answers one design protocol request of a frame of `window`: `request_path` is the
     /// request's percent-encoded URL path (`/<view id>/…`) and `fetch_destination` its
     /// `Sec-Fetch-Dest` header. Serves the design's served copy, another file of the view's root,
@@ -1068,6 +1107,21 @@ impl Workbench {
         }
         let views = self.core.design_views();
         let view = views.target(window, view_id)?;
+        let unavailable = |error: WorkbenchError| {
+            DesignRefusal::new(
+                DesignRefusalStatus::Unavailable,
+                crate::WorkbenchFailure::from(&error).message,
+            )
+        };
+        // Trust is read again: a project that stopped being trusted gets no script, and its views
+        // keep none, so their frames' messages are refused too.
+        let scripts = view.scripts
+            && self
+                .specification_trusted(&view.specification_id)
+                .map_err(unavailable)?;
+        if view.scripts && !scripts {
+            views.update(view_id, |registered| registered.scripts = false);
+        }
         let refuse = |kind: BlockedKind,
                       reason: BlockedReason,
                       url: String,
@@ -1079,7 +1133,7 @@ impl Workbench {
             DesignRefusal::new(status, text)
         };
         let path = match resolve_target(rest, &view.outside) {
-            Ok(Target::Probe) if view.scripts => {
+            Ok(Target::Probe) if scripts => {
                 return Ok(DesignServed {
                     scripts: true,
                     body: DesignBody::Probe,
@@ -1106,27 +1160,18 @@ impl Workbench {
                 ));
             }
         };
-        let unavailable = |error: WorkbenchError| {
-            DesignRefusal::new(
-                DesignRefusalStatus::Unavailable,
-                crate::WorkbenchFailure::from(&error).message,
-            )
-        };
         let root = self
             .open_view_root(&view.root, &view.specification_id)
             .map_err(unavailable)?;
         let case = files::name_case(&root).map_err(unavailable)?;
-        let served = |body| DesignServed {
-            scripts: view.scripts,
-            body,
-        };
+        let served = |body| DesignServed { scripts, body };
         if path.same_entry(&view.design, case) {
             return match read_design_text(&root, &path, cancellation) {
                 Ok((text, revision)) if revision == view.revision => {
                     let source_map = SourceMap::parse(&text).map_err(|error| {
                         DesignRefusal::new(DesignRefusalStatus::TooLarge, error.to_string())
                     })?;
-                    let probe = if view.scripts {
+                    let probe = if scripts {
                         Some(
                             ProbeScript::new(&format!("/{view_id}/{PROBE_PATH}"))
                                 .expect("a view id and the probe path form a plain path"),
@@ -1185,19 +1230,11 @@ impl Workbench {
     fn design_placement(&self, specification_id: &str) -> Result<Placement, WorkbenchError> {
         let catalog = self.core.catalog();
         let row = crate::specification(&catalog, specification_id)?;
-        let (shared, scripts) = {
-            let reads = self.core.reads()?;
-            let shared = matches!(
-                replica::authority(&reads, specification_id)?,
-                Authority::Replica { .. }
-            );
-            let trusted = match projects::require_trusted_specification(&reads, specification_id) {
-                Ok(()) => true,
-                Err(WorkbenchError::ProjectNotTrusted(_)) => false,
-                Err(error) => return Err(error),
-            };
-            (shared, trusted)
-        };
+        let shared = matches!(
+            replica::authority(&*self.core.reads()?, specification_id)?,
+            Authority::Replica { .. }
+        );
+        let scripts = self.specification_trusted(specification_id)?;
         if shared {
             return Ok(Placement {
                 root: ViewRoot::Specification,
@@ -1226,6 +1263,15 @@ impl Workbench {
                 specification_folder: None,
                 scripts,
             }),
+        }
+    }
+
+    /// Whether the project of `specification_id` is marked trusted (D24), read now.
+    fn specification_trusted(&self, specification_id: &str) -> Result<bool, WorkbenchError> {
+        match projects::require_trusted_specification(&*self.core.reads()?, specification_id) {
+            Ok(()) => Ok(true),
+            Err(WorkbenchError::ProjectNotTrusted(_)) => Ok(false),
+            Err(error) => Err(error),
         }
     }
 

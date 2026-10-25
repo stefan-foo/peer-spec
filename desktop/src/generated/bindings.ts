@@ -1521,9 +1521,12 @@ export type DefaultModels = {
  *  then. Stored by variant name in `design_requests.action`.
  */
 export type DesignAction = 
-/**  Do what each place's words say. */
+/**
+ *  Do what each place's words say. A request with nothing written is sent as Polish (D32),
+ *  so the interface sends Describe unless the person chose Polish.
+ */
 "Describe" | 
-/**  Sent with an empty field: polish the selection (D32). */
+/**  Polish the selection (D32); only a request with nothing written. */
 "Polish" | "Variations" | "ComponentEdit" | "ComponentUse" | "AddStates" | "FillContent" | "CheckSizes" | "NewScreen";
 
 /**  A box in the frame's viewport, in CSS pixels; the interface scales it by the frame's zoom. */
@@ -3464,9 +3467,8 @@ export type PersonTyping = {
 	discussion: string,
 };
 
-/**  The box of one place the host set, by its index in the `setPlaces` list. */
+/**  The box of one place the host set (`setPlaces`), by its offset. */
 export type PlaceBounds = {
-	place: number,
 	offset: number,
 	/**  `None` when no element in the document carries the offset. */
 	bounds: DesignBounds | null,
@@ -5065,7 +5067,10 @@ export type StaleReason =
  */
 export type StandIn = {
 	reason: StandInReason,
-	/**  `tag#id.class` steps as the frame reported them, at most [`ELEMENT_PATH_LIMIT`]. */
+	/**
+	 *  `tag#id.class` steps as the frame reported them, at most [`ELEMENT_PATH_LIMIT`] of at most
+	 *  [`STAND_IN_STEP_BYTES`] each.
+	 */
 	path: string[],
 	/**  At most [`ELEMENT_TEXT_EXCERPT_CHARS`] characters. */
 	text_excerpt: string,
