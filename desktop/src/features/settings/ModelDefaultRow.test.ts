@@ -15,6 +15,7 @@ const models: AgentModel[] = [
     description: "",
     reasoning_efforts: ["low", "high"],
     default_reasoning_effort: "low",
+    resolved_id: null,
     image_input: "Supported",
   },
   {
@@ -24,6 +25,7 @@ const models: AgentModel[] = [
     description: "",
     reasoning_efforts: ["medium"],
     default_reasoning_effort: "medium",
+    resolved_id: null,
     image_input: "Supported",
   },
 ];
@@ -42,6 +44,7 @@ describe("a model default row", () => {
       provider: "opencode",
       reasoning_efforts: ["default"],
       default_reasoning_effort: "default",
+      resolved_id: null,
     };
     const view = mount(
       h(ModelDefaultRow, {

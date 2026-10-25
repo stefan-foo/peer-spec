@@ -1,5 +1,5 @@
-// The composer's approvals chip, between Attach and the model chip, names the approval mode of the
-// chosen model's provider (Full access tinted, never cut) and opens a menu of Ask, Auto review and
+// The composer's approvals chip, an icon right after Attach, stands for the approval mode of the
+// chosen model's provider (named in its label, Full access tinted, never cut) and opens a menu of Ask, Auto review and
 // Full access: all three for Codex, with Auto review disabled and explained for OpenCode, which has no
 // automatic reviewer. Choosing Full access for OpenCode saves the provider's setting, which Settings >
 // Providers > OpenCode then shows, and Codex's stays Ask. Needs fake-codex.exe.
@@ -11,7 +11,7 @@ import { fixtureSpecification, openDiscussionRow, transcriptShows } from "./conv
 
 export const name = "composer-approvals";
 export const description =
-  "the composer's approvals chip, between Attach and the model chip, names the mode and opens Ask, Auto review and Full access, with Auto review disabled for OpenCode and enabled for Codex; choosing Full access for OpenCode shows in Settings";
+  "the composer's approvals chip, an icon after Attach, stands for the mode and opens Ask, Auto review and Full access, with Auto review disabled for OpenCode and enabled for Codex; choosing Full access for OpenCode shows in Settings";
 
 const CHIP = `${PANEL_THREAD} .composer .composer-options .composer-chip`;
 const APPROVALS = `${PANEL_THREAD} .composer [data-approvals]`;
@@ -53,15 +53,15 @@ async function closeMenu(window) {
 }
 
 /**
- * Checks the chip names `mode` in full with Attach right before it and the model chip right after it,
- * and that only Full access is tinted apart from the model chip's text.
+ * Checks the chip is an icon naming `mode` in its label, with Attach right before it and the model
+ * chip further on, and that only Full access is tinted apart from the model chip's text.
  */
 async function expectChip(window, mode) {
   const chip = await window.evaluate(`(() => {
     const wrapper = document.querySelector(${JSON.stringify(APPROVALS)});
     const button = wrapper.querySelector("button");
     const model = document.querySelector(${JSON.stringify(CHIP)});
-    const row = [...wrapper.closest(".composer-controls-end").querySelectorAll("button")];
+    const row = [...wrapper.closest(".composer-controls").querySelectorAll("button")];
     const at = (element) => row.indexOf(element);
     return {
       text: button.textContent.trim(),
@@ -69,12 +69,12 @@ async function expectChip(window, mode) {
       clipped: button.scrollWidth > button.clientWidth,
       tinted: getComputedStyle(button).color !== getComputedStyle(model).color,
       attachBefore: at(button) - at(document.querySelector(${JSON.stringify(`${PANEL_THREAD} .composer button[data-attach]`)})) === 1,
-      modelAfter: at(model) - at(button) === 1,
+      modelAfter: at(model) > at(button),
     };
   })()`);
   const tinted = mode === "Full access";
-  if (chip.text !== mode || chip.label !== `Approvals: ${mode}` || chip.clipped || chip.tinted !== tinted || !chip.attachBefore || !chip.modelAfter) {
-    throw new StepFailure(`The approvals chip reads ${JSON.stringify(chip)}; expected ${mode} in full${tinted ? ", tinted," : ""} between Attach and the model chip.`);
+  if (chip.text !== "" || chip.label !== `Approvals: ${mode}` || chip.clipped || chip.tinted !== tinted || !chip.attachBefore || !chip.modelAfter) {
+    throw new StepFailure(`The approvals chip reads ${JSON.stringify(chip)}; expected an icon labelled ${mode}${tinted ? ", tinted," : ""} after Attach and before the model chip.`);
   }
 }
 
@@ -102,7 +102,7 @@ export async function run(app) {
   await transcriptShows(window, "Codex answer.");
   await window.waitForSelector(CHIP, { timeout: 30_000 });
 
-  // Codex: all three modes are available and Ask is the default, named on the chip.
+  // Codex: all three modes are available and Ask is the default, named by the chip.
   await window.waitForSelector(`${APPROVALS}[data-approvals=ask]`, { timeout: 30_000 });
   await expectChip(window, "Ask");
   await openMenu(window);

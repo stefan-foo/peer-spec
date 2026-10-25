@@ -87,6 +87,7 @@ fn parse(listing: &Value) -> Result<Vec<CatalogModel>, WorkbenchError> {
                 reasoning_efforts: efforts,
                 default_reasoning_effort: default,
                 image_input: images,
+                resolved_id: None,
             },
             context_window: entry["limit"]["context"]
                 .as_u64()

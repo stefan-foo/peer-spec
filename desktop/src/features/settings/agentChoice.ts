@@ -22,6 +22,22 @@ export function agentModelKey(model: AgentModel): string {
 }
 
 /**
+ * The advertised model a choice names: by its identifier, or by the full identifier an alias
+ * resolves to (a choice saved as "claude-sonnet-5-5" is the listed "sonnet"). `undefined` when the
+ * provider does not advertise it, or before any list is known.
+ */
+export function advertisedModel(
+  models: readonly AgentModel[] | null | undefined,
+  choice: ModelRef,
+): AgentModel | undefined {
+  return models?.find(
+    (model) =>
+      model.provider === choice.provider &&
+      (model.id === choice.model_id || model.resolved_id === choice.model_id),
+  );
+}
+
+/**
  * A reasoning effort as every picker words it: "high" becomes "High", and the provider's `xhigh`
  * reads "Very high" (the prototype's label), so the chip, the menu, the defaults and the models
  * table agree.
@@ -66,7 +82,7 @@ export function describeChoice(saved: ModelPair | null, models: readonly AgentMo
     };
   }
   const key = modelKey(saved.model);
-  const found = models?.find((model) => agentModelKey(model) === key);
+  const found = advertisedModel(models, saved.model);
   if (found === undefined) {
     const unavailable = models !== null;
     const label = unavailable ? `${saved.model.model_id} (saved, unavailable)` : saved.model.model_id;
@@ -86,7 +102,7 @@ export function describeChoice(saved: ModelPair | null, models: readonly AgentMo
   }
   return {
     modelOptions: listed,
-    modelValue: key,
+    modelValue: agentModelKey(found),
     effortOptions: (hasReasoningLevels(found) ? found.reasoning_efforts : []).map((effort) => ({
       value: effort,
       label: reasoningLabel(effort),

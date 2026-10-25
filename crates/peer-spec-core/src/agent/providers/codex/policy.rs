@@ -432,6 +432,7 @@ fn list_models(transport: &mut Transport) -> Result<Vec<AgentModel>, WorkbenchEr
                     .collect(),
                 default_reasoning_effort: m.default_reasoning_effort,
                 image_input: image_input(m.input_modalities.as_deref()),
+                resolved_id: None,
             }
         }));
         cursor = page.next_cursor;

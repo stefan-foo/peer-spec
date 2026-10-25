@@ -37,6 +37,7 @@ pub(in crate::agent) fn models() -> Vec<AgentModel> {
         reasoning_efforts: vec!["standard".into()],
         default_reasoning_effort: "standard".into(),
         image_input: InputSupport::Supported,
+        resolved_id: None,
     }]
 }
 

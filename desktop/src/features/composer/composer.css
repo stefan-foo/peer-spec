@@ -165,17 +165,82 @@
 }
 
 /*
- * The control row: the project (Home) and To at the start, then the One session destination, the
- * context meter, Attach, the approval mode, the model chip and Send at the end. Send is a 24 px accent circle; a disabled Send keeps its
- * shape and fades its fill, so "cannot send yet" reads at a glance.
+ * The control row: the project (Home), Attach and the approval mode at the start, then at the end
+ * the One session destination, the context meter, the model chip and the send pill. The pill joins
+ * To (a neutral segment) and Send (the accent segment); a disabled Send keeps its shape and fades
+ * its fill, so "cannot send yet" reads at a glance. Without To (Home's start composer) Send is a
+ * 24 px accent circle.
  * In a narrow panel the end group (`.composer-controls-end`) wraps to a second line, aligned to the end.
+ * The row is a container so that To gives way to its initial where the row gets tight.
  */
 .composer-controls {
+  container: composer-controls / inline-size;
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2) var(--space-2-5);
   align-items: center;
   min-width: 0;
+}
+
+.composer-send-pill {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+}
+
+/* Joined: one 28 px pill, To on the neutral segment and Send on the accent segment. */
+.composer-send-pill[data-joined] {
+  align-items: stretch;
+  height: var(--size-toolbar-item);
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+}
+
+.composer-send-pill[data-joined] .composer-to {
+  flex: 0 1 auto;
+}
+
+.composer-send-pill[data-joined] .composer-to-chip {
+  width: auto;
+  height: 100%;
+  padding-inline: var(--space-3) var(--space-2);
+  color: var(--color-text);
+  background: var(--color-segment-track);
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.composer-send-pill[data-joined] .composer-to-chip:hover,
+.composer-send-pill[data-joined] .composer-to-chip[aria-expanded="true"] {
+  background: var(--color-borderless-hover);
+}
+
+.composer-controls
+  .composer-send-pill[data-joined]
+  .ps-button[data-variant="prominent"][data-icon-only="true"] {
+  width: 34px;
+  height: 100%;
+  border-radius: 0;
+}
+
+/* The pill clips what lies outside it, so its segments draw their focus ring inside. */
+.composer-send-pill[data-joined] .composer-to-chip:focus-visible,
+.composer-send-pill[data-joined] .ps-button:focus-visible {
+  outline-offset: calc(-1 * var(--size-focus-ring));
+}
+
+.composer-to-initial {
+  display: none;
+}
+
+@container composer-controls (max-width: 28rem) {
+  .composer-send-pill[data-joined] .composer-chip-name {
+    display: none;
+  }
+
+  .composer-send-pill[data-joined] .composer-to-initial {
+    display: inline;
+  }
 }
 
 .composer-controls .ps-button[data-variant="prominent"][data-icon-only="true"] {
@@ -247,15 +312,6 @@
   margin-inline-start: auto;
 }
 
-/* The approval mode and the model chip sit close together and wrap as one. */
-.composer-agent-choices {
-  display: inline-flex;
-  flex: 0 1 auto;
-  gap: var(--space-1);
-  align-items: center;
-  min-width: 0;
-}
-
 /* The model chip: 12 px secondary text and a small chevron, filled only on hover. */
 /*
  * The chip shrinks, but never below a few characters of the name plus the full level and the
@@ -269,7 +325,7 @@
   min-width: 7rem;
 }
 
-/* The approval mode is a chip like the model's that never shrinks; Full access is tinted as a caution. */
+/* The approval mode is an icon chip that never shrinks; Full access is tinted as a caution. */
 .composer-approvals {
   display: inline-flex;
   flex: none;
@@ -277,6 +333,7 @@
 
 .composer-approvals-chip {
   flex: none;
+  padding-inline: var(--space-2);
 }
 
 .composer-approvals[data-approvals="full_access"] .composer-chip,
@@ -533,11 +590,6 @@
 
 .composer-visibility .ps-popup {
   width: 100%;
-}
-
-/* "answer only" is part of the chip's text, so the chip takes the room of the whole of it. */
-.composer-to[data-answer-only] {
-  flex-basis: auto;
 }
 
 .composer-visibility .ps-popup[data-size="small"] .ps-popup-select,

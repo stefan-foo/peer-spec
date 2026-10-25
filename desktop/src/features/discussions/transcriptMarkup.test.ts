@@ -6,8 +6,10 @@ import { personColor } from "../collaboration/personColor";
 import { suggestedPromptFor } from "./discussionModel";
 import {
   addressedLabel,
+  advertisedModelNames,
   attachmentsMarkup,
   messageInstant,
+  authorModelKey,
   singleImageSize,
   syncText,
   transcriptMarkup,
@@ -195,6 +197,48 @@ describe("transcriptMarkup", () => {
     expect(markup).toContain('<span class="discussion-message-meta">Opus 5.5 · High</span>');
     expect(markup).toContain('<span class="discussion-message-meta">Opus 5.5</span>');
     expect(markup).not.toContain("Low");
+  });
+
+  it("names an answer's model as the picker does, and keeps the stored id of one it no longer advertises", () => {
+    const markup = transcriptMarkup(
+      [
+        message({ id: "known", author: { Provider: { provider: "claude", model: "haiku" } } }),
+        message({ id: "gone", author: { Provider: { provider: "claude", model: "retired" } } }),
+      ],
+      new Map(),
+      new Map(),
+      false,
+      {
+        working: null,
+        reasoning: new Map([["known", "low"]]),
+        modelNames: new Map([[authorModelKey("claude", "haiku"), "Haiku 5.5"]]),
+      },
+    );
+    expect(markup).toContain('<span class="discussion-message-meta">Haiku 5.5 · Low</span>');
+    expect(markup).toContain('<span class="discussion-message-meta">retired</span>');
+  });
+
+  it("names an answer under the full identifier its alias resolves to", () => {
+    const names = advertisedModelNames([
+      {
+        provider: "claude",
+        id: "sonnet",
+        display_name: "Sonnet 5.5",
+        description: "",
+        reasoning_efforts: ["high"],
+        default_reasoning_effort: "high",
+        image_input: "Supported",
+        resolved_id: "claude-sonnet-5-5",
+      },
+    ]);
+    const markup = transcriptMarkup(
+      [message({ id: "full", author: { Provider: { provider: "claude", model: "claude-sonnet-5-5" } } })],
+      new Map(),
+      new Map(),
+      false,
+      { working: null, modelNames: names },
+    );
+    expect(markup).toContain('<span class="discussion-message-meta">Sonnet 5.5</span>');
   });
 
   it("escapes what it adds around the message", () => {
