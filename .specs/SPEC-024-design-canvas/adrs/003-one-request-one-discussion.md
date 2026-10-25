@@ -17,7 +17,7 @@ Kept places live in a durable **design draft** per person and design or canvas, 
 selection dialog keeps the composer's inline draft for the words being typed at the current selection; Another place
 moves those words into the design draft. Sending creates the discussion in one transaction, taking the dialog's
 inline draft (or materialising one when the field is empty): its anchor is place 1's element anchor, or a
-whole-design anchor on the document's first start tag when there is no element (D28; also areas and sketches). All
+whole-design anchor on the document's first start tag when there is no element (D28; also areas, since sketches are cut, D58). All
 places of a request are in one specification (D52). The places and the size are stored with the posted message
 (`design_requests`, `design_places`); the pictures are the message's attachments, with their screen and role in
 `design_pictures` (D53). Places are relocated with the same anchor code when shown, and drawn as numbers that open the discussion. A
