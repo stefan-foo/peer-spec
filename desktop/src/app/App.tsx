@@ -389,6 +389,7 @@ function Workbench({
       data-chrome={chrome}
       data-navigator={navigatorState}
       data-panel={panelState}
+      data-design-mode={designMode || undefined}
       data-expanded={threadExpanded || undefined}
       style={shellStyle}
     >
