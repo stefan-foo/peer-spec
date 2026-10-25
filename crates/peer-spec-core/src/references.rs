@@ -419,12 +419,7 @@ impl Workbench {
                     .map_err(|_| WorkbenchError::InvalidInput("Invalid specification path.".into()))
             })
             .transpose()?
-            .filter(|(_, relative_path)| {
-                matches!(
-                    files::kind(relative_path),
-                    DocumentKind::Markdown | DocumentKind::SourceText
-                )
-            });
+            .filter(|(_, relative_path)| files::kind(relative_path).is_text());
         // The reader shows specification text inertly, so only citations leaving it are
         // classified. A launcher is revealed without reading it: content and line are irrelevant.
         if spec.is_none() && is_reveal_only(target) {

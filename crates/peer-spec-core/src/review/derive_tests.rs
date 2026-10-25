@@ -64,6 +64,50 @@ fn reject(app: &Workbench, proposal: &ProposalSummary) {
     .unwrap();
 }
 
+/// REQ-172: a design (`.html`) is text like the rest: a changed and a new one are published from the
+/// workspace's bytes, and one holding null bytes is excluded as not text.
+#[test]
+fn designs_are_published_from_workspace_bytes() {
+    let fixture = ProposalFixture::new();
+    std::fs::write(fixture.root.join("spec/page.html"), "<p>Original</p>\n").unwrap();
+    let app = fixture.app();
+    let run = first_turn(&fixture, &app);
+    let workspace = hold(&app, &run);
+    write(&workspace, "page.html", "<p>Revised</p>\n");
+    write(&workspace, "screens/new.htm", "<p>New</p>\n");
+    std::fs::write(workspace.join("binary.html"), b"<p>\0</p>").unwrap();
+
+    let summary = propose(&app, &run).unwrap();
+    let detail = app.read_proposal(&summary.proposal_id).unwrap();
+    let files: Vec<_> = detail
+        .files
+        .iter()
+        .map(|file| (file.relative_path.as_str(), file.kind))
+        .collect();
+    assert_eq!(
+        files,
+        [
+            ("page.html", EntryKind::Modified),
+            ("screens/new.htm", EntryKind::Added),
+        ]
+    );
+    assert_eq!(
+        detail.files[0].before_source.as_deref(),
+        Some("<p>Original</p>\n")
+    );
+    assert_eq!(
+        detail.files[0].after_source.as_deref(),
+        Some("<p>Revised</p>\n")
+    );
+    assert_eq!(
+        app.agent_run(&run.run_id).unwrap().excluded_files,
+        [crate::agent::ExcludedFile {
+            relative_path: "binary.html".into(),
+            reason: crate::agent::ExcludedReason::NotText,
+        }]
+    );
+}
+
 /// SCN-307: the agent's own edits become one proposal with a `Modified`, an `Added` and a rename
 /// (a `Deleted` and an `Added` with the same bytes), read from the workspace's bytes; files that
 /// are not text are excluded and listed on the run; the live specification is unchanged.

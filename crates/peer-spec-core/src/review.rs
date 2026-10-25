@@ -15,7 +15,7 @@ use crate::agent::workspace::WorkspaceNote;
 use crate::collaboration::share::{RemoteEdit, RemoteEditKind};
 use crate::spec_path::SpecPath;
 use crate::{
-    Cancellation, CoreState, DocumentKind, Workbench, WorkbenchError, agent::AgentRun, files,
+    Cancellation, CoreState, Workbench, WorkbenchError, agent::AgentRun, files,
     storage::Store,
 };
 pub use creation::{
@@ -500,12 +500,9 @@ fn peer_edit_path(
             "Overlapping replacements must be one coherent edit per file.".into(),
         ));
     }
-    if !matches!(
-        files::kind(relative_path),
-        DocumentKind::Markdown | DocumentKind::SourceText
-    ) {
+    if !files::kind(relative_path).is_text() {
         return Err(WorkbenchError::InvalidInput(
-            "Proposal replacements support Markdown and configuration text files.".into(),
+            "Proposal replacements support Markdown, configuration text and design files.".into(),
         ));
     }
     Ok(path)
