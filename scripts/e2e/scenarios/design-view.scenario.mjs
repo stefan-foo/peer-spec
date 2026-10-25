@@ -121,7 +121,7 @@ async function foldProbe(window) {
 async function assertBarOrder(window, where) {
   const order = await window.evaluate(`(() => {
     const bar = document.querySelector(${JSON.stringify(DESIGN_BAR)});
-    return [...bar.querySelectorAll(":scope > *")].filter((element) => element.checkVisibility()).map((element) => ({
+    return [...bar.querySelectorAll(":scope > *:not(.design-bar-end), :scope > .design-bar-end > *")].filter((element) => element.checkVisibility()).map((element) => ({
       label: element.getAttribute("aria-label") ?? element.textContent.trim(),
       text: element.textContent.trim(),
       left: element.getBoundingClientRect().left,
@@ -132,11 +132,11 @@ async function assertBarOrder(window, where) {
   const barRight = await window.evaluate(`document.querySelector(${JSON.stringify(DESIGN_BAR)}).getBoundingClientRect().right`);
   const labels = order.map((entry) => entry.label);
   check(
-    order.length === 3 && /×|Fit width/.test(order[0].text) && labels[1] === "Full screen" && /requests? blocked$/.test(labels[2]),
-    `${where}: the design bar holds ${JSON.stringify(labels)}; expected size, Full screen, blocked requests.`,
+    order.length === 4 && labels[0] === "Select" && /×|Fit width/.test(order[1].text) && labels[2] === "Full screen" && /requests? blocked$/.test(labels[3]),
+    `${where}: the design bar holds ${JSON.stringify(labels)}; expected Select, size, Full screen, blocked requests.`,
   );
-  check(order[0].left < order[1].left && order[1].left < order[2].left, `${where}: the bar's controls are out of order.`);
-  check(barRight - order[2].right <= 20 && order[2].icon, `${where}: the shield is not at the end of the bar with its icon.`);
+  check(order[0].left < order[1].left && order[1].left < order[2].left && order[2].left < order[3].left, `${where}: the bar's controls are out of order.`);
+  check(barRight - order[3].right <= 20 && order[3].icon, `${where}: the shield is not at the end of the bar with its icon.`);
 }
 
 /** The page has no horizontal scroll anywhere that matters. */
@@ -334,6 +334,8 @@ export async function run(app) {
   await window.press("d", { ctrl: true, shift: true });
   await window.waitUntil("the Discussions panel to hide", async () => (await panelState(window)) === "hidden");
   await assertBarOrder(window, "Design mode");
+  // Select is on when design mode starts and takes the design's clicks; the checks below click the design itself.
+  await window.click(`${DESIGN_BAR} button[aria-label="Select"]`);
   const list = await blockedList(window);
   const has = (kind, fragment) => list.some((entry) => entry.kind === kind && entry.url.includes(fragment));
   check(has("Connection", "api.example.com"), `The blocked fetch is not listed: ${JSON.stringify(list)}.`);
@@ -388,6 +390,7 @@ export async function run(app) {
   await waitForDesignScript(window);
   await window.click(`${DESIGN_BUTTON} > .ps-button`);
   await window.waitForSelector(DESIGN_BAR);
+  await window.click(`${DESIGN_BAR} button[aria-label="Select"]`);
   const externalPoint = await designElementPoint(window, "#external");
   await window.clickAt(externalPoint.x, externalPoint.y);
   await window.waitForSelector(".design-popover");
@@ -464,6 +467,7 @@ export async function run(app) {
   await waitForDesignScript(window);
   await window.click(`${DESIGN_BUTTON} > .ps-button`);
   await window.waitForSelector(DESIGN_BAR);
+  await window.click(`${DESIGN_BAR} button[aria-label="Select"]`);
   // D66: a 1 px edge in the semantic border colour around the frame, and thin scrollbars that only the served copy carries.
   const edge = await window.evaluate(`(() => {
     const style = getComputedStyle(document.querySelector(".design-frame-box"));
@@ -501,6 +505,7 @@ export async function run(app) {
   // Light and dark at 1400 and 900 px, with no horizontal scroll.
   await window.click(`${DESIGN_BUTTON} > .ps-button`);
   await window.waitForSelector(DESIGN_BAR);
+  await window.click(`${DESIGN_BAR} button[aria-label="Select"]`);
   for (const appearance of ["Light", "Dark"]) {
     await window.setAppearance(appearance);
     for (const width of [1400, 900]) {
@@ -542,6 +547,7 @@ export async function run(app) {
   );
   await window.click(`${DESIGN_BUTTON} > .ps-button`);
   await window.waitForSelector(DESIGN_BAR);
+  await window.click(`${DESIGN_BAR} button[aria-label="Select"]`);
   await window.waitUntil("the untrusted link navigation to be listed", async () => (await blockedControlText(window)) !== null, { timeout: 15_000 });
   await window.screenshot("13-untrusted-listed");
   await window.clickByName("Trust…", { role: "button" });

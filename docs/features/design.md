@@ -8,7 +8,7 @@ Focused checks: `pwsh scripts/run-desktop.ps1 -BuildOnly`, then `node scripts/e2
 
 A design opens rendered and view only: you can read and scroll it, and its scripts run when the project is trusted (see below), but you cannot select or edit anything. In the document bar, where Markdown shows the pointer control, a design shows a split button. **Design mode** enters design mode and the button then reads **Done**; **Esc** does the same when nothing is selected and no popover is open. Its menu holds **Open in browser**, **Version history…** and **Show source**.
 
-Design mode adds the design bar under the document bar: the size control, full screen and the blocked-requests control. A pinned Discussions panel floats while you are in design mode, starting below both bars so Done and the size control stay reachable, and is pinned again after **Done**. Outside design mode a narrow window floats the panel as before.
+Design mode adds the design bar under the document bar: the **Select** tool (V) at its start, then the size control, full screen and the blocked-requests control. A pinned Discussions panel floats while you are in design mode, starting below both bars so Done and the size control stay reachable, and is pinned again after **Done**. Outside design mode a narrow window floats the panel as before.
 
 Focused check: `node scripts/e2e/run.mjs design-view`.
 
@@ -47,6 +47,14 @@ Focused check: `node scripts/e2e/run.mjs design-view`.
 The app shows a transformed copy of the design: each start tag gains a `data-ps-at` attribute with its byte offset in your file, a small script that reports clicks to the app is added to `<head>`, and thin overlay scrollbars are drawn in the frame. A design script that serialises the page's DOM sees these attributes, and a design built entirely by script has no offsets for the elements it creates. The file on disk is never changed.
 
 Focused check: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- design::`.
+
+## Selecting and requests
+
+In design mode **Select** is on: the pointer outlines the element under it, and a click selects it and opens the selection dialog under it. The dialog is the comment box of comment anywhere: a quote line ("element · design › Button “Pay”", with "made by the design’s script" or "added by the browser" when the clicked element has no place of its own and its nearest source element was selected), the field with the keyboard, attachments, the To chip (Chat or your agent) and Send. Three starters under the empty field fill the field without sending. **Enter** sends; an empty field sent to your agent asks it to polish the selection. The tool strip beside the dialog has the request (Polish while the field is empty, Describe once it holds words) and **Another place**, which keeps the selection with its words as a numbered place and lets you select the next element; **Shift-click** does the same with the next click, or takes a kept place out again. Kept places wait in the **tray** at the bottom of the design (**Ctrl+J** shows or hides it): numbered chips (each removable; a place the design no longer has reads "Not found" and must be removed before sending), a note for the whole request, **Clear…** (after confirmation) and **Send to agent**. A place the design does not draw at the shown size counts as "‹n› not shown at this size". Places from two specifications are refused with "Send these separately".
+
+The request becomes one discussion, listed in the Discussions panel with "‹n› places". The design draws the open discussion’s numbers and a small marker for each other discussion; a number or marker opens its discussion. **Esc** closes the dialog first and keeps unsent words with the element; the kept places and their words survive **Done**, another document and a restart. A discussion whose element is gone shows as unattached; **Reattach** then waits for a click on an element. Moving to the parent or first child (`[` and `]`), Area, direct edits and the other strip actions arrive with their increments; a design built entirely by script offers its nearest source elements.
+
+Focused checks: `node scripts/e2e/run.mjs design-select design-request design-forged-mark design-send-separately`.
 
 ## Design a screen
 

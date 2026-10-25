@@ -1,0 +1,219 @@
+import { type KeyboardEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
+
+import type { SubmitReceipt } from "../../generated/bindings";
+import { designComposerState, submitDesignRequest } from "../../ipc/design";
+import { Composer } from "../composer/Composer";
+import { useComposerRegistry, useComposerSnapshot } from "../composer/ComposerSessions";
+import type { DesignSending } from "../composer/composerSession";
+import { cancelsOnEscape } from "../composer/escapeCancel";
+import { sendAdvice } from "../composer/composerAdvice";
+import { type DialogPlacement, dialogMargin, dialogPosition, draftHasWords, standInReason } from "./designSelection";
+import { Starters } from "./Starters";
+import { ToolStrip } from "./ToolStrip";
+import type { DesignDraftControls } from "./useDesignDraft";
+import type { DesignSelection } from "./useDesignSelection";
+
+/** The dialog's width beside its tool strip, and without it (the composer and its strip side by side). */
+const dialogWidth = 600;
+const composerWidth = 460;
+/** Below this stage width the strip goes under the composer. */
+const narrowBelow = 600;
+
+/**
+ * The selection dialog (SPEC-024 REQ-179.6, design §24): the comment box of comment anywhere under
+ * the selected element. Its quote line names the element, its field takes the keyboard on every
+ * selection the person made (C1), the To chip, attachments and Send are the composer's own, and
+ * Enter sends. The tool strip sits at its side (below it in a narrow design); the starters show
+ * while the field is empty. The composer is the unposted inline discussion on the element; with
+ * `design` its Send posts the design request: the kept places, the note and this selection as
+ * the last place. Escape closes the dialog and keeps unsent words with the element.
+ */
+export function SelectionDialog({
+  selection,
+  screenLabel,
+  specificationId,
+  path,
+  viewId,
+  controls,
+  placement,
+  onCancel,
+  onAnotherPlace,
+  onPosted,
+}: {
+  selection: DesignSelection;
+  /** The design's name in the quote line. */
+  screenLabel: string;
+  specificationId: string;
+  path: string;
+  /** The registered view of the design, whose blocked requests and loaded files go with the request. */
+  viewId: string;
+  controls: DesignDraftControls;
+  placement: DialogPlacement;
+  onCancel: () => void;
+  onAnotherPlace: () => void;
+  onPosted: (receipt: SubmitReceipt) => void;
+}) {
+  const { place, draft } = selection;
+  const registry = useComposerRegistry();
+  const session = registry.session(draft);
+  const snapshot = useComposerSnapshot(session);
+  const root = useRef<HTMLDivElement>(null);
+  const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
+  const narrow = placement.stage.width < narrowBelow;
+  const width = Math.max(0, Math.min(narrow ? composerWidth : dialogWidth, placement.stage.width - 2 * dialogMargin));
+  const { anchor, stage, reservedBottom } = placement;
+
+  useLayoutEffect(() => {
+    const element = root.current;
+    if (element === null) return;
+    const measure = () => {
+      const next = dialogPosition(
+        { anchor, stage, reservedBottom },
+        { width: element.offsetWidth, height: element.offsetHeight },
+      );
+      setPosition((current) => (current?.left === next.left && current.top === next.top ? current : next));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+    };
+    // The anchor and the stage are compared by value below.
+  }, [anchor.left, anchor.top, anchor.right, anchor.bottom, stage.width, stage.height, reservedBottom, narrow]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // What the design sending reads is the latest at the time of the send, not at the render that made it.
+  const latest = useRef({ controls, place, viewId, session });
+  useLayoutEffect(() => {
+    latest.current = { controls, place, viewId, session };
+  });
+  const design = useMemo<DesignSending>(
+    () => ({
+      composerState: (draftId) =>
+        designComposerState({
+          specification_id: specificationId,
+          relative_path: path,
+          discussion_draft_id: draftId,
+          selection_open: true,
+        }),
+      submit: async (request, discussionDraft) => {
+        const { controls: draftControls, place: sent, viewId: view, session: composer } = latest.current;
+        const choices = composerChoices(composer.getSnapshot());
+        const saved = await draftControls.ensure(choices);
+        return submitDesignRequest({
+          draft_id: saved.id,
+          draft_revision: saved.revision,
+          discussion_draft: discussionDraft,
+          current_place: sent.input,
+          action: discussionDraft === null && !draftHasWords(saved) ? "Polish" : "Describe",
+          action_detail: null,
+          view_ids: [view],
+          submission_id: request.submission_id,
+          content_digest: request.content_digest,
+          to: request.to,
+          answer_only: request.answer_only,
+          choice: request.choice,
+          refinement_id: request.refinement_id,
+        });
+      },
+      get digestContext() {
+        return String(latest.current.controls.draft?.revision ?? 0);
+      },
+    }),
+    [specificationId, path],
+  );
+
+  // Changing the kept places or the note changes what Send is allowed to do.
+  const keptKey = String(controls.draft?.revision ?? 0);
+  useLayoutEffect(() => {
+    session.requestState();
+  }, [session, keptKey]);
+
+  const empty = snapshot.projection.text.trim() === "" && snapshot.draft.attachments.length === 0;
+  const advice = sendAdvice({ snapshot, discoveringModels: false, modelName: "The selected model" });
+  const otherWords = controls.draft !== null && draftHasWords(controls.draft);
+  const action = empty && !otherWords ? "Polish" : "Describe";
+  const places = controls.draft?.places.length ?? 0;
+  // The field takes the focus once the composer is loaded (a disabled field cannot), and again after a starter.
+  const [starterTicks, setStarterTicks] = useState(0);
+
+  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (cancelsOnEscape(event)) {
+      event.preventDefault();
+      onCancel();
+    }
+  };
+
+  const reason = standInReason(place.reason);
+  const stripped = (
+    <ToolStrip
+      request={{
+        action,
+        disabled: !advice.canSend,
+        unavailable: advice.canSend ? null : advice.help,
+        onClick: () => {
+          void session.submit();
+        },
+      }}
+      anotherPlace={{
+        disabled: places >= 24,
+        unavailable: places >= 24 ? "A request holds at most 24 places" : null,
+        onClick: onAnotherPlace,
+      }}
+    />
+  );
+
+  return (
+    <div
+      ref={root}
+      className="comment-composer design-selection-dialog"
+      role="dialog"
+      aria-label="New discussion"
+      data-narrow={narrow || undefined}
+      data-draft-id={draft.id}
+      style={{
+        width,
+        left: position?.left ?? 0,
+        top: position?.top ?? 0,
+        // Unplaced until measured, but able to take the focus (a hidden field cannot).
+        opacity: position === null ? 0 : undefined,
+      }}
+      onKeyDown={onKeyDown}
+    >
+      <div className="design-selection-main">
+        <p className="comment-composer-quote">
+          <span className="comment-composer-target">element</span>
+          <span aria-hidden="true">·</span>
+          <span className="comment-composer-text">{`${screenLabel} › ${place.label}`}</span>
+          {reason !== null && <span className="design-selection-reason">{reason}</span>}
+        </p>
+        <Composer
+          draft={draft}
+          presentation="inline"
+          placeholder="Comment, or ask the agent about this element…"
+          focusRequest={snapshot.loaded ? 1 + starterTicks : 0}
+          design={design}
+          onPosted={onPosted}
+        />
+        {empty && (
+          <Starters
+            kind={place.kind}
+            onChoose={(text) => {
+              session.setProjection({ text: `${text} `, mentions: [] });
+              setStarterTicks((ticks) => ticks + 1);
+            }}
+          />
+        )}
+      </div>
+      {stripped}
+    </div>
+  );
+}
+
+/** The recipient and visibility a new design draft starts with: what the dialog's composer shows. */
+function composerChoices(snapshot: ReturnType<typeof useComposerSnapshot>) {
+  return {
+    preferences: { ...snapshot.draft.composer_preferences, to: snapshot.to, model: snapshot.model },
+    visibility: snapshot.draft.visibility,
+  };
+}
