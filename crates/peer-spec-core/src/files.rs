@@ -292,6 +292,7 @@ pub(crate) fn kind(path: &str) -> DocumentKind {
         Some("md" | "markdown") => DocumentKind::Markdown,
         Some("png" | "jpg" | "jpeg" | "gif" | "webp") => DocumentKind::Image,
         Some("config" | "json" | "yaml" | "yml") => DocumentKind::SourceText,
+        Some("html" | "htm") => DocumentKind::Design,
         _ => DocumentKind::Unsupported,
     }
 }

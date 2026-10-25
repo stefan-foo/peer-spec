@@ -1712,7 +1712,7 @@ export type DocumentInventory = {
 };
 
 /**  Supported presentation kinds; unsupported files remain explicit inventory entries. */
-export type DocumentKind = "Markdown" | "Image" | "Unsupported" | "SourceText";
+export type DocumentKind = "Markdown" | "Image" | "Unsupported" | "SourceText" | "Design";
 
 /**
  *  Where the person last read one document: the Read view's scroll position as a share of the

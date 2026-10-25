@@ -95,6 +95,7 @@ function presentationOf(kind: DocumentKind | null): { fixed: ReaderMode | null; 
     case "Markdown":
       return { fixed: null, canZoom: true };
     case "SourceText":
+    case "Design":
       return { fixed: "source", canZoom: true };
     case "Image":
       return { fixed: "read", canZoom: true };
@@ -182,7 +183,7 @@ export function ReaderControlsProvider({
   }, [canZoom]);
   // A document with text, rendered or as source, can be searched; an image or a file that cannot be
   // previewed has none.
-  const canFind = document?.kind === "Markdown" || document?.kind === "SourceText";
+  const canFind = document?.kind === "Markdown" || document?.kind === "SourceText" || document?.kind === "Design";
   const findOverrides = useRef(new Set<FindOverride>());
   const addFindOverride = useCallback((handler: FindOverride) => {
     findOverrides.current.add(handler);

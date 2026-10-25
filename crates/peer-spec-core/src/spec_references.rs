@@ -503,7 +503,7 @@ impl SpecificationText {
                             Err(reason) => return Resolution::Unreadable(reason),
                         }
                     }
-                    DocumentKind::Image | DocumentKind::Unsupported => None,
+                    DocumentKind::Image | DocumentKind::Design | DocumentKind::Unsupported => None,
                 };
                 Resolution::Found {
                     path: path.clone(),

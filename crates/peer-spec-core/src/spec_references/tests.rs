@@ -421,6 +421,33 @@ fn a_passage_is_found_while_its_text_exists_and_missing_once_it_is_gone() {
     assert_eq!(text.resolve(&gone, &cancellation), Resolution::Missing);
 }
 
+/// A design (`.html`) is a text file elsewhere but never a specification reference target: a file
+/// reference finds it without text and a passage in it is missing.
+#[test]
+fn a_design_file_is_found_without_text_and_holds_no_passage() {
+    let (_root, text) =
+        specification(&[("mockup.html", "<p>Back off after three attempts.</p>\n")]);
+    let cancellation = Cancellation::new();
+    assert!(matches!(
+        text.resolve(
+            &SpecReferenceTarget::File(path("mockup.html")),
+            &cancellation
+        ),
+        Resolution::Found {
+            text: None,
+            anchor: None,
+            ..
+        }
+    ));
+    let quote = SpecReferenceTarget::Passage {
+        path: path("mockup.html"),
+        quote: "Back off".into(),
+        before: String::new(),
+        after: String::new(),
+    };
+    assert_eq!(text.resolve(&quote, &cancellation), Resolution::Missing);
+}
+
 /// D19: Reference in message writes the reference to the selection the reader showed, with its
 /// surrounding source, and refuses a document that changed since; the transcript's chip has the
 /// whole passage as its tooltip.
