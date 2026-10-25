@@ -12,6 +12,7 @@ mod change_feed;
 pub mod collaboration;
 pub mod conversations;
 mod creation;
+mod design;
 mod diagnostics;
 mod diagnostics_log;
 mod digest;
