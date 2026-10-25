@@ -701,10 +701,11 @@ button.design-badge {
   min-width: 0;
 }
 
-/* The token pop-up comes first, as wide in every row ("No token" fits), and gives way to the free value. */
+/* The token pop-up comes first, as wide in every row, and gives way to the free value but keeps room for "None". */
 .design-property-value > .ps-popup {
   flex: 0 1 100px;
   width: 100px;
+  min-width: 56px;
 }
 
 .design-property-value > .ps-popup:last-child {
