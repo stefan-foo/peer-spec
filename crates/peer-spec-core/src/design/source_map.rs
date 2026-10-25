@@ -149,6 +149,10 @@ impl SourceElement {
     pub fn start_tag(&self) -> Range<usize> {
         self.start_tag.clone()
     }
+    /// Where the tag name ends inside the start tag.
+    pub const fn name_end(&self) -> usize {
+        self.name_end
+    }
     pub const fn end(&self) -> &ElementEnd {
         &self.end
     }
@@ -178,6 +182,25 @@ impl SourceElement {
         self.attributes
             .iter()
             .find(|attribute| attribute.name == name)
+    }
+    /// Whether the element holds only text in the file (REQ-180.1): it has an end tag, no child
+    /// elements, and is not a raw-text, escapable raw-text or `plaintext` element.
+    pub fn holds_only_text(&self) -> bool {
+        const NOT_TEXT: &[&str] = &[
+            "script",
+            "style",
+            "xmp",
+            "iframe",
+            "noembed",
+            "noframes",
+            "noscript",
+            "textarea",
+            "title",
+            "plaintext",
+        ];
+        matches!(self.end, ElementEnd::EndTag(_))
+            && self.children.is_empty()
+            && !NOT_TEXT.contains(&self.tag.as_str())
     }
 }
 

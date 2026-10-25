@@ -156,7 +156,8 @@ pub(crate) fn write_own_change(
     }
     let outside = || refused(OwnChangeRefusal::OutsideSpecification, relative_path);
     let path = SpecPath::parse(relative_path).map_err(|_| outside())?;
-    if !files::kind(path.as_str()).is_text() {
+    // Text documents, and the stylesheets a design's token edit writes (design §25).
+    if !files::kind(path.as_str()).is_text() && !files::is_stylesheet(path.as_str()) {
         return Err(outside());
     }
     let root_path = {

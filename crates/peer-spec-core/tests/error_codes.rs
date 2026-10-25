@@ -69,6 +69,9 @@ fn every_error_variant_has_its_stable_code() {
         (OwnChangeRefusal::NoLongerInHistory, "no_longer_in_history"),
         (OwnChangeRefusal::VersionMissing, "version_missing"),
         (OwnChangeRefusal::NotForGuests, "not_for_guests"),
+        (OwnChangeRefusal::StandIn, "stand_in"),
+        (OwnChangeRefusal::HoldsMoreThanText, "holds_more_than_text"),
+        (OwnChangeRefusal::TokenOutside, "token_outside"),
     ];
     for (refusal, code) in own_changes {
         let error = WorkbenchError::OwnChangeRefused {

@@ -65,6 +65,8 @@ pub use change_feed::{
 pub use collaboration::hosting::{
     GeneralAccess, ShareOptions, SharePerson, ShareRequest, ShareState, ShareStatus,
 };
+pub use design::custom_properties::{CustomProperty, CustomPropertyKind, TokenSource};
+pub use design::edit::{DesignEdit, DesignEditElement, StyleProperty};
 pub use design::requests::{
     DesignAction, DesignDraft, DesignDraftInput, DesignPlace, DesignPlaceBox, DesignPlaceDetails,
     DesignPlaceInput, DesignPlaceTarget, DesignRequestListing, DesignSubmitRequest, DesignViewport,

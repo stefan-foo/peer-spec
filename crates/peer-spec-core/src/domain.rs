@@ -336,6 +336,14 @@ pub enum OwnChangeRefusal {
     VersionMissing,
     /// The specification is shared to this device as a guest, who makes no own changes (D60).
     NotForGuests,
+    /// A direct edit named an element without a place of its own in the file (REQ-179.4): its
+    /// nearest source element stands in for it, so the edit goes to the agent instead.
+    StandIn,
+    /// A Text edit named an element that holds markup, or a `script`, `style`, `title` or
+    /// `textarea` element (REQ-180.1).
+    HoldsMoreThanText,
+    /// A token is declared in a file outside the specification and the design system (REQ-180.7).
+    TokenOutside,
 }
 
 impl OwnChangeRefusal {
@@ -349,6 +357,9 @@ impl OwnChangeRefusal {
             Self::NoLongerInHistory => "no_longer_in_history",
             Self::VersionMissing => "version_missing",
             Self::NotForGuests => "not_for_guests",
+            Self::StandIn => "stand_in",
+            Self::HoldsMoreThanText => "holds_more_than_text",
+            Self::TokenOutside => "token_outside",
         }
     }
 
@@ -362,6 +373,9 @@ impl OwnChangeRefusal {
             Self::NoLongerInHistory => "No longer in history",
             Self::VersionMissing => "This version is no longer stored",
             Self::NotForGuests => "Not available for guests",
+            Self::StandIn => "Made by the design's script; ask the agent",
+            Self::HoldsMoreThanText => "Holds more than text; ask the agent",
+            Self::TokenOutside => "Defined outside this specification",
         }
     }
 }
