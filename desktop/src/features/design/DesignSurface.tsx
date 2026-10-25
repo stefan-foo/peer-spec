@@ -26,10 +26,13 @@ import { placeMarks } from "./placeMarks";
 import { PlaceOverlay } from "./PlaceOverlay";
 import { SelectionDialog } from "./SelectionDialog";
 import { Tray } from "./Tray";
+import { VersionBar } from "./VersionBar";
+import { VersionHistoryPanel } from "./VersionHistoryPanel";
 import { useDesignDraft } from "./useDesignDraft";
 import { relativeDirection, useDesignFrameMessages } from "./useDesignFrameMessages";
 import { useDesignSelection } from "./useDesignSelection";
 import { useDesignView } from "./useDesignView";
+import { useVersionHistory } from "./useVersionHistory";
 
 import "./design.css";
 
@@ -69,8 +72,18 @@ export function DesignSurface({
   /** An Escape the frame forwarded; the reader decides what it ends. */
   onEscape: () => void;
 }) {
-  const { designMode, fullScreen, setFullScreen, size, setSize, declareViewportWidth, openInBrowserFailure, dismissOpenInBrowserFailure } =
-    useDesignMode();
+  const {
+    designMode,
+    fullScreen,
+    setFullScreen,
+    size,
+    setSize,
+    declareViewportWidth,
+    historyOpen,
+    closeHistory,
+    openInBrowserFailure,
+    dismissOpenInBrowserFailure,
+  } = useDesignMode();
   const [room, setRoom] = useState<Room | null>(null);
   const [linkPopover, setLinkPopover] = useState<LinkPopover | null>(null);
   // The specification's project as last read; `row` is null for a specification with no open project.
@@ -118,6 +131,9 @@ export function DesignSurface({
     },
     [declareViewportWidth, specificationId, path],
   );
+  // The kept versions of this design; a chosen one is shown read only instead of the saved file.
+  const versions = useVersionHistory({ specificationId, path, revision, open: historyOpen });
+  const viewing = versions.version !== null;
   const { view, current, failure, accounting, refreshAccounting, frameLoaded } = useDesignView({
     specificationId,
     path,
@@ -125,6 +141,7 @@ export function DesignSurface({
     ready: projectKnown,
     trust,
     designMode,
+    version: versions.version,
     onRegistered,
   });
 
@@ -194,7 +211,9 @@ export function DesignSurface({
     onPicked: focusApp,
   });
   // A reattachment waiting for its element takes the pointer too, in view only as well.
-  const tool: DesignTool = selection.reattachWaiting || (designMode && selecting && canComment) ? "select" : "none";
+  // A kept version is read only: no selection (REQ-240.2).
+  const tool: DesignTool =
+    !viewing && (selection.reattachWaiting || (designMode && selecting && canComment)) ? "select" : "none";
   const [trayHidden, setTrayHidden] = useState(false);
   const toggleSelect = useCallback(() => {
     setSelectTool((previous) => ({ ...previous, on: !previous.on }));
@@ -286,7 +305,7 @@ export function DesignSurface({
   }).length;
 
   // The tray of kept places: Ctrl+J shows or hides it; keeping another place shows it again.
-  const trayShown = designMode && draftControls.draft !== null && keptCount > 0 && !trayHidden;
+  const trayShown = designMode && !viewing && draftControls.draft !== null && keptCount > 0 && !trayHidden;
   const toggleTray = useCallback(() => {
     setTrayHidden((hidden) => !hidden);
   }, []);
@@ -348,6 +367,7 @@ export function DesignSurface({
     <DesignBar
       floating={floating}
       canComment={canComment}
+      toolsDisabled={viewing}
       selecting={selecting}
       onToggleSelect={toggleSelect}
       size={size}
@@ -418,6 +438,14 @@ export function DesignSurface({
       onKeyDown={onKeyDown}
     >
       {designMode && !fullScreen && bar(false)}
+      {versions.version !== null && (
+        <VersionBar
+          recordedAt={versions.version.recordedAt}
+          working={versions.working}
+          onBack={versions.backToCurrent}
+          onRestore={versions.restore}
+        />
+      )}
       {scriptsOff && (
         <div className="design-note" role="status">
           <span>Scripts are off until you trust this project</span>
@@ -473,6 +501,7 @@ export function DesignSurface({
         ref={stage}
         className="design-stage"
         data-fit={size.kind === "fit" || undefined}
+        data-history={historyOpen || undefined}
         style={{ "--design-covered": `${String(placement?.covered ?? 0)}px` } as CSSProperties}
       >
         <span ref={linkAnchor} className="design-link-anchor" tabIndex={-1} aria-hidden="true" />
@@ -548,6 +577,19 @@ export function DesignSurface({
           />
         )}
         {designMode && fullScreen && bar(true)}
+        {historyOpen && (
+          <VersionHistoryPanel
+            documentName={title}
+            history={versions.history}
+            viewed={versions.version}
+            failure={versions.failure}
+            onSelect={versions.select}
+            onOpenDiscussion={openDiscussion}
+            onClear={versions.clear}
+            onClose={closeHistory}
+            onDismissFailure={versions.dismissFailure}
+          />
+        )}
       </div>
       {linkPopover !== null && (
         <DesignPopover

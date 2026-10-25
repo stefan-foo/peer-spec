@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import type { DesignView, DesignViewAccounting, ReplacedView } from "../../generated/bindings";
+import type { DesignView, DesignViewAccounting, HistorySide, ReplacedView } from "../../generated/bindings";
 import { designViewAccounting, endDesignView, registerDesignView } from "../../ipc/design";
 import { describeFailure } from "../../ipc/host";
 
@@ -27,7 +27,8 @@ function releaseView(viewId: string): void {
  * The view of one design in this window (SPEC-024 REQ-172.2, design §4): registers it once the
  * project's trust is known, registers a new view when the saved revision or the trust changes (a
  * view of the same design is replaced and its blocked list carries over; one of another design is
- * ended), ends it when the surface closes, and reads what it blocked. `frameLoaded` is the frame's
+ * ended), ends it when the surface closes, and reads what it blocked. A `version` shows that kept
+ * version of the design instead of the saved file (SPEC-024 REQ-240.2). `frameLoaded` is the frame's
  * `load` handler: a `load` after the design's own means the frame navigated away.
  */
 export function useDesignView({
@@ -37,6 +38,7 @@ export function useDesignView({
   ready,
   trust,
   designMode,
+  version,
   onRegistered,
 }: {
   specificationId: string;
@@ -48,6 +50,8 @@ export function useDesignView({
   trust: string | null;
   /** The blocked-requests count is polled only in design mode, where it is shown. */
   designMode: boolean;
+  /** The kept version to show, or `null` for the saved design. */
+  version: { entryId: number; side: HistorySide } | null;
   onRegistered: (view: DesignView) => void;
 }) {
   const [view, setView] = useState<DesignView | null>(null);
@@ -58,12 +62,17 @@ export function useDesignView({
   // The `load` events of the current frame; the first is the design's own.
   const loads = useRef(0);
 
+  const versionEntryId = version?.entryId;
+  const versionSide = version?.side;
   const register = useCallback(
     (replaces: ReplacedView | null, isCurrent: () => boolean) => {
       registerDesignView({
         specification_id: specificationId,
         relative_path: path,
-        source: { Live: { expected_revision: revision } },
+        source:
+          versionEntryId === undefined || versionSide === undefined
+            ? { Live: { expected_revision: revision } }
+            : { HistoryVersion: { entry_id: versionEntryId, side: versionSide } },
         replaces,
       }).then(
         (registered) => {
@@ -82,7 +91,7 @@ export function useDesignView({
         },
       );
     },
-    [specificationId, path, revision, onRegistered],
+    [specificationId, path, revision, versionEntryId, versionSide, onRegistered],
   );
 
   useEffect(() => {

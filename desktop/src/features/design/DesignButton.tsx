@@ -11,11 +11,11 @@ import "./design.css";
 /**
  * The split button in the pointer control's slot of the document bar while a design is open
  * (SPEC-024 REQ-174.1, D64): its main action is Design mode, which enters it, and Done while in it,
- * which leaves it. Its menu lists only what works now: Open in browser, and Show source, which
- * switches to the source view. It shows for designs only (D67).
+ * which leaves it. Its menu lists only what works now: Open in browser, Version history… (not for a
+ * guest, D60) and Show source, which switches to the source view. It shows for designs only (D67).
  */
 export function DesignButton() {
-  const { designMode, enter, done, openInBrowser } = useDesignMode();
+  const { designMode, enter, done, openInBrowser, historyAvailable, toggleHistory } = useDesignMode();
   const { setMode } = useReaderControls();
   const [menuOpen, setMenuOpen] = useState(false);
   // Design mode is for who may start discussions on the specification (REQ-178.5).
@@ -36,6 +36,15 @@ export function DesignButton() {
         onOpenChange={setMenuOpen}
         actions={[
           { label: "Open in browser", onSelect: openInBrowser },
+          ...(historyAvailable
+            ? [
+                {
+                  label: "Version history…",
+                  shortcut: commandShortcutLabel("version_history"),
+                  onSelect: toggleHistory,
+                },
+              ]
+            : []),
           {
             label: "Show source",
             separated: true,

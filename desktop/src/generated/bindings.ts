@@ -1875,9 +1875,9 @@ export type DesignViewRequest = {
 };
 
 /**
- *  Which bytes a view renders (design §4). Only [`DesignViewSource::Live`] is served so far; the
- *  others are refused as not available yet until their tasks wire them (SPEC-024 T5.1, T5.3,
- *  T5.7, T3.4).
+ *  Which bytes a view renders (design §4). [`DesignViewSource::Live`] and
+ *  [`DesignViewSource::HistoryVersion`] are served so far; the others are refused as not available
+ *  yet until their tasks wire them (SPEC-024 T5.1, T5.3, T5.7).
  */
 export type DesignViewSource = 
 /**  The file on disk at `expected_revision`; a reload registers a new view. */
@@ -2684,6 +2684,29 @@ export type HeldReason =
  */
 "LargeChange";
 
+/**  What kind of change an entry records. */
+export type HistoryKind = 
+/**  A person's direct edit, tweak or arrangement. */
+"OwnChange" | 
+/**  The inverse of an own change or restore (`undoes` names it). */
+"Undo" | 
+/**  An undone change written again (`undoes` names the undo entry). */
+"Redo" | 
+/**  An earlier version written again. */
+"Restore" | 
+/**  An accepted agent change (`proposal_id` and `conversation_id` name it). */
+"AgentChange";
+
+/**  Which entries [`Workbench::clear_local_history`] removes. */
+export type HistoryScope = 
+/**  One document's entries (Version history's Clear history…). */
+{ Document: {
+	specification_id: string,
+	relative_path: string,
+} } | 
+/**  Every entry (Settings → Storage). */
+"All";
+
 /**  Which side of a local history entry a [`DesignViewSource::HistoryVersion`] shows. */
 export type HistorySide = "Before" | "After";
 
@@ -3267,6 +3290,13 @@ export type NonSubscriptionAuth = "ApiKey" | "AmazonBedrock" |
 /**  The configured model provider needs no OpenAI authentication. */
 "NoOpenAiAuth";
 
+/**  The oldest kept version: the oldest entry's before side. */
+export type OldestVersion = {
+	entry_id: number,
+	revision: string,
+	stored: boolean,
+};
+
 /**  A document the interface displays, with the revision it displays. */
 export type OpenDocument = {
 	specification_id: string,
@@ -3336,6 +3366,12 @@ export type OverviewFile = {
 	added: number,
 	/**  A modified file's changed lines, every line of a deleted file. */
 	removed: number,
+};
+
+/**  A written own change: its local history entry and the file's new revision. */
+export type OwnChangeReceipt = {
+	entry_id: number,
+	revision: string,
 };
 
 /**
@@ -4199,7 +4235,10 @@ export type RecoveryBlocker = {
 
 /**  What needs recovery. */
 export type RecoveryBlockerKind = 
-/**  A proposal application holds its specification's source reservation. */
+/**
+ *  A proposal application, or a person's own change (`proposal_id` is then `None`), holds
+ *  its specification's source reservation.
+ */
 ({ SourceOperation: {
 	operation_id: string,
 	proposal_id: string | null,
@@ -5371,6 +5410,36 @@ export type UsageSupport =
 export type Utf8Range = {
 	start: number,
 	end: number,
+};
+
+/**  One kept version of a document, newest first in [`VersionHistory`]. */
+export type VersionEntry = {
+	entry_id: number,
+	kind: HistoryKind,
+	/**  The person of an own change (`self` for this device's person); `None` for an agent change. */
+	person_id: string | null,
+	/**  The accepted proposal of an agent change; its discussion is `conversation_id`. */
+	proposal_id: string | null,
+	conversation_id: string | null,
+	/**  UTC, RFC 3339. */
+	recorded_at: string,
+	summary: string,
+	/**  The file's revision before and after; `None` when the file was absent on that side. */
+	before_revision: string | null,
+	after_revision: string | null,
+	/**  Whether both sides' bytes are still stored (an absent side counts as stored). */
+	stored: boolean,
+	/**  An own change or restore that an undo currently inverts. */
+	undone: boolean,
+};
+
+/**
+ *  A document's kept versions (design §26): the entries newest first and the oldest kept version
+ *  (`None` without entries or when the oldest entry added the file).
+ */
+export type VersionHistory = {
+	entries: VersionEntry[],
+	oldest: OldestVersion | null,
 };
 
 /**  The web engine this build runs, for About and diagnostics (D31). */

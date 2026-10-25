@@ -966,16 +966,8 @@ impl Workbench {
         side: crate::HistorySide,
         expected_revision: &str,
     ) -> Result<OwnChangeReceipt, WorkbenchError> {
-        let entry = local_history::entry(&*self.core.reads()?, entry_id)?
-            .filter(|entry| {
-                entry.specification_id == specification_id && entry.relative_path == relative_path
-            })
-            .ok_or_else(|| refused(OwnChangeRefusal::NoLongerInHistory, relative_path))?;
-        let digest = match side {
-            crate::HistorySide::Before => entry.before_digest.as_deref(),
-            crate::HistorySide::After => entry.after_digest.as_deref(),
-        };
-        let bytes = stored_version(&self.core, digest, relative_path)?;
+        let (entry, bytes) =
+            self.history_version(specification_id, relative_path, entry_id, side)?;
         write_own_change(
             &self.core,
             specification_id,
@@ -988,6 +980,29 @@ impl Workbench {
                 undoes: None,
             },
         )
+    }
+
+    /// A kept entry of a document and the bytes of one side of it, for a restore or a read-only
+    /// view of that version (design §4, `HistoryVersion`). Errors as [`Self::restore_version`]
+    /// before it writes.
+    pub(crate) fn history_version(
+        &self,
+        specification_id: &str,
+        relative_path: &str,
+        entry_id: i64,
+        side: crate::HistorySide,
+    ) -> Result<(local_history::HistoryEntry, Vec<u8>), WorkbenchError> {
+        let entry = local_history::entry(&*self.core.reads()?, entry_id)?
+            .filter(|entry| {
+                entry.specification_id == specification_id && entry.relative_path == relative_path
+            })
+            .ok_or_else(|| refused(OwnChangeRefusal::NoLongerInHistory, relative_path))?;
+        let digest = match side {
+            crate::HistorySide::Before => entry.before_digest.as_deref(),
+            crate::HistorySide::After => entry.after_digest.as_deref(),
+        };
+        let bytes = stored_version(&self.core, digest, relative_path)?;
+        Ok((entry, bytes))
     }
 }
 

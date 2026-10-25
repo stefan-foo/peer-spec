@@ -542,3 +542,170 @@ button.design-badge {
     border-color: Highlight;
   }
 }
+
+/*
+ * Version history (SPEC-024 T3.4, REQ-240): the strip that names a shown version and the panel that
+ * lists the kept versions. The panel floats at the stage's right edge, left of the floating
+ * Discussions panel, and the design makes room for it while it is open.
+ */
+.version-bar {
+  box-sizing: border-box;
+  display: flex;
+  flex: 0 0 auto;
+  gap: var(--space-3);
+  align-items: center;
+  min-height: var(--size-document-bar-height);
+  padding: 0 var(--space-3) 0 var(--space-3-5);
+  background: var(--color-accent-soft);
+  border-bottom: 1px solid var(--color-separator);
+}
+
+/* The text and the buttons keep to the start: the floating Discussions panel may lie over the bar's end. */
+.version-bar-text {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--font-size-callout);
+  font-weight: var(--font-weight-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The design keeps clear of the panel and the floating Discussions panel, but never shrinks below 220 px. */
+.design-stage[data-history] {
+  padding-inline-end: max(
+    var(--space-5),
+    min(calc(var(--version-panel-width) + var(--design-covered, 0px) + var(--space-5)), calc(100% - 220px))
+  );
+}
+
+.design-stage {
+  --version-panel-width: 280px;
+}
+
+.version-panel {
+  position: absolute;
+  inset-block: var(--space-3);
+  /* Left of the floating Discussions panel, but inside the stage when the stage is too narrow for both. */
+  inset-inline-end: max(
+    var(--space-3),
+    min(calc(var(--design-covered, 0px) + var(--space-3)), calc(100% - var(--version-panel-width) - var(--space-3)))
+  );
+  z-index: var(--z-floating);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: var(--version-panel-width);
+  font-size: var(--font-size-callout);
+  background: var(--color-popover);
+  border: 0.5px solid var(--color-field-border);
+  border-radius: var(--radius-large);
+  box-shadow: var(--elevation-popover);
+}
+
+.version-header {
+  display: flex;
+  flex: 0 0 auto;
+  gap: var(--space-1);
+  align-items: center;
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
+  border-bottom: 1px solid var(--color-separator);
+}
+
+.version-title {
+  flex: 1 1 auto;
+  margin: 0;
+  font-size: var(--font-size-callout);
+  font-weight: var(--font-weight-semibold);
+}
+
+.version-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: var(--space-2);
+  overflow-y: auto;
+}
+
+.version-empty {
+  margin: var(--space-3) var(--space-2);
+  color: var(--color-text-tertiary);
+}
+
+.version-day-label {
+  margin: var(--space-3) var(--space-2) var(--space-1);
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-tertiary);
+}
+
+.version-list {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.version-nested {
+  padding-inline-start: var(--space-4);
+}
+
+.version-item {
+  position: relative;
+}
+
+.version-row {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 1px var(--space-3);
+  width: 100%;
+  padding: var(--space-2) var(--space-2-5);
+  font: inherit;
+  color: var(--color-text);
+  text-align: start;
+  cursor: default;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-medium);
+}
+
+.version-row:hover:not(:disabled) {
+  background: var(--color-row-hover);
+}
+
+.version-row[aria-pressed="true"] {
+  background: var(--color-accent-soft);
+}
+
+.version-row:focus-visible,
+.version-link:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: -1px;
+}
+
+.version-row:disabled {
+  color: var(--color-text-disabled);
+}
+
+.version-who {
+  font-weight: var(--font-weight-semibold);
+}
+
+.version-time {
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-tertiary);
+}
+
+.version-summary {
+  grid-column: 1 / -1;
+  overflow-wrap: anywhere;
+  color: var(--color-text-secondary);
+}
+
+.version-link {
+  padding: 0 var(--space-2-5) var(--space-2);
+  font: inherit;
+  color: var(--color-link);
+  cursor: default;
+  background: transparent;
+  border: 0;
+}
