@@ -32,13 +32,14 @@ fn checked_in_protocol_matches_the_constants() {
 fn every_limit_and_record_a_field_names_is_declared() {
     let fields = MESSAGES
         .iter()
+        .chain(HOST_MESSAGES)
         .flat_map(|message| message.fields)
         .chain(RECORDS.iter().flat_map(|record| record.fields));
     for field in fields {
         if let Some(name) = field.limit {
             assert!(LIMITS.iter().any(|(limit, _)| *limit == name), "{name}");
         }
-        if let Kind::Records(record) = field.kind {
+        if let Kind::Records(record) | Kind::Record(record) = field.kind {
             assert!(
                 RECORDS.iter().any(|candidate| candidate.name == record),
                 "{record}"
@@ -83,7 +84,7 @@ fn envelopes_that_break_the_protocol_are_rejected_with_a_reason() {
             "it has the unknown field \"extra\"",
         ),
         (
-            envelope("pick", json!({})),
+            envelope("select", json!({})),
             "it is not defined in the design protocol",
         ),
         (envelope("ready", json!([])), "its payload is not an object"),
@@ -310,5 +311,325 @@ fn only_web_links_open_in_the_browser() {
         "peerspec-design://localhost/x",
     ] {
         assert_eq!(web_link(refused), None, "{refused}");
+    }
+}
+
+fn bounds() -> Value {
+    json!({ "x": 10, "y": -20.5, "width": 120, "height": 44 })
+}
+
+fn styles() -> Value {
+    json!({
+        "fontFamily": "\"Inter Tight\", sans-serif", "fontSize": "16px", "fontWeight": "600",
+        "lineHeight": "24px", "color": "rgb(0, 0, 0)", "backgroundColor": "rgba(0, 0, 0, 0)",
+        "display": "flex", "width": "120px", "height": "44px", "margin": "0px",
+        "padding": "8px 16px", "gap": "normal", "borderRadius": "8px",
+    })
+}
+
+fn pick(change: impl FnOnce(&mut Map<String, Value>)) -> Value {
+    let mut payload = json!({
+        "offset": 120, "reason": "own",
+        "path": [
+            { "tag": "html", "id": "", "classes": "" },
+            { "tag": "body", "id": "", "classes": "" },
+            { "tag": "button", "id": "pay", "classes": "primary  wide" },
+        ],
+        "text": "Pay €128.40", "bounds": bounds(), "styles": styles(),
+        "role": "button", "name": "Pay €128.40", "shift": false,
+    });
+    change(payload.as_object_mut().expect("an object"));
+    envelope("pick", payload)
+}
+
+#[test]
+fn a_pick_carries_its_place_path_text_styles_role_and_name() {
+    let FrameMessage::Pick(reported) = parse_frame_message(&pick(|_| {}), false) else {
+        panic!("a well-formed pick parses");
+    };
+    assert_eq!(reported.offset, 120);
+    assert_eq!(reported.reason, PlaceReason::Own);
+    assert_eq!(
+        reported.path[2],
+        PathStep {
+            tag: "button".into(),
+            id: Some("pay".into()),
+            classes: vec!["primary".into(), "wide".into()],
+        }
+    );
+    assert_eq!(reported.path[0].id, None);
+    assert_eq!(reported.styles.font_family, "\"Inter Tight\", sans-serif");
+    assert_eq!(reported.styles.border_radius, "8px");
+    assert_eq!(
+        reported.bounds,
+        DesignBounds {
+            x: 10.0,
+            y: -20.5,
+            width: 120.0,
+            height: 44.0,
+        }
+    );
+    // 200 characters of several bytes each are within the excerpt limit.
+    let FrameMessage::Pick(reported) = parse_frame_message(
+        &pick(|payload| {
+            payload.insert("text".into(), json!("€".repeat(200)));
+            payload.insert("reason".into(), json!("scriptMade"));
+            payload.insert("offset".into(), json!(120.0));
+        }),
+        false,
+    ) else {
+        panic!("a pick with a long excerpt parses");
+    };
+    assert_eq!(reported.reason, PlaceReason::ScriptMade);
+    assert_eq!(reported.offset, 120);
+}
+
+type PickChange = Box<dyn FnOnce(&mut Map<String, Value>)>;
+
+fn set(field: &'static str, value: Value) -> PickChange {
+    Box::new(move |payload| {
+        payload.insert(field.into(), value);
+    })
+}
+
+fn set_style(property: &'static str, value: Option<Value>) -> PickChange {
+    Box::new(move |payload| {
+        let styles = payload["styles"].as_object_mut().expect("styles");
+        match value {
+            Some(value) => styles.insert(property.into(), value),
+            None => styles.remove(property),
+        };
+    })
+}
+
+#[test]
+fn picks_out_of_bounds_or_with_unknown_fields_are_rejected() {
+    let step = json!({ "tag": "div", "id": "", "classes": "" });
+    let cases: Vec<(PickChange, String)> = vec![
+        (
+            set("offset", json!(120.5)),
+            "offset is 120.5, not a whole number".into(),
+        ),
+        (set("offset", json!(-1)), "offset is -1, less than 0".into()),
+        (
+            set("offset", json!(TEXT_LIMIT + 1)),
+            format!("offset is {}, beyond {TEXT_LIMIT}", TEXT_LIMIT + 1),
+        ),
+        (
+            set("offset", Value::Null),
+            "offset is not a finite number".into(),
+        ),
+        (
+            set("reason", json!("guessed")),
+            "reason is not one of own, scriptMade, browserAdded".into(),
+        ),
+        (
+            set("path", json!(vec![step; 33])),
+            "path has 33 items, more than 32".into(),
+        ),
+        (set("path", json!([])), "path has no steps".into()),
+        (
+            set(
+                "path",
+                json!([{ "tag": "div", "id": "", "classes": "", "style": "x" }]),
+            ),
+            "path: it has the unknown field \"style\"".into(),
+        ),
+        (
+            set(
+                "path",
+                json!([{ "tag": "div", "id": "a".repeat(257), "classes": "" }]),
+            ),
+            "path: id is 257 bytes, more than 256".into(),
+        ),
+        (
+            set("text", json!("a".repeat(201))),
+            "text is 201 characters, more than 200".into(),
+        ),
+        (
+            set("name", json!("é".repeat(201))),
+            "name is 201 characters, more than 200".into(),
+        ),
+        (
+            set("role", json!("button\"><img")),
+            "role is not a role name".into(),
+        ),
+        (set("bounds", Value::Null), "bounds is not an object".into()),
+        (
+            set(
+                "bounds",
+                json!({ "x": 0, "y": 0, "width": -1, "height": 1 }),
+            ),
+            "bounds: width is -1, less than 0".into(),
+        ),
+        (
+            set_style("zIndex", Some(json!("9"))),
+            "styles: it has the unknown field \"zIndex\"".into(),
+        ),
+        (set_style("gap", None), "styles: gap is missing".into()),
+        (
+            set_style("color", Some(json!("a".repeat(201)))),
+            "styles: color is 201 bytes, more than 200".into(),
+        ),
+        (
+            set("tool", json!("select")),
+            "it has the unknown field \"tool\"".into(),
+        ),
+    ];
+    for (change, expected) in cases {
+        assert_eq!(reason(parse_frame_message(&pick(change), false)), expected);
+    }
+}
+
+#[test]
+fn a_pick_reason_must_fit_its_place() {
+    let reported = |reason: &str, clicked: &str| {
+        let FrameMessage::Pick(reported) = parse_frame_message(
+            &pick(|payload| {
+                payload.insert("reason".into(), json!(reason));
+                payload.insert(
+                    "path".into(),
+                    json!([{ "tag": clicked, "id": "", "classes": "" }]),
+                );
+            }),
+            false,
+        ) else {
+            panic!("the pick parses");
+        };
+        *reported
+    };
+    let own = reported("own", "BUTTON").checked("button", false).unwrap();
+    assert_eq!((own.tag.as_str(), own.reason), ("button", PlaceReason::Own));
+    assert!(reported("own", "span").checked("button", false).is_err());
+    assert!(reported("scriptMade", "span").checked("div", false).is_ok());
+    assert!(
+        reported("browserAdded", "tbody")
+            .checked("table", false)
+            .is_ok()
+    );
+    assert_eq!(
+        reported("browserAdded", "div").checked("table", false),
+        Err("a browser does not add div elements".into())
+    );
+}
+
+#[test]
+fn hover_clear_and_boxes_are_bounded() {
+    let box_of = DesignBounds {
+        x: 10.0,
+        y: -20.5,
+        width: 120.0,
+        height: 44.0,
+    };
+    assert_eq!(
+        parse_frame_message(
+            &envelope("hover", json!({ "offset": 7, "bounds": bounds() })),
+            false
+        ),
+        FrameMessage::Hover {
+            offset: Some(7),
+            bounds: Some(box_of),
+        }
+    );
+    assert_eq!(
+        parse_frame_message(
+            &envelope("hover", json!({ "offset": null, "bounds": null })),
+            false
+        ),
+        FrameMessage::Hover {
+            offset: None,
+            bounds: None,
+        }
+    );
+    assert_eq!(
+        reason(parse_frame_message(
+            &envelope("hover", json!({ "offset": 7, "bounds": null })),
+            false
+        )),
+        "offset and bounds are not both given or both null"
+    );
+    assert_eq!(
+        reason(parse_frame_message(
+            &envelope("hover", json!({ "offset": null })),
+            false
+        )),
+        "bounds is missing"
+    );
+    assert_eq!(
+        parse_frame_message(&envelope("clear", json!({ "shift": true })), false),
+        FrameMessage::Clear { shift: true }
+    );
+    let place =
+        |index: u64| json!({ "place": index, "offset": 7, "bounds": bounds(), "visible": true });
+    assert_eq!(
+        parse_frame_message(
+            &envelope(
+                "boxes",
+                json!({ "places": [place(0), { "place": 1, "offset": 9, "bounds": null, "visible": false }] })
+            ),
+            false
+        ),
+        FrameMessage::Boxes(vec![
+            PlaceBounds {
+                place: 0,
+                offset: 7,
+                bounds: Some(box_of),
+                visible: true,
+            },
+            PlaceBounds {
+                place: 1,
+                offset: 9,
+                bounds: None,
+                visible: false,
+            },
+        ])
+    );
+    for (payload, expected) in [
+        (
+            json!({ "places": vec![place(0); 25] }),
+            "places has 25 items, more than 24",
+        ),
+        (
+            json!({ "places": [place(24)] }),
+            "places: place is 24, beyond 23",
+        ),
+        (
+            json!({ "places": [{ "place": 0, "offset": 7, "bounds": bounds() }] }),
+            "places: visible is missing",
+        ),
+    ] {
+        assert_eq!(
+            reason(parse_frame_message(&envelope("boxes", payload), false)),
+            expected
+        );
+    }
+}
+
+/// The host's own messages are listed for the probe and the interface; the frame cannot post
+/// them to the host.
+#[test]
+fn host_messages_are_documented_and_never_accepted_from_the_frame() {
+    let document: Value = serde_json::from_str(&document()).expect("JSON");
+    for name in ["setTool", "setPlaces", "measure", "revertPreviews"] {
+        assert!(document["hostMessages"][name].is_object(), "{name}");
+        assert_eq!(
+            reason(parse_frame_message(&envelope(name, json!({})), true)),
+            "it is not defined in the design protocol"
+        );
+    }
+    assert_eq!(
+        document["hostMessages"]["setTool"]["fields"]["tool"]["values"],
+        json!(["none", "select", "play", "inert"])
+    );
+    // Sketch and Hand are cut (D58), so their keys are no tool keys.
+    assert_eq!(
+        document["keys"]["tool"],
+        json!(["v", "r", "p", "[", "]", "Enter"])
+    );
+    for cut in ["d", "h"] {
+        assert!(matches!(
+            parse_frame_message(&key(cut, false, false, false, false), true),
+            FrameMessage::Rejected { .. }
+        ));
     }
 }

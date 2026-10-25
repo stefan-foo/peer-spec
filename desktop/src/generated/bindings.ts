@@ -1199,6 +1199,23 @@ export type ComposerState = {
 	compact_command: CompactCommand,
 };
 
+/**  The clicked element's computed styles (D15 with D45's properties), as the frame computed them. */
+export type ComputedStyles = {
+	font_family: string,
+	font_size: string,
+	font_weight: string,
+	line_height: string,
+	color: string,
+	background_color: string,
+	display: string,
+	width: string,
+	height: string,
+	margin: string,
+	padding: string,
+	gap: string,
+	border_radius: string,
+};
+
 /**  Additional captured authority, independent of edit approval and execution order. */
 export type ConflictPolicy = "CurrentBehavior" | "CleanMerge" | "ReconcileOverlap";
 
@@ -1492,6 +1509,14 @@ export type DefaultModels = {
 	diagram_repair: ModelDefault,
 };
 
+/**  A box in the frame's viewport, in CSS pixels; the interface scales it by the frame's zoom. */
+export type DesignBounds = {
+	x: number | null,
+	y: number | null,
+	width: number | null,
+	height: number | null,
+};
+
 /**  Where a clicked link in a design points (REQ-173.6). */
 export type DesignLink = 
 /**  A fragment of the design itself, without its `#`. */
@@ -1535,7 +1560,7 @@ export type DesignMessage =
 	width: number | null,
 	height: number | null,
 	fonts_ready: boolean,
-} }) & { Blocked?: never; Dropped?: never; Key?: never; Link?: never; Rejected?: never } | 
+} }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Pick?: never; Rejected?: never } | 
 /**
  *  Policy refusals were added to the view's blocked list: how many the list now holds (at
  *  most 50) and how many were counted in all.
@@ -1543,7 +1568,7 @@ export type DesignMessage =
 ({ Blocked: {
 	listed: number,
 	count: number,
-} }) & { Dropped?: never; Key?: never; Link?: never; Ready?: never; Rejected?: never } | 
+} }) & { Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Pick?: never; Ready?: never; Rejected?: never } | 
 /**  A forwarded key the interface may treat as pressed in the app; never a key that writes. */
 ({ Key: {
 	key: string,
@@ -1552,21 +1577,72 @@ export type DesignMessage =
 	alt: boolean,
 	control: boolean,
 	meta: boolean,
-} }) & { Blocked?: never; Dropped?: never; Link?: never; Ready?: never; Rejected?: never } | 
+} }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Link?: never; Pick?: never; Ready?: never; Rejected?: never } | 
 /**  A link click, resolved against the view. */
 ({ Link: {
 	link: DesignLink,
-} }) & { Blocked?: never; Dropped?: never; Key?: never; Ready?: never; Rejected?: never } | 
+} }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Pick?: never; Ready?: never; Rejected?: never } | 
+/**
+ *  With Select, the place under the pointer (a start tag of the revision) and its box, or
+ *  nothing under the pointer.
+ */
+({ Hover: {
+	offset: number | null,
+	bounds: DesignBounds | null,
+} }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Key?: never; Link?: never; Pick?: never; Ready?: never; Rejected?: never } | 
+/**  With Select, a click on an element (REQ-179.1, .4, .5). */
+({ Pick: {
+	pick: DesignPick,
+} }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Ready?: never; Rejected?: never } | 
+/**  With Select, a click on empty space: clear the selection unless `shift`. */
+({ Clear: {
+	shift: boolean,
+} }) & { Blocked?: never; Boxes?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Pick?: never; Ready?: never; Rejected?: never } | 
+/**  The boxes of the places the host set, each offset a start tag of the revision. */
+({ Boxes: {
+	places: PlaceBounds[],
+} }) & { Blocked?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Pick?: never; Ready?: never; Rejected?: never } | 
 /**  A well-formed message the host never acts on: a key that writes (D50). */
 ({ Dropped: {
 	name: string,
 	reason: string,
-} }) & { Blocked?: never; Key?: never; Link?: never; Ready?: never; Rejected?: never } | 
+} }) & { Blocked?: never; Boxes?: never; Clear?: never; Hover?: never; Key?: never; Link?: never; Pick?: never; Ready?: never; Rejected?: never } | 
 /**  The envelope breaks the protocol; `name` is the message name when known. */
 ({ Rejected: {
 	name: string | null,
 	reason: string,
-} }) & { Blocked?: never; Dropped?: never; Key?: never; Link?: never; Ready?: never };
+} }) & { Blocked?: never; Boxes?: never; Clear?: never; Dropped?: never; Hover?: never; Key?: never; Link?: never; Pick?: never; Ready?: never };
+
+/**
+ *  A checked pick: the place (checked against the revision, with what the source says about it)
+ *  and the clicked element as the frame described it. Everything but `offset`, `tag` and
+ *  `text_only` comes from the frame and may be wrong in a hostile design (design §6, D50); it is
+ *  shown and sent as reported, never used to decide a write.
+ */
+export type DesignPick = {
+	/**  The start tag of the place in the revision on screen. */
+	offset: number,
+	/**  The place's tag name in the source (lowercase). */
+	tag: string,
+	reason: PlaceReason,
+	/**
+	 *  The place holds only text in the source (no child elements, not raw text such as
+	 *  `script`, `style`, `title` or `textarea`), so its text can be edited in place (REQ-180.1).
+	 */
+	text_only: boolean,
+	/**  From the root; the last step is the clicked element. */
+	path: PathStep[],
+	/**  The clicked element's text, whitespace collapsed, at most 200 characters. */
+	text: string,
+	/**  The place's box. */
+	bounds: DesignBounds,
+	styles: ComputedStyles,
+	/**  The accessible role computed from markup; empty for none. */
+	role: string,
+	/**  The accessible name computed from markup, at most 200 characters. */
+	name: string,
+	shift: boolean,
+};
 
 /**  A registered view: the frame loads `url`. */
 export type DesignView = {
@@ -2096,6 +2172,48 @@ export type EditingOptions = {
 };
 
 /**
+ *  Landmarks that identify an element when its start tag's text moved or changed (D22), kept
+ *  with the anchor as immutable evidence and covered by its digest.
+ */
+export type ElementLandmarks = {
+	scope: ElementScope,
+	/**  ASCII-lowercased tag name. */
+	tag: string,
+	/**  The `id` attribute as written; an empty `id` is none. */
+	id: string | null,
+	/**  At most [`ELEMENT_CLASS_LIMIT`] classes, in source order without duplicates. */
+	classes: string[],
+	/**
+	 *  `tag#id.class` steps from the root to the element's parent, at most the innermost
+	 *  [`ELEMENT_PATH_LIMIT`]. The element's own tag, id and classes are separate landmarks, so
+	 *  the path still matches when they change.
+	 */
+	path: string[],
+	/**
+	 *  The element's shown source text, whitespace collapsed, at most
+	 *  [`ELEMENT_TEXT_EXCERPT_CHARS`] characters; empty for void and unclosed elements.
+	 */
+	text_excerpt: string,
+	/**
+	 *  Set when the selected element has no place of its own; this anchor is its nearest
+	 *  source element.
+	 */
+	stand_in: StandIn | null,
+	/**  The region of an area on this screen; whole-design anchors only. */
+	region: Region | null,
+};
+
+/**  What an element anchor stands for. */
+export type ElementScope = 
+/**  A selected element. */
+"Element" | 
+/**
+ *  The design as a whole: a request without an element (D28) or an area (D58), anchored on
+ *  the document's first start tag.
+ */
+"WholeDesign";
+
+/**
  *  A token chosen in the composer: the canonical link to save, the label it shows and what it
  *  names.
  */
@@ -2171,48 +2289,6 @@ export type FollowUp = {
 	choice: AgentChoice | null,
 	created_at: string,
 	/**  Advances with every change of this follow-up; commands refuse an older one. */
-/**
- *  Landmarks that identify an element when its start tag's text moved or changed (D22), kept
- *  with the anchor as immutable evidence and covered by its digest.
- */
-export type ElementLandmarks = {
-	scope: ElementScope,
-	/**  ASCII-lowercased tag name. */
-	tag: string,
-	/**  The `id` attribute as written; an empty `id` is none. */
-	id: string | null,
-	/**  At most [`ELEMENT_CLASS_LIMIT`] classes, in source order without duplicates. */
-	classes: string[],
-	/**
-	 *  `tag#id.class` steps from the root to the element's parent, at most the innermost
-	 *  [`ELEMENT_PATH_LIMIT`]. The element's own tag, id and classes are separate landmarks, so
-	 *  the path still matches when they change.
-	 */
-	path: string[],
-	/**
-	 *  The element's shown source text, whitespace collapsed, at most
-	 *  [`ELEMENT_TEXT_EXCERPT_CHARS`] characters; empty for void and unclosed elements.
-	 */
-	text_excerpt: string,
-	/**
-	 *  Set when the selected element has no place of its own; this anchor is its nearest
-	 *  source element.
-	 */
-	stand_in: StandIn | null,
-	/**  The region of an area on this screen; whole-design anchors only. */
-	region: Region | null,
-};
-
-/**  What an element anchor stands for. */
-export type ElementScope = 
-/**  A selected element. */
-"Element" | 
-/**
- *  The design as a whole: a request without an element (D28) or an area (D58), anchored on
- *  the document's first start tag.
- */
-"WholeDesign";
-
 	version: number,
 	state: FollowUpState,
 	/**  The files it posts with its text, in order. */
@@ -3055,6 +3131,16 @@ export type OverviewFile = {
 };
 
 /**
+ *  One step of a picked element's own path from the root: its tag, `id` and classes as the
+ *  frame reported them.
+ */
+export type PathStep = {
+	tag: string,
+	id: string | null,
+	classes: string[],
+};
+
+/**
  *  The evidence of a peer publication: the authenticated submitter as recorded when the host
  *  received it, the agent the submitter claims wrote the edit, and the shared session operation
  *  that carried it. Interfaces show the proposer as "‹provider› · ‹person›'s agent"; whoever
@@ -3172,6 +3258,31 @@ export type PersonTyping = {
 	/**  The discussion's identity in wire form, as in [`PersonActivity::discussion`]. */
 	discussion: string,
 };
+
+/**  The box of one place the host set, by its index in the `setPlaces` list. */
+export type PlaceBounds = {
+	place: number,
+	offset: number,
+	/**  `None` when no element in the document carries the offset. */
+	bounds: DesignBounds | null,
+	/**  False when the element is not drawn at this size (hidden or empty), REQ-179.3. */
+	visible: boolean,
+};
+
+/**  Why a picked element's place is where it is (REQ-179.4, D22). */
+export type PlaceReason = 
+/**  The clicked element's own start tag. */
+"Own" | 
+/**
+ *  The nearest ancestor with a place: the clicked element was created or cloned by script
+ *  (no `data-ps-at`, or one that several elements carry).
+ */
+"ScriptMade" | 
+/**
+ *  The nearest ancestor with a place: the browser implied the clicked element (`html`,
+ *  `head`, `body` or `tbody` written nowhere in the file).
+ */
+"BrowserAdded";
 
 /**  One present person. */
 export type PresencePerson = {
@@ -3963,6 +4074,16 @@ export type RefusedProposal = {
 	reason: string,
 };
 
+/**  An area's region on one screen, in CSS pixels of the viewport it was drawn at. */
+export type Region = {
+	x: number | null,
+	y: number | null,
+	width: number | null,
+	height: number | null,
+	viewport_width: number,
+	viewport_height: number,
+};
+
 /**
  *  Whether a person's branch is on a remote, as of this device's last fetch: no network is
  *  used to tell, so a push after that fetch shows only after the next one.
@@ -4074,16 +4195,6 @@ export type RepositoryBranch = {
 
 /**
  *  Committed specifications on one branch, previewed before worktree creation. The commit binds
-/**  An area's region on one screen, in CSS pixels of the viewport it was drawn at. */
-export type Region = {
-	x: number | null,
-	y: number | null,
-	width: number | null,
-	height: number | null,
-	viewport_width: number,
-	viewport_height: number,
-};
-
  *  the selected relative paths so a moving remote/local ref cannot change the requested checkout.
  */
 export type RepositoryBranchPreview = {
@@ -4591,6 +4702,11 @@ export type SourceAnchor = {
 	selected_source: string,
 	context: SourceContext,
 	original_file_identity: string,
+	/**
+	 *  Present exactly when `kind` is `Element`. Encoded as `null` otherwise, like every output
+	 *  `Option`; an encoding stored without the field reads as `None`.
+	 */
+	element?: ElementLandmarks | null,
 };
 
 /**  Bounded source immediately before and after the original selection. */
@@ -4702,11 +4818,6 @@ export type SpecificationRow = {
 	modified_at: number | null,
 	/**  Latest committed comment, correction, agent reply or resolution event, in UTC. */
 	last_activity_at: string | null,
-	/**
-	 *  Present exactly when `kind` is `Element`. Encoded as `null` otherwise, like every output
-	 *  `Option`; an encoding stored without the field reads as `None`.
-	 */
-	element?: ElementLandmarks | null,
 };
 
 /**  How specifications are ordered inside a project and among standalone specifications. */
@@ -4718,6 +4829,25 @@ export type StaleReason =
 "RefreshFailed" | 
 /**  The provider's settings were saved after this read (executable or switch changed). */
 "ProviderSettingsChanged";
+
+/**
+ *  The element the frame showed when it has no source place of its own (design §5): this anchor
+ *  is on its nearest ancestor with a unique place.
+ */
+export type StandIn = {
+	reason: StandInReason,
+	/**  `tag#id.class` steps as the frame reported them, at most [`ELEMENT_PATH_LIMIT`]. */
+	path: string[],
+	/**  At most [`ELEMENT_TEXT_EXCERPT_CHARS`] characters. */
+	text_excerpt: string,
+};
+
+/**  Why a selected element has no place of its own. */
+export type StandInReason = 
+/**  Created or cloned by the design's script. */
+"ScriptMade" | 
+/**  An `html`, `head`, `body` or `tbody` element the browser implied. */
+"BrowserAdded";
 
 /**  What "Steer my agent" did. */
 export type SteerWithMessage = 
@@ -4830,25 +4960,6 @@ export type SubmitAction = "None" | ({ TurnStarted: {
 
 /**  The durable outcome of one submission, returned again for an identical retry. */
 export type SubmitReceipt = {
-/**
- *  The element the frame showed when it has no source place of its own (design §5): this anchor
- *  is on its nearest ancestor with a unique place.
- */
-export type StandIn = {
-	reason: StandInReason,
-	/**  `tag#id.class` steps as the frame reported them, at most [`ELEMENT_PATH_LIMIT`]. */
-	path: string[],
-	/**  At most [`ELEMENT_TEXT_EXCERPT_CHARS`] characters. */
-	text_excerpt: string,
-};
-
-/**  Why a selected element has no place of its own. */
-export type StandInReason = 
-/**  Created or cloned by the design's script. */
-"ScriptMade" | 
-/**  An `html`, `head`, `body` or `tbody` element the browser implied. */
-"BrowserAdded";
-
 	submission_id: string,
 	draft_id: string,
 	draft_revision: number,
