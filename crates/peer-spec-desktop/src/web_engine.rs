@@ -229,6 +229,14 @@ fn end_to_end_remote_debugging() -> Option<tauri_runtime_cef::RemoteDebugging> {
     })
 }
 
+/// Whether the end-to-end harness drives this process: a debug build started with
+/// [`E2E_CDP_PORT_VARIABLE`]. Test-only behaviour (the command log of
+/// [`crate::commands::with_end_to_end_command_log`]) keys on it.
+#[cfg(all(debug_assertions, any(target_os = "windows", target_os = "linux")))]
+pub(crate) fn driven_by_end_to_end_harness() -> bool {
+    std::env::var_os(E2E_CDP_PORT_VARIABLE).is_some()
+}
+
 /// Chromium switches that keep a harness-driven window painting while Windows reports it hidden.
 /// With the display asleep, the session locked or the window covered, Chromium marks the page
 /// `hidden`: it stops animation frames, so `Page.captureScreenshot` and the input the harness

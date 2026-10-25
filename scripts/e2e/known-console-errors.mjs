@@ -10,12 +10,15 @@ export const KNOWN_CONSOLE_ERRORS = [
     reason: "the design-view fixture refuses its own requests on purpose (SPEC-024 T1.5)",
   },
   {
-    // Chromium logs this in the window's console each time a document is created in a frame whose
-    // sandbox has no `allow-scripts`: the design frame of an untrusted project (D24). The engine
-    // refuses a script on purpose, so the message is expected; which script it names (the log
-    // points at the app bundle) is not established, and T1.4 should look at it.
+    // Not a defect (SPEC-024 T1.4): the script refused is the CEF runtime's own document-start
+    // script, which `tauri-runtime-cef` registers for every new document of the window with
+    // `Page.addScriptToEvaluateOnNewDocument` (`webview.rs`, `register_initialization_scripts`).
+    // A frame's first document is the initial `about:blank`; in the design frame of an untrusted
+    // project (an empty sandbox, D24) the engine refuses to run that script there and logs it. The
+    // log points at the app bundle because the bundle created the iframe. Nothing of the design
+    // runs, and the runtime's script would do nothing in a sandboxed subframe either.
     pattern: /Blocked script execution in 'about:blank' because the document's frame is sandboxed/,
-    reason: "the empty sandbox of an untrusted design's frame refuses scripts (SPEC-024 T1.5)",
+    reason: "the runtime's document-start script refused in an untrusted design's empty sandbox (SPEC-024 T1.4)",
   },
 ];
 
