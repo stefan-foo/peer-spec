@@ -219,6 +219,40 @@ fn equal_candidates_and_deleted_elements_are_unattached() {
 }
 
 #[test]
+fn a_deleted_element_does_not_reattach_to_a_look_alike() {
+    let old = "<div><img class=\"avatar\"><img class=\"avatar\"></div>";
+    let new = "<div><img class=\"avatar\"></div>";
+    assert!(matches!(
+        resolve(&capture(old, "<img", 0), old, new),
+        AnchorResolution::Unattached(_)
+    ));
+
+    let old = "<ul>\n<li><img class=\"avatar\" src=\"a.png\"></li>\n<li><img class=\"avatar\" src=\"b.png\"></li>\n</ul>";
+    let new = "<ul>\n<li></li>\n<li><img class=\"avatar\" src=\"b.png\"></li>\n</ul>";
+    let anchor = capture(old, "<img", 0);
+    assert_eq!(
+        resolve(&anchor, old, new),
+        AnchorResolution::Unattached(UnattachedReason::DuplicateMatch { occurrences: 2 })
+    );
+    // The surviving image still follows its own exact start tag.
+    let survivor = capture(old, "<img", 1);
+    assert_eq!(
+        attached(&resolve(&survivor, old, new), new),
+        "<img class=\"avatar\" src=\"b.png\">"
+    );
+}
+
+#[test]
+fn text_excerpts_skip_comments_as_the_tokenizer_ends_them() {
+    let source = "<p>One<!-- a --!> Two<!--> Three<?pi> Four</b> Five</p>";
+    let anchor = capture(source, "<p", 0);
+    assert_eq!(
+        anchor.element().unwrap().text_excerpt,
+        "One Two Three Four Five"
+    );
+}
+
+#[test]
 fn whole_design_follows_the_first_start_tag_and_keeps_its_region() {
     let old = "<!doctype html>\n<html lang=\"en\"><body><p>One</p></body></html>";
     let new = "<!doctype html>\n<!-- edited -->\n<html lang=\"de\" class=\"dark\"><body><p>Eins</p></body></html>";
