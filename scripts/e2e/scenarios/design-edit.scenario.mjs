@@ -277,7 +277,7 @@ export async function run(app) {
   check(!rows.rows.some((label) => /^(width|height)$/i.test(label)), `The panel offers ${JSON.stringify(rows.rows)}; width and height left it (D58).`);
   check(JSON.stringify(rows.buttons) === JSON.stringify(["Duplicate", "Remove"]), `The panel's actions are ${JSON.stringify(rows.buttons)}.`);
   const backgroundTokens = await selectOptions(window, "Background token");
-  check(JSON.stringify(backgroundTokens) === JSON.stringify(["No token", "--accent"]), `The background offers ${JSON.stringify(backgroundTokens)}.`);
+  check(JSON.stringify(backgroundTokens) === JSON.stringify(["None", "--accent"]), `The background offers ${JSON.stringify(backgroundTokens)}.`);
   await window.screenshot("04-panel");
   await markDesign(window);
   check(await chooseInSelect(window, "Background token", "--accent"), "The panel has no background token pop-up.");
