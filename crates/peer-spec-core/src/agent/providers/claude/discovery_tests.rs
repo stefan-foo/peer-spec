@@ -75,6 +75,15 @@ fn the_probe_list_maps_by_peer_spec_rules() {
         .collect();
     // Curated defaults for curated models (Opus, Sonnet high; Haiku medium), else `medium`.
     assert_eq!(defaults, ["high", "medium", "high", "medium"]);
+    // A choice saved under the full identifier an alias resolves to names the same model.
+    let sonnet = &listed[2].model;
+    assert_eq!(sonnet.resolved_id.as_deref(), Some("claude-sonnet-5-5"));
+    let saved_full = crate::agent::ModelRef {
+        provider: ProviderKind::ClaudeCode,
+        model_id: "claude-sonnet-5-5".into(),
+    };
+    assert!(sonnet.is(&saved_full));
+    assert!(!listed[3].model.is(&saved_full));
 
     let models = ClaudeModels {
         listed,

@@ -6,7 +6,6 @@ import {
   agentModelKey,
   hasReasoningLevels,
   levelForChosenModel,
-  modelKey,
   reasoningLabel,
 } from "../settings/agentChoice";
 import { providerNames } from "../settings/providerState";
@@ -58,7 +57,6 @@ export function ComposerOptions({ session }: { session: ComposerSession }): Reac
   const explicit = snapshot.model;
   // Models of every provider share the picker, so a model is its provider and identifier.
   const { chosen: current, advertised: selected } = selectedModel(snapshot, models);
-  const modelValue = current === null ? "" : modelKey(current);
   const effort =
     selection?.reasoning_effort ?? explicit?.reasoning_effort ?? models.configuration?.reasoning_effort ?? "";
   const available = models.pickable?.models ?? null;
@@ -118,7 +116,7 @@ export function ComposerOptions({ session }: { session: ComposerSession }): Reac
     const modelAction = (model: AgentModel): MenuItemAction => ({
       id: `model:${agentModelKey(model)}`,
       label: model.display_name,
-      checked: agentModelKey(model) === modelValue,
+      checked: selected !== undefined && agentModelKey(model) === agentModelKey(selected),
       keepOpen: true,
       disabled: modelsBusy,
       onSelect: () => {

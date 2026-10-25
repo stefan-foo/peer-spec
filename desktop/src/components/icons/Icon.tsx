@@ -63,6 +63,10 @@ const glyphs = {
   zoomIn: "MagnifyingGlassPlus", // plus.magnifyingglass
   pin: "PushPin", // pin, pin.fill
   send: "ArrowUp", // arrow.up
+  sendForAnswer: "Question", // questionmark, Send while the message asks for an answer only
+  approvalAsk: "Lock", // lock, the agent asks before it acts
+  approvalAutoReview: "Eye", // eye, a reviewer checks what the agent does
+  approvalFullAccess: "Warning", // exclamationmark.triangle, the agent acts without asking
   model: "Cpu", // cpu
   // Settings
   settings: "Gear", // gearshape

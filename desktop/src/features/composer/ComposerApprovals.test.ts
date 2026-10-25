@@ -47,7 +47,9 @@ describe("composer approvals chip", () => {
     const chip = query(container, "[data-approvals] button");
     expect(query(container, "[data-approvals]").getAttribute("data-approvals")).toBe("ask");
     expect(chip.getAttribute("aria-label")).toBe("Approvals: Ask");
-    expect(chip.textContent).toBe("Ask");
+    // An icon only: the accessible name and the tooltip name the mode.
+    expect(chip.textContent).toBe("");
+    expect(chip.getAttribute("title")).toContain("Approvals: Ask");
     click(chip);
     expect(entries().map((entry) => entry.textContent)).toEqual(["Ask", "Auto review", "Full access"]);
     const item = (label: string) => entries().find((entry) => entry.textContent === label);
