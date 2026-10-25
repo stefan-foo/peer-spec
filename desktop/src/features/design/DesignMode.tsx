@@ -3,6 +3,7 @@ import { type ReactNode, createContext, useCallback, useContext, useMemo, useSta
 import { useAppCommand } from "../../app/appCommands";
 import { openDesignInBrowser } from "../../ipc/design";
 import { describeFailure } from "../../ipc/host";
+import { useSharing } from "../collaboration/useSharing";
 import { useReaderControls } from "../reader/ReaderControls";
 import { type DesignSize, declaredWidthSize, fitWidth } from "./designSizes";
 
@@ -25,6 +26,16 @@ export interface DesignMode {
    */
   size: DesignSize;
   setSize: (size: DesignSize) => void;
+  /**
+   * The shown design has a Version history: it is a design in Read and this device is not a guest of
+   * its specification (D60); Version history… is in the Design menu only then.
+   */
+  historyAvailable: boolean;
+  /** The Version history panel is open for the shown design. */
+  historyOpen: boolean;
+  /** Opens the panel, or closes it when it is open (Version history… and Ctrl+Shift+H). */
+  toggleHistory: () => void;
+  closeHistory: () => void;
   /** Opens the shown design's saved file in the default web browser (the Design menu). */
   openInBrowser: () => void;
   /** Why the last Open in browser failed, or `null`; the design surface shows it. */
@@ -55,11 +66,14 @@ export function DesignModeProvider({ children }: { children: ReactNode }) {
   const [lastSizes, setLastSizes] = useState<ReadonlyMap<string, DesignSize>>(new Map());
   const [declaredWidths, setDeclaredWidths] = useState<ReadonlyMap<string, number>>(new Map());
 
+  const [historyFor, setHistoryFor] = useState<string | null>(null);
+
   // Another document, or this one's source, ends design mode for good: coming back does not restore it.
   const [shownScope, setShownScope] = useState(shown);
   if (shownScope !== shown) {
     setShownScope(shown);
     setActive(null);
+    setHistoryFor(null);
   }
 
   const designMode = shown !== null && active?.key === shown;
@@ -83,6 +97,18 @@ export function DesignModeProvider({ children }: { children: ReactNode }) {
     setFullScreen(!fullScreen);
   }, [setFullScreen, fullScreen]);
   useAppCommand("toggle_design_full_screen", toggleFullScreen, designMode);
+
+  // A guest has no Version history, Undo or Restore (D60, REQ-240.6); it is not offered until the sharing is known.
+  const sharing = useSharing(document?.key.specificationId ?? null).sharing;
+  const historyAvailable = shown !== null && sharing !== null && sharing.replica === null;
+  const historyOpen = historyAvailable && historyFor === shown;
+  const toggleHistory = useCallback(() => {
+    setHistoryFor((current) => (current === shown ? null : shown));
+  }, [shown]);
+  const closeHistory = useCallback(() => {
+    setHistoryFor(null);
+  }, []);
+  useAppCommand("version_history", toggleHistory, historyAvailable);
 
   const [openInBrowserFailure, setOpenInBrowserFailure] = useState<string | null>(null);
   const openInBrowser = useCallback(() => {
@@ -131,6 +157,10 @@ export function DesignModeProvider({ children }: { children: ReactNode }) {
       setFullScreen,
       size,
       setSize,
+      historyAvailable,
+      historyOpen,
+      toggleHistory,
+      closeHistory,
       openInBrowser,
       openInBrowserFailure,
       dismissOpenInBrowserFailure,
@@ -145,6 +175,10 @@ export function DesignModeProvider({ children }: { children: ReactNode }) {
       setFullScreen,
       size,
       setSize,
+      historyAvailable,
+      historyOpen,
+      toggleHistory,
+      closeHistory,
       openInBrowser,
       openInBrowserFailure,
       dismissOpenInBrowserFailure,

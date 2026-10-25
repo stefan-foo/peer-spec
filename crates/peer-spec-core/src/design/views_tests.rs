@@ -183,6 +183,75 @@ fn a_live_view_serves_the_served_copy_with_the_probe_and_project_files() {
 }
 
 #[test]
+fn a_history_view_serves_a_kept_version_and_the_live_other_files() {
+    let fixture = Fixture::new();
+    let edited = DESIGN_SOURCE.replace("Pay", "Place order");
+    let receipt = crate::own_changes::write_own_change(
+        &fixture.app.core,
+        &fixture.specification_id,
+        DESIGN,
+        &fixture.revision(),
+        edited.as_bytes(),
+        crate::own_changes::OwnChangeRecord {
+            kind: crate::OwnChangeKind::OwnChange,
+            summary: "Text “Pay” → “Place order”".into(),
+            undoes: None,
+        },
+    )
+    .unwrap();
+    let register = |entry_id, side| {
+        let mut request = fixture.request(String::new());
+        request.source = DesignViewSource::HistoryVersion { entry_id, side };
+        fixture
+            .app
+            .register_design_view(WINDOW, ORIGIN, request, &Cancellation::new())
+    };
+    let served_text = |view: &DesignView| match fixture.get(&design_path(view)).unwrap().body {
+        DesignBody::Document(document) => document,
+        body => panic!("the design is served as a document, not {body:?}"),
+    };
+
+    let before = register(receipt.entry_id, HistorySide::Before).unwrap();
+    assert_eq!(before.revision, fixture.revision());
+    assert!(served_text(&before).contains("Pay</p>"));
+    let after = register(receipt.entry_id, HistorySide::After).unwrap();
+    assert_eq!(after.revision, receipt.revision);
+    assert!(served_text(&after).contains("Place order</p>"));
+    // The version's other files are the live ones, and the probe still serves.
+    let stylesheet = fixture
+        .get(&fixture.path(&before, "../../../brand/tokens.css"))
+        .unwrap();
+    assert!(matches!(stylesheet.body, DesignBody::File { .. }));
+    // A later edit of the file does not change what the view shows.
+    std::fs::write(
+        fixture.project.join("specs/checkout").join(DESIGN),
+        "<p>Newer</p>",
+    )
+    .unwrap();
+    assert!(served_text(&before).contains("Pay</p>"));
+
+    assert!(matches!(
+        register(receipt.entry_id + 1, HistorySide::After),
+        Err(WorkbenchError::OwnChangeRefused {
+            refusal: crate::OwnChangeRefusal::NoLongerInHistory,
+            ..
+        })
+    ));
+    let mut request = fixture.request(String::new());
+    request.relative_path = "README.md".into();
+    request.source = DesignViewSource::HistoryVersion {
+        entry_id: receipt.entry_id,
+        side: HistorySide::After,
+    };
+    assert!(matches!(
+        fixture
+            .app
+            .register_design_view(WINDOW, ORIGIN, request, &Cancellation::new()),
+        Err(WorkbenchError::InvalidInput(_))
+    ));
+}
+
+#[test]
 fn request_paths_are_normalised_strictly() {
     let outside = BlockedReason::OutsideProject;
     let pad = ".peer-spec/".repeat(8);
@@ -581,7 +650,7 @@ fn a_stale_revision_is_refused_at_registration_and_when_served() {
 }
 
 #[test]
-fn only_live_views_of_designs_are_available() {
+fn only_live_and_history_views_of_designs_are_available() {
     let fixture = Fixture::new();
     for source in [
         DesignViewSource::ProposalBefore {
@@ -594,10 +663,6 @@ fn only_live_views_of_designs_are_available() {
         DesignViewSource::AgentCopy {
             run_id: "r".into(),
             variant: None,
-        },
-        DesignViewSource::HistoryVersion {
-            entry_id: 1,
-            side: HistorySide::After,
         },
     ] {
         let mut request = fixture.request(fixture.revision());

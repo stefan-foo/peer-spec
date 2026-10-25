@@ -119,7 +119,15 @@ const sections: ReadonlyArray<SectionDefinition> = [
     id: "storage",
     title: "Storage and diagnostics",
     startsGroup: true,
-    names: ["Local storage", "Diagnostics", "Debug diagnostics", "Diagnostics bundle", "Export"],
+    names: [
+      "Local storage",
+      "Local history",
+      "Clear history",
+      "Diagnostics",
+      "Debug diagnostics",
+      "Diagnostics bundle",
+      "Export",
+    ],
     content: ({ host }) => (
       <StorageSettings dataDirectory={host.kind === "ready" ? host.info.data_directory : null} />
     ),

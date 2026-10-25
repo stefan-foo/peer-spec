@@ -20,6 +20,7 @@ const compactBarBelow = 470;
 export function DesignBar({
   floating,
   canComment,
+  toolsDisabled,
   selecting,
   onToggleSelect,
   size,
@@ -31,6 +32,8 @@ export function DesignBar({
 }: {
   floating: boolean;
   canComment: boolean;
+  /** The tools are off while a kept version is shown (REQ-240.2). */
+  toolsDisabled: boolean;
   /** Select is the active tool. */
   selecting: boolean;
   onToggleSelect: () => void;
@@ -69,7 +72,8 @@ export function DesignBar({
       label="Select"
       shortcut="V"
       icon={<Icon name="select" size={14} />}
-      aria-pressed={selecting}
+      aria-pressed={selecting && !toolsDisabled}
+      disabled={toolsDisabled}
       onClick={onToggleSelect}
     />
   ) : null;

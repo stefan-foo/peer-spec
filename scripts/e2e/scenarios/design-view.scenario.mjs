@@ -294,7 +294,7 @@ export async function run(app) {
     "Opening the design changed its bytes.",
   );
 
-  // The design menu lists only what works now: Show source, and Open in browser once it exists (D59, D64).
+  // The design menu lists only what works now: Open in browser, Version history… (D62) and Show source (D59, D64).
   await window.click(`${DESIGN_BUTTON} button[aria-label="More design actions"]`);
   await window.waitForSelector('[role="menu"]');
   const menu = await window.evaluate(
@@ -302,7 +302,7 @@ export async function run(app) {
   );
   const labels = menu.map((entry) => entry.label);
   check(
-    JSON.stringify(labels) === JSON.stringify(["Show source"]) || JSON.stringify(labels) === JSON.stringify(["Open in browser", "Show source"]),
+    JSON.stringify(labels) === JSON.stringify(["Open in browser", "Version history…", "Show source"]),
     `The design menu lists ${JSON.stringify(menu)}.`,
   );
   check(menu.every((entry) => !entry.disabled), `The design menu holds a disabled item: ${JSON.stringify(menu)}.`);
