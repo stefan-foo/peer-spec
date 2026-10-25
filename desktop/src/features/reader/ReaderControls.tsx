@@ -92,10 +92,11 @@ const ReaderControlsContext = createContext<ReaderControls | null>(null);
 /** How a kind of document can be presented: its available mode, and whether Read is one of two. */
 function presentationOf(kind: DocumentKind | null): { fixed: ReaderMode | null; canZoom: boolean } {
   switch (kind) {
+    // A design is rendered in its frame (Read) or shown as its source; Show source in the design button switches.
     case "Markdown":
+    case "Design":
       return { fixed: null, canZoom: true };
     case "SourceText":
-    case "Design":
       return { fixed: "source", canZoom: true };
     case "Image":
       return { fixed: "read", canZoom: true };
@@ -183,7 +184,8 @@ export function ReaderControlsProvider({
   }, [canZoom]);
   // A document with text, rendered or as source, can be searched; an image or a file that cannot be
   // previewed has none.
-  const canFind = document?.kind === "Markdown" || document?.kind === "SourceText" || document?.kind === "Design";
+  const canFind =
+    document?.kind === "Markdown" || document?.kind === "SourceText" || document?.kind === "Design";
   const findOverrides = useRef(new Set<FindOverride>());
   const addFindOverride = useCallback((handler: FindOverride) => {
     findOverrides.current.add(handler);

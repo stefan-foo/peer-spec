@@ -46,6 +46,7 @@ const PREVIOUS_FILE: &str = "previous_file";
 const ZOOM_IN: &str = "zoom_in";
 const ZOOM_OUT: &str = "zoom_out";
 const ZOOM_ACTUAL: &str = "zoom_actual";
+const TOGGLE_DESIGN_FULL_SCREEN: &str = "toggle_design_full_screen";
 const OPEN_SETTINGS: &str = "open_settings";
 const QUIT: &str = "quit";
 
@@ -196,6 +197,18 @@ pub(crate) fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     let settings = MenuItem::with_id(app, OPEN_SETTINGS, "Settings…", true, Some("CmdOrCtrl+,"))?;
     let zoom_actual =
         MenuItem::with_id(app, ZOOM_ACTUAL, "Actual size", true, Some("CmdOrCtrl+0"))?;
+    // Full screen of a design (SPEC-024 REQ-175.3): F11 on Windows and Linux, Ctrl+Cmd+F on macOS.
+    #[cfg(target_os = "macos")]
+    let design_full_screen_accelerator = "Ctrl+Cmd+F";
+    #[cfg(not(target_os = "macos"))]
+    let design_full_screen_accelerator = "F11";
+    let design_full_screen = MenuItem::with_id(
+        app,
+        TOGGLE_DESIGN_FULL_SCREEN,
+        "Design full screen",
+        true,
+        Some(design_full_screen_accelerator),
+    )?;
     let quit = MenuItem::with_id(app, QUIT, "Quit Peer Spec", true, Some("CmdOrCtrl+Q"))?;
 
     #[cfg(target_os = "macos")]
@@ -281,6 +294,8 @@ pub(crate) fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             &zoom_in,
             &zoom_out,
             &zoom_actual,
+            &PredefinedMenuItem::separator(app)?,
+            &design_full_screen,
         ],
     )?;
 

@@ -1,0 +1,268 @@
+/*
+ * Designs (SPEC-024 T1.5): the split Design button in the document bar, the design surface (the
+ * design bar, the stage with the scaled frame, the floating bar of full screen) and the popovers
+ * of the design bar. Tokens only; densities follow the app-canvas proposal (a 36 px bar, 24 px controls).
+ */
+
+/* The split Design / Done button: the main action and its menu read as one control. */
+.design-button {
+  display: inline-flex;
+  flex: 0 0 auto;
+  overflow: clip;
+  border: 1px solid var(--color-control-border);
+  border-radius: var(--radius-medium);
+}
+
+.design-button[data-active] {
+  border-color: var(--color-accent);
+}
+
+.design-button > .ps-button {
+  border-radius: 0;
+}
+
+.design-button .ps-menu-button > .ps-button {
+  border-radius: 0;
+  border-inline-start: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+}
+
+.design-surface {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  outline: none;
+  background: var(--color-content);
+}
+
+/* The design bar (REQ-178.1): under the document bar, in the reader column. */
+.design-bar {
+  box-sizing: border-box;
+  display: flex;
+  flex: 0 0 auto;
+  gap: var(--space-2);
+  align-items: center;
+  justify-content: flex-end;
+  height: var(--size-document-bar-height);
+  padding: 0 var(--space-3) 0 var(--space-3-5);
+  overflow: clip;
+  user-select: none;
+  background: var(--color-content);
+  border-bottom: 1px solid var(--color-separator);
+}
+
+/* A text control of the design bar: the size, the blocked requests. */
+.design-bar-text-button {
+  display: inline-flex;
+  flex: 0 0 auto;
+  gap: var(--space-2-5);
+  align-items: center;
+  height: var(--size-control-height);
+  padding: 0 var(--space-3);
+  margin: 0;
+  font: inherit;
+  font-size: var(--font-size-callout);
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+  cursor: default;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-medium);
+}
+
+.design-bar-text-button:hover,
+.design-bar-text-button[aria-expanded="true"] {
+  color: var(--color-text);
+  background: var(--color-borderless-hover);
+}
+
+.design-bar-text-button:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: -1px;
+}
+
+.design-size-dimensions {
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text);
+}
+
+.design-size-scale {
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-tertiary);
+}
+
+/* The quiet note of a design that runs no scripts. */
+.design-note {
+  display: flex;
+  flex: 0 0 auto;
+  gap: var(--space-3);
+  align-items: center;
+  padding: var(--space-2) var(--space-3-5);
+  font-size: var(--font-size-callout);
+  color: var(--color-text-secondary);
+  border-bottom: 1px solid var(--color-separator);
+}
+
+/* The room the design is shown in. A fixed size sits centred on the window colour. */
+.design-stage {
+  position: relative;
+  box-sizing: border-box;
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  padding: var(--space-5);
+  overflow: hidden;
+  background: var(--color-window);
+}
+
+.design-stage[data-fit] {
+  padding: 0;
+  background: var(--color-content);
+}
+
+.design-frame-box {
+  flex: 0 0 auto;
+  overflow: hidden;
+  color-scheme: light;
+  background: Canvas;
+}
+
+.design-stage:not([data-fit]) .design-frame-box {
+  outline: 1px solid var(--color-separator);
+}
+
+.design-frame {
+  display: block;
+  border: 0;
+  transform-origin: 0 0;
+  /* A design is drawn as in a browser: light, whatever the app's appearance. */
+  color-scheme: light;
+  background: Canvas;
+}
+
+.design-link-anchor {
+  position: absolute;
+  top: var(--space-3);
+  left: 50%;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+
+/* Full screen: the design tools stay in a small bar over the stage. */
+.design-floating-bar {
+  position: absolute;
+  top: var(--space-3);
+  right: var(--space-3);
+  z-index: var(--z-floating);
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  padding: var(--space-1) var(--space-2);
+  user-select: none;
+  background: var(--color-popover);
+  border: 0.5px solid var(--color-field-border);
+  border-radius: var(--radius-large);
+  box-shadow: var(--elevation-popover);
+}
+
+/* Popovers of the design bar (blocked requests, Custom size, a clicked link). */
+.design-popover {
+  position: fixed;
+  inset: auto;
+  top: 0;
+  left: 0;
+  box-sizing: border-box;
+  max-width: min(480px, calc(100vw - 16px));
+  max-height: calc(100vh - 32px);
+  padding: var(--space-3) var(--space-4);
+  margin: 0;
+  overflow-y: auto;
+  font-size: var(--font-size-callout);
+  color: var(--color-text);
+  user-select: text;
+  background: var(--color-popover);
+  border: 0.5px solid var(--color-field-border);
+  border-radius: var(--radius-large);
+  box-shadow: var(--elevation-popover);
+}
+
+.design-popover:focus,
+.design-link-anchor:focus {
+  outline: none;
+}
+
+.design-blocked-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.design-blocked-entry {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: var(--space-3);
+}
+
+.design-blocked-kind {
+  font-weight: var(--font-weight-semibold);
+}
+
+.design-blocked-url {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.design-blocked-reason {
+  grid-column: 2;
+  color: var(--color-text-tertiary);
+}
+
+.design-popover-note {
+  margin: var(--space-2) 0 0;
+  color: var(--color-text-tertiary);
+}
+
+.design-link-target {
+  margin: 0 0 var(--space-3);
+  overflow-wrap: anywhere;
+}
+
+.design-custom-size {
+  display: flex;
+  gap: var(--space-3);
+  align-items: flex-end;
+}
+
+.design-custom-size label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  color: var(--color-text-secondary);
+}
+
+.design-custom-size input {
+  box-sizing: border-box;
+  width: 72px;
+  height: var(--size-control-height);
+  padding: 0 var(--space-2-5);
+  font: inherit;
+  color: var(--color-text);
+  background: var(--color-field);
+  border: 1px solid var(--color-field-border);
+  border-radius: var(--radius-small);
+}
+
+@media (forced-colors: active) {
+  .design-popover,
+  .design-floating-bar {
+    border: 1px solid CanvasText;
+  }
+}
