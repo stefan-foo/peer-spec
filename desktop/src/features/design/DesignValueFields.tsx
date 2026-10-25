@@ -175,7 +175,7 @@ export function TokenPopUp({
       disabled={disabled}
       value={chosen?.name ?? ""}
       options={[
-        { value: "", label: "No token", disabled: true },
+        { value: "", label: "None", disabled: true },
         ...tokens.map((token) => ({
           value: token.name,
           label: writable(token) ? token.name : `${token.name} · ${outsideReason}`,
