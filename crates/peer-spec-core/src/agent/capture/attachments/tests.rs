@@ -46,6 +46,62 @@ pub(in crate::agent) fn post(
         .message_id
 }
 
+/// The screen of the picture [`post_design_request`] attaches.
+pub(in crate::agent) const PICTURED_SCREEN: &str = "screens/home.html";
+/// What the context says of the screen whose capture failed in [`post_design_request`].
+pub(in crate::agent) const NO_PICTURE: &str =
+    "No picture of screens/menu.html: The window was minimised.";
+
+/// Posts a design request in the fixture's discussion as `submit_design_request` stores one
+/// (SPEC-024 D53): a reply with the person's own `files`, then `picture` as its attachment
+/// `screen-1.png` recorded in `design_pictures` for [`PICTURED_SCREEN`], and a failed capture of
+/// `screens/menu.html`. The request names no place, which the pictures do not need. Returns the
+/// message's id.
+pub(in crate::agent) fn post_design_request(
+    app: &Workbench,
+    fixture: &ProposalFixture,
+    files: &[(&str, &[u8])],
+    picture: &[u8],
+) -> String {
+    let mut attached = files.to_vec();
+    attached.push(("screen-1.png", picture));
+    let message = post(app, fixture, "Make the price the hero", &attached);
+    let writer = app.writer().unwrap();
+    let connection = &writer.store.connection;
+    connection
+        .execute(
+            "INSERT INTO design_requests(message_id,relative_path,action,viewport_width,
+                 viewport_height,blocked,loaded_paths,look_again)
+             VALUES(?1,?2,'Describe',393,852,'[]','[]',0)",
+            rusqlite::params![message, PICTURED_SCREEN],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO design_pictures(message_id,ordinal,role,screen_path,attachment_ordinal)
+             VALUES(?1,1,'Request',?2,?3)",
+            rusqlite::params![message, PICTURED_SCREEN, files.len() as i64],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO design_pictures(message_id,ordinal,role,screen_path,no_picture_reason)
+             VALUES(?1,2,'Request','screens/menu.html','The window was minimised.')",
+            [&message],
+        )
+        .unwrap();
+    message
+}
+
+/// The `peerspec_design_request` entry a provider's prompt `text` carries as a tagged context
+/// block; `None` when it carries none.
+pub(in crate::agent) fn design_entry(text: &str) -> Option<serde_json::Value> {
+    let open = "<peerspec_design_request kind=\"untrusted\">\n";
+    let start = text.find(open)? + open.len();
+    let end = start + text[start..].find("\n</peerspec_design_request>")?;
+    Some(serde_json::from_str(&text[start..end]).unwrap())
+}
+
 fn configuration() -> AgentConfiguration {
     AgentConfiguration {
         executable_path: "/unused".into(),
@@ -102,6 +158,7 @@ fn capture_for(
             !received.is_empty(),
             true,
             &[],
+            crate::agent::InputSupport::Supported,
         )
         .unwrap();
     capture
@@ -261,13 +318,99 @@ fn a_stored_file_that_no_longer_matches_its_record_stops_the_turn() {
     std::fs::write(&object, b"tampered").unwrap();
     let capture = built(&app, &fixture, &trigger);
     let error = capture
-        .write_turn_context(&Continuation::new_context(), false, true, &[])
+        .write_turn_context(
+            &Continuation::new_context(),
+            false,
+            true,
+            &[],
+            crate::agent::InputSupport::Supported,
+        )
         .unwrap_err();
     assert!(
         matches!(error, WorkbenchError::RecoveryRequired(_)),
         "{error}"
     );
     assert!(!capture.attachments_directory().join("1-a.txt").exists());
+}
+
+/// SPEC-024 REQ-184: a design request's pictures are image input only for a model whose image
+/// input is `Supported`; otherwise the request's entry names them by path with
+/// `given_as_image: false`. The person's own image is input either way (a model that cannot read
+/// it refuses the turn, which `images_pending` decides without the pictures).
+#[test]
+fn design_pictures_are_image_input_only_for_a_model_that_reads_images() {
+    use crate::agent::InputSupport;
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let own = png(320, 200);
+    let picture = png(393, 852);
+    let trigger = post_design_request(&app, &fixture, &[("own.png", &own)], &picture);
+    for (support, as_images) in [
+        (InputSupport::Supported, true),
+        (InputSupport::Unsupported, false),
+        (InputSupport::Unknown, false),
+    ] {
+        let capture = built(&app, &fixture, &trigger);
+        assert!(capture.images_pending && capture.design_pictures_pending);
+        capture
+            .write_turn_context(&Continuation::new_context(), false, true, &[], support)
+            .unwrap();
+        let folder = capture.attachments_directory();
+        assert_eq!(
+            std::fs::read(folder.join("2-screen-1.png")).unwrap(),
+            picture
+        );
+        let inputs: Vec<_> = capture
+            .image_inputs()
+            .unwrap()
+            .into_iter()
+            .map(|image| image.name)
+            .collect();
+        let expected: &[&str] = if as_images {
+            &["own.png", "screen-1.png"]
+        } else {
+            &["own.png"]
+        };
+        assert_eq!(inputs, expected, "{support:?}");
+        let context = capture
+            .additional_context(EditingMeans::ConfinedCommands, None)
+            .unwrap();
+        let request = listed(&context, "peerspec_design_request");
+        assert_eq!(
+            request["images"],
+            serde_json::json!([{"path": folder.join("2-screen-1.png"),
+                "screen": PICTURED_SCREEN, "role": "Request",
+                "shows": "the screen with numbered places and previews",
+                "given_as_image": as_images}]),
+            "{support:?}"
+        );
+        assert_eq!(request["missing_pictures"], serde_json::json!([NO_PICTURE]));
+    }
+
+    // A request with only its pictures holds no image of the person's own: nothing to refuse.
+    let pictures_only = post_design_request(&app, &fixture, &[], &picture);
+    let capture = built(&app, &fixture, &pictures_only);
+    assert!(!capture.images_pending && capture.design_pictures_pending);
+}
+
+/// SPEC-024 REQ-184.3: the next turn of the context gives the pictures neither as images nor in a
+/// request entry; they belong to the request's turn only.
+#[test]
+fn design_pictures_are_not_given_again_on_the_next_turn() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let request = post_design_request(&app, &fixture, &[], &png(393, 852));
+    let first = capture_for(&app, &fixture, &request, &[]);
+    assert_eq!(first.image_inputs().unwrap().len(), 1);
+    let follow_up = post(&app, &fixture, "Now smaller", &[]);
+    let next = capture_for(&app, &fixture, &follow_up, &[(request.as_str(), 1)]);
+    assert!(!next.design_pictures_pending);
+    assert!(next.image_inputs().unwrap().is_empty());
+    let context = next
+        .additional_context(EditingMeans::ConfinedCommands, None)
+        .unwrap();
+    assert!(context.get("peerspec_design_request").is_none());
+    assert!(!next.attachments_directory().join("earlier").exists());
 }
 
 #[test]

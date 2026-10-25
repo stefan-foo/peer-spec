@@ -182,12 +182,21 @@ pub(super) fn trigger_entry(manifest: &Manifest, root: &Path) -> Option<String> 
 
 impl Capture {
     /// The images of the triggering message that this turn gives its provider, as their copies
-    /// in the capture; empty when the message has none or the turn does not state it again.
-    /// Reads `turn-context.json`, so it follows [`Self::write_turn_context`].
+    /// in the capture; empty when the message has none or the turn does not state it again. A
+    /// design request's pictures are among them only when the turn's model reads images; otherwise
+    /// the request's context entry names them by path (SPEC-024 REQ-184.2). Reads
+    /// `turn-context.json`, so it follows [`Self::write_turn_context`].
     pub(in crate::agent) fn image_inputs(&self) -> Result<Vec<ImageInput>, WorkbenchError> {
         let manifest = turn_context(&self.directory)?;
         let Some(trigger) = manifest.trigger_message() else {
             return Ok(Vec::new());
+        };
+        let pictures_as_images = super::turn_delivery(&manifest)?.design_pictures_as_images;
+        let picture = |attachment: &Attachment| {
+            manifest
+                .design_request
+                .as_ref()
+                .is_some_and(|request| request.is_picture(&attachment.id))
         };
         let root = self.directory.join(FOLDER);
         // An image the turn did not copy (not stored on this device, see [`deliver`]) is only listed.
@@ -195,6 +204,7 @@ impl Capture {
             .attachments
             .iter()
             .filter(|attachment| attachment.is_image())
+            .filter(|attachment| pictures_as_images || !picture(attachment))
             .filter_map(|attachment| {
                 let copy = manifest.turn_files.iter().find(|file| {
                     file.message_id == trigger.id && file.attachment_id == attachment.id

@@ -90,6 +90,7 @@ pub(in crate::agent) fn turn(
                 images: images_pending,
                 ..ProtocolContract::default()
             },
+            design_pictures: capture.design_pictures_pending,
             policy: &policy,
             network: web,
             approvals,
@@ -124,6 +125,7 @@ pub(in crate::agent) fn turn(
         &policy,
         web,
         approvals,
+        opened.image_input,
         &mut transport,
     )?;
     let thread_id = response["thread"]["id"]
@@ -231,6 +233,8 @@ mod input_tests {
 /// containment policy, whose instructions and overrides the boundary holds. `web` sets the
 /// thread's web access ([`policy::thread_config`]) and `approvals` its approval policy and
 /// reviewer; neither is part of the boundary, so changing them never refuses a context.
+/// `image_input` is the selected model's, which decides how the turn gives a design request's
+/// pictures ([`Capture::write_turn_context`]).
 #[allow(clippy::too_many_arguments)]
 fn open_thread(
     state: &Arc<CoreState>,
@@ -242,6 +246,7 @@ fn open_thread(
     policy: &ContainmentPolicy,
     web: bool,
     approvals: policy::Approvals,
+    image_input: InputSupport,
     transport: &mut Transport,
 ) -> Result<Value, WorkbenchError> {
     let mut continuation = continuity::load(&*state.reads()?, run)?;
@@ -271,6 +276,7 @@ fn open_thread(
         continuation.thread_id.is_some() && previous.as_ref().is_some_and(|b| b.input_version == 1),
         web,
         &policy.denied_reads,
+        image_input,
     )?;
     let mut params = thread_params(configuration, &place, web, approvals)?;
     let method = if let Some(id) = &continuation.thread_id {

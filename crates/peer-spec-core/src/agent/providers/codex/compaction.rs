@@ -128,6 +128,7 @@ pub(in crate::agent) fn compact_context(
                 compaction: true,
                 ..ProtocolContract::default()
             },
+            design_pictures: false,
             policy: &policy,
             network: web,
             approvals,

@@ -19,10 +19,14 @@ pub(super) struct Capture {
     pub directory: PathBuf,
     /// The workbench's data directory, where the object store keeps attached files.
     storage: PathBuf,
-    /// Whether the triggering message has an image. Decided when the context froze, because the
-    /// turn's provider is opened before its context is written; a turn that does not state the
-    /// message again still counts, which only makes the checks stricter.
+    /// Whether the triggering message has an image of the person's own (not a design request's
+    /// picture). Decided when the context froze, because the turn's provider is opened before its
+    /// context is written; a turn that does not state the message again still counts, which only
+    /// makes the checks stricter. A model that cannot read images refuses such a turn.
     pub images_pending: bool,
+    /// Whether the triggering message is a design request with pictures (SPEC-024 REQ-184).
+    /// They never refuse a turn: a model without image input gets them by path.
+    pub design_pictures_pending: bool,
     pub scratch: PathBuf,
     pub digest: String,
     pub manifest: String,
@@ -236,6 +240,11 @@ struct TurnDelivery {
     /// Whether the turn sends the design guide (REQ-187.2).
     #[serde(default)]
     design_guide: bool,
+    /// Whether the turn gives the design request's pictures to the model as images: only when
+    /// its model's image input is `Supported`. Otherwise the request's entry names them by path
+    /// only (SPEC-024 REQ-184.2).
+    #[serde(default)]
+    design_pictures_as_images: bool,
 }
 
 /// A project discussion's run (SPEC-014 §4.3) has no specification: `specification_id` is `None`,
@@ -1461,11 +1470,18 @@ pub(super) fn build(
     let working_directory = workspace.as_ref().map(|workspace| workspace.path.clone());
     manifest.workspace = workspace;
     let images_pending = manifest.trigger_message().is_some_and(|trigger| {
-        trigger
-            .attachments
-            .iter()
-            .any(crate::attachments::Attachment::is_image)
+        trigger.attachments.iter().any(|attachment| {
+            attachment.is_image()
+                && !manifest
+                    .design_request
+                    .as_ref()
+                    .is_some_and(|request| request.is_picture(&attachment.id))
+        })
     });
+    let design_pictures_pending = manifest
+        .design_request
+        .as_ref()
+        .is_some_and(|request| !request.pictures.is_empty());
     let bytes = serde_json::to_vec_pretty(&manifest)?;
     write_captured(&directory.join("context.json"), &bytes)?;
     sync_directories(&run_root, checkpoint)?;
@@ -1479,6 +1495,7 @@ pub(super) fn build(
         directory,
         storage: storage_directory.to_owned(),
         images_pending,
+        design_pictures_pending,
         scratch,
         digest: files::digest(&bytes),
         manifest: String::from_utf8(bytes)
@@ -1735,14 +1752,17 @@ impl Capture {
     /// given. The people line is worded from the whole capture. In a workspace the repository's instruction files (read outside `denied_reads`)
     /// are recorded for the turn: in full on a context's first turn and whenever they differ from
     /// the instructions the context holds; otherwise as a reference (SPEC-020 decision 3). `web`
-    /// is whether the turn's agent may use the web (D6). What the context holds afterwards is kept
-    /// for [`super::continuity::acknowledged`].
+    /// is whether the turn's agent may use the web (D6). `image_input` is whether the turn's model
+    /// reads images: a design request's pictures go to it as images only when `Supported`, and
+    /// are otherwise named by path only (SPEC-024 REQ-184.2). What the context holds afterwards is
+    /// kept for [`super::continuity::acknowledged`].
     pub fn write_turn_context(
         &self,
         continuation: &super::continuity::Continuation,
         continuing: bool,
         web: bool,
         denied_reads: &[PathBuf],
+        image_input: super::InputSupport,
     ) -> Result<(), WorkbenchError> {
         let mut manifest: Manifest = serde_json::from_str(&self.manifest)?;
         let trigger = manifest.trigger_message().ok_or_else(|| {
@@ -1819,6 +1839,7 @@ impl Capture {
                 && held.design_request_digest != design_request_digest,
             design_guide: design_guide_digest.is_some()
                 && held.design_guide_digest != design_guide_digest,
+            design_pictures_as_images: image_input == super::InputSupport::Supported,
         });
         let delivered = super::continuity::Delivered {
             instructions_digest: Some(instructions_digest),
@@ -1971,7 +1992,20 @@ fn untrusted_entries(
         .as_ref()
         .filter(|_| delivery.design_request)
     {
-        entries.push(("peerspec_design_request", serde_json::to_string(request)?));
+        let trigger = &manifest.action.trigger_message_id;
+        let copy = |picture: &crate::design::request_context::PictureContext| {
+            manifest
+                .turn_files
+                .iter()
+                .find(|file| {
+                    &file.message_id == trigger && file.attachment_id == picture.attachment_id
+                })
+                .map(|file| attachments.join(&file.path))
+        };
+        entries.push((
+            "peerspec_design_request",
+            request.entry(copy, delivery.design_pictures_as_images)?,
+        ));
     }
     Ok(entries)
 }
@@ -2135,7 +2169,13 @@ mod prompt_tests {
         )
         .unwrap();
         capture
-            .write_turn_context(&Continuation::new_context(), false, true, &[])
+            .write_turn_context(
+                &Continuation::new_context(),
+                false,
+                true,
+                &[],
+                crate::agent::InputSupport::Supported,
+            )
             .unwrap();
         let context = capture
             .additional_context(EditingMeans::ConfinedCommands, None)
@@ -2482,7 +2522,13 @@ mod prompt_tests {
         )
         .unwrap();
         capture
-            .write_turn_context(&Continuation::new_context(), false, true, &[])
+            .write_turn_context(
+                &Continuation::new_context(),
+                false,
+                true,
+                &[],
+                crate::agent::InputSupport::Supported,
+            )
             .unwrap();
         assert!(
             capture
@@ -2569,7 +2615,13 @@ mod prompt_tests {
             )
             .unwrap();
             capture
-                .write_turn_context(&Continuation::new_context(), false, false, &[])
+                .write_turn_context(
+                    &Continuation::new_context(),
+                    false,
+                    false,
+                    &[],
+                    crate::agent::InputSupport::Supported,
+                )
                 .unwrap();
             capture
         };
@@ -2689,7 +2741,13 @@ Later.
         )
         .unwrap();
         capture
-            .write_turn_context(&Continuation::new_context(), false, true, &[])
+            .write_turn_context(
+                &Continuation::new_context(),
+                false,
+                true,
+                &[],
+                crate::agent::InputSupport::Supported,
+            )
             .unwrap();
         let context = capture
             .additional_context(EditingMeans::ConfinedCommands, None)
@@ -2779,7 +2837,13 @@ Later.
         )
         .unwrap();
         capture
-            .write_turn_context(&Continuation::new_context(), false, true, &[])
+            .write_turn_context(
+                &Continuation::new_context(),
+                false,
+                true,
+                &[],
+                crate::agent::InputSupport::Supported,
+            )
             .unwrap();
         assert_eq!(
             capture.turn_prompt().unwrap(),
@@ -2817,6 +2881,7 @@ Later.
                 true,
                 true,
                 &[],
+                crate::agent::InputSupport::Supported,
             )
             .unwrap();
         assert!(
@@ -2960,7 +3025,13 @@ Later.
                 ..Continuation::new_context()
             };
             capture
-                .write_turn_context(&continuation, continuing, true, &[])
+                .write_turn_context(
+                    &continuation,
+                    continuing,
+                    true,
+                    &[],
+                    crate::agent::InputSupport::Supported,
+                )
                 .unwrap();
             let text = capture
                 .additional_context(EditingMeans::ConfinedCommands, None)
@@ -3105,6 +3176,7 @@ Later.
                 continuing,
                 web,
                 &[],
+                crate::agent::InputSupport::Supported,
             )
             .unwrap();
         capture
@@ -3247,6 +3319,8 @@ Later.
             },
             places: Vec::new(),
             blocked_requests: Vec::new(),
+            pictures: Vec::new(),
+            missing_pictures: Vec::new(),
         });
         let guide = |capture: &Capture| {
             capture
@@ -3314,6 +3388,8 @@ Later.
             },
             places: Vec::new(),
             blocked_requests: Vec::new(),
+            pictures: Vec::new(),
+            missing_pictures: Vec::new(),
         });
         let first = continued_turn(&fixture, &screen, None, true);
         let context = first
@@ -3424,6 +3500,7 @@ Later.
                 true,
                 true,
                 &[],
+                crate::agent::InputSupport::Supported,
             )
             .unwrap();
         let context = capture
